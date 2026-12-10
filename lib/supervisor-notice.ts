@@ -1,6 +1,6 @@
 /**
  * The row the **coordinator** writes into the worker's own conversation when its evaluator has
- * finished and confirmed a blocker.
+ * finished and supplied a verdict and next-step guidance.
  *
  * The rule this file exists for: a confirmed BLOCKED verdict must be visible **in the conversation it
  * describes**. The evaluator's row sits in the sidebar and the verdict sits in the runtime's log, and the
@@ -36,7 +36,7 @@ export const SUPERVISOR_NOTICE_CUSTOM_TYPE = "pi-web:supervisor-notice";
 export interface SupervisorNoticePayload {
   /** The escalation this verdict answers. A blocked marker and a stalled run read differently in the card. */
   trigger: "blocked" | "stalled";
-  /** The evaluator's reason, in its words, bounded by `lib/supervisor-evaluation.ts`. */
+  /** The evaluator's assessment, in its words, bounded by `lib/supervisor-evaluation.ts`. */
   reason: string;
   /** The evaluator's own advice, verbatim, or `null` when it wrote none — the card says so. */
   instruction: string | null;
@@ -117,12 +117,12 @@ export function supervisorNoticeFromMessage(message: CustomMessage): SupervisorN
  */
 export function supervisorNoticeText(payload: SupervisorNoticePayload): string {
   const lines = [
-    "Pi Supervisor: an independent read-only evaluator inspected this conversation and confirmed a genuine blocker.",
+    "Pi Supervisor: an independent read-only evaluator inspected this conversation and recommends the next step below.",
     "",
-    `The evaluator's read of the blocker: ${payload.reason}`,
+    `The evaluator's assessment: ${payload.reason}`,
     "",
     payload.instruction
-      ? `The evaluator's advice for what to do next: ${payload.instruction}`
+      ? `The next instruction sent to the worker: ${payload.instruction}`
       : "The evaluator wrote no advice.",
     "",
   ];
@@ -136,15 +136,15 @@ export function supervisorNoticeText(payload: SupervisorNoticePayload): string {
     lines.push(payload.delivery === "sent"
       // The evaluator wrote a next step and the conversation could take it, so the coordinator carried it:
       // this row is the verdict, and the worker's next prompt is the evaluator's own paragraph.
-      ? "The coordinator sent the evaluator's instruction to the worker as its next prompt. Read the worker's next reply for what it did with it."
+      ? "The coordinator sent the next instruction to the worker as its next prompt. Read the worker's next reply for what it did with it."
       : payload.delivery === "queued"
         // The worker was inside a run, and a prompt cannot be delivered into one. The instruction is armed,
         // and the conversation's next quiet moment is what releases it — the row says so rather than
         // claiming a delivery that has not happened.
-        ? "The worker was inside a run, so the coordinator armed the evaluator's instruction for the conversation's next quiet moment; nothing is sent into a run in flight."
+        ? "The worker was inside a run, so the coordinator armed the next instruction for the conversation's next quiet moment; nothing is sent into a run in flight."
         // No instruction: the worker stays where its own reply put it. The coordinator has no sentence of its
         // own to send in the evaluator's place.
-        : "The evaluator wrote no instruction, so nothing was sent to the worker and no run was started: its own last reply already named the input it is waiting on. Answer it and the worker continues.");
+        : "No actionable instruction was available, so nothing was sent to the worker and no run was started: the worker keeps waiting for the user's answer.");
   }
   return lines.join("\n");
 }
