@@ -6363,7 +6363,12 @@ html.dark {
   background: var(--segment-selected);
   box-shadow: var(--shadow-control);
   color: var(--text);
-  font-weight: var(--fw-semibold);
+  /* No weight change on the selected key. The raised plate and the lit ink already say which
+     key is on, and semibold reflowed the label: picking `System` in Settings › Appearance ›
+     Color mode widened its own key and shoved `Light` and `Dark` along the strip, and the
+     three keys of one control were drawn at two weights for no gain (2026-07, by request).
+     The strip's keys keep the rule above's resting weight in both states, as the file
+     header's tabs already do. */
 }
 :is(.settings-theme-options, .settings-language-options, .settings-send-mode-options,
     .settings-choice-group, .config-scope-switch, .file-viewer-mode-switch) > :is(:focus-visible, :has(input:focus-visible)) {
@@ -12216,10 +12221,9 @@ html:not(.dark) :is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-
   flex: 0 0 auto;
   padding: 0 6px;
   border-radius: 0;
-  /* The tab's ink is the same at rest and lit: the shared segmented control lifts the
-     selected row to semibold, which suited a settings row, and here the strip's tab
-     already says which one is the view — the plate alone carries it. Bolding the label
-     on top of that moved the label's width, so picking Source
+  /* The tab's ink is the same at rest and lit: a selected key used to lift to semibold, and
+     here the strip's tab already says which one is the view — the plate alone carries it.
+     Bolding the label on top of that moved the label's width, so picking Source
      or Edit shook every tab after it. Pinned at the resting weight in both states. */
   font-weight: var(--fw-regular);
 }
@@ -12249,8 +12253,8 @@ html:not(.dark) :is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-
      `border-bottom` under the lit tab and made that stretch of the row's rule deeper than
      the tabs at rest (2026-12, by request). */
   box-shadow: none;
-  /* The shared segmented control's selected state is semibold; the file header's tab
-     keeps the resting weight, so the label never changes ink when its tab is picked. */
+  /* The strip's tab keeps the resting weight in both states — pinned here, and the shared
+     segmented control stopped bolding a selected key (2026-07). */
   font-weight: var(--fw-regular);
 }
 
