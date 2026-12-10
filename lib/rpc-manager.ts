@@ -1433,7 +1433,11 @@ export class AgentSessionWrapper {
     // the session runs, so arming it on every boundary (prompt admission, agent_start,
     // a steer that joins a run, a subagent report) cannot miss one. `unref`ed, so a
     // quitting process never waits for it.
-    if (this.livenessNoticeMs > 0 || this.livenessAbortMs > 0) {
+    const supervisorTimeouts = getSupervisorTimeoutsSync();
+    if (this.livenessNoticeMs > 0 || this.livenessAbortMs > 0
+      || supervisorTimeouts.modelNoProgressMs > 0
+      || supervisorTimeouts.toolNoProgressMs > 0
+      || supervisorTimeouts.waitingForInputMs > 0) {
       this.livenessTimer = setInterval(() => this.checkRunLiveness(), RUN_LIVENESS_TICK_MS);
       this.livenessTimer.unref?.();
     }
@@ -5409,14 +5413,31 @@ async function runSupervisorEvaluator(
     ]);
     return parseSupervisorEvaluation(lastAssistantText(evaluator.inner.sessionManager.getEntries() as unknown[]));
   } catch (error) {
+    // Reap a timed-out startup that resolves later, or a session that never became ready.
+    if (evaluator && !supervisorEvaluatorSessions.has(workerSessionId)) {
+      void evaluator.shutdown().finally(() => {
+        invalidateSessionPathCache(evaluator!.sessionId);
+        if (evaluator!.sessionFile) invalidateSessionManagerCache(evaluator!.sessionFile);
+        if (evaluatorSessionDir) rmSync(evaluatorSessionDir, { recursive: true, force: true });
+        invalidateSessionListCache();
+      });
+    } else if (!evaluator && startPromise && evaluatorSessionDir) {
+      void startPromise.then(async ({ session }) => {
+        try { await session.shutdown(); }
+        finally {
+          invalidateSessionPathCache(session.sessionId);
+          if (session.sessionFile) invalidateSessionManagerCache(session.sessionFile);
+          rmSync(evaluatorSessionDir!, { recursive: true, force: true });
+          invalidateSessionListCache();
+        }
+      }, () => { rmSync(evaluatorSessionDir!, { recursive: true, force: true }); });
+    }
     return {
       kind: "blocked",
       reason: `The evaluator could not complete its inspection: ${error instanceof Error ? error.message : String(error)}`,
     };
   } finally {
     if (timeout) clearTimeout(timeout);
-    // Keep this read-only evaluator alive for subsequent escalations from the same worker.
-
   }
 }
 
