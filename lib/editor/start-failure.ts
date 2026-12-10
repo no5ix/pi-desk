@@ -197,6 +197,44 @@ export function resetStaleReloadBudget(write: (record: StaleReloadRecord) => voi
 }
 
 /**
+ * The reader's own reload, and the stamp that makes it a different gesture.
+ *
+ * The app's automatic repair is a plain `location.reload()`, and that is the right
+ * budget for a first attempt. It is not enough for the reader who is staring at the
+ * row after that repair failed twice: a normal reload revalidates the *document*, and a
+ * page served from the disk cache comes back naming the same chunk URLs, so the fresh
+ * compile the reader asked for is never requested and the row returns. The report is
+ * exactly that loop — Reload clicked, the whole page refreshed, the same sentence.
+ *
+ * So the reader's gesture navigates to the same route under a stamp the cache has never
+ * answered: a new document, and with it the chunks the server is serving *now*. The
+ * stamp is consumed on arrival (the page takes it off its own URL and starts with a
+ * whole reload budget), so it never lingers in the address bar, never enters the app's
+ * URL state, and never becomes a bookmark.
+ */
+export const STALE_RELOAD_PARAM = "piEditorReload";
+
+/** The current href with the reload stamp set, as a URL string. */
+export function buildStaleHardReloadUrl(href: string, now: number): string {
+  const url = new URL(href);
+  url.searchParams.set(STALE_RELOAD_PARAM, String(Math.trunc(now)));
+  return url.toString();
+}
+
+/**
+ * The current location with the stamp taken off, for `history.replaceState`.
+ *
+ * `null` when there is no stamp: a page that did not arrive by the reader's forced
+ * reload keeps its budget and changes nothing.
+ */
+export function stripStaleHardReloadParam(href: string): string | null {
+  const url = new URL(href);
+  if (!url.searchParams.has(STALE_RELOAD_PARAM)) return null;
+  url.searchParams.delete(STALE_RELOAD_PARAM);
+  return `${url.pathname}${url.search}${url.hash}`;
+}
+
+/**
  * The asynchronous half of the same failure, and the gate that takes it out of the
  * page's uncaught report.
  *

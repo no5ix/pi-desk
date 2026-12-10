@@ -33,7 +33,7 @@ import { installCancellationGate } from "@/lib/cancellation-gate";
 import { ensureMonacoWorkerEnvironment } from "./monaco-worker-environment";
 import { documentValueNeedsApply, documentValueSyncOf } from "@/lib/editor/document-sync";
 import { perf } from "@/lib/perf-marks";
-import { classifyEditorStartFailure, installStaleEditorGate, reloadForStaleEditorModules, resetStaleReloadBudget, STALE_EDITOR_ERROR_EVENT, type EditorStartFailure, type StaleEditorGateDetail } from "@/lib/editor/start-failure";
+import { buildStaleHardReloadUrl, classifyEditorStartFailure, installStaleEditorGate, reloadForStaleEditorModules, resetStaleReloadBudget, STALE_EDITOR_ERROR_EVENT, stripStaleHardReloadParam, type EditorStartFailure, type StaleEditorGateDetail } from "@/lib/editor/start-failure";
 import { APP_PREF_KEYS, getPrefJson, setPrefJson } from "@/lib/app-prefs";
 import {
   applyMarkdownSaveHooks,
@@ -338,7 +338,7 @@ const languageRegistrations = new Map<string, Promise<void>>();
  * calls.
  */
 async function registerAppGrammarForLanguage(grammar: AppGrammar): Promise<void> {
-  const monaco = await import("monaco-editor/esm/vs/editor/editor.api");
+  const monaco = await import("@/lib/editor/monaco-entry");
   const languages = monaco.languages;
   registerAppGrammar(
     {
@@ -408,16 +408,20 @@ function loadMonaco(language: string): Promise<MonacoModule> {
     // page global, and the text services — folding, the word inspector, the diff
     // algorithm — run in the worker the installed answer hands Monaco.
     ensureMonacoWorkerEnvironment();
-    const monaco = await import("monaco-editor/esm/vs/editor/editor.api");
-    // The editor's contributions and this file's tokenizer are independent
-    // modules: the tokenizer is a `editor.api` consumer and `editor.all` registers
-    // the editor's own features, so neither waits for the other. Fetched one after
-    // the other, the first paint of an editor paid two round trips for what the
-    // network answers in one.
-    await Promise.all([
-      import("monaco-editor/esm/vs/editor/editor.all"),
-      loadLanguageTokenizer(language),
-    ]);
+    // The page's one Monaco entry (`lib/editor/monaco-entry.ts`): the API and every
+    // editor contribution out of a single module graph, so the services the
+    // contributions register with `registerSingleton` land in the same instantiation
+    // registry the editor is built with. Loading the two halves as two independent
+    // entries is what produced the split graph behind
+    // `[createInstance] … depends on UNKNOWN service …`: two registries, registrations
+    // in one and the editor reading the other.
+    //
+    // The tokenizer is the one half that stays lazy, and it starts beside the entry so
+    // the first paint pays one round trip, not two.
+    const entry = import("@/lib/editor/monaco-entry");
+    const tokenizer = loadLanguageTokenizer(language);
+    const monaco: MonacoModule = await entry;
+    await tokenizer;
     if (!configured) {
       configured = true;
       // Monaco's cancellations, marked handled before they reach the page's report. The
@@ -829,6 +833,23 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
     };
     window.addEventListener(STALE_EDITOR_ERROR_EVENT, onStaleEditor);
     return () => window.removeEventListener(STALE_EDITOR_ERROR_EVENT, onStaleEditor);
+  }, []);
+  /**
+   * Arrive by the reader's forced reload: take the stamp off the URL and start the page
+   * with a whole reload budget.
+   *
+   * The row's Reload navigates to this route under `piEditorReload` (`buildStaleHardReloadUrl`)
+   * because a plain reload of a cached document names the same chunks it always named, and
+   * that is the loop the reader reports: refresh, same sentence. The stamp is the app's
+   * own, so this is the half that cleans up after the gesture — before the start effect
+   * below, so a page that fails again meets the fresh budget the gesture paid for, and the
+   * address bar never keeps the stamp.
+   */
+  useEffect(() => {
+    const stripped = stripStaleHardReloadParam(window.location.href);
+    if (stripped === null) return;
+    window.history.replaceState(window.history.state, "", stripped);
+    resetStaleReloadBudget((record) => setPrefJson(APP_PREF_KEYS.editorStaleReload, record));
   }, []);
   /** The one line a reveal request jumped to, painted until the flash ends. */
   const revealDecorationsRef = useRef<ReturnType<NonNullable<typeof editorRef.current>["createDecorationsCollection"]> | null>(null);
@@ -1650,12 +1671,19 @@ export const CodeEditor = forwardRef<CodeEditorHandle, Props>(function CodeEdito
               className="native-button native-button-primary"
               onClick={() => {
                 // The reader is asking the server for a fresh compile, so the page this
-                // gesture produces must start with its own repair budget. Inheriting the
-                // chain that produced this row is the dead end the reader meets here:
-                // Reload clicked, whole page refreshed, the same row — every reload met a
-                // spent record and gave the fresh page nothing to try. Clear the chain,
-                // then reload (`lib/editor/start-failure.ts`).
+                // gesture produces starts with its own repair budget. Inheriting the chain
+                // that produced this row is the dead end the reader meets here: Reload
+                // clicked, whole page refreshed, the same row — every reload met a spent
+                // record and gave the fresh page nothing to try.
                 resetStaleReloadBudget((record) => setPrefJson(APP_PREF_KEYS.editorStaleReload, record));
+                if (reloadSpent) {
+                  // …and the plain reload is the repair the app already took twice. The
+                  // reader's gesture has to be the stronger one: this route under a stamp
+                  // no cache has answered, so the document — and the chunks it names — are
+                  // fetched rather than replayed (`lib/editor/start-failure.ts`).
+                  window.location.replace(buildStaleHardReloadUrl(window.location.href, Date.now()));
+                  return;
+                }
                 window.location.reload();
               }}
             >

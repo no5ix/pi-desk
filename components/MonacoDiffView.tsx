@@ -106,13 +106,16 @@ function loadMonacoForDiff(languages: readonly string[]): Promise<MonacoModule> 
   }
   const request: Promise<MonacoModule> = (async () => {
     ensureMonacoWorkerEnvironment();
-    const monaco = await import("monaco-editor/esm/vs/editor/editor.api");
-    // `editor.all` carries the diff editor's own contribution, so the widget is
-    // registered with the same import the Edit panel already pays for.
-    await Promise.all([
-      import("monaco-editor/esm/vs/editor/editor.all"),
-      ...unique.map(loadLanguageTokenizer),
-    ]);
+    // The same single entry the Edit panel loads (`lib/editor/monaco-entry.ts`), and
+    // for the same reason: this file used to carry its own copy of the loader, and the
+    // pair was the page's second route into Monaco — two chunk groups, two
+    // instantiation registries, and the editor built with the one the contributions
+    // never registered into. `edcore.main` carries the diff editor's own contribution
+    // with the rest, and the pair of tokenizers starts beside the entry.
+    const entry = import("@/lib/editor/monaco-entry");
+    const tokenizers = Promise.all(unique.map(loadLanguageTokenizer));
+    const monaco: MonacoModule = await entry;
+    await tokenizers;
     if (!themesConfigured) {
       themesConfigured = true;
       installCancellationGate();
