@@ -5,7 +5,7 @@ import {
   completeUnfinishedTasks,
   createStarterTaskPlan,
   createTaskPlan,
-  inferTaskPlanFocus,
+  PLAN_STALE_TURNS,
   planNudgeDue,
   taskPlanFromSessionEntries,
   taskPlanNudgeText,
@@ -13,6 +13,7 @@ import {
   TASK_TRACKER_WIDGET_KEY,
   type TaskPlan,
   type TaskPlanItem,
+  type TaskPlanStaleness,
 } from "./plan";
 
 const TASK_TRACKER_GUIDANCE = `Every agent run begins with a durable starter plan created automatically from the submitted prompt. Simple requests get one step; checklists and sufficiently complex multi-part requests are seeded with several actionable steps before you start working, so the Task Progress panel does not depend on you remembering to create its initial structure. Inspect that plan immediately. If it does not cover all independently meaningful parts of the request, your first tool call must be update_plan to replace it with a complete plan before reading, running, changing, checking, or delegating anything. Do not collapse a multi-part request into a single generic step. A new agent run automatically starts a fresh plan and appends a durable session entry; earlier plans remain in session history. Do not create another plan for assistant/tool continuation within the same run. Keep the plan current throughout execution. When you finish and verify the active task, call advance_task immediately, before starting the next task; this completes the current step and activates the next pending step. Do not wait until the end of the run or batch several finished steps into one update. Call it once per completed step, including between delegated phases. If the work changes scope, use update_plan to revise the full list. Mark a task blocked with update_plan when progress depends on an unresolved issue or on the user. A task must not remain in_progress while you are actively working on a later task. The host automatically completes remaining pending and in_progress tasks only after a normal successful agent stop, while preserving blocked tasks; failed, aborted, or incomplete runs are not auto-completed. Keep completed plans visible until a new agent run replaces them; never clear a plan automatically when work finishes, and clear it only when the user explicitly asks.`;
@@ -33,10 +34,15 @@ type TaskTrackerUi = {
   };
 };
 
-function publishPlan(ctx: unknown, plan: ReturnType<typeof createTaskPlan>): void {
+/** Publish the plan to the card. `stale` is a **display** field the host computes from the run's
+ *  length: it rides the widget and nothing else, because a durable entry is the record of what the
+ *  agent stated, and the measured session carried 16 plan entries for the two plan calls the agent
+ *  really made. */
+function publishPlan(ctx: unknown, plan: TaskPlan, stale?: TaskPlanStaleness): void {
+  const payload = stale ? { ...plan, stale } : plan;
   (ctx as TaskTrackerUi | undefined)?.ui?.setWidget?.(
     TASK_TRACKER_WIDGET_KEY,
-    [JSON.stringify(plan)],
+    [JSON.stringify(payload)],
     { placement: "aboveEditor" },
   );
 }
@@ -102,26 +108,23 @@ export function createTaskTrackerExtension(): InlineExtension {
         return undefined;
       });
 
-      // A turn the agent did not move its plan on is a turn of evidence that the plan is behind
-      // the work. The card's dot follows that evidence (`inferTaskPlanFocus`): it moves the row and
-      // marks nothing completed, so an inference is never read as a check. The dot is the reader's
-      // only answer to "how far in is this?", and the agent is not going to supply it — measured,
-      // most runs call no plan tool at all.
-      //
-      // The inference is published to the widget and written **nowhere else**. It is a display
-      // state derived from the run's length, not a plan the agent stated, and the durable log is
-      // the record of what the agent claimed: the measured session carried 16 plan entries for one
-      // real `update_plan` and one `advance_task`, and a page that reopens that session reads an
-      // inference the run has already outgrown. The widget is the live card; the entries are the
-      // agent's plan, and the dot re-derives from the run on every open.
+      // A turn the agent did not move its plan on is evidence that the plan is behind the work. The
+      // card states that evidence in words — the plan has sat at this row for N turns — and the dot
+      // stays on the row the agent marked. It used to walk forward on a guess derived from elapsed
+      // turns, and the reader's sentence about the result was exact: "it just skips 2-9 and jumps
+      // from the 1st step to the 10th". A dot downstream of nine unchecked rows reads as "those rows
+      // are done", which is the one thing the host cannot know: only `advance_task`/`update_plan`
+      // prove a step finished. So the dot never moves on its own.
       pi.on("turn_end", (_event, ctx) => {
         turnsSincePlanChange += 1;
         const plan = planForBeat(ctx);
         if (!plan) return undefined;
-        const inferred = inferTaskPlanFocus(plan, turnsSincePlanChange);
-        if (!inferred) return undefined;
-        publishedPlan = inferred;
-        publishPlan(ctx, inferred);
+        // Nothing to move means nothing to report: a one-row plan, and a plan with no row left to
+        // work on (every row accounted for) — the run is at its end, not behind its plan.
+        if (plan.tasks.length < 2) return undefined;
+        if (!plan.tasks.some((task) => task.status === "in_progress" || task.status === "pending")) return undefined;
+        if (turnsSincePlanChange < PLAN_STALE_TURNS) return undefined;
+        publishPlan(ctx, plan, { turns: turnsSincePlanChange, asks: nudgesThisRun });
         return undefined;
       });
 

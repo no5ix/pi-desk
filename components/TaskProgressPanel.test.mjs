@@ -178,37 +178,52 @@ test("a plan renders its rows and the header fraction; the mark is the state, ne
   }
 });
 
-test("the row the host inferred is a solid breathing dot that says it was inferred", () => {
+test("a plan the run left behind is stated in words, and the dot never moves on its own", () => {
   const html = render({
     lines: [JSON.stringify({
       version: 1,
       title: "Fix three reports",
       tasks: [
-        task("a", "in_progress", "Investigate root causes"),
-        task("b", "pending", "Fix the queued prompt row"),
+        task("a", "completed", "Investigate root causes"),
+        task("b", "in_progress", "Fix the queued prompt row"),
         task("c", "pending", "Run the focused tests"),
       ],
       updatedAt: 1_700_000_000_000,
-      focus: { index: 2, inferred: true },
+      stale: { turns: 45, asks: 3 },
     })],
     onSavePlan: () => {},
   });
-  // The report: the card sat on row 1 for a whole run because the agent called no plan tool, so the
-  // card dots where the run has walked to. "In progress" is one state with one shape — a filled,
-  // breathing dot — and the hollow centre this card shipped with was the upcoming rows' `○` in blue:
-  // the reader met nine hollow rings, a hollow breathing dot, and asked what it stood for.
-  assert.match(html, /class="task-progress-mark is-dot is-inferred"/);
-  assert.match(html, /aria-label="In progress \(inferred from the run\)"/);
+  // The report this replaces: a 10-step run showed a breathing dot on the last row with rows 2 to 9
+  // hollow, and the reader's sentence was "it just skips 2-9 and jumps from the 1st step to the
+  // 10th". A dot is never placed on a row the run has not claimed; the card states the one fact the
+  // run's length proves — that its plan has not moved — with the numbers and the asks.
+  assert.match(html, /class="task-progress-stale" role="status"/);
+  assert.match(html, /not moved for 45 turns/);
+  assert.match(html, /asked 3 times to move it/);
+  // The dot sits on the row the agent marked in progress, and on one row only.
   assert.equal(html.match(/task-progress-mark is-dot/g)?.length, 1, "the run's dot is on one row only");
-  // The inference says itself in words: a mark's ring alone explained nothing.
-  assert.match(html, /class="task-progress-item-inferred">inferred from the run</);
-  // An inference never ticks a box: the fraction is still the agent's.
-  assert.match(html, /0\/3/);
+  assert.match(html, /class="task-progress-mark is-dot" role="img" aria-label="In progress"/);
+  // No positional guess survives anywhere on the card.
+  assert.doesNotMatch(html, /is-inferred|inferred from the run/);
+  // The strip is a note, never a check: the count is still the run's own.
+  assert.match(html, /1\/3/);
   const theme = readFileSync(new URL("../app/native-theme.css", import.meta.url), "utf8");
-  const inferredRule = theme.match(/\.task-progress-mark\.is-dot\.is-inferred::after \{[^}]*\}/)?.[0] ?? "";
-  assert.match(inferredRule, /background: var\(--text-info/, "the inferred dot is filled, not hollow");
-  assert.match(inferredRule, /outline: 1px dashed/, "and wears a dashed ring as the inference's cue");
-  assert.match(theme, /\.task-progress-item-inferred \{/, "the caption has its own rule, not an inline style");
+  assert.match(theme, /\.task-progress-stale \{[^}]*border-left-color: var\(--text-info/, "a neutral plate, not the stall's danger stripe");
+  assert.doesNotMatch(theme, /is-inferred|task-progress-item-inferred/, "the inferred dot and its caption are gone");
+});
+
+test("a plan the run keeps current carries no staleness strip", () => {
+  const html = render({
+    lines: [JSON.stringify({
+      version: 1,
+      title: "Fix three reports",
+      tasks: [task("a", "in_progress", "Investigate root causes"), task("b", "pending", "Run the focused tests")],
+      updatedAt: 1_700_000_000_000,
+    })],
+    onSavePlan: () => {},
+  });
+  assert.doesNotMatch(html, /task-progress-stale/);
+  assert.match(html, /class="task-progress-mark is-dot" role="img" aria-label="In progress"/);
 });
 
 test("the row the agent marked in progress is the dotted row, in its own filled disc", () => {

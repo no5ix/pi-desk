@@ -685,40 +685,39 @@ starter with a complete multi-step plan using `update_plan` as its first tool ca
 run creates a fresh visible plan while earlier plans remain in the session log. Assistant/tool
 continuation within the same run does not create another plan.
 
-The plan's **content** is model-driven, and that is right; its **position** is not, because the
-measured reality of this app's own sessions is that a run calls no plan tool at all. A 12-minute
-run through steps 2, 3 and 4 published exactly one plan — the starter plan, row 1 in progress — and
-then the auto-complete at a successful stop jumped every row to a check at once. The card sat on
-step 1 for the whole run, which is the report "the task progress panel will not update". Three
-rules close that, all of them in `lib/task-tracker/plan.ts`:
+The plan's **content** is model-driven, and that is right; its **position** is not something the host
+may invent, because the measured reality of this app's own sessions is that a run calls no plan tool
+at all. A 12-minute run through steps 2, 3 and 4 published exactly one plan — the starter plan, row 1
+in progress — and then the auto-complete at a successful stop jumped every row to a check at once: the
+report "the task progress panel will not update". The first answer to that was to **guess** the row
+from elapsed turns, and that produced the second report, measured on the 10-step session `01a25f22`
+(225 assistant turns, one `update_plan`, one `advance_task`): a breathing dot parked on the final row
+with rows 2 to 9 hollow, in the reader's words "it just skips 2-9 and jumps from the 1st step to the
+10th". A dot sitting downstream of unchecked rows is read as "those rows are finished", and that is
+exactly what the host cannot know — the same reason its hollow variant drew "what does a blue hollow
+dot stand for?". Two rules, in `lib/task-tracker/plan.ts`:
 
-- `inferTaskPlanFocus` walks the card's dot forward as a run goes without touching its plan. The
-  cost of a row **scales with the plan** (`inferredFocusTurnsPerRow` = `INFERRED_FOCUS_TURNS *` rows:
-  12 turns a row on a 3-step plan, 40 on a 10-step plan), and the walk is capped at the plan's last
-  **unfinished** row, skipping rows it already calls finished. The flat four turns a row was
-  measured lying: the 10-step session `01a25f22` (225 assistant turns, an hour, one `update_plan`
-  and one `advance_task`) reached the final row in ten minutes and froze there for fifty, printing
-  "the last step is running" under a `1/10` meter. It marks **no** task completed and never touches
-  the header's fraction — a run that spent 20 turns on row 1 has proven nothing about rows 2 and 3 —
-  and the row it dots is a **solid breathing dot wearing a dashed ring**
-  (`.task-progress-mark.is-dot.is-inferred`) plus the row's own "inferred from the run" words
-  (`.task-progress-item-inferred`) and the tip "In progress (inferred from the run)". In progress is
-  one state with one shape, a filled dot: the hollow centre this card shipped with was the upcoming
-  rows' `○` in blue, and the reader asked "what does a blue hollow dot stand for?". The filled disc
-  of the agent's own row, and the fraction, stay the agent's: an inference is never painted as a
-  finished step. The inference is published to the widget only, **never appended as a session
-  entry** — it is a display state derived from the run's length, not a plan the agent stated, and
-  the measured session carried 16 plan entries for the two calls the agent really made. The agent
-  moving its own plan resets the dot's clock (turns it already spent are not charged against the new
-  row).
+- **The dot is the row the plan states** (`taskPlanActiveIndex`): the task the agent marked
+  `in_progress`, failing that the row after the last completed one. Nothing moves it on the host's
+  clock, and no positional field rides the plan at all — `focus` is gone from the model, the wire, and
+  the card, and the card's dot is one solid breathing disc on exactly one row.
+- **A plan the run left behind is stated in words.** From `PLAN_STALE_TURNS` turns without a plan
+  call the extension republishes the plan to the widget with a display-only `stale: { turns, asks }`
+  (`TaskPlanStaleness`), and the card paints `.task-progress-stale`: "The plan has not moved for 45
+  turns — the run has been asked 3 times to move it. The checks and the count are the run's own…".
+  The strip borrows the stall's plate in the **info** ink, never its danger stripe: late bookkeeping
+  is not a broken run. `stale` is never appended as a session entry (the durable log is what the agent
+  stated — that session carried 16 plan entries for two plan calls), `createTaskPlan` drops it under
+  the threshold and on junk input, it marks no task and touches the header's fraction nowhere, it
+  counts up beat by beat, and it leaves the moment the run moves its plan.
 - `taskPlanNudgeText` asks the run to move its own plan on a **widening ladder** (`planNudgeDue`:
   turns 6, 18, 36, 60, 90 — `PLAN_NUDGE_TURNS * n(n+1)/2`), at most `PLAN_NUDGE_BUDGET` times a run.
   The old beat (every 6th turn, three asks) spent the whole budget inside the first 18 turns of that
   225-turn run, so nothing asked about the panel for the remaining hour. It is a `context` transform,
   never a transcript write: a run that answers with `advance_task` never sees it again, and a
   reader's transcript
-  gains no note about the card. The nudge is the truth; the dot is the inference that covers the
-  run that ignores it.
+  gains no note about the card. The nudge is the truth; the strip is what the reader sees while the
+  run ignores it.
 - The card shows the fresher of the live widget and the persisted tool result by `updatedAt`
   (`freshestTaskPlan`). Presence is not freshness: the widget published at `before_agent_start` is
   the oldest view of the plan there is, so preferring it merely because it exists is the card frozen
@@ -817,8 +816,8 @@ the header's left-side fraction, the header's edit glyph, the editor's animated 
 cross-fade, the field glyphs and the remove plate, the row's mark-without-a-status-word and its
 breathing dot, the delegated agent's dot, the two
 exceptions, and the sheet;
-`lib/task-tracker/extension.test.mjs` pins automatic durable plan creation before model work, including tiny tasks and replacement on subsequent runs; `lib/task-tracker/plan.test.mjs` pins the one-task starter shape, the dot's walk (never a check, clamped to the last row, silent when nothing moves), the nudge's threshold, and `freshestTaskPlan`;
-`lib/task-tracker/fold.test.mjs` drives the fold beat by beat — the session switch that replays a plan stays folded, a run the card sees start opens it, the reader's fold stands; `lib/task-tracker/extension.test.mjs` also pins that the dot walks from turn beats (and appends nothing on a beat that changes nothing), that the agent's own plan tool resets its clock, and that the nudge fires at the threshold, writes no session entry, and stops at its budget.
+`lib/task-tracker/extension.test.mjs` pins automatic durable plan creation before model work, including tiny tasks and replacement on subsequent runs; `lib/task-tracker/plan.test.mjs` pins the one-task starter shape, that the dot's row is the row the plan states (no positional field on the plan at all), the staleness field's bounds on the wire, the nudge's ladder, and `freshestTaskPlan`;
+`lib/task-tracker/fold.test.mjs` drives the fold beat by beat — the session switch that replays a plan stays folded, a run the card sees start opens it, the reader's fold stands; `lib/task-tracker/extension.test.mjs` also pins that a plan left behind republishes with `stale` and appends no session entry, that no row is ever guessed, that the agent's own plan tool clears the strip and restarts the clock, and that the nudge fires on the ladder, writes no session entry, and stops at its budget.
 
 ## Conversation find
 
