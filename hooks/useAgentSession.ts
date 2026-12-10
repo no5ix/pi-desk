@@ -26,6 +26,7 @@ import {
   setSessionViewSnapshot,
 } from "@/lib/session-view-cache";
 import { createLoadSequence } from "@/lib/session-load-order";
+import type { TaskPlan } from "@/lib/task-tracker/plan";
 import { clearDraft, getDraft, historyEditDraftKey, rekeyDraft, restoreDraftSubmission } from "@/lib/draft-store";
 import { getPreferredToolPreset, setPreferredToolPreset } from "@/lib/tool-preset-preference";
 import { readNewSessionSupervisor } from "@/lib/new-session-supervisor";
@@ -114,6 +115,15 @@ export interface SessionData {
   contextUsage?: ContextUsage | null;
   /** True when GET ?force=1 dropped a stale live wrapper and rebuilt from disk. */
   wrapperRebuilt?: boolean;
+  /**
+   * The session's durable Task Progress plan (the newest `pi-desk-task-plan` entry, or the
+   * `update_plan` tool result a pre-entry session carries). The chat window's plan tool result
+   * list is a *window*, so the plan a long conversation wrote ten pages back is not in it, and the
+   * extension's live widget exists only once the runtime has built the session's wrapper: the card
+   * printed `0/0` for the whole cold open. The session read answers the plan beside the tree, so
+   * the card paints the plan on its first frame.
+   */
+  taskPlan?: TaskPlan | null;
 }
 
 interface AgentEvent {
@@ -714,6 +724,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const [extensionCustomUis, setExtensionCustomUis] = useState<ExtensionUiCustomRequest[]>([]);
   const [extensionStatuses, setExtensionStatuses] = useState<ExtensionStatusItem[]>([]);
   const [extensionWidgets, setExtensionWidgets] = useState<ExtensionWidgetItem[]>([]);
+  // The plan the session read recovered, for the Task Progress card's first paint. Owned by the
+  // conversation: the identity reset below clears it, so a plan read for session A is never painted
+  // on session B.
+  const [taskPlanSeed, setTaskPlanSeed] = useState<TaskPlan | null>(null);
   const [queuedMessages, setQueuedMessages] = useState<QueuedMessages>({ steering: [], followUp: [] });
 
   const eventConnectionRef = useRef<AgentEventConnection | null>(null);
@@ -1043,6 +1057,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     agentRunningRef.current = false;
     bashRunningRef.current = false;
     setData(null);
+    setTaskPlanSeed(null);
     setLoading(!isNew);
     setError(null);
     setActiveLeafId(null);
@@ -1236,6 +1251,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           setMessages([]);
           setEntryIds([]);
           resetLiveEntryIds();
+          setTaskPlanSeed(null);
           setHistorySessionId(sid);
           setHistoryCursor(null);
           setHasEarlierMessages(false);
@@ -1293,6 +1309,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           model: d.context.model,
           stats: d.stats,
           totalActiveMs: d.totalActiveMs,
+          taskPlan: d.taskPlan ?? null,
           loadedEntryIds: entryIdsRef.current,
         });
       } else {
@@ -1305,6 +1322,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // Tool-preset state is independent of the view cache: it must be applied
       // on every read, cached window or not (#700).
       sessionToolsPinnedRef.current = chatWorkspace || d.toolNames !== undefined;
+      // The plan the card opens with, on the same rule as the tool preset: the view cache's fast
+      // path never gates it, because the plan belongs to the conversation, not to the window.
+      setTaskPlanSeed(d.taskPlan ?? null);
       setToolPresetState(chatWorkspace
         ? "none"
         : d.toolNames !== undefined
@@ -1333,6 +1353,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           model: d.context.model,
           stats: d.stats,
           totalActiveMs: d.totalActiveMs,
+          taskPlan: d.taskPlan ?? null,
           loadedEntryIds: d.context.entryIds ?? [],
         });
       }
@@ -3824,10 +3845,12 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
             model: cached.model,
           },
           stats: cached.stats as SessionData["stats"],
+          taskPlan: (cached.taskPlan as TaskPlan | null | undefined) ?? null,
         });
         setActiveLeafId(cached.leafId);
         setMessages(cached.messages);
         setEntryIds(cached.entryIds);
+        setTaskPlanSeed((cached.taskPlan as TaskPlan | null | undefined) ?? null);
         resetLiveEntryIds();
         setHistorySessionId(session.id);
         setHistoryCursor(cached.oldestEntryId);
@@ -3900,6 +3923,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
             model: currentData.context.model,
             stats: currentData.stats,
             totalActiveMs: currentData.totalActiveMs,
+            taskPlan: currentData.taskPlan ?? null,
             loadedEntryIds: entryIdsRef.current,
           });
         } else {
@@ -4091,6 +4115,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     data, loading, error, activeLeafId, messages, activeToolResults, entryIds, historySessionId, historyCursor, hasEarlierMessages, streamState,
     agentRunning, modelNames, modelList, modelError, modelScopeWarnings: visibleModelScopeWarnings, modelThinkingLevels, modelThinkingLevelMaps, newSessionModel, toolPreset, thinkingLevel,
     retryInfo, contextUsage, systemPrompt, forkingEntryId, retryLoad, dismissModelScopeWarnings,
+    taskPlanSeed,
     isCompacting, compactError, compactNotice, compactResult, currentModel, displayModel, modelSwitching, sessionStats,
     slashCommands, slashCommandsLoading, queuedMessages,
     notices: noticeState.visible, addNotice, extensionDialog, waitingExtensionDialogCount, extensionCustomUi, waitingExtensionCustomUiCount, extensionStatuses, extensionWidgets, respondToExtensionUi, sendExtensionCustomInput,

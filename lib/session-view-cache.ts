@@ -32,6 +32,9 @@ export interface SessionViewSnapshot {
 	model: { provider: string; modelId: string } | null;
 	stats?: unknown;
 	totalActiveMs?: number;
+	/** The durable Task Progress plan the last read recovered, so switching back to a visited
+	 *  conversation paints its plan on the first frame, not after the background freshness read. */
+	taskPlan?: unknown;
 	/** Ids of history pages the user already paged in beyond the first window. */
 	loadedEntryIds: string[];
 	savedAt: number;

@@ -428,6 +428,7 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
     isCompacting, compactError, compactNotice, compactResult, displayModel: displayModelValue, modelSwitching, sessionStats,
     slashCommands, slashCommandsLoading, queuedMessages,
     notices, extensionDialog, waitingExtensionDialogCount, extensionCustomUi, waitingExtensionCustomUiCount, extensionStatuses, extensionWidgets, respondToExtensionUi, sendExtensionCustomInput, setNoticePaused,
+    taskPlanSeed,
     isAutoModelSelection,
     isAutoThinkingSelection,
     defaultModel,
@@ -2071,7 +2072,11 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
 
   const taskTrackerWidget = extensionWidgets.find((widget) => widget.key === TASK_TRACKER_WIDGET_KEY);
   const liveTaskPlan = parseTaskPlanLines(taskTrackerWidget?.lines);
-  const recoveredTaskPlan = taskPlanFromMessages(messages);
+  // Three views of one plan, and the chat window is the narrowest: `messages` is the loaded window,
+  // so a plan a long conversation wrote ten pages back is not in it, and the extension's live widget
+  // exists only once the runtime has built the session's wrapper. `taskPlanSeed` is the durable plan
+  // the session read recovered — the view that exists on the card's very first frame.
+  const recoveredTaskPlan = freshestTaskPlan(taskPlanFromMessages(messages), taskPlanSeed);
   // The live widget and the persisted `update_plan`/`advance_task` tool result are two views of the
   // same plan, and presence is not freshness: the widget published at `before_agent_start` is the
   // oldest view there is, so preferring it because it exists is the card that sat on step 1 while

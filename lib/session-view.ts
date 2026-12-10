@@ -28,6 +28,7 @@ import { projectTreeForResponse, toSummaryTree } from "./project-tree.ts";
 import { flattenSessionTree, type SessionTreeWireNode } from "./session-tree-wire.ts";
 import { attachTranscriptNotices, readSessionTranscriptNotices, type NoticeModelLookup } from "./transcript-notices-server.ts";
 import { sideOwnEntries } from "./side-session.ts";
+import { taskPlanFromSessionEntries } from "./task-tracker/plan.ts";
 import type { SessionEntry } from "./types.ts";
 
 export type SessionViewMode = "detail" | "context" | "stats";
@@ -102,6 +103,16 @@ export interface SessionViewPayload {
   tools?: string[];
   header?: Record<string, unknown> | null;
   sessionName?: string | null;
+  /**
+   * The durable Task Progress plan: the newest `pi-desk-task-plan` entry (or the `update_plan` /
+   * `advance_task` tool result a pre-entry session carries), read over the entries in this process.
+   * The card above the composer used to learn the plan only from the task-tracker extension's live
+   * widget, and that widget exists only once the runtime has built the session's wrapper and the
+   * extension has activated — 5 to 10 seconds on a cold open. The card printed `0/0` for all of it.
+   * The plan is a durable session entry, so the session read answers it beside the tree and the
+   * stats, and the card paints the plan on its first frame.
+   */
+  taskPlan?: unknown;
 
   // context
   noticesContext?: unknown;
@@ -236,5 +247,8 @@ export function buildSessionViewPayload(
     ? readSubagentRun(entries as never, String((header as { id?: unknown }).id ?? ""), identity.sessionFile ?? "")
     : null;
   payload.tools = readSubagentSessionResources(entries as never)?.tools ?? readSessionToolSelection(entries as never);
+  // Walked backwards over entries this projection already holds in memory: the newest plan is at the
+  // tail, so the scan stops on the first hit. No extra read, no extra transfer beyond the plan JSON.
+  payload.taskPlan = taskPlanFromSessionEntries(entries as never);
   return payload;
 }

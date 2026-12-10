@@ -29,6 +29,7 @@ import { readSubagentRun, readSubagentSessionResources, SUBAGENT_META_TYPE } fro
 import { readSessionToolSelection } from "@/lib/session-tool-selection";
 import { jsonResponse } from "@/lib/json-response";
 import { isChatFolderPath } from "@/lib/chat-workspace";
+import { taskPlanFromSessionEntries, type TaskPlan } from "@/lib/task-tracker/plan";
 import { samePath } from "@/lib/paths";
 import { moveFolderToTrash } from "@/lib/trash";
 import { replaceFileAtomicSync } from "@/lib/atomic-file";
@@ -96,6 +97,10 @@ export async function GET(
     type SessionHeaderLite = { id: string; cwd?: string; timestamp: string; parentSession?: string };
     let subagent: ReturnType<typeof readSubagentRun> = null;
     let toolNames: string[] | undefined;
+    // The plan the Task Progress card shows. It is a durable session entry, so the session read can
+    // answer it; making the card wait for the extension's live widget is the `0/0` that sat on
+    // screen for the 5 to 10 seconds a cold session open takes.
+    let taskPlan: TaskPlan | null = null;
 
     if (liveRpc) {
       const view = await requestRuntimeSessionView(id, {
@@ -123,6 +128,7 @@ export async function GET(
       header = (view.header as SessionHeaderLite | null) ?? null;
       subagent = view.subagent as typeof subagent;
       toolNames = view.tools;
+      taskPlan = (view.taskPlan as TaskPlan | null | undefined) ?? null;
     } else {
       const sm = openSessionManager(resolvedPath!);
       perf?.span("open");
@@ -162,6 +168,7 @@ export async function GET(
       subagent = header ? readSubagentRun(entries as never, header.id, filePath) : null;
       toolNames = readSubagentSessionResources(entries as never)?.tools
         ?? readSessionToolSelection(entries as never);
+      taskPlan = taskPlanFromSessionEntries(entries as never);
     }
     perf?.span("tree");
 
@@ -220,6 +227,7 @@ export async function GET(
         context,
         stats,
         totalActiveMs,
+        ...(taskPlan ? { taskPlan } : {}),
         ...(contextUsage ? { contextUsage } : {}),
         ...(toolNames !== undefined ? { toolNames } : {}),
         ...(wrapperRebuilt ? { wrapperRebuilt: true } : {}),
@@ -237,7 +245,7 @@ export async function GET(
         context,
         stats,
         totalActiveMs,
-        ...(contextUsage ? { contextUsage } : {}),
+        ...(taskPlan ? { taskPlan } : {}),
         ...(toolNames !== undefined ? { toolNames } : {}),
         ...(wrapperRebuilt ? { wrapperRebuilt: true } : {}),
       },
