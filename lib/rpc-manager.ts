@@ -832,8 +832,7 @@ export class AgentSessionWrapper {
   // moved, and what the watchdog has already done about the silence since.
   private lastProgressAt: number | null = null;
   private livenessTimer: ReturnType<typeof setInterval> | null = null;
-  private readonly livenessNoticeMs: number;
-  private readonly livenessAbortMs: number;
+  private readonly livenessNoticeMs: number;  private readonly livenessAbortMs: number;
   // A running tool or command is noticed on this slower clock and is never stalled away.
   private readonly livenessToolNoticeMs: number;
   // The one thing that ends a run in the tool/bash phases: a shell command with no bound.
@@ -887,6 +886,13 @@ export class AgentSessionWrapper {
     this.livenessAbortMs = options.liveness?.abortMs ?? RUN_STALL_ABORT_MS;
     this.livenessToolNoticeMs = options.liveness?.toolNoticeMs ?? RUN_TOOL_STALL_NOTICE_MS;
     this.livenessUnboundedCommandMs = options.liveness?.unboundedCommandMs ?? RUN_UNBOUNDED_COMMAND_MS;
+    // The clocks a caller *named*, kept apart from the resolved defaults. A wrapper's own value is a
+    // decision about that session (the supervisor's evaluator passes zeros: a coordinator's judge is not
+    // a conversation to watch), while the Settings › Supervisor numbers are the installation's default for
+    // every ordinary conversation, read live so a change takes effect on the next tick. A caller that
+    // named a clock is never overruled by the installation — and `0` is a named value meaning "never".
+    this.livenessNoticeOverride = options.liveness?.noticeMs ?? null;
+    this.livenessToolNoticeOverride = options.liveness?.toolNoticeMs ?? null;
     this.backgroundTasksEventBus = options.backgroundTasksEventBus;
     // The panel's way in: a host client on the bus this session's extensions were handed.
     // It costs two listeners and no lease — the extension arms no timers and builds no
