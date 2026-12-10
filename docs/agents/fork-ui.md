@@ -1429,7 +1429,9 @@ malformed output stays a blocker in the app's own words — unvalidated text is 
 evaluator's account. Pinned by the evaluator cases in `lib/agent-supervisor.test.mjs`.
 
 **A run held by a command with no bound is ended by the coordinator, and the instruction follows the
-run.** A stalled trigger has a third outcome: `{"decision":"BLOCKED",…, "intervention":"stop_run"}`. The
+run.** A stalled trigger has a third outcome: a confirmed `BLOCKED` for a run the liveness layer reports as
+held by a command with no bound (`intervention: "stop_run"` asks for it explicitly; a BLOCKED verdict
+without the field is enough, and `CONTINUE` is what protects the command). The
 report it answers is a worker told to run `sleep 900 && echo woke-up` in the foreground: the evaluator
 confirmed it stuck, and the supervisor's instruction sat in the composer's queue for the whole length of
 the command — **pi consumes steering only between tool calls**, so a steer into a run a tool call holds is
@@ -1440,16 +1442,34 @@ a retry backoff), so the only primitive is a run-level abort, and that is the re
 queued before the kill is handed back to the reader's composer.
 
 The evaluator keeps no hand. It stays the read-only judge (`PRESET_READ_ONLY`), and
-`readSupervisorIntervention` narrows its field to `"stop_run"` or `"none"` — a model that improvises a
-value reaches nothing. `stopUnboundedRun` in `lib/agent-supervisor.ts` owns the decision and every gate on
-it: the **liveness layer's own** `unboundedCommand` fact (read from the call's arguments in
-`lib/command-timeout.ts`, so a **bounded** build, test suite or e2e run is never a stop candidate, exactly
-as `lib/agent-run-liveness.ts` keeps the stall abort from ever reaching a tool), the per-conversation
+`readSupervisorIntervention` narrows its `intervention` field to `"stop_run"` / `"none"` — a model that
+improvises a value reaches nothing. **That field is a request and never the unlock**: `stopUnboundedRun`
+ends the run on a confirmed `BLOCKED` for a stalled trigger whose liveness read says `unboundedCommand`,
+because the evaluator is a model copying a JSON example and a missing field must not strand a locked
+worker. Measured, and the reason this is written down: a real `sleep 900 && echo woke-up` run answered
+`{"decision":"BLOCKED","reason":…, "prompt":…}` — a correct verdict, written for a locked command, with no
+`intervention` key at all — and the coordinator ended nothing. What the evaluator decides, and alone, is
+`CONTINUE`: the command is doing useful work (a build, a test suite, the watch mode the task asked for), so
+nothing is ended and nothing is sent — and a **bounded** command is never a stop candidate at all, however
+the evaluator answers, which is the same rule `lib/agent-run-liveness.ts` states for the watchdog's own
+abort (docs/agents/runtime.md, "The watchdog that says 'no progress for Ns'"). The remaining gates are
+`stopUnboundedRun`'s: the per-conversation
 budget (`DEFAULT_SUPERVISOR_MAX_ABORTS` is one, `PI_WEB_SUPERVISOR_MAX_ABORTS=0` removes the ability — a
 kill that keeps re-ending a re-issued command is worse than the hang it began with), the host's **granted**
-`canAbort` (wired in `lib/rpc-manager.ts` for supervised project conversations; a host that omits it is
-never stopped, and a refusal is always a log sentence, never silence), and a run that ended while the
-evaluator was reading it, which is not ended again.
+stop, and a run that ended while the evaluator was reading it, which is not ended again.
+
+**The stop's gate is recorded at the notice, never re-derived.** `isSupervisorAbortable()` reads
+`stallUnboundedCommand`, which the watchdog stores from the same `toolWatch()` read that justified the
+escalation. `toolWatch()` answers for the instant it is called, and the evaluator replies a minute later:
+a tool batch that moved on in that minute closes a re-derived gate on a run still held by the command the
+escalation was opened for, and the stop quietly never happens — a TOCTOU that reads as "the supervisor
+ignored a stuck worker". The host's half is **both** capabilities: `canAbort` and `abort` are required
+together, the call is never optional-chained (a host that grants `canAbort` and ships no `abort` used to
+optional-chain into nothing while the coordinator logged a stop it had not made and armed an instruction
+for a run that was never released), and `abortRunForSupervisor` **rejects** for a run that is not in flight
+for the same reason — a no-op that answers success is a false log line. Every refusal prints the gate state
+(`running=… abordable=… budget=n/1`), because "the coordinator didn't come out" has to be answerable from
+the runtime's log alone.
 
 Two shapes make the kill safe, and both are easy to lose in a later refactor. **`abortRunForSupervisor` is
 not the reader's Stop**: it takes none of `abort`'s user-facing side effects — no `forceShutdownOnIdle`

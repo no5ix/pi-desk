@@ -838,6 +838,12 @@ export class AgentSessionWrapper {
   private readonly livenessUnboundedCommandMs: number;
   // The silence the `agent_stalled` notice of this run reported, 0 for none sent.
   private stallNotifiedMs = 0;
+  // The liveness layer's `unboundedCommand` fact as of the notice that opened the escalation. The
+  // supervisor's stop is offered on this record and never re-derived: `toolWatch()` answers for the instant
+  // it is called, and the evaluator replies a minute after the notice, so a tool event that moved on in
+  // that minute would close the gate on a run still held by the command the escalation was opened for -
+  // and the stop would quietly never happen.
+  private stallUnboundedCommand = false;
   // The watchdog already stopped this run; a second abort is never sent.
   private stallAborted = false;
   private awaitingInputSince: number | null = null;
@@ -1096,8 +1102,7 @@ export class AgentSessionWrapper {
    * says the same (`lib/agent-run-liveness.ts`: the stall abort must never reach a tool).
    */
   isSupervisorAbortable(): boolean {
-    if (!this._alive || this.closing || !this.isRunning()) return false;
-    return this.toolWatch().unboundedCommand === true;
+    return this._alive && !this.closing && this.isRunning() && this.stallUnboundedCommand === true;
   }
 
   /**
@@ -1123,7 +1128,11 @@ export class AgentSessionWrapper {
    */
   async abortRunForSupervisor(reason: string): Promise<void> {
     if (!this._alive || this.closing) throw new Error("the session is closing");
-    if (!this.isRunning()) return;
+    // A stop asked for a run that is not in flight is a rejected request, not a silent success: the
+    // coordinator arms the worker's instruction the moment it asks, so a stop that no-oped would leave a
+    // prompt shipped for a run that was never released - "the coordinator didn't come out", with a log
+    // line claiming it did.
+    if (!this.isRunning()) throw new Error("the run is not in flight");
     // A post-run compaction predicted for the killed run is moot, exactly as it is for a Stop.
     this.postRunCompactionGuard = false;
     this.extensionUiAbortController.abort(new DOMException(`Supervisor ended the run: ${reason}`, "AbortError"));
@@ -1162,6 +1171,7 @@ export class AgentSessionWrapper {
     this.lastProgressAt = Date.now();
     this.stallNotifiedMs = 0;
     this.stallAborted = false;
+    this.stallUnboundedCommand = false;
   }
 
   /** A run ended: drop its clock, so an idle session reports no silence at all. */
@@ -1169,6 +1179,7 @@ export class AgentSessionWrapper {
     this.lastProgressAt = null;
     this.stallNotifiedMs = 0;
     this.stallAborted = false;
+    this.stallUnboundedCommand = false;
   }
 
   /**
@@ -1243,6 +1254,9 @@ export class AgentSessionWrapper {
     const seconds = Math.round(verdict.noProgressMs / 1000);
     if (verdict.kind === "notice") {
       this.stallNotifiedMs = verdict.noProgressMs;
+      // Recorded for the supervisor's stop: the gate that opens the escalation is the gate allowed to
+      // close the run, read at the moment the escalation was justified.
+      this.stallUnboundedCommand = watch.unboundedCommand === true;
       const threshold = verdict.phase === "tool" || verdict.phase === "bash"
         ? `tool notice ${Math.round(this.livenessToolNoticeMs / 1000)}s`
         : `abort ${this.livenessAbortMs > 0 ? `at ${Math.round(this.livenessAbortMs / 1000)}s` : "disabled"}`;
@@ -5522,11 +5536,11 @@ async function runSupervisorEvaluator(
       "Use your read-only tools to inspect the worker's session JSONL. Identify the original user request, the latest work and decisions, and whether the worker can safely continue. Inspect relevant project files or Git state when necessary. Do not modify files, run commands, change Git state, or communicate with the worker.",
       'If trigger.kind is "blocked", challenge the worker\'s claim: ordinary engineering choices should be made autonomously using the existing architecture and project conventions. Return BLOCKED only when a genuine human decision, authorization, or unavailable external dependency is required.',
       'If trigger.kind is "stalled", distinguish a genuinely stuck model/preflight/MCP wait from a legitimate long-running tool or command. A tool doing useful work needs nothing: that answer is CONTINUE. A long build, test suite or e2e run needs nothing either — its length is not a hang. When the worker does need a new instruction, return BLOCKED and put that instruction in "prompt".',
-      'A run is **locked**, not slow, when trigger.unboundedCommand is true: the worker is inside a shell command with no timeout that nothing will ever stop, so no message can reach it and it can only be released from outside. If that is what you find, add "intervention":"stop_run" — that is a recommendation only, and the coordinator decides, gates it (it ends a run solely for a command its own liveness read sees as unbounded) and budgets it to once per conversation.',
+      'A run is **locked**, not slow, when trigger.unboundedCommand is true: the worker is inside a shell command with no timeout that nothing will ever stop, so no message can reach it and it can only be released from outside. On a locked run a BLOCKED verdict ends that command — the coordinator has the liveness facts and acts on them, so do not expect your prompt to arrive while the run is held. Only your CONTINUE keeps the command running, so answer CONTINUE when the command is doing useful work (a build, a test suite, a watch mode the task asked for) and BLOCKED when the worker is stuck behind it.',
       "Return exactly one JSON object and no Markdown:",
-      '{"decision":"CONTINUE"} - the worker is not blocked and can finish the original task on its own. Nothing at all is sent to it, so add nothing beyond an optional one-sentence "note".',
-      '{"decision":"BLOCKED","reason":"The input, authorisation, or external dependency that genuinely blocks the worker.","prompt":"What you advise next: what the worker could do without the missing input, and the one short question to put to the user.","intervention":"none"}',
-      '{"decision":"BLOCKED","reason":"...","prompt":"...","intervention":"stop_run"} - only for a stalled run a command with no bound is holding: the coordinator ends that run and then sends the worker your "prompt" with the call it ended named, so write "prompt" as the instruction a worker needs the moment its command is gone — above all, do not re-issue that command in the foreground.',
+      '{"decision":"CONTINUE"} - the worker is not blocked and can finish the original task on its own. Nothing at all is sent to it and nothing is ended, so add nothing beyond an optional one-sentence "note".',
+      '{"decision":"BLOCKED","reason":"The input, authorisation, or external dependency that genuinely blocks the worker.","prompt":"What you advise next: what the worker could do without the missing input, and the one short question to put to the user."}',
+      'On a stalled, locked run (trigger.unboundedCommand is true) that BLOCKED answer is what releases the worker: the coordinator ends the command and sends the worker your "prompt" with the call it ended named. Write "prompt" as the instruction a worker needs the moment its command is gone — above all, do not re-issue that command in the foreground. Add "intervention":"stop_run" to say so explicitly; leaving the field out changes nothing on a locked run, and "intervention":"none" is for a blocker on a run that is not locked.',
       "Your decision is recorded in the runtime's log and read from your own session. On a blocked marker the coordinator sends the worker nothing — its own last reply already asked the user for what it needs, so write the reason and the advice for the reader. On a stalled run that ends in a coordinator stop, your \"prompt\" is sent to the worker, so write it as an instruction it can act on.",
       "Do not return CONTINUE to be agreeable: CONTINUE means the worker needs nothing from the supervisor. Do not return BLOCKED for an ordinary engineering choice you can make yourself.",
     ].join("\n");

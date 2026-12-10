@@ -240,11 +240,14 @@ export type SupervisorEvaluationResult =
   /** A genuine blocker, confirmed by the evaluator: its reason and the instruction it proposes. Both
    *  go to the log; the coordinator sends neither of them to the worker.
    *
-   *  `intervention` is a **recommendation about the run**, not an order: `"stop_run"` asks the coordinator
-   *  to end a run held by a command nothing will stop. The coordinator keeps every gate — it is honoured
-   *  only for a `stalled` trigger whose own liveness read says `unboundedCommand`, it is budgeted, and the
-   *  evaluator is never handed the abort itself, because a read-only judge is what makes its verdict usable
-   *  as evidence. Absent means `"none"`. */
+   *  `intervention` is the evaluator's **request about the run**: `"stop_run"` asks the coordinator to end
+   *  a run a command with no bound is holding, `"none"` declines to ask, and absent means it named no
+   *  opinion. It is never what unlocks the ability — the coordinator acts on a stalled run whose liveness
+   *  read says `unboundedCommand` and whose verdict is BLOCKED, because the evaluator is a model copying a
+   *  JSON example and a missing field must not strand a locked worker. What the evaluator decides, and
+   *  alone, is `CONTINUE`: the command is doing useful work, so nothing is ended and nothing is sent. The
+   *  evaluator is never handed the stop itself — a read-only judge is what makes its verdict usable as
+   *  evidence, and every gate (bounded call, budget, the host's granted stop) lives in `stopUnboundedRun`. */
   | { kind: "blocked"; reason: string; instruction: string; intervention?: "stop_run" | "none" };
 
 /** The run that has just ended, as the supervisor needs it. */
@@ -425,17 +428,28 @@ function canSend(host: SupervisorHost): boolean {
 /**
  * Whether this conversation's run may be ended by the coordinator.
  *
- * A host with no `canAbort` answers `false`: the ability is granted by the wiring, and a conversation
- * the wiring has not armed (a chat, a side chat, a subagent run, a test host) is one the coordinator
- * never kills.
+ * Both halves are required. A host that answers `canAbort` and ships no `abort` is a wiring bug that used
+ * to fail silently — the coordinator optional-chained the call, logged a stop it had not made, armed an
+ * instruction for a run that was never released, and the reader saw exactly one thing: nothing. A host
+ * with no `canAbort` at all is a conversation the wiring has not armed (a chat, a side chat, a subagent
+ * run, a test host), and the coordinator never stops it.
  */
 function canAbort(host: SupervisorHost): boolean {
-  if (!host.canAbort) return false;
+  if (!host.canAbort || !host.abort) return false;
   try {
     return host.canAbort();
   } catch {
     return false;
   }
+}
+
+/** The gate state, in the sentence a reader reads when a stop did not happen. */
+function stopGates(entry: SupervisionEntry, env: SupervisorEnv, host: SupervisorHost): string {
+  let running = false;
+  try { running = host.isRunning(); } catch { /* reported as not running */ }
+  let abordable = false;
+  try { abordable = canAbort(host); } catch { /* reported as not abordable */ }
+  return `running=${String(running)} abordable=${String(abordable)} budget=${String(entry.supervisorAborts)}/${String(env.maxAborts())}`;
 }
 
 function readAssistantText(host: SupervisorHost): string {
@@ -758,11 +772,14 @@ async function stopUnboundedRun(
   if (!host.isRunning()) {
     // The run ended while the evaluator was reading it. There is nothing to end, and the worker's own
     // next state decides what happens; a stop of a finished run would only recall the reader's queue.
-    env.log(`[supervisor] ${short}: the evaluator asked for the run to be ended and the run has already ended; nothing is ended.`);
+    env.log(`[supervisor] ${short}: the evaluator asked for the run to be ended and the run has already ended; nothing is ended (${stopGates(entry, env, host)}).`);
     return;
   }
   if (!canAbort(host)) {
-    env.log(`[supervisor] ${short}: the evaluator asked for the run to be ended and this conversation's host has no stop to give it; nothing is ended.`);
+    // Every reason this fires is a wiring fact, so the sentence names the state: a host that grants
+    // `canAbort` without `abort`, a wrapper that has stopped running, a conversation whose tool call the
+    // liveness layer no longer reports as unbounded. "The coordinator didn't come out" is answered here.
+    env.log(`[supervisor] ${short}: the evaluator asked for the run to be ended and this conversation grants no stop; nothing is ended (${stopGates(entry, env, host)}).`);
     return;
   }
   entry.supervisorAborts += 1;
@@ -774,7 +791,9 @@ async function stopUnboundedRun(
   };
   env.log(`[supervisor] ${short}: ending the run — ${describeHeldCall(trigger)} has no bound and the evaluator confirmed the worker is stuck (${String(entry.supervisorAborts)}/${String(env.maxAborts())} stop(s) used).`);
   try {
-    await host.abort?.(`${describeHeldCall(trigger)} had no bound; the supervisor ended the run`);
+    // Called directly, never optional-chained: `canAbort` has already proved `abort` exists, and a host
+    // that lies about it must fail into the catch below, not vanish.
+    await host.abort!(`${describeHeldCall(trigger)} had no bound; the supervisor ended the run`);
   } catch (error) {
     entry.pendingContinuation = null;
     env.log(`[supervisor] ${short}: the coordinator's stop failed: ${error instanceof Error ? error.message : String(error)}`);
@@ -987,14 +1006,21 @@ function runSupervisorEvaluator(
       // session carries the full read.
       //
       // One case is not a report to the reader, because there is no reader inside the run: a **stalled**
-      // trigger whose run a command nothing will stop is holding, and whose evaluator answered
-      // `intervention: "stop_run"`. Nothing reaches that worker while the command runs — a steer parks
-      // behind the tool call for its whole life — so the coordinator ends the run and the instruction
-      // follows it as a fresh prompt. Every gate lives in `stopUnboundedRun`: the liveness layer's own
-      // `unboundedCommand` fact, the per-conversation budget, and the host's granted stop.
-      const wantsStop = trigger.kind === "stalled"
-        && trigger.unboundedCommand === true
-        && result.intervention === "stop_run";
+      // trigger whose run a command nothing will stop is holding. Nothing can reach that worker while the
+      // command runs — a steer parks behind the tool call for its whole life — so the coordinator ends the
+      // run and the instruction follows it as a fresh prompt.
+      //
+      // The gate is the coordinator's own knowledge, never the evaluator's vocabulary. The evaluator is
+      // asked for one JSON object and reports `intervention` when it wants the run ended, but it is a
+      // model copying an example shape: answer it a `{"decision":"BLOCKED","reason":…, "prompt":…}` template
+      // and `intervention` is often simply absent, which made a confirmed blocker on a locked run end
+      // nothing — the report "I tested the unbounded command and the coordinator didn't come out". The
+      // coordinator already knows the run is locked: `unboundedCommand` is the liveness layer's fact, read
+      // from the call's arguments. So **a confirmed BLOCKED on a locked run is a stop**, and what the
+      // evaluator keeps is the veto that matters: `CONTINUE` — its considered verdict that the command is
+      // doing useful work — ends nothing, and a bounded command is never a stop at all.
+      const runIsLocked = trigger.kind === "stalled" && trigger.unboundedCommand === true;
+      const wantsStop = runIsLocked && result.kind === "blocked";
       if (wantsStop) {
         await stopUnboundedRun(entry, env, trigger, result);
         return;
@@ -1002,7 +1028,7 @@ function runSupervisorEvaluator(
       if (result.intervention === "stop_run") {
         // The evaluator asked for a stop the coordinator does not give on this trigger. Named, because the
         // reader's next question is why a worker that looked stuck kept running.
-        env.log(`[supervisor] ${shortSession(host.sessionId)}: the evaluator recommended ending the run and the coordinator keeps it: the stop belongs to a stalled run a command with no bound is holding (${trigger.kind}).`);
+        env.log(`[supervisor] ${shortSession(host.sessionId)}: the evaluator recommended ending the run and the coordinator keeps it: the stop belongs to a stalled run a command with no bound is holding (${trigger.kind}${result.kind === "continue" ? ", and the evaluator found the worker able to continue" : ""}).`);
       }
       env.log(`[supervisor] ${shortSession(host.sessionId)}: evaluator confirmed a genuine blocker: ${result.reason} · instruction: ${result.instruction} · nothing is sent to the worker.`);
     })
