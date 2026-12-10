@@ -657,15 +657,65 @@ export function noteSupervisorSwitchChanged(
   evaluateSupervision(entry, env, "the switch was turned on");
 }
 
-/** The conversation's wrapper is gone: its entry and its timer go with it. */
+/**
+ * The conversation's wrapper is gone: its entry and its timer go with it.
+ *
+ * One thing must not go with it: a **blocked escalation that is still pending**.
+ *
+ * The blocked window (`scheduleBlockedEscalation`) is a timer held by this entry, and the entry dies
+ * with the wrapper: a page's release on switch (the five-second grace), the ten-minute idle timeout, the
+ * memory valve. So the reader's "Blocked marker: wait for user" threshold was honoured only while they
+ * kept the worker's page open. Leave the conversation mid-window and the window was cancelled in silence
+ * — no evaluator session, no verdict, and not one log line to answer "why is there no evaluator session
+ * for this worker?". Measured: a worker whose reply ended on the blocked marker at 20:45:49, the reader
+ * opening another conversation at 20:46:05, and that worker never owning an evaluator row while the
+ * conversation tested next did.
+ *
+ * The window cannot outlive the entry that owns it, because the evaluator is reached through this
+ * conversation's host. So the moment the conversation closes is the last moment the escalation can be
+ * honoured, and a reader who walked away is not the user input the window waits for — that signal is
+ * `noteSupervisedUserInput`, taken when they send a prompt. The evaluator is therefore opened now, and
+ * every reason not to open one is named in the log. A released worker is inspectable: the evaluator reads
+ * its transcript from its session file (`runSupervisorEvaluator` in `lib/rpc-manager.ts`), and the
+ * coordinator's row into a closed conversation is refused by the host's own alive check, so the verdict
+ * stays in the evaluator's kept session — the row the reader came looking for.
+ */
 export function releaseSupervisedSession(sessionId: string): boolean {
   const store = supervisionStore();
   const entry = store.sessions.get(sessionId);
   if (!entry) return false;
+  const blockedPending = entry.blockedTimer !== null;
   cancelFollowUp(entry);
   cancelBlockedWait(entry);
   store.sessions.delete(sessionId);
+  if (blockedPending) escalateBlockedAtRelease(entry);
   return true;
+}
+
+/**
+ * Give a blocked worker its evaluator as its conversation closes, naming every reason it does not get one.
+ *
+ * This is the last checkpoint the escalation has, so it is also the last moment the reader's question can
+ * be answered from the log alone.
+ */
+function escalateBlockedAtRelease(entry: SupervisionEntry): void {
+  const env = resolveSupervisorEnv();
+  const host = entry.host;
+  const short = shortSession(host.sessionId);
+  if (!env.enabled()) {
+    env.log(`[supervisor] ${short}: the blocked window closed with the conversation and the installation's switch is off, no evaluator.`);
+    return;
+  }
+  if (!supervisorOn(host)) {
+    env.log(`[supervisor] ${short}: the blocked window closed with the conversation and its switch is off, no evaluator.`);
+    return;
+  }
+  if (!readAssistantText(host).includes(SUPERVISOR_BLOCKED_MARKER)) {
+    env.log(`[supervisor] ${short}: the blocked window closed with the conversation, the latest reply no longer carries the blocked marker, no evaluator.`);
+    return;
+  }
+  env.log(`[supervisor] ${short}: the conversation closed with the blocked window open, opening the evaluator.`);
+  runSupervisorEvaluator(entry, { kind: "blocked" }, env);
 }
 
 /** Every supervised conversation: for the debug view and the tests, states and ages only. */
@@ -1075,7 +1125,14 @@ function runSupervisorEvaluator(
   void Promise.resolve()
     .then(() => host.evaluate(trigger))
     .then(async (result) => {
-      if (supervisionStore().sessions.get(host.sessionId) !== entry) return;
+      if (supervisionStore().sessions.get(host.sessionId) !== entry) {
+        // The conversation closed while its evaluator was reading it — the release path in
+        // `releaseSupervisedSession`, which opens the evaluator exactly when the worker's wrapper goes away.
+        // The verdict is real and the evaluator's kept session carries it; what is gone is a host to report
+        // to, and that is named in the log rather than left as silence after "opening the evaluator".
+        env.log(`[supervisor] ${shortSession(host.sessionId)}: its conversation closed during the evaluation; the verdict stays in the evaluator's session.`);
+        return;
+      }
       if (!env.enabled() || !supervisorOn(host)) return;
       if (result.kind === "none") {
         // No verdict. The coordinator has nothing to act on and invents nothing: the worker keeps its run,

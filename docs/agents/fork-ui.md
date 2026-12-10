@@ -1401,6 +1401,25 @@ must be answerable from the log, as the announcer's `supervisor-off` skip is. Pi
 cases in `lib/agent-supervisor.test.mjs`, which carries `blockedWaitMs` on the fake clock so a test never
 reads the machine's own Settings.
 
+**A closed conversation does not take a pending blocked window down with it.** The window is a timer held
+by the supervision entry, and the entry is destroyed with the wrapper — a page's release on switch (the
+five-second grace), the ten-minute idle timeout, the memory valve. Honouring the reader's threshold
+therefore lasted exactly as long as they kept the worker's page open: walk away mid-window and
+`releaseSupervisedSession` cancelled the window in silence, leaving no evaluator row, no verdict and no log
+line. Measured: a worker whose reply ended on `[PI_SUPERVISOR_BLOCKED]` at 20:45:49, the reader opening
+another conversation at 20:46:05, and that worker never owning an evaluator session while the test
+conversation opened next did. So `releaseSupervisedSession` hands the escalation to
+`escalateBlockedAtRelease` before the entry goes, and the evaluator is opened at the moment the conversation
+closes — the last moment it can be, because the evaluator is reached through that conversation's host. A
+reader who left is not the user input the window waits for (that is `noteSupervisedUserInput`, taken when
+they send a prompt), and the switch, the marker and the attempt budget are re-read on the way, each refusal
+a sentence in the log. This is why the evaluator's read of a **released** worker must not need a live
+wrapper: `runSupervisorEvaluator` in `lib/rpc-manager.ts` resolves the worker's session file through the
+path cache/scanner and its project from the session header (`readSessionHeader`), keeping the live wrapper
+only as the fast path for a conversation pi has not written a file for yet. A verdict that arrives after
+the host is gone is named in the log and stays in the evaluator's kept session — the row the reader is
+looking for — and the coordinator's row into a closed conversation is refused by the host's own alive check.
+
 **The evaluator session's store is a function, and its failure path is answered, not rethrown.** The
 worker's one reusable evaluator lives on `globalThis` behind `supervisorEvaluatorSessions()`. Read as a
 Map, the store throws `supervisorEvaluatorSessions.has is not a function` in the two places that must

@@ -54,7 +54,7 @@ import {
   type AgentToolWatch,
 } from "./agent-run-liveness";
 import { COMMAND_CEILING_MS, COMMAND_TIMEOUT_MS, shellToolCallHasBound } from "./command-timeout";
-import { cacheSessionPath, getLatestModelChange, getLatestResponseModel, getSessionListVersion, invalidateSessionListCache, invalidateSessionManagerCache, invalidateSessionPathCache, readLatestSessionEntryId, resolveSessionPath } from "./session-reader";
+import { cacheSessionPath, getLatestModelChange, getLatestResponseModel, getSessionListVersion, invalidateSessionListCache, invalidateSessionManagerCache, invalidateSessionPathCache, readLatestSessionEntryId, readSessionHeader, resolveSessionPath } from "./session-reader";
 import { readSupervisorEvaluatorRecord, resolveSupervisorEvaluatorFile, writeSupervisorEvaluatorRecord } from "./supervisor-evaluator-store.ts";
 import { supervisorNoticeMessage } from "./supervisor-notice.ts";
 import { computeLiveSessionTotalActiveMs } from "./session-timing";
@@ -5557,14 +5557,20 @@ async function runSupervisorEvaluator(
   workerSessionId: string,
   trigger: SupervisorEvaluationTrigger,
 ): Promise<SupervisorEvaluationResult> {
+  // The worker does not have to be alive. A **released** worker is exactly what a blocked escalation
+  // reaches now that a closed conversation opens its evaluator (`releaseSupervisedSession` in
+  // `lib/agent-supervisor.ts`), and the evaluation reads the transcript from the session file, never from
+  // the wrapper: resolving the file and the project through the scanner and the session header is enough.
+  // The live wrapper stays as the fast path for a conversation pi has not written a file for yet.
   const worker = getLiveRpcSession(workerSessionId);
-  if (!worker) {
-    return { kind: "none", reason: "The original worker session is no longer available." };
-  }
-
-  const workerSessionFile = await resolveSessionPath(workerSessionId) ?? persistRpcSessionFile(workerSessionId);
+  const workerSessionFile = (await resolveSessionPath(workerSessionId))
+    ?? (worker ? persistRpcSessionFile(workerSessionId) : null);
   if (!workerSessionFile) {
-    return { kind: "none", reason: "The worker's session history could not be persisted for read-only inspection." };
+    return { kind: "none", reason: "The worker's session history could not be found for read-only inspection." };
+  }
+  const workerCwd = worker?.cwd ?? readSessionHeader(workerSessionFile)?.cwd ?? null;
+  if (!workerCwd) {
+    return { kind: "none", reason: "The worker's project directory could not be read from its session header." };
   }
 
   let evaluator: AgentSessionWrapper | undefined;
@@ -5603,8 +5609,8 @@ async function runSupervisorEvaluator(
         internalRole: "supervisor-evaluator" as const,
       };
       startPromise = reopenFile
-        ? startRpcSession(record!.evaluatorSessionId, reopenFile, worker.cwd, evaluatorOptions)
-        : startRpcSession(`__supervisor_evaluator__${randomUUID()}`, "", worker.cwd, evaluatorOptions);
+        ? startRpcSession(record!.evaluatorSessionId, reopenFile, workerCwd, evaluatorOptions)
+        : startRpcSession(`__supervisor_evaluator__${randomUUID()}`, "", workerCwd, evaluatorOptions);
       const started = await Promise.race([startPromise, timedOut]);
       evaluator = started.session;
       await Promise.race([evaluator.waitUntilReady(), timedOut]);
@@ -5634,7 +5640,7 @@ async function runSupervisorEvaluator(
       "This session is the worker's own evaluator and may already hold earlier inspections of it: that history is context, not evidence. Judge the worker's transcript as it is now and answer on the trigger in front of you alone — a verdict you gave earlier does not carry over.",
       `Worker session ID: ${workerSessionId}`,
       `Worker session JSONL file: ${workerSessionFile}`,
-      `Project working directory: ${worker.cwd}`,
+      `Project working directory: ${workerCwd}`,
       `Escalation trigger: ${JSON.stringify(trigger)}`,
       "",
       "Use your read-only tools to inspect the worker's session JSONL. Identify the original user request, the latest work and decisions, and whether the worker can safely continue. Inspect relevant project files or Git state when necessary. Do not modify files, run commands, change Git state, or communicate with the worker.",
