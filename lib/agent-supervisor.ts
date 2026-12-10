@@ -675,23 +675,37 @@ function describeHeldCall(trigger: Extract<SupervisorEvaluationTrigger, { kind: 
 /**
  * The prompt a coordinator stop sends after it ended the run.
  *
- * This is the half that fixes the loop the kill alone would open. A worker whose command was ended from
- * under it will re-issue the same command — the task it was for has not changed — and the next run is
- * then held by the same unbounded call, which is a kill loop the reader watches twice. So the prompt
- * names the exact call that was ended, forbids the foreground re-issue, and names the two bounded ways
- * the work can go on (`bg_run`, an explicit `timeout`). Only then does it carry the evaluator's advice.
+ * **The evaluator's instruction is the payload.** The coordinator's job is to say what happened, in one
+ * paragraph the worker can trust, and then hand over the advice an independent read-only inspection of
+ * this conversation produced. It used to be the other way round: a long fixed template, with the
+ * evaluator's paragraph as its last section — so when its instruction arrived, the worker read boilerplate
+ * first, and when the parser had lost it, the worker read only boilerplate and a line saying
+ * "The evaluator returned no valid JSON decision". An instruction the evaluator wrote is never replaced
+ * by the coordinator's.
+ *
+ * The one thing the coordinator always contributes is the fact the evaluator cannot see: which call it
+ * ended, named by tool, command text and id. The bounded-re-issue rule is added only when the evaluator's
+ * own instruction did not already say it, because repeating a rule the worker was just given is noise that
+ * reads as two authorities.
+ *
+ * This is also the half that closes the loop a bare kill would open: a worker whose command was ended from
+ * under it re-issues the same command, because the task has not changed.
  */
 export function buildStallStopContinuation(
   result: Extract<SupervisorEvaluationResult, { kind: "blocked" }>,
   trigger: Extract<SupervisorEvaluationTrigger, { kind: "stalled" }>,
 ): string {
+  const coversTheEndedCall = /foreground|bg_run|\bbackground\b|timeout/i.test(result.instruction);
   return [
-    "Pi Supervisor coordinator: your run was ended by the supervisor, not by the user.",
-    `It was holding ${describeHeldCall(trigger)}: a shell command with no timeout that nothing was ever going to stop, so the conversation could not answer and a steering message could only park behind it.`,
-    "Do not re-issue that command in the foreground. If the work it was for is still needed, run it in the background (`bg_run`) or give the call an explicit `timeout`, so the conversation stays able to answer while it runs.",
-    `The evaluator's read of why this needed intervention: ${result.reason}`,
-    "Evaluator instruction:",
+    "Pi Supervisor coordinator: your run was ended by the supervisor, not by the user. It was holding "
+      + `${describeHeldCall(trigger)}: a shell command with no timeout that nothing was ever going to stop, `
+      + "so the conversation could not answer and a steering message could only park behind it.",
+    "Follow the evaluator's instruction below. An independent read-only inspection of this conversation wrote it for you, after the command was ended:",
     result.instruction,
+    ...(coversTheEndedCall ? [] : [
+      "The evaluator named no rule about the call that was ended, so take the coordinator's: do not re-issue that command in the foreground. If the work it was for is still needed, run it in the background (`bg_run`) or give the call an explicit `timeout`, so the conversation stays able to answer while it runs.",
+    ]),
+    `The evaluator's read of why the run needed ending: ${result.reason}`,
   ].join("\n\n");
 }
 
@@ -1028,7 +1042,7 @@ function runSupervisorEvaluator(
       if (result.intervention === "stop_run") {
         // The evaluator asked for a stop the coordinator does not give on this trigger. Named, because the
         // reader's next question is why a worker that looked stuck kept running.
-        env.log(`[supervisor] ${shortSession(host.sessionId)}: the evaluator recommended ending the run and the coordinator keeps it: the stop belongs to a stalled run a command with no bound is holding (${trigger.kind}${result.kind === "continue" ? ", and the evaluator found the worker able to continue" : ""}).`);
+        env.log(`[supervisor] ${shortSession(host.sessionId)}: the evaluator recommended ending the run and the coordinator keeps it: the stop belongs to a stalled run a command with no bound is holding (trigger ${trigger.kind}, verdict ${result.kind}).`);
       }
       env.log(`[supervisor] ${shortSession(host.sessionId)}: evaluator confirmed a genuine blocker: ${result.reason} · instruction: ${result.instruction} · nothing is sent to the worker.`);
     })

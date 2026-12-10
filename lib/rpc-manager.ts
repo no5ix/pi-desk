@@ -32,6 +32,7 @@ import {
   type SupervisorHost,
 } from "./agent-supervisor";
 import { getSupervisorTimeoutsSync } from "./supervisor-settings";
+import { parseSupervisorEvaluation, SUPERVISOR_BLOCKED_DEFAULT_INSTRUCTION } from "./supervisor-evaluation";
 import { conversationSupervisorEnabled } from "./session-ui-state-shared";
 import { readSessionUiState } from "./session-ui-state";
 import { backgroundTasksRunningCount } from "./background-tasks/running-index";
@@ -5410,58 +5411,12 @@ function supervisorEvaluatorSessions(): Map<string, PersistentSupervisorEvaluato
   return created;
 }
 
-/** The fallback instruction logged when the evaluator confirmed a blocker and named no next step. */
-const SUPERVISOR_BLOCKED_DEFAULT_INSTRUCTION = "Do the work that does not depend on the blocker, then ask the user one short question naming exactly what you need from them.";
-
 /**
- * The evaluator's recommendation about the **run**, narrowed to the two words the coordinator understands.
- *
- * The evaluator is read-only and stays read-only: `"stop_run"` is a report, and every gate on the actual
- * stop lives in `lib/agent-supervisor.ts` (`stopUnboundedRun` — the liveness layer's `unboundedCommand`
- * fact, the per-conversation budget, the host's granted stop). Anything it prints that is not exactly
- * `stop_run` means "no intervention", so a model that improvises a field can never reach a run.
+ * The evaluator's decision contract is parsed in `lib/supervisor-evaluation.ts`: the rules are the whole
+ * interface between a read-only judge and the coordinator, they are tested there against the shapes models
+ * actually print (a fenced object, an object inside prose, no object at all), and they must not substitute
+ * boilerplate for an instruction the evaluator really wrote.
  */
-function readSupervisorIntervention(value: unknown): "stop_run" | "none" {
-  return value === "stop_run" ? "stop_run" : "none";
-}
-
-/** Parse the evaluator's deliberately small, machine-readable decision contract. */
-function parseSupervisorEvaluation(text: string): SupervisorEvaluationResult {
-  const trimmed = text.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
-  const start = trimmed.indexOf("{");
-  const end = trimmed.lastIndexOf("}");
-  if (start < 0 || end <= start) {
-    return { kind: "blocked", reason: "The evaluator returned no valid JSON decision.", instruction: SUPERVISOR_BLOCKED_DEFAULT_INSTRUCTION };
-  }
-  try {
-    const value = JSON.parse(trimmed.slice(start, end + 1)) as Record<string, unknown>;
-    if (value.decision === "CONTINUE") {
-      // CONTINUE is the whole answer. A worker the evaluator finds able to finish the original task
-      // needs nothing, so there is no prompt to build and nothing is sent to it - the coordinator
-      // used to write one and steer it, which is a supervisor talking over a healthy conversation.
-      return { kind: "continue", note: typeof value.note === "string" ? value.note.trim().slice(0, 2_000) : "" };
-    }
-    if (value.decision === "BLOCKED") {
-      // A confirmed blocker is the decision the coordinator logs: the reason, and the evaluator's
-      // concrete instruction for what to do without the missing input. On a blocked trigger neither
-      // reaches the worker - the worker's own blocked reply is the thing that asked the user for the
-      // input. On a stalled trigger the worker is mid-run and has asked nobody for anything, so an
-      // instruction can reach it, and `intervention` is how the evaluator asks for the run to be ended
-      // first (the coordinator decides, gates and budgets that).
-      const reason = typeof value.reason === "string" && value.reason.trim()
-        ? value.reason.trim().slice(0, 2_000)
-        : "The evaluator confirmed the worker is blocked, without naming the input it needs.";
-      const instruction = typeof value.prompt === "string" && value.prompt.trim()
-        ? value.prompt.trim().slice(0, 20_000)
-        : SUPERVISOR_BLOCKED_DEFAULT_INSTRUCTION;
-      return { kind: "blocked", reason, instruction, intervention: readSupervisorIntervention(value.intervention) };
-    }
-  } catch {
-    // Malformed evaluator output is treated as a blocker, in the app's own words; the unvalidated
-    // text is never reported as the evaluator's account of the conversation.
-  }
-  return { kind: "blocked", reason: "The evaluator returned an invalid decision.", instruction: SUPERVISOR_BLOCKED_DEFAULT_INSTRUCTION };
-}
 
 /**
  * Run an independent, disposable evaluator in the worker's project context. Omitting model and

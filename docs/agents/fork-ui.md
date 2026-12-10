@@ -1497,6 +1497,23 @@ who switches the conversation off takes the armed instruction back. Pinned by th
 second", "a stop the wrapper refuses takes the armed instruction back" and the source markers that keep
 the narrow abort from growing back into the Stop path.
 
+The evaluator's answer is parsed in `lib/supervisor-evaluation.ts`, out of `lib/rpc-manager.ts`, because it
+is the whole interface between a read-only judge and a coordinator that ends runs, and because a model's
+output is not a format. The rules: take the JSON when it is there (a string-aware brace scan that accepts
+the first object carrying a `decision`, with `instruction` / `advice` accepted as aliases of `prompt`), and
+**take the prose when it is not** - a paragraph is a readable verdict, so it becomes the instruction, and
+only an empty answer falls back to `SUPERVISOR_BLOCKED_DEFAULT_INSTRUCTION`. Both halves are measured
+failures. `indexOf("{")` to `lastIndexOf("}")` died on an evaluator that quotes `{ "timeout": null }` in its
+prose, fences its object, or closes with a sentence, and the worker's prompt then read *"The evaluator's
+read of why this needed intervention: The evaluator returned no valid JSON decision."* while a precise
+instruction about the aborted command sat unread in the evaluator's own session. The prompt's shape follows
+from that: `buildStallStopContinuation` puts **the evaluator's instruction as the payload**, and keeps the
+coordinator's own words to the fact the evaluator cannot see - which call it ended, named by tool, command
+text and `toolCallId` - adding the bounded-re-issue rule only when the evaluator's instruction did not
+already state it, so the worker is never handed the same rule twice from two authorities. Pinned by
+`lib/supervisor-evaluation.test.mjs` (fenced, quoted-braces, prose-only, empty, unknown decision word) and
+the payload cases in `lib/agent-supervisor.test.mjs`.
+
 **A check that is owed needs a checkpoint that can reach it, and the SDK's `agent_settled` is not one.**
 The coordinator never re-asks on a timer of its own — that is the point of the owed check — so the
 conversation's wrapper owns the moments that ask, and it asks at every moment the conversation becomes
