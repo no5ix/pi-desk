@@ -22,11 +22,36 @@ import { getSupervisorTimeoutsSync } from "./supervisor-settings.ts";
  *    the independent evaluator at that run's end. A task count is published only while a lease is live,
  *    so a count left non-zero by a dead lease is never taken back — a blocked escalation deferred to a
  *    checkpoint that can never arrive is a blocked worker nobody ever evaluates.
+ *
+ * The coordinator owns one more thing, and it is the one part of it that touches the worker's work:
+ * **ending a run** (see `stopUnboundedRun`). A worker inside a shell command that nothing will ever
+ * stop is not idle, it is *held*: pi consumes steering only between tool calls, so a steer parks behind
+ * the command for its whole life and the conversation answers nothing — the reader sees a queued row and
+ * a composer locked for the length of the command. The wire protocol offers no per-tool-call cancel
+ * (`abort_bash` is the composer's `!` command, not a model tool call), so the only primitive is a
+ * run-level abort. The evaluator never holds it: it stays a read-only judge whose
+ * `intervention: "stop_run"` is a recommendation the coordinator may refuse. The coordinator acts only
+ * on a command its own liveness read can see is unbounded, at most `maxAborts()` times per conversation,
+ * and never as the reader's Stop: no composer-queue pause, no parked-prompt recall, no forced wrapper
+ * shutdown. The kill is half the fix; the instruction armed behind it is the half that stops the worker
+ * re-issuing the same command into the next run.
  */
 
 export const SUPERVISOR_COMPLETE_MARKER = "[PI_SUPERVISOR_COMPLETE]";
 export const SUPERVISOR_BLOCKED_MARKER = "[PI_SUPERVISOR_BLOCKED]";
 export const DEFAULT_SUPERVISOR_MAX_ATTEMPTS = 8;
+/**
+ * Runs the coordinator may end per conversation. One: a kill that did not unstick the worker is the
+ * reader's problem, not a second kill, and a loop that keeps re-ending a re-issued command is worse than
+ * the hang it started from. `PI_WEB_SUPERVISOR_MAX_ABORTS=0` takes the ability away entirely.
+ */
+export const DEFAULT_SUPERVISOR_MAX_ABORTS = 1;
+
+/** Resolved like the attempt budget: a reader can turn the coordinator's kill off, and cap it at five. */
+export function supervisorMaxAborts(env: NodeJS.ProcessEnv = process.env): number {
+  const value = Number(env.PI_WEB_SUPERVISOR_MAX_ABORTS);
+  return Number.isInteger(value) && value >= 0 && value <= 5 ? value : DEFAULT_SUPERVISOR_MAX_ABORTS;
+}
 
 const attempts = new Map<string, number>();
 const MAX_TRACKED_SESSIONS = 200;
@@ -172,14 +197,25 @@ export interface SupervisorHost {
   assistantText: () => string;
   /** Ask the conversation to continue: the supervisor's own prompt. */
   send: (prompt: string) => void;
-  /** Whether the worker is running. The coordinator asks it nothing today: the evaluator sends no
-   *  prompt on either answer, and the follow-up check reaches an idle conversation only. */
+  /** Whether the worker is running. The follow-up check never asks it (a check reaches an idle
+   *  conversation only); the coordinator's **stop** does, because a run to end is a run in flight. */
   isRunning: () => boolean;
   /** Queue a continuation into a running worker. Nothing steers today - a confirmed blocker is logged,
    *  never delivered - so this is the host's capability, not a coordinator prompt path. */
   steer: (prompt: string) => void;
   /** Start a temporary, independent read-only evaluator for this worker. */
   evaluate: (trigger: SupervisorEvaluationTrigger) => Promise<SupervisorEvaluationResult>;
+  /**
+   * Whether the coordinator may end this run: a run is in flight, the wrapper is alive, and what holds it
+   * is something nothing will ever stop. A host that does not answer is a host the coordinator never
+   * kills — the ability is granted by the wiring in `lib/rpc-manager.ts`, never assumed here.
+   */
+  canAbort?: () => boolean;
+  /**
+   * End the running run as the coordinator's intervention, not as the reader's Stop. Resolves once the run
+   * has unwound; a rejection goes to the log and the armed continuation is taken back.
+   */
+  abort?: (reason: string) => void | Promise<void>;
 }
 
 export type SupervisorEvaluationTrigger =
@@ -189,7 +225,11 @@ export type SupervisorEvaluationTrigger =
       phase: string;
       noProgressMs: number;
       waitingForMcp: boolean;
-      runningTool: { name: string; bounded: boolean | undefined } | null;
+      /** The call holding the run. `command` is the shell command text when there is one, truncated: it
+       *  is what a coordinator stop names to the worker, so the worker knows which call disappeared. */
+      runningTool: { name: string; bounded: boolean | undefined; command?: string } | null;
+      /** The ids of the calls the run holds, oldest first. The newest is the one a stop names. */
+      toolCallIds: string[];
       unboundedCommand: boolean;
     };
 
@@ -198,8 +238,14 @@ export type SupervisorEvaluationResult =
    *  `note` is the evaluator's own one-sentence account, for the log. */
   | { kind: "continue"; note: string }
   /** A genuine blocker, confirmed by the evaluator: its reason and the instruction it proposes. Both
-   *  go to the log; the coordinator sends neither of them to the worker. */
-  | { kind: "blocked"; reason: string; instruction: string };
+   *  go to the log; the coordinator sends neither of them to the worker.
+   *
+   *  `intervention` is a **recommendation about the run**, not an order: `"stop_run"` asks the coordinator
+   *  to end a run held by a command nothing will stop. The coordinator keeps every gate — it is honoured
+   *  only for a `stalled` trigger whose own liveness read says `unboundedCommand`, it is budgeted, and the
+   *  evaluator is never handed the abort itself, because a read-only judge is what makes its verdict usable
+   *  as evidence. Absent means `"none"`. */
+  | { kind: "blocked"; reason: string; instruction: string; intervention?: "stop_run" | "none" };
 
 /** The run that has just ended, as the supervisor needs it. */
 export interface SupervisorRunEnd {
@@ -220,6 +266,8 @@ export interface SupervisorEnv {
   /** The installation's master switch (`PI_WEB_SUPERVISOR=0` turns supervision off everywhere). */
   enabled: () => boolean;
   maxAttempts: () => number;
+  /** Runs this conversation may have ended by the coordinator. `0`: never end one. */
+  maxAborts: () => number;
   /** The pause between a run's end and the check it owed, as the old inline timer had. */
   followUpDelayMs: number;
   /** How long a owed check survives a conversation that never goes quiet. */
@@ -241,6 +289,7 @@ const SUPERVISION_ENV_DEFAULTS: SupervisorEnv = {
   now: () => Date.now(),
   enabled: () => supervisorEnabled(),
   maxAttempts: () => supervisorMaxAttempts(),
+  maxAborts: () => supervisorMaxAborts(),
   followUpDelayMs: SUPERVISION_FOLLOW_UP_DELAY_MS,
   maxWaitMs: SUPERVISION_MAX_WAIT_MS,
   blockedWaitMs: 5 * 60_000,
@@ -259,6 +308,7 @@ export function resolveSupervisorEnv(overrides: SupervisorEnvOverrides = {}): Su
     now: overrides.now ?? SUPERVISION_ENV_DEFAULTS.now,
     enabled: overrides.enabled ?? SUPERVISION_ENV_DEFAULTS.enabled,
     maxAttempts: overrides.maxAttempts ?? SUPERVISION_ENV_DEFAULTS.maxAttempts,
+    maxAborts: overrides.maxAborts ?? SUPERVISION_ENV_DEFAULTS.maxAborts,
     followUpDelayMs: overrides.followUpDelayMs ?? getSupervisorTimeoutsSync().turnFinishedMs,
     maxWaitMs: overrides.maxWaitMs ?? SUPERVISION_ENV_DEFAULTS.maxWaitMs,
     blockedWaitMs: overrides.blockedWaitMs ?? getSupervisorTimeoutsSync().blockedWaitMs,
@@ -279,6 +329,18 @@ interface SupervisionEntry {
   evaluatorRunning: boolean;
   /** Bound evaluator escalations independently of the existing recovery-attempt counter. */
   evaluatorAttempts: number;
+  /** Runs the coordinator has ended itself. The budget is what stops a kill loop. */
+  supervisorAborts: number;
+  /**
+   * The instruction the coordinator armed for this conversation when it ended a run held by an unbounded
+   * command. It is *armed*, never sent at the kill: the run has to unwind first, and a conversation is not
+   * able to take a prompt while it does (see `deliverPendingContinuation`).
+   *
+   * `claimed` marks the aborted run that was the coordinator's own. The first run end after the arming is
+   * the killed run — the abort the coordinator issued is what makes it — and a *later* aborted run end is
+   * the reader's Stop, which takes the instruction back.
+   */
+  pendingContinuation: { prompt: string; reason: string; at: number; claimed: boolean } | null;
 }
 
 interface SupervisionStore {
@@ -305,9 +367,11 @@ function supervise(host: SupervisorHost): SupervisionEntry {
     existing.blockedAt ??= null;
     existing.evaluatorRunning ??= false;
     existing.evaluatorAttempts ??= 0;
+    existing.supervisorAborts ??= 0;
+    existing.pendingContinuation ??= null;
     return existing;
   }
-  const entry: SupervisionEntry = { host, owed: null, timer: null, blockedTimer: null, blockedAt: null, evaluatorRunning: false, evaluatorAttempts: 0 };
+  const entry: SupervisionEntry = { host, owed: null, timer: null, blockedTimer: null, blockedAt: null, evaluatorRunning: false, evaluatorAttempts: 0, supervisorAborts: 0, pendingContinuation: null };
   store.sessions.set(host.sessionId, entry);
   while (store.sessions.size > MAX_SUPERVISED_SESSIONS) {
     const oldest = store.sessions.keys().next().value as string | undefined;
@@ -358,6 +422,22 @@ function canSend(host: SupervisorHost): boolean {
   }
 }
 
+/**
+ * Whether this conversation's run may be ended by the coordinator.
+ *
+ * A host with no `canAbort` answers `false`: the ability is granted by the wiring, and a conversation
+ * the wiring has not armed (a chat, a side chat, a subagent run, a test host) is one the coordinator
+ * never kills.
+ */
+function canAbort(host: SupervisorHost): boolean {
+  if (!host.canAbort) return false;
+  try {
+    return host.canAbort();
+  } catch {
+    return false;
+  }
+}
+
 function readAssistantText(host: SupervisorHost): string {
   try {
     return host.assistantText();
@@ -394,6 +474,12 @@ function finishSupervision(entry: SupervisionEntry, env: SupervisorEnv, reason: 
   cancelFollowUp(entry);
   cancelBlockedWait(entry);
   entry.owed = null;
+  if (entry.pendingContinuation) {
+    // The reader took the conversation back (or the switch went off, or the wait ran out): an instruction
+    // the coordinator armed for a run it ended is no longer the coordinator's to send.
+    entry.pendingContinuation = null;
+    env.log(`[supervisor] ${shortSession(entry.host.sessionId)}: the continuation the coordinator's stop armed is taken back: ${reason}.`);
+  }
   if (had) env.log(`[supervisor] ${shortSession(entry.host.sessionId)}: ${reason}.`);
 }
 
@@ -412,6 +498,17 @@ export function noteSupervisedRunEnd(run: SupervisorRunEnd, overrides: Superviso
   // Stop is the user taking the conversation back: nothing is owed for a run they interrupted, and a
   // check scheduled for one is taken back (the same rule `decideSupervision` applies to an abort).
   if (run.outcome === "aborted") {
+    if (entry.pendingContinuation && !entry.pendingContinuation.claimed) {
+      // Not the reader's Stop. This is the coordinator's own abort landing: the run it ended to release a
+      // command nothing would stop. Finishing supervision here is the bug the split exists for — the
+      // killed run would owe nothing, the instruction armed beside it would be taken back as if the
+      // reader had asked for the conversation, and the kill would leave the worker holding the same task
+      // with no word about why its command disappeared. Claimed so a *later* aborted run end — the reader
+      // pressing Stop on their own — is read as theirs and takes the instruction back.
+      entry.pendingContinuation.claimed = true;
+      deliverPendingContinuation(entry, env, "the coordinator ended the run");
+      return;
+    }
     finishSupervision(entry, env, "the run was stopped");
     return;
   }
@@ -530,13 +627,15 @@ export function releaseSupervisedSession(sessionId: string): boolean {
 }
 
 /** Every supervised conversation: for the debug view and the tests, states and ages only. */
-export function supervisionSnapshot(now = Date.now()): Record<string, { owed: boolean; owedForMs: number | null; scheduled: boolean }> {
-  const out: Record<string, { owed: boolean; owedForMs: number | null; scheduled: boolean }> = {};
+export function supervisionSnapshot(now = Date.now()): Record<string, { owed: boolean; owedForMs: number | null; scheduled: boolean; supervisorAborts: number; pendingContinuation: boolean }> {
+  const out: Record<string, { owed: boolean; owedForMs: number | null; scheduled: boolean; supervisorAborts: number; pendingContinuation: boolean }> = {};
   for (const [sessionId, entry] of supervisionStore().sessions) {
     out[sessionId] = {
       owed: entry.owed !== null,
       owedForMs: entry.owed ? Math.max(0, now - entry.owed.at) : null,
       scheduled: entry.timer !== null || entry.blockedTimer !== null,
+      supervisorAborts: entry.supervisorAborts,
+      pendingContinuation: entry.pendingContinuation !== null,
     };
   }
   return out;
@@ -549,6 +648,141 @@ export function clearAllSupervision(): number {
   for (const entry of store.sessions.values()) { cancelFollowUp(entry); cancelBlockedWait(entry); }
   store.sessions.clear();
   return count;
+}
+
+/** The call a coordinator stop names, in the worker's own words. */
+function describeHeldCall(trigger: Extract<SupervisorEvaluationTrigger, { kind: "stalled" }>): string {
+  const tool = trigger.runningTool?.name || "a tool";
+  const command = trigger.runningTool?.command ? ` — \`${trigger.runningTool.command}\`` : "";
+  const callId = trigger.toolCallIds.length > 0 ? ` (call \`${trigger.toolCallIds[trigger.toolCallIds.length - 1]}\`)` : "";
+  return `the \`${tool}\` call${command}${callId}`;
+}
+
+/**
+ * The prompt a coordinator stop sends after it ended the run.
+ *
+ * This is the half that fixes the loop the kill alone would open. A worker whose command was ended from
+ * under it will re-issue the same command — the task it was for has not changed — and the next run is
+ * then held by the same unbounded call, which is a kill loop the reader watches twice. So the prompt
+ * names the exact call that was ended, forbids the foreground re-issue, and names the two bounded ways
+ * the work can go on (`bg_run`, an explicit `timeout`). Only then does it carry the evaluator's advice.
+ */
+export function buildStallStopContinuation(
+  result: Extract<SupervisorEvaluationResult, { kind: "blocked" }>,
+  trigger: Extract<SupervisorEvaluationTrigger, { kind: "stalled" }>,
+): string {
+  return [
+    "Pi Supervisor coordinator: your run was ended by the supervisor, not by the user.",
+    `It was holding ${describeHeldCall(trigger)}: a shell command with no timeout that nothing was ever going to stop, so the conversation could not answer and a steering message could only park behind it.`,
+    "Do not re-issue that command in the foreground. If the work it was for is still needed, run it in the background (`bg_run`) or give the call an explicit `timeout`, so the conversation stays able to answer while it runs.",
+    `The evaluator's read of why this needed intervention: ${result.reason}`,
+    "Evaluator instruction:",
+    result.instruction,
+  ].join("\n\n");
+}
+
+/**
+ * Release the instruction the coordinator armed when it ended a held run.
+ *
+ * Two rules the shape of the wire forces, and both are why this is an armed state and not a send:
+ *
+ *  - **After the run, never into it.** pi consumes steering only between tool calls, so a message queued
+ *    before the kill is exactly the thing that cannot reach a run held by a tool call — and `abort`
+ *    recalls parked prompts to the composer (`recallParkedPrompts` in `lib/rpc-manager.ts`), so a
+ *    steer-then-abort order hands the evaluator's instruction back to the reader's composer. The stop
+ *    arms the prompt; this function sends it as a fresh prompt once the conversation can take one.
+ *  - **At a checkpoint, never on a timer of the coordinator's own.** Every other continuation the
+ *    supervisor sends is taken at a moment the conversation became able to accept it (`noteConversationQuiet`,
+ *    the extension's frames, a run's end). A kill's continuation obeys the same rule, so the wrapper's
+ *    run-end report and its quiet report are what deliver it, with the switch re-read live at that instant.
+ *
+ * Returns whether the conversation was given the prompt. `false` keeps it armed for the next checkpoint.
+ */
+function deliverPendingContinuation(
+  entry: SupervisionEntry,
+  env: SupervisorEnv,
+  why?: string,
+): boolean {
+  const pending = entry.pendingContinuation;
+  if (!pending) return false;
+  const host = entry.host;
+  if (!env.enabled()) {
+    entry.pendingContinuation = null;
+    env.log(`[supervisor] ${shortSession(host.sessionId)}: the installation's switch is off, so the continuation armed by the coordinator's stop is dropped.`);
+    return false;
+  }
+  if (!supervisorOn(host)) {
+    entry.pendingContinuation = null;
+    env.log(`[supervisor] ${shortSession(host.sessionId)}: the conversation's switch is off, so the continuation armed by the coordinator's stop is dropped.`);
+    return false;
+  }
+  if (host.isRunning()) return false;
+  if (!canSend(host)) {
+    if (why) env.log(`[supervisor] ${shortSession(host.sessionId)}: the continuation the coordinator's stop armed cannot be sent after ${why}; it stays armed.`);
+    return false;
+  }
+  entry.pendingContinuation = null;
+  host.send(pending.prompt);
+  env.log(`[supervisor] ${shortSession(host.sessionId)}: the coordinator's stop released the run, and the evaluator's instruction went to the worker.`);
+  return true;
+}
+
+/**
+ * End a run that a command nothing will stop is holding, and arm what the worker is told next.
+ *
+ * The gate is the whole safety of the ability, so it is the liveness layer's own fact and never the
+ * evaluator's opinion: `unboundedCommand` comes from the call's arguments (`lib/command-timeout.ts`,
+ * `lib/agent-run-liveness.ts`), and a **bounded** command is never ended however the evaluator answers —
+ * a twenty-minute build is a build, and the existing watchdog rule says the same. The evaluator only
+ * recommends; the coordinator decides, budgets, and logs the sentence the reader will ask for.
+ *
+ * The budget is the other half. One stop per conversation: a worker that re-issues the same command has
+ * answered the instruction, and the second hang is the reader's to judge, not a second kill.
+ */
+async function stopUnboundedRun(
+  entry: SupervisionEntry,
+  env: SupervisorEnv,
+  trigger: Extract<SupervisorEvaluationTrigger, { kind: "stalled" }>,
+  result: Extract<SupervisorEvaluationResult, { kind: "blocked" }>,
+): Promise<void> {
+  const host = entry.host;
+  const short = shortSession(host.sessionId);
+  if (env.maxAborts() <= 0) {
+    env.log(`[supervisor] ${short}: the evaluator asked for the run to be ended and the coordinator's stop is switched off (PI_WEB_SUPERVISOR_MAX_ABORTS=0); nothing is ended.`);
+    return;
+  }
+  if (entry.supervisorAborts >= env.maxAborts()) {
+    env.log(`[supervisor] ${short}: the coordinator's stop budget is used (${String(entry.supervisorAborts)}/${String(env.maxAborts())}); the run is the reader's to stop.`);
+    return;
+  }
+  if (!host.isRunning()) {
+    // The run ended while the evaluator was reading it. There is nothing to end, and the worker's own
+    // next state decides what happens; a stop of a finished run would only recall the reader's queue.
+    env.log(`[supervisor] ${short}: the evaluator asked for the run to be ended and the run has already ended; nothing is ended.`);
+    return;
+  }
+  if (!canAbort(host)) {
+    env.log(`[supervisor] ${short}: the evaluator asked for the run to be ended and this conversation's host has no stop to give it; nothing is ended.`);
+    return;
+  }
+  entry.supervisorAborts += 1;
+  entry.pendingContinuation = {
+    prompt: buildStallStopContinuation(result, trigger),
+    reason: result.reason,
+    at: env.now(),
+    claimed: false,
+  };
+  env.log(`[supervisor] ${short}: ending the run — ${describeHeldCall(trigger)} has no bound and the evaluator confirmed the worker is stuck (${String(entry.supervisorAborts)}/${String(env.maxAborts())} stop(s) used).`);
+  try {
+    await host.abort?.(`${describeHeldCall(trigger)} had no bound; the supervisor ended the run`);
+  } catch (error) {
+    entry.pendingContinuation = null;
+    env.log(`[supervisor] ${short}: the coordinator's stop failed: ${error instanceof Error ? error.message : String(error)}`);
+    return;
+  }
+  // The wrapper's own run-end and quiet reports are the checkpoints that deliver the instruction. Tried
+  // here as well because a run that was never really in flight can settle before either report arrives.
+  deliverPendingContinuation(entry, env, "the coordinator ended the run");
 }
 
 /**
@@ -581,6 +815,10 @@ function evaluateSupervision(
   why?: string,
   workInFlight = false,
 ): void {
+  // A continuation armed by the coordinator's stop is what this checkpoint owes first. It is a fact about
+  // a run that has already been ended, so it never waits behind the check another run is owed, and it is
+  // released by exactly the checkpoints that mean "this conversation can take a prompt".
+  deliverPendingContinuation(entry, env, why);
   const owed = entry.owed;
   if (!owed) return;
   if (!env.enabled()) return;
@@ -675,6 +913,10 @@ function scheduleBlockedEscalation(entry: SupervisionEntry, env: SupervisorEnv):
  * A running worker has exceeded the existing liveness notice threshold. The liveness watchdog
  * already distinguishes silent model/MCP waits from tools and commands; the evaluator gets that
  * phase information and decides what the worker should do next.
+ *
+ * This is the only trigger that can reach a coordinator **stop**: the run is in flight, and when what
+ * holds it is a shell command with no bound, the conversation is not slow, it is locked. `stopUnboundedRun`
+ * is where that decision is made and gated.
  */
 export function noteSupervisedStall(
   sessionId: string,
@@ -691,12 +933,17 @@ export function noteSupervisedStall(
 
 /**
  * Run one evaluator at a time for this worker. It never contacts the worker itself, and neither
- * decision becomes a prompt: **CONTINUE sends nothing** (a worker the evaluator finds able to finish
- * needs no prompt, and steering it is talking over it), and **BLOCKED sends nothing either** - the
- * worker's blocked reply has already asked the user for exactly what it needs, so reading the
- * evaluator's confirmation and its generic instruction back at the worker is noise that restarts and
- * talks over a conversation whose only honest state is "waiting on the user". Both decisions are
- * logged, and the evaluator's kept session is where the reader opens its full reasoning.
+ * decision becomes a prompt on a **blocked** trigger: **CONTINUE sends nothing** (a worker the evaluator
+ * finds able to finish needs no prompt, and steering it is talking over it), and **BLOCKED sends nothing
+ * either** - the worker's blocked reply has already asked the user for exactly what it needs, so reading
+ * the evaluator's confirmation and its generic instruction back at the worker is noise that restarts and
+ * talks over a conversation whose only honest state is "waiting on the user". Both decisions are logged,
+ * and the evaluator's kept session is where the reader opens its full reasoning.
+ *
+ * The stalled trigger is the one case with no reader inside the run, and it has one extra outcome: an
+ * evaluator that answers `intervention: "stop_run"` about a run a command with no bound is holding gets
+ * the run ended by the coordinator, with the instruction following it (`stopUnboundedRun`). The evaluator
+ * is never given the stop itself - it stays the read-only judge whose answer is evidence.
  */
 function runSupervisorEvaluator(
   entry: SupervisionEntry,
@@ -721,7 +968,7 @@ function runSupervisorEvaluator(
 
   void Promise.resolve()
     .then(() => host.evaluate(trigger))
-    .then((result) => {
+    .then(async (result) => {
       if (supervisionStore().sessions.get(host.sessionId) !== entry) return;
       if (!env.enabled() || !supervisorOn(host)) return;
       if (result.kind === "continue") {
@@ -733,10 +980,30 @@ function runSupervisorEvaluator(
         return;
       }
       // A confirmed blocker is the evaluator's read of the conversation, and it stays the coordinator's
-      // information. The worker is sent nothing: its blocked reply already named the input it is waiting
-      // on, so the injected "you are blocked, do the rest and ask me one question" prompt restated that
-      // reply to the worker and pushed a blocked conversation back into work. The decision, the evaluator's
-      // reason and its instruction all go to the log; the evaluator's kept session carries the full read.
+      // information. The worker is sent nothing on a **blocked** trigger: its blocked reply already named
+      // the input it is waiting on, so the injected "you are blocked, do the rest and ask me one question"
+      // prompt restated that reply to the worker and pushed a blocked conversation back into work. The
+      // decision, the evaluator's reason and its instruction all go to the log; the evaluator's kept
+      // session carries the full read.
+      //
+      // One case is not a report to the reader, because there is no reader inside the run: a **stalled**
+      // trigger whose run a command nothing will stop is holding, and whose evaluator answered
+      // `intervention: "stop_run"`. Nothing reaches that worker while the command runs — a steer parks
+      // behind the tool call for its whole life — so the coordinator ends the run and the instruction
+      // follows it as a fresh prompt. Every gate lives in `stopUnboundedRun`: the liveness layer's own
+      // `unboundedCommand` fact, the per-conversation budget, and the host's granted stop.
+      const wantsStop = trigger.kind === "stalled"
+        && trigger.unboundedCommand === true
+        && result.intervention === "stop_run";
+      if (wantsStop) {
+        await stopUnboundedRun(entry, env, trigger, result);
+        return;
+      }
+      if (result.intervention === "stop_run") {
+        // The evaluator asked for a stop the coordinator does not give on this trigger. Named, because the
+        // reader's next question is why a worker that looked stuck kept running.
+        env.log(`[supervisor] ${shortSession(host.sessionId)}: the evaluator recommended ending the run and the coordinator keeps it: the stop belongs to a stalled run a command with no bound is holding (${trigger.kind}).`);
+      }
       env.log(`[supervisor] ${shortSession(host.sessionId)}: evaluator confirmed a genuine blocker: ${result.reason} · instruction: ${result.instruction} · nothing is sent to the worker.`);
     })
     .catch((error: unknown) => {

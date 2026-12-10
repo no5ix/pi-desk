@@ -1428,6 +1428,55 @@ into work. `parseSupervisorEvaluation` fills a default instruction when the eval
 malformed output stays a blocker in the app's own words — unvalidated text is never logged as the
 evaluator's account. Pinned by the evaluator cases in `lib/agent-supervisor.test.mjs`.
 
+**A run held by a command with no bound is ended by the coordinator, and the instruction follows the
+run.** A stalled trigger has a third outcome: `{"decision":"BLOCKED",…, "intervention":"stop_run"}`. The
+report it answers is a worker told to run `sleep 900 && echo woke-up` in the foreground: the evaluator
+confirmed it stuck, and the supervisor's instruction sat in the composer's queue for the whole length of
+the command — **pi consumes steering only between tool calls**, so a steer into a run a tool call holds is
+a row that says `QUEUED · 1` and a conversation that answers nothing. The wire protocol offers no
+per-tool-call cancel for a model's tool call (`abort_bash` is the composer's `!` command, `abort_retry` is
+a retry backoff), so the only primitive is a run-level abort, and that is the reason the shape is
+*abort, then prompt* and never *steer, then abort*: `abort` calls `recallParkedPrompts()`, so a message
+queued before the kill is handed back to the reader's composer.
+
+The evaluator keeps no hand. It stays the read-only judge (`PRESET_READ_ONLY`), and
+`readSupervisorIntervention` narrows its field to `"stop_run"` or `"none"` — a model that improvises a
+value reaches nothing. `stopUnboundedRun` in `lib/agent-supervisor.ts` owns the decision and every gate on
+it: the **liveness layer's own** `unboundedCommand` fact (read from the call's arguments in
+`lib/command-timeout.ts`, so a **bounded** build, test suite or e2e run is never a stop candidate, exactly
+as `lib/agent-run-liveness.ts` keeps the stall abort from ever reaching a tool), the per-conversation
+budget (`DEFAULT_SUPERVISOR_MAX_ABORTS` is one, `PI_WEB_SUPERVISOR_MAX_ABORTS=0` removes the ability — a
+kill that keeps re-ending a re-issued command is worse than the hang it began with), the host's **granted**
+`canAbort` (wired in `lib/rpc-manager.ts` for supervised project conversations; a host that omits it is
+never stopped, and a refusal is always a log sentence, never silence), and a run that ended while the
+evaluator was reading it, which is not ended again.
+
+Two shapes make the kill safe, and both are easy to lose in a later refactor. **`abortRunForSupervisor` is
+not the reader's Stop**: it takes none of `abort`'s user-facing side effects — no `forceShutdownOnIdle`
+(Stop arms the wrapper's forced teardown because a run that ignores an abort may never unwind, see
+[sessions.md](sessions.md); a supervised conversation is being handed a prompt, not abandoned), no
+`composerQueue.pause()`, no `recallParkedPrompts()` (the reader's queued prompts stay in the server's
+queue — a coordinator that emptied them took back work nobody cancelled). It keeps what the unwinding needs:
+the extension UI's abort, the MCP preflight withdrawal, and `inner.abort()` inside `withFinalIdleReset`, so
+the run closes with its own `agent_end` / `agent_settled`. And **the killed run is not the reader's Stop**:
+the first aborted run end after the arming is *claimed* as the coordinator's, which is what delivers the
+instruction; a later aborted run end is the reader pressing Stop and `finishSupervision` takes the arming
+back, named in the log. Without that split every supervisor kill read as "the run was stopped", finished
+supervision, and left the worker holding the same task with no word about why its command disappeared.
+
+The kill is the half that frees the run; **the prompt is the half that stops the loop**, because a worker
+whose command was ended from under it re-issues the same command — the task has not changed. So
+`buildStallStopContinuation` names the tool, the command text and the newest `toolCallId`, says the stop
+was the supervisor's and not the user's, forbids the foreground re-issue, and names the bounded ways
+(`bg_run`, an explicit `timeout`). That is why the liveness report now carries `command` (truncated to
+`MAX_LIVENESS_COMMAND_CHARS`) and `toolCallIds`: "the `bash` call was ended" is not a fact a worker with
+four bash calls can act on. Delivery is at a checkpoint the coordinator already has — the killed run's own
+end report, `noteConversationQuiet`, the extension's frames — with the switch re-read live, and a reader
+who switches the conversation off takes the armed instruction back. Pinned by the stop cases in
+`lib/agent-supervisor.test.mjs`, including "a bounded command is never ended", "the budget refuses the
+second", "a stop the wrapper refuses takes the armed instruction back" and the source markers that keep
+the narrow abort from growing back into the Stop path.
+
 **A check that is owed needs a checkpoint that can reach it, and the SDK's `agent_settled` is not one.**
 The coordinator never re-asks on a timer of its own — that is the point of the owed check — so the
 conversation's wrapper owns the moments that ask, and it asks at every moment the conversation becomes

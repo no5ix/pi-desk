@@ -39,6 +39,7 @@ import {
   agentRunPhase,
   decideAgentRunStall,
   isAgentProgressEvent,
+  MAX_LIVENESS_COMMAND_CHARS,
   MAX_LIVENESS_TOOL_IDS,
   RUN_LIVENESS_TICK_MS,
   RUN_STALL_ABORT_MS,
@@ -329,6 +330,7 @@ type AgentSessionWrapperOptions = {
     noProgressMs: number;
     waitingForMcp: boolean;
     runningTool: AgentRunningTool | null;
+    toolCallIds: string[];
     unboundedCommand: boolean;
   }) => void;
   /**
@@ -1062,7 +1064,14 @@ export class AgentSessionWrapper {
       const bounded = name
         ? shellToolCallHasBound(name, event.args)
         : undefined;
-      runningTool = { name, bounded };
+      // The command's own words, read from the call's arguments for the one sentence that has to quote
+      // it: a stop that says "the `bash` call was ended" tells a worker with four bash calls in its
+      // transcript nothing. Truncated, because a command is unbounded in length and this is report text.
+      const rawCommand = (event.args as { command?: unknown } | null)?.command;
+      const command = typeof rawCommand === "string" && rawCommand
+        ? rawCommand.slice(0, MAX_LIVENESS_COMMAND_CHARS)
+        : undefined;
+      runningTool = { name, bounded, ...(command ? { command } : {}) };
       // A nested call (a codemode script's own shell call) counts the same way: it holds
       // the run's tool batch exactly as a top-level call does.
       if (bounded === false) unboundedCommand = true;
@@ -1075,6 +1084,56 @@ export class AgentSessionWrapper {
     // exactly the call a page is watching - the newest one, the card on screen - and that card
     // reads a command the runtime is still running as cancelled.
     return { runningTool, toolCallIds: toolCallIds.slice(-MAX_LIVENESS_TOOL_IDS), unboundedCommand };
+  }
+
+  /**
+   * True when the supervisor is allowed to end this run: a run is in flight, the wrapper is alive and
+   * closing has not started, and what holds the run is a shell command with **no bound at all**.
+   *
+   * The condition is the liveness layer's own fact (`lib/command-timeout.ts` reads it out of the call's
+   * arguments), never the evaluator's opinion and never this layer's guess: a **bounded** command is never
+   * a stop candidate, because a twenty-minute build is a build, not a hang, and the watchdog's own rule
+   * says the same (`lib/agent-run-liveness.ts`: the stall abort must never reach a tool).
+   */
+  isSupervisorAbortable(): boolean {
+    if (!this._alive || this.closing || !this.isRunning()) return false;
+    return this.toolWatch().unboundedCommand === true;
+  }
+
+  /**
+   * End the running run as the **supervisor's intervention**, deliberately not as the reader's Stop.
+   *
+   * `abort` is the only kill the wire protocol offers for a model's tool call (`abort_bash` is the
+   * composer's `!` command, `abort_retry` is a retry backoff), so a run held by a command nothing will
+   * stop is ended at the run level. What Stop does around it belongs to a person pressing a button, and a
+   * supervisor taking it would be a supervisor acting as the user:
+   *
+   *  - **no composer-queue pause and no `recallParkedPrompts()`** — the reader's queued prompts stay in
+   *    the server's queue. Stop returns them to the composer because the person asked for the conversation
+   *    back; a coordinator that silently emptied their queue would take back work they never cancelled,
+   *    and the instruction the stop arms is sent as a fresh prompt, not parked beside them.
+   *  - **no `forceShutdownOnIdle`** — Stop arms the wrapper's forced teardown because a run that ignores an
+   *    abort may never unwind (docs/agents/sessions.md). A supervised conversation is not being abandoned:
+   *    it is being handed a prompt, so its normal idle lifecycle is left alone and its sessions stay loaded.
+   *
+   * What is kept is everything the unwinding needs: the extension UI's abort (a run parked on a dialog
+   * has to be released), the MCP preflight wait (a prompt that has not started a run is withdrawn), and
+   * `inner.abort()` inside the final idle reset so the run's own `agent_end` / `agent_settled` close it the
+   * way any run closes — the wrapper emits no lifecycle event of its own.
+   */
+  async abortRunForSupervisor(reason: string): Promise<void> {
+    if (!this._alive || this.closing) throw new Error("the session is closing");
+    if (!this.isRunning()) return;
+    // A post-run compaction predicted for the killed run is moot, exactly as it is for a Stop.
+    this.postRunCompactionGuard = false;
+    this.extensionUiAbortController.abort(new DOMException(`Supervisor ended the run: ${reason}`, "AbortError"));
+    if (this.mcpPromptWait) {
+      const wait = this.mcpPromptWait;
+      wait.controller.abort();
+      await wait.done;
+    }
+    console.warn(`[supervisor] session ${this.sessionId}: ending the run — ${reason}`);
+    await this.withFinalIdleReset(() => this.inner.abort());
   }
 
   /** What the run is busy with, and how long it has said nothing about it. */
@@ -1157,8 +1216,8 @@ export class AgentSessionWrapper {
       const waitingMs = Math.max(0, now - this.awaitingInputSince);
       if (!this.awaitingInputNotified && timeouts.waitingForInputMs > 0 && waitingMs >= timeouts.waitingForInputMs) {
         this.awaitingInputNotified = true;
-        this.emit({ type: "agent_stalled", phase: "awaiting_input", noProgressMs: waitingMs, at: now, waitingForMcp: false, noticeMs: timeouts.waitingForInputMs, abortMs: 0, toolNoticeMs: timeouts.toolNoProgressMs, reason: "awaiting_input" });
-        try { this.onRunStalled?.({ phase: "awaiting_input", noProgressMs: waitingMs, waitingForMcp: false, runningTool: null, unboundedCommand: false }); }
+        this.emit({ type: "agent_stalled", phase: "awaiting_input", noProgressMs: waitingMs, at: now, waitingForMcp: false, noticeMs: timeouts.waitingForInputMs, abortMs: 0, toolNoticeMs: timeouts.toolNoProgressMs, toolCallIds: [], unboundedCommand: false, reason: "awaiting_input" });
+        try { this.onRunStalled?.({ phase: "awaiting_input", noProgressMs: waitingMs, waitingForMcp: false, runningTool: null, toolCallIds: [], unboundedCommand: false }); }
         catch (error) { console.error("[supervisor] could not escalate an unanswered input request:", error instanceof Error ? error.message : error); }
       }
       return;
@@ -1201,6 +1260,7 @@ export class AgentSessionWrapper {
         abortMs: this.livenessAbortMs,
         toolNoticeMs: timeouts.toolNoProgressMs,
         runningTool: watch.runningTool,
+        toolCallIds: watch.toolCallIds,
         unboundedCommand: watch.unboundedCommand,
         reason: "stalled",
       });
@@ -1210,6 +1270,7 @@ export class AgentSessionWrapper {
           noProgressMs: verdict.noProgressMs,
           waitingForMcp: flags.waitingForMcp,
           runningTool: watch.runningTool,
+          toolCallIds: watch.toolCallIds,
           unboundedCommand: watch.unboundedCommand,
         });
       } catch (error) {
@@ -1235,6 +1296,7 @@ export class AgentSessionWrapper {
         abortMs: this.livenessAbortMs,
         toolNoticeMs: this.livenessToolNoticeMs,
         runningTool: watch.runningTool,
+        toolCallIds: watch.toolCallIds,
         unboundedCommand: true,
         reason: "unbounded_command",
       });
@@ -5337,6 +5399,18 @@ function supervisorEvaluatorSessions(): Map<string, PersistentSupervisorEvaluato
 /** The fallback instruction logged when the evaluator confirmed a blocker and named no next step. */
 const SUPERVISOR_BLOCKED_DEFAULT_INSTRUCTION = "Do the work that does not depend on the blocker, then ask the user one short question naming exactly what you need from them.";
 
+/**
+ * The evaluator's recommendation about the **run**, narrowed to the two words the coordinator understands.
+ *
+ * The evaluator is read-only and stays read-only: `"stop_run"` is a report, and every gate on the actual
+ * stop lives in `lib/agent-supervisor.ts` (`stopUnboundedRun` — the liveness layer's `unboundedCommand`
+ * fact, the per-conversation budget, the host's granted stop). Anything it prints that is not exactly
+ * `stop_run` means "no intervention", so a model that improvises a field can never reach a run.
+ */
+function readSupervisorIntervention(value: unknown): "stop_run" | "none" {
+  return value === "stop_run" ? "stop_run" : "none";
+}
+
 /** Parse the evaluator's deliberately small, machine-readable decision contract. */
 function parseSupervisorEvaluation(text: string): SupervisorEvaluationResult {
   const trimmed = text.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
@@ -5355,15 +5429,18 @@ function parseSupervisorEvaluation(text: string): SupervisorEvaluationResult {
     }
     if (value.decision === "BLOCKED") {
       // A confirmed blocker is the decision the coordinator logs: the reason, and the evaluator's
-      // concrete instruction for what to do without the missing input. Neither reaches the worker - the
-      // worker's own blocked reply is the thing that asked the user for the input.
+      // concrete instruction for what to do without the missing input. On a blocked trigger neither
+      // reaches the worker - the worker's own blocked reply is the thing that asked the user for the
+      // input. On a stalled trigger the worker is mid-run and has asked nobody for anything, so an
+      // instruction can reach it, and `intervention` is how the evaluator asks for the run to be ended
+      // first (the coordinator decides, gates and budgets that).
       const reason = typeof value.reason === "string" && value.reason.trim()
         ? value.reason.trim().slice(0, 2_000)
         : "The evaluator confirmed the worker is blocked, without naming the input it needs.";
       const instruction = typeof value.prompt === "string" && value.prompt.trim()
         ? value.prompt.trim().slice(0, 20_000)
         : SUPERVISOR_BLOCKED_DEFAULT_INSTRUCTION;
-      return { kind: "blocked", reason, instruction };
+      return { kind: "blocked", reason, instruction, intervention: readSupervisorIntervention(value.intervention) };
     }
   } catch {
     // Malformed evaluator output is treated as a blocker, in the app's own words; the unvalidated
@@ -5444,11 +5521,13 @@ async function runSupervisorEvaluator(
       "",
       "Use your read-only tools to inspect the worker's session JSONL. Identify the original user request, the latest work and decisions, and whether the worker can safely continue. Inspect relevant project files or Git state when necessary. Do not modify files, run commands, change Git state, or communicate with the worker.",
       'If trigger.kind is "blocked", challenge the worker\'s claim: ordinary engineering choices should be made autonomously using the existing architecture and project conventions. Return BLOCKED only when a genuine human decision, authorization, or unavailable external dependency is required.',
-      'If trigger.kind is "stalled", distinguish a genuinely stuck model/preflight/MCP wait from a legitimate long-running tool or command. A tool doing useful work needs nothing: that answer is CONTINUE. When the worker does need a new instruction, return BLOCKED and put that instruction in "prompt".',
+      'If trigger.kind is "stalled", distinguish a genuinely stuck model/preflight/MCP wait from a legitimate long-running tool or command. A tool doing useful work needs nothing: that answer is CONTINUE. A long build, test suite or e2e run needs nothing either — its length is not a hang. When the worker does need a new instruction, return BLOCKED and put that instruction in "prompt".',
+      'A run is **locked**, not slow, when trigger.unboundedCommand is true: the worker is inside a shell command with no timeout that nothing will ever stop, so no message can reach it and it can only be released from outside. If that is what you find, add "intervention":"stop_run" — that is a recommendation only, and the coordinator decides, gates it (it ends a run solely for a command its own liveness read sees as unbounded) and budgets it to once per conversation.',
       "Return exactly one JSON object and no Markdown:",
       '{"decision":"CONTINUE"} - the worker is not blocked and can finish the original task on its own. Nothing at all is sent to it, so add nothing beyond an optional one-sentence "note".',
-      '{"decision":"BLOCKED","reason":"The input, authorisation, or external dependency that genuinely blocks the worker.","prompt":"What you advise next: what the worker could do without the missing input, and the one short question to put to the user."}',
-      "Your decision is recorded in the runtime's log and read from your own session; the coordinator sends no prompt to the worker on either answer, so write the reason and the advice for the reader, not as a message to the worker.",
+      '{"decision":"BLOCKED","reason":"The input, authorisation, or external dependency that genuinely blocks the worker.","prompt":"What you advise next: what the worker could do without the missing input, and the one short question to put to the user.","intervention":"none"}',
+      '{"decision":"BLOCKED","reason":"...","prompt":"...","intervention":"stop_run"} - only for a stalled run a command with no bound is holding: the coordinator ends that run and then sends the worker your "prompt" with the call it ended named, so write "prompt" as the instruction a worker needs the moment its command is gone — above all, do not re-issue that command in the foreground.',
+      "Your decision is recorded in the runtime's log and read from your own session. On a blocked marker the coordinator sends the worker nothing — its own last reply already asked the user for what it needs, so write the reason and the advice for the reader. On a stalled run that ends in a coordinator stop, your \"prompt\" is sent to the worker, so write it as an instruction it can act on.",
       "Do not return CONTINUE to be agreeable: CONTINUE means the worker needs nothing from the supervisor. Do not return BLOCKED for an ordinary engineering choice you can make yourself.",
     ].join("\n");
 
@@ -5969,6 +6048,15 @@ export async function startRpcSession(
           console.error("[supervisor] evaluator steer failed:", error instanceof Error ? error.message : String(error));
         });
       },
+      // The stop is **granted here**, and it is the narrowest thing the wrapper can do to a run: the
+      // conversation is killable only while a shell call with no bound holds it, and ending it takes none
+      // of the reader's Stop side effects (no composer-queue pause, no parked-prompt recall, no forced
+      // wrapper teardown). `lib/agent-supervisor.ts` never assumes a host has this: a host that omits
+      // `canAbort` is a conversation the coordinator never stops.
+      canAbort: () => supervisorWrapper !== null
+        && supervisorWrapper.isAlive()
+        && supervisorWrapper.isSupervisorAbortable(),
+      abort: (reason) => supervisorWrapper?.abortRunForSupervisor(reason),
       evaluate: (trigger) => runSupervisorEvaluator(supervisedSessionId, trigger),
     };
     const wrapper = new AgentSessionWrapper(inner, {

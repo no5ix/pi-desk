@@ -212,6 +212,14 @@ export interface AgentRunningTool {
    * nothing will stop came to be called bounded (lib/command-timeout.ts).
    */
   bounded: boolean | undefined;
+  /**
+   * The shell command the call is running, truncated to `MAX_LIVENESS_COMMAND_CHARS`.
+   *
+   * Read from the call's own arguments for the same reason `bounded` is. It exists so a sentence can
+   * name the call it ended: the coordinator's stop tells the worker which command disappeared, and
+   * "the `bash` call" is not a fact the worker can act on when it has four of them in the transcript.
+   */
+  command?: string;
 }
 
 export interface AgentToolWatch {
@@ -347,6 +355,14 @@ export const RUN_UNBOUNDED_COMMAND_MS = resolveLivenessTimeoutMs(
  * from the tail would hide that visible call while naming older ones, and its card would
  * conclude "cancelled" over a command the runtime is running. */
 export const MAX_LIVENESS_TOOL_IDS = 16;
+/**
+ * How much of a running shell command the liveness report carries.
+ *
+ * A command preview exists to be *quoted* — in the coordinator's stop prompt and in its log line — so it
+ * is a sentence's worth, not a transcript: a `yes | tee` one-liner or a base64 blob must not become the
+ * body of a prompt the worker is sent.
+ */
+export const MAX_LIVENESS_COMMAND_CHARS = 240;
 
 /** The stall report `get_state` carries, and the browser reconciles from. */
 export interface AgentRunLiveness {
