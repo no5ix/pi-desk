@@ -1258,6 +1258,12 @@ function runSupervisorEvaluator(
         await stopUnboundedRun(live, env, trigger, result);
         return;
       }
+      const deliveryResult = trigger.kind === "blocked" && !result.instruction?.trim()
+        ? {
+            ...result,
+            instruction: "Coordinator fallback (the evaluator omitted its required prompt): Continue any work independent of the blocker, record the exact decision or dependency that remains, and ask the user one concise question that resolves it. Do not wait idle when useful work remains.",
+          }
+        : result;
       const refusedStop = result.intervention === "stop_run";
       if (refusedStop) {
         // The evaluator asked for a stop the coordinator does not give on this trigger. Named, because the
@@ -1271,18 +1277,18 @@ function runSupervisorEvaluator(
       // end by pi). What the row claims is therefore decided here, from the same gates
       // `deliverEvaluatorInstruction` obeys, and never after: a row that says the instruction was sent while
       // the worker was inside a run is a sentence the coordinator cannot honour.
-      const delivery: SupervisorNoticeDelivery = !result.instruction?.trim()
+      const delivery: SupervisorNoticeDelivery = !deliveryResult.instruction?.trim()
         ? "none"
         : (canTakePromptNow(live.host) ? "sent" : "queued");
       await postCoordinatorNotice(live, env, {
         trigger: trigger.kind,
         reason: result.reason,
-        instruction: result.instruction,
+        instruction: deliveryResult.instruction,
         refusedStop,
         delivery,
       });
       if (trigger.kind === "blocked" || result.instruction?.trim()) {
-        await deliverEvaluatorInstruction(live, env, result);
+        await deliverEvaluatorInstruction(live, env, deliveryResult);
       }
     })
     .catch((error: unknown) => {
@@ -1311,7 +1317,7 @@ export function buildEvaluatorContinuation(
 ): string {
   const instruction = result.instruction?.trim() ?? "";
   return [
-    "Pi Supervisor: an independent read-only evaluator inspected this conversation and generated the next instruction below. Follow it; the evaluator's words are unedited.",
+    "Pi Supervisor: an independent read-only evaluator inspected this conversation. The coordinator is forwarding its instruction below, or a clearly labeled fallback where it supplied none.",
     "",
     instruction,
     "",
