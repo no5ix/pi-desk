@@ -328,7 +328,7 @@ const SUPERVISION_ENV_DEFAULTS: SupervisorEnv = {
   maxAborts: () => supervisorMaxAborts(),
   followUpDelayMs: SUPERVISION_FOLLOW_UP_DELAY_MS,
   maxWaitMs: SUPERVISION_MAX_WAIT_MS,
-  blockedWaitMs: 5 * 60_000,
+  blockedWaitMs: 0,
   schedule: (delayMs, run) => {
     const timer = setTimeout(run, delayMs);
     timer.unref?.();
@@ -1181,8 +1181,8 @@ function runSupervisorEvaluator(
       }
       if (result.kind === "continue") {
         if (trigger.kind === "blocked") {
-          const instruction = result.instruction?.trim() || result.note?.trim()
-            || "Continue the original task autonomously. Make reasonable, reversible engineering decisions, document assumptions, and ask the user only if a genuine blocker remains.";
+          const instruction = result.instruction?.trim()
+            || "Coordinator fallback (the evaluator omitted its required prompt): Continue the original task autonomously. Make reasonable, reversible engineering decisions, document assumptions, and ask the user only if a genuine blocker remains.";
           const resumed = {
             kind: "blocked" as const,
             reason: result.note || "The evaluator found a viable path for the worker to continue autonomously.",
