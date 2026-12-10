@@ -382,3 +382,48 @@ test("a cleared provider name is not brought back by the runtime name pi read fr
   assert.equal(providerRuntimeName("TypeSafe", saved.get("typesafe")), "TypeSafe");
   assert.equal(providerRuntimeName(undefined, undefined), undefined);
 });
+
+// The sign-in card is where pi's auth events become a screen. pi 1.9 added the
+// `info` event (a provider's own notice, with links), and Google AI Ultra's
+// sign-in sends Google's required plan notice: it has to stay readable while the
+// steps after it arrive, and its link is provider text, so only a web address
+// becomes an href. The rules live in `lib/oauth-login-state.ts`; these assertions
+// pin that the card is driven by them and renders what they say.
+const oauthCard = source.slice(source.indexOf("function OAuthDetail"), source.indexOf("// ── API Key detail"));
+
+test("the sign-in card is driven by the frame reducer, not by hand-read events", () => {
+  assert.match(oauthCard, /setLogin\(\(view\) => applySignInFrame\(view, frame\)\)/);
+  // The frames arrive as JSON over EventSource; a body that is not one is dropped.
+  assert.match(oauthCard, /parseSignInFrame\(e\.data\)/);
+  // A sign-in ends when the stream says so, and the panel stops listening.
+  assert.match(oauthCard, /if \(frame\.type === "success" \|\| frame\.type === "error" \|\| frame\.type === "cancelled"\) es\.close\(\)/);
+  // Closing the card, switching provider, and unmounting all close the stream.
+  assert.match(oauthCard, /eventSourceRef\.current\?\.close\(\)/);
+});
+
+test("the provider's notice stays on the screen, with its link as a safe link", () => {
+  assert.match(oauthCard, /\{oauthLoginNotesVisible\(login\) && \(/);
+  // Each notice line carries its links, and only http(s) becomes an href.
+  assert.match(oauthCard, /note\.links\.map\(\(link\) => \{[\s\S]*const href = oauthInfoLink\(link\.url\);/);
+  assert.match(oauthCard, /<a href=\{href\} target="_blank" rel="noopener noreferrer"/);
+  // A label is pi's text shown as text; a link with no label shows its address.
+  assert.match(oauthCard, /const text = link\.label === null \? link\.url : piText\(link\.label\)/);
+  // The notice is the provider's words: nothing is injected as markup.
+  assert.ok(!oauthCard.includes("dangerouslySetInnerHTML"));
+});
+
+test("the paste box appears only for a sign-in that asks for a value", () => {
+  // A browser sign-in that only waits for its callback shows the link, not a box.
+  assert.match(oauthCard, /\{loginState\.phase === "auth" && loginState\.message === null && \(\n\s*<div className="oauth-paste-panel">/);
+  assert.match(oauthCard, /\{pasting && \(loginState\.phase === "auth" \|\| loginState\.phase === "prompt"\) && \(\n\s*<OAuthPastePanel/);
+  // The box carries the provider's own prompt, and the link stays above it.
+  assert.match(oauthCard, /message=\{piText\(loginState\.message!\)\}/);
+  assert.match(oauthCard, /hint=\{loginState\.phase === "auth" \? loginPageLink\(loginState\.url\) : undefined\}/);
+});
+
+test("pi's sign-in lines are shown in the user's locale", () => {
+  assert.match(oauthCard, /const piText = \(text: string\) => localizeOAuthText\(text, t\);/);
+  for (const marker of ["piText(note.message)", "piText(loginState.message)", "piText(option.label)"]) {
+    assert.ok(oauthCard.includes(marker), marker);
+  }
+});

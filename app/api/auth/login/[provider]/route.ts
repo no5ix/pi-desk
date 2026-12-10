@@ -2,6 +2,7 @@ import type { AuthEvent, AuthPrompt } from "@earendil-works/pi-ai";
 import { randomUUID } from "node:crypto";
 import { invalidateModelsCache } from "@/lib/models-cache";
 import { createModelRuntimeWithExtensions } from "@/lib/model-runtime";
+import { authEventFrame, promptFrame, promptReusesSignInToken } from "@/lib/oauth-login-stream";
 import { oauthLoginOptions } from "@/lib/oauth-login-options";
 import { errorMessage } from "@/lib/errors";
 import { createSseWriter, sseQueuingStrategy, type SseWriter } from "@/lib/sse-backpressure";
@@ -138,46 +139,14 @@ export async function GET(
       try {
         await modelRuntime.login(provider, "oauth", {
           prompt: async (prompt: AuthPrompt) => {
-            const request = prompt.type === "manual_code"
-              ? getManualInputRequest()
-              : createClientInputRequest();
-            if (prompt.type === "select") {
-              send(controller, {
-                type: "select_request",
-                message: prompt.message,
-                options: prompt.options,
-                token: request.token,
-              });
-            } else {
-              send(controller, {
-                type: "prompt_request",
-                message: prompt.message,
-                placeholder: prompt.placeholder ?? null,
-                token: request.token,
-              });
-            }
+            // A `manual_code` prompt reuses the sign-in link's token, so the panel keeps
+            // the link and adds its box; a select or a free-text prompt gets its own.
+            const request = promptReusesSignInToken(prompt) ? getManualInputRequest() : createClientInputRequest();
+            send(controller, promptFrame(prompt, request.token));
             return request.promise;
           },
           notify: (event: AuthEvent) => {
-            if (event.type === "auth_url") {
-              const request = getManualInputRequest();
-              send(controller, {
-                type: "auth",
-                url: event.url,
-                instructions: event.instructions ?? null,
-                token: request.token,
-              });
-            } else if (event.type === "device_code") {
-              send(controller, {
-                type: "device_code",
-                userCode: event.userCode,
-                verificationUri: event.verificationUri,
-                intervalSeconds: event.intervalSeconds ?? null,
-                expiresInSeconds: event.expiresInSeconds ?? null,
-              });
-            } else {
-              send(controller, { type: "progress", message: event.message });
-            }
+            send(controller, authEventFrame(event, () => getManualInputRequest().token));
           },
           signal: abort.signal,
         }, oauthLoginOptions());

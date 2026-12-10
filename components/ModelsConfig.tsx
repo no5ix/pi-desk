@@ -71,7 +71,18 @@ import {
 } from "./EnabledModelsSection";
 import { NonChatModelsDetail } from "./NonChatModelsDetail";
 import { providerBadgeLabel } from "./enabled-models-helpers";
-import { OAuthPastePanel } from "./OAuthPastePanel";
+import { OAuthPastePanel, oauthInfoLink } from "./OAuthPastePanel";
+import {
+  IDLE_OAUTH_LOGIN,
+  applySignInFrame,
+  connectingOAuthLogin,
+  oauthLoginNotesVisible,
+  oauthLoginPasting,
+  oauthLoginWorking,
+  parseSignInFrame,
+  type OAuthLoginView,
+} from "@/lib/oauth-login-state";
+import { localizeOAuthText } from "@/lib/oauth-login-text";
 import { ProviderIcon } from "./ProviderIcon";
 import { ProviderUsageSummary } from "./ProviderUsageSummary";
 import { readJsonOrThrow } from "@/lib/fetch-json";
@@ -97,17 +108,6 @@ interface ApiKeyProvider {
   /** Provider also supports OAuth, so it appears in both picker sections. */
   supportsOAuth?: boolean;
 }
-
-type OAuthLoginState =
-  | { phase: "idle" }
-  | { phase: "connecting" }
-  | { phase: "auth"; url: string; instructions: string | null; token: string }
-  | { phase: "device_code"; userCode: string; verificationUri: string; intervalSeconds: number | null; expiresInSeconds: number | null }
-  | { phase: "prompt"; message: string; placeholder: string | null; token: string }
-  | { phase: "select"; message: string; options: { id: string; label: string }[]; token: string }
-  | { phase: "progress"; message: string }
-  | { phase: "success" }
-  | { phase: "error"; message: string };
 
 interface ModelEntry {
   id: string;
@@ -1459,21 +1459,26 @@ function ModelDetail({
 function OAuthDetail({ provider, onRefresh, enabledModels, contextSettings }: {
   provider: OAuthProvider; onRefresh: () => void; enabledModels: EnabledModelsController; contextSettings: ModelContextSettings;
 }) {
-  const [loginState, setLoginState] = useState<OAuthLoginState>({ phase: "idle" });
+  // The sign-in's state and its provider notices are one view: `lib/oauth-login-state.ts`
+  // reduces the stream's frames into it, so what the panel shows is the same rule the
+  // tests pin (a notice outlives the step that follows it, a link's box keeps the link).
+  const [login, setLogin] = useState<OAuthLoginView>(IDLE_OAUTH_LOGIN);
+  const loginState = login.state;
   const { t } = useI18n();
   const [inputValue, setInputValue] = useState("");
   const eventSourceRef = useRef<EventSource | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
+  // A sign-in link alone has no box: only some sign-ins take a pasted redirect,
+  // and they ask for it with a prompt (`manual_code`), which gives the link's box its words.
+  const pasting = oauthLoginPasting(loginState);
   useEffect(() => {
-    if (loginState.phase === "auth" || loginState.phase === "prompt") {
-      setTimeout(() => inputRef.current?.focus(), 50);
-    }
-  }, [loginState.phase]);
+    if (pasting) setTimeout(() => inputRef.current?.focus(), 50);
+  }, [pasting]);
 
   // Reset state when provider changes
   useEffect(() => {
-    setLoginState({ phase: "idle" });
+    setLogin(IDLE_OAUTH_LOGIN);
     setInputValue("");
     eventSourceRef.current?.close();
     eventSourceRef.current = null;
@@ -1485,64 +1490,42 @@ function OAuthDetail({ provider, onRefresh, enabledModels, contextSettings }: {
 
   const handleLogin = useCallback(() => {
     eventSourceRef.current?.close();
-    setLoginState({ phase: "connecting" });
+    setLogin(connectingOAuthLogin());
     setInputValue("");
 
     const es = new EventSource(`/api/auth/login/${encodeURIComponent(provider.id)}`);
     eventSourceRef.current = es;
 
     es.onmessage = (e) => {
-      const data = JSON.parse(e.data) as {
-        type: string; url?: string; instructions?: string | null;
-        token?: string; message?: string; placeholder?: string | null;
-        userCode?: string; verificationUri?: string; intervalSeconds?: number | null; expiresInSeconds?: number | null;
-        options?: { id: string; label: string }[];
-      };
-      if (data.type === "auth") {
-        setLoginState({ phase: "auth", url: data.url!, instructions: data.instructions ?? null, token: data.token! });
-        window.open(data.url!, "_blank", "noopener,noreferrer");
-      } else if (data.type === "device_code") {
-        setLoginState({
-          phase: "device_code",
-          userCode: data.userCode!,
-          verificationUri: data.verificationUri!,
-          intervalSeconds: data.intervalSeconds ?? null,
-          expiresInSeconds: data.expiresInSeconds ?? null,
-        });
-        window.open(data.verificationUri!, "_blank", "noopener,noreferrer");
-      } else if (data.type === "prompt_request") {
-        setLoginState({ phase: "prompt", message: data.message!, placeholder: data.placeholder ?? null, token: data.token! });
-      } else if (data.type === "select_request") {
-        setLoginState({ phase: "select", message: data.message!, options: data.options ?? [], token: data.token! });
-      } else if (data.type === "progress") {
-        setLoginState({ phase: "progress", message: data.message! });
-      } else if (data.type === "success") {
-        es.close();
-        setLoginState({ phase: "success" });
-        onRefresh();
-      } else if (data.type === "error") {
-        es.close();
-        setLoginState({ phase: "error", message: data.message! });
-      } else if (data.type === "cancelled") {
-        es.close();
-        setLoginState({ phase: "idle" });
-      }
+      const frame = parseSignInFrame(e.data);
+      if (!frame) return;
+      setLogin((view) => applySignInFrame(view, frame));
+      // The panel opens the browser itself. A link opened from the SSE handler is
+      // often blocked as a popup, which is why the panel keeps the link for a click.
+      if (frame.type === "auth") window.open(frame.url, "_blank", "noopener,noreferrer");
+      if (frame.type === "device_code") window.open(frame.verificationUri, "_blank", "noopener,noreferrer");
+      if (frame.type === "success" || frame.type === "error" || frame.type === "cancelled") es.close();
+      if (frame.type === "success") onRefresh();
     };
     es.onerror = () => {
       es.close();
-      setLoginState((prev) => prev.phase === "success" ? prev : { phase: "error", message: "Connection lost" });
+      setLogin((view) => view.state.phase === "success" ? view : { ...view, state: { phase: "error", message: "Connection lost" } });
     };
   }, [provider.id, onRefresh]);
 
   const handleLogout = useCallback(async () => {
     await fetch(`/api/auth/logout/${encodeURIComponent(provider.id)}`, { method: "POST" });
-    setLoginState({ phase: "idle" });
+    setLogin(IDLE_OAUTH_LOGIN);
     onRefresh();
   }, [provider.id, onRefresh]);
 
+  // A failed POST is the sign-in's own news. The provider's notice stays readable
+  // beside it: a sign-in refused for a plan's terms is answered by the terms.
+  const signInFailed = (message: string) => setLogin((view) => ({ ...view, state: { phase: "error", message } }));
+
   const submitCode = useCallback(async (token: string, code: string) => {
     if (!code.trim()) return;
-    setLoginState({ phase: "progress", message: "Verifying…" });
+    setLogin((view) => ({ ...view, state: { phase: "progress", message: "Verifying…" } }));
     try {
       const res = await fetch(`/api/auth/login/${encodeURIComponent(provider.id)}`, {
         method: "POST",
@@ -1551,18 +1534,18 @@ function OAuthDetail({ provider, onRefresh, enabledModels, contextSettings }: {
       });
       if (!res.ok) {
         const d = await res.json().catch(() => ({})) as { error?: string };
-        setLoginState({ phase: "error", message: d.error ?? `Server error ${res.status}` });
+        signInFailed(d.error ?? `Server error ${res.status}`);
         return;
       }
       setInputValue("");
       // Success path: SSE stream will emit "success" and update state
     } catch (e) {
-      setLoginState({ phase: "error", message: e instanceof Error ? e.message : "Network error" });
+      signInFailed(e instanceof Error ? e.message : "Network error");
     }
   }, [provider.id]);
 
   const submitSelection = useCallback(async (token: string, value: string) => {
-    setLoginState({ phase: "progress", message: "Continuing…" });
+    setLogin((view) => ({ ...view, state: { phase: "progress", message: "Continuing…" } }));
     try {
       const res = await fetch(`/api/auth/login/${encodeURIComponent(provider.id)}`, {
         method: "POST",
@@ -1571,16 +1554,27 @@ function OAuthDetail({ provider, onRefresh, enabledModels, contextSettings }: {
       });
       if (!res.ok) {
         const d = await res.json().catch(() => ({})) as { error?: string };
-        setLoginState({ phase: "error", message: d.error ?? `Server error ${res.status}` });
+        signInFailed(d.error ?? `Server error ${res.status}`);
       }
     } catch (e) {
-      setLoginState({ phase: "error", message: e instanceof Error ? e.message : "Network error" });
+      signInFailed(e instanceof Error ? e.message : "Network error");
     }
   }, [provider.id]);
 
-  const isWorking = loginState.phase === "connecting" || loginState.phase === "progress" ||
-    loginState.phase === "auth" || loginState.phase === "device_code" ||
-    loginState.phase === "prompt" || loginState.phase === "select";
+  // pi's sign-ins speak English; the lines Pi Desk knows are shown in the user's locale.
+  const piText = (text: string) => localizeOAuthText(text, t);
+
+  const loginPageLink = (url: string) => (
+    <>
+      {t("models.oauthNoBrowser")}{" "}
+      <a href={url} target="_blank" rel="noopener noreferrer">
+        {t("models.oauthOpenLoginPage")}
+      </a>
+      {t("models.oauthOpenLoginPageEnd")}
+    </>
+  );
+
+  const isWorking = oauthLoginWorking(loginState);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: provider.loggedIn && loginState.phase === "idle" ? 0 : 16 }}>
@@ -1598,7 +1592,7 @@ function OAuthDetail({ provider, onRefresh, enabledModels, contextSettings }: {
           {isWorking ? (
             <ConfigButton
               size="small"
-              onClick={() => { eventSourceRef.current?.close(); setLoginState({ phase: "idle" }); }}
+              onClick={() => { eventSourceRef.current?.close(); setLogin(IDLE_OAUTH_LOGIN); }}
             >
               {t("i18n.cancel")}
             </ConfigButton>
@@ -1640,7 +1634,7 @@ function OAuthDetail({ provider, onRefresh, enabledModels, contextSettings }: {
         {loginState.phase === "select" && (
           <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
             <p style={{ margin: 0, fontSize: "var(--fs-caption)", color: "var(--text-muted)", lineHeight: 1.5 }}>
-              {loginState.message}
+              {piText(loginState.message)}
             </p>
             <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
               {loginState.options.map((option) => (
@@ -1649,28 +1643,47 @@ function OAuthDetail({ provider, onRefresh, enabledModels, contextSettings }: {
                   onClick={() => submitSelection(loginState.token, option.id)}
                   style={{ padding: "6px 9px", background: "var(--bg)", border: "var(--hairline) solid var(--border)", borderRadius: "var(--radius-sm)", color: "var(--text)", cursor: "pointer", fontSize: "var(--fs-caption)", textAlign: "left" }}
                 >
-                  {option.label}
+                  {piText(option.label)}
                 </button>
               ))}
             </div>
           </div>
         )}
-        {(loginState.phase === "auth" || loginState.phase === "prompt") && (
+        {oauthLoginNotesVisible(login) && (
+          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            {login.notes.map((note, index) => (
+              <p key={index} style={{ margin: 0, fontSize: "var(--fs-caption)", color: "var(--text-muted)", lineHeight: 1.5 }}>
+                {piText(note.message)}
+                {note.links.map((link) => {
+                  // A provider's link is an href only when it is http(s): the notice is
+                  // the provider's text, and only a web address is safe to open.
+                  const href = oauthInfoLink(link.url);
+                  const text = link.label === null ? link.url : piText(link.label);
+                  return (
+                    <span key={link.url}>
+                      {" "}
+                      {href ? (
+                        <a href={href} target="_blank" rel="noopener noreferrer" style={{ color: "var(--accent)", wordBreak: "break-all" }}>{text}</a>
+                      ) : text}
+                    </span>
+                  );
+                })}
+              </p>
+            ))}
+          </div>
+        )}
+        {loginState.phase === "auth" && loginState.message === null && (
+          <div className="oauth-paste-panel">
+            <p className="oauth-paste-message">{t("models.oauthWaitBrowser")}</p>
+            <p className="oauth-paste-hint">{loginPageLink(loginState.url)}</p>
+          </div>
+        )}
+        {pasting && (loginState.phase === "auth" || loginState.phase === "prompt") && (
           <OAuthPastePanel
-            message={loginState.phase === "auth"
-              ? "Complete sign-in in the browser, then copy the redirect URL from the address bar and paste it below."
-              : loginState.message}
-            hint={loginState.phase === "auth" ? (
-              <>
-                If the browser window did not open,{" "}
-                <a href={loginState.url} target="_blank" rel="noopener noreferrer">
-                  click here to open the login page
-                </a>
-                .
-              </>
-            ) : undefined}
+            message={piText(loginState.message!)}
+            hint={loginState.phase === "auth" ? loginPageLink(loginState.url) : undefined}
             value={inputValue}
-            placeholder={loginState.phase === "auth" ? "http://localhost:1455/auth/callback?code=…" : (loginState.placeholder ?? "Enter value…")}
+            placeholder={loginState.placeholder ?? t("models.oauthValuePlaceholder")}
             submitLabel={t("i18n.submit")}
             inputRef={inputRef}
             onValueChange={setInputValue}
@@ -1694,7 +1707,7 @@ function OAuthDetail({ provider, onRefresh, enabledModels, contextSettings }: {
           </div>
         )}
         {loginState.phase === "progress" && (
-          <p style={{ margin: 0, fontSize: "var(--fs-caption)", color: "var(--text-muted)" }}>{loginState.message}</p>
+          <p style={{ margin: 0, fontSize: "var(--fs-caption)", color: "var(--text-muted)" }}>{piText(loginState.message)}</p>
         )}
         {loginState.phase === "success" && (
              <p style={{ margin: 0, fontSize: "var(--fs-caption)", color: "var(--success)" }}>{t("i18n.connectedSuccessfully")}</p>

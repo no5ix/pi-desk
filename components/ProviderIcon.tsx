@@ -4,6 +4,8 @@ const PROVIDER_ICONS: Record<string, { symbol: string; color: boolean }> = {
   "openai-codex": { symbol: "openai", color: false },
   google: { symbol: "google", color: true },
   "google-vertex": { symbol: "google", color: true },
+  // pi 1.9.0 registers the Google AI Ultra plan sign-in; it is Google's own brand.
+  "google-ai-ultra": { symbol: "google", color: true },
   "ant-ling": { symbol: "antgroup", color: true },
   deepseek: { symbol: "deepseek", color: true },
   groq: { symbol: "groq", color: false },
