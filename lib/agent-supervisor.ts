@@ -357,7 +357,7 @@ export function noteSupervisedUserInput(sessionId: string): void {
 
 /** Nothing is owed and nothing is scheduled for this conversation any more. */
 function finishSupervision(entry: SupervisionEntry, env: SupervisorEnv, reason: string): void {
-  const had = entry.owed !== null || entry.timer !== null;
+  const had = entry.owed !== null || entry.timer !== null || entry.blockedTimer !== null;
   cancelFollowUp(entry);
   cancelBlockedWait(entry);
   entry.owed = null;
