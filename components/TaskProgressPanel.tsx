@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   parseTaskPlanLines,
+  PLAN_STALE_TURNS,
   taskPlanActiveIndex,
   taskPlanProgress,
   type SubagentProgressItem,
@@ -60,9 +61,11 @@ function ChevronDown({ className }: { className?: string }) {
   );
 }
 
-/** The row's mark. The active task wears a breathing dot (`.task-progress-mark.is-dot`), so
- *  `statusMark` answers only the states that are a glyph: a check, the blocked bang, the
- *  upcoming ring. */
+/** The row's mark. The active task wears a breathing **solid** dot (`.task-progress-mark.is-dot`),
+ *  and it is the dot of the row the agent marked `in_progress` — the card's dot never moves on its
+ *  own, because a dot sitting downstream of unchecked rows reads as "those rows are finished", and
+ *  that is the one thing the host cannot know. So `statusMark` answers only the states that are a
+ *  glyph: a check, the blocked bang, the ring. */
 function statusMark(status: TaskStatus): string {
   if (status === "completed") return "✓";
   if (status === "blocked") return "!";
@@ -96,14 +99,23 @@ function durationLabel(ms: number): string {
   return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
 }
 
-/** The row's accessible name and pointer tip. The active row says which kind of active it is: the
- *  step the agent moved itself with `advance_task`/`update_plan`, or the row the host inferred from
- *  a run that never touched its plan. The two must not read the same — a hollow ring is a fact about
- *  the run's length, not a claim that the earlier steps were verified. */
-function rowState(task: TaskPlanItem, active: boolean, inferred: boolean): string {
-  if (active) return inferred ? "In progress (inferred from the run)" : "In progress";
-  if (task.status === "in_progress") return "Marked in progress";
+/** The row's accessible name and pointer tip: the state's words, which the mark paints and the row
+ *  never repeats. */
+function rowState(task: TaskPlanItem): string {
   return statusLabel(task.status);
+}
+
+/** The card's own sentence about a plan the run left behind, with the numbers the reader would
+ *  otherwise guess: how many turns the plan has sat at this row, and how many times the run has
+ *  already been asked to move it. It replaces the inferred dot, whose row was a guess about *which*
+ *  step was running (a dot on the 10th of 10 rows beside nine hollow ones is the report "it just
+ *  skips 2-9"); "the plan has not moved for 45 turns" is a fact, and it is the same fact the run is
+ *  asked about. */
+function stalenessCopy(stale: { turns: number; asks: number }): string {
+  const asked = stale.asks === 0
+    ? "the run has not been asked to move it yet"
+    : `the run has been asked ${stale.asks} time${stale.asks === 1 ? "" : "s"} to move it`;
+  return `The plan has not moved for ${stale.turns} turns — ${asked}. The checks and the count are the run's own: a step is marked only when the run says it is.`;
 }
 
 /** One task's row. Its detail text is folded behind the small arrow after the title: a
@@ -111,14 +123,14 @@ function rowState(task: TaskPlanItem, active: boolean, inferred: boolean): strin
  *  arrow opens it — clicking the title does nothing, so a row never expands under a reader
  *  who was reading the row. A finished task keeps its muted ink and loses its strike: the
  *  check says done, and struck text reads as a task that was deleted. */
-function TaskRow({ task, active = false, inferred = false }: { task: TaskPlanItem; active?: boolean; inferred?: boolean }) {
+function TaskRow({ task, active = false }: { task: TaskPlanItem; active?: boolean }) {
   const [open, setOpen] = useState(false);
   const details = task.description?.trim() ?? "";
-  const state = rowState(task, active, inferred);
+  const state = rowState(task);
   return (
     <li className={`task-progress-item task-progress-item--${task.status}${active ? " is-active" : ""}`}>
       {active
-        ? <span className={`task-progress-mark is-dot${inferred ? " is-inferred" : ""}`} role="img" aria-label={state} title={state} />
+        ? <span className="task-progress-mark is-dot" role="img" aria-label={state} title={state} />
         : <span className="task-progress-mark" role="img" aria-label={state} title={state}>{statusMark(task.status)}</span>}
       <span className="task-progress-item-copy">
         <span className="task-progress-item-line">
@@ -379,17 +391,14 @@ export function TaskProgressPanel({
   const canWritePlan = Boolean(onSavePlan) && canEditPlan;
 
   const displayedPlan = editing ? draft : plan;
-  // The dot is the run's position, and `focus` is the one field that says it: the agent's own row
-  // when it moved the plan, the host's inferred row when it did not (the hollow ring, and the tip
-  // that names the inference). The checks and the header's fraction are untouched by an inference:
-  // a run that spent 20 turns on row 1 has proven nothing about rows 2 and 3.
-  const focusIndex = displayedPlan?.focus?.index;
-  const activeIndex = displayedPlan
-    ? (typeof focusIndex === "number" && focusIndex >= 0 && focusIndex < displayedPlan.tasks.length
-      ? focusIndex
-      : taskPlanActiveIndex(displayedPlan))
-    : -1;
-  const focusInferred = displayedPlan?.focus?.inferred === true && displayedPlan.focus.index === activeIndex;
+  // The dot marks the row the plan itself says the run is on: the task the agent marked
+  // `in_progress`, failing that the row after the last completed one. Nothing moves it on the host's
+  // clock. The card used to walk it forward from elapsed turns, and the reader's sentence about the
+  // result was exact — "it just skips 2-9 and jumps from the 1st step to the 10th" — because a dot
+  // on the last row beside nine unchecked ones is read as "those nine are done". The card says what
+  // the run's length actually proves instead: `stale`, below.
+  const activeIndex = displayedPlan ? taskPlanActiveIndex(displayedPlan) : -1;
+  const stale = editing ? undefined : displayedPlan?.stale;
   const progress = displayedPlan ? taskPlanProgress(displayedPlan) : null;
   const blockedCount = displayedPlan?.tasks.filter((task) => task.status === "blocked").length ?? 0;
   const runningSubagents = subagents.filter((item) => ["starting", "queued", "running"].includes(item.status)).length;
@@ -538,6 +547,16 @@ export function TaskProgressPanel({
               {/* The plan's own title is the panel's first line: the band says what the card
                   is, the first line says which plan this is. */}
               {displayedPlan && <div className="task-progress-plan-title">{displayedPlan.title}</div>}
+              {/* The plan left behind, in words. A neutral plate (not the stall's danger stripe):
+                  a run that works without moving its plan is late bookkeeping, not a broken run.
+                  It carries the two numbers the reader cannot see anywhere else — the turns since
+                  the plan moved, and the asks spent — and it says plainly that the checks are the
+                  run's own claim, so nobody reads the nine hollow rings as a bug in the card. */}
+              {stale && stale.turns >= PLAN_STALE_TURNS && (
+                <div className="task-progress-stale" role="status">
+                  {stalenessCopy(stale)}
+                </div>
+              )}
               {/* No "CURRENT" line and no live-activity list: the active task is the row whose
                   dot breathes, and the running tool with its live output is already the
                   conversation's own status line under the composer. Repeating them here made the
@@ -550,7 +569,6 @@ export function TaskProgressPanel({
                       key={task.id}
                       task={task}
                       active={index === activeIndex}
-                      inferred={focusInferred && index === activeIndex}
                     />
                   ))}
                 </ol>

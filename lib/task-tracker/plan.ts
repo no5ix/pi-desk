@@ -10,13 +10,12 @@ export interface TaskPlanItem {
   description?: string;
 }
 
-export interface TaskPlanFocus {
-  /** Index into `tasks` — the row the run is standing on. */
-  index: number;
-  /** True when the host, not the agent, moved the row there. The card draws that row's dot as a
-   *  hollow ring and says so on the pointer: the checks and the header's fraction stay the agent's
-   *  claim about finished work, and an inference is never painted as one. */
-  inferred: boolean;
+export interface TaskPlanStaleness {
+  /** Turns the run has spent since the plan last changed. Display only: the extension publishes it
+   *  beside the plan, and no tool writes it into a durable entry. */
+  turns: number;
+  /** Asks this run has already spent moving its own plan (`PLAN_NUDGE_BUDGET` is the ceiling). */
+  asks: number;
 }
 
 export interface TaskPlan {
@@ -24,24 +23,44 @@ export interface TaskPlan {
   title: string;
   tasks: TaskPlanItem[];
   updatedAt: number;
-  /** The row the card dots. Absent means "the row the agent marked `in_progress`". */
-  focus?: TaskPlanFocus;
+  /** The card's own note that a run has left its plan behind. Absent means the plan is current. */
+  stale?: TaskPlanStaleness;
 }
 
-/** Turns a run spends on one row before the card lets its dot walk to the next one. The dot is
- *  the reader's only answer to "how far in is this?", and a measured run of this app's own
- *  sessions showed the card frozen on row 1 for a 12-minute run: the agent called no plan tool
- *  at all, so nothing moved. Four turns is one real work cycle (read, change, check) — early
- *  enough that the dot tracks the run, late enough that it never outruns a working step. */
-export const INFERRED_FOCUS_TURNS = 4;
+/** Turns a run may spend before the card says, in words, that the plan has not moved with it.
+ *  The row the dot marks is the row the agent marked `in_progress` — and only that row. A position
+ *  inferred from elapsed turns is a guess about *which* step is running, and the card shipped one:
+ *  the measured 10-step session showed a breathing dot on the final row with rows 2 to 9 still
+ *  hollow, and the reader's sentence was "it just skips 2-9 and jumps from the 1st step to the
+ *  10th". A dot downstream of unchecked rows reads as "those rows are done", which is exactly what
+ *  the inference cannot know. So the dot never moves on its own; the card states the one fact the
+ *  run does prove — that its plan has sat untouched for N turns — and asks the run to move it. */
+export const PLAN_STALE_TURNS = 6;
 
 /** Turns a plan may go untouched before the run is asked, once, to move it. Cheaper than the dot
  *  and the honest fix: the agent's own `advance_task` is the truth, the dot is the inference. */
-export const PLAN_NUDGE_TURNS = 6;
+export const PLAN_NUDGE_TURNS = PLAN_STALE_TURNS;
 
-/** Asks one run may spend. A model that will not move its plan after three asks is not moved by a
- *  fourth, and a prompt that repeats every six turns is a run that burns tokens on the card. */
-export const PLAN_NUDGE_BUDGET = 3;
+/** Asks one run may spend. A model that will not move its plan after a few asks is not moved by
+ *  another, and a prompt that repeats every six turns is a run that burns tokens on the card. The
+ *  asks widen (`planNudgeTurnThreshold`): the measured 225-turn run spent all three of its asks
+ *  inside its first 18 turns and then never heard about its plan again for the rest of the hour. */
+export const PLAN_NUDGE_BUDGET = 5;
+
+/** The turn count at which ask number `nudgesSoFar + 1` is due — 6, 18, 36, 60, 90. The gap grows
+ *  with every ask, so a run that ignores the card is asked less, not more, while a long run is
+ *  still asked through the hour rather than only in its opening minutes. */
+export function planNudgeTurnThreshold(nudgesSoFar: number): number {
+  const ask = Math.max(0, nudgesSoFar) + 1;
+  return (PLAN_NUDGE_TURNS * ask * (ask + 1)) / 2;
+}
+
+/** True on the beat that the next ask is due. The caller counts its own asks, because the ask is a
+ *  context transform and the plan does not know how many the run has already ignored. */
+export function planNudgeDue(turnsSincePlanChange: number, nudgesSoFar: number): boolean {
+  if (nudgesSoFar >= PLAN_NUDGE_BUDGET) return false;
+  return turnsSincePlanChange >= planNudgeTurnThreshold(nudgesSoFar);
+}
 
 /**
  * A guaranteed starter plan to publish before the model begins a run.
@@ -117,17 +136,18 @@ export function createStarterTaskPlan(prompt: unknown, now = Date.now()): TaskPl
   }, now);
 }
 
-function normalizeTaskPlanFocus(focus: TaskPlanFocus | null | undefined, taskCount: number): TaskPlanFocus | undefined {
-  if (!focus || typeof focus !== "object") return undefined;
-  const index = focus.index;
-  if (!Number.isInteger(index) || index < 0 || index >= taskCount) return undefined;
-  return { index, inferred: focus.inferred === true };
+function normalizeTaskPlanStaleness(stale: TaskPlanStaleness | null | undefined): TaskPlanStaleness | undefined {
+  if (!stale || typeof stale !== "object") return undefined;
+  const turns = Number.isFinite(stale.turns) ? Math.max(0, Math.floor(stale.turns)) : -1;
+  if (turns < PLAN_STALE_TURNS) return undefined;
+  const asks = Number.isFinite(stale.asks) ? Math.max(0, Math.floor(stale.asks)) : 0;
+  return { turns, asks };
 }
 
 export function createTaskPlan(input: {
   title: string;
   tasks: TaskPlanItem[];
-  focus?: TaskPlanFocus | null;
+  stale?: TaskPlanStaleness | null;
 }, now = Date.now()): TaskPlan {
   const title = input.title.trim().slice(0, 160);
   if (!title) throw new Error("A task plan needs a title.");
@@ -150,8 +170,8 @@ export function createTaskPlan(input: {
   if (tasks.filter((task) => task.status === "in_progress").length > 1) {
     throw new Error("Only one task can be in progress at a time.");
   }
-  const focus = normalizeTaskPlanFocus(input.focus, tasks.length);
-  return { version: 1, title, tasks, updatedAt: now, ...(focus ? { focus } : {}) };
+  const stale = normalizeTaskPlanStaleness(input.stale);
+  return { version: 1, title, tasks, updatedAt: now, ...(stale ? { stale } : {}) };
 }
 
 export function parseTaskPlanValue(value: unknown): TaskPlan | null {
@@ -159,7 +179,7 @@ export function parseTaskPlanValue(value: unknown): TaskPlan | null {
   try {
     const parsed = value as TaskPlan;
     if (parsed.version !== 1 || typeof parsed.title !== "string" || !Array.isArray(parsed.tasks)) return null;
-    return createTaskPlan({ title: parsed.title, tasks: parsed.tasks, focus: parsed.focus }, parsed.updatedAt);
+    return createTaskPlan({ title: parsed.title, tasks: parsed.tasks, stale: parsed.stale }, parsed.updatedAt);
   } catch {
     return null;
   }
@@ -286,39 +306,10 @@ export function taskPlanActiveIndex(plan: TaskPlan): number {
 }
 
 /**
- * The plan with the card's dot moved to where a run that has not touched its plan for
- * `turnsSincePlanChange` turns has walked to.
- *
- * The card is a fixture of a running conversation, and the measured reality of this app's own
- * sessions is that the agent calls no plan tool at all during a run: a 12-minute run through
- * steps 2, 3 and 4 published exactly one plan — the starter plan, with row 1 in progress — and
- * then the auto-complete at a successful stop. So the reader watched row 1 for the whole run.
- *
- * The inference moves **only the dot**. It marks no task completed and never touches the header's
- * fraction, because a run that stayed on row 1 for 20 turns has not proven rows 2 and 3 finished;
- * `advance_task` and `update_plan` are what prove that. `focus.inferred` is what lets the card
- * draw that row's dot as a hollow ring and name the inference on the pointer.
- *
- * Returns null when there is nothing to show: a one-row plan, a finished plan, a run that has not
- * spent a full cycle on the current row, or a dot already exactly there (so a beat that changes
- * nothing writes no session entry).
- */
-export function inferTaskPlanFocus(plan: TaskPlan, turnsSincePlanChange: number, now = Date.now()): TaskPlan | null {
-  if (plan.tasks.length < 2) return null;
-  const base = taskPlanActiveIndex(plan);
-  if (base < 0) return null;
-  const steps = Math.floor(Math.max(0, turnsSincePlanChange) / INFERRED_FOCUS_TURNS);
-  const target = Math.min(plan.tasks.length - 1, base + steps);
-  if (target <= base) return null;
-  if (plan.focus?.inferred && plan.focus.index === target) return null;
-  return createTaskPlan({ title: plan.title, tasks: plan.tasks, focus: { index: target, inferred: true } }, now);
-}
-
-/**
  * The one sentence that asks a run to move its own plan, or null when it must not be asked:
  * a one-row plan has nothing to move, a plan with no active row is finished, and a plan that has
- * been touched recently is not stale. The caller fires this at multiples of `PLAN_NUDGE_TURNS`
- * turns, at most `PLAN_NUDGE_BUDGET` times per run.
+ * been touched recently is not stale. The caller fires this on the widening ladder
+ * (`planNudgeDue`), at most `PLAN_NUDGE_BUDGET` times per run.
  */
 export function taskPlanNudgeText(plan: TaskPlan, turnsSincePlanChange: number): string | null {
   if (plan.tasks.length < 2) return null;

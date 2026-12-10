@@ -178,30 +178,52 @@ test("a plan renders its rows and the header fraction; the mark is the state, ne
   }
 });
 
-test("the dot the host moves is a ring, and it says so on the pointer", () => {
+test("a plan the run left behind is stated in words, and the dot never moves on its own", () => {
   const html = render({
     lines: [JSON.stringify({
       version: 1,
       title: "Fix three reports",
       tasks: [
-        task("a", "in_progress", "Investigate root causes"),
-        task("b", "pending", "Fix the queued prompt row"),
+        task("a", "completed", "Investigate root causes"),
+        task("b", "in_progress", "Fix the queued prompt row"),
         task("c", "pending", "Run the focused tests"),
       ],
       updatedAt: 1_700_000_000_000,
-      focus: { index: 2, inferred: true },
+      stale: { turns: 45, asks: 3 },
     })],
     onSavePlan: () => {},
   });
-  // The report: the card sat on row 1 for a whole run because the agent called no plan tool, so the
-  // card dots where the run has walked to. The ring, not the disc, is what says the app inferred it.
-  assert.match(html, /class="task-progress-mark is-dot is-inferred"/);
-  assert.match(html, /aria-label="In progress \(inferred from the run\)"/);
+  // The report this replaces: a 10-step run showed a breathing dot on the last row with rows 2 to 9
+  // hollow, and the reader's sentence was "it just skips 2-9 and jumps from the 1st step to the
+  // 10th". A dot is never placed on a row the run has not claimed; the card states the one fact the
+  // run's length proves — that its plan has not moved — with the numbers and the asks.
+  assert.match(html, /class="task-progress-stale" role="status"/);
+  assert.match(html, /not moved for 45 turns/);
+  assert.match(html, /asked 3 times to move it/);
+  // The dot sits on the row the agent marked in progress, and on one row only.
   assert.equal(html.match(/task-progress-mark is-dot/g)?.length, 1, "the run's dot is on one row only");
-  // An inference never ticks a box: the fraction is still the agent's.
-  assert.match(html, /0\/3/);
+  assert.match(html, /class="task-progress-mark is-dot" role="img" aria-label="In progress"/);
+  // No positional guess survives anywhere on the card.
+  assert.doesNotMatch(html, /is-inferred|inferred from the run/);
+  // The strip is a note, never a check: the count is still the run's own.
+  assert.match(html, /1\/3/);
   const theme = readFileSync(new URL("../app/native-theme.css", import.meta.url), "utf8");
-  assert.match(theme, /\.task-progress-mark\.is-dot\.is-inferred::after \{[^}]*background: transparent/);
+  assert.match(theme, /\.task-progress-stale \{[^}]*border-left-color: var\(--text-info/, "a neutral plate, not the stall's danger stripe");
+  assert.doesNotMatch(theme, /is-inferred|task-progress-item-inferred/, "the inferred dot and its caption are gone");
+});
+
+test("a plan the run keeps current carries no staleness strip", () => {
+  const html = render({
+    lines: [JSON.stringify({
+      version: 1,
+      title: "Fix three reports",
+      tasks: [task("a", "in_progress", "Investigate root causes"), task("b", "pending", "Run the focused tests")],
+      updatedAt: 1_700_000_000_000,
+    })],
+    onSavePlan: () => {},
+  });
+  assert.doesNotMatch(html, /task-progress-stale/);
+  assert.match(html, /class="task-progress-mark is-dot" role="img" aria-label="In progress"/);
 });
 
 test("the row the agent marked in progress is the dotted row, in its own filled disc", () => {

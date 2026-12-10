@@ -12615,9 +12615,19 @@ html:not(.dark) :is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-
 }
 
 .sidebar-scheduled-badge {
+  /* Flex centering, not `line-height` equal to `height`: the old coupling put the digit
+     where the font's own metrics said so, and in the rendered dot (measured on a real
+     screenshot: an 18px plate, a 9px-tall "2") the ink sat **0.5px below** the plate's
+     centre. A digit has a flat bottom and a curved top, so a geometrically centred one
+     reads low inside a circle; the plate is flex-centred and carries a 1px bottom pad —
+     the content area shifts up half of it, a 0.5px optical lift, which is what makes the
+     number read as centred in the dot. */
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   min-width: 18px;
   height: 18px;
-  padding: 0 5px;
+  padding: 0 5px 1px;
   box-sizing: border-box;
   /* A count plate is a dot, not a chip: at 18px tall a 999px radius is a circle for a
      single digit and a true pill when the number grows, so the Tasks and Scheduled
@@ -12627,7 +12637,8 @@ html:not(.dark) :is(.file-viewer-toolbar, .artifact-panel-toolbar) .file-viewer-
   color: var(--accent-contrast);
   font-size: var(--fs-caption);
   font-weight: var(--fw-semibold);
-  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
   text-align: center;
 }
 
@@ -14809,24 +14820,42 @@ html.native-desktop :is(
   background: color-mix(in srgb, var(--danger) 14%, transparent);
 }
 /* The Compacting row's own glyph breathes while a compaction runs — the same 1.6s rhythm
- * as the `+` disc's `composer-plus-breathe`, drawn as a red halo on the glyph so the running
- * compaction reads the same from the disc and from inside the menu. The ink stays the row's
- * danger red; only the halo breathes. */
+ * as the `+` disc's `composer-plus-breathe`. Inside the menu this glyph is the running
+ * compaction, so the breath is LARGE: the glyph grows on the beat (a 1.35 scale) and a wide
+ * red disc swells out around it (a spread ring plus a soft bloom), with the ink's own glow
+ * at the peak. The first version was a 5px drop-shadow at 55% and it read as a static dot —
+ * the ask was a breath the eye catches at the corner of the screen while the menu is open.
+ * The ink stays the row's danger red (the glyph never sits on a filled red plate, or it
+ * disappears into it). Nothing in the row's layout moves: the scale is a transform and the
+ * disc is a box-shadow, so the label's baseline, the row's 38px height and every other row
+ * stay exactly where they are while the glyph breathes, and the halo (7px around a 14px
+ * glyph inside a row with 8px of padding and 12px of slack above and below) stays inside
+ * the panel's clip. */
 .composer-plus-row-icon[data-breathing="true"] {
+  border-radius: 999px;
   animation: composer-plus-row-icon-breathe 1.6s var(--ease-native) infinite;
 }
 @keyframes composer-plus-row-icon-breathe {
   0%, 100% {
+    transform: scale(1);
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--danger) 22%, transparent);
     filter: drop-shadow(0 0 0 color-mix(in srgb, var(--danger) 0%, transparent));
   }
   50% {
-    filter: drop-shadow(0 0 5px color-mix(in srgb, var(--danger) 55%, transparent));
+    transform: scale(1.35);
+    box-shadow:
+      0 0 0 7px color-mix(in srgb, var(--danger) 24%, transparent),
+      0 0 16px 3px color-mix(in srgb, var(--danger) 45%, transparent);
+    filter: drop-shadow(0 0 6px color-mix(in srgb, var(--danger) 85%, transparent));
   }
 }
 @media (prefers-reduced-motion: reduce) {
   .composer-plus-row-icon[data-breathing="true"] {
     animation: none;
-    filter: drop-shadow(0 0 4px color-mix(in srgb, var(--danger) 40%, transparent));
+    box-shadow:
+      0 0 0 5px color-mix(in srgb, var(--danger) 18%, transparent),
+      0 0 12px 2px color-mix(in srgb, var(--danger) 30%, transparent);
+    filter: drop-shadow(0 0 4px color-mix(in srgb, var(--danger) 55%, transparent));
   }
 }
 .composer-plus-row:disabled {
@@ -17029,15 +17058,10 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
   background: var(--text-info, #3986bd);
   animation: task-progress-dot-breathe 1.6s var(--ease-native) infinite;
 }
-/* The dot the host moves is a ring, not a disc. The filled disc is a step the agent stated itself
-   with `advance_task`/`update_plan`; the ring is this app's inference of where a run that never
-   touched its plan has walked to — measured, most runs call no plan tool at all, and the card used
-   to sit on row 1 for a whole 12-minute run. The checks and the header's fraction are never touched
-   by the inference, and the row's tip names it, so a hollow ring is never read as a finished step. */
-.task-progress-mark.is-dot.is-inferred::after {
-  background: transparent;
-  box-shadow: inset 0 0 0 2px var(--text-info, #3986bd);
-}
+/* The dot the host moves no longer exists: the card's dot is the row the agent marked, and a plan
+   the run left behind is said in words (`.task-progress-stale`). This card once hollowed the
+   inferred row's dot out — the upcoming rows' `○` in blue — and a reader met nine hollow rings, a
+   hollow breathing dot, and asked "what does a blue hollow dot stand for?". */
 .task-progress-item--completed .task-progress-mark { color: var(--text-success, #299764); }
 .task-progress-item--in_progress .task-progress-mark { color: var(--text-info, #3986bd); }
 .task-progress-item--blocked .task-progress-mark { color: var(--text-danger, #c55); }
@@ -17290,7 +17314,8 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
   font-size: var(--fs-micro);
   overflow-wrap: anywhere;
 }
-.task-progress-stall {
+.task-progress-stall,
+.task-progress-stale {
   display: grid;
   gap: 2px;
   margin-top: 10px;
@@ -17300,6 +17325,9 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
   color: var(--text-secondary);
   font-size: var(--fs-micro);
 }
+/* A plan the run left behind is late bookkeeping, not a broken run, so it borrows the strip's
+   shape and none of its alarm: the info ink, never the danger stripe. */
+.task-progress-stale { border-left-color: var(--text-info, #3986bd); }
 .task-progress-stall strong { color: var(--text-danger, #c55); }
 .task-progress-section-label {
   display: block;

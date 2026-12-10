@@ -129,3 +129,38 @@ test("the row's words ellipsize in a narrow column, and it is announced", () => 
     "the row is a live region, so the words are announced and not only painted");
   assert.match(panel, /<span className="git-panel-spin" aria-hidden="true">/, "the glyph is decoration for the screen reader");
 });
+
+test("the foot row's refusal opens one tip, and never a native tooltip", () => {
+  // Reported (2026-02): hovering a message in the Git view's bottom status bar popped a
+  // second, smaller box beside the app's tip, repeating git's words. The row is one line,
+  // so the tip is where the rest of git's answer lives; a box that repeats the row is noise.
+  const start = panel.indexOf('<div className="git-panel-status" role="status">');
+  const end = panel.indexOf('{dialog?.kind === "blame"');
+  assert.ok(start > 0 && end > start, "the foot row is the region between the body and the dialogs");
+  const row = panel.slice(start, end);
+
+  // A `title` on one of the row's own elements is a native tooltip: slow, placed under the
+  // pointer, clipped mid-word by the browser, and it cannot be limited to what the row needs.
+  // The `title=` the row does pass are the tip *label* props of `GitStatusWarningItem`, which
+  // never reach the DOM as an attribute.
+  const titledSpan = row.match(/<span[^>]*\btitle=\{/);
+  assert.ok(!titledSpan,
+    `no element of the foot row carries a native title tooltip: ${titledSpan?.[0] ?? ""}`);
+  assert.match(
+    panel,
+    /className="git-status-live file-viewer-live-status is-live"\s*\n\s*aria-label=\{t\("i18n\.liveSync"\)\}/,
+    "the watcher's dot keeps its accessible name and wears no native tip",
+  );
+
+  // One refusal, one anchor, one tip. A refused `git continue` reaches the row twice — the
+  // banner hands its words up and the mutation hook reports the same request — and two items
+  // mean two anchors and two boxes for the one sentence.
+  assert.match(
+    panel,
+    /operationError && !sameNewsAsStatusNotice\(operationError, statusNotice\)/,
+    "the banner's copy is printed only when the row does not already wear the same news",
+  );
+  assert.match(panel, /function sameNewsAsStatusNotice\(/, "the rule is one function, not an inline guess");
+  assert.match(ui, /const tipCarriesNews = tipBody\.trim\(\) !== text\.trim\(\);/,
+    "and the tip itself opens only when it carries more than the row prints");
+});
