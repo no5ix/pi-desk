@@ -2245,6 +2245,7 @@ export const enLocale: LocalePlugin = {
     "editor.layers.noFiles": "No file layer yet. Pick Files above to add one.",
     "editor.command.save": "Save file",
     "editor.command.find": "Find in file",
+    "editor.command.jsonFormat": "JSON Format",
     "editor.setting.tabSize": "Tab size",
     "editor.setting.indentSize": "Indent size",
     "editor.setting.insertSpaces": "Indent with spaces",

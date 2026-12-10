@@ -2238,6 +2238,7 @@ export const zhTWLocale: LocalePlugin = {
     "editor.layers.noFiles": "尚無檔案層。在上方選擇「檔案」新增。",
     "editor.command.save": "儲存檔案",
     "editor.command.find": "在檔案中尋找",
+    "editor.command.jsonFormat": "格式化 JSON",
     "editor.setting.tabSize": "Tab 寬度",
     "editor.setting.indentSize": "縮排寬度",
     "editor.setting.insertSpaces": "使用空格縮排",
