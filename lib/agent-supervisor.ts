@@ -1031,11 +1031,11 @@ function evaluateSupervision(
 function scheduleBlockedEscalation(entry: SupervisionEntry, env: SupervisorEnv): void {
   const host = entry.host;
   cancelBlockedWait(entry);
+  const generation = ++entry.blockedGeneration;
   if (env.blockedWaitMs <= 0) {
     env.log(`[supervisor] ${shortSession(host.sessionId)} is blocked; automatic evaluator assistance is disabled (blockedWaitMs=0).`);
     return;
   }
-  const generation = ++entry.blockedGeneration;
   entry.blockedAt = env.now();
   env.log(`[supervisor] ${shortSession(host.sessionId)} is blocked; waiting ${Math.round(env.blockedWaitMs / 1000)}s for user input.`);
   entry.blockedTimer = env.schedule(env.blockedWaitMs, () => {
