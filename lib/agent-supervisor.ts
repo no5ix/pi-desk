@@ -528,10 +528,10 @@ function evaluateSupervision(entry: SupervisionEntry, env: SupervisorEnv, why?: 
     }
     return;
   }
-  if (!canSend(host)) {
-    if (why) env.log(`[supervisor] ${shortSession(host.sessionId)} cannot take a prompt after ${why}, the check stays owed.`);
-    return;
-  }
+  // Marker decisions do not require the worker to accept a new prompt. In particular,
+  // PI_SUPERVISOR_BLOCKED must start the independent evaluator even when the worker is still
+  // transitioning out of its run or is otherwise temporarily unable to accept a prompt.
+  // Any continuation is separately gated by scheduleSupervisorFollowUp / the evaluator delivery path.
   entry.owed = null;
   const decision = decideSupervision(host.sessionId, owed.outcome, readAssistantText(host), env.maxAttempts());
   if (decision.kind === "continue") {
