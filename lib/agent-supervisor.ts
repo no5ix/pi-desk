@@ -1,4 +1,4 @@
-import { getSupervisorTimeoutsSync } from "./supervisor-settings";
+import { getSupervisorTimeoutsSync } from "./supervisor-settings.ts";
 
 /**
  * Lightweight same-session task supervision.
@@ -8,14 +8,20 @@ import { getSupervisorTimeoutsSync } from "./supervisor-settings";
  * completion or blocked marker. State is deliberately bounded and process-local: session
  * history remains the durable source of truth.
  *
- * Two things decide when it acts, and both are the conversation's own (`SupervisorHost` below,
+ * Three things decide when it acts, and all three are the conversation's own (`SupervisorHost` below,
  * wired in `lib/rpc-manager.ts`):
  *  - the header's **supervisor switch**, read live at every decision, so a flip during a running
  *    conversation takes effect on that conversation's next decision and cancels a check already
  *    scheduled for it;
  *  - whether the conversation is **finished**: a run that ends while its subagents or background
  *    tasks are at work, or that started background tasks of its own, owes a check that is taken when
- *    the work settles — never in the middle of it.
+ *    the work settles — never in the middle of it;
+ *  - and, ahead of both, **what the run that ended declared**: a `[PI_SUPERVISOR_COMPLETE]` /
+ *    `[PI_SUPERVISOR_BLOCKED]` final line is a fact about that run, and the worker has stopped, so the
+ *    completion is recorded and the blocked marker opens the reader's window (`blockedWaitMs`) and then
+ *    the independent evaluator at that run's end. A task count is published only while a lease is live,
+ *    so a count left non-zero by a dead lease is never taken back — a blocked escalation deferred to a
+ *    checkpoint that can never arrive is a blocked worker nobody ever evaluates.
  */
 
 export const SUPERVISOR_COMPLETE_MARKER = "[PI_SUPERVISOR_COMPLETE]";
@@ -65,21 +71,42 @@ export type SupervisorDecision =
   | { kind: "exhausted"; attempts: number }
   | { kind: "skip" };
 
+/**
+ * What the run's own final reply declares, before any attempt budget is touched: a verified
+ * completion, a blocked marker, an abort, or nothing at all.
+ *
+ * The coordinator asks this at the instant a run ends, because a marker is a fact about **that run** —
+ * the worker stopped, said what it thinks, and put a marker on its last line. Whatever the conversation
+ * is doing afterwards (a background task's frame, a quiet moment) cannot change what that run declared,
+ * so a marker is never deferred to a later checkpoint. Only a continuation — a prompt the supervisor
+ * sends back into the conversation — has to wait for the conversation to be able to take it.
+ */
+export function supervisorMarker(
+  outcome: "done" | "failed" | "aborted",
+  assistantText: string,
+): "complete" | "blocked" | "skip" | null {
+  if (outcome === "aborted") return "skip";
+  if (assistantText.includes(SUPERVISOR_COMPLETE_MARKER)) return "complete";
+  if (assistantText.includes(SUPERVISOR_BLOCKED_MARKER)) return "blocked";
+  return null;
+}
+
 export function decideSupervision(
   sessionId: string,
   outcome: "done" | "failed" | "aborted",
   assistantText: string,
   maxAttempts = DEFAULT_SUPERVISOR_MAX_ATTEMPTS,
 ): SupervisorDecision {
-  if (outcome === "aborted") {
+  const marker = supervisorMarker(outcome, assistantText);
+  if (marker === "skip") {
     attempts.delete(sessionId);
     return { kind: "skip" };
   }
-  if (assistantText.includes(SUPERVISOR_COMPLETE_MARKER)) {
+  if (marker === "complete") {
     attempts.delete(sessionId);
     return { kind: "complete" };
   }
-  if (assistantText.includes(SUPERVISOR_BLOCKED_MARKER)) {
+  if (marker === "blocked") {
     attempts.delete(sessionId);
     return { kind: "blocked" };
   }
@@ -392,15 +419,11 @@ export function noteSupervisedRunEnd(run: SupervisorRunEnd, overrides: Superviso
     return;
   }
   entry.owed = { outcome: run.outcome, at: env.now() };
-  // A run that called the extension's task tool has work in flight whatever its frames have reported
-  // yet, and only the extension's frames know a task settled. So its end is never the moment: the
-  // check waits for the frame that says this conversation has nothing running
-  // (`background-tasks/bridges.ts`), the same signal the announcer's quiet window waits for.
-  if (run.backgroundWorkStarted) {
-    env.log(`[supervisor] ${shortSession(run.host.sessionId)} started background work, the check waits for it.`);
-    return;
-  }
-  evaluateSupervision(entry, env, "the run just ended");
+  // The run's own markers are decided now, whatever the task manager has to say (see
+  // `evaluateSupervision`); only a continuation is kept for the moment the tasks settle. A run that
+  // called the extension's task tool has work in flight whatever its frames have reported yet, and only
+  // the extension's frames know a task settled — the same signal the announcer's quiet window waits for.
+  evaluateSupervision(entry, env, "the run just ended", run.backgroundWorkStarted);
 }
 
 /**
@@ -523,17 +546,35 @@ export function clearAllSupervision(): number {
 }
 
 /**
- * Take the check a run owes, when the conversation can answer for itself.
+ * Take the check a run owes.
  *
- * Every part of the decision is read at this instant: the switch, what is running, the latest reply.
- * A conversation that is at work, or in the middle of a run, keeps what it owes and asks again at the
- * next checkpoint — a background task's frame, the last subagent report, the next run's end.
+ * The order is the whole point, and it has two halves.
  *
- * `why` names the checkpoint that asked, and only the checkpoints that a reader can be waiting on pass
- * it: a run's end says "at work, the check waits" so the log answers why nothing came out, while the
- * extension's frames — which arrive continuously — stay quiet and just keep the check owed.
+ * **A marker is decided at this instant.** A marker is a fact about the run that ended, stated by that
+ * run's own final reply: the worker stopped and declared itself done, or declared itself blocked and
+ * asked for a human. Nothing that happens afterwards changes what that run said, so a marker never waits
+ * for the conversation to settle. The deferral below waits for the conversation's background tasks and
+ * subagents to settle, and a conversation's task count is reported by the extension only while a lease
+ * is live (`lib/background-tasks/bridges.ts`) — a count left non-zero by a lease that died is never taken
+ * back. A blocked worker whose escalation was deferred to a frame that can never arrive is a blocked
+ * worker nobody ever evaluates, and the reader who set "Blocked marker: wait for user" sees no evaluator
+ * session at all, with nothing in the log to say why.
+ *
+ * **A continuation waits.** A prompt the supervisor sends back into the conversation has to land where
+ * it can be taken: not in the middle of its subagents' work, not while a run is still settling. So the
+ * marker-less path keeps the deferral, and the next checkpoint (a task's frame, the last subagent
+ * report, the next run's end) asks again.
+ *
+ * `why` names the checkpoint that asked, and only the checkpoints a reader can be waiting on pass it: a
+ * run's end says why nothing came out, while the extension's frames — which arrive continuously — stay
+ * quiet and just keep the check owed.
  */
-function evaluateSupervision(entry: SupervisionEntry, env: SupervisorEnv, why?: string): void {
+function evaluateSupervision(
+  entry: SupervisionEntry,
+  env: SupervisorEnv,
+  why?: string,
+  workInFlight = false,
+): void {
   const owed = entry.owed;
   if (!owed) return;
   if (!env.enabled()) return;
@@ -542,54 +583,84 @@ function evaluateSupervision(entry: SupervisionEntry, env: SupervisorEnv, why?: 
     finishSupervision(entry, env, "the supervisor is off for this conversation");
     return;
   }
+  const text = readAssistantText(host);
+  if (supervisorMarker(owed.outcome, text)) {
+    // The marker is consumed by this checkpoint, so no later checkpoint judges the same reply twice.
+    entry.owed = null;
+    const decision = decideSupervision(host.sessionId, owed.outcome, text, env.maxAttempts());
+    if (decision.kind === "complete") {
+      entry.evaluatorAttempts = 0;
+      cancelBlockedWait(entry);
+      env.log(`[supervisor] ${shortSession(host.sessionId)} reported verified completion.`);
+    } else if (decision.kind === "blocked") {
+      if (entry.evaluatorAttempts > 0) {
+        env.log(`[supervisor] ${shortSession(host.sessionId)} reported blocked again; reusing its evaluator.`);
+        runSupervisorEvaluator(entry, { kind: "blocked" }, env);
+      } else {
+        scheduleBlockedEscalation(entry, env);
+      }
+    }
+    return;
+  }
   if (env.now() - owed.at > env.maxWaitMs) {
     finishSupervision(entry, env, "the wait for the conversation to finish ran out");
     return;
   }
-  if (conversationAtWork(host)) {
+  if (workInFlight || conversationAtWork(host)) {
     if (why) {
-      env.log(`[supervisor] ${shortSession(host.sessionId)} is at work (${String(backgroundTasksRunning(host))} background task(s), subagents ${subagentsRunning(host) ? "running" : "quiet"}) after ${why}, the check stays owed.`);
+      env.log(workInFlight
+        ? `[supervisor] ${shortSession(host.sessionId)} started background work, the check waits for it.`
+        : `[supervisor] ${shortSession(host.sessionId)} is at work (${String(backgroundTasksRunning(host))} background task(s), subagents ${subagentsRunning(host) ? "running" : "quiet"}) after ${why}, the check stays owed.`);
     }
     return;
   }
-  // Marker decisions do not require the worker to accept a new prompt. In particular,
-  // PI_SUPERVISOR_BLOCKED must start the independent evaluator even when the worker is still
-  // transitioning out of its run or is otherwise temporarily unable to accept a prompt.
-  // Any continuation is separately gated by scheduleSupervisorFollowUp / the evaluator delivery path.
+  // A continuation needs the conversation able to take a prompt; the follow-up timer asks again when it
+  // fires, and a conversation that became busy in the delay keeps what it owes.
+  if (!canSend(host)) {
+    if (why) env.log(`[supervisor] ${shortSession(host.sessionId)} cannot take a prompt after ${why}, the check stays owed.`);
+    return;
+  }
   entry.owed = null;
-  const decision = decideSupervision(host.sessionId, owed.outcome, readAssistantText(host), env.maxAttempts());
+  const decision = decideSupervision(host.sessionId, owed.outcome, text, env.maxAttempts());
   if (decision.kind === "continue") {
     scheduleSupervisorFollowUp(entry, owed.outcome, decision.attempt, env);
     return;
   }
-  if (decision.kind === "complete") {
-    entry.evaluatorAttempts = 0;
-    cancelBlockedWait(entry);
-    env.log(`[supervisor] ${shortSession(host.sessionId)} reported verified completion.`);
-  }
-  else if (decision.kind === "blocked") {
-    if (entry.evaluatorAttempts > 0) {
-      env.log(`[supervisor] ${shortSession(host.sessionId)} reported blocked again; reusing its evaluator.`);
-      runSupervisorEvaluator(entry, { kind: "blocked" }, env);
-    } else {
-      scheduleBlockedEscalation(entry, env);
-    }
-  } else if (decision.kind === "exhausted") env.log(`[supervisor] ${shortSession(host.sessionId)} reached the recovery limit (${String(decision.attempts)}).`);
+  if (decision.kind === "exhausted") env.log(`[supervisor] ${shortSession(host.sessionId)} reached the recovery limit (${String(decision.attempts)}).`);
 }
 
 /**
  * Give the user time to resolve a blocked worker before opening the evaluator.
+ *
+ * The window is the reader's own threshold (`blockedWaitMs`, Settings › Supervisor), and the moment it
+ * runs out is a decision the log has to answer for: a reader who set it and watched the clock asks
+ * "why is there no evaluator session?", and a window that closes in silence is the report that the
+ * threshold does nothing.
  */
 function scheduleBlockedEscalation(entry: SupervisionEntry, env: SupervisorEnv): void {
-  if (entry.blockedTimer) return;
   const host = entry.host;
+  if (entry.blockedTimer) {
+    env.log(`[supervisor] ${shortSession(host.sessionId)} reported blocked again inside the open window; the window stands.`);
+    return;
+  }
   entry.blockedAt = env.now();
   env.log(`[supervisor] ${shortSession(host.sessionId)} is blocked; waiting ${Math.round(env.blockedWaitMs / 1000)}s for user input.`);
   entry.blockedTimer = env.schedule(env.blockedWaitMs, () => {
     entry.blockedTimer = null;
     entry.blockedAt = null;
-    if (!env.enabled() || !supervisorOn(host)) return;
-    if (!readAssistantText(host).includes(SUPERVISOR_BLOCKED_MARKER)) return;
+    if (!env.enabled()) {
+      env.log(`[supervisor] ${shortSession(host.sessionId)}: the blocked window ran out and the installation's switch is off, no evaluator.`);
+      return;
+    }
+    if (!supervisorOn(host)) {
+      env.log(`[supervisor] ${shortSession(host.sessionId)}: the blocked window ran out and the switch is off, no evaluator.`);
+      return;
+    }
+    if (!readAssistantText(host).includes(SUPERVISOR_BLOCKED_MARKER)) {
+      env.log(`[supervisor] ${shortSession(host.sessionId)}: the blocked window ran out, the latest reply no longer carries the blocked marker, no evaluator.`);
+      return;
+    }
+    env.log(`[supervisor] ${shortSession(host.sessionId)}: the blocked window ran out, opening the evaluator.`);
     runSupervisorEvaluator(entry, { kind: "blocked" }, env);
   });
 }
@@ -621,7 +692,13 @@ function runSupervisorEvaluator(
   trigger: SupervisorEvaluationTrigger,
   env: SupervisorEnv,
 ): void {
-  if (entry.evaluatorRunning || !env.enabled() || !supervisorOn(entry.host)) return;
+  if (!env.enabled() || !supervisorOn(entry.host)) return;
+  if (entry.evaluatorRunning) {
+    // One evaluator per worker. Named, because a blocked worker that gets no evaluator looks identical
+    // to a supervisor that never noticed the marker.
+    env.log(`[supervisor] ${shortSession(entry.host.sessionId)}: an evaluator is already running, the ${trigger.kind} escalation waits for it.`);
+    return;
+  }
   if (entry.evaluatorAttempts >= env.maxAttempts()) {
     env.log(`[supervisor] ${shortSession(entry.host.sessionId)} reached the evaluator escalation limit (${String(env.maxAttempts())}).`);
     return;

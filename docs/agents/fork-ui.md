@@ -1364,6 +1364,34 @@ announcer's quiet window in the same shape (`docs/agents/background-tasks.md` it
 "is this the end of what the user asked for?". Pinned by the coordinator cases in
 `lib/agent-supervisor.test.mjs`.
 
+**A marker is decided at the run that printed it, never deferred.** A `[PI_SUPERVISOR_COMPLETE]` or
+`[PI_SUPERVISOR_BLOCKED]` final line is a fact about the run that just ended, stated by that run's own
+last reply, so `evaluateSupervision` reads the marker **before** the at-work, max-wait and `canSend`
+gates: a worker that stopped and asked for a human is not "at work", and the evaluator that judges its
+claim needs no prompt admitted to the conversation. The deferral above is for a **continuation** only —
+the prompt the supervisor sends back must land where it can be taken. Deferred markers are the report "I
+set *Blocked marker: wait for user* to 300 seconds, forced a worker to end on `[PI_SUPERVISOR_BLOCKED]`,
+and no evaluator session ever opened": the check stayed owed for a checkpoint that can never arrive, and
+a conversation's task count is published by the extension **only while a lease is live**
+(`docs/agents/background-tasks.md`), so a count left non-zero by a dead lease is never taken back and a
+blocked worker's escalation waits on it until `SUPERVISION_MAX_WAIT_MS` throws the check away. The window
+itself is the reader's threshold (`blockedWaitMs`, Settings › Supervisor, `lib/supervisor-settings.ts` —
+read live from the global settings file on every decision, never cached at boot), and **every way it ends
+is a sentence in the log**: opening the evaluator, the switch off, the marker no longer in the latest
+reply (the reader resolved it), an evaluator already running for this worker. "The threshold did nothing"
+must be answerable from the log, as the announcer's `supervisor-off` skip is. Pinned by the blocked-marker
+cases in `lib/agent-supervisor.test.mjs`, which carries `blockedWaitMs` on the fake clock so a test never
+reads the machine's own Settings.
+
+**The evaluator session's store is a function, and its failure path is answered, not rethrown.** The
+worker's one reusable evaluator lives on `globalThis` behind `supervisorEvaluatorSessions()`. Read as a
+Map, the store throws `supervisorEvaluatorSessions.has is not a function` in the two places that must
+not throw: the `catch` that reaps a start which timed out (the evaluator is never shut down, its temporary
+session folder is never removed, and the escalation dies as `evaluator failed: …` — the same report, "no
+evaluator came", with the cleanup itself broken), and the wrapper's release, which hands the evaluator
+back with the conversation. `node_modules/.bin/tsc --noEmit` named all three sites; the shape is pinned by
+`lib/supervisor-evaluator-store.test.mjs`.
+
 **A check that is owed needs a checkpoint that can reach it, and the SDK's `agent_settled` is not one.**
 The coordinator never re-asks on a timer of its own — that is the point of the owed check — so the
 conversation's wrapper owns the moments that ask, and it asks at every moment the conversation becomes

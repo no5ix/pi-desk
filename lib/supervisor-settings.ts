@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
-import { getGlobalSettingsPath, readGlobalSettings, updateGlobalSettings } from "./global-settings-file";
+import { getGlobalSettingsPath, readGlobalSettings, updateGlobalSettings } from "./global-settings-file.ts";
 
 export interface SupervisorTimeouts {
   toolNoProgressMs: number;

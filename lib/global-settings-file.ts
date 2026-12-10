@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import lockfile from "proper-lockfile";
-import { replaceFileAtomicSync } from "./atomic-file";
+import { replaceFileAtomicSync } from "./atomic-file.ts";
 import { isRecord } from "./is-record.ts";
 import { errorMessage } from "./errors.ts";
 
