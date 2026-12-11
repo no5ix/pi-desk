@@ -325,8 +325,8 @@ export function TaskProgressPanel({
   lines: string[];
   subagents?: SubagentProgressItem[];
   stall?: AgentRunStall | null;
-  /** True while this conversation has a run in flight. The card opens for a run the reader is
-   *  watching; a plan a session load replays opens nothing (see `lib/task-tracker/fold.ts`). */
+  /** True while this conversation has a run in flight. Run state is tracked, but never opens
+   *  the panel; expansion is an explicit reader choice (see `lib/task-tracker/fold.ts`). */
   runActive?: boolean;
   onSavePlan?: (plan: TaskPlan) => void;
   /** False where the conversation registers no `update_plan` tool — a locked chat, a side
@@ -340,13 +340,8 @@ export function TaskProgressPanel({
   // the one visibility rule that remains (a session with no plan tool shows the card only
   // when it has content) — see `planToolAvailable` in `ChatWindow`.
   const hasContent = Boolean(plan) || subagents.length > 0 || Boolean(stall);
-  // The card is born **open**, and the first paint carries that open: the initial state is the
-  // rule's birth state (`lib/task-tracker/fold.ts`), never a value its effect writes a beat later.
-  // A card mounted folded and opened when the conversation's plan arrives expands rows above the
-  // composer after the conversation has already rendered — the report "when I switch to a session,
-  // the task progress panel should already be open, right now it starts expanding after the session
-  // opens". A track mounted at `1fr` has no starting value to move from, so the rows the replayed
-  // plan brings in on the next beat are painted, not animated.
+  // Each keyed session starts collapsed on its first paint. The plan may arrive on a later render,
+  // but replaying that plan never changes the fold; the reader chooses when to expand it.
   const [expanded, setExpanded] = useState(() => initialTaskPlanFold(hasContent).expanded);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState<TaskPlan | null>(plan);
@@ -385,15 +380,8 @@ export function TaskProgressPanel({
   useEffect(() => {
     if (!editing && !editorMounted) setDraft(plan);
   }, [plan, editing, editorMounted]);
-  // The fold is a rule about the reader, not the plan's shadow (`lib/task-tracker/fold.ts`): a card
-  // is **open** when it is opened, a run the card sees **start** opens it, a plan the agent empties
-  // folds it, and every other beat leaves the reader's own fold standing.
-  //
-  // The card is keyed on the session and mounts while that session's messages load, so a **session
-  // switch** is: mount (open, the band's own line) → the session's replayed plan arrives. The open
-  // is the mount's, so that second beat moves nothing — the rows land in a track already at `1fr`.
-  // A fold the reader made is the standing answer: a plan that stays full, grows mid-run, or ends
-  // never re-opens the card, and the band's count is one line either way.
+  // The fold belongs to the reader (`lib/task-tracker/fold.ts`). Session remounts start collapsed;
+  // run starts and plan replay never reopen a card the reader has not chosen to expand.
   const foldRef = useRef(initialTaskPlanFold(hasContent));
   useEffect(() => {
     const next = taskPlanFoldStep(foldRef.current, { hasContent, runActive, editing });
@@ -449,7 +437,14 @@ export function TaskProgressPanel({
 
   return (
     <section className="task-progress-panel" aria-label="Task progress">
-      <div className="task-progress-heading-row collapsible-card-header">
+      <div
+        className="task-progress-heading-row collapsible-card-header"
+        onClick={(event) => {
+          // Dedicated header controls keep their own actions; all remaining header space toggles.
+          if ((event.target as HTMLElement).closest("button")) return;
+          toggleFold();
+        }}
+      >
         <button
           type="button"
           className="task-progress-heading"
