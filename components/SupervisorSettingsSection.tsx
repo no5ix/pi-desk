@@ -135,7 +135,7 @@ export function SupervisorSettingsSection() {
 
   async function applyTestTimeout() {
     const seconds = Number(testTimeoutDraft.trim());
-    if (!/^\\d+$/.test(testTimeoutDraft.trim()) || !Number.isInteger(seconds) || seconds < 1 || seconds > 86400) {
+    if (!/^[0-9]+$/.test(testTimeoutDraft.trim()) || !Number.isInteger(seconds) || seconds < 1 || seconds > 86400) {
       setTestError("Enter a whole number of seconds from 1 to 86400.");
       return;
     }

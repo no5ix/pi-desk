@@ -108,10 +108,9 @@ const TEST_INTERVENTIONS: readonly SupervisorTestIntervention[] = ["steer", "sto
 /**
  * Every supervisor threshold, while Test Mode is on.
  *
- * Five seconds: long enough that a working tool, a streaming model, a writing task and a running child are
- * all still untouched (the same silence rules decide, on the same facts), short enough that the reader who
- * started a hung command, a blocked marker, a silent task and a quiet subagent sees all four escalations in
- * one sitting.
+ * The configured interval is shared by every threshold: long enough to avoid racing ordinary progress,
+ * short enough that a reader can watch the stalled-run, blocked-marker, silent-task and silent-subagent paths
+ * in one sitting. The default is five seconds, and the saved production thresholds remain untouched.
  */
 export const SUPERVISOR_TEST_MODE_TIMEOUT_MS = 5_000;
 

@@ -65,8 +65,8 @@ test("the controls name the choices the coordinator acts on, and their limits", 
 
 test("the route answers the plate, and the plate's styles are in the fork sheet", () => {
   assert.match(section, /id="supervisor-test-timeout"/, "the interval is editable in Settings");
-  assert.match(route, /testTimeoutMs: settings\\.testTimeoutMs/,
-    "the seconds come from the app's constant, so the page cannot drift from the overlay");
+  assert.match(route, /testTimeoutMs: settings\.testTimeoutMs/,
+    "the route returns the saved interval used by the overlay");
   assert.match(route, /if \(!isApiRequestAllowed\(req\)\)/, "the write is a local-only change of a machine's behaviour");
   for (const selector of [".supervisor-test-mode-block", ".supervisor-test-mode-flag", ".supervisor-test-mode-select"]) {
     assert.ok(css.includes(selector), `${selector} is styled in app/native-theme.css, not inline`);

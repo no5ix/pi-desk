@@ -21,7 +21,7 @@ export const dynamic = "force-dynamic";
 export async function GET() {
   try {
     const settings = await readSupervisorTestSettings();
-    return NextResponse.json({ ...settings, testTimeoutMs: settings.testTimeoutMs });
+    return NextResponse.json(settings);
   } catch (error) { return mcpRefusalResponse(500, "internal", errorMessage(error)); }
 }
 
@@ -31,7 +31,7 @@ export async function PUT(req: Request) {
   let body: unknown;
   try { body = await req.json(); } catch { return mcpRefusalResponse(400, "invalid-request", "Invalid JSON body"); }
   if (!isSupervisorTestSettings(body)) {
-    return mcpRefusalResponse(400, "invalid-request", 'Expected mode "off" | "standin" | "judge", intervention "steer" | "stop", overrideRefusals boolean');
+    return mcpRefusalResponse(400, "invalid-request", 'Expected mode "off" | "standin" | "judge", intervention "steer" | "stop", overrideRefusals boolean, or testTimeoutMs from 1000 to 86400000');
   }
   try {
     const current = await readSupervisorTestSettings();
