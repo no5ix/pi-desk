@@ -1,7 +1,31 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { ConfigButton } from "./SettingsUi";
+import { AppSelect } from "./AppSelect";
+import { ConfigButton, ConfigSwitch } from "./SettingsUi";
+
+/** The supervisor's Test Mode, as the settings route answers it. Mirrors lib/supervisor-settings.ts. */
+type TestMode = "off" | "standin" | "judge";
+type TestIntervention = "steer" | "stop";
+type TestState = { mode: TestMode; intervention: TestIntervention; overrideRefusals: boolean; testTimeoutMs: number };
+const TEST_OFF: TestState = { mode: "off", intervention: "stop", overrideRefusals: false, testTimeoutMs: 5000 };
+const MODE_OPTIONS = [
+  { value: "off", label: "Off — the supervisor at your own thresholds" },
+  { value: "standin", label: "Stand-in judge — the app answers the brief" },
+  { value: "judge", label: "Real judge — the evaluator is told it is a test" },
+];
+const INTERVENTION_OPTIONS = [
+  { value: "stop", label: "Stop the stuck thing, then send the prompt" },
+  { value: "steer", label: "Send the prompt, end nothing" },
+];
+
+function testStateOf(value: unknown): TestState {
+  const record = value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+  const mode = record.mode === "standin" || record.mode === "judge" || record.mode === "off" ? record.mode as TestMode : "off";
+  const intervention = record.intervention === "steer" ? "steer" : "stop";
+  const testTimeoutMs = typeof record.testTimeoutMs === "number" && record.testTimeoutMs > 0 ? record.testTimeoutMs : TEST_OFF.testTimeoutMs;
+  return { mode, intervention, overrideRefusals: record.overrideRefusals === true, testTimeoutMs };
+}
 
 type Values = { toolNoProgressMs: number; modelNoProgressMs: number; waitingForInputMs: number; turnFinishedMs: number; blockedWaitMs: number; backgroundTaskNoProgressMs: number; subagentNoReportMs: number };
 const KEYS: (keyof Values)[] = ["toolNoProgressMs", "modelNoProgressMs", "waitingForInputMs", "turnFinishedMs", "blockedWaitMs", "backgroundTaskNoProgressMs", "subagentNoReportMs"];
@@ -28,6 +52,9 @@ export function SupervisorSettingsSection() {
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [test, setTest] = useState<TestState | null>(null);
+  const [testBusy, setTestBusy] = useState(false);
+  const [testError, setTestError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -40,6 +67,21 @@ export function SupervisorSettingsSection() {
       setDraft(draftOf(data));
     }).catch((cause) => {
       if (!cancelled) setError(cause instanceof Error ? cause.message : String(cause));
+    });
+    // Test Mode is read beside the thresholds and applied on change, so the plate shows the truth of the
+    // moment it opens. A read that fails says so and shows Off — the safe position is the shipped one, and a
+    // plate that silently displayed Off while the file said otherwise would be a Test Mode the reader was
+    // not running.
+    void fetch("/api/supervisor/test-mode").then(async (response) => {
+      if (!response.ok) throw new Error("HTTP " + response.status);
+      return response.json();
+    }).then((data) => {
+      if (cancelled) return;
+      setTest(testStateOf(data));
+    }).catch((cause) => {
+      if (cancelled) return;
+      setTest(TEST_OFF);
+      setTestError("Test Mode settings could not be read" + (cause instanceof Error ? " (" + cause.message + ")" : "") + "; the plate shows Off.");
     });
     return () => { cancelled = true; };
   }, []);
@@ -59,6 +101,30 @@ export function SupervisorSettingsSection() {
     setDraft(saved);
     setNote(null);
     setError(null);
+  }
+
+  /**
+   * Write one Test Mode field. It applies at once — the point of the switch is to be able to start a
+   * scenario in the next seconds — and it never touches the thresholds above it, which stay the reader's
+   * own numbers in the same file, ready to be lived by again the moment Test Mode is off.
+   */
+  async function saveTest(part: Partial<TestState>) {
+    if (testBusy) return;
+    setTestBusy(true);
+    setTestError(null);
+    try {
+      const response = await fetch("/api/supervisor/test-mode", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(part),
+      });
+      if (!response.ok) throw new Error("HTTP " + response.status);
+      setTest(testStateOf(await response.json()));
+    } catch (cause) {
+      setTestError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setTestBusy(false);
+    }
   }
 
   async function save() {
@@ -98,6 +164,23 @@ export function SupervisorSettingsSection() {
         ? "Unsaved changes — Save to apply them."
         : note ?? "Every threshold matches what is saved.";
 
+  const testOn = test !== null && test.mode !== "off";
+  const testSeconds = test ? Math.max(1, Math.round(test.testTimeoutMs / 1000)) : 5;
+  const testStatus = test === null
+    ? "Loading…"
+    : testError
+      ? testError
+      : testOn
+        ? `Test Mode is on: every threshold is watched at ${String(testSeconds)} seconds, and the numbers you saved above are untouched — Off puts them back.`
+          + (test.mode === "standin"
+            ? " The app answers the evaluator's brief itself, inside a real evaluator session you can open."
+            : " The real evaluator answers, and its brief says this is a test.")
+          + (test.intervention === "stop"
+            ? " It ends the stalled run, stops the silent task and stops the child that will not report, then sends the prompt."
+            : " It sends the prompt and ends nothing.")
+          + (test.overrideRefusals ? " Stop budgets are lifted for the length of the run of scenarios." : "")
+        : "Test Mode is off: the supervisor works at the thresholds above.";
+
   return (
     <section className="settings-general-section supervisor-settings-section">
       <h3 className="settings-general-heading">Pi Supervisor timeouts</h3>
@@ -124,6 +207,64 @@ export function SupervisorSettingsSection() {
             </span>
           </label>
         ))}
+        <div className="supervisor-test-mode-block">
+          <span className="supervisor-test-mode-head">
+            <span className="settings-option-title">Test Mode</span>
+            {testOn && <span className="supervisor-test-mode-flag">Test</span>}
+          </span>
+          <span className="settings-option-hint">
+            Run the whole supervisor on purpose — a tool call that stops, a blocked marker nobody answers, a
+            subagent that sends no report, a background task that goes quiet. Each one opens an evaluator on
+            this switch, and the coordinator acts on its verdict in the conversation. Nothing here rewrites
+            the thresholds above.
+          </span>
+          <AppSelect
+            aria-label="Test Mode"
+            className="supervisor-test-mode-select"
+            value={test?.mode ?? "off"}
+            disabled={test === null || testBusy}
+            options={MODE_OPTIONS}
+            onValueChange={(mode) => void saveTest({ mode: mode as TestMode })}
+          />
+          {testOn && (
+            <label className="remote-access-step">
+              <span className="settings-option-title">Intervention</span>
+              <span className="settings-option-hint">
+                Stop ends a stalled run, stops a silent background task and stops a child that will not
+                report, and the prompt written by the evaluator becomes the next prompt for the worker. Steer
+                sends that prompt and ends nothing.
+              </span>
+              <AppSelect
+                aria-label="Test Mode intervention"
+                className="supervisor-test-mode-select"
+                value={test?.intervention ?? "stop"}
+                disabled={testBusy}
+                options={INTERVENTION_OPTIONS}
+                onValueChange={(intervention) => void saveTest({ intervention: intervention as TestIntervention })}
+              />
+            </label>
+          )}
+          {testOn && (
+            <div className="remote-access-step">
+              <span className="settings-option-title">Allow stops the supervisor would refuse</span>
+              <span className="settings-option-hint" id="supervisor-test-override-hint">
+                Every conversation has a stop budget, so a run of four scenarios answers the threshold once
+                and then leaves the rest to the reader. This lets the run continue past the budgets. The
+                machine-wide kill switches (PI_WEB_SUPERVISOR_MAX_ABORTS=0, PI_WEB_SUPERVISOR_MAX_WORK_STOPS=0)
+                are never lifted.
+              </span>
+              <ConfigSwitch
+                checked={test?.overrideRefusals === true}
+                label="Allow stops the supervisor would refuse"
+                describedBy="supervisor-test-override-hint"
+                loading={testBusy}
+                disabled={test === null}
+                onChange={(checked) => void saveTest({ overrideRefusals: checked })}
+              />
+            </div>
+          )}
+          <span className={testError ? "supervisor-test-mode-status settings-general-error" : "supervisor-test-mode-status settings-option-hint"} role="status" aria-live="polite">{testStatus}</span>
+        </div>
         <span className={error ? "supervisor-settings-status settings-general-error" : "supervisor-settings-status settings-option-hint"} role="status" aria-live="polite">{status}</span>
         <div className="settings-action-group">
           <ConfigButton className="settings-option-action" variant="primary" disabled={!loaded || busy || !dirty} onClick={() => void save()}>

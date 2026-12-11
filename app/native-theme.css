@@ -17985,6 +17985,44 @@ html.dark .artifacts-thumb[data-tone="data"] { --tone: #4fc1d6; }
   padding: 10px 14px 12px;
 }
 
+/* Settings > General > Pi Supervisor > Test Mode. It sits above the Save row and applies the moment it is
+   written (no Save, no Discard: it overlays the thresholds, it never rewrites them), so it reads as its own
+   plate inside the same card. The Test flag stays lit while the mode is on, because a run the supervisor
+   ended, a task it stopped and a child it stopped must never be mistaken for the supervisor's own decisions
+   by the next reader of the transcript. */
+.supervisor-test-mode-block {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px 10px;
+  border-top: var(--hairline) solid var(--separator);
+}
+
+.supervisor-test-mode-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.supervisor-test-mode-flag {
+  border-radius: 999px;
+  background: var(--bg-selected);
+  color: var(--accent);
+  font-size: var(--fs-caption);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 2px 8px;
+}
+
+.supervisor-test-mode-select {
+  width: 280px;
+  max-width: 100%;
+}
+
+.supervisor-test-mode-status {
+  margin: 0;
+}
+
 /* Settings › General › Remote access (components/RemoteAccessSection.tsx) */
 .remote-access-step {
   display: flex;

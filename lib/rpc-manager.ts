@@ -31,7 +31,7 @@ import {
   releaseSupervisedSession,
   type SupervisorHost,
 } from "./agent-supervisor";
-import { getSupervisorTimeoutsSync } from "./supervisor-settings";
+import { getSupervisorTimeoutsForTestSync } from "./supervisor-settings";
 import { runSupervisorEvaluationTurn } from "./supervisor-evaluator-run.ts";
 import type { SupervisorEvaluatorSettle } from "./supervisor-evaluator-run.ts";
 import { conversationSupervisorEnabled } from "./session-ui-state-shared";
@@ -1264,7 +1264,10 @@ export class AgentSessionWrapper {
       this.awaitingInputNotified = false;
       return;
     }
-    const timeouts = getSupervisorTimeoutsSync();
+    // The **effective** thresholds: the reader's saved numbers with Test Mode's five-second overlay on top.
+    // The watchdog that opens a stalled run's evaluation reads this, so Test Mode is observable on a real
+    // hung command without the reader rewriting the patience they set for everyday work.
+    const timeouts = getSupervisorTimeoutsForTestSync();
     // A clock the caller named is that session's rule; the installation's number is the default for a
     // session that named none. Reading them here, and not only in the constructor, is what keeps a
     // Settings change live for ordinary conversations while a named clock stays named.
@@ -1560,7 +1563,9 @@ export class AgentSessionWrapper {
     // the session runs, so arming it on every boundary (prompt admission, agent_start,
     // a steer that joins a run, a subagent report) cannot miss one. `unref`ed, so a
     // quitting process never waits for it.
-    const supervisorTimeouts = getSupervisorTimeoutsSync();
+    // The same effective thresholds decide whether a watch is armed at all: with Test Mode on, every
+    // threshold is five seconds, so a conversation whose saved numbers are all `0` still gets the tick.
+    const supervisorTimeouts = getSupervisorTimeoutsForTestSync();
     if (!this.livenessWatchOff && (this.livenessNoticeMs > 0 || this.livenessAbortMs > 0
       || (this.livenessNoticeOverride ?? supervisorTimeouts.modelNoProgressMs) > 0
       || (this.livenessToolNoticeOverride ?? supervisorTimeouts.toolNoProgressMs) > 0

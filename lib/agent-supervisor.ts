@@ -1,4 +1,9 @@
-import { getSupervisorTimeoutsSync } from "./supervisor-settings.ts";
+import {
+  getSupervisorTestSettingsSync,
+  getSupervisorTimeoutsForTestSync,
+  type SupervisorTestIntervention,
+  type SupervisorTestMode,
+} from "./supervisor-settings.ts";
 import type { SupervisorNoticeDelivery, SupervisorNoticeInput } from "./supervisor-notice.ts";
 
 /**
@@ -486,6 +491,23 @@ export interface SupervisorEnv {
   backgroundTaskNoProgressMs: number;
   /** How long a subagent may go without reporting back before the evaluator is opened. `0`: never. */
   subagentNoReportMs: number;
+  /** The shortest gap a work watch re-checks on. The shipped floor is the task card's poll; Test Mode's is
+   *  a second, because its threshold is shorter than the shipped floor. */
+  workWatchMinTickMs: number;
+  /**
+   * The reader's **Test Mode** (see lib/supervisor-settings.ts): "off" is the shipped supervisor,
+   * "standin" answers the evaluator's brief with a forced verdict inside a real evaluator session, and
+   * "judge" asks the real evaluator with a brief that says this is a test.
+   *
+   * It is carried in the env because every decision the coordinator takes reads live settings, and one
+   * intervention must be decided by one value: a mode that flipped mid-intervention would stamp a real stop
+   * as a test, which is a fact the reader carries away wrong.
+   */
+  testMode: () => SupervisorTestMode;
+  /** What a Test Mode verdict asks for: "stop" ends the stalled run / task / child, "steer" only sends. */
+  testIntervention: () => SupervisorTestIntervention;
+  /** Let a Test Mode stop past the gates that would refuse it — the budgets, and the app's own proofs. */
+  testOverrideRefusals: () => boolean;
   schedule: (delayMs: number, run: () => void) => SupervisorTimer;
   log: (line: string) => void;
 }
@@ -504,6 +526,14 @@ export const SUPERVISION_MAX_WAIT_MS = 30 * 60_000;
  * (`RUN_LIVENESS_TICK_MS`, 15s) — the same interval the task card polls at.
  */
 export const WORK_WATCH_MIN_TICK_MS = 15_000;
+
+/**
+ * The floor while **Test Mode** is on: the shipped floor is the task card's own 15-second poll, which is
+ * longer than Test Mode's five-second threshold, so a silent task watched on the shipped cadence would
+ * never be seen. A one-second re-check of a task registry, for the length of a five-second window, is a
+ * handful of reads of a table the app already reads on every task-card tick.
+ */
+export const WORK_WATCH_TEST_MODE_MIN_TICK_MS = 1_000;
 const MAX_SUPERVISED_SESSIONS = 200;
 const SUPERVISION_KEY = "__piWebAgentSupervision";
 
@@ -518,6 +548,10 @@ const SUPERVISION_ENV_DEFAULTS: SupervisorEnv = {
   blockedWaitMs: 0,
   backgroundTaskNoProgressMs: 0,
   subagentNoReportMs: 0,
+  workWatchMinTickMs: WORK_WATCH_MIN_TICK_MS,
+  testMode: () => "off",
+  testIntervention: () => "stop",
+  testOverrideRefusals: () => false,
   schedule: (delayMs, run) => {
     const timer = setTimeout(run, delayMs);
     timer.unref?.();
@@ -529,17 +563,28 @@ const SUPERVISION_ENV_DEFAULTS: SupervisorEnv = {
 /** Callers override one part (a test's clock, a caller's log), so every part is merged, never read
  *  straight off the caller's object — the same shape `lib/task-completion-server.ts` resolves in. */
 export function resolveSupervisorEnv(overrides: SupervisorEnvOverrides = {}): SupervisorEnv {
+  // One read of the settings file for every threshold this env carries, and the read is the **effective**
+  // one: Test Mode's five-second overlay on top of the reader's saved numbers, never in place of them. The
+  // work-watch floor moves with the same switch, because a five-second window watched on a fifteen-second
+  // clock is a test that never runs.
+  const timeouts = getSupervisorTimeoutsForTestSync();
+  const test = getSupervisorTestSettingsSync();
   return {
     now: overrides.now ?? SUPERVISION_ENV_DEFAULTS.now,
     enabled: overrides.enabled ?? SUPERVISION_ENV_DEFAULTS.enabled,
     maxAttempts: overrides.maxAttempts ?? SUPERVISION_ENV_DEFAULTS.maxAttempts,
     maxAborts: overrides.maxAborts ?? SUPERVISION_ENV_DEFAULTS.maxAborts,
     maxWorkStops: overrides.maxWorkStops ?? SUPERVISION_ENV_DEFAULTS.maxWorkStops,
-    followUpDelayMs: overrides.followUpDelayMs ?? getSupervisorTimeoutsSync().turnFinishedMs,
+    followUpDelayMs: overrides.followUpDelayMs ?? timeouts.turnFinishedMs,
     maxWaitMs: overrides.maxWaitMs ?? SUPERVISION_ENV_DEFAULTS.maxWaitMs,
-    blockedWaitMs: overrides.blockedWaitMs ?? getSupervisorTimeoutsSync().blockedWaitMs,
-    backgroundTaskNoProgressMs: overrides.backgroundTaskNoProgressMs ?? getSupervisorTimeoutsSync().backgroundTaskNoProgressMs,
-    subagentNoReportMs: overrides.subagentNoReportMs ?? getSupervisorTimeoutsSync().subagentNoReportMs,
+    blockedWaitMs: overrides.blockedWaitMs ?? timeouts.blockedWaitMs,
+    backgroundTaskNoProgressMs: overrides.backgroundTaskNoProgressMs ?? timeouts.backgroundTaskNoProgressMs,
+    subagentNoReportMs: overrides.subagentNoReportMs ?? timeouts.subagentNoReportMs,
+    workWatchMinTickMs: overrides.workWatchMinTickMs
+      ?? (test.mode === "off" ? WORK_WATCH_MIN_TICK_MS : WORK_WATCH_TEST_MODE_MIN_TICK_MS),
+    testMode: overrides.testMode ?? (() => test.mode),
+    testIntervention: overrides.testIntervention ?? (() => test.intervention),
+    testOverrideRefusals: overrides.testOverrideRefusals ?? (() => test.overrideRefusals),
     schedule: overrides.schedule ?? SUPERVISION_ENV_DEFAULTS.schedule,
     log: overrides.log ?? SUPERVISION_ENV_DEFAULTS.log,
   };
@@ -1153,11 +1198,15 @@ async function stopWatchedWork(
   const host = entry.host;
   const short = shortSession(host.sessionId);
   const label = work.kind === "background_task" ? "background task" : "subagent";
+  const test = env.testMode() !== "off";
+  // The machine-wide kill switch is the operator's: `PI_WEB_SUPERVISOR_MAX_WORK_STOPS=0` means "this app
+  // never stops watched work", and Test Mode is a reader's setting, not an operator's override.
   if (env.maxWorkStops() <= 0) {
     env.log(`[supervisor] ${short}: the evaluator confirmed a blocker in the watched ${label} and the coordinator's work stop is switched off (PI_WEB_SUPERVISOR_MAX_WORK_STOPS=0); nothing is stopped.`);
     return false;
   }
-  if (entry.workStops >= env.maxWorkStops()) {
+  const budgetSpent = entry.workStops >= env.maxWorkStops();
+  if (budgetSpent && !(test && env.testOverrideRefusals())) {
     env.log(`[supervisor] ${short}: the coordinator's work-stop budget is used (${String(entry.workStops)}/${String(env.maxWorkStops())}); the ${label} is the reader's to stop.`);
     return false;
   }
@@ -1177,7 +1226,7 @@ async function stopWatchedWork(
     return false;
   }
   entry.workStops += 1;
-  env.log(`[supervisor] ${short}: stopped the ${label} \`${work.label}\` on the evaluator's verdict (${String(entry.workStops)}/${String(env.maxWorkStops())} work stop(s) used).`);
+  env.log(`[supervisor] ${short}: stopped the ${label} \`${work.label}\` on the evaluator's verdict (${String(entry.workStops)}/${String(env.maxWorkStops())} work stop(s) used)${budgetSpent ? ", past the budget, allowed by Test Mode" : ""}${testStamp(env)}.`);
   return true;
 }
 /**
@@ -1255,6 +1304,17 @@ async function deliverPendingContinuation(
  * caller writes its row and arms the evaluator's instruction exactly as it does for a verdict that asked
  * for no stop, because a reader whose conversation grants no stop is still owed the evaluator's read.
  */
+/**
+ * The log's Test Mode stamp. A test's stop must never read as the supervisor's own decision: the reader who
+ * pressed the switch knows, the transcript and the log are read later by someone who does not, and a run
+ * that ended "because the supervisor killed it" is a fact that leaves the building wrong.
+ */
+function testStamp(env: SupervisorEnv): string {
+  const mode = env.testMode();
+  if (mode === "off") return "";
+  return mode === "standin" ? " [test mode: stand-in judge]" : " [test mode: real judge, forced brief]";
+}
+
 async function stopStalledRun(
   entry: SupervisionEntry,
   env: SupervisorEnv,
@@ -1263,11 +1323,14 @@ async function stopStalledRun(
 ): Promise<boolean> {
   const host = entry.host;
   const short = shortSession(host.sessionId);
+  const test = env.testMode() !== "off";
+  // The machine-wide kill switch is the operator's, not the conversation's: Test Mode never lifts it.
   if (env.maxAborts() <= 0) {
     env.log(`[supervisor] ${short}: the evaluator confirmed a blocker and the coordinator's stop is switched off (PI_WEB_SUPERVISOR_MAX_ABORTS=0); nothing is ended.`);
     return false;
   }
-  if (entry.supervisorAborts >= env.maxAborts()) {
+  const budgetSpent = entry.supervisorAborts >= env.maxAborts();
+  if (budgetSpent && !(test && env.testOverrideRefusals())) {
     env.log(`[supervisor] ${short}: the coordinator's stop budget is used (${String(entry.supervisorAborts)}/${String(env.maxAborts())}); the run is the reader's to stop.`);
     return false;
   }
@@ -1291,7 +1354,7 @@ async function stopStalledRun(
     at: env.now(),
     claimed: false,
   };
-  env.log(`[supervisor] ${short}: ending the run — ${describeHeldCall(trigger)} went quiet past the reader's threshold and the evaluator confirmed the worker is blocked with a next step of its own (${String(entry.supervisorAborts)}/${String(env.maxAborts())} stop(s) used).`);
+  env.log(`[supervisor] ${short}: ending the run — ${describeHeldCall(trigger)} went quiet past the reader's threshold and the evaluator confirmed the worker is blocked with a next step of its own (${String(entry.supervisorAborts)}/${String(env.maxAborts())} stop(s) used)${budgetSpent ? ", past the budget, allowed by Test Mode" : ""}${testStamp(env)}.`);
   try {
     // Called directly, never optional-chained: `canAbort` has already proved `abort` exists, and a host
     // that lies about it must fail into the catch below, not vanish.
@@ -1662,7 +1725,7 @@ function noteWorkObservation<Facts>(
     escalateWorkWatch(entry, env, source, facts, silenceMs);
     return;
   }
-  current.timer = env.schedule(Math.max(WORK_WATCH_MIN_TICK_MS, thresholdMs - silenceMs), () => {
+  current.timer = env.schedule(Math.max(env.workWatchMinTickMs, thresholdMs - silenceMs), () => {
     current.timer = null;
     void recheckWorkWatch(entry, env, source);
   });

@@ -1774,6 +1774,27 @@ takes the ability away), counted into `supervisionSnapshot().workStops`, and the
 kind so the conversation says out loud what it ended — a stopped task leaves nothing behind for the reader to
 read, and a row that claims a stop the coordinator never made is worse than no row.
 
+**Test Mode is the reader's five-second rehearsal, and it overlays — it never rewrites.** The switch
+(Settings › Supervisor, above the Save row; `lib/supervisor-settings.ts`, key `supervisorTestMode`, route
+`/api/supervisor/test-mode`) has three positions: `off`, `standin` (the app answers the evaluator's brief
+with a forced `BLOCKED` and its own next step, **inside a real evaluator session** the reader can open —
+only the model's round-trip is replaced), and `judge` (the real evaluator answers, and its brief says this
+is a test). While it is on, every threshold is watched at five seconds and the work-watch floor drops to a
+second, because the shipped floor is the task card's own 15-second poll and a 5-second window watched on a
+15-second clock is a test that never runs. Three rules make it safe to run. The saved
+`supervisorTimeouts` are **untouched** — the overlay is applied where the app reads them
+(`getSupervisorTimeoutsForTestSync` in `lib/agent-supervisor.ts`, `lib/rpc-manager.ts` and
+`lib/background-tasks/bridges.ts`), so Off puts the reader's own patience back. The mode is read **once per
+intervention** and carried in the `SupervisorEnv`, because a mode that flipped mid-intervention stamps a
+real stop as a test. And every Test Mode action is stamped: the log carries `[test mode: …]`, the plate
+carries the `Test` flag, because a run the supervisor ended, a task it stopped and a child it stopped must
+never be mistaken for the supervisor's own decisions by whoever reads the transcript next. The budgets stay
+(`intervention: "steer"` ends nothing; `"stop"` ends the stalled run, the silent task and the silent child);
+the reader may lift the **budgets** by name (`overrideRefusals`), and the machine-wide kill switches
+(`PI_WEB_SUPERVISOR_MAX_ABORTS=0`, `PI_WEB_SUPERVISOR_MAX_WORK_STOPS=0`) are the operator's and are never lifted.
+Pinned by the Test Mode cases in `lib/agent-supervisor.test.mjs`, `lib/supervisor-settings.test.mjs`,
+`app/api/supervisor/test-mode/route.test.mjs` and `components/SupervisorSettingsSection.test.mjs`.
+
 **The ability is a run in flight; the watchdog's own bound fact stays its own.** `isSupervisorAbortable()`
 is now `alive && !closing && isRunning()` — the wrapper's safety on the kill, not a second opinion on the
 verdict. It used to read `stallUnboundedCommand`, the fact the watchdog stores from the same `toolWatch()`

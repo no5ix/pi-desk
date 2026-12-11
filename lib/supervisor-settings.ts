@@ -39,7 +39,171 @@ export const DEFAULT_SUPERVISOR_TIMEOUTS: Readonly<SupervisorTimeouts> = Object.
 });
 
 const SETTINGS_KEY = "supervisorTimeouts";
+const TEST_SETTINGS_KEY = "supervisorTestMode";
 const MAX_TIMEOUT_MS = 24 * 60 * 60_000;
+
+/**
+ * Test Mode: the supervisor's own dress rehearsal.
+ *
+ * The supervisor is a three-part machine — the coordinator that notices, the evaluator that reads the
+ * conversation, and the coordinator's hands that act on the verdict — and on a normal setting its parts
+ * only ever meet at the reader's own thresholds, minutes apart, with a judge whose answer nobody can
+ * predict. So the whole workflow is untestable on purpose: a reader who wants to see "a silent tool call
+ * opens an evaluator that ends the run and hands the worker the next step" has to arrange a real hung
+ * process and wait ten minutes for a watchdog to agree.
+ *
+ * Test Mode is the one switch that makes the machine observable. It **overlays five-second thresholds**
+ * (never rewriting the saved numbers: the reader's real patience is untouched, and off puts it back),
+ * drops the work watches' 15-second floor so a 5s threshold is measurable, and chooses who answers the
+ * evaluator's brief:
+ *
+ * - `"off"` — the shipped supervisor. Nothing of this mode is visible.
+ * - `"standin"` — the app answers the brief with a forced `BLOCKED` and its own next step, **in a real
+ *   evaluator session** the reader can open. Only the model's round-trip is replaced: the session, the
+ *   pair, the row, the verdict's delivery, and the coordinator's stop all stay the real ones. This is the
+ *   mode that tests the coordinator's hands.
+ * - `"judge"` — the real evaluator model answers, and the brief tells it this is a test: decide
+ *   `BLOCKED` and write the next step. The judge is real, its instructions for this exercise are not the
+ *   reader's problem — the row says which mode opened it.
+ *
+ * Global by design, and loud: a Test Mode intervention is stamped `Test` in the conversation, in the
+ * evaluator's title and in the runtime's log, because a stop that looks like the supervisor's own decision
+ * is a fact the reader would carry away wrong.
+ */
+export type SupervisorTestMode = "off" | "standin" | "judge";
+
+/** What a Test Mode verdict asks the coordinator to do: deliver the prompt, and stop the stuck thing. */
+export type SupervisorTestIntervention = "steer" | "stop";
+
+export interface SupervisorTestSettings {
+  mode: SupervisorTestMode;
+  /**
+   * `"stop"` (the default) is what the four test scenarios are about: a stalled run is ended, a silent
+   * background task is stopped, a child that will not report is stopped, and the evaluator's prompt is the
+   * worker's next prompt. `"steer"` leaves every run, task and child running and only delivers the words —
+   * the mode for reading the evaluator's answer without the intervention.
+   */
+  intervention: SupervisorTestIntervention;
+  /**
+   * Allow the stops the real coordinator would refuse: its per-conversation budget, and the gates it
+   * enforces because a reader set them. Off, a Test Mode stop answers the budget like the real supervisor
+   * does — the budget's refusal is the supervisor's behaviour, and worth seeing. On, the exercise is not
+   * interrupted by it, which is what a run of four scenarios in a row needs.
+   */
+  overrideRefusals: boolean;
+}
+
+export const DEFAULT_SUPERVISOR_TEST_SETTINGS: Readonly<SupervisorTestSettings> = Object.freeze({
+  mode: "off",
+  intervention: "stop",
+  overrideRefusals: false,
+} satisfies SupervisorTestSettings);
+
+const TEST_MODES: readonly SupervisorTestMode[] = ["off", "standin", "judge"];
+const TEST_INTERVENTIONS: readonly SupervisorTestIntervention[] = ["steer", "stop"];
+
+/**
+ * Every supervisor threshold, while Test Mode is on.
+ *
+ * Five seconds: long enough that a working tool, a streaming model, a writing task and a running child are
+ * all still untouched (the same silence rules decide, on the same facts), short enough that the reader who
+ * started a hung command, a blocked marker, a silent task and a quiet subagent sees all four escalations in
+ * one sitting.
+ */
+export const SUPERVISOR_TEST_MODE_TIMEOUT_MS = 5_000;
+
+/**
+ * The work watches' cadence while Test Mode is on. The shipped floor is the task card's own poll
+ * (`WORK_WATCH_MIN_TICK_MS`, 15 seconds), which is longer than the test threshold — a 5-second task
+ * silence watched on a 15-second clock never fires.
+ */
+export const SUPERVISOR_TEST_MODE_MIN_TICK_MS = 1_000;
+
+/** The shipped work-watch floor, restated beside its Test Mode pair so the two numbers are read together. */
+const WORK_WATCH_SHIPPED_MIN_TICK_MS = 15_000;
+
+export function isSupervisorTestMode(value: unknown): value is SupervisorTestMode {
+  return TEST_MODES.includes(value as SupervisorTestMode);
+}
+
+export function isSupervisorTestIntervention(value: unknown): value is SupervisorTestIntervention {
+  return TEST_INTERVENTIONS.includes(value as SupervisorTestIntervention);
+}
+
+function normalizeTest(value: unknown): SupervisorTestSettings {
+  const record = value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+  return {
+    mode: isSupervisorTestMode(record.mode) ? record.mode : DEFAULT_SUPERVISOR_TEST_SETTINGS.mode,
+    intervention: isSupervisorTestIntervention(record.intervention)
+      ? record.intervention : DEFAULT_SUPERVISOR_TEST_SETTINGS.intervention,
+    overrideRefusals: record.overrideRefusals === true,
+  };
+}
+
+/** One parse of the settings file for both supervisor keys; a malformed file reads as both defaults. */
+function readSettingsRecord(): Record<string, unknown> {
+  const path = getGlobalSettingsPath();
+  if (!existsSync(path)) return {};
+  try {
+    const parsed = JSON.parse(readFileSync(path, "utf8").replace(/^\uFEFF/, "")) as unknown;
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Record<string, unknown> : {};
+  } catch { return {}; }
+}
+
+/**
+ * The thresholds **as the app must act on them right now**: the reader's saved numbers with Test Mode's
+ * overlay on top. Every runtime reader goes through this and never through `getSupervisorTimeoutsSync`,
+ * because the point of the overlay is that the saved patience is never rewritten — switching Test Mode off
+ * puts the reader's own numbers back, in the same file, untouched.
+ */
+export function overlaySupervisorTimeoutsForTest(timeouts: SupervisorTimeouts, mode: SupervisorTestMode): SupervisorTimeouts {
+  if (mode === "off") return timeouts;
+  const testMs = SUPERVISOR_TEST_MODE_TIMEOUT_MS;
+  const overlaid = {} as SupervisorTimeouts;
+  for (const key of Object.keys(DEFAULT_SUPERVISOR_TIMEOUTS) as (keyof SupervisorTimeouts)[]) {
+    overlaid[key] = testMs;
+  }
+  return overlaid;
+}
+
+/** The saved thresholds, unoverlayed: the numbers the settings page shows and the reader set. */
+export function getSupervisorTimeoutsSync(): SupervisorTimeouts {
+  return normalize(readSettingsRecord()[SETTINGS_KEY]);
+}
+
+/** The thresholds the watchdogs and watches act on, Test Mode overlay included. */
+export function getSupervisorTimeoutsForTestSync(): SupervisorTimeouts {
+  const record = readSettingsRecord();
+  return overlaySupervisorTimeoutsForTest(normalize(record[SETTINGS_KEY]), normalizeTest(record[TEST_SETTINGS_KEY]).mode);
+}
+
+export function getSupervisorTestSettingsSync(): SupervisorTestSettings {
+  return normalizeTest(readSettingsRecord()[TEST_SETTINGS_KEY]);
+}
+
+/** The cadence the work watches re-arm on: the shipped floor, lowered for Test Mode's short thresholds. */
+export function getWorkWatchMinTickMsSync(): number {
+  return getSupervisorTestSettingsSync().mode === "off" ? WORK_WATCH_SHIPPED_MIN_TICK_MS : SUPERVISOR_TEST_MODE_MIN_TICK_MS;
+}
+
+export async function readSupervisorTestSettings(): Promise<SupervisorTestSettings> {
+  return readGlobalSettings(getGlobalSettingsPath(), (settings) => normalizeTest(settings[TEST_SETTINGS_KEY]));
+}
+
+export async function writeSupervisorTestSettings(value: unknown): Promise<SupervisorTestSettings> {
+  const normalized = normalizeTest(value);
+  await updateGlobalSettings(getGlobalSettingsPath(), (settings) => { settings[TEST_SETTINGS_KEY] = normalized; });
+  return normalized;
+}
+
+/** The PUT body's guard: a subset of the Test Mode fields, each one's own value set. */
+export function isSupervisorTestSettings(value: unknown): value is Partial<SupervisorTestSettings> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  return Object.entries(value as Record<string, unknown>).every(([key, candidate]) =>
+    (key === "mode" && isSupervisorTestMode(candidate))
+    || (key === "intervention" && isSupervisorTestIntervention(candidate))
+    || (key === "overrideRefusals" && typeof candidate === "boolean"));
+}
 
 function normalize(value: unknown): SupervisorTimeouts {
   const record = value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
@@ -50,16 +214,6 @@ function normalize(value: unknown): SupervisorTimeouts {
       ? Math.floor(candidate) : DEFAULT_SUPERVISOR_TIMEOUTS[key];
   }
   return result;
-}
-
-/** Atomic settings.json read for the 15-second runtime watchdog; malformed values fall back safely. */
-export function getSupervisorTimeoutsSync(): SupervisorTimeouts {
-  const path = getGlobalSettingsPath();
-  if (!existsSync(path)) return { ...DEFAULT_SUPERVISOR_TIMEOUTS };
-  try {
-    const parsed = JSON.parse(readFileSync(path, "utf8").replace(/^\uFEFF/, "")) as Record<string, unknown>;
-    return normalize(parsed[SETTINGS_KEY]);
-  } catch { return { ...DEFAULT_SUPERVISOR_TIMEOUTS }; }
 }
 
 export async function readSupervisorTimeouts(): Promise<SupervisorTimeouts> {

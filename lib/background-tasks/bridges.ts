@@ -24,7 +24,7 @@ import {
   noteSupervisedBackgroundTasks,
   type SupervisorBackgroundTaskFacts,
 } from "../agent-supervisor";
-import { getSupervisorTimeoutsSync } from "../supervisor-settings";
+import { getSupervisorTimeoutsForTestSync } from "../supervisor-settings";
 import { MAX_LIVENESS_COMMAND_CHARS } from "../agent-run-liveness";
 import { clearBackgroundTaskCompletions, noteBackgroundTaskSettlement } from "./completion-gate";
 import { BG_HOST_MAX_PAGE_SIZE, type BgTaskCounts, type BgTaskSnapshot } from "./protocol";
@@ -224,7 +224,7 @@ export function attachBackgroundTasksBridge(
     // Two gates, because a task-registry read is a round-trip into a session's extension runtime: a
     // conversation the coordinator does not supervise (a chat, a side chat, a subagent run, an evaluator) has
     // no watch to feed, and a reader who left the threshold at 0 asked for no watch at all.
-    if (counts.running > 0 && isSupervisedSession(sessionId) && getSupervisorTimeoutsSync().backgroundTaskNoProgressMs > 0) {
+    if (counts.running > 0 && isSupervisedSession(sessionId) && getSupervisorTimeoutsForTestSync().backgroundTaskNoProgressMs > 0) {
       void readBackgroundTaskWatchFacts(sessionId, counts.running)
         .then((facts) => {
           if (facts) noteSupervisedBackgroundTaskProgress(sessionId, facts);
