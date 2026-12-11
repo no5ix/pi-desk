@@ -114,6 +114,15 @@ The chat renders the last `visibleCount` rows, kept at least the loaded message 
   `overflow-y: scroll` and the left-edge gutter probe: the overlay takes 0px in Chromium and the
   7px bar's footprint on an engine without it, and the centred column must never move when a
   short session grows past one screen.
+- **The composer's prompt is the group's other member.** A long draft scrolls inside the card, and
+  the sheet's permanent bar painted a strip of ink down the composer's right edge beside the `+`
+  and Send. `.chat-input-textarea` is in the same `:is()` group (`.chat-gutter-probe` stays the
+  group's last selector — `components/ChatWindow.composer-alignment.test.mjs` matches the group by
+  that tail), and `components/ChatInput.tsx` hands the textarea the box's own
+  `onScroll={handlePromptScroll}` from `useOverlayScrollbarScroll<HTMLTextAreaElement>({ userScrollOnly: true })`.
+  The gate matters here as it does for the conversation: the composer scrolls its own field — the
+  caret the app repaints (`repaintComposerCaret`), the autosize that grows the box past its
+  `min(40vh, 320px)` cap — and none of that is the reader moving the prompt.
 
 - The minimap numbers turns from the branch's first, not the loaded page's (#791). Each context page carries `turnsBefore`: the turn anchors on the branch above its oldest entry, counted with `isMessageGroupAnchor()` on the shape `entryToUiMessage()` would give (`countTurnsBefore()`, `lib/session-reader.ts`), so the client's turns and the server's count agree. The hook keeps it beside the history cursor (`earlierTurnCount`, also in the view cache); a loaded turn is numbered `turnsBefore + index + 1` and keeps that number as older pages land. While it is above 0 the rail shows a dotted stub above the first node and the preview's first row says how many turns are not loaded; clicking it scrolls the chat to the top, so the sentinel pages them in. Unloaded turns have no placeholder nodes yet.
 

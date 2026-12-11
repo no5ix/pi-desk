@@ -87,6 +87,7 @@ import { BackgroundTasksIcon } from "./BackgroundTasksIcon";
 import { EvaluatorIcon } from "./EvaluatorIcon";
 import { useSessionMentionPalette } from "@/hooks/useSessionMentionPalette";
 import { useComposerCaret } from "@/hooks/useComposerCaret";
+import { useOverlayScrollbarScroll } from "@/hooks/useOverlayScrollbar";
 import { armComposerCaret, isTouchPointer, repaintComposerCaret } from "@/lib/composer-caret";
 
 
@@ -990,6 +991,13 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
   // The phone's keyboard lifts the composer by shrinking the app, and WebKit paints
   // the caret where the field stood before the travel: this puts it back.
   useComposerCaret(textareaRef);
+  // The prompt's scrollbar is the file list's: no bar at rest, the thumb painted only while
+  // the box moves, gone one beat after the last scroll. The class and the timing are the app's
+  // one overlay scrollbar (`app/native-theme.css`, `hooks/useOverlayScrollbar.ts`); this is the
+  // composer's half of it. `userScrollOnly` because the composer scrolls its own box — the
+  // caret the app repaints, the autosize that grows the field past its `min(40vh, 320px)` cap,
+  // a selection the app sets on send-failure restore — and none of that is the reader's news.
+  const handlePromptScroll = useOverlayScrollbarScroll<HTMLTextAreaElement>({ userScrollOnly: true });
   // The finger's pointer id while it is down on the prompt's text, so the release can
   // tell its own tap from a drag that ended elsewhere (see the text area's handlers).
   const caretGesturePointerIdRef = useRef<number | null>(null);
@@ -3535,6 +3543,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
           <textarea
             ref={textareaRef}
             className="chat-input-textarea"
+            onScroll={handlePromptScroll}
             onPointerDown={(event) => {
               // A finger's press on the prompt is the start of a gesture the app cannot
               // classify yet: a tap, which owes the keyboard a caret, or a press-and-drag,

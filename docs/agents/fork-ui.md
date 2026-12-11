@@ -402,6 +402,17 @@ in (`composer-corner-in`) because it is mounted, not moved. Reduced motion gets 
 scroll and the fold; `components/ChatInput.composer-expand.test.mjs` pins the markup, the two
 states and the preference.
 
+**The prompt's scrollbar is the file list's scrollbar.** A long draft scrolls inside the card, and
+the sheet's permanent bar painted a strip of ink down the composer's right edge beside the `+` and
+Send. `.chat-input-textarea` is a member of the sheet's one `:is()` overlay group
+(`.file-tree-scroll`'s group in `app/native-theme.css`): no bar at rest, the thumb in the panel's
+border ink only while the box moves, gone 800ms after the last scroll. The composer takes the box's
+own handler — `onScroll={handlePromptScroll}` from
+`useOverlayScrollbarScroll<HTMLTextAreaElement>({ userScrollOnly: true })` — because the prompt
+scrolls *itself* when the app repaints the caret or the autosize grows the field past its
+`min(40vh, 320px)` cap, and that is not the reader moving it. The rule and its reasoning are the
+conversation's: see the scrollbar bullet in [sessions](sessions.md).
+
 The hub's rows print their names and the value each control is at (the model's name,
 the reasoning level, the preset's label), so nothing is a bare glyph any more; the
 `+`'s own `title`/`aria-label` say what it is, and while a compaction runs they name

@@ -218,7 +218,8 @@
    panel's tree, the sidebar's project tree, the Artifacts list, **every scroll box of the
    Git view** (the branches tree, the commits log, the commit page's lists, one commit's
    message, files and diff, blame, compare, the repo switcher and the row menus) and the
-   **conversation's scrollport** (`.chat-scroll-container`). No bar at
+   **conversation's scrollport** (`.chat-scroll-container`) and the **chat composer's prompt**
+   (`.chat-input-textarea`). No bar at
    rest; the panel's own border ink while the box moves; a step brighter under the pointer;
    the thumb fades one beat after the last scroll.
    Why one rule: the three lists were byte-identical triplets of the same declarations and
@@ -242,8 +243,16 @@
    group's 7px, 17px in a Chromium that takes none with `thin` — and pads the column by the difference:
    the chat content lands a few pixels right of the "Edited files" card, the Task Progress card and the
    composer it is meant to share a centre with, on the desktop shell and on a phone. Same scrollbar styling
-   is not a nicety here, it is the measurement. */
-:is(.file-tree-scroll, .sidebar-project-tree, .artifacts-list-pane,
+   is not a nicety here, it is the measurement.
+
+   The composer's prompt joined for the same reason the conversation did: a long draft scrolls
+   inside the card and the sheet's permanent bar painted a strip of ink down the composer's right
+   edge, beside the `+` and Send. `components/ChatInput.tsx` hands the field its own `onScroll`
+   from `useOverlayScrollbarScroll({ userScrollOnly: true })` — the prompt's box scrolls itself
+   when the app repaints the caret or the autosize grows it past its `min(40vh, 320px)` cap, and
+   that is not the reader moving it, so the gate that keeps the conversation's thumb quiet while a
+   stream is followed is exactly the rule the prompt needs. */
+:is(.file-tree-scroll, .sidebar-project-tree, .artifacts-list-pane, .chat-input-textarea,
     .git-tree-scroll, .git-log-scroll, .git-change-list, .git-shelf-list, .git-commit-files-list,
     .git-commit-detail-message, .git-commit-diff, .git-compare-patch, .git-blame-list,
     .git-recent-list, .git-panel-list, .git-panel-file-list, .git-panel-diff,
@@ -256,7 +265,7 @@
   scrollbar-color: transparent transparent;
 }
 
-:is(.file-tree-scroll, .sidebar-project-tree, .artifacts-list-pane,
+:is(.file-tree-scroll, .sidebar-project-tree, .artifacts-list-pane, .chat-input-textarea,
     .git-tree-scroll, .git-log-scroll, .git-change-list, .git-shelf-list, .git-commit-files-list,
     .git-commit-detail-message, .git-commit-diff, .git-compare-patch, .git-blame-list,
     .git-recent-list, .git-panel-list, .git-panel-file-list, .git-panel-diff,
@@ -264,7 +273,7 @@
   scrollbar-color: var(--border) transparent;
 }
 
-:is(.file-tree-scroll, .sidebar-project-tree, .artifacts-list-pane,
+:is(.file-tree-scroll, .sidebar-project-tree, .artifacts-list-pane, .chat-input-textarea,
     .git-tree-scroll, .git-log-scroll, .git-change-list, .git-shelf-list, .git-commit-files-list,
     .git-commit-detail-message, .git-commit-diff, .git-compare-patch, .git-blame-list,
     .git-recent-list, .git-panel-list, .git-panel-file-list, .git-panel-diff,
@@ -273,7 +282,7 @@
   height: 7px;
 }
 
-:is(.file-tree-scroll, .sidebar-project-tree, .artifacts-list-pane,
+:is(.file-tree-scroll, .sidebar-project-tree, .artifacts-list-pane, .chat-input-textarea,
     .git-tree-scroll, .git-log-scroll, .git-change-list, .git-shelf-list, .git-commit-files-list,
     .git-commit-detail-message, .git-commit-diff, .git-compare-patch, .git-blame-list,
     .git-recent-list, .git-panel-list, .git-panel-file-list, .git-panel-diff,
@@ -282,7 +291,7 @@
   border-radius: var(--radius-md);
 }
 
-:is(.file-tree-scroll, .sidebar-project-tree, .artifacts-list-pane,
+:is(.file-tree-scroll, .sidebar-project-tree, .artifacts-list-pane, .chat-input-textarea,
     .git-tree-scroll, .git-log-scroll, .git-change-list, .git-shelf-list, .git-commit-files-list,
     .git-commit-detail-message, .git-commit-diff, .git-compare-patch, .git-blame-list,
     .git-recent-list, .git-panel-list, .git-panel-file-list, .git-panel-diff,
@@ -290,7 +299,7 @@
   background: var(--border);
 }
 
-:is(.file-tree-scroll, .sidebar-project-tree, .artifacts-list-pane,
+:is(.file-tree-scroll, .sidebar-project-tree, .artifacts-list-pane, .chat-input-textarea,
     .git-tree-scroll, .git-log-scroll, .git-change-list, .git-shelf-list, .git-commit-files-list,
     .git-commit-detail-message, .git-commit-diff, .git-compare-patch, .git-blame-list,
     .git-recent-list, .git-panel-list, .git-panel-file-list, .git-panel-diff,
