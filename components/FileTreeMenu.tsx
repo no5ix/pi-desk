@@ -28,6 +28,8 @@ export interface FileTreeMenuItem {
   id: string;
   label: string;
   hint?: string;
+  /** The words a one-line label cannot carry, shown on hover. */
+  title?: string;
   disabled?: boolean;
   danger?: boolean;
   separator?: boolean;
@@ -164,6 +166,7 @@ export function FileTreeMenu({ menu, onDone }: { menu: FileTreeMenuState; onDone
             role="menuitem"
             className={`file-tree-menu-item${item.danger ? " is-danger" : ""}`}
             disabled={item.disabled}
+            title={item.title}
             onClick={() => {
               onDone();
               item.onSelect?.();

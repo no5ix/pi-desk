@@ -41,7 +41,13 @@ import {
   type EditorLayout,
 } from "@/lib/editor-groups";
 import { TabBar, type Tab } from "./TabBar";
-import { compareActionFor, compareTabId, compareTabLabel } from "@/lib/file-compare-ui";
+import {
+  compareActionFor,
+  compareSourceAfterDelete,
+  compareSourceAfterMove,
+  compareTabId,
+  compareTabLabel,
+} from "@/lib/file-compare-ui";
 import { LazyTerminalPanel as TerminalPanel, preloadTerminalPanel } from "./LazyTerminalPanel";
 import { errorMessage } from "@/lib/errors";
 
@@ -92,7 +98,17 @@ import { isTauriDesktop, setCloseQuitsNative } from "@/lib/desktop-native";
 import { canUseNativeMenu, menuPointBelow, showNativeMenu } from "@/lib/desktop-menu";
 import { useNativeContextMenu } from "@/hooks/useNativeContextMenu";
 import { DomContextMenuHost } from "./DomContextMenuHost";
-import { getFileName } from "@/lib/file-paths";
+import {
+  encodeFilePathForApi,
+  getFileName,
+  getRelativeFilePath,
+} from "@/lib/file-paths";
+import { buildFileActionItems } from "@/lib/file-action-items";
+import { requestFileOperation } from "@/lib/file-ops-client";
+import { revealFileLabel } from "@/lib/file-context-menu";
+import { openGitHubBlamePage } from "./git/git-api";
+import { ChatConfirmDialog } from "./ChatConfirmDialog";
+import { RenameFileDialog } from "./RenameFileDialog";
 import { isPathInside } from "@/lib/file-links";
 import { buildAtMentionText, buildFileAtMentionsText, buildFileLineMentionText } from "@/lib/file-fuzzy";
 import { PRODUCT_NAME } from "@/lib/branding";
@@ -3375,6 +3391,145 @@ export function AppShell() {
     for (const tabId of [...group.tabIds.slice(index + 1)]) handleCloseFileTab(tabId);
   }, [editorLayout, handleCloseFileTab]);
 
+  /* ─── one file tab's file actions: the file list's rows, answered for the tab ─── */
+
+  /**
+   * The folder a tab's path is read against: the panel's file list, and the project
+   * behind it. "Copy Relative Path" and "mention" speak in this folder's coordinates,
+   * exactly as the tree's rows do.
+   */
+  const tabPathBase = panelFolder ?? visibleProjectCwd ?? undefined;
+
+  /**
+   * The Git view's file-history handler lives in the Git view's own block, below the
+   * tab menu, so the menu reaches it through a ref: a row is pressed long after the
+   * render that built the menu, and the ref carries the handler that owns the Git view.
+   */
+  const openGitFileHistoryRef = useRef<(filePath: string) => void>(() => {});
+
+  // "Reveal in Finder" is answered by the desktop shell, or by a server on this
+  // computer; a phone's page is told it cannot. Same probe the file list runs, so the
+  // tab's row is disabled in exactly the places the tree's row is.
+  const [canRevealInFinder, setCanRevealInFinder] = useState(false);
+  useEffect(() => {
+    void import("@/lib/desktop-native")
+      .then(({ isRevealAvailable }) => isRevealAvailable())
+      .then(setCanRevealInFinder)
+      .catch(() => setCanRevealInFinder(false));
+  }, []);
+
+  const revealTabFile = useCallback((filePath: string) => {
+    const action = revealFileLabel(translate);
+    void import("@/lib/desktop-native")
+      .then(({ revealItemInDir }) => revealItemInDir(filePath))
+      .catch((error: unknown) => appNotify.error({
+        message: translate("files.opFailed", {
+          action,
+          error: error instanceof Error ? error.message : String(error),
+        }),
+      }));
+  }, [translate]);
+
+  const copyTabPath = useCallback((filePath: string, relative: boolean) => {
+    const text = relative ? (getRelativeFilePath(filePath, tabPathBase) || filePath) : filePath;
+    void copyText(text)
+      .then(() => appNotify.success({ message: translate(relative ? "files.relativePathCopied" : "files.pathCopied") }))
+      .catch(() => appNotify.error({ message: translate("files.copyFailed") }));
+  }, [tabPathBase, translate]);
+
+  const downloadTabFile = useCallback((filePath: string) => {
+    const anchor = document.createElement("a");
+    anchor.href = `/api/files/${encodeFilePathForApi(filePath)}?type=download`;
+    anchor.download = "";
+    anchor.rel = "noopener";
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+  }, []);
+
+  const blameTabFile = useCallback((filePath: string) => {
+    const cwd = tabPathBase;
+    if (!cwd) {
+      appNotify.warning({ message: translate("files.gitBlameNoFolder") });
+      return;
+    }
+    void openGitHubBlamePage({ cwd }, filePath, translate("files.gitBlameNoGithub"))
+      .catch((error: unknown) => appNotify.error({
+        message: error instanceof Error ? error.message : String(error),
+      }));
+  }, [tabPathBase, translate]);
+
+  /**
+   * "Rename" on a tab has no row to edit in place — the file may not even be in the
+   * tree the panel is showing — so the name is asked in a dialog that wears the app's
+   * confirmation surface.
+   */
+  const [tabRename, setTabRename] = useState<{ path: string; name: string } | null>(null);
+  const [tabRenameBusy, setTabRenameBusy] = useState(false);
+  const [tabRenameError, setTabRenameError] = useState<string | null>(null);
+
+  const commitTabRename = useCallback((filePath: string, name: string) => {
+    const node = getFileName(filePath);
+    if (!name || name === node) {
+      setTabRename(null);
+      setTabRenameError(null);
+      return;
+    }
+    setTabRenameBusy(true);
+    void requestFileOperation(filePath, { op: "rename", name })
+      .then((payload) => {
+        const movedTo = typeof payload.path === "string" && payload.path
+          ? payload.path
+          : filePath.slice(0, filePath.length - node.length) + name;
+        // The tabs follow the file. A tab left at the old path is a tab that reads a
+        // file the disk no longer has. A comparison's tab keeps its own label (it
+        // names a pair), so its path is the only thing moved.
+        setFileTabs((prev) => prev.map((tab) => (tab.filePath !== filePath
+          ? tab
+          : {
+            ...tab,
+            filePath: movedTo,
+            label: tab.compareWith || tab.diffSessionId ? tab.label : getFileName(movedTo),
+          })));
+        setCompareSource((prev) => compareSourceAfterMove(prev, filePath, movedTo));
+        setTabRename(null);
+        setTabRenameError(null);
+        appNotify.success({ message: translate("files.renameDone", { name }) });
+      })
+      .catch((error: unknown) => setTabRenameError(translate("files.opFailed", {
+        action: translate("files.rename"),
+        error: error instanceof Error ? error.message : String(error),
+      })))
+      .finally(() => setTabRenameBusy(false));
+  }, [translate]);
+
+  /** "Delete" asks the same question the file list asks a row, in the same words. */
+  const [tabDelete, setTabDelete] = useState<{ path: string; name: string } | null>(null);
+  const [tabDeleteBusy, setTabDeleteBusy] = useState(false);
+  const [tabDeleteError, setTabDeleteError] = useState<string | null>(null);
+
+  const performTabDelete = useCallback(() => {
+    if (!tabDelete) return;
+    const target = tabDelete;
+    setTabDeleteBusy(true);
+    void requestFileOperation(target.path, { op: "delete" })
+      .then(() => {
+        // Every tab showing the file goes through the shell's own close: that is the
+        // control which asks about unsaved edits, so a delete never quietly takes a
+        // dirty buffer with it.
+        for (const tab of fileTabs.filter((item) => item.filePath === target.path)) handleCloseFileTab(tab.id);
+        setCompareSource((prev) => compareSourceAfterDelete(prev, target.path));
+        setTabDelete(null);
+        setTabDeleteError(null);
+        appNotify.success({ message: translate("files.deleteDone", { name: target.name }) });
+      })
+      .catch((error: unknown) => setTabDeleteError(translate("files.opFailed", {
+        action: translate("files.delete"),
+        error: error instanceof Error ? error.message : String(error),
+      })))
+      .finally(() => setTabDeleteBusy(false));
+  }, [fileTabs, handleCloseFileTab, tabDelete, translate]);
+
   /**
    * A tab's own menu: the panel's actions on this tab, and the comparison's two
    * presses. The bar draws the rows; the shell owns what they do.
@@ -3421,6 +3576,40 @@ export function AppShell() {
         hint: compareSource === tab.filePath ? translate("files.compareMarked") : undefined,
         onSelect: () => handleCompareAction(tab.filePath),
       });
+      // The file's own rows, the list the file tree's row menu draws
+      // (`lib/file-action-items.ts`): right-clicking the tab answers with the same
+      // menu as right-clicking the file it shows. The tab's own actions stay where
+      // they were — Split Right above, Close and Close Others below.
+      const filePath = tab.filePath;
+      items.push(...buildFileActionItems(translate, {
+        reveal: {
+          label: revealFileLabel(translate),
+          title: canRevealInFinder ? undefined : translate("files.desktopOnly"),
+          disabled: !canRevealInFinder,
+          onSelect: () => revealTabFile(filePath),
+        },
+        copyPath: { onSelect: () => copyTabPath(filePath, false) },
+        copyRelativePath: { onSelect: () => copyTabPath(filePath, true) },
+        rename: {
+          onSelect: () => {
+            setTabRenameError(null);
+            setTabRename({ path: filePath, name: getFileName(filePath) });
+          },
+        },
+        remove: {
+          onSelect: () => {
+            setTabDeleteError(null);
+            setTabDelete({ path: filePath, name: getFileName(filePath) });
+          },
+        },
+        history: { onSelect: () => openGitFileHistoryRef.current(filePath) },
+        blame: { onSelect: () => blameTabFile(filePath) },
+        // A chat has no composer of the project's to mention a file into.
+        mention: isChatWorkspaceActive ? undefined : {
+          onSelect: () => handleAtMention(getRelativeFilePath(filePath, tabPathBase) || filePath, false),
+        },
+        download: { onSelect: () => downloadTabFile(filePath) },
+      }));
     }
     if (tab.kind !== "git") {
       items.push({ id: "separator-close", label: "", separator: true });
@@ -3442,7 +3631,11 @@ export function AppShell() {
       }
     }
     return items;
-  }, [compareSource, editorLayout, handleCloseGroup, handleCloseOtherTabsInGroup, handleClosePanelTab, handleCloseTabsToRight, handleCompareAction, translate]);
+  }, [
+    blameTabFile, canRevealInFinder, compareSource, copyTabPath, downloadTabFile, editorLayout,
+    handleCloseGroup, handleCloseOtherTabsInGroup, handleClosePanelTab, handleCloseTabsToRight,
+    handleAtMention, handleCompareAction, isChatWorkspaceActive, revealTabFile, tabPathBase, translate,
+  ]);
 
   /** Drag the divider between the two columns. */
   const editorGroupsRef = useRef<HTMLDivElement | null>(null);
@@ -4544,6 +4737,8 @@ export function AppShell() {
     (filePath: string) => openGitFileHistory(filePath),
     [openGitFileHistory],
   );
+  // The tab menu is built above this block, so it calls history through the ref.
+  openGitFileHistoryRef.current = openGitFileHistory;
   const activeCwdName = visibleProjectCwd ? getFileName(visibleProjectCwd) || visibleProjectCwd : null;
   // Which project the header's folder belongs to. A linked worktree is not a new
   // project: the label names its repository (`tab-to-find`, not the worktree's folder)
@@ -6580,6 +6775,41 @@ export function AppShell() {
           setSaveNameExists(false);
         }}
         onConfirm={(name, options) => void handleSaveNamed(name, options)}
+      />
+    )}
+    {tabRename && (
+      <RenameFileDialog
+        key={tabRename.path}
+        title={translate("files.renameFileTitle")}
+        subject={tabRename.name}
+        body={translate("files.renameFileBody")}
+        initialName={tabRename.name}
+        confirmLabel={translate("files.rename")}
+        cancelLabel={translate("files.cancel")}
+        busy={tabRenameBusy}
+        error={tabRenameError}
+        onCancel={() => {
+          setTabRename(null);
+          setTabRenameError(null);
+        }}
+        onConfirm={(name) => commitTabRename(tabRename.path, name)}
+      />
+    )}
+    {tabDelete && (
+      <ChatConfirmDialog
+        title={translate("files.deleteFileTitle")}
+        subject={tabDelete.name}
+        body={translate("files.deleteFileBody")}
+        confirmLabel={translate("files.delete")}
+        cancelLabel={translate("files.cancel")}
+        danger
+        busy={tabDeleteBusy}
+        error={tabDeleteError}
+        onCancel={() => {
+          setTabDelete(null);
+          setTabDeleteError(null);
+        }}
+        onConfirm={() => void performTabDelete()}
       />
     )}
     <UpdateReminder onOpenSettings={() => openSettings("general")} />

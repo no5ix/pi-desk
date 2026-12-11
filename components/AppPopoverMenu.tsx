@@ -24,6 +24,8 @@ export interface AppPopoverMenuItem {
   separator?: boolean;
   checked?: boolean;
   disabled?: boolean;
+  /** A row that takes something away: it wears the danger ink, as the file list's menu does. */
+  danger?: boolean;
   onSelect?: () => void;
 }
 
@@ -98,7 +100,7 @@ export function AppPopoverMenu({
             aria-checked={item.checked}
             disabled={item.disabled}
             title={item.title}
-            className="app-popover-menu-item"
+            className={`app-popover-menu-item${item.danger ? " is-danger" : ""}`}
             onClick={() => {
               onClose();
               item.onSelect?.();

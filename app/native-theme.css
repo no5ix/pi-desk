@@ -22860,7 +22860,8 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
 }
 
 .git-menu-item.is-danger,
-.file-tree-menu-item.is-danger {
+.file-tree-menu-item.is-danger,
+.app-popover-menu-item.is-danger {
   color: var(--danger);
 }
 

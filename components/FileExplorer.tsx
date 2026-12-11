@@ -31,12 +31,13 @@ import {
   useFileTreeMenu,
   type FileTreeMenuItem,
 } from "./FileTreeMenu";
-import { getDesktopPlatform } from "@/lib/desktop-window";
 import { childDirectoriesOf, directoryCache } from "@/lib/file-listing-cache";
 import { needsPanelRead, panelReadFolderChanged, panelReadSignature } from "@/lib/panel-read-rule";
 import { fetchWithDeadline, isRequestTimeout, PANEL_READ_TIMEOUT_MS } from "@/lib/fetch-timeout";
 import { perf } from "@/lib/perf-marks";
-import { revealLabelKey } from "@/lib/file-context-menu";
+import { revealFileLabel } from "@/lib/file-context-menu";
+import { buildFileActionItems } from "@/lib/file-action-items";
+import { requestFileOperation } from "@/lib/file-ops-client";
 import { copyText } from "@/lib/clipboard";
 
 /** Why a listed entry is normally left out; only listings with `hidden=1` report it. */
@@ -1448,20 +1449,12 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
 
   /** One POST, one refresh. The route answers a refusal by name (`lib/file-ops.ts`). */
   const runFileOp = useCallback(async (target: string, body: Record<string, unknown>) => {
-    const response = await fetch(`/api/files/${encodeFilePathForApi(target)}?type=fsop`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(body),
-    });
-    const payload = await response.json().catch(() => null) as { path?: string; code?: string; error?: string } | null;
-    if (!response.ok) {
-      throw new Error(String(payload?.code ?? payload?.error ?? response.statusText));
-    }
-    // Every operation moves what the tree lists, so the open folders re-list.
-    directoryCache.invalidate(target);
-    directoryCache.invalidateTree(target);
+    // The shared call runs the request and invalidates the directory cache — every
+    // operation moves what the tree lists (`lib/file-ops-client.ts`). This key is the
+    // half that re-lists the rows this component is holding open.
+    const payload = await requestFileOperation(target, body);
     setTreeRefreshKey((value) => value + 1);
-    return payload ?? {};
+    return payload;
   }, []);
 
   const opFailed = useCallback((action: string, error: unknown) => {
@@ -1572,7 +1565,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
   const revealPath = useCallback((filePath: string) => {
     import("@/lib/desktop-native")
       .then(({ revealItemInDir }) => revealItemInDir(filePath))
-      .catch((error: unknown) => opFailed(t(revealLabelKey(getDesktopPlatform())), error));
+      .catch((error: unknown) => opFailed(revealFileLabel(t), error));
   }, [opFailed, t]);
 
   const downloadFile = useCallback((filePath: string) => {
@@ -1645,106 +1638,79 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
     window.setTimeout(() => setHighlightedPaths((prev) => (prev.has(directory) ? new Set() : prev)), 1600);
   }, [cwd]);
 
-  /** The menu for one row. A file and a folder are asked different questions. */
+  /** The menu for one row. A file and a folder are asked different questions:
+   *  the folder's rows are the tree's own (new file, paste, cut), and the file's
+   *  rows come from `lib/file-action-items.ts` — the one list the panel's
+   *  file-tab menu draws too, so right-clicking a tab and right-clicking the
+   *  file it shows answer with the same rows in the same order. */
   const buildRowMenu = useCallback((node: FileNode): FileTreeMenuItem[] => {
     const marked = compareSource && compareSource !== node.fullPath ? getFileName(compareSource) : null;
-    const items: FileTreeMenuItem[] = [];
-    if (node.isDir) {
-      items.push({ id: "newFile", label: t("files.newFile"), onSelect: () => startCreate(node.fullPath, "file") });
-      items.push({ id: "newFolder", label: t("files.newFolder"), onSelect: () => startCreate(node.fullPath, "directory") });
-      if (clipboard) {
-        items.push({
-          id: "paste",
-          label: t("files.paste"),
-          hint: t("files.pasteCount", { count: clipboard.paths.length }),
-          disabled: opBusy !== null,
-          onSelect: () => pasteInto(node.fullPath),
-        });
-      }
-    }
-    items.push({
-      id: "reveal",
-      label: t(revealLabelKey(getDesktopPlatform())),
-      onSelect: () => {
-        // A reveal asks two things. The OS file manager, where the desktop shell
-        // can open it; and the app's own tree, which always answers by bringing
-        // the row into view. Doing only the first left the web shell — and any
-        // desktop shell whose native call failed — with a menu item that appeared
-        // to do nothing.
-        revealInTree(node.fullPath);
-        if (canReveal) revealPath(node.fullPath);
-      },
-    });
-    if (node.isDir) {
-      items.push({
-        id: "find",
-        label: t("files.findInFolder"),
-        onSelect: () => findInFolder(node.fullPath),
-      });
-      items.push({
+    const folderCreateRows: FileTreeMenuItem[] = node.isDir ? [
+      { id: "newFile", label: t("files.newFile"), onSelect: () => startCreate(node.fullPath, "file") },
+      { id: "newFolder", label: t("files.newFolder"), onSelect: () => startCreate(node.fullPath, "directory") },
+      ...(clipboard ? [{
+        id: "paste",
+        label: t("files.paste"),
+        hint: t("files.pasteCount", { count: clipboard.paths.length }),
+        disabled: opBusy !== null,
+        onSelect: () => pasteInto(node.fullPath),
+      }] : []),
+    ] : [];
+    const folderRows: FileTreeMenuItem[] = node.isDir ? [
+      { id: "find", label: t("files.findInFolder"), onSelect: () => findInFolder(node.fullPath) },
+      {
         id: "changes",
         label: t("files.showGitChanges"),
         disabled: !onGitPanelOpenChange || gitPanelOpen,
         onSelect: () => onGitPanelOpenChange?.(true),
-      });
-      items.push({
-        id: "cut",
-        label: t("files.cut"),
-        onSelect: () => setClipboard({ paths: [node.fullPath], mode: "cut" }),
-      });
-      items.push({
-        id: "copy",
-        label: t("files.copy"),
-        onSelect: () => setClipboard({ paths: [node.fullPath], mode: "copy" }),
-      });
-    } else {
-      items.push({
-        id: "compare",
+      },
+      { id: "cut", label: t("files.cut"), onSelect: () => setClipboard({ paths: [node.fullPath], mode: "cut" }) },
+      { id: "copy", label: t("files.copy"), onSelect: () => setClipboard({ paths: [node.fullPath], mode: "copy" }) },
+    ] : [];
+    return buildFileActionItems(t, {
+      beforeReveal: folderCreateRows,
+      reveal: {
+        label: revealFileLabel(t),
+        onSelect: () => {
+          // A reveal asks two things. The OS file manager, where the desktop shell
+          // can open it; and the app's own tree, which always answers by bringing
+          // the row into view. Doing only the first left the web shell — and any
+          // desktop shell whose native call failed — with a menu item that appeared
+          // to do nothing.
+          revealInTree(node.fullPath);
+          if (canReveal) revealPath(node.fullPath);
+        },
+      },
+      afterReveal: folderRows,
+      compare: node.isDir ? undefined : {
         label: marked ? t("files.compareWith", { name: marked }) : t("files.compareSelect"),
         hint: compareSource === node.fullPath ? t("files.compareMarked") : undefined,
         disabled: !onCompareAction,
         onSelect: () => onCompareAction(node.fullPath),
-      });
-    }
-    items.push({ id: "copyPath", label: t("fileMenu.copyPath"), onSelect: () => copyPath(node.fullPath, false) });
-    items.push({ id: "copyRelative", label: t("files.copyRelativePath"), onSelect: () => copyPath(node.fullPath, true) });
-    items.push({ id: "separator-1", label: "", separator: true });
-    items.push({
-      id: "rename",
-      label: t(node.isDir ? "files.renameFolder" : "files.rename"),
-      onSelect: () => startRename(node),
-    });
-    items.push({
-      id: "delete",
-      label: t("files.delete"),
-      danger: true,
-      onSelect: () => {
-        setDeleteError(null);
-        setConfirmDelete({ path: node.fullPath, name: node.name, isDir: node.isDir });
       },
-    });
-    if (!node.isDir) {
-      items.push({ id: "separator-2", label: "", separator: true });
-      items.push({
-        id: "history",
-        label: t("files.showGitHistory"),
+      copyPath: { onSelect: () => copyPath(node.fullPath, false) },
+      copyRelativePath: { onSelect: () => copyPath(node.fullPath, true) },
+      rename: {
+        label: t(node.isDir ? "files.renameFolder" : "files.rename"),
+        onSelect: () => startRename(node),
+      },
+      remove: {
+        onSelect: () => {
+          setDeleteError(null);
+          setConfirmDelete({ path: node.fullPath, name: node.name, isDir: node.isDir });
+        },
+      },
+      history: node.isDir ? undefined : {
         disabled: !onShowFileHistory,
         onSelect: () => onShowFileHistory?.(node.fullPath),
-      });
-      items.push({
-        id: "blame",
-        label: t("files.gitBlame"),
-        onSelect: () => openBlamePage(node.fullPath),
-      });
-      items.push({
-        id: "mention",
-        label: t("files.mention"),
+      },
+      blame: node.isDir ? undefined : { onSelect: () => openBlamePage(node.fullPath) },
+      mention: node.isDir ? undefined : {
         disabled: !onAtMention,
         onSelect: () => onAtMention?.(getRelativeFilePath(node.fullPath, cwd), false),
-      });
-      items.push({ id: "download", label: t("files.download"), onSelect: () => downloadFile(node.fullPath) });
-    }
-    return items;
+      },
+      download: node.isDir ? undefined : { onSelect: () => downloadFile(node.fullPath) },
+    });
   }, [
     canReveal, compareSource, clipboard, copyPath, cwd, downloadFile, findInFolder, gitPanelOpen,
     onAtMention, onCompareAction, onGitPanelOpenChange, onShowFileHistory, opBusy, openBlamePage,

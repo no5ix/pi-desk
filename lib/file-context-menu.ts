@@ -1,8 +1,10 @@
 import { getFileName } from "./file-paths";
 import { resolveLocalFileHref } from "./file-links";
+import { getDesktopPlatform } from "./desktop-window";
 import type { NativeMenuEntry } from "./desktop-menu-model";
 import type { DesktopPlatform } from "./desktop-window";
 import type { FileOpenApp } from "./desktop-native";
+import type { Translate } from "./i18n/types";
 
 /**
  * Right-click menu for a file the chat mentions: Open (in the preview pane),
@@ -128,4 +130,18 @@ export function revealLabelKey(platform: DesktopPlatform): string {
   if (platform === "macos") return "fileMenu.revealInFinder";
   if (platform === "windows") return "fileMenu.revealInExplorer";
   return "fileMenu.revealInFileManager";
+}
+
+/**
+ * The reveal row's label in the current locale: "Reveal in Finder" on a Mac,
+ * "Reveal in Explorer" on Windows, "Reveal in Files" elsewhere.
+ *
+ * The words are asked at the row, so every surface that offers one (the file list,
+ * the file viewer, the panel's file-tab menu) reads the same. Resolved here because
+ * a surface that names `lib/desktop-window` for one label is a surface that has
+ * taken on the desktop chrome's own module — AppShell's window chrome moved to
+ * `components/desktop/`, and `components/fork-extractions.test.mjs` keeps it out.
+ */
+export function revealFileLabel(t: Translate): string {
+  return t(revealLabelKey(getDesktopPlatform()));
 }
