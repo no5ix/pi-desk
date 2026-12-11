@@ -2642,6 +2642,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
 function SessionFamilyItem({
   node,
   depth = 0,
+  marginDepth,
   selectedSessionId,
   runningSessionIds,
   unreadSessionIds,
@@ -2671,6 +2672,12 @@ function SessionFamilyItem({
   /** C1: the family a side chat row is numbered in, as its tab and the Agents panel number it. */
   sideFamily?: SessionInfo[];
   depth?: number;
+  /** The indent this row box carries, separate from the tree level. A nested row
+   *  lives INSIDE its parent's already-inset box, so the margin alone accumulates
+   *  down the DOM: an evaluator's subagent run is asked to sit at the evaluator
+   *  row's own indentation, which means no margin of its own inside that box, while
+   *  its `depth` (the row's aria-level) stays the evaluator's. Default: `depth`. */
+  marginDepth?: number;
   selectedSessionId: string | null;
   runningSessionIds: Set<string>;
   unreadSessionIds: Set<string>;
@@ -2717,13 +2724,16 @@ function SessionFamilyItem({
     ? node.session.relation.originSessionId ?? node.session.parentSessionId
     : undefined;
   const forkOrigin = forkOriginId ? sessionsById?.get(forkOriginId) : undefined;
+  // The box inset: a row box is nested inside its parent's inset box, so a row adds
+  // only the step beyond the parent's.
+  const indent = marginDepth ?? depth;
 
   return (
     <div
       className="session-tree-item"
       data-session-depth={depth}
       aria-level={depth + 1}
-      style={depth > 0 ? { marginLeft: depth * 30 } : undefined}
+      style={indent > 0 ? { marginLeft: indent * 30 } : undefined}
     >
       <div style={{ position: "relative" }}>
         <SessionItem
@@ -2768,9 +2778,16 @@ function SessionFamilyItem({
             <SessionFamilyItem
               key={child.session.id}
               node={child}
-              // An evaluator's own subagent runs sit at the evaluator row's depth, not
-              // one deeper: the run belongs to the evaluator as visibly as the row does.
+              // An evaluator's own subagent runs sit at the evaluator row's own
+              // indentation, not one step deeper: the run belongs to the evaluator as
+              // visibly as its row does. Their box sits inside the evaluator's
+              // already-inset box, so the step back comes out of the margin
+              // (`marginDepth`) while the tree level (`depth`, the row's aria-level)
+              // stays the evaluator's.
               depth={node.session.relation?.kind === "evaluator" ? depth : depth + 1}
+              marginDepth={node.session.relation?.kind === "evaluator"
+                ? Math.max(0, indent - 1)
+                : indent + 1}
               onInsertMention={onInsertMention}
               selectedSessionId={selectedSessionId}
               runningSessionIds={runningSessionIds}
