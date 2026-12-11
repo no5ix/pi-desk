@@ -421,7 +421,6 @@ export function TaskProgressPanel({
   const stale = editing ? undefined : displayedPlan?.stale;
   const progress = displayedPlan ? taskPlanProgress(displayedPlan) : null;
   const blockedCount = displayedPlan?.tasks.filter((task) => task.status === "blocked").length ?? 0;
-  const runningSubagents = subagents.filter((item) => ["starting", "queued", "running"].includes(item.status)).length;
   const save = (next: TaskPlan) => {
     onSavePlan?.(next);
     setEditing(false);
@@ -472,7 +471,6 @@ export function TaskProgressPanel({
           </span>
           <span className="task-progress-heading-meta">
             {blockedCount > 0 && <span className="task-progress-blocked-count">{blockedCount} blocked</span>}
-            {runningSubagents > 0 && <span className="task-progress-count">{runningSubagents} agent{runningSubagents === 1 ? "" : "s"} running</span>}
           </span>
         </button>
         {/* The band's order is the card's own: words, the plan's fraction, then its controls

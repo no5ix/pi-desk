@@ -268,7 +268,9 @@ test("delegated agents keep their section, and the dot is the row's state", () =
   });
   assert.match(html, /DELEGATED AGENTS/);
   assert.match(html, /Inspect the gate/);
-  assert.match(html, /1 agent running/);
+  // The header counts the plan, never the agents: a running subagent is the dot on its own
+  // row in Delegated agents below, and the app header carries the app-wide count.
+  assert.doesNotMatch(html, /\d+ agents? running/);
   assert.match(html, /task-progress-subagent-dot is-running/);
   assert.match(html, /aria-label="Running"/);
   assert.doesNotMatch(html, />Running</);
