@@ -6388,7 +6388,8 @@ export async function startRpcSession(
         const bridge = getBackgroundTasksBridge(supervisedSessionId);
         if (!bridge) return "this conversation has no background-task registry";
         try {
-          await bridge.client.stop(taskId);
+          const result = await bridge.client.stop(taskId);
+          if (result.alreadyTerminal) return "the background task was already terminal before the stop reached the extension";
           return null;
         } catch (error) {
           return error instanceof Error ? error.message : String(error);

@@ -212,6 +212,7 @@ export function parseSupervisorEvaluation(text: string): SupervisorEvaluationRes
       reason: firstSentence(trimmed),
       instruction: boundText(trimmed, MAX_PROSE_CHARS),
       intervention: proseAsksToStop(trimmed) ? "stop_run" : "none",
+      structured: false,
     };
   }
   // No answer is not a blocker. As a `blocked` verdict this ended a locked run and pushed boilerplate at a

@@ -290,9 +290,9 @@ export interface SupervisorHost {
    * directly: its registry lives in this conversation's own extension activation, so the host asks the
    * bridge the panel's Stop button asks, and the extension's answer is the fact.
    *
-   * Resolves to `null` when the task is stopped (an already-terminal task counts), and to the sentence
-   * that says why it was not. A host that omits this is a conversation whose watched work the coordinator
-   * leaves running, named in the log.
+   * Resolves to `null` only when the extension actually stopped a running task. An already-terminal task
+   * is a race, not a successful intervention, and returns a refusal sentence so no stop budget or notice is
+   * charged. A host that omits this leaves the watched work running, named in the log.
    */
   stopBackgroundTask?: (taskId: string) => void | string | null | Promise<void | string | null>;
   /**
@@ -449,7 +449,7 @@ export type SupervisorEvaluationResult =
    *  judge's read. The evaluator is never handed the stop itself — a read-only judge is what makes its
    *  verdict usable as evidence, and every gate (the one-stop budget, a run still in flight, the host's
    *  granted stop) lives in `stopStalledRun`. */
-  | { kind: "blocked"; reason: string; instruction: string | null; intervention?: "stop_run" | "none" }
+  | { kind: "blocked"; reason: string; instruction: string | null; intervention?: "stop_run" | "none"; structured?: false }
   /** **No verdict.** The evaluator wrote nothing the coordinator can read as a decision — an empty answer,
    *  a run that never ended, a session that could not be opened, an inspection that failed. The coordinator
    *  sends the worker nothing and ends nothing: an absence of evidence is not a blocker, and it is never
@@ -601,6 +601,7 @@ interface SupervisionEntry {
   /** Prevent overlapping evaluator sessions for one worker. */
   evaluatorRunning: boolean;
   blockedGeneration: number;
+  evaluationGeneration: number;
   pendingEvaluations: SupervisorEvaluationTrigger[];
   /**
    * The conversation's wrapper is gone while its evaluator is still reading it, so this entry outlives the
@@ -663,6 +664,7 @@ function supervise(host: SupervisorHost): SupervisionEntry {
     existing.blockedAt ??= null;
     existing.evaluatorRunning ??= false;
     existing.blockedGeneration ??= 0;
+    existing.evaluationGeneration ??= 0;
     existing.pendingEvaluations ??= [];
     existing.evaluatorAttempts ??= 0;
     existing.supervisorAborts ??= 0;
@@ -676,7 +678,7 @@ function supervise(host: SupervisorHost): SupervisionEntry {
     existing.closing = false;
     return existing;
   }
-  const entry: SupervisionEntry = { host, owed: null, timer: null, blockedTimer: null, blockedAt: null, evaluatorRunning: false, blockedGeneration: 0, pendingEvaluations: [], evaluatorAttempts: 0, supervisorAborts: 0, workStops: 0, pendingContinuation: null, closing: false, backgroundTaskWatch: null, subagentWatch: null };
+  const entry: SupervisionEntry = { host, owed: null, timer: null, blockedTimer: null, blockedAt: null, evaluatorRunning: false, blockedGeneration: 0, evaluationGeneration: 0, pendingEvaluations: [], evaluatorAttempts: 0, supervisorAborts: 0, workStops: 0, pendingContinuation: null, closing: false, backgroundTaskWatch: null, subagentWatch: null };
   store.sessions.set(host.sessionId, entry);
   while (store.sessions.size > MAX_SUPERVISED_SESSIONS) {
     const oldest = store.sessions.keys().next().value as string | undefined;
@@ -801,6 +803,8 @@ function finishSupervision(entry: SupervisionEntry, env: SupervisorEnv, reason: 
   cancelFollowUp(entry);
   cancelBlockedWait(entry);
   cancelWorkWatches(entry);
+  entry.evaluationGeneration += 1;
+  entry.pendingEvaluations = [];
   entry.owed = null;
   if (entry.pendingContinuation) {
     // The reader took the conversation back (or the switch went off, or the wait ran out): an instruction
@@ -1074,6 +1078,8 @@ export function clearAllSupervision(): number {
   const store = supervisionStore();
   const count = store.sessions.size;
   for (const entry of store.sessions.values()) {
+    entry.evaluationGeneration += 1;
+    entry.pendingEvaluations = [];
     cancelFollowUp(entry);
     cancelBlockedWait(entry);
     cancelWorkWatches(entry);
@@ -1347,14 +1353,14 @@ async function stopStalledRun(
     env.log(`[supervisor] ${short}: the evaluator confirmed a blocker and this conversation grants no stop; nothing is ended (${stopGates(entry, env, host)}).`);
     return false;
   }
-  entry.supervisorAborts += 1;
+  const nextAbortCount = entry.supervisorAborts + 1;
   entry.pendingContinuation = {
     prompt: buildStallStopContinuation(result, trigger),
     reason: result.reason,
     at: env.now(),
     claimed: false,
   };
-  env.log(`[supervisor] ${short}: ending the run — ${describeHeldCall(trigger)} went quiet past the reader's threshold and the evaluator confirmed the worker is blocked with a next step of its own (${String(entry.supervisorAborts)}/${String(env.maxAborts())} stop(s) used)${budgetSpent ? ", past the budget, allowed by Test Mode" : ""}${testStamp(env)}.`);
+  env.log(`[supervisor] ${short}: ending the run — ${describeHeldCall(trigger)} went quiet past the reader's threshold and the evaluator confirmed the worker is blocked with a next step of its own (${String(nextAbortCount)}/${String(env.maxAborts())} stop(s) used)${budgetSpent ? ", past the budget, allowed by Test Mode" : ""}${testStamp(env)}.`);
   try {
     // Called directly, never optional-chained: `canAbort` has already proved `abort` exists, and a host
     // that lies about it must fail into the catch below, not vanish.
@@ -1364,6 +1370,7 @@ async function stopStalledRun(
     env.log(`[supervisor] ${short}: the coordinator's stop failed: ${error instanceof Error ? error.message : String(error)}`);
     return false;
   }
+  entry.supervisorAborts = nextAbortCount;
   // The row is the conversation's only record of a run that no longer exists, and it is written **after**
   // the abort settles, so it can never claim a stop the wrapper refused. (pi defers a custom message
   // appended mid-run to that turn's end, which is where the killed run's own turn closes.)
@@ -1663,6 +1670,16 @@ function subagentWaitingMs(facts: SupervisorSubagentFacts, noProgressMs: number)
   return Math.max(noProgressMs, facts.observedAt - facts.oldestStartAt);
 }
 
+/** Remove queued escalations whose watched work has settled or materially changed. */
+function discardQueuedWorkEvaluation(entry: SupervisionEntry, source: "backgroundTaskWatch" | "subagentWatch"): void {
+  const kind = source === "backgroundTaskWatch" ? "background_task" : "subagent_silent";
+  const before = entry.pendingEvaluations.length;
+  entry.pendingEvaluations = entry.pendingEvaluations.filter((trigger) => trigger.kind !== kind);
+  if (entry.pendingEvaluations.length !== before) {
+    console.info(`[supervisor] ${shortSession(entry.host.sessionId)}: discarded an obsolete queued ${kind} escalation because its work changed or settled.`);
+  }
+}
+
 /**
  * One observation of the work a conversation is waiting on, and the timer it owns.
  *
@@ -1694,6 +1711,7 @@ function noteWorkObservation<Facts>(
   const thresholdMs = source.threshold(env);
   const settled = facts === null || !source.outstanding(facts);
   if (settled || thresholdMs <= 0 || !env.enabled() || !supervisorOn(entry.host)) {
+    discardQueuedWorkEvaluation(entry, source.key);
     if (watch?.timer) {
       const why = settled ? "the work settled" : thresholdMs <= 0 ? "the threshold is 0" : "supervision is off";
       env.log(`[supervisor] ${short}: the ${label} watch is taken back: ${why}.`);
@@ -1711,6 +1729,7 @@ function noteWorkObservation<Facts>(
     timer: null,
   };
   if (signature !== current.signature) {
+    discardQueuedWorkEvaluation(entry, source.key);
     current.signature = signature;
     current.lastProgressAt = env.now();
     current.escalated = false;
@@ -1725,10 +1744,15 @@ function noteWorkObservation<Facts>(
     escalateWorkWatch(entry, env, source, facts, silenceMs);
     return;
   }
-  current.timer = env.schedule(Math.max(env.workWatchMinTickMs, thresholdMs - silenceMs), () => {
+  current.timer?.cancel();
+  current.timer = null;
+  let timer: SupervisorTimer;
+  timer = env.schedule(Math.max(env.workWatchMinTickMs, thresholdMs - silenceMs), () => {
+    if (source.get(entry) !== current || current.timer !== timer) return;
     current.timer = null;
     void recheckWorkWatch(entry, env, source);
   });
+  current.timer = timer;
 }
 
 /**
@@ -1918,6 +1942,12 @@ async function postCoordinatorNotice(entry: SupervisionEntry, env: SupervisorEnv
  * On a stalled trigger, CONTINUE leaves the active run alone. BLOCKED can release only a stalled run held
  * by an unbounded command, and the coordinator—not the evaluator—owns that stop.
  */
+function queuedEvaluationIsCurrent(entry: SupervisionEntry, trigger: SupervisorEvaluationTrigger): boolean {
+  if (trigger.kind === "background_task") return entry.backgroundTaskWatch?.escalated === true;
+  if (trigger.kind === "subagent_silent") return entry.subagentWatch?.escalated === true;
+  return true;
+}
+
 function runSupervisorEvaluator(
   entry: SupervisionEntry,
   trigger: SupervisorEvaluationTrigger,
@@ -1926,7 +1956,8 @@ function runSupervisorEvaluator(
   if (!env.enabled() || !supervisorOn(entry.host)) return;
   if (entry.evaluatorRunning) {
     entry.pendingEvaluations ??= [];
-    if (entry.pendingEvaluations.length < 8) {
+    const duplicate = entry.pendingEvaluations.some((pending) => pending.kind === trigger.kind);
+    if (!duplicate && entry.pendingEvaluations.length < 8) {
       entry.pendingEvaluations.push(trigger);
       env.log(`[supervisor] ${shortSession(entry.host.sessionId)}: an evaluator is already running; queued the ${trigger.kind} escalation.`);
     } else {
@@ -1940,6 +1971,7 @@ function runSupervisorEvaluator(
   }
   entry.evaluatorAttempts += 1;
   entry.evaluatorRunning = true;
+  const evaluationGeneration = entry.evaluationGeneration;
   const host = entry.host;
   const blockedGeneration = trigger.kind === "blocked" ? entry.blockedGeneration : null;
   env.log(`[supervisor] ${shortSession(host.sessionId)}: starting evaluator (${trigger.kind}).`);
@@ -1968,6 +2000,10 @@ function runSupervisorEvaluator(
       }
       target = live;
       const targetHost = live.host;
+      if (entry.evaluationGeneration !== evaluationGeneration) {
+        env.log(`[supervisor] ${shortSession(host.sessionId)}: discarded an evaluator verdict from an expired supervision window.`);
+        return;
+      }
       if (blockedGeneration !== null && entry.blockedGeneration !== blockedGeneration) {
         env.log(`[supervisor] ${shortSession(host.sessionId)}: discarded a stale blocked-evaluator verdict because the reader responded.`);
         return;
@@ -2065,7 +2101,7 @@ function runSupervisorEvaluator(
       // the unlock (it is a model copying a JSON shape, and a missing field must not strand a locked
       // worker). The rest of the safety is the coordinator's: the one-stop budget, a run still in flight,
       // and the conversation's own grant of the stop.
-      const judgeConfirmedBlocker = result.kind === "blocked" && Boolean(result.instruction?.trim());
+      const judgeConfirmedBlocker = result.kind === "blocked" && result.structured !== false && Boolean(result.instruction?.trim());
       const wantsStop = trigger.kind === "stalled" && judgeConfirmedBlocker;
       if (wantsStop && await stopStalledRun(live, env, trigger, result)) return;
       // `false` is a refused stop (no grant, no budget, the run ended, the wrapper rejected). The verdict is
@@ -2132,7 +2168,11 @@ function runSupervisorEvaluator(
     .finally(() => {
       entry.evaluatorRunning = false;
       target.evaluatorRunning = false;
-      const next = entry.pendingEvaluations.shift() ?? target.pendingEvaluations.shift();
+      let next = entry.pendingEvaluations.shift() ?? target.pendingEvaluations.shift();
+      while (next && !queuedEvaluationIsCurrent(target, next)) {
+        env.log(`[supervisor] ${shortSession(host.sessionId)}: discarded an obsolete queued ${next.kind} escalation before opening its evaluator.`);
+        next = entry.pendingEvaluations.shift() ?? target.pendingEvaluations.shift();
+      }
       if (next) runSupervisorEvaluator(target, next, env);
       closeClosingEntry(entry);
       closeClosingEntry(target);
