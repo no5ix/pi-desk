@@ -6898,7 +6898,27 @@ html.dark {
 /* The temp file's name window (components/SaveFileNameDialog.tsx): the trust dialog's
    frame, one row for the folder it lands in, one field for the name. The field is the
    window's only control, so it takes the editor's mono ink — the name that ends up in
-   the tab's header and on the disk, read in the face the app shows paths in. */
+   the tab's header and on the disk, read in the face the app shows paths in.
+
+   No line is drawn anywhere in this window — not on its frame, its two fields, its
+   buttons or the top of its footer. It is the sibling of the folder window
+   (`components/DirectoryPicker.tsx`), whose blocks are told apart by tone and never by
+   hairlines, and it opens over the Settings dialog, which wears `border: 0` and
+   `--shadow-dialog` (`.settings-dialog-surface`): the same frame on both, so the two
+   windows read as one kind of surface. Depth is the whole separation, in both themes. */
+.save-name-dialog {
+  border: 0;
+  border-radius: var(--radius-lg);
+  background: var(--surface-elevated);
+  box-shadow: var(--shadow-dialog);
+}
+
+/* The rule above the buttons was the last line left in the window. The footer is a band
+   of the card, so it carries no separator — the buttons' own fills end the window. */
+.save-name-footer {
+  border-top: 0;
+}
+
 .save-name-field {
   display: grid;
   gap: 6px;
@@ -6912,12 +6932,17 @@ html.dark {
   text-transform: uppercase;
 }
 
+/* A field here is a plate set into the card, not a box outlined on it, and `--bg-panel`
+   is the step below `--surface-elevated` in both themes. The window focuses this field
+   when it opens, so a focused field only deepens its own plate: a ring on the field the
+   app has just put the caret in is the line the window is built to lose (the folder
+   window's path field and filter say the same). */
 .save-name-input {
   min-width: 0;
   padding: 8px 10px;
-  border: var(--hairline) solid var(--border);
+  border: 0;
   border-radius: var(--radius-sm);
-  background: var(--bg);
+  background: var(--bg-panel);
   color: var(--text);
   font-family: var(--font-mono);
   font-size: var(--fs-body);
@@ -6925,15 +6950,57 @@ html.dark {
 
 .save-name-input:focus-visible {
   outline: none;
-  border-color: var(--accent);
+  background: color-mix(in srgb, var(--text) 12%, var(--bg-panel));
 }
 
+/* A name the folder already holds is a tinted plate, never a red outline: the sentence
+   under the field (`role="alert"`, `.save-name-error`) names it, so the tint is a mark,
+   not the only answer. */
 .save-name-input[aria-invalid="true"] {
-  border-color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 14%, var(--bg-panel));
 }
 
+/* The folder it lands in is read-only, so it wears the field's plate with no frame: the
+   window has one kind of box in it. */
 .save-name-folder {
   margin-top: 6px;
+  border: 0;
+  background: var(--bg-panel);
+}
+
+/* Both buttons are filled plates on the card, the pair the conversation's own
+   confirmations wear (`.chat-confirm-dialog`): Cancel a neutral plate told from the
+   surface by depth alone, Save the accent plate. Neither is outlined, so the fill is the
+   whole affordance and the pointer deepens it. The platform ring is off app-wide and a
+   plate has no edge to carry an inset ring, so keyboard focus outlines from outside. */
+.save-name-dialog .project-trust-button {
+  border: 0;
+  border-radius: var(--radius-sm);
+}
+
+.save-name-dialog .project-trust-button:not(.is-primary) {
+  background: color-mix(in srgb, var(--text) 8%, var(--surface-elevated));
+  color: var(--text-muted);
+}
+
+.save-name-dialog .project-trust-button:not(.is-primary):hover:not(:disabled) {
+  background: color-mix(in srgb, var(--text) 14%, var(--surface-elevated));
+  color: var(--text);
+}
+
+.save-name-dialog .project-trust-button.is-primary {
+  border: 0;
+  background: var(--accent);
+  color: var(--accent-contrast);
+}
+
+.save-name-dialog .project-trust-button.is-primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 88%, var(--text));
+}
+
+.save-name-dialog .project-trust-button:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 
 .save-name-error {
