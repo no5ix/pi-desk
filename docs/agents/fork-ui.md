@@ -569,6 +569,50 @@ the track: the closed row is exactly 0 tall and the unmount moves nothing. Measu
 Chromium over the 220ms: +13, +18, +18, +8, +4, +4, +2, +2, +1, +1 …, the row at 0 by ~200ms, and no
 step at the unmount — the same front-loaded curve the opening uses, in both directions.
 
+**The spacer is the reason a composer action moves the conversation, and it rides a curve.**
+The band's height is written to the spacer at the end of the transcript, so every band change is a
+change to the page: Task Progress opening, the "Edited files" card, an armed Send Later moment, a
+steer row, a queued prompt, an image preview, a file chip, a pasted paragraph, the card opening into
+its tall editor. The reader sits at the tail, so the text they are reading is the thing that
+reacts — and the report was that it reacts in **steps**, worst in the longest conversations. Three
+things produced the steps, and all three are the shape of the spacer effect in
+`components/ChatWindow.tsx`:
+
+- the spacer and `scrollTop = scrollHeight` were written in the same ResizeObserver callback, so the
+  `scrollHeight` read followed the style write and **forced a synchronous layout of the whole
+  transcript, once per animation frame** of every band change. Frames drop, the band lands before the
+  transcript catches up, the view arrives in two moves — and the long session is the slow layout;
+- a band row with no fold of its own (the text-file chips were the last one) changes the band in ONE
+  frame, so the conversation jumps by the row and jumps back when it goes;
+- the ride was decided by a **2px** test recomputed each frame, so one lagging frame put the view a
+  few pixels off the tail, the compensation dropped out, and the hook's tail-follow snapped the
+  remainder. Follow, drop, snap, repeat: jitter.
+
+The rule is **one number, moved two places**: the spacer's height on a damped curve
+(`createComposerSpacerFollow` in `lib/chat-composer-follow.ts`), and the scrollport by exactly that
+frame's `delta`, through `container.scrollTop += step.delta` — a **write**, with no layout read in
+the frame. Because the tail moved by exactly that much, the browser's clamp lands on it, so a frame
+the machine skipped can only under-compensate; the view is never pushed past the tail. Exponential
+damping and not a keyframed tween because the band retargets continuously (the composer card animates
+its own height over `--dur-fold` and the observer reports it every frame): a curve that resumes from
+its current value tracks that stream with no jump, absorbs a one-frame presence toggle as a glide,
+never overshoots, and the deltas sum to the height it set out to reach. A 40px/frame cap keeps a
+stalled clock (a backgrounded tab, a 300ms layout) from buying a 200px jump, and a 2px floor ends the
+exponential tail linearly, so a 700px band settles in ~30 frames and not for a second.
+The measured height comes off the observer **entry** (`borderBoxSize`, falling back to `contentRect`),
+never off `getBoundingClientRect()` in the frame. Riding the tail is decided **once per band change**
+on `CHAT_COMPOSER_FOLLOW_TOLERANCE` (24px, deliberately wider than the reader-facing
+`CHAT_SCROLL_TAIL_TOLERANCE` of 8px that decides the scroll-to-latest disc): losing the ride
+mid-animation is the jitter, and keeping it one band too long is capped by the clamp. The reader's
+own gesture takes the view back — the `onWheel` / `onTouchStart` / `onKeyDown` that cancel the prepend
+anchor clear `composerRidingTailRef` in the same breath, and the next band change re-reads where the
+view was left. `prefers-reduced-motion: reduce` collapses the curve, and the first measurement of a
+conversation is adopted, not animated. Pinned by `lib/chat-composer-follow.test.mjs` (the arithmetic:
+monotonic, no overshoot, deltas sum, bounded time, tracked stream, capped stall, reduced motion) and
+`components/ChatWindow.composer-follow.test.mjs` (the wiring: entry sizes, the `+=` write, no
+`scrollHeight` read in the frame, the wide tolerance, the cancel, the cancelled `requestAnimationFrame`,
+and the file chips folded in a prepare row like every other band row).
+
 The **queued tray** rides the same curve, and so does the steering queue: `ComposerOutbox` is
 wrapped in `ComposerPrepareRow` as `.composer-outbox-prepare` and the steering panel as
 `.composer-queue-prepare`, because queueing a prompt, pressing **Send now**, and deleting a row are

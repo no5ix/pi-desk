@@ -46,6 +46,7 @@ import { formatAttachmentSize } from "@/lib/chat-attachments";
 import type { ToolEntry } from "@/lib/tool-presets";
 import { rememberModelSettingsFocus, type SettingsSection } from "@/lib/settings-navigation";
 import { findChatScrollAnchor, type ChatScrollPosition } from "@/lib/chat-scroll-position";
+import { CHAT_COMPOSER_FOLLOW_TOLERANCE, createComposerSpacerFollow, prefersComposerSpacerMotion } from "@/lib/chat-composer-follow";
 import {
   CHAT_SCROLL_ANCHOR_WINDOW_MS,
   captureScrollDistance,
@@ -188,6 +189,23 @@ const CHAT_MINIMAP_WIDTH = 0;
  * "Edited files" panel reading as shoved out of the column while the session runs it sits
  * perfectly aligned. One number, in one place, on every viewport. */
 const CHAT_COLUMN_PADDING = "var(--composer-band-inline-padding, 16px)";
+
+/** The band's height off a ResizeObserver entry. `borderBoxSize` is what `getBoundingClientRect()
+ *  .height` reports, and it comes with the entry for free: reading a rect after the composer's own
+ *  height transition is a forced synchronous layout of the whole transcript, once per animation
+ *  frame, and the dropped frames it costs are the jitter this file exists to remove. The older
+ *  draft of the spec handed over a bare `[width, height]`, and an engine with no `borderBoxSize`
+ *  falls back to `contentRect` — the overlay has no vertical padding, so the two agree. */
+function resizeEntryHeight(entry: ResizeObserverEntry | undefined): number | null {
+  const size = entry?.borderBoxSize?.[0] as unknown;
+  if (typeof size === "number") return size;
+  if (size && typeof size === "object" && "blockSize" in size) {
+    const block = (size as { blockSize?: unknown }).blockSize;
+    if (typeof block === "number") return block;
+  }
+  const content = entry?.contentRect?.height;
+  return typeof content === "number" ? content : null;
+}
 
 function hasFinalAssistantAnswer(message: AgentMessage): boolean {
   if (message.role !== "assistant") return false;
@@ -842,6 +860,11 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
   // Kept for a short window so content that grows after the prepend (deferred
   // code highlighting, images, a Mermaid render) cannot move the view.
   const scrollAnchorRef = useRef<{ entryId: string; top: number; until: number } | null>(null);
+  // True while the viewport rides the tail: every pixel the composer band gains is handed to the
+  // scrollport, so the row the reader is looking at keeps its place. The reader's own wheel, touch
+  // or key (through `cancelScrollAnchor`), and a scroll parked in history, take it back; the next
+  // band change re-reads where the viewport stands. `lib/chat-composer-follow.ts`.
+  const composerRidingTailRef = useRef(false);
   // One ask, one token: a cursor for a fetch, the window for a reveal. Declared with the rest of
   // the paging state because the session-switch block below clears it during render.
   const olderAskRef = useRef<{ token: string; at: number } | null>(null);
@@ -1145,6 +1168,11 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
   /** The user took the wheel: stop moving the viewport under them. */
   const cancelScrollAnchor = useCallback(() => {
     scrollAnchorRef.current = null;
+    // The same rule for a composer band that is mid-move: a reader who starts a scroll in the
+    // middle of a band change gets their position back at once, and the next band change re-reads
+    // where they left the view. The frame loop keeps painting the spacer (it belongs to the
+    // layout, not to the view); only the scrollport stops moving.
+    composerRidingTailRef.current = false;
   }, []);
 
   /** A row's "Expand" / "Collapse" grows the page under the finger. The reader was
@@ -1642,6 +1670,13 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
   // through --chat-composer-inset. Both are written straight to the DOM from
   // the ResizeObserver: upstream dropped an earlier state-driven spacer
   // because the extra render made streaming scroll-follow jitter.
+  //
+  // The band's height is the number that moves the conversation, so it is moved on a curve
+  // (`lib/chat-composer-follow.ts`) and the scrollport is moved by exactly the same delta. A
+  // viewport riding the tail therefore keeps the row it was showing while a Task Progress card
+  // opens, an image lands, a queue row arrives, the card turns into its tall editor, or any of
+  // them closes; a viewport parked in history does not move at all, because the spacer sits below
+  // every row.
   const composerOverlayRef = useRef<HTMLDivElement | null>(null);
   const composerOverlaySpacerRef = useRef<HTMLDivElement | null>(null);
   const chatContentRegionRef = useRef<HTMLDivElement | null>(null);
@@ -1651,23 +1686,57 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
     const region = chatContentRegionRef.current;
     const container = scrollContainerRef.current;
     if (isEmptyNew || !composer || !spacer || !region || !container) return;
-    let applied = -1;
-    const apply = () => {
-      const next = Math.ceil(composer.getBoundingClientRect().height);
-      if (next === applied) return;
-      // A viewport following the tail keeps following it as the composer
-      // grows or shrinks; one scrolled into history keeps its scrollTop, and
-      // the spacer sits below everything, so its content does not move.
-      const atBottom = container.scrollHeight - container.scrollTop - container.clientHeight <= 2;
-      applied = next;
-      spacer.style.height = `${next}px`;
-      region.style.setProperty("--chat-composer-inset", `${next}px`);
-      if (atBottom) container.scrollTop = container.scrollHeight;
+    const follow = createComposerSpacerFollow({ reducedMotion: !prefersComposerSpacerMotion() });
+    let frame: number | null = null;
+    let measuredOnce = false;
+    const nowMs = () => (typeof performance === "undefined" ? Date.now() : performance.now());
+    // Where the viewport stands, read once per band change and never inside the frame loop: a
+    // `scrollTop` / `scrollHeight` read after a style write is the forced layout that drops the
+    // frames. The tolerance is the wide one on purpose — a long session can lag a frame by several
+    // pixels, and losing the ride mid-animation is the jitter, not a fix.
+    const ridingTail = () => isScrollAtTail(
+      container.scrollTop,
+      container.clientHeight,
+      container.scrollHeight,
+      CHAT_COMPOSER_FOLLOW_TOLERANCE,
+    );
+    const paint = () => {
+      frame = null;
+      const step = follow.step(nowMs());
+      spacer.style.height = `${step.height}px`;
+      region.style.setProperty("--chat-composer-inset", `${step.height}px`);
+      // The same delta the spacer moved by, added to the scrollport. A `+=` write with no read:
+      // the tail moved by exactly this much, so the browser's clamp lands on it, and a frame the
+      // machine skipped can only under-compensate, never push the view past the tail.
+      if (step.delta !== 0 && composerRidingTailRef.current) container.scrollTop += step.delta;
+      if (!step.done && frame === null) frame = requestAnimationFrame(paint);
     };
-    apply();
-    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(apply);
+    const apply = (next: number) => {
+      const height = Math.max(0, Math.round(next));
+      if (!measuredOnce) {
+        // The conversation's first measurement is not an animation: land the spacer, and keep the
+        // view at the tail if that is where it opened.
+        measuredOnce = true;
+        composerRidingTailRef.current = ridingTail();
+        follow.adopt(height);
+        spacer.style.height = `${height}px`;
+        region.style.setProperty("--chat-composer-inset", `${height}px`);
+        if (composerRidingTailRef.current) container.scrollTop = container.scrollHeight;
+        return;
+      }
+      composerRidingTailRef.current = ridingTail();
+      if (follow.measure(height) && frame === null) frame = requestAnimationFrame(paint);
+    };
+    apply(composer.getBoundingClientRect().height);
+    const observer = typeof ResizeObserver === "undefined"
+      ? null
+      : new ResizeObserver((entries) => {
+          const fromEntry = resizeEntryHeight(entries[entries.length - 1]);
+          apply(fromEntry ?? composer.getBoundingClientRect().height);
+        });
     observer?.observe(composer);
     return () => {
+      if (frame !== null) cancelAnimationFrame(frame);
       observer?.disconnect();
       region.style.removeProperty("--chat-composer-inset");
     };

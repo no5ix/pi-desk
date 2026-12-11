@@ -2978,13 +2978,22 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
           <AttachedImageStrip images={attachedImages} onRemove={removeImage} />
         </ComposerPrepareRow>
 
-        <AttachedFileChips
-          files={attachedFiles}
-          onRemove={removeAttachedFile}
-          onUseAsText={restoreAttachmentAsText}
-          previewFileId={previewFileId}
-          onTogglePreview={setPreviewFileId}
-        />
+        {/* The text files ride the same fold as the image previews above: a chip that appears in
+            ONE frame moves the conversation by the chip, and the last chip leaving snaps it back
+            (components/ComposerPrepareRow.tsx, app/native-theme.css). The composer floats over the
+            transcript and the list ends with a spacer of the composer's live height, so the strip
+            opening and closing is the band that moves the chat body — attaching a file was the
+            report. The chips keep their own bottom margin INSIDE the clip, which is what lets the
+            closed track reach exactly zero. */}
+        <ComposerPrepareRow open={attachedFiles.length > 0}>
+          <AttachedFileChips
+            files={attachedFiles}
+            onRemove={removeAttachedFile}
+            onUseAsText={restoreAttachmentAsText}
+            previewFileId={previewFileId}
+            onTogglePreview={setPreviewFileId}
+          />
+        </ComposerPrepareRow>
         {pasteNotice?.draftKey === draftKey && pasteNotice && (
           <div className="composer-paste-notice" role="status">
             {pasteNotice.message}

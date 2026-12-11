@@ -927,8 +927,14 @@ test("sizes the floating-composer spacer without a React render", () => {
   // Upstream's state-driven spacer (bottomComposerHeight) made streaming
   // scroll-follow jitter; the overlay spacer is written from the observer.
   assert.doesNotMatch(chatWindowSource, /bottomComposer(?:Ref|Height|ScrollFrameRef)/);
-  assert.match(chatWindowSource, /spacer\.style\.height = `\$\{next\}px`/);
-  assert.match(chatWindowSource, /if \(atBottom\) container\.scrollTop = container\.scrollHeight/);
+  // The spacer is painted on a curve and the scrollport is moved by the same delta: the band's
+  // height is the number that moves the conversation. `lib/chat-composer-follow.test.mjs` owns the
+  // arithmetic and `components/ChatWindow.composer-follow.test.mjs` the wiring; the two facts below
+  // are what this test has always been about — no React render, and the tail keeps the tail.
+  assert.match(chatWindowSource, /createComposerSpacerFollow\(/);
+  assert.match(chatWindowSource, /spacer\.style\.height = `\$\{step\.height\}px`/);
+  assert.match(chatWindowSource, /container\.scrollTop \+= step\.delta;/);
+  assert.match(chatWindowSource, /if \(composerRidingTailRef\.current\) container\.scrollTop = container\.scrollHeight;/);
   // chat-composer-overlay only carries the fade above the composer; the positioning classes are what matter.
   assert.match(chatWindowSource, /className=\{isEmptyNew \? "relative shrink-0" : "chat-composer-overlay absolute inset-x-0 z-20"\}/);
 });
