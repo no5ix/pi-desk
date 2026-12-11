@@ -220,6 +220,34 @@ are surfaces of it. Two baselines means two answers to "compare with what".
   mark, a delete drops it**. A folder prefix moves everything under it.
 - Comparing a file with itself is refused, not drawn as an empty diff.
 
+### A temp file (`Untitled-2`) is comparable by snapshot
+
+The comparison is a pair of **paths** — `GET /api/files/compare` reads both sides from
+disk, and the tab's id, its label and the pane's caption are built from paths — and a
+temp file is a buffer with **no path**, so the pair cannot name it. The file rows are
+therefore gated on `tab.filePath`, and the temp tab's menu carried no comparison row at
+all: the report "right-clicking my temp file gives me no `Select for Compare` and no
+`compare with [selected file]`".
+
+The press answers it. `handleTempCompareAction` writes the tab's **current buffer**
+(`tab.draft`) into the app's own folder under the machine's temp root
+(`lib/temp-compare-store.ts`, `pi-web-compare`, one file per tab index, named
+`untitled-2.md` by `lib/temp-compare-snapshot.ts` — the tab id's number, never the
+translated label, and the extension of the syntax the buffer is read in, Markdown by
+default), through `POST /api/files/compare-temp`. From there the workflow is the ordinary
+one, and the tab keeps the snapshot's path in `tab.compareSnapshotPath` so the next press
+overwrites the same file and the row's `marked` names this buffer.
+
+Three rules keep that from becoming a hole, pinned by
+`app/api/files/compare-temp/route.test.mjs` and `lib/temp-compare-store.test.mjs`: the
+route writes **only** in that folder (the name is validated as one file name, so `../` is
+refused, never resolved); the size cap is the comparison's own `MAX_COMPARE_BYTES`; and
+the folder's grant is `allowFileRootForRun` — the compare route can read both sides for
+the run, and a disposable folder is never written to the durable allow-list. A snapshot a
+restart dropped is the answer the compare route already gives, "one of the two files is
+no longer on disk", never a pane of an empty file. A press that fails says so in one
+notice and moves no mark.
+
 `AppShell.handleCompareFiles(left, right)` opens the pair with
 `{ modeHint: "diff", compareWith: right }`, and **the tab's `compareWith` travels
 to the viewer**: `renderPanelGroupBody` passes `compareWith={editorTab.compareWith}`
@@ -236,7 +264,11 @@ as a plain file, and an identical pair says so instead of drawing an empty patch
 
 Tests: `lib/file-compare-ui.test.mjs` (the two presses, each row on its own),
 `lib/file-action-items.test.mjs` (the two rows in the one menu list, in order, the
-unavailable pair drawn disabled), `components/FileViewer.diff-denied.test.mjs`,
+unavailable pair drawn disabled), `lib/temp-compare-store.test.mjs`,
+`lib/temp-compare-snapshot.test.mjs` and `app/api/files/compare-temp/route.test.mjs`
+(the temp file's snapshot: its folder, its name, its refusals),
+`components/AppShell.temp-file-compare.test.mjs` (the temp tab's menu carries the two rows
+and none of the file rows), `components/FileViewer.diff-denied.test.mjs`,
 and `components/AppShell.panel-body-kinds.test.mjs` for the prop that reaches the
 viewer. `node e2e/ayu-theme.mjs` measures the pane the comparison row opens — the
 caption naming both files, the pair's patch in the Split layout's added and

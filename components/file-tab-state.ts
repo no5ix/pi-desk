@@ -254,6 +254,22 @@ export function setTabDraft(tabs: Tab[], tabId: string, draft: string | null): T
   return tabs.map((tab) => (tab.id === tabId ? { ...tab, draft, dirty } : tab));
 }
 
+/**
+ * The path of a temp file's last comparison snapshot, kept on the tab.
+ *
+ * The tab is the only thing that knows it wrote one: the path is the server's, and the
+ * mark the shell holds is a path. Without the answer on the tab, every press of
+ * "Select for Compare" on `Untitled-2` would write a snapshot the tab cannot point at,
+ * and the row that says "marked" could not tell the reader that the marked path is
+ * this buffer. A tab id that matches no tab changes nothing — the same rule as
+ * `setTabDraft`, because a report about a closed tab is news about nothing.
+ */
+export function setTabCompareSnapshot(tabs: Tab[], tabId: string, snapshotPath: string | null): Tab[] {
+  const current = tabs.find((tab) => tab.id === tabId);
+  if (!current || current.compareSnapshotPath === snapshotPath) return tabs;
+  return tabs.map((tab) => (tab.id === tabId ? { ...tab, compareSnapshotPath: snapshotPath } : tab));
+}
+
 /** The dirty flag, kept on the tab so the tab bar says so and closing asks. A flag
  *  the tab already carries is the same news, so it changes nothing.
  *

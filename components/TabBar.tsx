@@ -30,6 +30,15 @@ export interface Tab {
   diffCommitSha?: string | null;
   /** The other file of a "Select for Compare" pair (`GET /api/files/compare`). */
   compareWith?: string | null;
+  /**
+   * The path of a **temp file's** last comparison snapshot (`lib/temp-compare-store.ts`).
+   *
+   * A temp file has no path of its own, so a comparison press writes its buffer to this
+   * path and the pair is then two paths. Keeping the answer on the tab is what makes the
+   * next press overwrite the same snapshot and the menu's "marked" read the truth — the
+   * marked baseline is this tab's snapshot, not a path the tab never had.
+   */
+  compareSnapshotPath?: string | null;
   initialDisplayMode?: FileViewerDisplayMode;
   /** PDF page requested by the link that opened this tab (`#page=N`). */
   page?: number;

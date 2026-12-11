@@ -49,6 +49,7 @@ import {
   compareTabLabel,
   compareWithBaselineAction,
 } from "@/lib/file-compare-ui";
+import { snapshotTempCompareDocument } from "@/lib/temp-compare-snapshot";
 import { LazyTerminalPanel as TerminalPanel, preloadTerminalPanel } from "./LazyTerminalPanel";
 import { errorMessage } from "@/lib/errors";
 
@@ -66,7 +67,7 @@ const ScheduledView = dynamic(() => import("./scheduled/ScheduledView").then((m)
 // The Resource dashboard is a page, so it is a chunk: Monaco's model registry and the runtime's
 // report are only pulled by the reader who opens it, never by the conversation's own bundle.
 const ResourceDashboard = dynamic(() => import("./resources/ResourceDashboard").then((m) => m.ResourceDashboard), { ssr: false });
-import { openFileTab, saveFileViewerState, setTabDraft, setTabDirty, setTabIndent, setTabLanguage } from "./file-tab-state";
+import { openFileTab, saveFileViewerState, setTabCompareSnapshot, setTabDraft, setTabDirty, setTabIndent, setTabLanguage } from "./file-tab-state";
 import { SettingsPanel } from "./SettingsPanel";
 import { keepDocumentTitle } from "@/lib/document-title";
 import { ProjectTrustDialog, type ProjectTrustFailure } from "./ProjectTrustDialog";
@@ -3276,6 +3277,30 @@ export function AppShell() {
   }, [compareSource, handleCompareFiles]);
 
   /**
+   * The two comparison presses on a **temp file** (`Untitled-2`).
+   *
+   * The comparison is a pair of paths and this tab has none, so the press first writes
+   * the buffer's bytes into the app's own compare folder and the pair is then two paths
+   * like any pair: the snapshot is the right side of the sentence the reader pressed.
+   * The path rides on the tab, so the next press overwrites the same snapshot and the
+   * row's "marked" names this buffer. A refusal is one sentence in a notice — the mark
+   * stays where it was and no tab opens on an empty file.
+   */
+  const handleTempCompareAction = useCallback(async (tab: Tab, press: "select" | "compare") => {
+    const snapshot = await snapshotTempCompareDocument(tab, tab.draft ?? "");
+    if (!snapshot.ok) {
+      appNotify.error({ message: translate("files.compareTempFailed", { message: snapshot.message }) });
+      return;
+    }
+    setFileTabs((prev) => setTabCompareSnapshot(prev, tab.id, snapshot.path));
+    if (press === "select") {
+      handleCompareSelect(snapshot.path);
+      return;
+    }
+    handleCompareWith(snapshot.path);
+  }, [handleCompareSelect, handleCompareWith, translate]);
+
+  /**
    * Raise a search in the explorer's search box: the strip's magnifier and
    * ⌥⇧F / Alt+Shift+F. The token counts presses, so the same shortcut twice is a
    * fresh request (the box opens, the mode is set, the field takes the caret) and
@@ -3624,6 +3649,35 @@ export function AppShell() {
         download: { onSelect: () => downloadTabFile(filePath) },
       }));
     }
+    if (tab.kind === "untitled") {
+      // A temp file has no path, so none of the file rows above apply to it: Reveal, the
+      // Git rows, Rename and Delete have nothing to name. The two comparison rows do —
+      // the press writes the buffer into the app's own compare folder first
+      // (`lib/temp-compare-store.ts`) and the pair is then two paths. A temp tab with no
+      // menu for comparison was the report "right-clicking my temp file gives me no
+      // Select for Compare and no Compare with the file I marked".
+      const snapshotPath = tab.compareSnapshotPath ?? null;
+      const markedTemp = compareSource && compareSource !== snapshotPath ? compareSource : null;
+      items.push({ id: "separator-compare", label: "", separator: true });
+      items.push(...buildFileActionItems(translate, {
+        compareSelect: {
+          label: translate("files.compareSelect"),
+          hint: compareSource && compareSource === snapshotPath
+            ? translate("files.compareMarked")
+            : undefined,
+          onSelect: () => void handleTempCompareAction(tab, "select"),
+        },
+        compareWith: markedTemp ? {
+          label: translate("files.compareWith", { name: getFileName(markedTemp) }),
+          onSelect: () => void handleTempCompareAction(tab, "compare"),
+        } : {
+          label: translate("files.compareWithSelected"),
+          title: translate("files.compareWithSelectedHint"),
+          disabled: true,
+          onSelect: () => {},
+        },
+      }));
+    }
     if (tab.kind !== "git") {
       items.push({ id: "separator-close", label: "", separator: true });
       items.push({ id: "close", label: translate("i18n.close"), onSelect: () => handleClosePanelTab(tab.id) });
@@ -3647,7 +3701,7 @@ export function AppShell() {
   }, [
     blameTabFile, canRevealInFinder, compareSource, copyTabPath, downloadTabFile, editorLayout,
     handleCloseGroup, handleCloseOtherTabsInGroup, handleClosePanelTab, handleCloseTabsToRight,
-    handleAtMention, handleCompareSelect, handleCompareWith, isChatWorkspaceActive, revealTabFile, tabPathBase, translate,
+    handleAtMention, handleCompareSelect, handleCompareWith, handleTempCompareAction, isChatWorkspaceActive, revealTabFile, tabPathBase, translate,
   ]);
 
   /** Drag the divider between the two columns. */
