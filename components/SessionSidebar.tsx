@@ -6,7 +6,7 @@ import { listSessionFamilies, sideChatTitle } from "@/lib/session-family";
 import { filterSessionsByQuery, normalizeSessionQuery } from "@/lib/session-title-search";
 import {
   buildSessionTree,
-  countRunningSubagentRuns,
+  countRunningFamilySessions,
   countTreeDescendants,
   sessionRowTitle,
   treeContainsSession,
@@ -95,6 +95,7 @@ import { useMenuPlacement } from "@/hooks/useMenuPlacement";
 import { usePopTransition, useShownWhileClosing } from "@/hooks/usePopTransition";
 import { SideChatPlusIcon } from "./SideChatIcon";
 import { EvaluatorIcon } from "./EvaluatorIcon";
+import { FamilyStackIcon } from "./FamilyStackIcon";
 import { BackgroundTasksIcon } from "./BackgroundTasksIcon";
 import { useBackgroundTasksRunningFor, useBackgroundTasksRunningMap } from "./BackgroundTasksRunningContext";
 import { SendLaterWaitingProvider, useSendLaterMarkFor } from "./SendLaterWaitingContext";
@@ -2689,17 +2690,20 @@ function SessionFamilyItem({
   subtitle?: string;
 }) {
   const { t } = useI18n();
-  // Subagent runs and side chats start folded under their row; the rows the
-  // user unfolds are remembered (#237). Folded, the row still carries their
-  // running and selected state (familySessions) and shows how many there are.
+  // Every session collapsed under this row — the subagent runs it delegated, the side chats
+  // forked off it, the supervisor's evaluator judging it — starts folded; the rows the user
+  // unfolds are remembered (#237). Folded, the row still carries their running and selected
+  // state (familySessions) and shows how many there are.
   const expandedRows = useSyncExternalStore(subscribeExpandedSubagentRows, readExpandedSubagentRows, serverExpandedSubagentRows);
   const hasChildren = node.children.length > 0;
   const collapsed = hasChildren && !expandedRows.has(node.session.id);
+  // The sum of everything folded below, of every kind, nested runs included: the number beside
+  // the family's mark, so a folded row says what it holds.
   const childCount = hasChildren ? countTreeDescendants(node) : 0;
-  // A delegated run of this row's family that is live right now: the row's fold
-  // toggle breathes with the header's running bucket, while a live side chat (a
-  // conversation the user drives) keeps the glyph at rest.
-  const runningChildren = hasChildren ? countRunningSubagentRuns(node, runningSessionIds) : 0;
+  // A collapsed session of this row's family that is live right now — a delegated run, a side
+  // chat, the worker's evaluator: the row's fold toggle breathes with the header's running
+  // bucket while any of them is going.
+  const runningChildren = hasChildren ? countRunningFamilySessions(node, runningSessionIds) : 0;
   const selectedInChildren = Boolean(selectedSessionId)
     && node.session.id !== selectedSessionId
     && treeContainsSession(node, selectedSessionId!);
@@ -3214,8 +3218,8 @@ function SessionItem({
   // The fold toggle's name: the count it folds, plus how many of them are live, so a
   // breathing head is also said to a screen reader.
   const childToggleLabel = [
-    t(collapsed ? "sidebar.expandSubagentsCount" : "sidebar.collapseSubagentsCount", { count: childCount }),
-    childrenRunningCount > 0 ? t("chat.subagentsRunning", { running: childrenRunningCount }) : null,
+    t(collapsed ? "sidebar.expandFamilyCount" : "sidebar.collapseFamilyCount", { count: childCount }),
+    childrenRunningCount > 0 ? t("sidebar.familyRunning", { running: childrenRunningCount }) : null,
   ].filter(Boolean).join(" · ");
 
 
@@ -3430,12 +3434,12 @@ function SessionItem({
             </svg>
           )}
 
-          {/* Fold toggle for the subagent runs and side chats below: folded
-              by default, with their count so a folded row says what it holds (#237).
-              While a delegated run of this family is live, its head breathes — the
-              same 1.6s cycle the header's running bucket and the composer's Stop use
-              (`.agent-status-icon--pulse`), so "the family has work going" moves the
-              same way in all three places. */}
+          {/* Fold toggle for the sessions collapsed below — subagent runs, side chats and the
+              supervisor's evaluator: folded by default, with their sum beside the mark so a
+              folded row says what it holds (#237). While any of them is live, the head breathes
+              — the same 1.6s cycle the header's running bucket and the composer's Stop use
+              (`.agent-status-icon--pulse`), so "the family has work going" moves the same way in
+              all three places. */}
           {hasChildren && (
             <button
               type="button"
@@ -3445,13 +3449,15 @@ function SessionItem({
               aria-label={childToggleLabel}
               aria-expanded={!collapsed}
             >
-              {/* The family's head, at the row's icon scale: 14px, the same size a plain
-                  row's leading bubble is. At 11px it was a smudge at the end of the
-                  title — the count next to it read bigger than the mark. */}
-              <svg className={`session-item-children-glyph${childrenRunningCount > 0 ? " agent-status-icon--pulse" : ""}`} aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <rect x="5" y="7" width="14" height="11" rx="2" />
-                <path d="M9 11h.01M15 11h.01M12 7V4" />
-              </svg>
+              {/* The family's own mark — the stack of `components/FamilyStackIcon.tsx`, not the
+                  subagent robot: the count beside it is every kind nested below, and the robot
+                  belongs to a delegated run's own row. At the row's icon scale, 14px, the size a
+                  plain row's leading bubble is: at 11px it was a smudge at the end of the title —
+                  the count next to it read bigger than the mark. */}
+              <FamilyStackIcon
+                size={14}
+                className={`session-item-children-glyph${childrenRunningCount > 0 ? " agent-status-icon--pulse" : ""}`}
+              />
               <span className="session-item-children-count">{childCount}</span>
               <svg className="session-item-children-chevron" aria-hidden="true" width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
                 <polyline points="2 3.5 5 6.5 8 3.5" />

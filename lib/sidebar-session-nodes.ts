@@ -24,7 +24,8 @@ export function treeContainsSession(node: SessionTreeNode, sessionId: string): b
  *
  * A project group's running chip counts these rows, and the preview window keeps them all
  * visible — a running subagent is only reachable through its parent's row, so the family
- * counts as running and leads the list under the pins. */
+ * counts as running and leads the list under the pins. The fold toggle's breathing number
+ * (`countRunningFamilySessions`) reads the same live set. */
 export function treeHasRunningSession(node: SessionTreeNode, runningIds: ReadonlySet<string>): boolean {
   return runningIds.has(node.session.id) || node.children.some((child) => treeHasRunningSession(child, runningIds));
 }
@@ -49,35 +50,42 @@ export function treeHasSendLaterSession(node: SessionTreeNode, sendLaterIds: Rea
   return sendLaterIds.has(node.session.id) || node.children.some((child) => treeHasSendLaterSession(child, sendLaterIds));
 }
 
+/** How many sessions are collapsed under this row, of every kind.
+ *
+ * The row's fold toggle counts subagent runs, side chats and the supervisor's
+ * evaluator together and leads with the family's own mark (`FamilyStackIcon`). */
 export function countTreeDescendants(node: SessionTreeNode): number {
   return node.children.reduce((total, child) => total + 1 + countTreeDescendants(child), 0);
 }
 
-/** How many of this row's subagent runs are live right now.
+/** How many of this row's collapsed sessions are live right now.
  *
- * The row's fold toggle counts runs and side chats together and leads with the
- * subagent head; the header's running bucket breathes, and the row breathes with
- * it while a delegated run of *this* session is going (`countSubagents` in
- * `components/TopbarSubagents.tsx` reads the same two sources: the live running
- * set first, then the relation's own `running` / `queued`).
+ * Every kind counts — a delegated subagent run, a side chat the reader drives, and the
+ * supervisor's evaluator reading the worker — because the mark is the family's own, and what
+ * it says is "work is going under this row": the head breathes on the same 1.6s cycle as the
+ * header's running bucket and the composer's Stop (`.agent-status-icon--pulse`).
  *
- * A live side chat is not counted. It is a conversation the user drives, never a
- * run the session is waiting on — the same rule that keeps it out of the
- * composer's Stop (`components/ChatInput.subagent-stop.test.mjs`) — and its own
- * row already leads with the running spinner. Nested runs count: a run under a
- * run is still the family's live work, and the folded row says what it holds. */
-export function countRunningSubagentRuns(
+ * The rule used to skip live side chats, because the head was the subagent robot and its number
+ * was the header's *subagent* count, the count the composer's Stop acts on — and a side chat is
+ * in none of those. It is in none of them still: the composer's Stop (`ChatInput.subagent-stop.test.mjs`)
+ * and `components/TopbarSubagents.tsx` keep their own two sources, so a side chat is never a run
+ * the conversation is waiting on there. Only the family's mark changed.
+ *
+ * Nested runs count: a run under a run is still the family's live work, and the folded row says
+ * what it holds. A subagent's own file status answers for a run the runtime no longer reports
+ * (`running` / `queued`); a side chat and an evaluator have no status of their own, so only the
+ * live set answers for them. The parent's own run is never one of its children's. */
+export function countRunningFamilySessions(
   node: SessionTreeNode,
   runningIds: ReadonlySet<string>,
 ): number {
   let live = 0;
   for (const child of node.children) {
     const relation = child.session.relation;
-    if (relation?.kind === "subagent"
-      && (runningIds.has(child.session.id) || relation.status === "running" || relation.status === "queued")) {
-      live += 1;
-    }
-    live += countRunningSubagentRuns(child, runningIds);
+    const running = runningIds.has(child.session.id)
+      || (relation?.kind === "subagent" && (relation.status === "running" || relation.status === "queued"));
+    if (running) live += 1;
+    live += countRunningFamilySessions(child, runningIds);
   }
   return live;
 }

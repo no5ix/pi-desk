@@ -4214,8 +4214,10 @@ html:not(.dark) .session-item.is-send-later .session-item-send-later-time {
   color: var(--text-dim);
 }
 
-/* Fold toggle of a row's subagent runs and side chats: robot glyph, count,
-   chevron. Folded by default; the chevron turns like a group header's. */
+/* Fold toggle of the sessions collapsed below a row — subagent runs, side chats and the
+   supervisor's evaluator: the family's stack glyph (components/FamilyStackIcon.tsx), their sum,
+   the chevron. Folded by default; the chevron turns like a group header's. While any of them is
+   live the glyph breathes (`.agent-status-icon--pulse` is applied to it in the row). */
 .session-item-children-toggle {
   display: inline-flex;
   align-items: center;

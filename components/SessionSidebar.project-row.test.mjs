@@ -86,26 +86,37 @@ test("the branch chip opens on the side the loaded list fits on", async () => {
   assert.ok(placement.includes("export const MENU_MAX_HEIGHT_PX = 420;"), "one constant");
 });
 
-test("a row whose subagent runs are live breathes", async () => {
+test("a row whose family has live sessions breathes", async () => {
   // The header's running bucket pulses; the sidebar's fold head sat still ten pixels
-  // away, so a delegated run looked alive in one place and dead in the other.
+  // away, so a delegated run looked alive in one place and dead in the other. The head is
+  // the family's own mark now — subagent runs, side chats and the supervisor's evaluator
+  // all collapse under the row, and any of them live moves the same mark.
   const sidebar = await readFile(new URL("./SessionSidebar.tsx", import.meta.url), "utf8");
+  const familyIcon = await readFile(new URL("./FamilyStackIcon.tsx", import.meta.url), "utf8");
   const nodes = await readFile(new URL("../lib/sidebar-session-nodes.ts", import.meta.url), "utf8");
   const css = (await readFile(new URL("../app/native-theme.css", import.meta.url), "utf8")).replace(/\r\n/g, "\n");
-  assert.match(sidebar, /const runningChildren = hasChildren \? countRunningSubagentRuns\(node, runningSessionIds\) : 0;/,
-    "the row counts its family's live runs from the tree, the same two sources the header reads");
+  assert.match(sidebar, /const runningChildren = hasChildren \? countRunningFamilySessions\(node, runningSessionIds\) : 0;/,
+    "the row counts every live session collapsed under it from the tree, the same live set the header reads");
   assert.match(sidebar, /childrenRunningCount=\{runningChildren\}/, "and hands the number to the row");
   assert.match(sidebar, /className=\{`session-item-children-glyph\$\{childrenRunningCount > 0 \? " agent-status-icon--pulse" : ""\}`\}/,
-    "the fold head carries the app's one breathing class, and only while a run is live");
-  assert.match(sidebar, /className=\{`session-item-children-glyph\$\{[^}]*\}`\} aria-hidden="true" width="14" height="14"/,
-    "the head is 14px: the row's own icon scale, the size a plain row's leading bubble is, legible beside its count and inside the 18px pill");
+    "the fold head carries the app's one breathing class, and only while a nested session is live");
+  assert.match(sidebar, /<FamilyStackIcon\s+size=\{14\}/,
+    "the head is the family's stack at 14px: the row's own icon scale, the size a plain row's leading bubble is");
+  assert.match(familyIcon, /size = 14,/, "the component's own default is the row's icon scale");
+  assert.match(familyIcon, /export const FAMILY_STACK_TOP = /, "one drawing of the stack, exported for every place");
+  assert.ok(!sidebar.includes("M9 11h.01M15 11h.01M12 7V4"),
+    "and not the subagent robot: a family whose only child is a side chat, or an evaluator, is not a delegated run");
   assert.match(sidebar, /className=\{`session-item-children-toggle\$\{collapsed \? " is-collapsed" : ""\}\$\{childrenRunningCount > 0 \? " is-running" : ""\}`\}/,
     "the toggle itself carries the state for a rule that wants the whole pill");
-  assert.match(sidebar, /childrenRunningCount > 0 \? t\("chat\.subagentsRunning", \{ running: childrenRunningCount \}\)/,
+  assert.match(sidebar, /t\(collapsed \? "sidebar\.expandFamilyCount" : "sidebar\.collapseFamilyCount", \{ count: childCount \}\)/,
+    "the number beside the mark is the sum of every kind nested below, and it is named as such");
+  assert.match(sidebar, /childrenRunningCount > 0 \? t\("sidebar\.familyRunning", \{ running: childrenRunningCount \}\)/,
     "a breathing icon is also said: the tooltip and aria-label name how many are running");
-  assert.match(nodes, /export function countRunningSubagentRuns\(/,
+  assert.match(nodes, /export function countRunningFamilySessions\(/,
     "the count is a tree helper, so the row and the tests read one rule");
-  assert.match(nodes, /relation\?\.kind === "subagent"/, "side chats stay out: a conversation the user drives is not a run");
+  assert.match(nodes, /const running = runningIds\.has\(child\.session\.id\)/,
+    "every nested session the live set names counts, of every kind: no side-chat exclusion");
+  assert.match(nodes, /relation\?\.kind === "subagent"/, "and a delegated run's own file status answers for a run the runtime no longer reports");
   const pulse = css.match(/\.agent-status-icon--pulse \{[^}]*\}/);
   assert.ok(pulse, "the breathing rule is the shared one");
   assert.match(pulse[0], /animation: agent-run-pulse 1\.6s var\(--ease-native\) infinite;/, "one cycle, one speed");

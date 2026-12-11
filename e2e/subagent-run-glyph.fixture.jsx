@@ -1,5 +1,6 @@
 import { createRoot } from "react-dom/client";
 import { ChatInput } from "../components/ChatInput";
+import { FamilyStackIcon } from "../components/FamilyStackIcon";
 import { I18nProvider } from "../hooks/useI18n";
 
 /**
@@ -14,7 +15,8 @@ import { I18nProvider } from "../hooks/useI18n";
  *
  * The sidebar's fold toggle cannot be mounted on its own (the component needs the whole
  * session list), so the `row` case reproduces the DOM contract `SessionItem` draws —
- * `.session-item-children-toggle.is-running` with the head on
+ * `.session-item-children-toggle.is-running` with the family's stack head
+ * (`components/FamilyStackIcon.tsx`, the real component) on
  * `.session-item-children-glyph.agent-status-icon--pulse`, at the row's 14px. The class
  * names are pinned in the source by `components/SessionSidebar.project-row.test.mjs`;
  * what this measures is that the shared rule animates at row size, in the row's pill.
@@ -51,11 +53,8 @@ function Fixture() {
         <Composer caseName="turn" isStreaming />
         <Composer caseName="idle" />
         <div className="app-sidebar" data-case="row">
-          <button type="button" className="session-item-children-toggle is-running" aria-label="Expand 1 subagents · 1 running">
-            <svg className="session-item-children-glyph agent-status-icon--pulse" aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <rect x="5" y="7" width="14" height="11" rx="2" />
-              <path d="M9 11h.01M15 11h.01M12 7V4" />
-            </svg>
+          <button type="button" className="session-item-children-toggle is-running" aria-label="Expand 1 nested sessions · 1 running">
+            <FamilyStackIcon size={14} className="session-item-children-glyph agent-status-icon--pulse" />
             <span className="session-item-children-count">1</span>
           </button>
         </div>
