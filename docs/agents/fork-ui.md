@@ -1434,7 +1434,7 @@ the conversation. `node_modules/.bin/tsc --noEmit` named all three sites; the sh
 **One evaluator session per worker session, for the worker's whole life, and the pair lives on disk.**
 The rule is A1 → A2: the worker blocks, the evaluator opens; the worker blocks again, the **same**
 evaluator is asked; a second worker gets its own. The in-process map alone was the report "every time
-the worker session blocks, there is a new evaluator session", two `Supervisor evaluator · blocked` rows
+the worker session blocks, there is a new evaluator session", two `Evaluator · blocked` rows
 stacked around one worker: the map holds the **live wrapper**, and the wrapper is released with the
 worker (the ten-minute idle timeout, the memory valve, a page's release on switch) and the runtime
 process restarts, so a worker that blocked later met an empty map and minted a fresh evaluator with a
@@ -1462,10 +1462,21 @@ row outlives the wrapper — the row is the reader's evidence that an escalation
 created in `/tmp/pi-supervisor-evaluator-*` and `rmSync`ed on release, which is the report "the evaluator
 session disappeared by itself": nothing outside `sessions/<cwd>` is ever listed, so the row existed only
 while the wrapper was alive. `releaseSupervisorEvaluator` shuts the session down and leaves the file, and
-the row is named `Supervisor evaluator · blocked|stalled` (`inner.setSessionName`) **once, at the row's
+the row is named `Evaluator · blocked|stalled` (`inner.setSessionName`) **once, at the row's
 birth** — the row is the worker's one evaluator, so its title does not change with the trigger that
 created it — because its first
 message is the whole inspection brief and a sidebar of those is unreadable.
+
+The row is a **child of the worker, never a row beside it**. pi writes no parent header in the
+evaluator's file, so the pair in `supervisor-evaluators.json` is the only place that names the worker:
+`attachSupervisorEvaluatorRelations` (`lib/supervisor-evaluator-store.ts`) reads it in
+`GET /api/sessions` and stamps the evaluator row with `relation: { kind: "evaluator", parentSessionId }`
+(`lib/types.ts`). `isHiddenRelation` (`lib/session-family.ts`) counts that kind, so the row joins the
+worker's family, folds under it with the subagent runs, and inherits the family's pin, selection and
+running state; the row is skipped by a project's "delete sessions" list, hidden from the Tasks calendar,
+deleted with its worker, and never announces a run of its own. Its leading glyph is the shield-and-check
+of `components/EvaluatorIcon.tsx` (the subagent robot means "delegated run"; the supervisor's judge is
+not one), in the same `--child-ink` as the other nested rows, with the "Evaluator" tip on its title.
 
 **A run in flight is never closed with the worker.** Closing a wrapper *is* an abort: `shutdown()` ends
 in `destroy()`, which ends in the SDK's `dispose()` → `agent.abort()`. `releaseSupervisorEvaluator` used
@@ -1508,7 +1519,7 @@ runs and pushed boilerplate at workers whose evaluator had never answered. Pinne
 coordinator used to act on a verdict only when the entry it escalated from was still in the supervision store,
 and `releaseSupervisedSession` deletes that entry when the wrapper goes — a page's release on switch (the
 five-second `RELEASE_GRACE_MS`), the ten-minute idle timeout, the memory valve. An evaluation takes tens of
-seconds, so the reader who opened the evaluator's row (the natural gesture: a new `Supervisor evaluator ·
+seconds, so the reader who opened the evaluator's row (the natural gesture: a new `Evaluator ·
 blocked` row appeared in the sidebar) released the **worker's** wrapper and silently cancelled its own
 verdict. Measured on the pair the reader named: the worker's reply ended on `[PI_SUPERVISOR_BLOCKED]` at
 `21:06:17Z`, the evaluator's row opened at `21:06:27Z`, its `BLOCKED` verdict was written at `21:07:14Z`, and

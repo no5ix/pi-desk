@@ -94,7 +94,7 @@ export async function deleteSessions(
   );
   const childrenByParent = new Map<string, string[]>();
   for (const session of sessions) {
-    if (session.relation?.kind === "subagent" || session.relation?.kind === "side") {
+    if (session.relation?.kind === "subagent" || session.relation?.kind === "side" || session.relation?.kind === "evaluator") {
       addChild(childrenByParent, session.relation.parentSessionId, session.id);
     }
   }

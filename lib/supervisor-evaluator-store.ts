@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { writePrivateFileAtomicSync } from "./atomic-file";
@@ -12,7 +12,7 @@ import { isRecord } from "./is-record.ts";
  * The wrapper is released with the worker (the idle timeout, the memory valve, a page's release on
  * switch) and the runtime process restarts, and a worker that blocks again afterwards met an empty
  * map — so it got a fresh evaluator session with a fresh random id, and the sidebar grew a
- * `Supervisor evaluator · blocked` row per block.
+ * `Evaluator · blocked` row per block.
  *
  * So the pair is written beside Pi Web's other own state (`<agentDir>/pi-web/`), the same shape as
  * `lib/allowed-roots.ts`: the memory cache answers the fast path, the file answers the process that
@@ -118,6 +118,76 @@ export function readSupervisorEvaluatorRecord(
 ): SupervisorEvaluatorRecord | undefined {
   if (!workerSessionId) return undefined;
   return readSupervisorEvaluatorRecords(filePath).get(workerSessionId);
+}
+
+/**
+ * The record file, parsed once per change.
+ *
+ * `/api/sessions` asks for it on every sidebar poll, and an escalation asks for one worker. The file
+ * is small (bounded at `MAX_SUPERVISOR_EVALUATOR_RECORDS`), so the parse is cheap; what is not cheap
+ * is doing it per poll for a file that moves a few times a day. The identity is the inode plus its
+ * size and mtime: `writePrivateFileAtomicSync` writes a temp file and renames it, so a write is a new
+ * inode, and a re-read of unchanged bytes is free.
+ */
+let recordsCache: { ino: number; size: number; mtimeMs: number; records: Map<string, SupervisorEvaluatorRecord> } | undefined;
+
+export function readSupervisorEvaluatorRecordsCached(
+  filePath = getSupervisorEvaluatorRecordFile(),
+): Map<string, SupervisorEvaluatorRecord> {
+  try {
+    const stat = statSync(filePath);
+    const cached = recordsCache;
+    if (cached && cached.ino === stat.ino && cached.size === stat.size && cached.mtimeMs === stat.mtimeMs) {
+      return cached.records;
+    }
+    const records = readSupervisorEvaluatorRecords(filePath);
+    recordsCache = { ino: stat.ino, size: stat.size, mtimeMs: stat.mtimeMs, records };
+    return records;
+  } catch {
+    recordsCache = undefined;
+    return new Map();
+  }
+}
+
+/**
+ * `evaluatorSessionId -> workerSessionId`, the record file read from the worker's side.
+ * One evaluator per worker, so the map is one entry per pair.
+ */
+export function supervisorEvaluatorParentIndex(
+  records: Iterable<SupervisorEvaluatorRecord> = readSupervisorEvaluatorRecordsCached().values(),
+): Map<string, string> {
+  const parents = new Map<string, string>();
+  for (const record of records) {
+    if (record.workerSessionId && record.evaluatorSessionId && record.workerSessionId !== record.evaluatorSessionId) {
+      parents.set(record.evaluatorSessionId, record.workerSessionId);
+    }
+  }
+  return parents;
+}
+
+/**
+ * Give every evaluator session its `evaluator` relation, so the sidebar folds the judge under the
+ * worker it inspects instead of painting a second top-level row beside it.
+ *
+ * The pair lives in `<agentDir>/pi-web/supervisor-evaluators.json` (`lib/supervisor-evaluator-store.ts`),
+ * not in the evaluator's own JSONL: pi names that file and writes no parent header, so the record is
+ * the only place that knows which conversation a judge belongs to. The record is attached, never
+ * copied into the row: a worker whose row is not in this list leaves the evaluator a row of its own,
+ * and `lib/sidebar-session-nodes.ts` resolves a missing ancestor by walking the chain.
+ *
+ * A row that already has a relation keeps it: the record is a pairing, not a fact about how the
+ * session was born, and the scheduled/subagent relation the scanner read is the stronger one.
+ */
+export function attachSupervisorEvaluatorRelations<T extends { id: string; relation?: unknown }>(
+  sessions: readonly T[],
+  parents: ReadonlyMap<string, string> = supervisorEvaluatorParentIndex(),
+): T[] {
+  if (parents.size === 0) return sessions as T[];
+  return sessions.map((session) => {
+    const workerSessionId = parents.get(session.id);
+    if (!workerSessionId || session.relation) return session;
+    return { ...session, relation: { kind: "evaluator" as const, parentSessionId: workerSessionId } };
+  });
 }
 
 /**

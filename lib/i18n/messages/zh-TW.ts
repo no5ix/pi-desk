@@ -2005,6 +2005,7 @@ export const zhTWLocale: LocalePlugin = {
     "sidebar.expandSubagentsCount": "展開 {count} 個子代理",
     "sidebar.collapseSubagentsCount": "摺疊 {count} 個子代理",
     "sidebar.forkRow": "分叉對話",
+    "sidebar.evaluatorRow": "評估器",
     "sidebar.forkedFrom": "分叉自「{title}」",
     "files.explorer": "檔案瀏覽器",
     // Kept by the fork: upstream dropped these keys, fork components still use them.

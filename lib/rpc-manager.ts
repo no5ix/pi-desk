@@ -56,6 +56,7 @@ import {
 import { COMMAND_CEILING_MS, COMMAND_TIMEOUT_MS, shellToolCallHasBound } from "./command-timeout";
 import { cacheSessionPath, getLatestModelChange, getLatestResponseModel, getSessionListVersion, invalidateSessionListCache, invalidateSessionManagerCache, invalidateSessionPathCache, readLatestSessionEntryId, readSessionHeader, resolveSessionPath } from "./session-reader";
 import { readSupervisorEvaluatorRecord, resolveSupervisorEvaluatorFile, writeSupervisorEvaluatorRecord } from "./supervisor-evaluator-store.ts";
+import { EVALUATOR_ROW_TITLE_PREFIX, normalizeEvaluatorRowName } from "./supervisor-evaluator-title.ts";
 import { supervisorNoticeMessage } from "./supervisor-notice.ts";
 import { computeLiveSessionTotalActiveMs } from "./session-timing";
 import { realPathOrResolved } from "./paths";
@@ -5086,7 +5087,7 @@ function describeSessionInfo(session: AgentSessionWrapper, options: { includeTra
       path: sessionFile ?? "",
       id: header?.id ?? session.sessionId,
       cwd: header?.cwd ?? session.cwd,
-      name: manager.getSessionName(),
+      name: normalizeEvaluatorRowName(manager.getSessionName()),
       created,
       modified: new Date(lastActivityMs).toISOString(),
       messageCount: messages.length,
@@ -5620,7 +5621,7 @@ async function runSupervisorEvaluator(
       // there is a new evaluator session": the wrapper is released with the worker (the ten-minute
       // idle timeout, the memory valve, a page's release on switch) and the runtime restarts, and a
       // worker that blocked afterwards met an empty map - so it got a fresh session with a fresh
-      // random id, and the sidebar grew a `Supervisor evaluator · blocked` row per block. The record
+      // random id, and the sidebar grew an `Evaluator · blocked` row per block. The record
       // in `<agentDir>/pi-web/supervisor-evaluators.json` names the evaluator this worker owns, so
       // the next escalation reopens **that** transcript and writes its verdict into the row the
       // reader already has.
@@ -5654,7 +5655,7 @@ async function runSupervisorEvaluator(
         // Written once, at the row's birth: the row is the worker's one evaluator, so its name does
         // not change with the trigger that created it.
         try {
-          evaluator.inner.setSessionName(`Supervisor evaluator · ${trigger.kind}`);
+          evaluator.inner.setSessionName(`${EVALUATOR_ROW_TITLE_PREFIX}${trigger.kind}`);
         } catch (error) {
           console.error("[supervisor] evaluator session name failed:", error instanceof Error ? error.message : String(error));
         }

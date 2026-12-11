@@ -2005,6 +2005,7 @@ export const zhCNLocale: LocalePlugin = {
     "sidebar.expandSubagentsCount": "展开 {count} 个子智能体",
     "sidebar.collapseSubagentsCount": "折叠 {count} 个子智能体",
     "sidebar.forkRow": "分叉对话",
+    "sidebar.evaluatorRow": "评估器",
     "sidebar.forkedFrom": "分叉自「{title}」",
     "files.explorer": "文件浏览器",
     // Kept by the fork: upstream dropped these keys, fork components still use them.

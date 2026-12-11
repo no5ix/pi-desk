@@ -2010,6 +2010,7 @@ export const enLocale: LocalePlugin = {
     "sidebar.expandSubagentsCount": "Expand {count} subagents",
     "sidebar.collapseSubagentsCount": "Collapse {count} subagents",
     "sidebar.forkRow": "Fork",
+    "sidebar.evaluatorRow": "Evaluator",
     "sidebar.forkedFrom": "Forked from “{title}”",
     "files.explorer": "Explorer",
     // Kept by the fork: upstream dropped these keys, fork components still use them.

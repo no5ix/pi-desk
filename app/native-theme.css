@@ -15717,9 +15717,9 @@ html.native-desktop :is(
   font-weight: 430 !important;
 }
 
-/* The rows nested under a session — the subagent runs it delegated and the side
-   chats forked off it — are its work, not rows of their own, so they wear the
-   family's pin. Under a pinned parent the row and its title carry `.is-pinned`,
+/* The rows nested under a session — the subagent runs it delegated, the side
+   chats forked off it, and the supervisor's evaluator that judges it — are its
+   work, not rows of their own, so they wear the family's pin. Under a pinned parent the row and its title carry `.is-pinned`,
    so the parent and every run under it read at one full-contrast ink: a pinned
    family is one block, not one bright row over two faint ones. Under an unpinned
    parent they step back one step *further* than a plain unpinned row (64% against
@@ -15727,28 +15727,33 @@ html.native-desktop :is(
    reads, not to what hangs under them. 64% over the panel is ~4.8:1 in the light
    theme and ~6.7:1 in the dark (and ~5.6:1 on the dark selection fill), so the
    step down stays readable at 12px. One `--child-ink` colours the title and the
-   row's leading glyph — the robot and the side-chat bubble, both drawn in
+   row's leading glyph — the robot, the side-chat bubble and the evaluator's shield,
+   all drawn in
    `currentColor` — so an icon never outshines the text it marks: this theme's
    `--accent` IS its `--text`, and the accent glyph was the hardest thing on a
    stepped-back row. Specificity: `.session-item.is-*-child .session-item-title`
    is three classes against the two of `:not(.is-pinned)` above, so both cases
    come from here and the two rules never fight. */
 .session-item.is-subagent-child,
+.session-item.is-evaluator-child,
 .session-item.is-side-chat {
   --child-ink: color-mix(in srgb, var(--text) 64%, transparent);
 }
 
 .session-item.is-subagent-child.is-pinned,
+.session-item.is-evaluator-child.is-pinned,
 .session-item.is-side-chat.is-pinned {
   --child-ink: var(--text);
 }
 
 .session-item.is-subagent-child .session-item-title,
+.session-item.is-evaluator-child .session-item-title,
 .session-item.is-side-chat .session-item-title {
   color: var(--child-ink) !important;
 }
 
 .session-item.is-subagent-child .session-item-child-glyph,
+.session-item.is-evaluator-child .session-item-child-glyph,
 .session-item.is-side-chat .session-item-child-glyph {
   color: var(--child-ink);
 }

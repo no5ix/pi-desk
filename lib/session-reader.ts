@@ -26,6 +26,7 @@ import { checkSessionMembership, listSessionsIncremental, scanSessionFileInfo, t
 import { isChatFolderPath, isChatWorkspacePath } from "./chat-workspace";
 import { SESSION_ID_PATTERN } from "./session-ui-state-shared";
 import { isRecord } from "./is-record.ts";
+import { normalizeEvaluatorRowName } from "./supervisor-evaluator-title.ts";
 
 export { getAgentDir };
 
@@ -271,7 +272,7 @@ function mapScannedSession(
     path: scanned.path,
     id: scanned.id,
     cwd: scanned.cwd,
-    name: scanned.name,
+    name: normalizeEvaluatorRowName(scanned.name),
     created: scanned.created.toISOString(),
     modified: scanned.modified.toISOString(),
     messageCount: scanned.messageCount,

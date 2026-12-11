@@ -1,9 +1,10 @@
 /**
  * The session rows of a sidebar project group, as a tree (#237).
  *
- * Only subagent runs and side chats nest under the session that started them;
- * a fork is a row of its own beside its source, so folding the source never
- * hides it. A fork's own subagents nest under the fork.
+ * Only subagent runs and side chats nest under the session that started them, and
+ * the supervisor's evaluator nests under the worker it judges; a fork is a row of
+ * its own beside its source, so folding the source never hides it. A fork's own
+ * subagents nest under the fork.
  */
 
 import { isHiddenRelation } from "./session-family";
@@ -93,7 +94,8 @@ export function buildSessionTree(sessions: SessionInfo[]): SessionTreeNode[] {
     byId.set(s.id, { session: s, children: [] });
   }
 
-  // Only subagent runs and side chats nest under their parent (#237): a fork
+  // Only subagent runs, side chats and the supervisor's evaluator nest under
+  // their parent (#237): a fork
   // is a row of its own beside its source, marked with the fork glyph, so
   // folding the source never hides it. Build the parent chains of those only,
   // so a missing ancestor still resolves to the nearest one that is listed.

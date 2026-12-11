@@ -94,6 +94,7 @@ import {
 import { useMenuPlacement } from "@/hooks/useMenuPlacement";
 import { usePopTransition, useShownWhileClosing } from "@/hooks/usePopTransition";
 import { SideChatPlusIcon } from "./SideChatIcon";
+import { EvaluatorIcon } from "./EvaluatorIcon";
 import { BackgroundTasksIcon } from "./BackgroundTasksIcon";
 import { useBackgroundTasksRunningFor, useBackgroundTasksRunningMap } from "./BackgroundTasksRunningContext";
 import { SendLaterWaitingProvider, useSendLaterMarkFor } from "./SendLaterWaitingContext";
@@ -1306,7 +1307,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
     const ids: string[] = [];
     let kept = 0;
     for (const session of allSessions) {
-      if (session.transient || session.relation?.kind === "subagent" || session.relation?.kind === "scheduled") continue;
+      if (session.transient || session.relation?.kind === "subagent" || session.relation?.kind === "evaluator" || session.relation?.kind === "scheduled") continue;
       if (session.workspaceKind === "chat" || isChatCwd(session.cwd)) continue;
       if ((session.projectRoot || session.cwd) !== projectRoot) continue;
       if (runningSessionIds.has(session.id)) kept += 1;
@@ -2723,6 +2724,7 @@ function SessionFamilyItem({
         <SessionItem
           session={node.session}
           isSubagentChild={Boolean(node.session.relation?.kind === "subagent")}
+          isEvaluatorChild={node.session.relation?.kind === "evaluator"}
           isSideChat={node.session.relation?.kind === "side"}
           pinnedInk={pinnedInk}
           isSelected={familySessions
@@ -2906,6 +2908,7 @@ function SessionItem({
   collapsed = false,
   onToggleCollapse,
   isSubagentChild = false,
+  isEvaluatorChild = false,
   isSideChat = false,
   pinnedInk = false,
   isFork = false,
@@ -2936,6 +2939,9 @@ function SessionItem({
   collapsed?: boolean;
   onToggleCollapse?: () => void;
   isSubagentChild?: boolean;
+  /** The supervisor's evaluator of this row's worker: a nested row like a subagent run, with the
+   *  shield glyph, named `Evaluator · blocked` / `Evaluator · stalled` at its birth. */
+  isEvaluatorChild?: boolean;
   /** A side chat forked off a session: the composer's side-chat glyph, not the
    *  plain chat bubble, so the numbered "Side chat 2" row is recognisable. */
   isSideChat?: boolean;
@@ -3217,7 +3223,7 @@ function SessionItem({
   return (
     <div
       ref={rowRef}
-      className={`session-item${isSelected ? " is-selected" : ""}${isRunning ? " is-running" : ""}${isUnread ? " is-unread" : ""}${isSubagentChild ? " is-subagent-child" : ""}${isSideChat ? " is-side-chat" : ""}${pinnedInk ? " is-pinned" : ""}${session.sendLater ? " is-send-later" : ""}${session.sendLater?.paused ? " is-send-later-paused" : ""}`}
+      className={`session-item${isSelected ? " is-selected" : ""}${isRunning ? " is-running" : ""}${isUnread ? " is-unread" : ""}${isSubagentChild ? " is-subagent-child" : ""}${isEvaluatorChild ? " is-evaluator-child" : ""}${isSideChat ? " is-side-chat" : ""}${pinnedInk ? " is-pinned" : ""}${session.sendLater ? " is-send-later" : ""}${session.sendLater?.paused ? " is-send-later-paused" : ""}`}
       data-sidebar-tree-row
       tabIndex={0}
       role="treeitem"
@@ -3319,6 +3325,11 @@ function SessionItem({
             </span>
           ) : isUnread ? (
             <UnreadSessionIndicator />
+          ) : isEvaluatorChild ? (
+            /* The worker's judge: nested under the conversation it inspects, and marked with the
+               shield-and-check of components/EvaluatorIcon.tsx — the robot is a run the session
+               delegated, this is the supervisor's own read of it, and the two must not share a mark. */
+            <EvaluatorIcon size={12} stroke="currentColor" className="session-item-child-glyph" style={{ flexShrink: 0 }} />
           ) : isSideChat ? (
             <SideChatPlusIcon size={12} stroke="currentColor" className="session-item-child-glyph" style={{ flexShrink: 0 }} />
           ) : isSubagentChild ? (
@@ -3370,6 +3381,7 @@ function SessionItem({
               sendLaterTip,
               pin?.pinned ? t("sidebar.pinned") : null,
               isSideChat ? t("sideChat.title") : null,
+              isEvaluatorChild ? t("sidebar.evaluatorRow") : null,
               isFork ? (forkSourceTitle ? t("sidebar.forkedFrom", { title: forkSourceTitle }) : t("sidebar.forkRow")) : null,
               backgroundTasksRunning > 0 ? t("backgroundTasks.rowRunning", { count: backgroundTasksRunning }) : null,
             ].filter(Boolean).join("\n")}

@@ -560,7 +560,7 @@ Each one undid a real regression; the linked note has the reasoning.
   in-process `supervisorEvaluatorSessions()` map holds only the **live wrapper**: it goes with the worker
   (the ten-minute idle timeout, the memory valve, a page's release on switch) and with the runtime's
   restart, so the map alone is the report "every time the worker session blocked, there was a new
-  evaluator session" — two `Supervisor evaluator · blocked` rows around one worker. The pair is recorded
+  evaluator session" — two `Evaluator · blocked` rows around one worker. The pair is recorded
   in `<agentDir>/pi-web/supervisor-evaluators.json` (`lib/supervisor-evaluator-store.ts`, the
   `lib/allowed-roots.ts` shape): an escalation resolves the recorded evaluator's transcript **by its id**
   first, falls back to the recorded path, and reopens it with `startRpcSession(id, file, …)`. Write the
@@ -572,9 +572,14 @@ Each one undid a real regression; the linked note has the reasoning.
 - **The supervisor's evaluator is a kept session, and its decision is the coordinator's to carry into the
   worker's conversation.** It starts
   with no `sessionDir`, so its transcript lives under `sessions/<cwd>` like any session: release shuts it
-  down and leaves the file, and the row is named `Supervisor evaluator · blocked|stalled` once, at the
+  down and leaves the file, and the row is named `Evaluator · blocked|stalled` once, at the
   row's birth (its first
-  message is the whole inspection brief). A temporary folder deleted at release is the report "the
+  message is the whole inspection brief), and it **folds under the worker it judges**, not a row beside
+  it: `attachSupervisorEvaluatorRelations` stamps the row with
+  `relation: { kind: "evaluator", parentSessionId }` from the record file in `GET /api/sessions`,
+  `isHiddenRelation` counts that kind (family, fold, pin, delete cascade, no completion notice, hidden
+  from the Tasks calendar), and its leading glyph is the shield of `components/EvaluatorIcon.tsx`, never
+  the subagent robot. A temporary folder deleted at release is the report "the
   evaluator session disappeared by itself" — nothing outside the sessions root is ever listed. `CONTINUE`
   sends the worker **nothing** (no prompt built, no steer; the evaluator's `note` goes to the runtime's
   log). A confirmed `BLOCKED` is acted on, twice over, in the worker's conversation: the coordinator appends
@@ -965,7 +970,7 @@ Each one undid a real regression; the linked note has the reasoning.
 ---
 
 ### Two kinds of branching — don't confuse them
-- **Fork** (Fork button on user message): creates a new independent `.jsonl` file (`parentSession` header field). In the sidebar it is a row of its own beside its source, marked with the fork glyph; only subagent runs and side chats nest under a row, folded by default (`lib/sidebar-session-nodes.ts`, `lib/sidebar-subagent-expansion.ts`, #237).
+- **Fork** (Fork button on user message): creates a new independent `.jsonl` file (`parentSession` header field). In the sidebar it is a row of its own beside its source, marked with the fork glyph; only subagent runs, side chats and the supervisor's evaluator nest under a row, folded by default (`lib/sidebar-session-nodes.ts`, `lib/sidebar-subagent-expansion.ts`, #237).
 - **In-session branch** (Continue button / BranchNavigator): calls `navigate_tree` within the same file. Multiple entries share the same `parentId`. Switching between them calls `/api/sessions/[id]/context?leafId=`.
 
 ### Upstream merge sentinels (not the same "fork" as session fork)

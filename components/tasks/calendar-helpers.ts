@@ -128,7 +128,7 @@ export function buildCalendarEntries({ data, sessions, snapshots, runningSession
     const session = byId.get(sessionId);
     if (!session || session.transient || runSessionIds.has(sessionId)) continue;
     const kind = session.relation?.kind;
-    if (kind === "subagent" || kind === "scheduled") continue;
+    if (kind === "subagent" || kind === "evaluator" || kind === "scheduled") continue;
     const project = sessionProject(session, chatLabel);
     const name = session.name?.replace(/\s+/g, " ").trim() || undefined;
     const days = new Map<string, SessionPrompt[]>();
