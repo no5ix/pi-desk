@@ -90,6 +90,11 @@ interface Props {
    *  (`/api/agent/running/events`). A background run leaves the main session idle, and
    *  the composer's disc covers it: Stop, not the send arrow. */
   runningSubagentIds?: string[];
+  /** True while one of this conversation's supervisor evaluator sessions is running
+   *  (`relation.kind === "evaluator"` in the shell's running set). The header's mark after the
+   *  branch name breathes on the same reading, and the composer's disc wears the judge's shield
+   *  in place of the plain square: the verdict is the work the conversation is waiting on. */
+  evaluatorRunning?: boolean;
   /** How many of this conversation's background shell tasks the extension says are running. The
    *  composer's disc is Stop while one runs, and Escape stops them when nothing else is running. */
   backgroundTasksRunning?: number;
@@ -359,7 +364,7 @@ function ProcessDetailsGroup({ messageCount, toolCallCount, defaultExpanded = fa
   );
 }
 
-export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTargetHandled, initialScrollPosition, onScrollPositionChange, sessionRunning, runningSubagentIds, backgroundTasksRunning = 0, newSessionCwd, newSessionDraftKey, onAgentEnd, onAttentionNeeded, onSessionCreated, onSessionForked, modelsRefreshKey, workspaceUnavailable, onRecheckWorkspace, chatInputRef, onBranchDataChange, onSystemPromptChange, onSystemToolsChange, onSystemInfoLoaderChange, onSessionStatsChange, onSessionStatsPanelOpen, onOpenBackgroundTasks, onOpenSettings, onOpenModelsConfig, onContextUsageChange, onExtensionStatusesChange, onLastPromptChange, onOpenFile, onOpenFileDiff, onOpenSession, panel = false, onSideSession, onSelectProject, projectOptions, onProjectChange, onBranchChipCwd, composerProjectRoot, composerProjectIsWorktree, onBranchSwitched, onComposerWorktreeCreated, onComposerWorktreeSelected, onComposerWorktreeRemoved, onProjectFilesImported, quoteSelectionEnabled = true, conversationNavigatorEnabled = true, initialPrompt, onInitialPromptConsumed, soundEnabled = true, playDoneSound = () => {}, unlockAudio }: Props) {
+export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTargetHandled, initialScrollPosition, onScrollPositionChange, sessionRunning, runningSubagentIds, evaluatorRunning = false, backgroundTasksRunning = 0, newSessionCwd, newSessionDraftKey, onAgentEnd, onAttentionNeeded, onSessionCreated, onSessionForked, modelsRefreshKey, workspaceUnavailable, onRecheckWorkspace, chatInputRef, onBranchDataChange, onSystemPromptChange, onSystemToolsChange, onSystemInfoLoaderChange, onSessionStatsChange, onSessionStatsPanelOpen, onOpenBackgroundTasks, onOpenSettings, onOpenModelsConfig, onContextUsageChange, onExtensionStatusesChange, onLastPromptChange, onOpenFile, onOpenFileDiff, onOpenSession, panel = false, onSideSession, onSelectProject, projectOptions, onProjectChange, onBranchChipCwd, composerProjectRoot, composerProjectIsWorktree, onBranchSwitched, onComposerWorktreeCreated, onComposerWorktreeSelected, onComposerWorktreeRemoved, onProjectFilesImported, quoteSelectionEnabled = true, conversationNavigatorEnabled = true, initialPrompt, onInitialPromptConsumed, soundEnabled = true, playDoneSound = () => {}, unlockAudio }: Props) {
   const { t, locale } = useI18n();
   const isMobile = useIsMobile();
   const chatOnly = workspaceKind === "chat" || session?.workspaceKind === "chat";
@@ -1917,6 +1922,10 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
     onAbort: handleAbort,
     subagentsRunning: subagentsRunning,
     onAbortSubagents: handleAbortSubagents,
+    // The supervisor's judge: the disc's square becomes the breathing shield while a judge reads
+    // this conversation. It is the header's mark's own reading, passed down, and it stops nothing —
+    // an evaluator is a conversation of its own, and Stop is this conversation's.
+    evaluatorRunning: evaluatorRunning,
     backgroundTasksRunning: backgroundTasksRunning,
     onAbortBackgroundTasks: handleAbortBackgroundTasks,
     onSideChat: onSideSession && !isHiddenRelation(session?.relation) ? askInSideChat : undefined,
@@ -2050,6 +2059,7 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
       branchSummaryPending={false}
       chatAccess={null}
       subagentsRunning={false}
+      evaluatorRunning={false}
       backgroundTasksRunning={0}
     />
   );

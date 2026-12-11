@@ -126,6 +126,41 @@ export function countRunningSubagents(
   return subagents.filter((session) => runningSessionIds.has(session.id)).length;
 }
 
+/**
+ * The supervisor's judges a conversation has, as the two marks that read them need them:
+ * the header's glyph after the branch name and the composer's Send disc.
+ *
+ * A worker's evaluator is the family's third member (`relation.kind === "evaluator"`,
+ * `lib/supervisor-evaluator-store.ts`), and the two states the marks draw are the two the
+ * pair can be in: the judge is reading the conversation **now** (`running`, the live set from
+ * `/api/agent/running/events`), or it has answered and the row stands still (`completed`).
+ * An evaluator relation carries no `status` of its own (unlike a subagent run), so the live
+ * set is the whole question — a judge the running set does not name has finished.
+ *
+ * `open` is the evaluator the marks open on a click: a live one first (the work in front of
+ * the reader), else the most recently modified (the verdict the reader last read).
+ */
+export interface EvaluatorRuns {
+  total: number;
+  running: number;
+  open: SessionInfo | null;
+}
+
+export function countEvaluatorRuns(
+  family: SessionFamily | null,
+  runningSessionIds: ReadonlySet<string>,
+): EvaluatorRuns {
+  const evaluators = (family?.subagents ?? []).filter((session) => session.relation?.kind === "evaluator");
+  if (evaluators.length === 0) return { total: 0, running: 0, open: null };
+  const live = evaluators.filter((session) => runningSessionIds.has(session.id));
+  const newest = evaluators.reduce((a, b) => (b.modified > a.modified ? b : a));
+  return {
+    total: evaluators.length,
+    running: live.length,
+    open: live[0] ?? newest,
+  };
+}
+
 /** The top bar's Agents badge: how many run while any does, else how many there are. */
 export function getAgentsBadge(
   subagents: readonly SessionInfo[],

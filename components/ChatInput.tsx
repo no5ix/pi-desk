@@ -84,6 +84,7 @@ import { TOOL_PRESET_MAP, type ThinkingLevelChoice } from "@/lib/composer-option
 import { ComposerExpandIcon } from "./ComposerExpandIcon";
 import { AgentRunningIcon } from "./TopbarSubagents";
 import { BackgroundTasksIcon } from "./BackgroundTasksIcon";
+import { EvaluatorIcon } from "./EvaluatorIcon";
 import { useSessionMentionPalette } from "@/hooks/useSessionMentionPalette";
 import { useComposerCaret } from "@/hooks/useComposerCaret";
 import { armComposerCaret, isTouchPointer, repaintComposerCaret } from "@/lib/composer-caret";
@@ -122,6 +123,12 @@ interface Props {
   backgroundTasksRunning?: number;
   /** Stop this conversation's running background tasks: the frozen running set, in the extension. */
   onAbortBackgroundTasks?: () => void;
+  /** True while one of this conversation's supervisor evaluator sessions is running. It paints the
+   *  disc's plain square as the judge's shield, breathing (the header's mark after the branch name
+   *  reads the same fact). It is a **glyph only**: it does not widen Stop's action, because an
+   *  evaluator is a conversation of its own — the disc is this conversation's Stop, and a disc that
+   *  lights on a run the button cannot end is a control that lies. */
+  evaluatorRunning?: boolean;
   onSteer?: (message: string, images?: AttachedImage[]) => void;
   /** C1: while a run streams, send the draft to a new side chat instead (no images, as `/side`). */
   onSideChat?: (message: string) => void;
@@ -818,7 +825,7 @@ export function ModelScopeWarningBanner({
 }
 
 export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
-  onSend, onSendLater, sendLaterLocale, onAttachFiles, onAbort, subagentsRunning, onAbortSubagents, backgroundTasksRunning = 0, onAbortBackgroundTasks, onSteer, onSideChat, onFollowUp, isStreaming, model, modelNames, modelList, modelError, workspaceUnavailable, onRecheckWorkspace, modelScopeWarnings, onDismissModelScopeWarnings, onOpenModelsConfig, onModelChange,
+  onSend, onSendLater, sendLaterLocale, onAttachFiles, onAbort, subagentsRunning, onAbortSubagents, backgroundTasksRunning = 0, onAbortBackgroundTasks, evaluatorRunning = false, onSteer, onSideChat, onFollowUp, isStreaming, model, modelNames, modelList, modelError, workspaceUnavailable, onRecheckWorkspace, modelScopeWarnings, onDismissModelScopeWarnings, onOpenModelsConfig, onModelChange,
   defaultModel, onSetDefaultModel,
   onCompact, onAbortCompaction, isCompacting, compactError, compactNotice, compactResult, summarizationRetry, toolPreset, onToolPresetChange,
   thinkingLevel, isAutoThinkingSelection = false, onThinkingLevelChange, availableThinkingLevels, thinkingLevelMap,
@@ -3650,6 +3657,12 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
                 <AgentRunningIcon size={17} strokeWidth={2.1} />
               ) : backgroundTasksRunning > 0 ? (
                 <BackgroundTasksIcon size={17} strokeWidth={2.1} pulse />
+              ) : evaluatorRunning ? (
+                /* The supervisor's judge is reading this conversation: the shield the evaluator's
+                   sidebar row and the header's mark after the branch name lead with, on the app's
+                   one running beat. It replaces the plain square — the same Stop, named by the
+                   glyph of the work the conversation is waiting on. */
+                <EvaluatorIcon size={17} strokeWidth={2.1} className="agent-status-icon--pulse" />
               ) : (
                 <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="3.5" y="3.5" width="9" height="9" rx="1.5" /></svg>
               )

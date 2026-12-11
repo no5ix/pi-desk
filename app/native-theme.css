@@ -5271,7 +5271,8 @@ html:not(.dark) .session-item.is-selected .session-item-time {
    tooltip: hover, focus, or a tap opens the app's own tip with the value the row cut. A
    native `title` never opens on a phone, and on Safari it showed a raw i18n key. */
 .app-topbar-project--chip,
-.app-topbar-branch--chip {
+.app-topbar-branch--chip,
+.app-topbar-evaluator--chip {
   padding: 0;
 }
 
@@ -5303,6 +5304,7 @@ html:not(.dark) .session-item.is-selected .session-item-time {
 
 .app-topbar-project-hit,
 .app-topbar-branch-hit,
+.app-topbar-evaluator-hit,
 .app-topbar-context-hit {
   display: inline-flex;
   align-items: center;
@@ -5352,11 +5354,13 @@ html:not(.dark) .session-item.is-selected .session-item-time {
 
 .app-topbar-project-hit:hover,
 .app-topbar-branch-hit:hover,
+.app-topbar-evaluator-hit:hover,
 .app-topbar-context-hit:hover,
 /* While its tip is open the control carries the wash: `aria-describedby` is set for
    exactly that moment, so a phone's tap leaves the pressed chip visibly open too. */
 .app-topbar-project-hit[aria-describedby],
 .app-topbar-branch-hit[aria-describedby],
+.app-topbar-evaluator-hit[aria-describedby],
 .app-topbar-context-hit[aria-describedby] {
   /* The wash was the whole answer, and in this theme a wash is a 4% tint: a row of
      tappable controls that does not say it is one. Hover, focus, or an open tip lights
@@ -5380,9 +5384,42 @@ html:not(.dark) .session-item.is-selected .session-item-time {
 
 .app-topbar-project-hit:focus-visible,
 .app-topbar-branch-hit:focus-visible,
+.app-topbar-evaluator-hit:focus-visible,
 .app-topbar-context-hit:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
+}
+
+/* The supervisor's judge, the shield after the branch name it judges
+ * (`components/TopbarEvaluatorChip.tsx`). It is one of the row's chips — the same plate, the same
+ * tip on hover, focus or a tap, the same thumb's target — and it carries one thing the others do
+ * not: an **ink that is the state**. Completed is the row's dim ink, standing still. Running is the
+ * live ink (`--success`, the supervisor dot's and the file header's sync ink), and the glyph itself
+ * breathes on the app's one running beat (`.agent-status-icon--pulse`).
+ *
+ * The ink survives the pointer. The shared rule above lights a chip's label to `--text` on hover,
+ * which is right for a name the pointer is about to act on and wrong for a state: a running judge
+ * that turns grey under the cursor stops saying it is running for as long as the pointer is on it,
+ * which is exactly when the reader is asking. So the plate is the row's and the ink is the state's.
+ */
+.app-topbar-evaluator {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  --evaluator-ink: var(--text-dim);
+}
+.app-topbar-evaluator[data-running="true"] {
+  --evaluator-ink: var(--success);
+}
+.app-topbar-evaluator-hit,
+.app-topbar-evaluator-hit svg,
+.app-topbar-evaluator-hit:hover,
+.app-topbar-evaluator-hit:hover svg,
+.app-topbar-evaluator-hit:focus-visible,
+.app-topbar-evaluator-hit:focus-visible svg,
+.app-topbar-evaluator-hit[aria-describedby],
+.app-topbar-evaluator-hit[aria-describedby] svg {
+  color: var(--evaluator-ink);
 }
 
 /*
@@ -5415,7 +5452,8 @@ html:not(.dark) .session-item.is-selected .session-item-time {
     padding: 2px 7px;
   }
 
-  .app-topbar-context-hit {
+  .app-topbar-context-hit,
+  .app-topbar-evaluator-hit {
     min-width: 28px;
     min-height: 28px;
     padding: 0;

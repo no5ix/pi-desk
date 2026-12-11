@@ -74,6 +74,7 @@ import { BackgroundTasksRunningProvider } from "./BackgroundTasksRunningContext"
 import { useBackgroundTasksRunning } from "../hooks/useBackgroundTasksRunning";
 import { BackgroundTasksPanel } from "./BackgroundTasksPanel";
 import { TopbarBranchChip } from "./TopbarBranchChip";
+import { TopbarEvaluatorChip } from "./TopbarEvaluatorChip";
 import { TopbarProjectChip } from "./TopbarProjectChip";
 import { TopbarContextChip } from "./TopbarContextChip";
 import { UpdateReminder } from "./UpdateReminder";
@@ -214,7 +215,7 @@ import { AppPopoverMenu, type AppPopoverMenuItem } from "./AppPopoverMenu";
 import { DirectoryPicker } from "./DirectoryPicker";
 import { SaveFileNameDialog } from "./SaveFileNameDialog";
 import { useAnchoredMenu } from "@/hooks/useAnchoredMenu";
-import { getSessionFamily, isHiddenRelation, sideChatTitle } from "@/lib/session-family";
+import { countEvaluatorRuns, getSessionFamily, isHiddenRelation, sideChatTitle } from "@/lib/session-family";
 import { createSideChat, deleteSideChat } from "@/lib/side-chat-client";
 import { addSideTab, pruneSideTabs, readSideTabs, SIDE_TABS_KEY, writeSideTabs, type SideTab } from "@/lib/side-tabs";
 import { getLastSettingsSection, type SettingsSection } from "@/lib/settings-navigation";
@@ -4658,6 +4659,15 @@ export function AppShell() {
     () => countSideChats(activeSessionFamily, runningSessionIds),
     [activeSessionFamily, runningSessionIds],
   );
+  // The family's supervisor's judge: the evaluator conversations that read this one. The header's
+  // mark after the branch name and the composer's disc are both driven by this one reading — the
+  // live set says a judge is reading the conversation now, and a family with a judge the live set
+  // does not name has a finished verdict. `open` is the evaluator the header's mark opens.
+  const topBarEvaluators = useMemo(
+    () => countEvaluatorRuns(activeSessionFamily, runningSessionIds),
+    [activeSessionFamily, runningSessionIds],
+  );
+  const evaluatorRunning = topBarEvaluators.running > 0;
   const topBarProjectIcon = !pageOpen && !isChatWorkspaceActive && !!activeCwdName;
   const windowTitle = isChatWorkspaceActive
     ? `${topBarTitle} - ${PRODUCT_NAME}`
@@ -5057,6 +5067,18 @@ export function AppShell() {
                     branch={topBarBranch}
                     projectRoot={activeCwd ?? ""}
                     isWorktree={Boolean(selectedSession?.isWorktree)}
+                  />
+                )}
+                {/* The supervisor's judge, right after the branch name it judges: the shield the
+                    sidebar's evaluator row leads with. It breathes while the judge is reading this
+                    conversation, stands still once it has answered, and opens the evaluator's own
+                    conversation — the only place the verdict is written. Nothing shows for a
+                    conversation the supervisor never escalated. */}
+                {showChat && !pageOpen && topBarEvaluators.open && (
+                  <TopbarEvaluatorChip
+                    running={topBarEvaluators.running}
+                    total={topBarEvaluators.total}
+                    onOpenEvaluator={() => handleSelectSession(topBarEvaluators.open!)}
                   />
                 )}
                 {/* The family's runs, right behind the branch: the subagent runs and
@@ -5802,6 +5824,7 @@ export function AppShell() {
               onScrollPositionChange={handleSessionScrollPositionChange}
               sessionRunning={Boolean(selectedSession && runningSessionIds.has(selectedSession.id))}
               runningSubagentIds={runningSubagentIds}
+              evaluatorRunning={evaluatorRunning}
               backgroundTasksRunning={bgTasksRunning.runningIn(selectedSessionId)}
               newSessionCwd={effectiveNewSessionCwd}
               newSessionDraftKey={newSessionDraftKey}

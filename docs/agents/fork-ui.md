@@ -2085,6 +2085,46 @@ wrapped. Two control passes put the old rules back: the 760px cap with a growing
 strands the clock, a 200px column cuts the name to a stub — so the checks cannot pass by
 being blind.
 
+### The evaluator's mark: the header's shield after the branch, and the composer's disc
+
+A conversation that the supervisor escalated has a judge reading it — the evaluator conversation the
+pair is recorded in `<agentDir>/pi-web/supervisor-evaluators.json`, the row that folds under the worker
+in the sidebar. Until 2026-12 the header said only that the conversation is *watched* (the dot in front
+of the title) and the composer said nothing, so the one moment the reader is most likely watching the
+screen for — the judge reading the conversation and about to end it — drew nothing.
+
+**One reading, two marks.** `countEvaluatorRuns(family, runningSessionIds)` (`lib/session-family.ts`)
+reads the family's `relation.kind === "evaluator"` members against the live running set: the live set is
+the whole question, because an evaluator relation carries no `status` of its own (unlike a subagent run).
+Running → the shield **breathes** (the shared `.agent-status-icon--pulse`, the subagent head's and the
+task list's 1.6s beat); a judge the live set does not name has answered, and the shield shows **static**,
+because a finished thing never moves ("A stalled run must not breathe: the pulse is the app's promise
+that work is arriving"). Nothing renders for a conversation the supervisor never escalated.
+
+The header's mark is `components/TopbarEvaluatorChip.tsx`, rendered in `.app-topbar-subtitle-row`
+**immediately after `TopbarBranchChip`**, before the subagent counts, and it is one of the row's chips:
+the shared `.app-topbar-*-hit` plate, the app's tip on hover, focus **or a tap** (`components/TopbarTip.tsx`,
+never a native `title`), the thumb's 28px target, and its click opens the evaluator's own conversation
+(`handleSelectSession` — a live one first, else the newest), the only place the verdict is written. Its
+ink is a `--evaluator-ink` custom property the stylesheet owns (`--text-dim` completed, `--success`
+running) and it **survives the pointer**: the row's shared hover rule lights a chip to `--text`, which is
+right for a name about to be acted on and wrong for a state, because a running judge that greys under the
+cursor stops saying it is running exactly when the reader is asking. The glyph is
+`components/EvaluatorIcon.tsx`, the sidebar's row's shield — one drawing, every place.
+
+The composer's disc takes the same reading through `ChatWindow`'s `evaluatorRunning` prop into
+`ChatInput`: while a judge runs, the disc's **plain square becomes the breathing shield** — the same chain
+that puts the subagent head and the task list in the disc, placed after both, before the square. It is a
+**glyph only, and deliberately does not widen Stop's action**: an evaluator is a conversation of its own,
+the disc is this conversation's Stop, and a disc that lights on a run the button cannot end is a control
+that lies. The row's edit composer gets `false`, as it gets the conversation's other running counts as
+`false`.
+
+Files: `components/TopbarEvaluatorChip.tsx`, `components/AppShell.tsx`, `components/ChatInput.tsx`,
+`components/ChatWindow.tsx`, `lib/session-family.ts`, the `.app-topbar-evaluator*` rules and the
+`.app-topbar-*-hit` groups in `app/native-theme.css`, and the `topbar.evaluator*` keys in
+`lib/i18n/locale-plugins.ts` (all three locales).
+
 ## Composer branch chip, and a worktree from a branch
 
 A new-session composer ends its control row with `[branch icon] main [⌃]`, right behind
