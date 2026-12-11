@@ -340,11 +340,14 @@ export function TaskProgressPanel({
   // the one visibility rule that remains (a session with no plan tool shows the card only
   // when it has content) — see `planToolAvailable` in `ChatWindow`.
   const hasContent = Boolean(plan) || subagents.length > 0 || Boolean(stall);
-  // The card is born folded, in every state. A card that opens itself over a plan it did not watch
-  // appear pushes a block of rows above the composer for a conversation the reader only walked into
-  // — and it is what a card mounted while a session's messages load does next, because the plan
-  // arrives on the beat after. The band reads its count in one line; the reader opens the card.
-  const [expanded, setExpanded] = useState(false);
+  // The card is born **open**, and the first paint carries that open: the initial state is the
+  // rule's birth state (`lib/task-tracker/fold.ts`), never a value its effect writes a beat later.
+  // A card mounted folded and opened when the conversation's plan arrives expands rows above the
+  // composer after the conversation has already rendered — the report "when I switch to a session,
+  // the task progress panel should already be open, right now it starts expanding after the session
+  // opens". A track mounted at `1fr` has no starting value to move from, so the rows the replayed
+  // plan brings in on the next beat are painted, not animated.
+  const [expanded, setExpanded] = useState(() => initialTaskPlanFold(hasContent).expanded);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState<TaskPlan | null>(plan);
   // The rows and the draft are one animated pair, never two boxes that trade places: the rows
@@ -383,14 +386,14 @@ export function TaskProgressPanel({
     if (!editing && !editorMounted) setDraft(plan);
   }, [plan, editing, editorMounted]);
   // The fold is a rule about the reader, not the plan's shadow (`lib/task-tracker/fold.ts`): a card
-  // is folded when it is opened, a run the card sees **start** opens it, a plan the agent empties
+  // is **open** when it is opened, a run the card sees **start** opens it, a plan the agent empties
   // folds it, and every other beat leaves the reader's own fold standing.
   //
   // The card is keyed on the session and mounts while that session's messages load, so a **session
-  // switch** is: mount with no plan → the session's replayed plan arrives. A fold that follows
-  // content arrival expands that pair above the composer for a conversation the reader only walked
-  // into — the whole report — and the same rule re-opens a card the reader folded over a plan that
-  // stayed full. A run in flight is the one thing allowed to move the card by itself.
+  // switch** is: mount (open, the band's own line) → the session's replayed plan arrives. The open
+  // is the mount's, so that second beat moves nothing — the rows land in a track already at `1fr`.
+  // A fold the reader made is the standing answer: a plan that stays full, grows mid-run, or ends
+  // never re-opens the card, and the band's count is one line either way.
   const foldRef = useRef(initialTaskPlanFold(hasContent));
   useEffect(() => {
     const next = taskPlanFoldStep(foldRef.current, { hasContent, runActive, editing });

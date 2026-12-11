@@ -847,25 +847,29 @@ sessions that do not load the task-tracker extension.
 
 Three rules keep that empty card cheap and its editor honest:
 
-- **The card is folded whenever it is opened, and the conversation's own run is what opens it.**
-  The rule is a pure module, `lib/task-tracker/fold.ts`: a card starts **folded**, a run the card
-  sees **start** opens it, a plan the agent **empties** folds it, and every other beat leaves the
-  reader's own fold standing (so a reader who folded a card full of rows is never re-opened under —
-  the plan has content the whole time). The card is keyed on the session **and mounts while that
-  session's messages load**, so a **session switch** is a fresh mount over an empty plan and then the
-  conversation's replayed plan arriving. Folding on the plan's presence — the old
-  `useState(hasContent)` plus the `hadContentRef` content transition — expanded a block of rows above
-  the composer for a conversation the reader only walked into, which is the report "when switch to a
-  session, don't expand the task progress by default". `ChatWindow` hands the card
-  `runActive={sessionBusy}`, the conversation's own run: switching to an idle conversation stays
-  folded, the reader's first prompt opens the card it is working in. The reader's own gestures are
-  that rule's fourth case, and they are written into the rule's **state** — `setFold`/`toggleFold`
-  record into `foldRef` and then set `expanded`. A fold set on the state alone leaves
-  `foldRef.expanded` on the fold the reader left, and the next beat of the effect (the `editing` beat
-  that opening the plan editor is) writes that stale value back over the gesture: the edit glyph on a
-  folded band opened nothing, and Cancel folded the card to a bare band instead of leaving the
-  expanded rows the draft had replaced. So Edit from a folded band opens the draft, and Cancel (and
-  Save) leave the card **expanded over its rows**.
+- **The card is open whenever it is opened, and its first paint carries that open.**
+  The rule is a pure module, `lib/task-tracker/fold.ts`: a card starts **open**, a run the card
+  sees **start** opens it (and re-opens one the reader had folded), a plan the agent **empties**
+  folds it, and every other beat leaves the reader's own fold standing (so a reader who folded a
+  card full of rows is never re-opened under — the plan has content the whole time). The card is
+  keyed on the session **and mounts while that session's messages load**, so a **session switch**
+  is a fresh mount and the conversation's replayed plan arriving on the beat after. Both halves of
+  the open matter: the rule's birth state is open **and** `useState` starts from that birth state.
+  Opened a beat late — the earlier `useState(false)` with the effect writing the open once the plan
+  landed — the card **expands** a block of rows above the composer after the conversation has
+  already rendered, which is the report "when I switch to a session, the task progress panel should
+  already be open, right now it starts expanding after the session opens". A track mounted at `1fr`
+  has no starting value to move from, so the plan that arrives on the next beat paints its rows and
+  moves nothing. (The mirror report, "don't expand the task progress by default", is the standing
+  half of the rule: nothing re-opens a card the reader folded, and `ChatWindow` hands the card
+  `runActive={sessionBusy}` — the conversation's own run — as the one signal that may.) The reader's
+  own gestures are that rule's fourth case, and they are written into the rule's **state** —
+  `setFold`/`toggleFold` record into `foldRef` and then set `expanded`. A fold set on the state
+  alone leaves `foldRef.expanded` on the fold the reader left, and the next beat of the effect (the
+  `editing` beat that opening the plan editor is) writes that stale value back over the gesture: the
+  edit glyph on a folded band opened nothing, and Cancel folded the card to a bare band instead of
+  leaving the expanded rows the draft had replaced. So Edit from a folded band opens the draft, and
+  Cancel (and Save) leave the card **expanded over its rows**.
 - **Every verb is in the header band, never in the body.** The edit glyph — a sheet with a pen over
   its corner, `aria-label="Edit plan"` — is the card's one way into a plan in every state, the
   empty one included: with a plan it edits

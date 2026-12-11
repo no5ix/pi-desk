@@ -52,21 +52,25 @@ test("the empty state opens a plan from the header, not from a button in its bod
   assert.doesNotMatch(panelSource, /function PencilIcon|<PencilIcon \/>/);
 });
 
-test("a card is folded when it is opened, and the conversation's own run is what opens it", () => {
-  // The report: "when switch to a session, don't expand the task progress by default". The panel is
-  // keyed on the session and mounts while that session's messages load, so a switch is a fresh mount
-  // over an empty plan and the conversation's own plan arrives on the beat after. A fold that
-  // follows content appearing expands rows above the composer for a conversation the reader only
-  // walked into. `lib/task-tracker/fold.test.mjs` drives the sequence; this pins the card's mount.
+test("a card is open when it is opened, and its first paint carries that open", () => {
+  // The report: "when I switch to a session, the task progress panel should already be open — right
+  // now it starts expanding after the session opens". The panel is keyed on the session and mounts
+  // while that session's messages load, so a switch is a fresh mount and the conversation's own plan
+  // arrives on the beat after. The open is the mount's birth state and the first paint carries it:
+  // a card mounted **folded** and opened when the plan lands is the expansion that lands after the
+  // conversation rendered. `lib/task-tracker/fold.test.mjs` drives the sequence; this pins the mount.
   const empty = render({ lines: [], onSavePlan: () => {} });
-  assert.match(empty, /aria-expanded="false"/);
-  assert.doesNotMatch(empty, /aria-expanded="true"/);
+  assert.match(empty, /aria-expanded="true"/);
+  assert.doesNotMatch(empty, /aria-expanded="false"/);
   const planned = render({ lines: planLines([task("a", "in_progress", "Read the report")]), onSavePlan: () => {} });
-  assert.match(planned, /aria-expanded="false"/);
-  assert.doesNotMatch(planned, /aria-expanded="true"/);
-  // The rule lives in one pure module, and the conversation's run — not the plan's presence — is
-  // the signal the page hands it.
-  assert.match(panelSource, /const \[expanded, setExpanded\] = useState\(false\);/);
+  assert.match(planned, /aria-expanded="true"/);
+  assert.doesNotMatch(planned, /aria-expanded="false"/);
+  // The rows ride the mount inside a track already open (`1fr`), so the plan arriving on the next
+  // beat has no starting value to move from — its rows are painted, never animated in.
+  assert.match(planned, /task-progress-body is-open/);
+  assert.match(planned, /Read the report/);
+  // The initial state IS the rule's birth state, so no beat of the effect has to write it.
+  assert.match(panelSource, /const \[expanded, setExpanded\] = useState\(\(\) => initialTaskPlanFold\(hasContent\)\.expanded\);/);
   assert.match(panelSource, /const foldRef = useRef\(initialTaskPlanFold\(hasContent\)\);/);
   assert.match(panelSource, /taskPlanFoldStep\(foldRef\.current, \{ hasContent, runActive, editing \}\)/);
   // The reader's own gestures are written into the rule's **state**, never only into `expanded`:
