@@ -5,6 +5,7 @@ import {
   completeUnfinishedTasks,
   createStarterTaskPlan,
   createTaskPlan,
+  parseTaskPlanTasks,
   PLAN_STALE_TURNS,
   planNudgeDue,
   taskPlanFromSessionEntries,
@@ -12,7 +13,6 @@ import {
   TASK_TRACKER_SESSION_ENTRY_TYPE,
   TASK_TRACKER_WIDGET_KEY,
   type TaskPlan,
-  type TaskPlanItem,
   type TaskPlanStaleness,
 } from "./plan";
 
@@ -23,6 +23,30 @@ const taskStatus = Type.Union([
   Type.Literal("in_progress"),
   Type.Literal("completed"),
   Type.Literal("blocked"),
+]);
+
+const taskPlanItem = Type.Object({
+  id: Type.String({ description: "Stable unique ID for this task." }),
+  title: Type.String({ description: "Short action-oriented task title." }),
+  status: taskStatus,
+  description: Type.Optional(Type.String({ description: "Optional concise detail about the task." })),
+});
+
+/**
+ * The task list as `update_plan` accepts it: the array, **or** a string holding that array as JSON.
+ *
+ * The string branch is not decoration. Some clients serialize a list argument into text before the
+ * call reaches pi, and pi-schema's coercion (`validateToolArguments` → `parse()`, the TypeBox
+ * `Value.Convert` rules) turns a single value into a **one-item array of that value**. A schema that
+ * names only the array therefore sees `["[{\"id\":\"1\",…}]"]` and rejects the call as
+ * `tasks.0: expected object, got string`: the model cannot state a plan at all, and the Task
+ * Progress panel keeps the starter plan for the whole run. With the union the string survives
+ * validation and `parseTaskPlanTasks` reads it back. `Type.Union` keeps the array as the first
+ * branch, so a real array is never touched by the string path.
+ */
+const taskPlanItems = Type.Union([
+  Type.Array(taskPlanItem, { minItems: 1, maxItems: 30 }),
+  Type.String({ description: "The same task list as a JSON array string, for clients that serialize list arguments as text." }),
 ]);
 
 type TaskTrackerUi = {
@@ -169,19 +193,14 @@ export function createTaskTrackerExtension(): InlineExtension {
       pi.registerTool(defineTool({
         name: "update_plan",
         label: "Update task plan",
-        description: "Expand or revise the host-generated starter plan for the current request. Use this before doing other work when the request needs more or better-defined steps; keep a one-step plan only for a genuinely tiny request. Send the complete list each time and mark tasks completed only after verifying their work.",
+        description: "Expand or revise the host-generated starter plan for the current request. Use this before doing other work when the request needs more or better-defined steps; keep a one-step plan only for a genuinely tiny request. Send the complete list each time and mark tasks completed only after verifying their work. The tasks list may be an array of task objects or that array as a JSON string.",
         parameters: Type.Object({
           title: Type.String({ description: "Short title for the overall task." }),
-          tasks: Type.Array(Type.Object({
-            id: Type.String({ description: "Stable unique ID for this task." }),
-            title: Type.String({ description: "Short action-oriented task title." }),
-            status: taskStatus,
-            description: Type.Optional(Type.String({ description: "Optional concise detail about the task." })),
-          }), { minItems: 1, maxItems: 30 }),
+          tasks: taskPlanItems,
         }),
         async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
           try {
-            const plan = createTaskPlan({ title: params.title, tasks: params.tasks as TaskPlanItem[] });
+            const plan = createTaskPlan({ title: params.title, tasks: parseTaskPlanTasks(params.tasks) });
             pi.appendEntry(TASK_TRACKER_SESSION_ENTRY_TYPE, plan);
             planChanged(plan);
             publishPlan(ctx, plan);

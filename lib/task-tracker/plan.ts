@@ -156,8 +156,12 @@ export function createTaskPlan(input: {
   }
   const ids = new Set<string>();
   const tasks = input.tasks.map((task) => {
-    const id = task.id.trim().slice(0, 80);
-    const taskTitle = task.title.trim().slice(0, 240);
+    // A task that is not an object at all is the shape pi-schema's coercion produces when a client
+    // serializes the list into text: the string survives as one item of an array. Say what is wrong
+    // in the plan's own words, so the model gets a repairable message, not a TypeError from `.trim`.
+    if (!task || typeof task !== "object") throw new Error("Every task needs a non-empty id and title.");
+    const id = typeof task.id === "string" ? task.id.trim().slice(0, 80) : "";
+    const taskTitle = typeof task.title === "string" ? task.title.trim().slice(0, 240) : "";
     if (!id || !taskTitle) throw new Error("Every task needs a non-empty id and title.");
     if (ids.has(id)) throw new Error(`Duplicate task id: ${id}`);
     ids.add(id);
@@ -172,6 +176,71 @@ export function createTaskPlan(input: {
   }
   const stale = normalizeTaskPlanStaleness(input.stale);
   return { version: 1, title, tasks, updatedAt: now, ...(stale ? { stale } : {}) };
+}
+
+/** One fenced code block around a JSON body, as models wrap the task list. */
+function stripJsonFence(text: string): string {
+  const trimmed = text.trim();
+  const fence = /^```[a-z]*\n?([\s\S]*?)\n?```$/i.exec(trimmed);
+  return (fence ? fence[1] : trimmed).trim();
+}
+
+/** A value that reads as a single task, e.g. `{"id":"1","title":"…","status":"pending"}`. */
+function looksLikeTask(value: unknown): boolean {
+  if (!value || typeof value !== "object") return false;
+  const task = value as Record<string, unknown>;
+  return typeof task.title === "string" || typeof task.id === "string";
+}
+
+const TASK_PLAN_TASKS_HINT =
+  'The tasks argument must be a list of tasks, e.g. [{"id":"1","title":"Do the work","status":"in_progress"}].';
+
+/**
+ * The `tasks` argument of `update_plan`, in every shape a client actually sends it.
+ *
+ * A schema that names only `Type.Array(Type.Object(...))` is not enough: pi-schema's coercion
+ * (the pass `validateToolArguments` runs before the check) turns a single value into a **one-item
+ * array of that value**, so a client that serializes a list argument as text arrives as
+ * `["[{\"id\":\"1\",…}]"]` and the call dies as `tasks.0: expected object, got string` — the plan
+ * tool becomes unreachable from that client, exactly as the reported session showed, three calls
+ * in a row. The tool's schema therefore admits a string, and this function is the single place
+ * that reads it back into tasks. Accepts the array, a JSON string holding the array, a JSON string
+ * holding the whole `{ tasks: [...] }` object, one fenced JSON block, a double-encoded string, and
+ * a single task object. Every rejection says what the argument has to be.
+ */
+export function parseTaskPlanTasks(value: unknown): TaskPlanItem[] {
+  if (Array.isArray(value)) return value as TaskPlanItem[];
+
+  if (value && typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    if (Array.isArray(record.tasks)) return record.tasks as TaskPlanItem[];
+    if (looksLikeTask(record)) return [record as unknown as TaskPlanItem];
+    throw new Error(TASK_PLAN_TASKS_HINT);
+  }
+
+  if (typeof value !== "string") throw new Error(TASK_PLAN_TASKS_HINT);
+
+  // Decode at most twice: a client that stringifies twice (`"\"[{…}]\""`) still lands on the list.
+  let text = stripJsonFence(value);
+  let decoded: unknown = undefined;
+  for (let pass = 0; pass < 2; pass += 1) {
+    try {
+      decoded = JSON.parse(text);
+    } catch {
+      throw new Error(`${TASK_PLAN_TASKS_HINT} The string sent was not JSON: ${text.slice(0, 120)}`);
+    }
+    if (Array.isArray(decoded)) return decoded as TaskPlanItem[];
+    if (decoded && typeof decoded === "object") {
+      const record = decoded as Record<string, unknown>;
+      if (Array.isArray(record.tasks)) return record.tasks as TaskPlanItem[];
+      if (looksLikeTask(record)) return [record as unknown as TaskPlanItem];
+      throw new Error(TASK_PLAN_TASKS_HINT);
+    }
+    if (typeof decoded !== "string") break;
+    text = stripJsonFence(decoded);
+  }
+
+  throw new Error(TASK_PLAN_TASKS_HINT);
 }
 
 export function parseTaskPlanValue(value: unknown): TaskPlan | null {

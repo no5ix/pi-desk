@@ -821,6 +821,23 @@ dot stand for?". Two rules, in `lib/task-tracker/plan.ts`:
   the oldest view of the plan there is, so preferring it merely because it exists is the card frozen
   on step 1 while the session is three steps in.
 
+- `update_plan`'s `tasks` argument is a **union**: the array of task objects, **or** a string
+  holding that array as JSON (`parseTaskPlanTasks` in `lib/task-tracker/plan.ts` is the one reader —
+  it also accepts the whole `{ tasks: [...] }` object serialized, a fenced JSON block, a string
+  encoded twice, and a single task object). The string branch is not a convenience. A client that
+  serializes a list argument into text reaches pi as one string, and pi-schema's coercion
+  (`validateToolArguments` → `parse()` with `{ coerce: true }`, the TypeBox `Value.Convert` rule
+  "a single value becomes a one-item array") turns it into `["[{\"id\":\"1\",…}]"]`. An array-only
+  schema then reads row 0 as a string and rejects **every** call as
+  `tasks.0: expected object, got string`: the reported session lost four plan calls in a row and
+  the card kept the starter plan for the rest of the run, because a run cannot revise a plan whose
+  tool refuses to be called. The array stays the first branch of the union, so a real array never
+  travels the string path, and `createTaskPlan` keeps its own rules for what a row is — a
+  non-object row is refused in the plan's words ("Every task needs a non-empty id and title."), not
+  as a `TypeError` from `.trim`. Pinned by the two `lib/task-tracker/extension.test.mjs` cases that
+  compile the tool's real schema through `@earendil-works/pi-schema` (the same call pi makes) and
+  by the shape sweep in `lib/task-tracker/plan.test.mjs`.
+
 The old rule mounted the card only while a plan, a delegated agent, a live activity phase or a
 stall existed. A model that skipped `update_plan` therefore left the card without content. The
 gate is now `ChatWindow`'s
