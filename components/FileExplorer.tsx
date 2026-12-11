@@ -11,7 +11,7 @@ import {
   joinFilePath,
   normalizeFilePathSlashes,
 } from "@/lib/file-paths";
-import { compareSourceAfterDelete, compareSourceAfterMove } from "@/lib/file-compare-ui";
+import { compareSourceAfterDelete, compareSourceAfterMove, compareWithBaselineAction } from "@/lib/file-compare-ui";
 import { openGitHubBlamePage } from "./git/git-api";
 import type { GitFileStatus, GitFileStatusKind, GitStatusResponse } from "@/lib/git-types";
 import type { FileIndexEntry } from "@/lib/file-fuzzy";
@@ -125,14 +125,15 @@ interface Props {
   searchRequest?: { mode: "names" | "content"; token: number } | null;
   /** Also list what Git ignores, dimmed (the explorer bar's switch). */
   showHidden?: boolean;
-  /** "Select for Compare": the panel opens the diff between these two files. */
-
   /**
-   * The two presses, handed to the shell that owns the mark (`lib/file-compare-ui.ts`).
-   * The explorer's row menu and the tab bar's menu are the same workflow seen from two
+   * The two comparison presses, one row each, handed to the shell that owns the
+   * mark (`lib/file-compare-ui.ts`). "Select for Compare" marks this row's file as
+   * the baseline; "Compare with X" opens the marked baseline against it. The
+   * explorer's row menu and the tab bar's menu are the same workflow seen from two
    * surfaces, and a mark kept inside the explorer is news to neither of them.
    */
-  onCompareAction: (filePath: string) => void;
+  onCompareSelect: (filePath: string) => void;
+  onCompareWith: (filePath: string) => void;
   /** The file marked as the comparison's baseline, kept by the shell. */
   compareSource: string | null;
   /** A rename takes the mark with the file; a delete drops it. */
@@ -1122,7 +1123,8 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
   showHidden = false,
   contentSearchPanel,
   searchRequest,
-  onCompareAction,
+  onCompareSelect,
+  onCompareWith,
   compareSource,
   onCompareSourceChange,
   onShowFileHistory,
@@ -1644,7 +1646,10 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
    *  file-tab menu draws too, so right-clicking a tab and right-clicking the
    *  file it shows answer with the same rows in the same order. */
   const buildRowMenu = useCallback((node: FileNode): FileTreeMenuItem[] => {
-    const marked = compareSource && compareSource !== node.fullPath ? getFileName(compareSource) : null;
+    // The pair this row can open right now: the marked baseline against the row's
+    // file, or nothing when no file is marked (or this row IS the marked file, and
+    // a file compared with itself is a pane of two identical columns).
+    const comparePair = node.isDir ? null : compareWithBaselineAction(compareSource, node.fullPath);
     const folderCreateRows: FileTreeMenuItem[] = node.isDir ? [
       { id: "newFile", label: t("files.newFile"), onSelect: () => startCreate(node.fullPath, "file") },
       { id: "newFolder", label: t("files.newFolder"), onSelect: () => startCreate(node.fullPath, "directory") },
@@ -1682,11 +1687,20 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
         },
       },
       afterReveal: folderRows,
-      compare: node.isDir ? undefined : {
-        label: marked ? t("files.compareWith", { name: marked }) : t("files.compareSelect"),
+      compareSelect: node.isDir ? undefined : {
+        label: t("files.compareSelect"),
         hint: compareSource === node.fullPath ? t("files.compareMarked") : undefined,
-        disabled: !onCompareAction,
-        onSelect: () => onCompareAction(node.fullPath),
+        disabled: !onCompareSelect,
+        onSelect: () => onCompareSelect(node.fullPath),
+      },
+      compareWith: node.isDir ? undefined : comparePair?.kind === "compare" ? {
+        label: t("files.compareWith", { name: getFileName(comparePair.left) }),
+        onSelect: () => onCompareWith(node.fullPath),
+      } : {
+        label: t("files.compareWithSelected"),
+        title: t("files.compareWithSelectedHint"),
+        disabled: true,
+        onSelect: () => {},
       },
       copyPath: { onSelect: () => copyPath(node.fullPath, false) },
       copyRelativePath: { onSelect: () => copyPath(node.fullPath, true) },
@@ -1713,7 +1727,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
     });
   }, [
     canReveal, compareSource, clipboard, copyPath, cwd, downloadFile, findInFolder, gitPanelOpen,
-    onAtMention, onCompareAction, onGitPanelOpenChange, onShowFileHistory, opBusy, openBlamePage,
+    onAtMention, onCompareSelect, onCompareWith, onGitPanelOpenChange, onShowFileHistory, opBusy, openBlamePage,
     pasteInto, revealInTree, revealPath, startCreate, startRename, t,
   ]);
 

@@ -28,17 +28,50 @@ export type CompareAction =
   | { kind: "stale"; path: string };
 
 /**
- * What pressing the compare row on `target` means, given the marked baseline.
+ * The "Select for Compare" row on `target`.
  *
- * Pressing it on the marked file itself clears the mark: VS Code leaves the
- * selection in place, and a user who wants it gone has no way to say so, so this
- * app's row says "marked" and clears on the press.
+ * Pressing it on the file that is already marked clears the mark: VS Code leaves
+ * the selection in place, and a user who wants it gone has no way to say so, so
+ * this app's row says "marked" and clears on the press.
+ */
+export function compareSelectAction(baseline: string | null, target: string): CompareAction {
+  return isMarkedAs(baseline, target) ? { kind: "clear", path: target } : { kind: "select", path: target };
+}
+
+/**
+ * The "Compare with X" row on `target`: the marked baseline on the left, the
+ * row that was pressed on the right.
+ *
+ * `null` is the answer for a press that can do nothing — nothing is marked, and
+ * the press landed on the marked file itself (a file compared with itself is a
+ * pane of two identical columns). A menu draws that row disabled and says what
+ * the missing press is; a handler does nothing on `null`.
+ */
+export function compareWithBaselineAction(baseline: string | null, target: string): CompareAction | null {
+  const marked = baseline?.trim();
+  if (!marked) return null;
+  if (normalizePath(marked) === normalizePath(target)) return null;
+  return { kind: "compare", left: marked, right: target };
+}
+
+/**
+ * What ONE row carrying both presses means, given the marked baseline: the
+ * comparison when there is a baseline to compare against, the mark otherwise.
+ *
+ * The menus draw the two presses as two rows (`compareSelectAction` and
+ * `compareWithBaselineAction`), which is the shape VS Code's file explorer uses
+ * and the shape that answers "right-click a file and compare it with the one I
+ * marked" in one press. This is the collapsed form of the same pair, kept for a
+ * surface with room for a single row, and it agrees with the pair by construction.
  */
 export function compareActionFor(baseline: string | null, target: string): CompareAction {
+  return compareWithBaselineAction(baseline, target) ?? compareSelectAction(baseline, target);
+}
+
+/** Is the marked baseline this very file? The two spellings of one path count as one. */
+function isMarkedAs(baseline: string | null, target: string): boolean {
   const marked = baseline?.trim();
-  if (!marked) return { kind: "select", path: target };
-  const same = normalizePath(marked) === normalizePath(target);
-  return same ? { kind: "clear", path: target } : { kind: "compare", left: marked, right: target };
+  return Boolean(marked) && normalizePath(marked as string) === normalizePath(target);
 }
 
 /**

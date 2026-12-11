@@ -51,8 +51,10 @@ export interface FileActionOptions {
   reveal?: FileActionRow & { label: string };
   /** Rows between the reveal and the copy pair: the tree's folder-only actions. */
   afterReveal?: readonly FileActionItem[];
-  /** "Select for Compare" / "Compare with X". The tab menu draws its own comparison row and omits this one. */
-  compare?: FileActionRow & { label: string };
+  /** "Select for Compare": marks this file as the baseline the next "Compare with" answers against. Pressed on the marked file, it clears the mark. */
+  compareSelect?: FileActionRow & { label: string };
+  /** "Compare with X" / "Compare with Selected": opens the marked baseline against this file. A menu that has nothing marked draws it disabled, with the `title` naming the missing press. */
+  compareWith?: FileActionRow & { label: string };
   copyPath?: FileActionRow;
   copyRelativePath?: FileActionRow;
   /** A folder's label is "Rename…" (its own inline editor); a file's is "Rename". */
@@ -73,7 +75,7 @@ export type FileActionTranslate = (key: string, params?: Record<string, string |
 export function buildFileActionItems(t: FileActionTranslate, options: FileActionOptions): FileActionItem[] {
   const items: FileActionItem[] = [];
   const {
-    beforeReveal, reveal, afterReveal, compare, copyPath, copyRelativePath,
+    beforeReveal, reveal, afterReveal, compareSelect, compareWith, copyPath, copyRelativePath,
     rename, remove, history, blame, mention, download,
   } = options;
 
@@ -88,13 +90,28 @@ export function buildFileActionItems(t: FileActionTranslate, options: FileAction
     });
   }
   if (afterReveal?.length) items.push(...afterReveal);
-  if (compare) {
+  // The two comparison presses are two rows, in the order they are used: mark the
+  // baseline, then open the pair. One row whose label flips between the two reads
+  // as a single choice, and the reader who has a file marked cannot see that the
+  // row beside it is the comparison they came for.
+  if (compareSelect) {
     items.push({
-      id: "compare",
-      label: compare.label,
-      hint: compare.hint,
-      disabled: compare.disabled,
-      onSelect: compare.onSelect,
+      id: "compareSelect",
+      label: compareSelect.label,
+      hint: compareSelect.hint,
+      title: compareSelect.title,
+      disabled: compareSelect.disabled,
+      onSelect: compareSelect.onSelect,
+    });
+  }
+  if (compareWith) {
+    items.push({
+      id: "compareWith",
+      label: compareWith.label,
+      hint: compareWith.hint,
+      title: compareWith.title,
+      disabled: compareWith.disabled,
+      onSelect: compareWith.onSelect,
     });
   }
   if (copyPath) {

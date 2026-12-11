@@ -198,8 +198,21 @@ are surfaces of it. Two baselines means two answers to "compare with what".
 
 `lib/file-compare-ui.ts` holds the rules:
 
-- `compareActionFor(hasBaseline, target, baseline)` — the row's menu entry
-  (`Compare With` when a file is marked, `Select for Compare` when it is not).
+- `compareSelectAction(baseline, target)` and `compareWithBaselineAction(baseline, target)`
+  — **the two presses are two menu rows**, in the order they are used: `Select for
+  Compare` marks the pressed file (and clears the mark when it lands on the marked
+  file, which is the only way the mark goes away), `Compare with X` opens the marked
+  baseline against it. The second answers `null` when it can do nothing — nothing
+  marked, or the press landed on the marked file itself — and the menu draws that row
+  **disabled with the tip naming the press that unlocks it**, never missing. One row
+  whose label flipped between the two is the report "the file's menu should have
+  `Select for Compare` **and** `compare with [selected file]`": the reader with a
+  baseline marked saw a single choice and could not tell that pressing it opened the
+  pair. Both surfaces — the file tree's row menu and the panel's file-tab menu — go
+  through `lib/file-action-items.ts` (`compareSelect`, `compareWith`), so right-clicking
+  the file and right-clicking its tab answer with the same two rows.
+- `compareActionFor(baseline, target)` — the collapsed single-row form of the same
+  pair, defined from the two above so the three answers cannot drift.
 - `compareTabId(left, right)` — the tab is `compare:<left>:<right>`, its own view;
   the same file opened plainly is a different question and one tab id cannot carry
   both. `compareTabLabel` / `comparePathsLabel` are the tab's words.
@@ -221,9 +234,11 @@ as a plain text editor while the tab is labelled `a ↔ b`. That is the failure
 for denied, missing, too large, binary and load-failed. A failure is never shown
 as a plain file, and an identical pair says so instead of drawing an empty patch.
 
-Tests: `lib/file-compare-ui.test.mjs`, `components/FileViewer.diff-denied.test.mjs`,
+Tests: `lib/file-compare-ui.test.mjs` (the two presses, each row on its own),
+`lib/file-action-items.test.mjs` (the two rows in the one menu list, in order, the
+unavailable pair drawn disabled), `components/FileViewer.diff-denied.test.mjs`,
 and `components/AppShell.panel-body-kinds.test.mjs` for the prop that reaches the
-viewer. `node e2e/ayu-theme.mjs` measures the pane the second press opens — the
+viewer. `node e2e/ayu-theme.mjs` measures the pane the comparison row opens — the
 caption naming both files, the pair's patch in the Split layout's added and
 removed plates, and the `+`/`-` ink of the rows once the layout is switched to
 Unified — because a tab that opens the file as text passes every structural check

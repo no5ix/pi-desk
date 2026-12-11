@@ -42,11 +42,12 @@ import {
 } from "@/lib/editor-groups";
 import { TabBar, type Tab } from "./TabBar";
 import {
-  compareActionFor,
+  compareSelectAction,
   compareSourceAfterDelete,
   compareSourceAfterMove,
   compareTabId,
   compareTabLabel,
+  compareWithBaselineAction,
 } from "@/lib/file-compare-ui";
 import { LazyTerminalPanel as TerminalPanel, preloadTerminalPanel } from "./LazyTerminalPanel";
 import { errorMessage } from "@/lib/errors";
@@ -3251,21 +3252,28 @@ export function AppShell() {
     setCompareSource(null);
   }, [handleOpenFile]);
 
-  /** The workflow's two presses, for every surface that offers them. */
-  const handleCompareAction = useCallback((target: string) => {
-    const action = compareActionFor(compareSource, target);
-    if (action.kind === "select") {
-      setCompareSource(target);
-      appNotify.info({ message: translate("files.compareMarkedName", { name: getFileName(target) }) });
-      return;
-    }
-    if (action.kind === "compare") {
-      handleCompareFiles(action.left, action.right);
-      return;
-    }
-    setCompareSource(null);
-    appNotify.info({ message: translate("files.compareMarkedCleared") });
-  }, [compareSource, handleCompareFiles, translate]);
+  /** The workflow's first press, for every surface that offers it: mark this file. */
+  const handleCompareSelect = useCallback((target: string) => {
+    const action = compareSelectAction(compareSource, target);
+    setCompareSource(action.kind === "clear" ? null : target);
+    appNotify.info({
+      message: action.kind === "clear"
+        ? translate("files.compareMarkedCleared")
+        : translate("files.compareMarkedName", { name: getFileName(target) }),
+    });
+  }, [compareSource, translate]);
+
+  /**
+   * The workflow's second press: open the marked baseline against this file. The
+   * row is drawn disabled when the answer is `null` — nothing is marked, or the
+   * press landed on the marked file itself — and a disabled row is never a press
+   * that does something, so this returns without a notice.
+   */
+  const handleCompareWith = useCallback((target: string) => {
+    const action = compareWithBaselineAction(compareSource, target);
+    if (action?.kind !== "compare") return;
+    handleCompareFiles(action.left, action.right);
+  }, [compareSource, handleCompareFiles]);
 
   /**
    * Raise a search in the explorer's search box: the strip's magnifier and
@@ -3564,24 +3572,29 @@ export function AppShell() {
     }
     const isFileTab = tab.kind === undefined || tab.kind === "untitled";
     if (isFileTab && tab.filePath) {
-      items.push({ id: "separator-compare", label: "", separator: true });
-      const marked = compareSource && compareSource !== tab.filePath
-        ? tab.filePath ? compareSource : null
-        : null;
-      items.push({
-        id: "compare",
-        label: marked
-          ? translate("files.compareWith", { name: getFileName(marked) })
-          : translate("files.compareSelect"),
-        hint: compareSource === tab.filePath ? translate("files.compareMarked") : undefined,
-        onSelect: () => handleCompareAction(tab.filePath),
-      });
       // The file's own rows, the list the file tree's row menu draws
       // (`lib/file-action-items.ts`): right-clicking the tab answers with the same
-      // menu as right-clicking the file it shows. The tab's own actions stay where
-      // they were — Split Right above, Close and Close Others below.
+      // menu as right-clicking the file it shows — the two comparison rows and all.
+      // The tab's own actions stay where they were — Split Right above, Close and
+      // Close Others below.
       const filePath = tab.filePath;
+      const comparePair = compareWithBaselineAction(compareSource, filePath);
+      items.push({ id: "separator-compare", label: "", separator: true });
       items.push(...buildFileActionItems(translate, {
+        compareSelect: {
+          label: translate("files.compareSelect"),
+          hint: compareSource === filePath ? translate("files.compareMarked") : undefined,
+          onSelect: () => handleCompareSelect(filePath),
+        },
+        compareWith: comparePair?.kind === "compare" ? {
+          label: translate("files.compareWith", { name: getFileName(comparePair.left) }),
+          onSelect: () => handleCompareWith(filePath),
+        } : {
+          label: translate("files.compareWithSelected"),
+          title: translate("files.compareWithSelectedHint"),
+          disabled: true,
+          onSelect: () => {},
+        },
         reveal: {
           label: revealFileLabel(translate),
           title: canRevealInFinder ? undefined : translate("files.desktopOnly"),
@@ -3634,7 +3647,7 @@ export function AppShell() {
   }, [
     blameTabFile, canRevealInFinder, compareSource, copyTabPath, downloadTabFile, editorLayout,
     handleCloseGroup, handleCloseOtherTabsInGroup, handleClosePanelTab, handleCloseTabsToRight,
-    handleAtMention, handleCompareAction, isChatWorkspaceActive, revealTabFile, tabPathBase, translate,
+    handleAtMention, handleCompareSelect, handleCompareWith, isChatWorkspaceActive, revealTabFile, tabPathBase, translate,
   ]);
 
   /** Drag the divider between the two columns. */
@@ -6664,7 +6677,8 @@ export function AppShell() {
                       onClose={() => setExplorerSearchOpen(false)}
                     />
                   )}
-                  onCompareAction={handleCompareAction}
+                  onCompareSelect={handleCompareSelect}
+                  onCompareWith={handleCompareWith}
                   compareSource={compareSource}
                   onCompareSourceChange={setCompareSource}
                   onShowFileHistory={handleShowFileHistory}

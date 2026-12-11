@@ -394,7 +394,13 @@ const FORK_FEATURES = [
   {
     name: "compare: the Select for Compare rules",
     file: "lib/file-compare-ui.ts",
-    markers: ["export function compareActionFor", "export function compareTabId", "export function compareSourceAfterMove"],
+    markers: [
+      "export function compareActionFor",
+      "export function compareSelectAction",
+      "export function compareWithBaselineAction",
+      "export function compareTabId",
+      "export function compareSourceAfterMove",
+    ],
   },
   {
     name: "diff: the one display mode every diff reads",
