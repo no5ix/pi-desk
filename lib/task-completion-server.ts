@@ -586,7 +586,7 @@ function reportAnnouncement(facts: {
         : `${String(push.sent)}/${String(push.attempted)} device${push.attempted === 1 ? "" : "s"}`}`
     : sent.push ? "accepted" : "failed";
   const detail = (push?.failures ?? [])
-    .map((failure) => `${shortEndpoint(failure.endpoint)} ${String(failure.statusCode)}`)
+    .map((failure) => `${shortEndpoint(failure.endpoint)} ${failure.statusCode === undefined ? "no HTTP response" : `HTTP ${String(failure.statusCode)}`}`)
     .join(" ");
   const ntfyDetail = ntfy.error ? ` (${ntfy.error.slice(0, 300)})` : "";
   const line = `[pi-web] finished run in ${sessionId.slice(0, 8)}: push ${pushWords}, ntfy ${ntfy.status}${ntfy.statusCode ? ` HTTP ${String(ntfy.statusCode)}` : ""}${ntfyDetail}, mac ${sent.local ? "raised" : "not raised"}`;
