@@ -17488,19 +17488,26 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
   opacity: 1;
   padding-top: 2px;
 }
+/* The band is the card's header, so it is the same height as the "Edited N files" header it
+   docks above the composer with: the shared `.collapsible-card-header` is 36px with 7px of
+   vertical padding, and this band carries two 24px glyph squares, so its own vertical padding
+   is one notch shallower — 6px + 24px + 6px is exactly the 36px the other header measures, and
+   neither card grows a row taller than its neighbour. `align-items: center` is what centres the
+   words, the progress meter and the two glyphs: with `stretch` the 24px buttons filled the row
+   and the label and the fraction sat at the band's top edge. */
 .task-progress-heading-row {
   display: flex;
-  min-height: 32px;
+  min-height: 36px;
+  padding-block: 6px;
   flex-shrink: 0;
-  align-items: stretch;
+  align-items: center;
   gap: 6px;
   cursor: pointer;
 }
 .task-progress-heading-row .task-progress-heading {
   flex: 1;
   min-width: 0;
-  min-height: 32px;
-  height: 100%;
+  min-height: 22px;
 }
 /* The header's two glyph controls are ghosts: the band is one surface, so the fold and the
    `Edit` pen carry no plate at rest and take none under the pointer either — only their glyphs
