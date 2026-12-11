@@ -17490,11 +17490,18 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
 }
 .task-progress-heading-row {
   display: flex;
+  min-height: 32px;
   flex-shrink: 0;
-  align-items: center;
+  align-items: stretch;
   gap: 6px;
+  cursor: pointer;
 }
-.task-progress-heading-row .task-progress-heading { flex: 1; min-width: 0; }
+.task-progress-heading-row .task-progress-heading {
+  flex: 1;
+  min-width: 0;
+  min-height: 32px;
+  height: 100%;
+}
 /* The header's two glyph controls are ghosts: the band is one surface, so the fold and the
    `Edit` pen carry no plate at rest and take none under the pointer either — only their glyphs
    brighten, never a border. A filled pen next to a bare arrow read as the band's primary

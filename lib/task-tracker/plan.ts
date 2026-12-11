@@ -315,23 +315,6 @@ export function taskPlanFromSessionEntries(
 }
 
 /**
- * Close unfinished tasks when an agent run settles successfully.
- * Blocked tasks remain visible because they represent unresolved work.
- */
-export function completeUnfinishedTasks(plan: TaskPlan, now = Date.now()): TaskPlan | null {
-  // A normal successful agent stop means the requested run is finished.
-  // Close pending and active steps together, but retain blocked steps because
-  // those explicitly represent work that could not be completed.
-  if (!plan.tasks.some((task) => task.status === "in_progress" || task.status === "pending")) return null;
-  return createTaskPlan({
-    title: plan.title,
-    tasks: plan.tasks.map((task) => task.status === "in_progress" || task.status === "pending"
-      ? { ...task, status: "completed" as const }
-      : task),
-  }, now);
-}
-
-/**
  * Complete the active step and activate the next pending step.
  * This keeps the common sequential checkpoint cheap: callers do not need to
  * resend the full task list just to advance one completed phase.

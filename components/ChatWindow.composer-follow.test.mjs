@@ -158,6 +158,13 @@ test("the band's rows open and close, and the file chips are one of them", () =>
   assert.match(chatInputSource, /<ComposerPrepareRow open=\{attachedImages\.length > 0\}>/);
 });
 
+test("large one-frame band changes are spread into smaller visual steps", () => {
+  assert.match(follow, /CHAT_COMPOSER_FOLLOW_MAX_STEP_PX = 22;/,
+    "a large paste, attachment, or expanded card must not move the spacer by more than 22px in one frame");
+  assert.match(follow, /CHAT_COMPOSER_FOLLOW_TAU_MS = 16;/,
+    "the spacer follows the composer fold at the same pace as the composer's fold");
+});
+
 test("the ride's duration is a fold, not a crawl, and a frame's move is capped", () => {
   assert.match(follow, /export const CHAT_COMPOSER_FOLLOW_TAU_MS = \d+;/);
   assert.match(follow, /export const CHAT_COMPOSER_FOLLOW_MAX_FRAME_MS = \d+;/);
