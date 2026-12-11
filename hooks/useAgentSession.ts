@@ -289,6 +289,11 @@ export interface UseAgentSessionOptions {
    * typing its own message (components/ChatWindow.tsx).
    */
   editChatInputRef?: React.RefObject<ChatInputHandle | null>;
+  /** The pixels the conversation's tail is about to gain or lose while the composer's band animates
+   *  (the spacer effect in components/ChatWindow.tsx reports it). `scrollToBottom` adds it to its
+   *  target, so a tail-follow that fires during a composer gesture aims at the height the band
+   *  settles at instead of the height it has mid-flight. */
+  composerBandPendingDelta?: () => number;
   onBranchDataChange?: (tree: SessionTreeNode[], activeLeafId: string | null, onLeafChange: (leafId: string | null, options?: LeafChangeOptions) => void, locked: boolean) => void;
   onSystemPromptChange?: (prompt: string | null) => void;
   onSystemToolsChange?: (tools: ToolEntry[] | null) => void;
@@ -1007,6 +1012,15 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     setToolPresetState(getPreferredToolPreset());
   }, [chatWorkspace, existingSessionId, isNew, setToolPresetState]);
 
+  // The composer's band is a spacer at the tail of this same document (components/ChatWindow.tsx),
+  // and its height moves on a curve. A tail-follow that aims at the height the band has NOW lands
+  // the tail under a band that is still arriving, and the growth that follows buries the line it
+  // aimed at; on a collapse it aims at a document about to get shorter, and the browser's clamp
+  // moves the view after the scroll has settled. Both are answered by aiming at the height the band
+  // is travelling to: the pixels the tail is about to gain or lose.
+  const composerBandPendingDeltaRef = useRef(opts.composerBandPendingDelta);
+  composerBandPendingDeltaRef.current = opts.composerBandPendingDelta;
+
   const scrollToBottom = useCallback((behavior: ScrollBehavior = "smooth") => {
     const container = scrollContainerRef.current;
     if (!container) return;
@@ -1014,7 +1028,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     // into view: that propagates to every scrollable ancestor, and on mobile
     // the keyboard-shifted document layer visibly jumps the whole app while
     // streaming content follows the tail.
-    container.scrollTo({ top: container.scrollHeight, behavior });
+    // A target past the current maximum is clamped by the browser, so aiming past it costs nothing
+    // while the band grows and lands on the bottom the document settles at.
+    const pendingBandDelta = composerBandPendingDeltaRef.current?.() ?? 0;
+    container.scrollTo({ top: Math.max(0, container.scrollHeight + pendingBandDelta), behavior });
     previousScrollTopRef.current = container.scrollTop;
   }, []);
 

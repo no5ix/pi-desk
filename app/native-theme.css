@@ -17148,6 +17148,14 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
 .chat-composer-overlay > * {
   pointer-events: auto;
 }
+/* A band row that opens and closes with the composer's own rows (components/ComposerPrepareRow.tsx)
+   is the overlay's direct child, so the rule above hands it the pointer across the whole column.
+   The margin beside a full-width card is the conversation's own space and a wheel there must scroll
+   the transcript; the card takes the pointer back through its own rule (`.chat-task-tracker-band > *`
+   and `.chat-live-files-inner`), exactly as the band it wraps does. */
+.chat-composer-overlay > .composer-prepare-row {
+  pointer-events: none;
+}
 
 /* The live card's row spans the column and centres the card; the margin beside
    the card belongs to the chat, as the space beside a message row does. */

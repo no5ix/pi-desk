@@ -31,6 +31,7 @@ import { NewSessionWelcome } from "./NewSessionWelcome";
 import { ConversationNavigator, type ConversationTurnLocation } from "./ConversationNavigator";
 import { ExtensionWidgets } from "./ExtensionWidgets";
 import { TaskProgressPanel } from "./TaskProgressPanel";
+import { ComposerPrepareRow } from "./ComposerPrepareRow";
 import { TASK_TRACKER_WIDGET_KEY, freshestTaskPlan, parseTaskPlanLines, subagentProgressFromMessages, taskPlanFromMessages } from "@/lib/task-tracker/plan";
 import { AnsiText } from "./AnsiText";
 import { useI18n } from "@/hooks/useI18n";
@@ -46,7 +47,15 @@ import { formatAttachmentSize } from "@/lib/chat-attachments";
 import type { ToolEntry } from "@/lib/tool-presets";
 import { rememberModelSettingsFocus, type SettingsSection } from "@/lib/settings-navigation";
 import { findChatScrollAnchor, type ChatScrollPosition } from "@/lib/chat-scroll-position";
-import { CHAT_COMPOSER_FOLLOW_TOLERANCE, CHAT_COMPOSER_SPACER_CLEARANCE_PX, createComposerSpacerFollow, prefersComposerSpacerMotion } from "@/lib/chat-composer-follow";
+import {
+  CHAT_COMPOSER_FOLLOW_TOLERANCE,
+  CHAT_COMPOSER_SHRINK_RELEASE_MS,
+  CHAT_COMPOSER_SPACER_CLEARANCE_PX,
+  createComposerSpacerFollow,
+  planComposerSpacer,
+  prefersComposerSpacerMotion,
+  type ComposerScrollWindow,
+} from "@/lib/chat-composer-follow";
 import {
   CHAT_SCROLL_ANCHOR_WINDOW_MS,
   captureScrollDistance,
@@ -444,6 +453,12 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
     keepEntryIds: () => loadedWindowKeepRef.current,
   }), []);
 
+  // The pixels the conversation's tail is about to gain or lose while the composer's band moves.
+  // The spacer effect (below) writes it beside the spacer's own paint and hands it to the hook's
+  // `scrollToBottom`: a tail-follow that fires during a composer gesture lands on the tail as the
+  // band settles, not on the height the band had a frame ago.
+  const composerBandPendingDeltaRef = useRef(0);
+
   const {
     loading, error, messages, activeToolResults, entryIds, historyCursor, hasEarlierMessages, streamState,
     agentRunning, bashRunning, pendingBash, modelNames, modelList, modelError, modelScopeWarnings, modelThinkingLevels, modelThinkingLevelMaps, toolPreset, thinkingLevel,
@@ -482,6 +497,7 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
     modelsRefreshKey, chatInputRef, editChatInputRef: editComposerRef, onBranchDataChange, onSystemPromptChange, onSystemToolsChange, onSystemInfoLoaderChange, onSessionStatsPanelOpen,
     onOpenBackgroundTasks,
     onOpenSettings,
+    composerBandPendingDelta: () => composerBandPendingDeltaRef.current,
     deferInitialScroll: Boolean(pendingScrollRestore),
     onScrollPositionChange,
     loadedWindow,
@@ -1716,21 +1732,47 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
       container.scrollHeight,
       CHAT_COMPOSER_FOLLOW_TOLERANCE,
     );
-    // Can the document lose `from - to` pixels — the clearance is a constant, so it cancels — without
-    // the browser clamping `scrollTop` and moving the content?
-    const shrinkIsSafe = (from: number, to: number) => {
-      const maxTop = container.scrollHeight - (from - to) - container.clientHeight;
-      return container.scrollTop <= maxTop + CHAT_COMPOSER_FOLLOW_TOLERANCE;
+    // The scrollport's three numbers, read **once per band change**. A ResizeObserver callback runs
+    // after the frame's layout and before its paint, so a read taken there is the layout the browser
+    // already did; the same read taken after a style write is a forced reflow of the whole
+    // transcript, once per animation frame of every band change — the shape that dropped frames in
+    // the longest conversations and landed the view in two moves. Read first, write second, and read
+    // nothing in the frame loop.
+    const scrollWindow = (): ComposerScrollWindow => ({
+      scrollTop: container.scrollTop,
+      scrollHeight: container.scrollHeight,
+      clientHeight: container.clientHeight,
+    });
+    // When a held shrink stops waiting for the reader's scroll. Every release path clears it, so a
+    // shrink that lands normally never leaves a timer behind, and one nobody releases still lands.
+    let releaseTimer: ReturnType<typeof setTimeout> | null = null;
+    const clearReleaseTimer = () => {
+      if (releaseTimer !== null) {
+        clearTimeout(releaseTimer);
+        releaseTimer = null;
+      }
     };
+
+    // One curve, one paint — and the paint happens in the frame that measured the band. The
+    // observer's callback runs after that frame's layout and before its paint, so a style written
+    // there is painted by the same frame. Deferring the write to a frame of its own painted the band
+    // at t and the document's tail at t-1 for the length of every animation: the band's edge and the
+    // text under it out of phase on every frame, which is the jitter, and worst on a quick reverse,
+    // where the band and the tail move opposite ways at once. The rAF below only carries on a curve
+    // whose band has stopped reporting new heights; this body writes two styles and reads nothing.
     const paint = () => {
-      frame = null;
+      if (frame !== null) {
+        cancelAnimationFrame(frame);
+        frame = null;
+      }
       const step = follow.step(nowMs());
       spacer.style.height = `${step.height}px`;
       region.style.setProperty("--chat-composer-inset", `${step.height}px`);
+      composerBandPendingDeltaRef.current = follow.target - follow.height;
       // `step.delta` is reported and never written: the band grows over the transcript and the
       // space opens below the reader's row, so the transcript keeps its pixels. The clearance keeps
       // the tail readable at the bottom-most position.
-      if (!step.done && frame === null) frame = requestAnimationFrame(paint);
+      if (!step.done) run();
     };
     const run = () => {
       if (frame === null) frame = requestAnimationFrame(paint);
@@ -1748,24 +1790,49 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
         if (composerRidingTailRef.current) container.scrollTop = container.scrollHeight;
         return;
       }
-      if (height >= follow.height) {
-        // Growth is free: it opens space below the viewport, so the content cannot move.
-        deferredShrink = -1;
-        if (follow.measure(height)) run();
+      const plan = planComposerSpacer({
+        height,
+        painted: follow.height,
+        deferred: deferredShrink,
+        window: scrollWindow(),
+      });
+      if (plan.kind === "defer") {
+        // The viewport sits between the bottom and a full band-height above it, where a shorter
+        // document clamps the view by LESS than the band shrank — a move of the reader's text with
+        // nothing to account for the rest. Hold: the spacer keeps the height it paints, the reader's
+        // text keeps its pixels, and the space the band gave up sits below the viewport. The reader's
+        // own scroll is the good release (their hand moves the view) and the timer is the bounded
+        // one, because a spacer that stops matching the band is its own report: a dead gap under the
+        // tail's last line and an extension row floating where the band used to be.
+        deferredShrink = plan.pending;
+        clearReleaseTimer();
+        releaseTimer = setTimeout(releaseDeferredShrink, CHAT_COMPOSER_SHRINK_RELEASE_MS);
         return;
       }
-      deferredShrink = deferredShrink < 0 ? height : Math.min(deferredShrink, height);
-      if (shrinkIsSafe(follow.height, deferredShrink)) {
-        const target = deferredShrink;
-        deferredShrink = -1;
-        if (follow.measure(target)) run();
-      }
-    };
-    const releaseDeferredShrink = () => {
-      if (deferredShrink < 0 || !shrinkIsSafe(follow.height, deferredShrink)) return;
-      const target = deferredShrink;
+      // Growth opens space below the viewport, and a shrink at the tail is answered by the browser's
+      // own clamp — the same number of pixels, on the same curve, in the same direction as the band.
+      // Both are painted, and painted NOW, in the observer's own frame.
       deferredShrink = -1;
-      if (follow.measure(target)) run();
+      clearReleaseTimer();
+      if (follow.measure(plan.target)) paint();
+    };
+    // Hand a held shrink to the curve, and re-hold it while the viewport is in the partial window.
+    const releaseDeferredShrink = () => {
+      clearReleaseTimer();
+      if (deferredShrink < 0) return;
+      const plan = planComposerSpacer({
+        height: deferredShrink,
+        painted: follow.height,
+        deferred: -1,
+        window: scrollWindow(),
+      });
+      if (plan.kind === "defer") {
+        deferredShrink = plan.pending;
+        releaseTimer = setTimeout(releaseDeferredShrink, CHAT_COMPOSER_SHRINK_RELEASE_MS);
+        return;
+      }
+      deferredShrink = -1;
+      if (follow.measure(plan.target)) paint();
     };
     apply(composer.getBoundingClientRect().height);
     const observer = typeof ResizeObserver === "undefined"
@@ -1775,13 +1842,16 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
           apply(fromEntry ?? composer.getBoundingClientRect().height);
         });
     observer?.observe(composer);
-    // The reader's scroll is the moment a held room becomes safe, and it is the only one.
+    // The reader's scroll is the moment a held room becomes safe, and it is the good one: the view
+    // moves by their hand. The timer is the bounded backstop, never the primary release.
     container.addEventListener("scroll", releaseDeferredShrink, { passive: true });
     return () => {
       if (frame !== null) cancelAnimationFrame(frame);
+      clearReleaseTimer();
       observer?.disconnect();
       container.removeEventListener("scroll", releaseDeferredShrink);
       region.style.removeProperty("--chat-composer-inset");
+      composerBandPendingDeltaRef.current = 0;
     };
   }, [isEmptyNew, scrollContainerRef]);
 
@@ -2899,7 +2969,12 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
             </button>
           </div>
         )}
-        {(showTaskProgress || aboveEditorWidgets.length > 0) && (
+        {/* The Task Progress band opens and closes with the composer's own rows (components/
+            ComposerPrepareRow.tsx). The card's sections fold inside it, but the band itself used to
+            arrive in ONE frame the moment a run started — and the band is the number the
+            conversation's tail spacer is built from, so the whole card's height was the transcript's
+            jump. The row folds the band's track; the card keeps folding its sections. */}
+        <ComposerPrepareRow open={showTaskProgress || aboveEditorWidgets.length > 0} className="w-full">
           <div className="chat-task-tracker-band mb-2 w-full">
             {showTaskProgress && (
               <TaskProgressPanel
@@ -2925,7 +3000,7 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
               </div>
             )}
           </div>
-        )}
+        </ComposerPrepareRow>
         {chatNeedsComputer && chatAccess && (
           <ChatShellPrompt
             toolName={chatUnavailableToolName}
@@ -2944,7 +3019,13 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
             isChat={chatOnly}
           />
         )}
-        {liveWrittenFiles.length > 0 && (
+        {/* The live "Edited files" card is the band row the fold left out: the first file a turn
+            wrote made the card — with its header and its rows — appear in ONE frame, and removing the
+            last file gave the whole height back in one frame. The band is what the tail spacer
+            measures, so opening the card, closing it, and the count growing inside it moved the
+            transcript by the card. The row folds the band's track in both directions and keeps the
+            card mounted while it closes. */}
+        <ComposerPrepareRow open={liveWrittenFiles.length > 0}>
           <div className="chat-live-files">
             <div className="chat-live-files-inner">
               <TurnWrittenFiles
@@ -2960,7 +3041,7 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
               />
             </div>
           </div>
-        )}
+        </ComposerPrepareRow>
         {/* The composer's dock: the conversation's own card, at the bottom of the panel. It is
             never moved, never refilled, never the box an edit is typed into. A prompt the reader
             is rewriting opens its own card in its row, portaled below. */}

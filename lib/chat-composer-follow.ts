@@ -190,3 +190,90 @@ export function createComposerSpacerFollow(
     },
   };
 }
+
+/** The scrollport's metrics, read **once per band change** and never inside the frame loop.
+ *  A ResizeObserver callback runs after the frame's layout and before its paint, so a read taken
+ *  there is the layout the browser already did; the same read taken after a style write is a
+ *  forced reflow of the whole transcript, once per animation frame of every band change. */
+export interface ComposerScrollWindow {
+  scrollTop: number;
+  scrollHeight: number;
+  clientHeight: number;
+}
+
+export type ComposerSpacerShrinkRule =
+  /** The view sits far enough above the bottom that the shorter document leaves it exactly where
+   *  it is. Nothing moves, and the band's space simply stops existing below the viewport. */
+  | "free"
+  /** The view is at the tail. The browser clamps `scrollTop` by exactly the pixels the spacer
+   *  lost, which are the pixels the band lost, so the tail's last line keeps its exact distance
+   *  above the band on every frame of the curve. This clamp **is** the compensation. */
+  | "clamped-at-tail"
+  /** The view sits between the two, so the clamp moves it by **less** than the band shrank: the
+   *  reader's text slides by a slice of the band with nothing to account for the rest. This is the
+   *  only window in which a shrink has to be held. */
+  | "partial-clamp";
+
+/** Which window a shrink of `from -> to` lands in.
+ *
+ *  The rule this replaced treated every shrink bigger than the tolerance as unsafe, and at the
+ *  tail — the position a composer gesture is made from — that is every shrink: `scrollTop` equals
+ *  `scrollHeight - clientHeight`, so the test reduces to `shrink <= tolerance`. The band
+ *  collapsed on its own curve, the spacer stayed at the height of the band that had left, and the
+ *  only release was the reader's own scroll. So the reversal of every band gesture was the jitter:
+ *  the tail kept a dead gap the height of the card that left; the extension rows positioned by
+ *  `--chat-composer-inset` floated over the space the band used to fill; and the whole step landed
+ *  in one motion long after the gesture that caused it, when the reader happened to scroll. */
+export function classifyComposerSpacerShrink(
+  window: ComposerScrollWindow,
+  from: number,
+  to: number,
+  tolerancePx: number = CHAT_COMPOSER_FOLLOW_TOLERANCE,
+): ComposerSpacerShrinkRule {
+  const shrink = Math.max(0, from - to);
+  const maxTop = window.scrollHeight - window.clientHeight;
+  // A step no bigger than the tolerance can only clamp by the tolerance, and a view that far above
+  // the bottom keeps its pixels outright.
+  if (shrink <= tolerancePx || window.scrollTop <= maxTop - shrink + tolerancePx) return "free";
+  if (window.scrollTop >= maxTop - tolerancePx) return "clamped-at-tail";
+  return "partial-clamp";
+}
+
+/** How long a held shrink waits for the reader's own scroll before it lands on its own.
+ *  The release the reader causes is the good one — their hand moves the view. A shrink held past
+ *  this is a spacer that no longer matches the band, and that stale number is the report: a dead
+ *  gap under the tail's last line and an overlay floating where the band used to be. The window is
+ *  longer than the band's own fold (220–240ms) plus the curve's tail, so a shrink held across a
+ *  quick reverse — a collapse straight after an open — is still held. */
+export const CHAT_COMPOSER_SHRINK_RELEASE_MS = 480;
+
+export type ComposerSpacerPlan =
+  /** The band grew: the space opens below the viewport, so the move is always free. */
+  | { kind: "grow"; target: number }
+  /** The band shrank and the scrollport can take it, outright (`free`) or by the tail's own
+   *  clamp (`clamped-at-tail`), which is the compensation for the same number of pixels. */
+  | { kind: "shrink"; target: number }
+  /** The band shrank into the partial window: keep the spacer at the height it paints and wait
+   *  for the reader's scroll, bounded by `CHAT_COMPOSER_SHRINK_RELEASE_MS`. */
+  | { kind: "defer"; pending: number };
+
+/** The one decision the spacer effect makes per band change: paint now, or hold.
+ *
+ *  `deferred` is the pending target from a held shrink (`-1` for none); a band that keeps
+ *  collapsing during a hold takes the smallest height it has reported, so a mid-hold frame cannot
+ *  reopen space the band has already given up. */
+export function planComposerSpacer(args: {
+  /** The spacer height the band's live height asks for, clearance included. */
+  height: number;
+  /** The spacer height the curve is painted at now. */
+  painted: number;
+  deferred: number;
+  window: ComposerScrollWindow;
+  tolerancePx?: number;
+}): ComposerSpacerPlan {
+  if (args.height >= args.painted) return { kind: "grow", target: args.height };
+  const pending = args.deferred < 0 ? args.height : Math.min(args.deferred, args.height);
+  const rule = classifyComposerSpacerShrink(args.window, args.painted, pending, args.tolerancePx);
+  if (rule === "partial-clamp") return { kind: "defer", pending };
+  return { kind: "shrink", target: pending };
+}
