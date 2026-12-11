@@ -95,6 +95,7 @@ import { useMenuPlacement } from "@/hooks/useMenuPlacement";
 import { usePopTransition, useShownWhileClosing } from "@/hooks/usePopTransition";
 import { SideChatPlusIcon } from "./SideChatIcon";
 import { EvaluatorIcon } from "./EvaluatorIcon";
+import { SubagentIcon } from "./SubagentIcon";
 import { FamilyStackIcon } from "./FamilyStackIcon";
 import { BackgroundTasksIcon } from "./BackgroundTasksIcon";
 import { useBackgroundTasksRunningFor, useBackgroundTasksRunningMap } from "./BackgroundTasksRunningContext";
@@ -3340,11 +3341,9 @@ function SessionItem({
             /* The child row's own mark, in currentColor: this theme's --accent IS
                its --text, so an accent glyph on a stepped-back row is the hardest
                thing in it. `--child-ink` (app/native-theme.css) colours the glyph
-               and the title together. */
-            <svg className="session-item-child-glyph" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
-              <rect x="5" y="7" width="14" height="11" rx="2" />
-              <path d="M9 11h.01M15 11h.01M9 15h6M12 7V4M10 4h4" />
-            </svg>
+               and the title together, and `.session-item-child-glyph` gives it the
+               same box as the side chat's bubble and the evaluator's shield. */
+            <SubagentIcon size={12} stroke="currentColor" className="session-item-child-glyph" style={{ flexShrink: 0 }} />
           ) : (
             <svg className="session-item-glyph" aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--text-dim)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
               <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" />

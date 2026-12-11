@@ -569,7 +569,7 @@ test("projects can be pinned above the others from both project menus (S2)", asy
 test("a project's sessions can all be deleted, keeping the running ones (S6)", async () => {
   const helper = source.slice(source.indexOf("const projectSessionsToDelete = useCallback"), source.indexOf("const restoreProject = useCallback"));
   // Subagent runs go with their parent; scheduled runs and chats are not the project's list.
-  assert.match(helper, /session\.relation\?\.kind === "subagent" \|\| session\.relation\?\.kind === "scheduled"/);
+  assert.match(helper, /session\.relation\?\.kind === "subagent" \|\| session\.relation\?\.kind === "evaluator" \|\| session\.relation\?\.kind === "scheduled"/, "a nested row is deleted with the conversation it hangs off — a delegated run, the supervisor's evaluator, a scheduled run's output");
   assert.match(helper, /if \(runningSessionIds\.has\(session\.id\)\) kept \+= 1;\s*else ids\.push\(session\.id\);/);
   // One by one through the session delete route, then the list reloads.
   assert.match(helper, /for \(const id of target\.ids\)[\s\S]*?fetch\(`\/api\/sessions\/\$\{encodeURIComponent\(id\)\}`, \{ method: "DELETE" \}\)/);
@@ -613,6 +613,39 @@ test("a side chat row carries the composer's side-chat glyph", () => {
   // The glyph is decoration; the row's tip and label carry the words.
   assert.match(sessionItemSource, /isSideChat \? t\("sideChat\.title"\) : null,/,
     "the row's tip says which row is a side chat");
+});
+
+test("the nested rows' glyphs share one size: the run, the side chat, the evaluator", async () => {
+  // Three kinds nest under a row now — a delegated run, a side chat, the supervisor's
+  // evaluator — at one indent, in one ink. Each element asked for 12px, but the robot and the
+  // shield were drawn inside x 5–19 of the 24-unit viewBox while the side chat's bubble fills
+  // x 3–21, so the run's row and the judge's row read narrower than the side chat beside them.
+  // The fix is one box in CSS and all three drawings on the bubble's box.
+  const css = (await readFile(new URL("../app/native-theme.css", import.meta.url), "utf8")).replace(/\r\n/g, "\n");
+  const box = css.match(/^\.session-item-child-glyph \{[^}]*\}/m);
+  assert.ok(box, "one rule sizes every nested row's leading glyph");
+  assert.match(box[0], /width: 12px;\s*height: 12px;/, "12px for all three kinds, the row's nested-glyph size");
+  assert.match(box[0], /flex-shrink: 0;/, "and never squeezed by a long title");
+  const iconsStart = sessionItemSource.indexOf("{session.sendLater ? (");
+  const iconsEnd = sessionItemSource.indexOf("A pinned session is marked by its title");
+  assert.ok(iconsStart > 0 && iconsEnd > iconsStart, "the leading-icon chain is readable in the source");
+  const icons = sessionItemSource.slice(iconsStart, iconsEnd);
+  const shared = [
+    ["the evaluator's shield", "<EvaluatorIcon size={12} stroke=\"currentColor\" className=\"session-item-child-glyph\""],
+    ["the side chat's bubble", "<SideChatPlusIcon size={12} stroke=\"currentColor\" className=\"session-item-child-glyph\""],
+    ["the delegated run's robot", "<SubagentIcon size={12} stroke=\"currentColor\" className=\"session-item-child-glyph\""],
+  ];
+  for (const [name, tag] of shared) {
+    assert.ok(icons.includes(tag), `${name}: the shared component, at the row's nested size, in the row's own ink`);
+  }
+  const evaluator = await readFile(new URL("./EvaluatorIcon.tsx", import.meta.url), "utf8");
+  const subagent = await readFile(new URL("./SubagentIcon.tsx", import.meta.url), "utf8");
+  const sideChat = await readFile(new URL("./SideChatIcon.tsx", import.meta.url), "utf8");
+  assert.match(sideChat, /export const SIDE_CHAT_BUBBLE = "M21 15a2 2 0 0 1-2 2H7l-4 4V5/, "the reference: the bubble spans x 3–21 of the viewBox");
+  assert.match(evaluator, /export const EVALUATOR_SHIELD = "M12 3l9 3\.9V12/, "the shield fills that box (x 3–21), not x 5–19");
+  assert.match(subagent, /A2\.5 2\.5 0 0 1 21 9\.5/, "and the robot's head reaches x 21, where its rect used to stop at x 19");
+  assert.ok(!source.includes('<rect x="5" y="7" width="14" height="11"'),
+    "and the narrow robot the sidebar used to draw inline is gone");
 });
 
 test("a sidebar menu is not closed by a scroll that leaves its button where it is", () => {

@@ -13,15 +13,21 @@
 // one closed outline and one check: it keeps its shape at 12px and does not read as the
 // subagent robot it sits beside.
 //
+// **The box is shared.** The sidebar's nested rows — a delegated run, a side chat, this judge
+// — sit at one indent in one ink, so all three marks are drawn on the side-chat bubble's box:
+// x 3–21, y 3–21 of the 24-unit viewBox. The shield used to span x 5–19, which made the
+// evaluator's row read narrower than the side chat under it. The box the element occupies is
+// one rule (`.session-item-child-glyph` in `app/native-theme.css`), the attributes the fallback.
+//
 // **One drawing, every place**, the rule `components/SideChatIcon.tsx` states: render
 // these paths, never a copy of them in a component.
 
 import type { CSSProperties } from "react";
 
-/** The shield: a crest with its point at the bottom. */
-export const EVALUATOR_SHIELD = "M12 3l7 3v5c0 4.2-2.9 7.7-7 9-4.1-1.3-7-4.8-7-9V6l7-3z";
+/** The shield: a crest with its point at the bottom, on the side-chat bubble's box. */
+export const EVALUATOR_SHIELD = "M12 3l9 3.9V12c0 4.6-3.9 7.8-9 9-5.1-1.2-9-4.4-9-9V6.9L12 3z";
 /** The verdict: a check centred in the crest. */
-export const EVALUATOR_CHECK = "M9 11.5l2 2 4-4";
+export const EVALUATOR_CHECK = "M8.5 11.5l2.5 2.5 5-5";
 
 export function EvaluatorIcon({
   size = 12,

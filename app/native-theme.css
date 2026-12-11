@@ -15760,6 +15760,17 @@ html.native-desktop :is(
   color: var(--child-ink);
 }
 
+/* The nested rows' leading glyph — the delegated run's robot, the side chat's bubble, the
+   evaluator's shield — is ONE box for all three kinds, so the marks at one indent read at one
+   size. The `width`/`height` attributes on the elements (12px) are the fallback; this is the
+   rule, and the three drawings fill the same box (x 3–21 of the 24-unit viewBox, the
+   side-chat bubble's). Pinned by `components/SessionSidebar.test.mjs`. */
+.session-item-child-glyph {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+}
+
 .sidebar-chats-archived-toggle {
   margin-top: 2px;
 }
