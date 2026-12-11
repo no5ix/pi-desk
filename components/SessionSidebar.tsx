@@ -2768,7 +2768,9 @@ function SessionFamilyItem({
             <SessionFamilyItem
               key={child.session.id}
               node={child}
-              depth={depth + 1}
+              // An evaluator's own subagent runs sit at the evaluator row's depth, not
+              // one deeper: the run belongs to the evaluator as visibly as the row does.
+              depth={node.session.relation?.kind === "evaluator" ? depth : depth + 1}
               onInsertMention={onInsertMention}
               selectedSessionId={selectedSessionId}
               runningSessionIds={runningSessionIds}
