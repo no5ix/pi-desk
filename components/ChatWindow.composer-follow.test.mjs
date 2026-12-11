@@ -86,15 +86,20 @@ test("the tail keeps room to scroll clear of the band", () => {
   assert.match(effect, /follow\.measure\(height\)/);
 });
 
-test("a band shrink is held while it would clamp the scrollport", () => {
+test("a band shrink is held while it would clamp the scrollport, tail included", () => {
   const effect = spacerEffect();
-  // Shrinking the spacer shortens the document; a `scrollTop` past the new maximum is clamped, and a
-  // clamped `scrollTop` is the content sliding down — the reversal half of the jump.
+  // Shrinking the spacer shortens the document; a `scrollTop` past the new maximum is clamped, and
+  // a clamped `scrollTop` is the content sliding down — at the tail by the band's whole shrink,
+  // which is the report "expand the Task Progress panel at the bottom, then collapse it, and the
+  // conversation content moves down". Both clamp windows are decided by the one planner.
   assert.match(effect, /let deferredShrink = -1;/);
-  assert.match(effect, /const shrinkIsSafe = \(from: number, to: number\) => \{\s*\n\s*const maxTop = container\.scrollHeight - \(from - to\) - container\.clientHeight;/);
-  assert.match(effect, /container\.scrollTop <= maxTop \+ CHAT_COMPOSER_FOLLOW_TOLERANCE;/);
-  assert.match(effect, /deferredShrink = deferredShrink < 0 \? height : Math\.min\(deferredShrink, height\);/);
-  // The reader's own scroll is the only release: it moves the view by their hand.
+  assert.match(effect, /planComposerSpacer\(\{/);
+  assert.match(effect, /if \(plan\.kind === "defer"\) \{/);
+  assert.match(effect, /deferredShrink = plan\.pending;/);
+  // The reader's own scroll up is the good release, and the timer is the bounded backstop whose
+  // re-plan defers again while the viewport is still inside the clamp window: a shrink that would
+  // slide the transcript never lands on its own.
+  assert.match(effect, /const releaseDeferredShrink = \(\) => \{[\s\S]*?planComposerSpacer\(/);
   assert.match(effect, /container\.addEventListener\("scroll", releaseDeferredShrink, \{ passive: true \}\);/);
   assert.match(effect, /container\.removeEventListener\("scroll", releaseDeferredShrink\);/);
 });

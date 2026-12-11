@@ -1797,21 +1797,24 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
         window: scrollWindow(),
       });
       if (plan.kind === "defer") {
-        // The viewport sits between the bottom and a full band-height above it, where a shorter
-        // document clamps the view by LESS than the band shrank — a move of the reader's text with
-        // nothing to account for the rest. Hold: the spacer keeps the height it paints, the reader's
-        // text keeps its pixels, and the space the band gave up sits below the viewport. The reader's
-        // own scroll is the good release (their hand moves the view) and the timer is the bounded
-        // one, because a spacer that stops matching the band is its own report: a dead gap under the
-        // tail's last line and an extension row floating where the band used to be.
+        // The viewport sits at or near the bottom, where a shorter document clamps the view: at
+        // the tail by the band's WHOLE shrink — every line sliding down is the report "expand the
+        // Task Progress panel at the bottom, then collapse it, and the conversation content moves
+        // down" — and a slice of it in between, with nothing to account for the rest. Hold: the
+        // spacer keeps the height it paints, the reader's text keeps its pixels, and the space the
+        // band gave up sits below the viewport. The reader's own scroll up is the good release
+        // (their hand moves the view, and the plan re-decides against the window they moved to);
+        // the timer is the bounded backstop, and while the viewport is still inside the clamp
+        // window its re-plan defers again — a shrink that would slide the transcript never lands
+        // on its own.
         deferredShrink = plan.pending;
         clearReleaseTimer();
         releaseTimer = setTimeout(releaseDeferredShrink, CHAT_COMPOSER_SHRINK_RELEASE_MS);
         return;
       }
-      // Growth opens space below the viewport, and a shrink at the tail is answered by the browser's
-      // own clamp — the same number of pixels, on the same curve, in the same direction as the band.
-      // Both are painted, and painted NOW, in the observer's own frame.
+      // Growth opens space below the viewport, and a shrink reaches here only as `free`: the
+      // viewport sits far enough above the bottom that the shorter document leaves the reader's
+      // text exactly where it is. Painted NOW, in the observer's own frame.
       deferredShrink = -1;
       clearReleaseTimer();
       if (follow.measure(plan.target)) paint();

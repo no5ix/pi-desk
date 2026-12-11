@@ -204,8 +204,11 @@ export type ComposerSpacerShrinkRule =
    *  it is. Nothing moves, and the band's space simply stops existing below the viewport. */
   | "free"
   /** The view is at the tail. The browser clamps `scrollTop` by exactly the pixels the spacer
-   *  lost, which are the pixels the band lost, so the tail's last line keeps its exact distance
-   *  above the band on every frame of the curve. This clamp **is** the compensation. */
+   *  lost, which slides every line of the conversation **down** by the band's whole shrink — the
+   *  report "expand a panel at the bottom, then collapse it, and the conversation content moves
+   *  down". So the shrink is held like `partial-clamp`: the reader's text keeps its pixels, the
+   *  space the band gave up sits below the viewport, and the release waits for the reader's own
+   *  scroll up — the one hand move that cannot be a surprise. */
   | "clamped-at-tail"
   /** The view sits between the two, so the clamp moves it by **less** than the band shrank: the
    *  reader's text slides by a slice of the band with nothing to account for the rest. This is the
@@ -248,8 +251,8 @@ export const CHAT_COMPOSER_SHRINK_RELEASE_MS = 480;
 export type ComposerSpacerPlan =
   /** The band grew: the space opens below the viewport, so the move is always free. */
   | { kind: "grow"; target: number }
-  /** The band shrank and the scrollport can take it, outright (`free`) or by the tail's own
-   *  clamp (`clamped-at-tail`), which is the compensation for the same number of pixels. */
+  /** The band shrank and the viewport sits far enough above the bottom (`free`) that the
+   *  shorter document leaves the reader's text exactly where it is: paint now, nothing clamps. */
   | { kind: "shrink"; target: number }
   /** The band shrank into the partial window: keep the spacer at the height it paints and wait
    *  for the reader's scroll, bounded by `CHAT_COMPOSER_SHRINK_RELEASE_MS`. */
@@ -272,6 +275,9 @@ export function planComposerSpacer(args: {
   if (args.height >= args.painted) return { kind: "grow", target: args.height };
   const pending = args.deferred < 0 ? args.height : Math.min(args.deferred, args.height);
   const rule = classifyComposerSpacerShrink(args.window, args.painted, pending, args.tolerancePx);
-  if (rule === "partial-clamp") return { kind: "defer", pending };
+  // Both clamp windows are held: at the tail the clamp slides the whole transcript down by the
+  // band's shrink, and a slice above the tail slides a slice of the text with nothing to show for
+  // the rest. Only a shrink that clamps nothing paints.
+  if (rule === "partial-clamp" || rule === "clamped-at-tail") return { kind: "defer", pending };
   return { kind: "shrink", target: pending };
 }
