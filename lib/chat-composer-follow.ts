@@ -47,23 +47,21 @@
  */
 
 /** The damping constant, in ms. The app's fold is 240ms (`--dur-fold`) and the composer card's
- *  height rides it; 60ms closes 95% of a step in ~180ms, so a band that is animating is tracked
- *  frame for frame (its per-frame step is smaller than what this curve can cover) and a band that
- *  landed in one frame is followed by a move the eye reads as one motion. */
-export const CHAT_COMPOSER_FOLLOW_TAU_MS = 60;
+ *  height rides it; 16ms closes 95% of a step in ~48ms, so a band that is animating is tracked
+ *  closely while a band that lands in one frame is followed by several smaller, bounded moves. */
+export const CHAT_COMPOSER_FOLLOW_TAU_MS = 16;
 /** A frame counts as at most this long. A backgrounded tab, a breakpoint, or a 300ms layout stall
  *  is one huge `dt`, and an undamped catch-up is exactly the jump this module exists to remove. */
 export const CHAT_COMPOSER_FOLLOW_MAX_FRAME_MS = 50;
 /** The first frame after a retarget has no previous timestamp to measure from, so it is treated as
- *  one frame. Treating it as the maximum is a fast start — 23px of a 40px band in the first frame,
- *  which is the pop with a tail on it. */
+ *  one frame. The hard step cap below keeps even the first frame of a large one-frame change small. */
 export const CHAT_COMPOSER_FOLLOW_FIRST_FRAME_MS = 16;
 /** The most pixels one frame may move the view. Damping alone leaves a 300px band (the card opening
  *  into its tall editor, a Task Progress card with rows) arriving at 57% of the gap in the frames
- *  that follow a stall. A hard cap turns a huge step into a short linear ramp and leaves a small one
- *  on the curve, and 40px at 60fps is 2400px/s: a 280px composer expand in ~200ms, which is the
- *  band's own `--dur-fold` (240ms). A ride slower than the band it follows trails it. */
-export const CHAT_COMPOSER_FOLLOW_MAX_STEP_PX = 40;
+ *  that follow a stall. A 22px cap spreads a large one-frame change across consecutive paints
+ *  while keeping pace with the 220–240ms native fold; the damped curve still tracks
+ *  the composer's own fold without overshooting. */
+export const CHAT_COMPOSER_FOLLOW_MAX_STEP_PX = 22;
 /** The least pixels a frame moves while a gap is open, and the distance at which the curve calls
  *  itself arrived. Plain exponential damping never finishes: a 700px band spends its fast phase in
  *  200ms and then creeps for half a second, one shrinking pixel at a time. A floor ends that tail

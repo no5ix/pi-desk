@@ -52,36 +52,22 @@ test("the empty state opens a plan from the header, not from a button in its bod
   assert.doesNotMatch(panelSource, /function PencilIcon|<PencilIcon \/>/);
 });
 
-test("a card is open when it is opened, and its first paint carries that open", () => {
-  // The report: "when I switch to a session, the task progress panel should already be open — right
-  // now it starts expanding after the session opens". The panel is keyed on the session and mounts
-  // while that session's messages load, so a switch is a fresh mount and the conversation's own plan
-  // arrives on the beat after. The open is the mount's birth state and the first paint carries it:
-  // a card mounted **folded** and opened when the plan lands is the expansion that lands after the
-  // conversation rendered. `lib/task-tracker/fold.test.mjs` drives the sequence; this pins the mount.
+test("a session task progress card starts collapsed until the reader opens it", () => {
   const empty = render({ lines: [], onSavePlan: () => {} });
-  assert.match(empty, /aria-expanded="true"/);
-  assert.doesNotMatch(empty, /aria-expanded="false"/);
+  assert.match(empty, /aria-expanded="false"/);
+  assert.doesNotMatch(empty, /aria-expanded="true"/);
+  assert.doesNotMatch(empty, /task-progress-body is-open/);
   const planned = render({ lines: planLines([task("a", "in_progress", "Read the report")]), onSavePlan: () => {} });
-  assert.match(planned, /aria-expanded="true"/);
-  assert.doesNotMatch(planned, /aria-expanded="false"/);
-  // The rows ride the mount inside a track already open (`1fr`), so the plan arriving on the next
-  // beat has no starting value to move from — its rows are painted, never animated in.
-  assert.match(planned, /task-progress-body is-open/);
+  assert.match(planned, /aria-expanded="false"/);
+  assert.doesNotMatch(planned, /task-progress-body is-open/);
   assert.match(planned, /Read the report/);
-  // The initial state IS the rule's birth state, so no beat of the effect has to write it.
-  assert.match(panelSource, /const \[expanded, setExpanded\] = useState\(\(\) => initialTaskPlanFold\(hasContent\)\.expanded\);/);
-  assert.match(panelSource, /const foldRef = useRef\(initialTaskPlanFold\(hasContent\)\);/);
+  assert.match(panelSource, /useState\(\(\) => initialTaskPlanFold\(hasContent\)\.expanded\)/);
+  assert.match(panelSource, /useRef\(initialTaskPlanFold\(hasContent\)\)/);
   assert.match(panelSource, /taskPlanFoldStep\(foldRef\.current, \{ hasContent, runActive, editing \}\)/);
-  // The reader's own gestures are written into the rule's **state**, never only into `expanded`:
-  // a fold set on the state alone leaves `foldRef.expanded` on the fold the reader left, and the
-  // `editing` beat that opening the plan editor is writes that stale value back over the gesture.
-  // That is the pair: the edit glyph on a folded band opened nothing, and Cancel folded the card
-  // back to a bare band instead of leaving the expanded rows the draft had replaced.
-  assert.match(panelSource, /const setFold = \(next: boolean\) => \{[\s\S]*?expanded: next/);
-  assert.match(panelSource, /const toggleFold = \(\) => setFold\(!foldRef\.current\.expanded\);/);
-  assert.match(panelSource, /setEditing\(true\);[\s\S]*?setFold\(true\);/, "opening the editor opens the card through the fold's state");
-  assert.doesNotMatch(panelSource, /setExpanded\(\(value\) => !value\)/, "no fold gesture bypasses the rule's state");
+  assert.match(panelSource, /if \(\(event\.target as HTMLElement\)\.closest\("button"\)\) return/);
+  assert.match(panelSource, /task-progress-heading-row collapsible-card-header/);
+  assert.match(chatWindowSource, /key=\{session\?\.id \?\? "new-session"\}/,
+    "each session remounts its card, resetting the manual fold");
   assert.match(chatWindowSource, /runActive=\{sessionBusy\}/);
 });
 

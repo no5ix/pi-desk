@@ -2,7 +2,6 @@ import { Type } from "typebox";
 import { defineTool, type InlineExtension } from "@earendil-works/pi-coding-agent";
 import {
   advanceTaskPlan,
-  completeUnfinishedTasks,
   createStarterTaskPlan,
   createTaskPlan,
   parseTaskPlanTasks,
@@ -16,7 +15,7 @@ import {
   type TaskPlanStaleness,
 } from "./plan";
 
-const TASK_TRACKER_GUIDANCE = `Every agent run begins with a durable starter plan created automatically from the submitted prompt. Simple requests get one step; checklists and sufficiently complex multi-part requests are seeded with several actionable steps before you start working, so the Task Progress panel does not depend on you remembering to create its initial structure. Inspect that plan immediately. If it does not cover all independently meaningful parts of the request, your first tool call must be update_plan to replace it with a complete plan before reading, running, changing, checking, or delegating anything. Do not collapse a multi-part request into a single generic step. A new agent run automatically starts a fresh plan and appends a durable session entry; earlier plans remain in session history. Do not create another plan for assistant/tool continuation within the same run. Keep the plan current throughout execution. When you finish and verify the active task, call advance_task immediately, before starting the next task; this completes the current step and activates the next pending step. Do not wait until the end of the run or batch several finished steps into one update. Call it once per completed step, including between delegated phases. If the work changes scope, use update_plan to revise the full list. Mark a task blocked with update_plan when progress depends on an unresolved issue or on the user. A task must not remain in_progress while you are actively working on a later task. The host automatically completes remaining pending and in_progress tasks only after a normal successful agent stop, while preserving blocked tasks; failed, aborted, or incomplete runs are not auto-completed. Keep completed plans visible until a new agent run replaces them; never clear a plan automatically when work finishes, and clear it only when the user explicitly asks.`;
+const TASK_TRACKER_GUIDANCE = `Every agent run begins with a durable starter plan created automatically from the submitted prompt. Simple requests get one step; checklists and sufficiently complex multi-part requests are seeded with several actionable steps before you start working, so the Task Progress panel does not depend on you remembering to create its initial structure. Inspect that plan immediately. If it does not cover all independently meaningful parts of the request, your first tool call must be update_plan to replace it with a complete plan before reading, running, changing, checking, or delegating anything. Do not collapse a multi-part request into a single generic step. A new agent run automatically starts a fresh plan and appends a durable session entry; earlier plans remain in session history. Do not create another plan for assistant/tool continuation within the same run. Keep the plan current throughout execution. When you finish and verify the active task, call advance_task immediately, before starting the next task; this completes the current step and activates the next pending step. Do not wait until the end of the run or batch several finished steps into one update. Call it once per completed step, including between delegated phases. If the work changes scope, use update_plan to revise the full list. Mark a task blocked with update_plan when progress depends on an unresolved issue or on the user. A task must not remain in_progress while you are actively working on a later task. Only explicit advance_task or update_plan calls may mark tasks completed. A normal assistant stop is not proof that every step is finished: delegated work may still be running, reports may still be arriving, or the parent may need to review and integrate those reports. Never auto-complete pending or in-progress tasks when a run stops; leave unfinished work visible so the next run can continue it. Keep completed plans visible until a new agent run replaces them; never clear a plan automatically when work finishes, and clear it only when the user explicitly asks.`;
 
 const taskStatus = Type.Union([
   Type.Literal("pending"),
@@ -169,26 +168,9 @@ export function createTaskTrackerExtension(): InlineExtension {
         return { messages: [...event.messages, { role: "user" as const, content: text, timestamp: Date.now() }] };
       });
 
-      // The model should keep the plan current, but it must not be responsible
-      // for remembering one final update_plan call. Only a normal assistant
-      // stop is evidence that the run finished successfully; aborts and errors
-      // deliberately leave unfinished tasks untouched for accurate recovery.
-      pi.on("agent_end", (event, ctx) => {
-        const messages = (event as { messages?: Array<{ role?: string; stopReason?: string }> }).messages ?? [];
-        const lastAssistant = [...messages].reverse().find((message) => message.role === "assistant");
-        if (lastAssistant?.stopReason !== "stop") return;
-
-        const entries = (ctx as TaskTrackerUi | undefined)?.sessionManager?.getEntries?.() ?? [];
-        const currentPlan = taskPlanFromSessionEntries(entries);
-        if (!currentPlan) return;
-
-        const completedPlan = completeUnfinishedTasks(currentPlan);
-        if (!completedPlan) return;
-
-        pi.appendEntry(TASK_TRACKER_SESSION_ENTRY_TYPE, completedPlan);
-        publishedPlan = completedPlan;
-        publishPlan(ctx, completedPlan);
-      });
+      // Task completion is explicit: only advance_task/update_plan can prove a step finished.
+      // An agent stop may only mean it has launched background subagents and is waiting for their
+      // reports, or that it has not finished the remaining work yet. Never infer completion here.
 
       pi.registerTool(defineTool({
         name: "update_plan",
