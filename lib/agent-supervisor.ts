@@ -2199,9 +2199,6 @@ export function buildEvaluatorContinuation(
     "Pi Supervisor: an independent read-only evaluator inspected this conversation. The coordinator is forwarding its instruction below, or a clearly labeled fallback where it supplied none.",
     "",
     instruction,
-    "",
-    `The evaluator's read of the blocker: ${result.reason}`,
-    "Take the step the evaluator named. Where it asks the user the one question, ask it and stop.",
   ].join("\n");
 }
 
