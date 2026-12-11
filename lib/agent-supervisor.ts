@@ -449,7 +449,7 @@ export type SupervisorEvaluationResult =
    *  judge's read. The evaluator is never handed the stop itself — a read-only judge is what makes its
    *  verdict usable as evidence, and every gate (the one-stop budget, a run still in flight, the host's
    *  granted stop) lives in `stopStalledRun`. */
-  | { kind: "blocked"; reason: string; instruction: string | null; intervention?: "stop_run" | "none"; structured?: false }
+  | { kind: "blocked"; reason: string; instruction: string | null; intervention?: "stop_run" | "none"; /** Present only for unstructured prose; prose can guide but never authorize a stop. */ structured?: false }
   /** **No verdict.** The evaluator wrote nothing the coordinator can read as a decision — an empty answer,
    *  a run that never ended, a session that could not be opened, an inspection that failed. The coordinator
    *  sends the worker nothing and ends nothing: an absence of evidence is not a blocker, and it is never
@@ -803,7 +803,7 @@ function finishSupervision(entry: SupervisionEntry, env: SupervisorEnv, reason: 
   cancelFollowUp(entry);
   cancelBlockedWait(entry);
   cancelWorkWatches(entry);
-  entry.evaluationGeneration += 1;
+  entry.evaluationGeneration = (entry.evaluationGeneration ?? 0) + 1;
   entry.pendingEvaluations = [];
   entry.owed = null;
   if (entry.pendingContinuation) {
@@ -1078,7 +1078,7 @@ export function clearAllSupervision(): number {
   const store = supervisionStore();
   const count = store.sessions.size;
   for (const entry of store.sessions.values()) {
-    entry.evaluationGeneration += 1;
+    entry.evaluationGeneration = (entry.evaluationGeneration ?? 0) + 1;
     entry.pendingEvaluations = [];
     cancelFollowUp(entry);
     cancelBlockedWait(entry);
@@ -1959,7 +1959,9 @@ function runSupervisorEvaluator(
   if (entry.evaluatorRunning) {
     entry.pendingEvaluations ??= [];
     const duplicate = entry.pendingEvaluations.some((pending) => pending.kind === trigger.kind);
-    if (!duplicate && entry.pendingEvaluations.length < 8) {
+    if (duplicate) {
+      env.log(`[supervisor] ${shortSession(entry.host.sessionId)}: an equivalent ${trigger.kind} escalation is already queued; the duplicate was ignored.`);
+    } else if (entry.pendingEvaluations.length < 8) {
       entry.pendingEvaluations.push(trigger);
       env.log(`[supervisor] ${shortSession(entry.host.sessionId)}: an evaluator is already running; queued the ${trigger.kind} escalation.`);
     } else {
