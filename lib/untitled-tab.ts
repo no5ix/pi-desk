@@ -2,11 +2,12 @@
  * The tab bar's temp file (`Untitled-1`) and the folder-picking URLs.
  *
  * A temp file is a buffer with no path: the shell owns the tab, the viewer owns
- * the buffer, and `Cmd/S+S` writes it where the user points (VS Code's
- * behaviour, in the app's own native save panel). The numbering rules live here
- * so they are testable without rendering: the next index is **one past the
- * highest tab that exists**, so closing `Untitled-1` while `Untitled-2` is open
- * does not hand the same name to two tabs.
+ * the buffer, and `Cmd/S+S` writes it where the reader points — the app's own
+ * folder window, then the app's own name field, then the server's write (see
+ * `lib/save-untitled-file.ts`). The numbering rules live here so they are testable
+ * without rendering: the next index is **one past the highest tab that exists**, so
+ * closing `Untitled-1` while `Untitled-2` is open does not hand the same name to two
+ * tabs.
  */
 
 /** The name's prefix, as the tab shows it. */
@@ -97,23 +98,3 @@ export function stripFileListParam(search: string): string {
   return query ? `?${query}` : "";
 }
 
-/**
- * A browser's way out for a buffer it cannot write to a folder: a download of
- * the text. The desktop shell uses the native save panel instead
- * (`selectSavePathNative` + `/api/desktop/save`), which is the one that puts
- * the file where the user chose.
- */
-export function saveTextThroughBrowser(fileName: string, text: string): void {
-  const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = fileName;
-  anchor.rel = "noopener noreferrer";
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
-  // The download takes the bytes with the click; revoking later would only
-  // leak the object URL.
-  window.setTimeout(() => URL.revokeObjectURL(url), 1_000);
-}

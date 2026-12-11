@@ -237,12 +237,17 @@ interface Props {
    * A buffer with no path on disk (the `Untitled-1` tab). Nothing is read,
    * watched, diffed or auto-saved: the buffer **is** the document, the view
    * opens in the editor, and Cmd/S+S asks the shell to write the buffer where
-   * the user points — the OS save panel, like the editor the tab imitates.
+   * the reader points — the app's own folder window, then its own name field,
+   * then the server's write, never an operating system sheet.
    */
   untitled?: boolean;
   /** The tab's own name (`Untitled-1`), shown where a file shows its path. */
   untitledName?: string;
-  /** The shell's "Save As": native panel, write, tell us whether it happened. */
+  /**
+   * The shell's "Save As": the app's two windows, the write, and the answer to
+   * "was it written?" — `false` while a window is still open is the truth, and
+   * the buffer keeps its unsaved mark through it.
+   */
   onSaveAs?: () => Promise<boolean>;
   /**
    * The shell's **write** for a document the server cannot reach: the file the
@@ -262,7 +267,8 @@ interface Props {
   /**
    * What the shell's write is called, in the reader's language.
    *
-   * A scratch buffer's write opens the OS panel and picks a place, and the word for
+   * A scratch buffer's write opens the app's folder window and its name field and
+   * picks a place, and the word for
    * that is "Save As". A file the browser picked, on a browser that handed over a
    * handle, writes that file where it lies, and the word for that is "Save" — a
    * control that says "Save As" while it overwrites the open file teaches the
@@ -2218,9 +2224,10 @@ function TextFileViewer({
   }, [filePath, fetchContent, setDraftAndDirty]);
 
   /**
-   * The temp file's save: the shell opens the OS panel and writes the buffer
-   * (it owns the tabs, and a saved temp file becomes a file tab). The buffer
-   * stays on a cancel — nothing was written, and a document that empties
+   * The temp file's save: the shell opens the app's folder window, then its name
+   * field, then writes the buffer through the server (it owns the tabs, and the
+   * saved temp file becomes the file's tab, so the editor on screen is the file).
+   * The buffer stays on a cancel — nothing was written, and a document that empties
    * itself when the dialog is dismissed is a lost afternoon.
    */
   /**

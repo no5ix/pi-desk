@@ -56,7 +56,7 @@ test("the strip's menu offers a terminal, a file, a folder and a temp file", () 
   assert.match(appShell, /setWebFolder\(\{ newTab: options\.newTab === true \}\)/, "the web's folder window remembers which gesture opened it");
 });
 
-test("a temp file is created un-named, edited, and written where the OS panel points", () => {
+test("a temp file is created un-named, edited, and written through the app's own windows", () => {
   const open = block("const handleNewUntitledFile = useCallback", "const handleSaveUntitledAs", "the temp file's open");
   // The number is counted by tab **id**, and the id is minted in its own callback, so
   // the two halves of the rule are read where they live.
@@ -78,31 +78,50 @@ test("a temp file is created un-named, edited, and written where the OS panel po
 
   const save = block("const handleSaveUntitledAs = useCallback", "const handleOpenFileFromComputer", "the temp file's save");
   assert.match(save, /const buffer = tab\.draft \?\? "";/, "the shell writes the editor's buffer, mirrored through onDraftChange");
-  assert.match(save, /const destPath = await selectSavePathNative\(\{ defaultPath: tab\.label \}\)/, "the OS **save** panel, pre-named for the buffer");
-  assert.match(save, /await writeTextFileNative\(destPath, buffer\)/, "the write goes through the desktop route");
-  assert.match(save, /if \(!destPath\) return false;/, "a cancel keeps the buffer — a document that empties itself is a lost afternoon");
+  // The window that answers "where?" is the app's own folder window, on the desktop and
+  // in the browser alike. The OS panel is what used to answer, and it cost the page two
+  // things: the reader's keyboard went to Finder (or Explorer), and a browser never
+  // reports the folder it picked, so the saved tab carried a name and no path the editor
+  // could open back. The app's window reads the server's disk, so its answer is a path.
+  assert.match(save, /setSaveTargetPick\(\{ tabId, buffer, suggestedName: suggestedSaveFileName\(tab\) \}\)/,
+    "the app's folder window opens, carrying the tab, its buffer and a name built from the buffer's syntax");
+  assert.doesNotMatch(save, /selectSavePathNative|pickNativeSaveTarget|showSaveFilePicker|saveTextThroughBrowser|writeTextFileNative/,
+    "no operating system sheet on any surface: not the native panel, not the browser's picker, not a download");
   // The tab is converted, not replaced. Closing the temp tab took the buffer with it —
   // the buffer lived in the tab being deleted — and the tab opened for the new path
   // carried none of it and had to read a path nothing had granted: the editor emptied
   // itself the moment the reader saved. Keeping the tab id keeps the tab, its editor
   // document, the caret and the undo stack, and carries the buffer onto the path.
-  assert.match(save, /convertUntitledTabToFile\(tabId, targetPath, buffer\);/,
-    "the temp tab becomes the file's tab in place, carrying the buffer");
   assert.doesNotMatch(save, /prev\.filter\(\(item\) => item\.id !== tabId\)/,
     "no close-and-reopen on a save: that is the flow that emptied the editor");
-  assert.match(save, /const authorized = await authorizePickedPath\(destPath\)\.catch\(\(\) => null\);[\s\S]*?const targetPath = authorized\?\.path \?\? destPath;/,
-    "the path the OS panel pointed at is granted through the desktop route before the tab names it");
+  assert.match(save, /recallWebSaveHandle\(tabId\)[\s\S]*?await writeWithHandle\(chosen, buffer\)/,
+    "the one case with no window: a file this page already holds a handle for is written where it lies");
+  assert.match(save, /return false;\n\s*\}, \[fileTabs, markSaveHandleLive, translate\]\);/,
+    "the gesture is not finished when this returns: the window's commit writes, so the buffer keeps its unsaved mark here");
+  // The folder the window named is adopted the way every other folder in the app is:
+  // `/api/cwd/validate` probes it (macOS TCC refuses Desktop, Documents, Downloads) and
+  // grants it to the file routes. A refusal is reported in the window, not in a notice,
+  // because the reader goes up a level and picks again.
+  const folder = appShell.slice(appShell.indexOf("const handleSaveTargetSelect = useCallback("));
+  assert.match(folder, /chooseProjectDirectory\(directory\)/, "the folder is validated and granted before anything is written");
+  assert.match(folder, /setSaveTargetError\(picked\.reason\)/, "a refused folder is said in the window");
+  assert.match(folder, /setSaveNamePrompt\(\{[\s\S]*?directory: picked\.cwd,[\s\S]*?suggestedName: request\.suggestedName,/, "and only an accepted folder opens the name window, with the request intact");
+  const named = block("const handleSaveNamed = useCallback", "  /**\n   * A folder becomes the folder the **panel** shows.", "the name window's commit");
+  assert.match(named, /isSaveableFileName\(trimmed\)/, "an unbuildable name is refused in the field");
+  assert.match(named, /const targetPath = joinFilePath\(request\.directory, trimmed\);/, "the path is joined from the folder the server reported");
+  assert.match(named, /serverFileExists\(targetPath\)/, "a name the folder already holds is asked about before the write");
+  assert.match(named, /setSaveNameExists\(true\);[\s\S]*?files\.saveFileNameExists/, "and the commit becomes an overwrite, said in the window");
+  assert.match(named, /const buffer = fileTabs\.find\(\(item\) => item\.id === request\.tabId\)\?\.draft \?\? request\.buffer;/,
+    "the bytes written are the tab's buffer now, not the snapshot the Save gesture captured");
+  assert.match(named, /writeBufferToServerFile\(targetPath, buffer, \{ overwrite: options\.overwrite === true \}\)/, "the write is the editor's own write route");
+  assert.match(named, /convertUntitledTabToFile\(request\.tabId, targetPath, buffer, \{ written: true \}\);/,
+    "the temp tab becomes the file's tab in place: the editor on screen is the file that was just saved");
+  assert.match(named, /files\.saveFailed/, "a refusal is said in the app's words, and the window stays open");
   // The web, in the order the browser allows: a handle the save panel already
-  // gave this tab writes with no dialog; `showSaveFilePicker` is the OS panel
-  // where it exists (Chromium); the download is the fallback (Safari, Firefox),
-  // and the notice says which happened.
-  assert.match(save, /if \(!desktopMode\) \{[\s\S]*?recallWebSaveHandle\(tabId\)[\s\S]*?await writeWithHandle\(chosen, buffer\)/,
-    "the web's second save writes through the handle the panel gave — no dialog, the file the user chose");
-  assert.match(save, /supportsNativeSaveDialog\(\)[\s\S]*?pickNativeSaveTarget\(tab\.label\)/, "the web's first save opens the OS save panel where the browser has one");
-  assert.match(save, /if \(!target\) return false;/, "a cancelled panel keeps the buffer on the web too");
-  assert.match(save, /rememberWebSaveHandle\(tabId, target\.handle\);[\s\S]*?\{ \.\.\.(item|tab), label: target\.fileName, persistence: "browser-file-handle" as const \}/,
-    "the tab takes the name the user chose, so it reads as that file");
-  assert.match(save, /saveTextThroughBrowser\(tab\.label, buffer\);/, "and where no picker exists, a download, said plainly");
+  // gave this tab writes with no dialog; the app's windows answer everywhere else,
+  // and the notice says what happened.
+  assert.match(save, /recallWebSaveHandle\(tabId\)/, "the handle from the browser's picker is remembered per tab");
+  assert.match(save, /markSaveHandleLive\(tabId\)/, "and the tab is marked writable while the page holds it");
 
   // The viewer owns the buffer. A temp tab fetches nothing, watches nothing,
   // auto-saves nothing, and is editable with no path and no extension.
@@ -129,8 +148,8 @@ test("a temp file is created un-named, edited, and written where the OS panel po
     "and the editor's own Ctrl+S routes the same way");
   assert.match(fileViewer, /const canEdit = !compareWith\n?\s*&& \(untitled \|\| \(!isBinary && !isDeletedDiff && isEditableExtension\(filePath\)\)\);/, "a nameless buffer is editable: there is no extension to refuse it, and a comparison tab is read-only, so it opens no second draft of its left file");
 
-  const saver = block("const handleSaveUntitledAs = useCallback", "const handleOpenFileFromComputer = useCallback", "the Save As callback");
-  assert.match(saver, /convertUntitledTabToFile\(tabId, targetPath, buffer\);/,
+  const saver = block("const handleSaveNamed = useCallback", "  /**\n   * A folder becomes the folder the **panel** shows.", "the name window's commit");
+  assert.match(saver, /convertUntitledTabToFile\(request\.tabId, targetPath, buffer, \{ written: true \}\);/,
     "and on every surface the answer is the same tab, converted: the file's tab, holding the buffer that was typed");
   const viewer = block("<FileViewer\n          key=", "watchEnabled={rightPanelOpen}", "the viewer's props");
   assert.match(viewer, /onSaveAs=\{needsSaveTarget\(persistenceForTab\(editorTab\), hasDocumentTarget\(editorTab\)\)\n\s*\? \(\) => handleSaveUntitledAs\(editorTab\.id\)\n\s*: undefined\}/,

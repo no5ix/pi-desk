@@ -6883,6 +6883,72 @@ html.dark {
   animation: native-modal-out var(--dur-base) var(--ease-sheet) both;
 }
 
+/* The window's top edge, the line the Settings dialog wears (`.settings-dialog-surface`
+   is outlined in `var(--border)`, and on a dark theme that reads as a light line along
+   the top). The folder window kept no line at all, so the two dialogs sitting beside
+   each other read as two different kinds of surface: the sheet the user is choosing a
+   folder in looked sunken next to Settings. Only the top edge is added — the window's
+   shadow is still its edge on the other three sides, and the blocks inside it are still
+   told apart by tone. The inline styles on the panel switch every border off, so this
+   one edge is the rule that has to outspecify them. */
+.directory-picker-panel {
+  border-top: var(--hairline) solid var(--border) !important;
+}
+
+/* The temp file's name window (components/SaveFileNameDialog.tsx): the trust dialog's
+   frame, one row for the folder it lands in, one field for the name. The field is the
+   window's only control, so it takes the editor's mono ink — the name that ends up in
+   the tab's header and on the disk, read in the face the app shows paths in. */
+.save-name-field {
+  display: grid;
+  gap: 6px;
+  margin-top: 12px;
+}
+
+.save-name-field-label {
+  color: var(--text-muted);
+  font-size: var(--fs-caption);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.save-name-input {
+  min-width: 0;
+  padding: 8px 10px;
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: var(--fs-body);
+}
+
+.save-name-input:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.save-name-input[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
+.save-name-folder {
+  margin-top: 6px;
+}
+
+.save-name-error {
+  margin: 10px 0 0;
+  color: var(--danger);
+  font-size: var(--fs-small);
+  line-height: 1.5;
+}
+
+@media (max-width: 640px) {
+  .save-name-input {
+    font-size: 16px;
+  }
+}
+
 /* The folder window's two columns. The rail is a native panel's sidebar — the folders
    people mean (Home, Documents, Desktop, Downloads), the folders pinned here, the folders
    taken here — and the list keeps its own toolbar. A phone folds the rail above the list.

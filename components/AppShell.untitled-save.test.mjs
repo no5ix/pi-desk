@@ -42,7 +42,7 @@ test("saving a temp file converts the tab in place; the tab id survives", () => 
   assert.match(block, /label: getFileName\(filePath\)/, "its row becomes the file's name");
   assert.match(block, /kind: undefined/, "it stops being a temp buffer");
   assert.match(block, /draft: buffer/, "and keeps the reader's own words");
-  assert.match(block, /dirty: true/, "a panel-panel save is not the app's write, so the tab keeps its unsaved mark");
+  assert.match(block, /dirty: !options\.written/, "the unsaved mark follows whose write landed — the app's own write leaves the disk holding the buffer, an unverifiable panel write does not");
   assert.match(block, /initialDisplayMode: "edit" as const/, "and stays in the editor, not the preview");
 });
 
@@ -53,27 +53,45 @@ test("a tab with no path is keyed by its id, so the model and the caret stay", (
   // exact moment of the save.
   const block = body("handleSaveUntitledAs");
   assert.match(block, /tab\.draft \?\? ""/, "the bytes saved are the buffer the reader typed");
-  assert.match(block, /convertUntitledTabToFile\(tabId, targetPath, buffer\)/, "the tab is converted, with that buffer");
   assert.doesNotMatch(block, /closeFileTab\(/, "the tab is not closed — that is what emptied the editor");
   assert.doesNotMatch(block, /openFileTab\(/, "and no second tab for the new path is opened");
+  const named = body("handleSaveNamed");
+  assert.match(named, /convertUntitledTabToFile\(request\.tabId, targetPath, buffer, \{ written: true \}\)/,
+    "the tab is converted, with that buffer, once the window's write has landed");
+  assert.doesNotMatch(named, /closeFileTab\(/, "the write converts the reader's tab; it never closes it");
 });
 
-test("the desktop save authorizes the picked path before it writes", () => {
-  const block = body("handleSaveUntitledAs");
-  assert.match(block, /authorizePickedPath/, "the folder the panel chose is granted to the file routes");
-  assert.match(block, /writeTextFileNative/, "and the bytes go out through the desktop writer");
-  assert.match(block, /files\.saveFailed/, "a refusal is said in the app's words");
+test("the folder the app's window chose is validated and granted before the write", () => {
+  // The app's own folder window answers the question the OS panel used to answer, so the
+  // answer is a path on the server's computer — and a path is only usable once the file
+  // routes are granted it. `/api/cwd/validate` is the probe the folder window already
+  // answers for "Open Folder…" (it also names the macOS TCC refusals), and a refusal is
+  // reported inside the window so the reader picks another folder.
+  const block = body("handleSaveTargetSelect");
+  assert.match(block, /chooseProjectDirectory\(directory\)/, "the picked folder is validated and granted");
+  assert.match(block, /setSaveTargetError\(picked\.reason\)/, "a refusal stays in the window");
+  assert.match(block, /rememberValidatedFolder\(picked\.cwd\)/, "the accepted folder is remembered");
+  assert.match(block, /directory: picked\.cwd/, "and the window's own path, not the click's, is the one written into");
+  assert.match(block, /setSaveNamePrompt\(/, "the name window is the next step");
 });
 
-test("a browser-picked document saves back to the same file, and asks when it cannot", () => {
+test("the name window refuses a name the folder holds, and writes on the reader's word", () => {
+  const block = body("handleSaveNamed");
+  assert.match(block, /isSaveableFileName\(trimmed\)/, "a name the disk cannot hold is refused in the field");
+  assert.match(block, /files\.saveFileNameEmpty|files\.saveFileNameInvalid/, "in the app's words");
+  assert.match(block, /serverFileExists\(targetPath\)/, "an existing file is never replaced on a first press");
+  assert.match(block, /setSaveNameExists\(true\)/, "and the commit becomes the overwrite the reader then chooses");
+  assert.match(block, /writeBufferToServerFile\(targetPath, request\.buffer/, "the write is the editor's write route: the file lands where the app can read it back");
+  assert.match(block, /files\.saveFailed/, "a refusal is reported and the window stays open");
+  assert.match(block, /files\.savedTo/, "and the success names the file");
+});
+
+test("a browser-picked document with a live handle saves back to the same file, with no window", () => {
   const block = body("handleSaveUntitledAs");
   assert.match(block, /recallWebSaveHandle\(tabId\)/, "the handle from the open sheet is remembered per tab");
   assert.match(block, /writeWithHandle\(chosen, buffer\)/, "and a save goes straight to that file, with no dialog");
-  assert.match(block, /supportsNativeSaveDialog\(\)/, "everywhere else the browser is asked for a target");
-  assert.match(block, /pickNativeSaveTarget\(tab\.label\)/, "where the browser has a directory handle, the panel is asked for one");
-  assert.match(block, /rememberWebSaveHandle\(tabId, target\.handle\)/, "and the answer is remembered, so the next save does not ask");
-  assert.match(block, /saveTextThroughBrowser\(tab\.label, buffer\)/, "where it has none, the save is a download the reader can see");
-  assert.match(block, /files\.downloadedTo/, "and the app says which");
+  assert.match(block, /markSaveHandleLive\(tabId\)/, "the tab stays marked writable while the page holds the grant");
+  assert.match(block, /files\.saveFailed/, "a handle that died is reported, and the folder window is the next step");
 });
 
 test("a new temp file is named by its id, not by the translated label", () => {

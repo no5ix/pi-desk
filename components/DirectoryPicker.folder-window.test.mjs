@@ -117,6 +117,13 @@ test("a phone folds the rail above the list, and the blocks are told apart by co
   // control is a filled chip. Asked after a screenshot — the panel's outlines read as a grid.
   assert.ok(!picker.includes("var(--hairline) solid var(--border)"), "the window and its controls keep no outline");
   assert.match(picker, /border: 0,/, "the inline styles switch every border off");
+  // The one line the window does wear is its **top edge**, the same line the Settings
+  // dialog's surface carries: asked after a dark-theme screenshot, because the folder
+  // window sat next to Settings looking like a lesser surface. The inline styles keep
+  // every border off, so this edge is declared in CSS, with the specificity that
+  // outspecifies them; the other three sides stay the shadow's business.
+  assert.match(css, /\.directory-picker-panel \{\n\s*border-top: var\(--hairline\) solid var\(--border\) !important;\n\}/,
+    "the panel's top edge is the Settings dialog's line, in both themes");
   for (const selector of [".directory-picker-filter", ".directory-picker-toggle", ".directory-picker-toolbar .app-select-trigger"]) {
     assert.doesNotMatch(rule(selector), /border: var\(--hairline\)/, `${selector} is a chip, not an outlined box`);
   }

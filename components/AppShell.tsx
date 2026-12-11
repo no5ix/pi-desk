@@ -181,10 +181,7 @@ import {
 } from "@/lib/ai-merge-session";
 import {
   forgetWebSaveHandle,
-  pickNativeSaveTarget,
   recallWebSaveHandle,
-  rememberWebSaveHandle,
-  supportsNativeSaveDialog,
   writeWithHandle,
 } from "@/lib/browser-save";
 import { closeEditorDocumentsNotIn, reportEditorDocumentText } from "@/lib/editor/model-registry";
@@ -200,15 +197,22 @@ import type { AgentMergeOutcome, AgentRebaseOutcome } from "@/lib/git/types";
 import {
   buildProjectTabUrl,
   nextUntitledIndex,
-  saveTextThroughBrowser,
   stripFileListParam,
   untitledIndexOfTabId,
   untitledTabId,
   UNTITLED_DEFAULT_LANGUAGE,
 } from "@/lib/untitled-tab";
 import { chooseProjectDirectory } from "@/lib/project-directory-pick";
+import {
+  isSaveableFileName,
+  serverFileExists,
+  suggestedSaveFileName,
+  writeBufferToServerFile,
+} from "@/lib/save-untitled-file";
+import { joinFilePath } from "@/lib/file-paths";
 import { AppPopoverMenu, type AppPopoverMenuItem } from "./AppPopoverMenu";
 import { DirectoryPicker } from "./DirectoryPicker";
+import { SaveFileNameDialog } from "./SaveFileNameDialog";
 import { useAnchoredMenu } from "@/hooks/useAnchoredMenu";
 import { getSessionFamily, isHiddenRelation, sideChatTitle } from "@/lib/session-family";
 import { createSideChat, deleteSideChat } from "@/lib/side-chat-client";
@@ -827,6 +831,22 @@ export function AppShell() {
   const [webFilePick, setWebFilePick] = useState(false);
   const [webFilePickBusy, setWebFilePickBusy] = useState(false);
   const [webFilePickError, setWebFilePickError] = useState<string | null>(null);
+  /**
+   * The temp file's save, in its two windows: the app's folder window (which
+   * folder), then the name window (what the file is called). The folder window's
+   * request carries the tab and its buffer, because the windows close and reopen
+   * and the bytes must survive both — the buffer lives on the tab, and a tab is
+   * never rewritten by a dialog the reader cancelled.
+   */
+  const [saveTargetPick, setSaveTargetPick] = useState<{ tabId: string; buffer: string; suggestedName: string } | null>(null);
+  const [saveTargetBusy, setSaveTargetBusy] = useState(false);
+  const [saveTargetError, setSaveTargetError] = useState<string | null>(null);
+  /** The name window: the folder it validated, plus the same request. */
+  const [saveNamePrompt, setSaveNamePrompt] = useState<{ tabId: string; buffer: string; directory: string; suggestedName: string } | null>(null);
+  const [saveNameBusy, setSaveNameBusy] = useState(false);
+  const [saveNameError, setSaveNameError] = useState<string | null>(null);
+  /** The folder holds a file with the typed name, so the commit becomes "Save over it". */
+  const [saveNameExists, setSaveNameExists] = useState(false);
   const fileListParamAppliedRef = useRef(false);
   const topBarRef = useRef<HTMLDivElement>(null);
   /**
@@ -3931,7 +3951,8 @@ export function AppShell() {
 
   /**
    * A temp file (`Untitled-1`): a buffer with no path, opened in the editor,
-   * that `Cmd/S+S` writes where the OS panel points. Nothing is asked for on
+   * that `Cmd/S+S` writes where the reader points — the app's own folder window,
+   * then its own name field, then the server's write. Nothing is asked for on
    * the way in — naming a file before it has a single character is the part of
    * the old "New File…" flow that made it a save dialog, not a scratch pad.
    */
@@ -3956,21 +3977,29 @@ export function AppShell() {
 
 
   /**
-   * The temp file's `Cmd/S+S`. Desktop: the OS **save** panel, then a write of
-   * the buffer (`/api/desktop/save`, desktop-token gated) — and the temp tab
-   * becomes the file tab for the file that now exists, so the tab bar, the
-   * dirty dot and the reader all follow the file.
+   * The temp file's `Cmd/S+S`: the app's own folder window, the app's own name
+   * field, then the server's write — on the desktop and in the browser alike.
    *
-   * Web, in the order the browser allows: a file the save panel already chose
-   * this session is written **through its handle** (no panel, the file in the
-   * folder the user picked); otherwise `showSaveFilePicker` opens the OS save
-   * panel and the tab takes the chosen name; where no picker exists (Safari,
-   * Firefox) the buffer leaves through the browser's downloads, and the notice
-   * says so, because "Saved" pointing at a file the user cannot find is a
-   * smaller version of the same bug as losing the buffer. No browser reports
-   * where a download landed, and a `FileSystemFileHandle` never names its
-   * directory, so a web-saved tab carries the **filename** and not the path —
-   * the desktop tab, which knows the path, is the one that shows one.
+   * This used to be the operating system's gesture. The desktop shell opened the
+   * native save panel (`selectSavePathNative` + `/api/desktop/save`) and Chromium
+   * opened `showSaveFilePicker`, so saving a scratch buffer pushed Finder (or
+   * Explorer) in front of the page: another app's window, with the keyboard, and an
+   * answer the page only half learns — a browser never reports the folder it picked,
+   * which is why a web-saved tab carried a name and no path the editor could open.
+   *
+   * The app already owns the window that answers this: `components/DirectoryPicker`
+   * reads the **server's** folders, so its answer is a real path, and the folder is
+   * granted to the file routes by the same `/api/cwd/validate` probe "Open Folder…"
+   * uses (`chooseProjectDirectory`). A folder is not a file, so the window has a
+   * second step — `components/SaveFileNameDialog` asks the name, prefilled with the
+   * one the buffer's syntax implies — and the write is the ordinary editor write
+   * (`PUT /api/files/<path>`). That is what makes the end of the gesture what the
+   * reader asked for: the tab is converted in place into the **file's** tab, so the
+   * editor on screen is the saved file, the header gains its path, and the next
+   * `Cmd/S+S` writes the same file.
+   *
+   * A document this page already holds a handle for is the one case with no window:
+   * the browser's picked file is written back where it lies, with no dialog.
    *
    * A cancel keeps the buffer: a document that empties itself when a dialog is
    * dismissed is a lost afternoon.
@@ -3988,7 +4017,13 @@ export function AppShell() {
    * One file, one tab: a tab that already had this path open is the duplicate, and the
    * tab the reader is looking at — the one that just saved — is the one that stays.
    */
-  const convertUntitledTabToFile = useCallback((tabId: string, filePath: string, buffer: string) => {
+  const convertUntitledTabToFile = useCallback((
+    tabId: string,
+    filePath: string,
+    buffer: string,
+    /** The app wrote these bytes itself (`PUT /api/files/<path>`), so the disk already holds them. */
+    options: { written: boolean } = { written: false },
+  ) => {
     const fileTabId = `file:${filePath}`;
     setFileTabs((prev) => {
       const withoutStale = prev.some((tab) => tab.id === fileTabId && tab.id !== tabId)
@@ -4006,7 +4041,11 @@ export function AppShell() {
           browserPicked: undefined,
           persistence: "workspace-file" as const,
           draft: buffer,
-          dirty: true,
+          // Whose write was this? The app's own write leaves the disk holding the
+          // buffer, so the tab is clean and the tab bar stops claiming a save that
+          // happened. A write this app could not verify (an operating system panel)
+          // keeps the unsaved mark, which is what it has always done.
+          dirty: !options.written,
           initialDisplayMode: "edit" as const,
         }
         : tab));
@@ -4022,73 +4061,34 @@ export function AppShell() {
     const tab = fileTabs.find((item) => item.id === tabId);
     if (tab?.kind !== "untitled") return false;
     const buffer = tab.draft ?? "";
-    if (!desktopMode) {
-      const chosen = recallWebSaveHandle(tabId);
-      if (chosen) {
-        // "Save" of a file this panel already chose: straight to it, no dialog.
-        try {
-          await writeWithHandle(chosen, buffer);
-          // The handle writes the file the browser named, and the tab is that file
-          // for as long as this page holds the grant: the header says the name, and
-          // the next Cmd/S+S writes the same bytes to the same place.
-          setFileTabs((prev) => prev.map((item) => (item.id === tabId
-            ? { ...item, label: chosen.name, persistence: "browser-file-handle" as const }
-            : item)));
-          markSaveHandleLive(tabId);
-          appNotify.success({ message: translate("files.savedTo", { name: chosen.name }) });
-          return true;
-        } catch (error) {
-          // The file moved, the tab lost the grant, the disk refused: ask again.
-          appNotify.warning({ message: translate("files.saveFailed", { message: errorMessage(error) }) });
-        }
+    const chosen = recallWebSaveHandle(tabId);
+    if (chosen) {
+      // "Save" of a file this panel already chose: straight to it, no dialog.
+      try {
+        await writeWithHandle(chosen, buffer);
+        // The handle writes the file the browser named, and the tab is that file
+        // for as long as this page holds the grant: the header says the name, and
+        // the next Cmd/S+S writes the same bytes to the same place.
+        setFileTabs((prev) => prev.map((item) => (item.id === tabId
+          ? { ...item, label: chosen.name, persistence: "browser-file-handle" as const }
+          : item)));
+        markSaveHandleLive(tabId);
+        appNotify.success({ message: translate("files.savedTo", { name: chosen.name }) });
+        return true;
+      } catch (error) {
+        // The file moved, the tab lost the grant, the disk refused: ask for a folder.
+        appNotify.warning({ message: translate("files.saveFailed", { message: errorMessage(error) }) });
       }
-      if (supportsNativeSaveDialog()) {
-        try {
-          const target = await pickNativeSaveTarget(tab.label);
-          if (!target) return false;
-          await writeWithHandle(target.handle, buffer);
-          rememberWebSaveHandle(tabId, target.handle);
-          markSaveHandleLive(tabId);
-          // The tab is the file the user named: the label follows the panel, and
-          // the next `Cmd/S+S` writes the same file without asking.
-          setFileTabs((prev) => prev.map((item) => (item.id === tabId
-            ? { ...item, label: target.fileName, persistence: "browser-file-handle" as const }
-            : item)));
-          appNotify.success({ message: translate("files.savedToFile", { name: target.fileName }) });
-          return true;
-        } catch (error) {
-          appNotify.error({ message: translate("files.saveFailed", { message: errorMessage(error) }) });
-          return false;
-        }
-      }
-      saveTextThroughBrowser(tab.label, buffer);
-      appNotify.success({ message: translate("files.downloadedTo", { name: tab.label }) });
-      return true;
     }
-    try {
-      const { authorizePickedPath, selectSavePathNative, writeTextFileNative } = await import("@/lib/desktop-native");
-      const destPath = await selectSavePathNative({ defaultPath: tab.label });
-      if (!destPath) return false;
-      await writeTextFileNative(destPath, buffer);
-      // The OS panel points anywhere on this computer, and the file routes answer only
-      // for folders they have been granted. `/api/desktop/open-path` is the grant the
-      // "Open File…" row already uses; without it the tab would name a file its own
-      // read is refused, which is how saving produced an empty editor.
-      const authorized = await authorizePickedPath(destPath).catch(() => null);
-      const targetPath = authorized?.path ?? destPath;
-      // The tab **keeps its id** and becomes the file's tab. The old flow deleted this
-      // tab and opened a new one: the buffer lived only in the tab being deleted, the
-      // new tab carried none of it, and its text had to come back from a read of a path
-      // nothing had authorized. Keeping the id keeps the tab, the editor's document,
-      // the caret and the undo stack, and carries the buffer onto the new path.
-      convertUntitledTabToFile(tabId, targetPath, buffer);
-      appNotify.success({ message: translate("files.savedTo", { name: getFileName(targetPath) || targetPath }) });
-      return true;
-    } catch (error) {
-      appNotify.error({ message: translate("files.saveFailed", { message: errorMessage(error) }) });
-      return false;
-    }
-  }, [convertUntitledTabToFile, desktopMode, fileTabs, markSaveHandleLive, translate]);
+    // The app's own folder window, on every surface. No Finder, no Explorer, no
+    // `showSaveFilePicker` sheet, and an answer this app can act on: a path on the
+    // server's computer, which is the only kind of path the editor can open back.
+    setSaveTargetError(null);
+    setSaveTargetPick({ tabId, buffer, suggestedName: suggestedSaveFileName(tab) });
+    // The write is the window's own commit, so this answer is "not written yet": the
+    // viewer keeps the buffer and its unsaved mark, which is the truth of the moment.
+    return false;
+  }, [fileTabs, markSaveHandleLive, translate]);
 
   /**
    * The write for a document the server cannot reach: a file the browser picked,
@@ -4203,6 +4203,90 @@ export function AppShell() {
     setWebFilePick(false);
     handleOpenFile(filePath, getFileName(filePath) || filePath);
   }, [handleOpenFile]);
+
+  /**
+   * The save's folder window answered. The folder is taken the way every other
+   * folder in the app is: `/api/cwd/validate` probes it (macOS TCC refuses Desktop,
+   * Documents and Downloads) and grants it to the file routes, and a refusal is
+   * reported **in the window** so the reader goes up a level and picks again. Only a
+   * folder the server accepted opens the name window.
+   */
+  const handleSaveTargetSelect = useCallback(async (directory: string) => {
+    const request = saveTargetPick;
+    if (!request) return;
+    setSaveTargetBusy(true);
+    setSaveTargetError(null);
+    const picked = await chooseProjectDirectory(directory);
+    setSaveTargetBusy(false);
+    if (picked.status !== "picked") {
+      setSaveTargetError(picked.reason);
+      return;
+    }
+    rememberValidatedFolder(picked.cwd);
+    setSaveTargetPick(null);
+    setSaveNameError(null);
+    setSaveNameExists(false);
+    setSaveNamePrompt({
+      tabId: request.tabId,
+      buffer: request.buffer,
+      directory: picked.cwd,
+      suggestedName: request.suggestedName,
+    });
+  }, [rememberValidatedFolder, saveTargetPick]);
+
+  /**
+   * The name window answered. The order is the reader's own: an unusable name is
+   * refused in the field, a name the folder already holds is reported and turns the
+   * commit into "Save over it" (nothing is replaced on a first press), and only then
+   * does the write go out. The path is joined from the folder the **server** reported,
+   * with the app's own separator rule.
+   *
+   * On a write that landed, the tab is converted in place: the editor that was showing
+   * `Untitled-1` is now the file's editor, with its path in the header, its document
+   * and caret intact, and auto save able to reach it — the point of saving at all.
+   */
+  const handleSaveNamed = useCallback(async (name: string, options: { overwrite: boolean }) => {
+    const request = saveNamePrompt;
+    if (!request) return;
+    const trimmed = name.trim();
+    if (!trimmed) {
+      setSaveNameExists(false);
+      setSaveNameError(translate("files.saveFileNameEmpty"));
+      return;
+    }
+    if (!isSaveableFileName(trimmed)) {
+      setSaveNameExists(false);
+      setSaveNameError(translate("files.saveFileNameInvalid"));
+      return;
+    }
+    const targetPath = joinFilePath(request.directory, trimmed);
+    // The bytes are the tab's buffer **now**, not the snapshot the Save gesture
+    // captured: the modal window keeps the editor from typing, and a tab reopened in
+    // another column can still have moved. The newest words are the ones that land.
+    const buffer = fileTabs.find((item) => item.id === request.tabId)?.draft ?? request.buffer;
+    setSaveNameBusy(true);
+    setSaveNameError(null);
+    try {
+      if (!options.overwrite && await serverFileExists(targetPath)) {
+        setSaveNameExists(true);
+        setSaveNameError(translate("files.saveFileNameExists", { name: trimmed }));
+        return;
+      }
+      const written = await writeBufferToServerFile(targetPath, buffer, { overwrite: options.overwrite === true });
+      if (!written.ok) {
+        setSaveNameExists(written.code === "CONFLICT");
+        setSaveNameError(translate("files.saveFailed", { message: written.message }));
+        return;
+      }
+      // The tab **keeps its id** and becomes the file's tab: the document on screen is
+      // the saved file, so the reader never types a second time into an empty editor.
+      convertUntitledTabToFile(request.tabId, targetPath, buffer, { written: true });
+      appNotify.success({ message: translate("files.savedTo", { name: trimmed }) });
+      setSaveNamePrompt(null);
+    } finally {
+      setSaveNameBusy(false);
+    }
+  }, [convertUntitledTabToFile, fileTabs, saveNamePrompt, translate]);
 
   /**
    * A folder becomes the folder the **panel** shows. The archived case is restored
@@ -6438,6 +6522,41 @@ export function AppShell() {
           setWebFilePick(false);
           setWebFilePickError(null);
         }}
+      />
+    )}
+    {/* The temp file's save: the app's own folder window (never Finder, never
+        Explorer, never `showSaveFilePicker`), then the app's own name field. Its
+        answer is a path on this server, granted by `/api/cwd/validate`, written by
+        the editor's own write route, and the tab becomes the file's tab — which is
+        how the editor ends up showing the file it just saved. Mounted with the other
+        overlays, in the layout's tail. */}
+    {saveTargetPick && (
+      <DirectoryPicker
+        title={translate("files.saveChooseFolderTitle")}
+        initialPath={panelCwd ?? projectPickerStartCwd ?? undefined}
+        busy={saveTargetBusy}
+        error={saveTargetError}
+        onSelect={(directory) => void handleSaveTargetSelect(directory)}
+        onCancel={() => {
+          setSaveTargetPick(null);
+          setSaveTargetError(null);
+        }}
+      />
+    )}
+    {saveNamePrompt && (
+      <SaveFileNameDialog
+        directory={saveNamePrompt.directory}
+        suggestedName={saveNamePrompt.suggestedName}
+        busy={saveNameBusy}
+        error={saveNameError}
+        exists={saveNameExists}
+        onCancel={() => {
+          if (saveNameBusy) return;
+          setSaveNamePrompt(null);
+          setSaveNameError(null);
+          setSaveNameExists(false);
+        }}
+        onConfirm={(name, options) => void handleSaveNamed(name, options)}
       />
     )}
     <UpdateReminder onOpenSettings={() => openSettings("general")} />
