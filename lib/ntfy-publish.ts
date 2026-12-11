@@ -1,3 +1,4 @@
+import { errorCode } from "./errors.ts";
 import { buildNtfyRequest, readNtfySettings, type NtfySettings } from "./ntfy-settings";
 
 /**
@@ -50,7 +51,7 @@ function describeFetchFailure(error: unknown): string {
   if (error.name === "TimeoutError") return "timed out";
   const cause = (error as { cause?: unknown }).cause;
   const causeText = cause instanceof Error
-    ? [typeof cause.code === "string" ? cause.code : "", cause.message].filter(Boolean).join(" ")
+    ? [errorCode(cause) ?? "", cause.message].filter(Boolean).join(" ")
     : "";
   return causeText ? `${error.message} (${causeText})` : error.message;
 }
