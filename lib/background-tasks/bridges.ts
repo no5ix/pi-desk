@@ -17,9 +17,17 @@
 
 import { BackgroundTaskHostClient, type EventBusLike } from "./host-client";
 import { noteBackgroundTasksSettled, releaseConversationCompletion } from "../task-completion-server";
-import { noteSupervisedBackgroundTasks } from "../agent-supervisor";
+import {
+  clearSupervisedBackgroundTaskWatch,
+  isSupervisedSession,
+  noteSupervisedBackgroundTaskProgress,
+  noteSupervisedBackgroundTasks,
+  type SupervisorBackgroundTaskFacts,
+} from "../agent-supervisor";
+import { getSupervisorTimeoutsSync } from "../supervisor-settings";
+import { MAX_LIVENESS_COMMAND_CHARS } from "../agent-run-liveness";
 import { clearBackgroundTaskCompletions, noteBackgroundTaskSettlement } from "./completion-gate";
-import { type BgTaskCounts } from "./protocol";
+import { BG_HOST_MAX_PAGE_SIZE, type BgTaskCounts, type BgTaskSnapshot } from "./protocol";
 import { clearBackgroundTasksRunning, recordBackgroundTasksRunning } from "./running-index";
 
 export interface BackgroundTasksBridge {
@@ -35,6 +43,102 @@ interface BridgeRegistry {
 }
 
 const REGISTRY_KEY = "__piWebBackgroundTaskBridges";
+
+/**
+ * How many task pages one watch read walks.
+ *
+ * The extension pages its registry at 50, and the watch needs the running tasks' output counters, so an
+ * activation that keeps hundreds of finished tasks must not hide a running one behind the first page. Five
+ * pages is 250 rows of a registry the panel reads the same way, and a read that runs out of pages reports
+ * the tasks it saw — the count of running tasks the frame carried stays authoritative for whether anything
+ * is being waited on, so a page that was never reached cannot clear a watch.
+ */
+const BG_WATCH_MAX_PAGES = 5;
+
+/** Reads already under way, so a burst of change frames costs one task-registry round-trip. */
+const watchReads = new Map<string, Promise<SupervisorBackgroundTaskFacts | null>>();
+
+/**
+ * What this conversation's background work looks like, in the shape the supervisor's work watch reads.
+ *
+ * The extension is the only source of task state, and the bridge owns the only lease that can ask for it, so
+ * this is where task facts are built — the coordinator keeps the thresholds and the rules, and never
+ * invents a task list of its own.
+ *
+ * The facts answer two questions the reader's threshold cannot answer from a count: has the work **moved**
+ * (which tasks are running, and how many bytes of output they have written), and how long has it been
+ * running at all (the oldest task's start). A shell task publishing steadily is working, and the clock
+ * restarts; a task that wrote nothing for the whole window is the conversation's job sitting still.
+ *
+ * `runningCount` is the frame's own count, and it is authoritative for "is anything being waited on": the
+ * page is detail, and a page that never reached a running task must not settle a watch.
+ */
+export function readBackgroundTaskWatchFacts(
+  sessionId: string,
+  runningCount?: number,
+): Promise<SupervisorBackgroundTaskFacts | null> {
+  const existing = watchReads.get(sessionId);
+  if (existing) return existing;
+  const read = readBackgroundTaskWatchFactsOnce(sessionId, runningCount)
+    .finally(() => {
+      if (watchReads.get(sessionId) === read) watchReads.delete(sessionId);
+    });
+  watchReads.set(sessionId, read);
+  return read;
+}
+
+async function readBackgroundTaskWatchFactsOnce(
+  sessionId: string,
+  runningCount?: number,
+): Promise<SupervisorBackgroundTaskFacts | null> {
+  const bridge = registry().bridges.get(sessionId);
+  // No bridge is not "no tasks": it is a conversation this process is no longer holding, and its watch is
+  // taken back by `releaseBackgroundTasksBridge`. Answering null here keeps the two cases separate.
+  if (!bridge) return null;
+  const running: BgTaskSnapshot[] = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < BG_WATCH_MAX_PAGES; page += 1) {
+    const result = await bridge.client.list(cursor
+      ? { cursor, limit: BG_HOST_MAX_PAGE_SIZE }
+      : { limit: BG_HOST_MAX_PAGE_SIZE });
+    for (const view of result.tasks) {
+      if (view.task.status === "running") running.push(view.task);
+    }
+    cursor = result.nextCursor ?? undefined;
+    if (!cursor) break;
+  }
+  const observedAt = Date.now();
+  const runningTotal = Math.max(0, Math.floor(runningCount ?? running.length));
+  if (running.length === 0) {
+    return { running: runningTotal, observedAt, oldestStartAt: null, bytesWritten: 0, taskIds: [], task: null };
+  }
+  let oldest = running[0];
+  for (const task of running) {
+    if (Number.isFinite(task.startTime) && (!Number.isFinite(oldest.startTime) || task.startTime < oldest.startTime)) oldest = task;
+  }
+  const bytesWritten = running.reduce((sum, task) => sum + (Number.isFinite(task.bytesWritten) ? task.bytesWritten : 0), 0);
+  const command = typeof oldest.command === "string" ? oldest.command.trim() : "";
+  const name = typeof oldest.name === "string" ? oldest.name.trim() : "";
+  return {
+    running: runningTotal,
+    observedAt,
+    oldestStartAt: Number.isFinite(oldest.startTime) ? oldest.startTime : null,
+    bytesWritten,
+    taskIds: running.map((task) => task.id),
+    task: {
+      id: oldest.id,
+      name: name || null,
+      // A sentence's worth, for the same reason the liveness report carries one: this text is quoted in the
+      // evaluator's brief and in a prompt the worker is sent, and a base64 blob must not become either.
+      command: command ? command.slice(0, MAX_LIVENESS_COMMAND_CHARS) : null,
+      status: oldest.status,
+      isAgent: oldest.isAgent === true,
+      timeoutSeconds: typeof oldest.timeoutSeconds === "number" && Number.isFinite(oldest.timeoutSeconds)
+        ? oldest.timeoutSeconds
+        : null,
+    },
+  };
+}
 
 function registry(): BridgeRegistry {
   const host = globalThis as typeof globalThis & { [REGISTRY_KEY]?: BridgeRegistry };
@@ -112,6 +216,23 @@ export function attachBackgroundTasksBridge(
       settled: counts.completed + counts.failed + counts.killed,
       at: observedAt,
     });
+    // The reader's "No progress during a Background Task" threshold. A change frame carries counts and a
+    // revision and no task data — that is its contract — so the facts the threshold is a rule about (which
+    // tasks run, and how much output they have written) are asked of the leased client, on the frame that
+    // says there is work outstanding.
+    //
+    // Two gates, because a task-registry read is a round-trip into a session's extension runtime: a
+    // conversation the coordinator does not supervise (a chat, a side chat, a subagent run, an evaluator) has
+    // no watch to feed, and a reader who left the threshold at 0 asked for no watch at all.
+    if (counts.running > 0 && isSupervisedSession(sessionId) && getSupervisorTimeoutsSync().backgroundTaskNoProgressMs > 0) {
+      void readBackgroundTaskWatchFacts(sessionId, counts.running)
+        .then((facts) => {
+          if (facts) noteSupervisedBackgroundTaskProgress(sessionId, facts);
+        })
+        .catch((error: unknown) => {
+          console.error(`[supervisor] ${sessionId.slice(0, 8)}: the background-task progress watch could not read the task manager:`, error instanceof Error ? error.message : error);
+        });
+    }
   };
   // The subscribe response carries the registry's counts, so the first thing the app knows about
   // this conversation is what is running in it now — not zero until the next change. Registering
@@ -121,6 +242,9 @@ export function attachBackgroundTasksBridge(
     if (frame.kind === "closed") {
       clearBackgroundTasksRunning(sessionId);
       clearBackgroundTaskCompletions(sessionId);
+      // The activation is gone, so nothing is outstanding any more: a watch that kept ticking would open an
+      // evaluator for a task registry this process can no longer see.
+      clearSupervisedBackgroundTaskWatch(sessionId);
       return;
     }
     applyCounts(frame.counts, frame.observedAt);
@@ -143,6 +267,7 @@ export function releaseBackgroundTasksBridge(sessionId: string): boolean {
   // sidebar row cannot keep wearing a spinner for a conversation that ended.
   clearBackgroundTasksRunning(sessionId);
   clearBackgroundTaskCompletions(sessionId);
+  clearSupervisedBackgroundTaskWatch(sessionId);
   // A notice kept for tasks that will never settle with this conversation is nobody's news.
   releaseConversationCompletion(sessionId);
   notify();

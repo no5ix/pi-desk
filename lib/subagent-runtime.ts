@@ -415,6 +415,105 @@ export function hasUnsettledSubagentRun(sessionId: string): boolean {
   return subagentFamily(sessionId, unsettledSubagentRuns()).size > 1;
 }
 
+/**
+ * The same unsettled runs, with the ages the reader's "No report from a Subagent" threshold needs.
+ *
+ * `hasUnsettledSubagentRun()` answers a yes/no for the supervision deferral, and the deferral is right to
+ * stay yes/no: a report lands at a turn boundary, and the deferral only asks "is this conversation over?".
+ * A threshold needs the clock, and the clock is already in these tables — `dispatchedAt` on a run, `since`
+ * on a notification the parent has not taken — so this reads them one level deeper instead of inventing a
+ * second registry of runs that would drift from the one that decides whether a parent is at work.
+ *
+ * Three rules the coordinator's watch depends on:
+ *
+ *  - **A child counts from its dispatch, not from the last event.** A subagent that publishes nothing for
+ *    five minutes is a subagent, and the worker's whole question is when its report arrives. The signature
+ *    is the outstanding *set*, so the coordinator can tell the same runs waiting longer from a run that
+ *    settled and was replaced by another.
+ *  - **A finished child whose result the parent has not collected is still outstanding**, and is reported as
+ *    `reportPending`: that is a worker waiting on a report that already exists, the case the threshold is
+ *    most useful for, and the one an evaluator can name a next step for ("read the result and finish").
+ *  - **A nested chain reports through its parents**, the family `hasUnsettledSubagentRun()` walks, so a
+ *    grandchild that goes silent is the parent's stall and the parent's parent's stall, in that order, each
+ *    with its own row in the run tables.
+ */
+export interface SubagentWatchFacts {
+  /** Unsettled runs under this conversation, at any depth. */
+  pending: number;
+  /** When these facts were read; the instant every age in them was measured at. */
+  observedAt: number;
+  /** The oldest outstanding run's dispatch. `null`: a run stored before a hot reload, with no dispatch time. */
+  oldestStartAt: number | null;
+  /** The oldest outstanding thing is a finished child whose report the parent has not taken. */
+  reportPending: boolean;
+  /** The outstanding set as a string: equal signatures are the same runs, waiting longer. */
+  signature: string;
+  subagentSessionId: string | null;
+  profile: string | null;
+  description: string | null;
+}
+
+/** An ISO timestamp from a stored run, as an epoch, or null when the row carries none. */
+function parseRunTime(value: string | undefined): number | null {
+  if (typeof value !== "string" || !value) return null;
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+export function subagentWatchFacts(sessionId: string, now = Date.now()): SubagentWatchFacts | null {
+  const stored = [...(globalThis.__piSubagentRuns?.values() ?? [])];
+  const pending = [...(globalThis.__piSubagentParentNotifications ?? [])];
+  const consumed = getConsumedSubagentResults();
+  const family = subagentFamily(sessionId, [...stored.map((entry) => entry.run), ...pending]);
+  type Row = { id: string; startAt: number | null; marker: string; reportPending: boolean; profile: string | null; description: string | null };
+  const rows: Row[] = [];
+  for (const entry of stored) {
+    if (!family.has(entry.run.sessionId)) continue;
+    rows.push({
+      id: entry.run.sessionId,
+      startAt: typeof entry.dispatchedAt === "number" ? entry.dispatchedAt : parseRunTime(entry.run.createdAt),
+      marker: "running",
+      reportPending: false,
+      profile: typeof entry.run.profile === "string" && entry.run.profile ? entry.run.profile : null,
+      description: typeof entry.run.description === "string" && entry.run.description ? entry.run.description : null,
+    });
+  }
+  for (const row of pending) {
+    if (!family.has(row.sessionId)) continue;
+    // A report the parent has collected is not a wait: the worker has it. This is exactly the filter
+    // `unsettledSubagentRuns()` applies, kept in one place by the same consumed-result table.
+    if (row.completedAt && consumed.get(row.sessionId) === row.completedAt) continue;
+    rows.push({
+      id: row.sessionId,
+      startAt: typeof row.since === "number" ? row.since : parseRunTime(row.completedAt),
+      marker: row.completedAt ?? "pending",
+      reportPending: true,
+      profile: null,
+      description: null,
+    });
+  }
+  if (rows.length === 0) return null;
+  let oldest = rows[0];
+  for (const row of rows) {
+    if (row.startAt === null) continue;
+    if (oldest.startAt === null || row.startAt < oldest.startAt) oldest = row;
+  }
+  const signature = rows
+    .map((row) => `${row.id}:${row.marker}:${String(row.startAt ?? "unknown")}`)
+    .sort()
+    .join("|");
+  return {
+    pending: rows.length,
+    observedAt: now,
+    oldestStartAt: oldest.startAt,
+    reportPending: oldest.reportPending,
+    signature,
+    subagentSessionId: oldest.id,
+    profile: oldest.profile,
+    description: oldest.description,
+  };
+}
+
 /** `sessionId` and every session under it, at any depth, by the rows' direct parents. */
 function subagentFamily(sessionId: string, runs: readonly Pick<SubagentRunInfo, "sessionId" | "parentSessionId">[]): Set<string> {
   const family = new Set([sessionId]);

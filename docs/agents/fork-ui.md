@@ -1403,6 +1403,34 @@ must be answerable from the log, as the announcer's `supervisor-off` skip is. Pi
 cases in `lib/agent-supervisor.test.mjs`, which carries `blockedWaitMs` on the fake clock so a test never
 reads the machine's own Settings.
 
+**The two work thresholds watch the task and the child, and a long task is not a stalled one.**
+*No progress during a Background Task* (`backgroundTaskNoProgressMs`) and *No report from a Subagent*
+(`subagentNoReportMs`) are reader thresholds in the same Settings › Supervisor list and the same file, and
+they open the same one evaluator per worker. What makes them different from the blocked window is what they
+watch: a worker that printed a marker is finished and asked, while a background task and a child are work
+the conversation is **waiting on**, and a 40-minute build is not a hang. So each watch is a signature of
+movement, not the wall-clock age of a run — for the task, the running task ids plus `bytesWritten` (the
+field the task manager already reports, which is why a task streaming log lines is never escalated and a
+task that went silent at a prompt is); for the child, the outstanding run ids plus the report state, where
+`phase: "report_pending"` is the child that answered and whose result the worker never collected — the
+stuck worker with a finished child, which is the case a plain "is the subagent still running" test misses.
+The watch is armed when supervision registers the conversation (a threshold set at midnight applies to a
+worker that finishes at noon, with no run end to start a clock), re-armed on the run-end and quiet
+checkpoints, and a tick that finds the signature **changed** re-arms for the rest of the window and says so
+in the log — one evaluator per unchanged silence, the same rule as `blockedWaitMs`. The tick is floored at
+`WORK_WATCH_MIN_TICK_MS` (15s, `RUN_LIVENESS_TICK_MS`, the cadence the task card already polls at) so the
+page's one-second field cannot put the runtime into a spin of registry reads. Neither trigger is the
+worker's run, so neither is ever a stop: `maybeStopUnboundedRun` is reached from the printed blocked marker
+alone, and the work escalation ends at the verdict, the coordinator's row, and the evaluator's own
+instruction. The watches belong to the features that feed them: `releaseBridge` and the task registry's
+`closed` frame clear the task watch (a bridge that cannot read task state must not keep a timer alive), and
+the child watch is cleared when a report lands, a run ends, the subagent switch flips off, or the child set
+empties. Escalation is the blocked path whole — the worker's one evaluator, `Evaluator · background task`
+/ `Evaluator · subagent report` as its title, the row in the worker's conversation, the evaluator's prompt
+verbatim, `CONTINUE` silent. Pinned by the watch cases in `lib/agent-supervisor.test.mjs` (threshold armed,
+progress resets the clock, one shot per silence, the bridge and the report clearing it) and by
+`lib/supervisor-settings.test.mjs` (the keys, their defaults, the fallbacks).
+
 **A closed conversation does not take a pending blocked window down with it.** The window is a timer held
 by the supervision entry, and the entry is destroyed with the wrapper — a page's release on switch (the
 five-second grace), the ten-minute idle timeout, the memory valve. Honouring the reader's threshold

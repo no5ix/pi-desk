@@ -7,6 +7,25 @@ export interface SupervisorTimeouts {
   waitingForInputMs: number;
   turnFinishedMs: number;
   blockedWaitMs: number;
+  /**
+   * Silence from a running background task that opens the evaluator.
+   *
+   * A background task is work the conversation is waiting on and cannot see inside: the extension's
+   * registry reports its state, and the app's only progress evidence is that state changing (the task's
+   * ids, its output bytes). A task that keeps writing is working; a task that has said nothing for this
+   * long is the conversation's whole job sitting still, so the evaluator reads the transcript and says
+   * what the worker should do. `0` — the default — leaves it alone: the reader's own patience, like the
+   * blocked marker's window.
+   */
+  backgroundTaskNoProgressMs: number;
+  /**
+   * How long a subagent may take to report back before the evaluator inspects the worker.
+   *
+   * The clock runs from the run's dispatch to the report reaching the worker, and it also covers the gap
+   * after the child finished: a run whose result the parent has not taken is a worker waiting on a report
+   * that exists. `0` — the default — disables it.
+   */
+  subagentNoReportMs: number;
 }
 
 export const DEFAULT_SUPERVISOR_TIMEOUTS: Readonly<SupervisorTimeouts> = Object.freeze({
@@ -15,6 +34,8 @@ export const DEFAULT_SUPERVISOR_TIMEOUTS: Readonly<SupervisorTimeouts> = Object.
   waitingForInputMs: 2 * 60_000,
   turnFinishedMs: 30_000,
   blockedWaitMs: 0,
+  backgroundTaskNoProgressMs: 0,
+  subagentNoReportMs: 0,
 });
 
 const SETTINGS_KEY = "supervisorTimeouts";

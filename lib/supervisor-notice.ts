@@ -34,8 +34,9 @@ export const SUPERVISOR_NOTICE_CUSTOM_TYPE = "pi-web:supervisor-notice";
 
 /** What the coordinator knows when it writes the row: its own trigger and the evaluator's own words. */
 export interface SupervisorNoticePayload {
-  /** The escalation this verdict answers. A blocked marker and a stalled run read differently in the card. */
-  trigger: "blocked" | "stalled";
+  /** The escalation this verdict answers. A blocked marker, a stalled run, a silent background task and a
+   *  subagent that never report read differently in the card, and the reader set the last two themselves. */
+  trigger: SupervisorNoticeTrigger;
   /** The evaluator's assessment, in its words, bounded by `lib/supervisor-evaluation.ts`. */
   reason: string;
   /** The evaluator's own advice, verbatim, or `null` when it wrote none — the card says so. */
@@ -62,6 +63,24 @@ export interface SupervisorNoticeDetails extends SupervisorNoticePayload {
 export type SupervisorNoticeDelivery = "sent" | "queued" | "none";
 
 /**
+ * The escalation a coordinator row answers.
+ *
+ * `blocked` is the worker's own marker, `stalled` is the liveness watchdog's, and the last two are the
+ * reader's work thresholds in Settings › Supervisor: a background task that stopped making progress, and a
+ * subagent that sent no report back. The four are named because the row has to say what was watched — the
+ * reader who set 300 seconds for a background task asks a different question of the row than the reader whose
+ * worker printed a blocked marker.
+ */
+export type SupervisorNoticeTrigger = "blocked" | "stalled" | "background_task" | "subagent_silent";
+
+/** The four a stored row may carry, as a check for a `details` payload read back from a session file. */
+const NOTICE_TRIGGERS: readonly SupervisorNoticeTrigger[] = ["blocked", "stalled", "background_task", "subagent_silent"];
+
+export function isSupervisorNoticeTrigger(value: unknown): value is SupervisorNoticeTrigger {
+  return NOTICE_TRIGGERS.includes(value as SupervisorNoticeTrigger);
+}
+
+/**
  * What the coordinator hands the host. The evaluator session's id is **not** the coordinator's
  * knowledge — the pair is the host's record (`lib/supervisor-evaluator-store.ts`), so the host names the
  * session the card links to and the coordinator never carries an id it cannot verify.
@@ -79,7 +98,7 @@ export function readSupervisorNoticeDetails(details: unknown): SupervisorNoticeD
   const candidate = details as Partial<SupervisorNoticeDetails>;
   if (candidate.version !== 1) return null;
   if (typeof candidate.reason !== "string") return null;
-  if (candidate.trigger !== "blocked" && candidate.trigger !== "stalled") return null;
+  if (!isSupervisorNoticeTrigger(candidate.trigger)) return null;
   const instruction = typeof candidate.instruction === "string" && candidate.instruction.trim()
     ? candidate.instruction
     : null;
@@ -118,6 +137,13 @@ export function supervisorNoticeFromMessage(message: CustomMessage): SupervisorN
 export function supervisorNoticeText(payload: SupervisorNoticePayload): string {
   const lines = [
     "Pi Supervisor: an independent read-only evaluator inspected this conversation and recommends the next step below.",
+    // What was watched, in one sentence, because the four escalations are four different questions and the
+    // reader set two of these thresholds by hand.
+    ...(payload.trigger === "background_task"
+      ? ["It was opened because this conversation's background task had stopped making progress."]
+      : payload.trigger === "subagent_silent"
+        ? ["It was opened because a subagent of this conversation had sent no report back."]
+        : []),
     "",
     `The evaluator's assessment: ${payload.reason}`,
     "",
@@ -132,6 +158,15 @@ export function supervisorNoticeText(payload: SupervisorNoticePayload): string {
       // with no bound is holding it, so on every other stalled run the answer is a named refusal.
       ? "The evaluator asked for the run to be ended and the coordinator kept it: a coordinator stop belongs to a run a shell command with no bound is holding."
       : "The coordinator did not end the run: a coordinator stop belongs to a run a shell command with no bound is holding.");
+  } else if (payload.trigger === "background_task" || payload.trigger === "subagent_silent") {
+    // The watched work is not the worker's run, so nothing was ended and nothing will be: the task and the
+    // child belong to the worker, and what the coordinator can do is put the evaluator's read in front of it.
+    lines.push("The coordinator left the background work alone — a task and a subagent belong to the worker, and the coordinator ends neither."
+      + (payload.delivery === "sent"
+        ? " The evaluator's instruction went to the worker as its next prompt: read its next reply for what it did with the task."
+        : payload.delivery === "queued"
+          ? " The worker was inside a run, so the coordinator armed the evaluator's instruction for the conversation's next quiet moment."
+          : " The evaluator wrote no instruction, so the worker was sent nothing and the work was left running."));
   } else {
     lines.push(payload.delivery === "sent"
       // The evaluator wrote a next step and the conversation could take it, so the coordinator carried it:

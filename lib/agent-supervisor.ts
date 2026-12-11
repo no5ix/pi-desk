@@ -214,6 +214,24 @@ export interface SupervisorHost {
    *  not finished writing, so a `blocked` verdict always carries text the evaluator really produced. */
   evaluate: (trigger: SupervisorEvaluationTrigger) => Promise<SupervisorEvaluationResult>;
   /**
+   * The background tasks this conversation is waiting on, as the extension's task registry reports them.
+   *
+   * A host may answer asynchronously: the registry lives in the session's extension runtime and is reached
+   * over the task host's leased `list`, so the answer is a round-trip, and the watch is a tick, not a
+   * keystroke. A host that does not answer is a conversation whose background work the coordinator cannot
+   * observe, so no threshold of the reader's is ever applied to it — the ability is granted by the wiring in
+   * `lib/background-tasks/bridges.ts`, never assumed here.
+   */
+  backgroundTaskProgress?: () => SupervisorBackgroundTaskFacts | null | Promise<SupervisorBackgroundTaskFacts | null>;
+  /**
+   * The subagent runs this conversation is waiting on, and how long the oldest has been silent.
+   *
+   * Synchronous because the run tables are in this process (`lib/subagent-runtime.ts`): the same maps
+   * `subagentsRunning()` reads, read one level deeper for the ages. A host that does not answer is a
+   * conversation whose subagent waits the coordinator cannot measure.
+   */
+  subagentProgress?: () => SupervisorSubagentFacts | null;
+  /**
    * Write the coordinator's own row into the **worker's conversation**: a display-only custom message that
    * names the verdict, the evaluator's reason, its advice, and what the coordinator did.
    *
@@ -240,6 +258,58 @@ export interface SupervisorHost {
   abort?: (reason: string) => void | Promise<void>;
 }
 
+/**
+ * What a conversation's task manager says about the background work it is waiting on.
+ *
+ * The shape is the extension's (`BgTaskSnapshot`), narrowed to the facts a stall decision reads, and built
+ * by `lib/background-tasks/bridges.ts` from a leased `list`. The extension is the only source: pi-desk keeps
+ * no task list of its own, and a watch that invented one would escalate on a task that does not exist.
+ */
+export interface SupervisorBackgroundTaskFacts {
+  /** Tasks the extension reports as running for this conversation. `0`: nothing is being waited on. */
+  running: number;
+  /** When the extension said it, the timestamp of the observation the silence is measured against. */
+  observedAt: number;
+  /** The oldest running task's start, the clock a long task has been running on. */
+  oldestStartAt: number | null;
+  /** Output bytes every running task has written, summed: the progress counter. */
+  bytesWritten: number;
+  /** The running tasks' ids. A new id is progress; the same ids with more bytes is progress too. */
+  taskIds: string[];
+  /** The oldest running task, named so the evaluator and the log can say what is being waited on. */
+  task: {
+    id: string;
+    name: string | null;
+    command: string | null;
+    status: string;
+    isAgent: boolean;
+    timeoutSeconds: number | null;
+  } | null;
+}
+
+/**
+ * What a conversation's subagent runs look like from the parent's side, ages included.
+ *
+ * Built by `lib/subagent-runtime.ts` from the run tables `hasUnsettledSubagentRun()` already reads: the same
+ * unsettled runs, with the time each has been outstanding. `signature` is that set as a string, so the
+ * coordinator can tell "the same runs are still outstanding" (silence) from "the set changed" (progress).
+ */
+export interface SupervisorSubagentFacts {
+  /** Unsettled runs under this conversation, at any depth. */
+  pending: number;
+  /** When the run tables were read; the instant every age in here was measured at. */
+  observedAt: number;
+  /** The oldest outstanding run's dispatch. `null`: unknown (a run stored before a hot reload). */
+  oldestStartAt: number | null;
+  /** The oldest outstanding thing is a finished child whose report the worker has not taken. */
+  reportPending: boolean;
+  /** The outstanding set, as a string. Equal signatures are the same runs, waiting longer. */
+  signature: string;
+  subagentSessionId: string | null;
+  profile: string | null;
+  description: string | null;
+}
+
 export type SupervisorEvaluationTrigger =
   | { kind: "blocked" }
   | {
@@ -253,6 +323,57 @@ export type SupervisorEvaluationTrigger =
       /** The ids of the calls the run holds, oldest first. The newest is the one a stop names. */
       toolCallIds: string[];
       unboundedCommand: boolean;
+    }
+  /**
+   * A background task of this conversation has said nothing for the reader's threshold
+   * (`backgroundTaskNoProgressMs`, Settings › Supervisor).
+   *
+   * The worker's run is not the thing that is held: it handed the work to the extension's task manager and
+   * is idle (or in a turn of its own) while the task runs. So this trigger is **never** a coordinator stop —
+   * a background task is not the run, and the coordinator has no business ending a build the reader asked
+   * for. What it can do is what a blocked verdict does: put the evaluator's read in the conversation as a
+   * row, and give the worker the evaluator's instruction as its next prompt, which is how a worker sitting
+   * behind a silent task gets told to stop it, re-run it bounded, or read its log.
+   *
+   * `noProgressMs` is the silence of the *task* (no new task, no more output), not of a model request, and
+   * `runningMs` is how long the conversation has been waiting on background work at all — the two answers
+   * the evaluator needs to tell a hung task from one doing real work.
+   */
+  | {
+      kind: "background_task";
+      /** The oldest running task, the one the conversation is waiting on. */
+      taskId: string | null;
+      taskName: string | null;
+      command: string | null;
+      status: string;
+      isAgent: boolean;
+      /** The task's own timeout, when the reader gave it one. `null`: nothing will stop it. */
+      timeoutSeconds: number | null;
+      /** Output bytes the task has written — the app's only progress evidence for a shell task. */
+      bytesWritten: number;
+      runningMs: number;
+      noProgressMs: number;
+      runningTasks: number;
+    }
+  /**
+   * A subagent of this conversation has sent no report back for the reader's threshold
+   * (`subagentNoReportMs`, Settings › Supervisor).
+   *
+   * `phase` is the fact that decides what the evaluator is being asked. `running`: the child has not
+   * finished, so the question is whether its work is alive. `report_pending`: the child **has** finished and
+   * its result has not reached the worker, so the worker is waiting on a report that already exists, and the
+   * useful instruction is usually "read the result". Like a background task, the child is not the worker's
+   * run, so this trigger never ends a run.
+   */
+  | {
+      kind: "subagent_silent";
+      subagentSessionId: string | null;
+      profile: string | null;
+      description: string | null;
+      phase: "running" | "report_pending";
+      /** How long the worker has waited for this report, from the run's dispatch. */
+      waitingMs: number;
+      pendingRuns: number;
     };
 
 export type SupervisorEvaluationResult =
@@ -309,6 +430,13 @@ export interface SupervisorEnv {
   /** How long a owed check survives a conversation that never goes quiet. */
   maxWaitMs: number;
   blockedWaitMs: number;
+  /**
+   * Silence from a running background task that opens the evaluator. `0`: never. The clock is the task's own
+   * evidence of movement (its running ids, its output bytes), not the wall clock of a long build.
+   */
+  backgroundTaskNoProgressMs: number;
+  /** How long a subagent may go without reporting back before the evaluator is opened. `0`: never. */
+  subagentNoReportMs: number;
   schedule: (delayMs: number, run: () => void) => SupervisorTimer;
   log: (line: string) => void;
 }
@@ -318,6 +446,15 @@ export type SupervisorEnvOverrides = Partial<SupervisorEnv>;
 export const SUPERVISION_FOLLOW_UP_DELAY_MS = 30_000;
 /** A check owed to a conversation whose work never settles is nobody's business after half an hour. */
 export const SUPERVISION_MAX_WAIT_MS = 30 * 60_000;
+/**
+ * The floor for a work-watch tick.
+ *
+ * A watch re-checks the work at the moment its threshold falls due, and re-arms for the rest of the window
+ * when the work has moved. A reader who sets one second must not put the app into a spin of task-registry
+ * reads, and the app's established cadence for asking the task manager what is running is the liveness tick
+ * (`RUN_LIVENESS_TICK_MS`, 15s) — the same interval the task card polls at.
+ */
+export const WORK_WATCH_MIN_TICK_MS = 15_000;
 const MAX_SUPERVISED_SESSIONS = 200;
 const SUPERVISION_KEY = "__piWebAgentSupervision";
 
@@ -329,6 +466,8 @@ const SUPERVISION_ENV_DEFAULTS: SupervisorEnv = {
   followUpDelayMs: SUPERVISION_FOLLOW_UP_DELAY_MS,
   maxWaitMs: SUPERVISION_MAX_WAIT_MS,
   blockedWaitMs: 0,
+  backgroundTaskNoProgressMs: 0,
+  subagentNoReportMs: 0,
   schedule: (delayMs, run) => {
     const timer = setTimeout(run, delayMs);
     timer.unref?.();
@@ -348,6 +487,8 @@ export function resolveSupervisorEnv(overrides: SupervisorEnvOverrides = {}): Su
     followUpDelayMs: overrides.followUpDelayMs ?? getSupervisorTimeoutsSync().turnFinishedMs,
     maxWaitMs: overrides.maxWaitMs ?? SUPERVISION_ENV_DEFAULTS.maxWaitMs,
     blockedWaitMs: overrides.blockedWaitMs ?? getSupervisorTimeoutsSync().blockedWaitMs,
+    backgroundTaskNoProgressMs: overrides.backgroundTaskNoProgressMs ?? getSupervisorTimeoutsSync().backgroundTaskNoProgressMs,
+    subagentNoReportMs: overrides.subagentNoReportMs ?? getSupervisorTimeoutsSync().subagentNoReportMs,
     schedule: overrides.schedule ?? SUPERVISION_ENV_DEFAULTS.schedule,
     log: overrides.log ?? SUPERVISION_ENV_DEFAULTS.log,
   };
@@ -376,6 +517,18 @@ interface SupervisionEntry {
   evaluatorAttempts: number;
   /** Runs the coordinator has ended itself. The budget is what stops a kill loop. */
   supervisorAborts: number;
+  /**
+   * The reader's "No progress during a Background Task" watch: the last facts the task manager gave, the
+   * signature of the observation that last moved, and the timer that falls due at the threshold.
+   *
+   * `escalated` is the one-shot for one silence: the threshold crossing opens one evaluator, and only a
+   * **change** in the work (a new task, more output) re-arms it. Without it, a task that stays silent for an
+   * hour would open an evaluator every tick of its own watchdog — a supervisor that spams itself, and a
+   * queue of evaluations of the same unchanged state.
+   */
+  backgroundTaskWatch: SupervisorWorkWatch<SupervisorBackgroundTaskFacts> | null;
+  /** The reader's "No report from a Subagent" watch, in the same shape. */
+  subagentWatch: SupervisorWorkWatch<SupervisorSubagentFacts> | null;
   /**
    * The instruction the coordinator armed for this conversation when it ended a run held by an unbounded
    * command. It is *armed*, never sent at the kill: the run has to unwind first, and a conversation is not
@@ -417,17 +570,23 @@ function supervise(host: SupervisorHost): SupervisionEntry {
     existing.supervisorAborts ??= 0;
     existing.pendingContinuation ??= null;
     existing.closing ??= false;
+    existing.backgroundTaskWatch ??= null;
+    existing.subagentWatch ??= null;
     // A live wrapper asked for this id: the conversation is in this process again, and the verdict's
     // notice goes to it, not to the released wrapper the entry was keeping itself alive for.
     existing.closing = false;
     return existing;
   }
-  const entry: SupervisionEntry = { host, owed: null, timer: null, blockedTimer: null, blockedAt: null, evaluatorRunning: false, blockedGeneration: 0, pendingEvaluations: [], evaluatorAttempts: 0, supervisorAborts: 0, pendingContinuation: null, closing: false };
+  const entry: SupervisionEntry = { host, owed: null, timer: null, blockedTimer: null, blockedAt: null, evaluatorRunning: false, blockedGeneration: 0, pendingEvaluations: [], evaluatorAttempts: 0, supervisorAborts: 0, pendingContinuation: null, closing: false, backgroundTaskWatch: null, subagentWatch: null };
   store.sessions.set(host.sessionId, entry);
   while (store.sessions.size > MAX_SUPERVISED_SESSIONS) {
     const oldest = store.sessions.keys().next().value as string | undefined;
     if (oldest === undefined) break;
-    store.sessions.get(oldest)?.timer?.cancel();
+    const evicted = store.sessions.get(oldest);
+    if (evicted) {
+      cancelFollowUp(evicted);
+      cancelWorkWatches(evicted);
+    }
     store.sessions.delete(oldest);
   }
   return entry;
@@ -538,9 +697,11 @@ export function noteSupervisedUserInput(sessionId: string): void {
 
 /** Nothing is owed and nothing is scheduled for this conversation any more. */
 function finishSupervision(entry: SupervisionEntry, env: SupervisorEnv, reason: string): void {
-  const had = entry.owed !== null || entry.timer !== null || entry.blockedTimer !== null;
+  const had = entry.owed !== null || entry.timer !== null || entry.blockedTimer !== null
+    || entry.backgroundTaskWatch?.timer != null || entry.subagentWatch?.timer != null;
   cancelFollowUp(entry);
   cancelBlockedWait(entry);
+  cancelWorkWatches(entry);
   entry.owed = null;
   if (entry.pendingContinuation) {
     // The reader took the conversation back (or the switch went off, or the wait ran out): an instruction
@@ -590,6 +751,11 @@ export function noteSupervisedRunEnd(run: SupervisorRunEnd, overrides: Superviso
     return;
   }
   entry.owed = { outcome: run.outcome, at: env.now() };
+  // The reader's work thresholds are armed for the work this run left outstanding, from the same facts the
+  // deferral reads. No frame arrives for a background task that keeps saying nothing, and no event marks a
+  // subagent that never reports, so the checkpoint that knows the conversation is at work is the moment the
+  // watches have to be armed — the timer takes them from there.
+  armWorkWatches(entry, env);
   // The run's own markers are decided now, whatever the task manager has to say (see
   // `evaluateSupervision`); only a continuation is kept for the moment the tasks settle. A run that
   // called the extension's task tool has work in flight whatever its frames have reported yet, and only
@@ -620,7 +786,6 @@ export function noteSupervisedConversationQuiet(sessionId: string, overrides: Su
   if (!entry) return;
   evaluateSupervision(entry, resolveSupervisorEnv(overrides));
 }
-
 /**
  * The conversation is live in this process, whether or not anything has happened in it yet.
  *
@@ -632,7 +797,9 @@ export function noteSupervisedConversationQuiet(sessionId: string, overrides: Su
  */
 export function registerSupervisedHost(host: SupervisorHost): void {
   const entry = supervise(host);
-  void deliverPendingContinuation(entry, resolveSupervisorEnv(), "the conversation reopened");
+  const env = resolveSupervisorEnv();
+  armWorkWatches(entry, env);
+  void deliverPendingContinuation(entry, env, "the conversation reopened");
 }
 
 /**
@@ -681,6 +848,7 @@ export function noteSupervisorSwitchChanged(
     return;
   }
   entry.owed = { outcome: "done", at: env.now() };
+  armWorkWatches(entry, env);
   evaluateSupervision(entry, env, "the switch was turned on");
 }
 
@@ -715,10 +883,12 @@ export function releaseSupervisedSession(sessionId: string): boolean {
   // Leaving the page is not a user response and must not accelerate or cancel the blocked grace period.
   // Retain the entry so the timer/evaluator can finish against the session file and a reopened wrapper can
   // reclaim any prompt that could not be delivered while this wrapper was closed.
-  if (entry.blockedTimer || entry.evaluatorRunning || entry.pendingContinuation || entry.pendingEvaluations.length) {
+  if (entry.blockedTimer || entry.evaluatorRunning || entry.pendingContinuation || entry.pendingEvaluations.length
+    || entry.backgroundTaskWatch?.timer || entry.subagentWatch?.timer) {
     entry.closing = true;
     return true;
   }
+  cancelWorkWatches(entry);
   store.sessions.delete(sessionId);
   return true;
 }
@@ -726,7 +896,8 @@ export function releaseSupervisedSession(sessionId: string): boolean {
 /** Take back the entry a released conversation left behind for its verdict. */
 function closeClosingEntry(entry: SupervisionEntry): void {
   if (!entry.closing) return;
-  if (entry.pendingContinuation || entry.blockedTimer || entry.evaluatorRunning || entry.pendingEvaluations.length) return;
+  if (entry.pendingContinuation || entry.blockedTimer || entry.evaluatorRunning || entry.pendingEvaluations.length
+    || entry.backgroundTaskWatch?.timer || entry.subagentWatch?.timer) return;
   entry.closing = false;
   const store = supervisionStore();
   if (store.sessions.get(entry.host.sessionId) === entry) store.sessions.delete(entry.host.sessionId);
@@ -739,25 +910,68 @@ function closeClosingEntry(entry: SupervisionEntry): void {
  * be answered from the log alone.
  */
 /** Every supervised conversation: for the debug view and the tests, states and ages only. */
-export function supervisionSnapshot(now = Date.now()): Record<string, { owed: boolean; owedForMs: number | null; scheduled: boolean; supervisorAborts: number; pendingContinuation: boolean }> {
-  const out: Record<string, { owed: boolean; owedForMs: number | null; scheduled: boolean; supervisorAborts: number; pendingContinuation: boolean }> = {};
+export function supervisionSnapshot(now = Date.now()): Record<string, {
+  owed: boolean;
+  owedForMs: number | null;
+  scheduled: boolean;
+  supervisorAborts: number;
+  pendingContinuation: boolean;
+  /** The reader's work watches: the silence each is measuring, and whether it has already escalated. */
+  backgroundTaskSilenceMs: number | null;
+  subagentSilenceMs: number | null;
+  backgroundTaskEscalated: boolean;
+  subagentEscalated: boolean;
+}> {
+  const out: Record<string, {
+    owed: boolean;
+    owedForMs: number | null;
+    scheduled: boolean;
+    supervisorAborts: number;
+    pendingContinuation: boolean;
+    backgroundTaskSilenceMs: number | null;
+    subagentSilenceMs: number | null;
+    backgroundTaskEscalated: boolean;
+    subagentEscalated: boolean;
+  }> = {};
   for (const [sessionId, entry] of supervisionStore().sessions) {
     out[sessionId] = {
       owed: entry.owed !== null,
       owedForMs: entry.owed ? Math.max(0, now - entry.owed.at) : null,
-      scheduled: entry.timer !== null || entry.blockedTimer !== null,
+      scheduled: entry.timer !== null || entry.blockedTimer !== null
+        || entry.backgroundTaskWatch?.timer != null || entry.subagentWatch?.timer != null,
       supervisorAborts: entry.supervisorAborts,
       pendingContinuation: entry.pendingContinuation !== null,
+      backgroundTaskSilenceMs: entry.backgroundTaskWatch ? Math.max(0, now - entry.backgroundTaskWatch.lastProgressAt) : null,
+      subagentSilenceMs: entry.subagentWatch ? Math.max(0, now - entry.subagentWatch.lastProgressAt) : null,
+      backgroundTaskEscalated: entry.backgroundTaskWatch?.escalated === true,
+      subagentEscalated: entry.subagentWatch?.escalated === true,
     };
   }
   return out;
+}
+
+/**
+ * Whether this conversation is supervised in this process.
+ *
+ * A caller that has expensive facts to gather for a watch (a task-registry round-trip, a run-table read)
+ * asks this first: a chat, a side chat, a subagent run and an evaluator are deliberately never registered,
+ * so feeding their watch would cost real work and decide nothing. Registration is the wrapper's act
+ * (`registerSupervisedHost`), so this answers from the moment a conversation is alive, not from its first
+ * run's end.
+ */
+export function isSupervisedSession(sessionId: string): boolean {
+  return supervisionStore().sessions.has(sessionId);
 }
 
 /** Drop every entry. For tests and for a process that stops supervising. */
 export function clearAllSupervision(): number {
   const store = supervisionStore();
   const count = store.sessions.size;
-  for (const entry of store.sessions.values()) { cancelFollowUp(entry); cancelBlockedWait(entry); }
+  for (const entry of store.sessions.values()) {
+    cancelFollowUp(entry);
+    cancelBlockedWait(entry);
+    cancelWorkWatches(entry);
+  }
   store.sessions.clear();
   return count;
 }
@@ -967,6 +1181,10 @@ function evaluateSupervision(
   why?: string,
   workInFlight = false,
 ): void {
+  // Every checkpoint re-reads the subagent run tables. A report lands at exactly one of these moments (the
+  // turn it starts, or the quiet one that follows), and a watch left armed for a child that has delivered is
+  // an evaluator opened over a conversation that is waiting on nothing.
+  observeSubagentProgress(entry, env);
   // A continuation armed by the coordinator's stop is what this checkpoint owes first. It is a fact about
   // a run that has already been ended, so it never waits behind the check another run is owed, and it is
   // released by exactly the checkpoints that mean "this conversation can take a prompt".
@@ -998,6 +1216,9 @@ function evaluateSupervision(
     return;
   }
   if (workInFlight || conversationAtWork(host)) {
+    // The same checkpoint that defers the check is where the reader's work thresholds get their facts: the
+    // conversation is at work, so the work is what a threshold can be armed against.
+    armWorkWatches(entry, env);
     if (why) {
       env.log(workInFlight
         ? `[supervisor] ${shortSession(host.sessionId)} started background work, the check waits for it.`
@@ -1057,6 +1278,356 @@ function scheduleBlockedEscalation(entry: SupervisionEntry, env: SupervisorEnv):
     env.log(`[supervisor] ${shortSession(entry.host.sessionId)}: the blocked window ran out, opening the evaluator.`);
     runSupervisorEvaluator(entry, { kind: "blocked" }, env);
   });
+}
+
+/**
+ * One reader's work watch: the facts of the last observation, the silence of the work, and the timer that
+ * falls due at the reader's threshold.
+ *
+ * The shape is shared by the two work thresholds of Settings › Supervisor — "No progress during a Background
+ * Task" and "No report from a Subagent". Both measure the same thing: a conversation waiting on work it
+ * cannot see inside, whose only progress evidence is the work's own state changing. Both must therefore
+ * behave the same way about it — the clock restarts when the work moves, the threshold crossing opens
+ * **one** evaluator, and the work settling takes the watch away.
+ */
+interface SupervisorWorkWatch<Facts> {
+  /** When the work last showed evidence of moving; every silence is measured from here. */
+  lastProgressAt: number;
+  /** The signature of the observation that last moved. The same signature is the same silence, longer. */
+  signature: string;
+  /** What the last observation carried — the facts an escalation names to the evaluator. */
+  facts: Facts | null;
+  /** True once this silence has crossed the threshold: one evaluator per silence, never one per tick. */
+  escalated: boolean;
+  timer: SupervisorTimer | null;
+}
+
+/** One work source: the subject of one threshold, in the coordinator's own terms. */
+interface WorkWatchSource<Facts> {
+  key: "backgroundTaskWatch" | "subagentWatch";
+  get: (entry: SupervisionEntry) => SupervisorWorkWatch<Facts> | null;
+  set: (entry: SupervisionEntry, watch: SupervisorWorkWatch<Facts> | null) => void;
+  /** The reader's threshold for this source. `0`: the reader asked to be left alone. */
+  threshold: (env: SupervisorEnv) => number;
+  /**
+   * The work as it is now. `null` means the host grants no read: the last observation stands, because a
+   * conversation that cannot be asked is not a conversation whose work has settled.
+   */
+  read: (host: SupervisorHost) => Facts | null | Promise<Facts | null>;
+  /** What an observation means as progress. Equal signatures are the same work, waiting longer. */
+  signature: (facts: Facts) => string;
+  /** False when the conversation is waiting on nothing. */
+  outstanding: (facts: Facts) => boolean;
+  /** The log sentence naming what the threshold saw, so "why did an evaluator open?" is answerable. */
+  describe: (facts: Facts, noProgressMs: number) => string;
+  /** The brief handed to the evaluator. */
+  trigger: (facts: Facts, noProgressMs: number) => SupervisorEvaluationTrigger;
+}
+
+/** The signature of a background-task observation: the tasks running, and how much they have written. */
+export function backgroundTaskProgressSignature(facts: SupervisorBackgroundTaskFacts): string {
+  const ids = facts.taskIds.filter((id) => typeof id === "string" && id.length > 0).slice().sort().join(",");
+  const bytes = Number.isFinite(facts.bytesWritten) ? Math.max(0, Math.floor(facts.bytesWritten)) : 0;
+  return `${ids}|${String(bytes)}|${facts.running > 0 ? "running" : "idle"}`;
+}
+
+function cancelWorkWatch(entry: SupervisionEntry, key: "backgroundTaskWatch" | "subagentWatch"): void {
+  const watch = key === "backgroundTaskWatch" ? entry.backgroundTaskWatch : entry.subagentWatch;
+  watch?.timer?.cancel();
+  if (key === "backgroundTaskWatch") entry.backgroundTaskWatch = null;
+  else entry.subagentWatch = null;
+}
+
+function cancelWorkWatches(entry: SupervisionEntry): void {
+  cancelWorkWatch(entry, "backgroundTaskWatch");
+  cancelWorkWatch(entry, "subagentWatch");
+}
+
+/**
+ * The background-task watch: the reader's "No progress during a Background Task" threshold.
+ *
+ * A background task is work the conversation handed to the extension's task manager, and the app's only
+ * evidence that it is moving is the registry's own state: which tasks are running and how many bytes of
+ * output they have written. That is what the signature carries, and it is why a twenty-minute build that
+ * keeps publishing costs nothing while a task that wrote nothing for the whole window does.
+ *
+ * The trigger is **never** a coordinator stop: the task is not the worker's run, and the coordinator has no
+ * business ending a build the reader asked for. What the verdict can do is reach the worker — the row in its
+ * conversation, and the evaluator's instruction as its next prompt — which is how a worker parked behind a
+ * silent task is told to read its log, stop it, or re-run it with a bound.
+ */
+const BACKGROUND_TASK_WATCH: WorkWatchSource<SupervisorBackgroundTaskFacts> = {
+  key: "backgroundTaskWatch",
+  get: (entry) => entry.backgroundTaskWatch,
+  set: (entry, watch) => { entry.backgroundTaskWatch = watch; },
+  threshold: (env) => env.backgroundTaskNoProgressMs,
+  read: (host) => host.backgroundTaskProgress?.() ?? null,
+  signature: backgroundTaskProgressSignature,
+  outstanding: (facts) => facts.running > 0,
+  describe: (facts, noProgressMs) => {
+    const name = facts.task?.name || facts.task?.command || facts.task?.id || "a task";
+    const bound = facts.task?.timeoutSeconds ? `a ${String(facts.task.timeoutSeconds)}s timeout` : "no timeout of its own";
+    return `${String(Math.round(noProgressMs / 1000))}s with no progress from the background task \`${name}\` (${bound}); opening the evaluator.`;
+  },
+  trigger: (facts, noProgressMs) => ({
+    kind: "background_task",
+    taskId: facts.task?.id ?? null,
+    taskName: facts.task?.name ?? null,
+    command: facts.task?.command ?? null,
+    status: facts.task?.status ?? "running",
+    isAgent: facts.task?.isAgent === true,
+    timeoutSeconds: facts.task?.timeoutSeconds ?? null,
+    bytesWritten: facts.bytesWritten,
+    runningMs: facts.oldestStartAt === null ? noProgressMs : Math.max(noProgressMs, facts.observedAt - facts.oldestStartAt),
+    noProgressMs,
+    runningTasks: facts.running,
+  }),
+};
+
+/**
+ * The subagent watch: the reader's "No report from a Subagent" threshold.
+ *
+ * The clock runs from the child's dispatch to the report reaching the worker, and it keeps running past the
+ * child's own end: a run whose result the parent has not taken is a worker waiting on a report that already
+ * exists — the case `phase: "report_pending"` names, and the one where the instruction that helps is usually
+ * "read the result and finish the task". The run tables `hasUnsettledSubagentRun()` reads are the source, so
+ * a nested chain is watched through its parents exactly as the supervision deferral already counts it.
+ */
+const SUBAGENT_WATCH: WorkWatchSource<SupervisorSubagentFacts> = {
+  key: "subagentWatch",
+  get: (entry) => entry.subagentWatch,
+  set: (entry, watch) => { entry.subagentWatch = watch; },
+  threshold: (env) => env.subagentNoReportMs,
+  read: (host) => host.subagentProgress?.() ?? null,
+  signature: (facts) => facts.signature,
+  outstanding: (facts) => facts.pending > 0,
+  describe: (facts, noProgressMs) => {
+    const who = facts.profile || facts.description || facts.subagentSessionId?.slice(0, 8) || "a subagent";
+    const waited = Math.round(subagentWaitingMs(facts, noProgressMs) / 1000);
+    const why = facts.reportPending
+      ? "it finished and the worker never took its result"
+      : "it is still running";
+    return `${String(waited)}s with no report from the subagent \`${who}\` (${why}); opening the evaluator.`;
+  },
+  trigger: (facts, noProgressMs) => ({
+    kind: "subagent_silent",
+    subagentSessionId: facts.subagentSessionId,
+    profile: facts.profile,
+    description: facts.description,
+    phase: facts.reportPending ? "report_pending" : "running",
+    waitingMs: subagentWaitingMs(facts, noProgressMs),
+    pendingRuns: facts.pending,
+  }),
+};
+
+/**
+ * How long the worker has waited for the report, in the source's own terms.
+ *
+ * Two clocks answer the same question and the larger is the honest one: the run's own age (dispatch to now,
+ * which is what the reader set a threshold about), and the silence of the run tables since the coordinator
+ * last saw them move (what this process can actually evidence, on its own clock). A run stored before a hot
+ * reload has no dispatch time and is measured by the silence alone.
+ */
+function subagentWaitingMs(facts: SupervisorSubagentFacts, noProgressMs: number): number {
+  if (facts.oldestStartAt === null) return noProgressMs;
+  return Math.max(noProgressMs, facts.observedAt - facts.oldestStartAt);
+}
+
+/**
+ * One observation of the work a conversation is waiting on, and the timer it owns.
+ *
+ * The order is the whole rule:
+ *
+ *  1. **The work settled, the reader set the threshold to 0, or the conversation is unsupervised**: the watch
+ *     is over and its timer goes with it. A timer left armed for work that ended is an evaluator opened for a
+ *     conversation waiting on nothing — the report "the evaluator came out for no reason".
+ *  2. **The work moved** (a new task, more output, a child settled): the clock restarts and the one-shot is
+ *     armed again. A task that keeps publishing is working, however long it takes; the reader's threshold is a
+ *     rule about *silence*, not about duration.
+ *  3. **Already past the threshold**: escalate at once. A frame that reports a task four hundred seconds old
+ *     on first sight must not wait for a timer to notice it.
+ *  4. **Not yet**: arm the timer for what is left, floored at `WORK_WATCH_MIN_TICK_MS` so a one-second
+ *     threshold is a threshold and not a poll loop.
+ *
+ * An escalation is one-shot per silence (`escalated`): unchanged work opens one evaluator, and only new
+ * evidence of movement asks again.
+ */
+function noteWorkObservation<Facts>(
+  entry: SupervisionEntry,
+  env: SupervisorEnv,
+  source: WorkWatchSource<Facts>,
+  facts: Facts | null,
+): void {
+  const short = shortSession(entry.host.sessionId);
+  const label = source.key === "backgroundTaskWatch" ? "background-task" : "subagent";
+  const watch = source.get(entry);
+  const thresholdMs = source.threshold(env);
+  const settled = facts === null || !source.outstanding(facts);
+  if (settled || thresholdMs <= 0 || !env.enabled() || !supervisorOn(entry.host)) {
+    if (watch?.timer) {
+      const why = settled ? "the work settled" : thresholdMs <= 0 ? "the threshold is 0" : "supervision is off";
+      env.log(`[supervisor] ${short}: the ${label} watch is taken back: ${why}.`);
+    }
+    watch?.timer?.cancel();
+    source.set(entry, null);
+    return;
+  }
+  const signature = source.signature(facts);
+  const current: SupervisorWorkWatch<Facts> = watch ?? {
+    lastProgressAt: env.now(),
+    signature,
+    facts,
+    escalated: false,
+    timer: null,
+  };
+  if (signature !== current.signature) {
+    current.signature = signature;
+    current.lastProgressAt = env.now();
+    current.escalated = false;
+    current.timer?.cancel();
+    current.timer = null;
+  }
+  current.facts = facts;
+  source.set(entry, current);
+  if (current.escalated) return;
+  const silenceMs = Math.max(0, env.now() - current.lastProgressAt);
+  if (silenceMs >= thresholdMs) {
+    escalateWorkWatch(entry, env, source, facts, silenceMs);
+    return;
+  }
+  current.timer = env.schedule(Math.max(WORK_WATCH_MIN_TICK_MS, thresholdMs - silenceMs), () => {
+    current.timer = null;
+    void recheckWorkWatch(entry, env, source);
+  });
+}
+
+/**
+ * The tick of a work watch: read the work as it is now and hand the observation to the same rules.
+ *
+ * Reading is the point. A background task that keeps writing publishes nothing the app can see, so a timer
+ * that only re-checked its own arithmetic would escalate a build that is working — the one accusation the
+ * reader's threshold must never become. A `null` read is not "settled": a host that cannot be asked keeps the
+ * last observation, and that silence keeps growing.
+ */
+async function recheckWorkWatch<Facts>(
+  entry: SupervisionEntry,
+  env: SupervisorEnv,
+  source: WorkWatchSource<Facts>,
+): Promise<void> {
+  const watch = source.get(entry);
+  if (!watch) return;
+  const short = shortSession(entry.host.sessionId);
+  // The entry this tick acts on, by session id: the wrapper a watch was armed for can be released and
+  // reopened while the work keeps running, and what a conversation is waiting on is its own business.
+  const live = supervisionStore().sessions.get(entry.host.sessionId) ?? entry;
+  let facts: Facts | null = null;
+  try {
+    facts = await Promise.resolve(source.read(live.host));
+  } catch (error) {
+    env.log(`[supervisor] ${short}: the ${source.key === "backgroundTaskWatch" ? "background-task" : "subagent"} watch could not read the work: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  noteWorkObservation(live, env, source, facts ?? watch.facts);
+}
+
+/** Open the evaluator for a work threshold, once for this silence, saying in the log what was seen. */
+function escalateWorkWatch<Facts>(
+  entry: SupervisionEntry,
+  env: SupervisorEnv,
+  source: WorkWatchSource<Facts>,
+  facts: Facts,
+  noProgressMs: number,
+): void {
+  const watch = source.get(entry);
+  if (watch) {
+    watch.escalated = true;
+    watch.timer?.cancel();
+    watch.timer = null;
+  }
+  env.log(`[supervisor] ${shortSession(entry.host.sessionId)}: ${source.describe(facts, noProgressMs)}`);
+  runSupervisorEvaluator(entry, source.trigger(facts, noProgressMs), env);
+}
+
+/**
+ * Ask the work watches for their facts: at a run's end, a quiet moment, a registration.
+ *
+ * A threshold has to be armed while the work is outstanding, and no frame arrives for work that keeps doing
+ * nothing — so the coordinator arms it at the checkpoints it already has and lets the timer take it from
+ * there. The background read is a leased round-trip into the session's extension runtime, so it is awaited
+ * and re-resolved by session id: the wrapper it started on can be gone by the answer, and a verdict belongs
+ * to the conversation, not to a wrapper the memory valve already released.
+ */
+function armWorkWatches(entry: SupervisionEntry, env: SupervisorEnv): void {
+  const sessionId = entry.host.sessionId;
+  if (env.backgroundTaskNoProgressMs > 0 && entry.host.backgroundTaskProgress) {
+    void Promise.resolve(entry.host.backgroundTaskProgress())
+      .then((facts) => {
+        const live = supervisionStore().sessions.get(sessionId) ?? entry;
+        noteWorkObservation(live, env, BACKGROUND_TASK_WATCH, facts ?? null);
+      })
+      .catch((error: unknown) => env.log(`[supervisor] ${shortSession(sessionId)}: the background-task watch could not read the task manager: ${error instanceof Error ? error.message : String(error)}`));
+  }
+  if (env.subagentNoReportMs > 0 && entry.host.subagentProgress) {
+    noteWorkObservation(entry, env, SUBAGENT_WATCH, entry.host.subagentProgress());
+  }
+}
+
+/**
+ * The task manager reported what this conversation's background work looks like.
+ *
+ * `lib/background-tasks/bridges.ts` is the caller: it owns the leased task client, and the extension is the
+ * only source of task state. A conversation the coordinator does not supervise is not watched, and a
+ * `running: 0` report takes the watch away — the frame that says nothing is running is the frame that says
+ * nothing is being waited on.
+ */
+export function noteSupervisedBackgroundTaskProgress(
+  sessionId: string,
+  facts: SupervisorBackgroundTaskFacts,
+  overrides: SupervisorEnvOverrides = {},
+): void {
+  const entry = supervisionStore().sessions.get(sessionId);
+  if (!entry) return;
+  noteWorkObservation(entry, resolveSupervisorEnv(overrides), BACKGROUND_TASK_WATCH, facts);
+}
+
+/**
+ * A subagent run of this conversation started, settled, or its report reached the worker.
+ *
+ * The facts are read from the run tables, so any caller that knows only that something changed (a run's end,
+ * a quiet moment, the subagent runtime's own report) asks the same question and gets the same answer.
+ */
+export function noteSupervisedSubagentProgress(
+  sessionId: string,
+  overrides: SupervisorEnvOverrides = {},
+): void {
+  const entry = supervisionStore().sessions.get(sessionId);
+  if (!entry) return;
+  observeSubagentProgress(entry, resolveSupervisorEnv(overrides));
+}
+
+/**
+ * Read the subagent run tables and apply the reader's threshold.
+ *
+ * Every supervision checkpoint asks, because the checkpoint that reports the conversation quiet is also the
+ * checkpoint at which a report has landed: the watch has to be taken back at the moment nothing is
+ * outstanding, not left to fire on a child that already delivered.
+ */
+function observeSubagentProgress(entry: SupervisionEntry, env: SupervisorEnv): void {
+  let facts: SupervisorSubagentFacts | null;
+  try {
+    facts = entry.host.subagentProgress?.() ?? null;
+  } catch {
+    // A run table that cannot be read is no reason to cancel a watch already running: the tick keeps its
+    // last facts and its clock, exactly as a task manager that answers nothing does.
+    facts = entry.subagentWatch?.facts ?? null;
+  }
+  noteWorkObservation(entry, env, SUBAGENT_WATCH, facts);
+}
+
+/** The task manager went away with this conversation's bridge: its watch goes with it. */
+export function clearSupervisedBackgroundTaskWatch(sessionId: string): void {
+  const entry = supervisionStore().sessions.get(sessionId);
+  if (!entry) return;
+  cancelWorkWatch(entry, "backgroundTaskWatch");
 }
 
 /**
@@ -1180,17 +1751,52 @@ function runSupervisorEvaluator(
         return;
       }
       if (result.kind === "continue") {
-        if (trigger.kind === "blocked") {
-          const instruction = result.instruction?.trim()
-            || "Coordinator fallback (the evaluator omitted its required prompt): Continue the original task autonomously. Make reasonable, reversible engineering decisions, document assumptions, and ask the user only if a genuine blocker remains.";
+        // **CONTINUE on a work threshold is the evaluator's veto over the reader's own worry.** A task that is
+        // publishing, a child that is working: the answer is that nothing is done to it, and that is the whole
+        // verdict. What it may also carry is an instruction the idle worker can act on (read the task's log,
+        // stop the child and take its partial result), and the worker that opened the watch is stopped by
+        // definition — it is waiting on the work — so a CONTINUE that wrote one reaches it exactly as a blocked
+        // trigger's does. With no instruction there is nothing to do, and the coordinator invents none.
+        const workLabel = trigger.kind === "background_task" ? "background task" : "subagent";
+        if (trigger.kind === "blocked" || trigger.kind === "background_task" || trigger.kind === "subagent_silent") {
+          const evaluatorInstruction = result.instruction?.trim() || "";
+          // The coordinator's fallback exists for a blocked marker, where a worker that stopped with no word
+          // at all is the emergency. For a work threshold the reader's threshold was the alarm and the
+          // evaluator answered "nothing is wrong": a coordinator instruction on top of that is the supervisor
+          // talking over both the worker and its judge.
+          const instruction = trigger.kind === "blocked"
+            ? evaluatorInstruction || "Coordinator fallback (the evaluator omitted its required prompt): Continue the original task autonomously. Make reasonable, reversible engineering decisions, document assumptions, and ask the user only if a genuine blocker remains."
+            : evaluatorInstruction;
+          if (!instruction) {
+            env.log(`[supervisor] ${shortSession(host.sessionId)}: the evaluator found no blocker${result.note ? `: ${result.note}` : ""} and wrote no instruction; the ${workLabel} is left alone.`);
+            return;
+          }
+          if (trigger.kind !== "blocked" && !canTakePromptNow(targetHost)) {
+            // The worker is inside a run of its own, and the watched work is not what holds it, so an
+            // instruction armed across that run would arrive after the work it describes. The row is written
+            // for the reader and nothing is sent.
+            env.log(`[supervisor] ${shortSession(host.sessionId)}: the evaluator wrote an instruction for the ${workLabel} and the worker is inside a run; the row is written and nothing is armed into a run in flight.`);
+            await postCoordinatorNotice(live, env, {
+              trigger: trigger.kind,
+              reason: result.note || `The evaluator found the ${workLabel} healthy and wrote a next step the worker is not able to take mid-run.`,
+              instruction,
+              refusedStop: false,
+              delivery: "none",
+            });
+            return;
+          }
           const resumed = {
             kind: "blocked" as const,
-            reason: result.note || "The evaluator found a viable path for the worker to continue autonomously.",
+            reason: result.note || (trigger.kind === "blocked"
+              ? "The evaluator found a viable path for the worker to continue autonomously."
+              : `The evaluator read the ${workLabel} and found the worker able to proceed.`),
             instruction,
           };
           const delivery: SupervisorNoticeDelivery = canTakePromptNow(targetHost) ? "sent" : "queued";
           await postCoordinatorNotice(live, env, {
-            trigger: "blocked",
+            // The row names the escalation the reader set, not a generic blocker: the row for a silent
+            // background task and the row for a printed blocked marker answer different questions.
+            trigger: trigger.kind,
             reason: resumed.reason,
             instruction: resumed.instruction,
             refusedStop: false,

@@ -56,7 +56,7 @@ import {
 import { COMMAND_CEILING_MS, COMMAND_TIMEOUT_MS, shellToolCallHasBound } from "./command-timeout";
 import { cacheSessionPath, getLatestModelChange, getLatestResponseModel, getSessionListVersion, invalidateSessionListCache, invalidateSessionManagerCache, invalidateSessionPathCache, readLatestSessionEntryId, readSessionHeader, resolveSessionPath } from "./session-reader";
 import { readSupervisorEvaluatorRecord, resolveSupervisorEvaluatorFile, writeSupervisorEvaluatorRecord } from "./supervisor-evaluator-store.ts";
-import { EVALUATOR_ROW_TITLE_PREFIX, normalizeEvaluatorRowName } from "./supervisor-evaluator-title.ts";
+import { EVALUATOR_ROW_TITLE_PREFIX, evaluatorTriggerLabel, normalizeEvaluatorRowName } from "./supervisor-evaluator-title.ts";
 import { supervisorNoticeMessage } from "./supervisor-notice.ts";
 import { computeLiveSessionTotalActiveMs } from "./session-timing";
 import { realPathOrResolved } from "./paths";
@@ -115,7 +115,7 @@ import {
 } from "./side-session";
 import { SIDE_SESSION_NAME, sideChatNameFrom } from "./session-family";
 import { promptTitleFromEntries } from "./session-prompt-title";
-import { createSubagentController, getLiveSubagentStatus, hasUnsettledSubagentRun } from "./subagent-runtime";
+import { createSubagentController, getLiveSubagentStatus, hasUnsettledSubagentRun, subagentWatchFacts } from "./subagent-runtime";
 import { takeSubagentReportRun } from "./subagent-report-runs";
 import { isBuiltInSubagentsEnabled } from "./subagent-settings";
 import { generateSessionTitle } from "./session-title";
@@ -172,7 +172,7 @@ import {
   resolveBackgroundTasksExtension,
   withBackgroundTasksDedupe,
 } from "./background-tasks/extension";
-import { attachBackgroundTasksBridge, releaseBackgroundTasksBridge } from "./background-tasks/bridges";
+import { attachBackgroundTasksBridge, readBackgroundTaskWatchFacts, releaseBackgroundTasksBridge } from "./background-tasks/bridges";
 import { runWokeByBackgroundTask } from "./background-tasks/completion-gate";
 
 // ============================================================================
@@ -5655,7 +5655,7 @@ async function runSupervisorEvaluator(
         // Written once, at the row's birth: the row is the worker's one evaluator, so its name does
         // not change with the trigger that created it.
         try {
-          evaluator.inner.setSessionName(`${EVALUATOR_ROW_TITLE_PREFIX}${trigger.kind}`);
+          evaluator.inner.setSessionName(`${EVALUATOR_ROW_TITLE_PREFIX}${evaluatorTriggerLabel(trigger.kind)}`);
         } catch (error) {
           console.error("[supervisor] evaluator session name failed:", error instanceof Error ? error.message : String(error));
         }
@@ -5673,6 +5673,9 @@ async function runSupervisorEvaluator(
       "Use your read-only tools to inspect the worker's session JSONL. Identify the original user request, the latest work and decisions, and whether the worker can safely continue. Inspect relevant project files or Git state when necessary. Do not modify files, run commands, change Git state, or communicate with the worker.",
       'If trigger.kind is "blocked", challenge the worker\'s claim: ordinary engineering choices should be made autonomously using the existing architecture and project conventions. Return CONTINUE when the worker can proceed and include an actionable "prompt" with its next steps. Return BLOCKED only when a genuine human decision, authorization, or unavailable external dependency is required; still include an actionable "prompt" for work that can proceed and the one short question to ask the user.',
       'If trigger.kind is "stalled", distinguish a genuinely stuck model/preflight/MCP wait from a legitimate long-running tool or command. A tool doing useful work needs nothing: that answer is CONTINUE. A long build, test suite or e2e run needs nothing either — its length is not a hang. When the worker does need a new instruction, return BLOCKED and put that instruction in "prompt".',
+      'If trigger.kind is "background_task", the worker handed work to the task manager and the app saw no progress from it for the reader\'s threshold. A task that is writing output, streaming a build, watching files, serving a dev server, or running a long test suite needs NOTHING: that answer is CONTINUE, and its length is not a hang — `runningMs` is how long it has run and `noProgressMs` how long it has said nothing, and a task with a `timeoutSeconds` of its own is bounded by design. Return BLOCKED only when the silence is the problem — a task waiting on input nobody will give it, a prompt that will never answer, a log that stopped at an error, a task whose result the worker needs before it can go on. Then "prompt" is what the worker does now: read the task\'s log, stop it, re-run it bounded, or finish the task from the work already on disk.',
+      'If trigger.kind is "subagent_silent", the worker is waiting on a subagent. `phase: "running"` means the child has not finished: a research or build subagent works for many minutes and that needs NOTHING (CONTINUE); return BLOCKED only when the child is stuck and the worker should stop waiting, take what it has, and continue. `phase: "report_pending"` means the child HAS finished and the worker never took its result: that is a worker parked on a report that already exists, so return BLOCKED and put "call the tool that reads the subagent\'s result, then finish the task from it" in "prompt".',
+      'On a background-task or subagent trigger the coordinator ends NOTHING: a task and a child belong to the worker, and the only thing that reaches the worker is your "prompt" (it is idle, waiting on that work, so it can take a prompt). A CONTINUE on those triggers leaves the work running and sends nothing.',
       'A run is **locked**, not slow, when trigger.unboundedCommand is true: the worker is inside a shell command with no timeout that nothing will ever stop, so no message can reach it and it can only be released from outside. On a locked run a BLOCKED verdict ends that command — the coordinator has the liveness facts and acts on them, so do not expect your prompt to arrive while the run is held. Only your CONTINUE keeps the command running, so answer CONTINUE when the command is doing useful work (a build, a test suite, a watch mode the task asked for) and BLOCKED when the worker is stuck behind it.',
       "Return exactly one JSON object and no Markdown:",
       '{"decision":"CONTINUE","prompt":"The evaluator-generated next instruction for the worker to continue the original task autonomously.","note":"Optional one-sentence explanation."} - on a blocked trigger, the coordinator sends this prompt because the worker has already stopped; on a stalled trigger, the coordinator leaves the running worker alone. Always include "prompt" for a blocked trigger.',
@@ -6291,6 +6294,17 @@ export async function startRpcSession(
       supervisorOn: () => conversationSupervisorEnabled(readSessionUiState(), supervisedSessionId),
       backgroundTasksRunning: () => backgroundTasksRunningCount(supervisedSessionId),
       subagentsRunning: () => hasUnsettledSubagentRun(supervisedSessionId),
+      // The reader's two work thresholds. Both read the tables the deferral above already reads, one level
+      // deeper, for the **ages**: a background task's running ids and output counters (asked of the extension
+      // over the bridge's own lease, so the extension stays the only source of task state), and the subagent
+      // runs outstanding to this conversation with the time each has been outstanding. A conversation whose
+      // bridge is gone answers null, and the coordinator takes the watch back rather than escalating on a
+      // task manager it can no longer see.
+      subagentProgress: () => subagentWatchFacts(supervisedSessionId),
+      backgroundTaskProgress: () => readBackgroundTaskWatchFacts(
+        supervisedSessionId,
+        backgroundTasksRunningCount(supervisedSessionId),
+      ),
       canSend: () => supervisorWrapper !== null
         && supervisorWrapper.isAlive()
         && !supervisorWrapper.isRunning()

@@ -3,14 +3,16 @@
 import { useEffect, useMemo, useState } from "react";
 import { ConfigButton } from "./SettingsUi";
 
-type Values = { toolNoProgressMs: number; modelNoProgressMs: number; waitingForInputMs: number; turnFinishedMs: number; blockedWaitMs: number };
-const KEYS: (keyof Values)[] = ["toolNoProgressMs", "modelNoProgressMs", "waitingForInputMs", "turnFinishedMs", "blockedWaitMs"];
+type Values = { toolNoProgressMs: number; modelNoProgressMs: number; waitingForInputMs: number; turnFinishedMs: number; blockedWaitMs: number; backgroundTaskNoProgressMs: number; subagentNoReportMs: number };
+const KEYS: (keyof Values)[] = ["toolNoProgressMs", "modelNoProgressMs", "waitingForInputMs", "turnFinishedMs", "blockedWaitMs", "backgroundTaskNoProgressMs", "subagentNoReportMs"];
 const FIELDS: { key: keyof Values; label: string; description: string }[] = [
   { key: "toolNoProgressMs", label: "No progress during a tool call", description: "Silence before escalating a tool call to the evaluator." },
   { key: "modelNoProgressMs", label: "No progress during a model request", description: "Silence before escalating a model request to the evaluator." },
   { key: "waitingForInputMs", label: "Worker waiting for user input", description: "How long a blocking input request waits before evaluator escalation." },
   { key: "turnFinishedMs", label: "Worker finishes a turn", description: "Delay before checking a finished worker turn." },
   { key: "blockedWaitMs", label: "Blocked marker: wait for user", description: "Set a positive delay to enable automatic evaluator assistance after [PI_SUPERVISOR_BLOCKED]. Use 0 to disable automatic assistance." },
+  { key: "backgroundTaskNoProgressMs", label: "No progress during a Background Task", description: "Set a positive delay to enable automatic evaluator assistance while a background task of this conversation has said nothing for that long — no new task, no more output. A task that keeps writing is working, and the clock restarts. Use 0 to leave long tasks alone." },
+  { key: "subagentNoReportMs", label: "No report from a Subagent", description: "Set a positive delay to enable automatic evaluator assistance while a subagent of this conversation has sent no report back for that long — including a child that finished while the worker never took its result. Use 0 to leave subagents alone." },
 ];
 const MAX_SECONDS = 86400;
 const asSeconds = (value: number) => String(Math.round(value / 1000));
@@ -21,6 +23,7 @@ export function SupervisorSettingsSection() {
   const [values, setValues] = useState<Values | null>(null);
   const [draft, setDraft] = useState<Record<keyof Values, string>>(draftOf({
     toolNoProgressMs: 600000, modelNoProgressMs: 300000, waitingForInputMs: 120000, turnFinishedMs: 30000, blockedWaitMs: 0,
+    backgroundTaskNoProgressMs: 0, subagentNoReportMs: 0,
   }));
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
@@ -98,7 +101,7 @@ export function SupervisorSettingsSection() {
   return (
     <section className="settings-general-section supervisor-settings-section">
       <h3 className="settings-general-heading">Pi Supervisor timeouts</h3>
-      <p className="settings-general-description">Set each threshold in seconds. Use 0 to disable that timeout. A positive blocked-marker delay explicitly enables automatic evaluator assistance. Nothing is written until you press Save.</p>
+      <p className="settings-general-description">Set each threshold in seconds. Use 0 to disable that timeout. A positive blocked-marker delay explicitly enables automatic evaluator assistance, as do the two work thresholds: a background task that stops making progress, and a subagent that stops reporting back. Nothing is written until you press Save.</p>
       <div className="settings-option-list">
         {FIELDS.map(({ key, label, description }) => (
           <label className="remote-access-step" key={key}>

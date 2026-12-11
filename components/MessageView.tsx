@@ -2621,8 +2621,26 @@ function SupervisorNoticeView({ message, onOpenSession }: { message: CustomMessa
   const text = getMessageText(message.content);
   const time = formatTime(message.timestamp, locale);
   const evaluatorId = notice?.evaluatorSessionId ?? null;
+  // The four escalations read as four verdicts. The reader set the last two thresholds themselves, so a row
+  // that says only "a blocker" over a silent background task answers a question nobody asked.
+  const workTrigger = notice?.trigger === "background_task" || notice?.trigger === "subagent_silent";
+  const verdictKey = notice?.trigger === "stalled"
+    ? "chat.supervisorNoticeVerdictStalled"
+    : notice?.trigger === "background_task"
+      ? "chat.supervisorNoticeVerdictBackgroundTask"
+      : notice?.trigger === "subagent_silent"
+        ? "chat.supervisorNoticeVerdictSubagent"
+        : "chat.supervisorNoticeVerdict";
   const outcomeKey = notice?.trigger === "stalled"
     ? (notice.refusedStop ? "chat.supervisorNoticeKeptRunRefused" : "chat.supervisorNoticeKeptRun")
+    // A task and a child belong to the worker, so on the two work thresholds nothing is ever ended: the row
+    // says what went to the worker, and when the worker was inside a run it says the work was left alone.
+    : workTrigger
+      ? (notice?.delivery === "sent"
+        ? "chat.supervisorNoticeSentPrompt"
+        : notice?.delivery === "queued"
+          ? "chat.supervisorNoticeQueuedPrompt"
+          : "chat.supervisorNoticeWorkLeftRunning")
     // A blocked verdict's last sentence is what the coordinator **did** with the evaluator's instruction:
     // sent it, armed it because the worker was inside a run, or sent nothing because the evaluator wrote
     // none. The reader's question is "did anything happen?", and the three states look the same from the
@@ -2637,7 +2655,7 @@ function SupervisorNoticeView({ message, onOpenSession }: { message: CustomMessa
       <div className="supervisor-notice-head">
         <span className="supervisor-notice-dot" aria-hidden="true" />
         <span className="supervisor-notice-title">{t("chat.supervisorNoticeTitle")}</span>
-        <span className="supervisor-notice-verdict">{t(notice?.trigger === "stalled" ? "chat.supervisorNoticeVerdictStalled" : "chat.supervisorNoticeVerdict")}</span>
+        <span className="supervisor-notice-verdict">{t(verdictKey)}</span>
         {time && <span className="supervisor-notice-time">{time}</span>}
       </div>
       {notice ? (

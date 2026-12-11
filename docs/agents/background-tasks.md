@@ -489,6 +489,22 @@ published shapes move under this SDK. It resolves the copy for the current direc
 dependency or the plugin pi installs) and skips with the install command in its name when neither
 is present, so a checkout without the package reports a skip rather than a failure.
 
+## A running task that stops making progress opens the supervisor's evaluator
+
+A reader can set *No progress during a Background Task* (`backgroundTaskNoProgressMs`, Settings › Supervisor,
+`lib/supervisor-settings.ts`, `0` off). The supervisor's coordinator watches the conversations it supervises and
+opens its one evaluator per worker when a **running** task has not moved for longer than that threshold. Progress
+is the task's own evidence of movement — the running task ids plus `bytesWritten`, the fields the task manager
+already reports for the card's duration (`readBackgroundTaskWatchFacts` in `lib/background-tasks/bridges.ts`) —
+so a build streaming log lines is never escalated and a task parked at a prompt is. A tick that finds movement
+re-arms for the rest of the window; one evaluator opens per unchanged silence. The watch is cleared with the
+bridge (`releaseBridge`, the registry's `closed` frame): a bridge that cannot read task state must not keep a
+timer alive, and a released conversation's watch is exactly the kind of unbounded store this app has been burned
+by. Nothing in this path ends the worker's run — the printed `[PI_SUPERVISOR_BLOCKED]` marker is the only stop
+trigger, and it names one run — and the task is never stopped: a silent task is the worker's problem to solve,
+which is what the evaluator is asked. Pinned by the watch cases in `lib/agent-supervisor.test.mjs`; the row the
+worker's conversation gets is the coordinator's notice (`lib/supervisor-notice.ts`, trigger `background_task`).
+
 ## Tests
 
 | File | Pins |
