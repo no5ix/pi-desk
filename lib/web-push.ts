@@ -10,6 +10,7 @@ import { zhCNLocale } from "./i18n/messages/zh-CN";
 import { getAgentDir } from "./session-reader";
 import { isTailscaleLoginAllowed } from "./remote-access";
 import { isRelayDevicePaired } from "./relay/runtime";
+import { readEffectiveNetworkProxy } from "./network-proxy";
 import { PUSH_TTL_SECONDS, sessionNotificationTag } from "./notification-tags";
 
 export interface PushSubscriptionRecord {
@@ -33,6 +34,14 @@ interface WebPushEnvironment {
     payload: string,
     vapidKeys: PushStateFile["vapidKeys"],
   ) => Promise<void>;
+  /** The deadline for one send; defaults to `PUSH_SEND_TIMEOUT_MS`. Tests shorten it. */
+  sendTimeoutMs?: number;
+  /** The whole batch's budget; defaults to `PUSH_SEND_BUDGET_MS`. Tests shorten it. */
+  sendBudgetMs?: number;
+  /** Sends in flight at once; defaults to `PUSH_SEND_CONCURRENCY`. Tests narrow it. */
+  concurrency?: number;
+  /** The clock the batch budget is asked of; defaults to `Date.now`. Tests drive it. */
+  now?: () => number;
   loadState: () => PushStateFile | null;
   saveState: (state: PushStateFile) => void;
   generateVapidKeys: () => PushStateFile["vapidKeys"];
@@ -121,6 +130,62 @@ export function vapidSubject(): string {
 export const PUSH_OPTIONS = { TTL: PUSH_TTL_SECONDS, urgency: "high" as const };
 
 /**
+ * The deadline for one send, and the bounds of the whole batch.
+ *
+ * The unbounded version was measured, on this machine, against a push service that answers nothing:
+ * **75.0 s per subscription** — the operating system's own TCP connect timeout, because the sender
+ * passed no `timeout` and `https.request` has none. The sends were a sequential `for…of`, so the 34
+ * subscriptions of a real install cost **42.5 minutes**, and `PUSH_TTL_SECONDS` is 300: Apple had
+ * dropped every message before the loop reached the fifth device, so the work delivered nothing, and
+ * the summary line in the log landed three quarters of an hour after the notice it describes
+ * (`push 0/34` — the whole device list, all of it expired on the way).
+ *
+ * So the socket gets the library's own `timeout`, the promise gets `PUSH_SEND_TIMEOUT_MS` as a
+ * deadline, and the batch gets `PUSH_SEND_BUDGET_MS`: a batch that has spent its budget stops, and
+ * every subscription it never reached is counted as `skipped` — a device never asked is not a device
+ * that refused, and the summary says which is which.
+ */
+export const PUSH_SEND_TIMEOUT_MS = 8_000;
+export const PUSH_SEND_BUDGET_MS = 20_000;
+export const PUSH_SEND_CONCURRENCY = 4;
+
+/**
+ * The options of one `sendNotification`, as data: the subject, the TTL, the urgency, the socket
+ * timeout, and the proxy this process sends https through.
+ *
+ * The proxy is the load-bearing half. `web-push@3.6.7` speaks with Node's core `https.request`
+ * (`node_modules/web-push/src/web-push-lib.js`), which in Node 24 ignores `HTTP(S)_PROXY` — measured:
+ * `HTTP_PROXY=http://127.0.0.1:59999 node -e "http.get('http://example.com/')"` answers `http ok`,
+ * i.e. it went direct. The app's Network proxy works as an undici `setGlobalDispatcher` plus those
+ * same env vars, so ntfy (`fetch`) obeys the setting and web push never could: on a machine that
+ * reaches the internet only through the proxy, every push was permanently dead while the ntfy row
+ * worked. `web-push` takes a `proxy` option and builds an `HttpsProxyAgent` from it, so the setting
+ * is handed over explicitly.
+ */
+export function pushSendOptions(
+  vapidKeys: PushStateFile["vapidKeys"],
+  proxyUrl: string | null,
+  timeoutMs: number = PUSH_SEND_TIMEOUT_MS,
+): Record<string, unknown> {
+  return {
+    vapidDetails: {
+      subject: vapidSubject(),
+      publicKey: vapidKeys.publicKey,
+      privateKey: vapidKeys.privateKey,
+    },
+    TTL: PUSH_OPTIONS.TTL,
+    urgency: PUSH_OPTIONS.urgency,
+    timeout: timeoutMs,
+    ...(proxyUrl ? { proxy: proxyUrl } : {}),
+  };
+}
+
+/** The proxy web push should use, or null when this process sends https direct. */
+export function pushProxyUrl(): string | null {
+  return readEffectiveNetworkProxy().url;
+}
+
+/**
  * What one send did. Every subscription answers on its own, so "the push channel works" is a count
  * and not a boolean: a browser that was never subscribed, a phone whose pairing was revoked, and an
  * Apple endpoint that refused this server's VAPID key are three different news, and each one lands
@@ -133,6 +198,12 @@ export interface PushDelivery {
   sent: number;
   /** Subscriptions the push service told us to drop (404 / 410). */
   pruned: number;
+  /**
+   * Subscriptions the batch never reached, because its send budget ran out first. They are neither
+   * sent nor refused: the notice is already older than its TTL, and asking them was always going to
+   * be the 42-minute version of silence.
+   */
+  skipped: number;
   failures: { endpoint: string; statusCode?: number }[];
 }
 /** An endpoint as a log line: enough to point at a device, not a whole URL on every row. */
@@ -146,15 +217,7 @@ function getDefaultEnvironment(): WebPushEnvironment {
       await webpush.sendNotification(
         { endpoint: subscription.endpoint, keys: subscription.keys },
         payload,
-        {
-          vapidDetails: {
-            subject: vapidSubject(),
-            publicKey: vapidKeys.publicKey,
-            privateKey: vapidKeys.privateKey,
-          },
-          TTL: PUSH_OPTIONS.TTL,
-          urgency: PUSH_OPTIONS.urgency,
-        },
+        pushSendOptions(vapidKeys, pushProxyUrl()),
       );
     },
     loadState() {
@@ -342,42 +405,103 @@ export function createWebPushNotifier(environment: WebPushEnvironment): WebPushN
     environment.saveState(state);
   };
 
-  // Gone subscriptions (404 / 410) are dropped; with `rethrow`, other failures reach the caller.
-  // Every failure is named in the log first: a push that Apple refused (a stale VAPID key, a
-  // subscription from an earlier install) is invisible on the phone, and a channel nobody can
-  // inspect is a channel nobody can fix.
+  /**
+   * Send one payload to every recipient, bounded in three places: one send, the batch, the fan-out.
+   *
+   * See `PUSH_SEND_TIMEOUT_MS` for the measurement that put the bounds here: with no socket timeout
+   * and a sequential loop, a push service that answers nothing cost 75 s per device, 42.5 minutes for
+   * a real 34-device install, and the 300 s TTL meant the loop spent the whole life of the notice on
+   * its first four devices and delivered nothing.
+   *
+   * The deadline's one sharp edge: the send it loses must be caught. A rejected promise nobody holds
+   * is an `uncaughtException` in this process, and this process serves the user's conversations.
+   *
+   * Gone subscriptions (404 / 410) are dropped; with `rethrow`, other failures reach the caller.
+   * Every failure is named in the log first: a push that Apple refused (a stale VAPID key, a
+   * subscription from an earlier install) is invisible on the phone, and a channel nobody can
+   * inspect is a channel nobody can fix.
+   */
   const sendAll = async (
     subscriptions: PushSubscriptionRecord[],
     payloadFor: (locale: string) => object,
     rethrow = false,
   ): Promise<PushDelivery> => {
-    const delivery: PushDelivery = { attempted: subscriptions.length, sent: 0, pruned: 0, failures: [] };
+    const timeoutMs = environment.sendTimeoutMs ?? PUSH_SEND_TIMEOUT_MS;
+    const budgetMs = environment.sendBudgetMs ?? PUSH_SEND_BUDGET_MS;
+    const concurrency = Math.max(1, Math.floor(environment.concurrency ?? PUSH_SEND_CONCURRENCY));
+    const now = environment.now ?? (() => Date.now());
+    const startedAt = now();
+    const delivery: PushDelivery = {
+      attempted: subscriptions.length, sent: 0, pruned: 0, skipped: 0, failures: [],
+    };
     let pruned = false;
-    try {
-      for (const subscription of subscriptions) {
-        try {
-          await environment.send(subscription, JSON.stringify(payloadFor(subscription.locale)), state.vapidKeys);
-          delivery.sent += 1;
-        } catch (error) {
-          const statusCode = pushStatusCode(error);
-          delivery.failures.push({ endpoint: subscription.endpoint, ...(statusCode === undefined ? {} : { statusCode }) });
-          console.warn(
-            `[pi-web] a web push did not reach ${shortEndpoint(subscription.endpoint)}`
-            + `${subscription.login ? ` (login ${subscription.login})` : ""}`
-            + `${subscription.relayDevice ? ` (relay device ${subscription.relayDevice})` : ""}`
-            + `: ${statusCode === undefined ? (error instanceof Error ? error.message : String(error)) : `HTTP ${String(statusCode)}`}`,
-          );
-          if (statusCode === 404 || statusCode === 410) {
-            state.subscriptions = state.subscriptions.filter((s) => s.endpoint !== subscription.endpoint);
-            delivery.pruned += 1;
-            pruned = true;
-          }
-          if (rethrow) throw error;
+    let firstError: unknown = null;
+    let stopped = false;
+    let next = 0;
+
+    const sendOne = async (subscription: PushSubscriptionRecord): Promise<void> => {
+      const deadline = new Promise<never>((_resolve, reject) => {
+        const timer = setTimeout(
+          () => reject(new Error(`the push service gave no answer in ${String(timeoutMs)}ms`)),
+          timeoutMs,
+        );
+        // The timer must not be what keeps the process alive.
+        timer.unref?.();
+      });
+      let send: Promise<void>;
+      try {
+        send = Promise.resolve(environment.send(subscription, JSON.stringify(payloadFor(subscription.locale)), state.vapidKeys));
+      } catch (error) {
+        send = Promise.reject(error);
+      }
+      void send.catch(() => undefined);
+      try {
+        await Promise.race([send, deadline]);
+        delivery.sent += 1;
+      } catch (error) {
+        const statusCode = pushStatusCode(error);
+        delivery.failures.push({ endpoint: subscription.endpoint, ...(statusCode === undefined ? {} : { statusCode }) });
+        console.warn(
+          `[pi-web] a web push did not reach ${shortEndpoint(subscription.endpoint)}`
+          + `${subscription.login ? ` (login ${subscription.login})` : ""}`
+          + `${subscription.relayDevice ? ` (relay device ${subscription.relayDevice})` : ""}`
+          + `: ${statusCode === undefined ? (error instanceof Error ? error.message : String(error)) : `HTTP ${String(statusCode)}`}`,
+        );
+        if (statusCode === 404 || statusCode === 410) {
+          state.subscriptions = state.subscriptions.filter((s) => s.endpoint !== subscription.endpoint);
+          delivery.pruned += 1;
+          pruned = true;
+        }
+        // A caller that asked for the first failure (Settings' "Send Test Notice") gets it, and the
+        // batch stops: one subscription, one answer.
+        if (rethrow && !stopped) {
+          firstError = error;
+          stopped = true;
+          next = subscriptions.length;
         }
       }
+    };
+
+    const worker = async (): Promise<void> => {
+      for (;;) {
+        if (next >= subscriptions.length || stopped) return;
+        // The budget is asked before a send *starts*, never in its middle: a send that has begun is
+        // worth finishing, because its own deadline bounds it. The first send of the batch is always
+        // started, so a channel with one device is never silenced by arithmetic.
+        if (next > 0 && now() - startedAt > budgetMs) return;
+        const subscription = subscriptions[next];
+        next += 1;
+        await sendOne(subscription);
+      }
+    };
+
+    try {
+      await Promise.all(Array.from({ length: Math.min(concurrency, subscriptions.length) }, () => worker()));
+      delivery.skipped = subscriptions.length - next;
     } finally {
       if (pruned) saveState();
     }
+    if (rethrow && stopped) throw firstError;
     return delivery;
   };
 
@@ -391,7 +515,7 @@ export function createWebPushNotifier(environment: WebPushEnvironment): WebPushN
     knownName?: string | null,
   ): Promise<PushDelivery> => {
     const recipients = state.subscriptions.filter(deliverable);
-    if (recipients.length === 0) return { attempted: 0, sent: 0, pruned: 0, failures: [] };
+    if (recipients.length === 0) return { attempted: 0, sent: 0, pruned: 0, skipped: 0, failures: [] };
     const sessionName = knownName !== undefined
       ? knownName ?? undefined
       : (await environment.listSessionNames()).get(sessionId);
@@ -423,11 +547,11 @@ export function createWebPushNotifier(environment: WebPushEnvironment): WebPushN
     notifySessionEvent,
     async notifyRun(payloadFor) {
       const recipients = state.subscriptions.filter(deliverable);
-      if (recipients.length === 0) return { attempted: 0, sent: 0, pruned: 0, failures: [] };
+      if (recipients.length === 0) return { attempted: 0, sent: 0, pruned: 0, skipped: 0, failures: [] };
       // English is the floor the app's own translator falls back to: if it cannot say the notice,
       // there is no notice, and no subscription gets a payload assembled from a shrug.
       const floor = payloadFor("en");
-      if (floor === null) return { attempted: 0, sent: 0, pruned: 0, failures: [] };
+      if (floor === null) return { attempted: 0, sent: 0, pruned: 0, skipped: 0, failures: [] };
       return sendAll(recipients, (locale) => {
         const payload = payloadFor(locale) ?? floor;
         return { ...payload, sentAt: payload.sentAt ?? Date.now() };

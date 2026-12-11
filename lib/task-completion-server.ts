@@ -11,6 +11,7 @@ import { conversationSupervisorEnabled } from "./session-ui-state-shared";
 import {
   completionAnnouncement,
   notifySessionEvent,
+  PUSH_SEND_BUDGET_MS,
   sessionPushPayload,
   type PushDelivery,
   type SessionPushEvent,
@@ -567,11 +568,34 @@ function shortEndpoint(endpoint: string): string {
 }
 
 /**
+ * How many failed endpoints the summary line names by hand. The per-device line is the audit
+ * (`lib/web-push.ts` warns one per failure, naming the endpoint, its login and its relay device), so
+ * the summary carries a count and a sample: at 34 subscriptions the verbatim list was a 2.5 KB warn
+ * per finished run, repeating 34 lines the log has already printed.
+ */
+const PUSH_FAILURE_DETAIL_LIMIT = 6;
+
+/** The failed endpoints, sampled; every one of them is named in its own line above this one. */
+function pushFailureWords(failures: { endpoint: string; statusCode?: number }[]): string {
+  const named = failures.slice(0, PUSH_FAILURE_DETAIL_LIMIT)
+    .map((failure) => `${shortEndpoint(failure.endpoint)} ${failure.statusCode === undefined ? "no HTTP response" : `HTTP ${String(failure.statusCode)}`}`)
+    .join(" ");
+  const rest = failures.length > PUSH_FAILURE_DETAIL_LIMIT
+    ? ` … and ${String(failures.length - PUSH_FAILURE_DETAIL_LIMIT)} more, each named in its own line above`
+    : "";
+  return `${named}${rest}`;
+}
+
+/**
  * One line in the server's log for every notice: which channels answered, and why one of them did
  * not. Each channel swallows its own failure — a notification must never reach the chat — so
  * without this line "the phone never buzzed" and "this browser has no subscription" and "Apple
  * refused the key" are the same silence. A finished run is announced a handful of times a day:
  * the line is the way to answer "did Safari get it?" without a debugger.
+ *
+ * A device the batch **never asked** (`skipped`: the send budget ran out on a network that cannot
+ * reach the push service) is named as that, never as a refusal: the reader must be able to tell "the
+ * network is down" from "Apple refused this key".
  */
 function reportAnnouncement(facts: {
   sessionId: string;
@@ -585,12 +609,16 @@ function reportAnnouncement(facts: {
         ? "no device is subscribed"
         : `${String(push.sent)}/${String(push.attempted)} device${push.attempted === 1 ? "" : "s"}`}`
     : sent.push ? "accepted" : "failed";
-  const detail = (push?.failures ?? [])
-    .map((failure) => `${shortEndpoint(failure.endpoint)} ${failure.statusCode === undefined ? "no HTTP response" : `HTTP ${String(failure.statusCode)}`}`)
-    .join(" ");
+  const clauses: string[] = [];
+  const failureWords = pushFailureWords(push?.failures ?? []);
+  if (failureWords) clauses.push(`push failures: ${failureWords}`);
+  if (push && push.skipped > 0) {
+    clauses.push(`${String(push.skipped)} not asked (the ${String(Math.round(PUSH_SEND_BUDGET_MS / 1000))}s send budget ran out)`);
+  }
+  const detail = clauses.join(" | ");
   const ntfyDetail = ntfy.error ? ` (${ntfy.error.slice(0, 300)})` : "";
   const line = `[pi-web] finished run in ${sessionId.slice(0, 8)}: push ${pushWords}, ntfy ${ntfy.status}${ntfy.statusCode ? ` HTTP ${String(ntfy.statusCode)}` : ""}${ntfyDetail}, mac ${sent.local ? "raised" : "not raised"}`;
-  if (!sent.push || !sent.ntfy) console.warn(`${line}${detail ? ` — push failures: ${detail}` : ""}`);
+  if (!sent.push || !sent.ntfy) console.warn(`${line}${detail ? ` — ${detail}` : ""}`);
   else console.info(line);
 }
 

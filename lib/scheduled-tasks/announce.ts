@@ -197,6 +197,7 @@ export async function deliverScheduledNotice(
   const pushLine = outcome.push
     ? `push ${String(outcome.push.sent)}/${String(outcome.push.attempted)}`
       + (outcome.push.pruned ? ` pruned ${String(outcome.push.pruned)}` : "")
+      + (outcome.push.skipped ? ` · ${String(outcome.push.skipped)} not asked (send budget)` : "")
     : priorChannels.push ? "push already delivered" : "push not attempted";
   const ntfyLine = outcome.ntfy ? `ntfy ${outcome.ntfy.status}` : priorChannels.ntfy ? "ntfy already delivered" : "ntfy not attempted";
   const macLine = outcome.local ? "mac raised" : priorChannels.local ? "mac already delivered" : settings.enabled ? "mac not raised" : "mac off";

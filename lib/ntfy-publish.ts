@@ -39,6 +39,22 @@ function result(status: NtfyPublishStatus, settings: NtfySettings, error = "", s
   };
 }
 
+/**
+ * Why a publish never arrived. `fetch` reports every transport failure as `TypeError: fetch failed`
+ * and puts the news in `cause` (`ENOTFOUND`, `ECONNREFUSED`, a proxy that refused the CONNECT), and
+ * the log line the user reads is the diagnosis: "fetch failed" names nothing, which is how "no ntfy
+ * message" stayed unanswerable while the proxy setting was the reason.
+ */
+function describeFetchFailure(error: unknown): string {
+  if (!(error instanceof Error)) return String(error);
+  if (error.name === "TimeoutError") return "timed out";
+  const cause = (error as { cause?: unknown }).cause;
+  const causeText = cause instanceof Error
+    ? [typeof cause.code === "string" ? cause.code : "", cause.message].filter(Boolean).join(" ")
+    : "";
+  return causeText ? `${error.message} (${causeText})` : error.message;
+}
+
 /** Publish to the topic. It never throws: a notification must not break a finished task's handler. */
 export async function publishNtfyMessage(
   message: { title?: unknown; body?: unknown; priority?: unknown },
@@ -56,7 +72,6 @@ export async function publishNtfyMessage(
     const detail = (await response.text().catch(() => "")).slice(0, 300);
     return result("failed", settings, detail.trim() || `ntfy responded ${response.status}`, response.status);
   } catch (error: unknown) {
-    const reason = error instanceof Error ? (error.name === "TimeoutError" ? "timed out" : error.message) : String(error);
-    return result("failed", settings, `Could not reach ${settings.serverUrl}: ${reason}`);
+    return result("failed", settings, `Could not reach ${settings.serverUrl}: ${describeFetchFailure(error)}`);
   }
 }
