@@ -2636,11 +2636,18 @@ function SupervisorNoticeView({ message, onOpenSession }: { message: CustomMessa
     // A task and a child belong to the worker, so on the two work thresholds nothing is ever ended: the row
     // says what went to the worker, and when the worker was inside a run it says the work was left alone.
     : workTrigger
-      ? (notice?.delivery === "sent"
-        ? "chat.supervisorNoticeSentPrompt"
-        : notice?.delivery === "queued"
-          ? "chat.supervisorNoticeQueuedPrompt"
-          : "chat.supervisorNoticeWorkLeftRunning")
+      // The one escalation where the coordinator can stop something that is not the worker's run. The stop
+      // is the sentence the reader needs — a stopped task leaves nothing behind to read — so it leads, and
+      // the row's body carries where the evaluator's instruction went.
+      ? (notice?.stopped === "background_task"
+        ? "chat.supervisorNoticeStoppedTask"
+        : notice?.stopped === "subagent"
+          ? "chat.supervisorNoticeStoppedSubagent"
+          : notice?.delivery === "sent"
+            ? "chat.supervisorNoticeSentPrompt"
+            : notice?.delivery === "queued"
+              ? "chat.supervisorNoticeQueuedPrompt"
+              : "chat.supervisorNoticeWorkLeftRunning")
     // A blocked verdict's last sentence is what the coordinator **did** with the evaluator's instruction:
     // sent it, armed it because the worker was inside a run, or sent nothing because the evaluator wrote
     // none. The reader's question is "did anything happen?", and the three states look the same from the

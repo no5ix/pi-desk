@@ -58,6 +58,22 @@ export function supervisorMaxAborts(env: NodeJS.ProcessEnv = process.env): numbe
   return Number.isInteger(value) && value >= 0 && value <= 5 ? value : DEFAULT_SUPERVISOR_MAX_ABORTS;
 }
 
+/**
+ * Watched work — a background task, a subagent run — the coordinator may stop per conversation.
+ *
+ * A separate budget from the run stop, because the violence is different: ending a worker's run takes the
+ * conversation's turn away, and stopping the task it is waiting on releases the thing the reader's own
+ * threshold called silent. Two: the first answers the threshold, the second is the same silence after the
+ * worker was told, and the third is the reader's. `PI_WEB_SUPERVISOR_MAX_WORK_STOPS=0` takes the ability
+ * away entirely.
+ */
+export const DEFAULT_SUPERVISOR_MAX_WORK_STOPS = 2;
+
+export function supervisorMaxWorkStops(env: NodeJS.ProcessEnv = process.env): number {
+  const value = Number(env.PI_WEB_SUPERVISOR_MAX_WORK_STOPS);
+  return Number.isInteger(value) && value >= 0 && value <= 10 ? value : DEFAULT_SUPERVISOR_MAX_WORK_STOPS;
+}
+
 const attempts = new Map<string, number>();
 const MAX_TRACKED_SESSIONS = 200;
 
@@ -260,6 +276,31 @@ export interface SupervisorHost {
    * has unwound; a rejection goes to the log and the armed continuation is taken back.
    */
   abort?: (reason: string) => void | Promise<void>;
+  /**
+   * Stop **this conversation's background task**, by the exact id the trigger named.
+   *
+   * This is the other half of a work threshold. A silent task leaves the worker with no run of its own — it
+   * handed the work to the extension's task manager and is waiting — so ending the worker's run is never the
+   * surgery, and the only thing the verdict can act on is the task. The task is not the app's to kill
+   * directly: its registry lives in this conversation's own extension activation, so the host asks the
+   * bridge the panel's Stop button asks, and the extension's answer is the fact.
+   *
+   * Resolves to `null` when the task is stopped (an already-terminal task counts), and to the sentence
+   * that says why it was not. A host that omits this is a conversation whose watched work the coordinator
+   * leaves running, named in the log.
+   */
+  stopBackgroundTask?: (taskId: string) => void | string | null | Promise<void | string | null>;
+  /**
+   * Stop **this conversation's subagent run**, by the child's session id — the same id the panel's Stop and
+   * `POST /api/subagents/<id>` take.
+   *
+   * The stop is the controller's, never a raw abort: it has to leave a terminal result on the child, free
+   * the run table so the parent stops counting it as unsettled, and let the parent's report arrive, because
+   * a stopped child whose report never lands is a worker held forever by the thing the supervisor intervened
+   * for. Only a child that is still running is stoppable: `report_pending` is a child that finished, and
+   * the useful instruction there is the one that tells the worker to read the result that exists.
+   */
+  stopSubagent?: (subagentSessionId: string) => void | string | null | Promise<void | string | null>;
 }
 
 /**
@@ -431,6 +472,8 @@ export interface SupervisorEnv {
   maxAttempts: () => number;
   /** Runs this conversation may have ended by the coordinator. `0`: never end one. */
   maxAborts: () => number;
+  /** Watched work (a task, a child) this conversation may have stopped by the coordinator. `0`: never. */
+  maxWorkStops: () => number;
   /** The pause between a run's end and the check it owed, as the old inline timer had. */
   followUpDelayMs: number;
   /** How long a owed check survives a conversation that never goes quiet. */
@@ -469,6 +512,7 @@ const SUPERVISION_ENV_DEFAULTS: SupervisorEnv = {
   enabled: () => supervisorEnabled(),
   maxAttempts: () => supervisorMaxAttempts(),
   maxAborts: () => supervisorMaxAborts(),
+  maxWorkStops: () => supervisorMaxWorkStops(),
   followUpDelayMs: SUPERVISION_FOLLOW_UP_DELAY_MS,
   maxWaitMs: SUPERVISION_MAX_WAIT_MS,
   blockedWaitMs: 0,
@@ -490,6 +534,7 @@ export function resolveSupervisorEnv(overrides: SupervisorEnvOverrides = {}): Su
     enabled: overrides.enabled ?? SUPERVISION_ENV_DEFAULTS.enabled,
     maxAttempts: overrides.maxAttempts ?? SUPERVISION_ENV_DEFAULTS.maxAttempts,
     maxAborts: overrides.maxAborts ?? SUPERVISION_ENV_DEFAULTS.maxAborts,
+    maxWorkStops: overrides.maxWorkStops ?? SUPERVISION_ENV_DEFAULTS.maxWorkStops,
     followUpDelayMs: overrides.followUpDelayMs ?? getSupervisorTimeoutsSync().turnFinishedMs,
     maxWaitMs: overrides.maxWaitMs ?? SUPERVISION_ENV_DEFAULTS.maxWaitMs,
     blockedWaitMs: overrides.blockedWaitMs ?? getSupervisorTimeoutsSync().blockedWaitMs,
@@ -523,6 +568,8 @@ interface SupervisionEntry {
   evaluatorAttempts: number;
   /** Runs the coordinator has ended itself. The budget is what stops a kill loop. */
   supervisorAborts: number;
+  /** Watched work (a background task, a subagent run) the coordinator has stopped. */
+  workStops: number;
   /**
    * The reader's "No progress during a Background Task" watch: the last facts the task manager gave, the
    * signature of the observation that last moved, and the timer that falls due at the threshold.
@@ -574,6 +621,7 @@ function supervise(host: SupervisorHost): SupervisionEntry {
     existing.pendingEvaluations ??= [];
     existing.evaluatorAttempts ??= 0;
     existing.supervisorAborts ??= 0;
+    existing.workStops ??= 0;
     existing.pendingContinuation ??= null;
     existing.closing ??= false;
     existing.backgroundTaskWatch ??= null;
@@ -583,7 +631,7 @@ function supervise(host: SupervisorHost): SupervisionEntry {
     existing.closing = false;
     return existing;
   }
-  const entry: SupervisionEntry = { host, owed: null, timer: null, blockedTimer: null, blockedAt: null, evaluatorRunning: false, blockedGeneration: 0, pendingEvaluations: [], evaluatorAttempts: 0, supervisorAborts: 0, pendingContinuation: null, closing: false, backgroundTaskWatch: null, subagentWatch: null };
+  const entry: SupervisionEntry = { host, owed: null, timer: null, blockedTimer: null, blockedAt: null, evaluatorRunning: false, blockedGeneration: 0, pendingEvaluations: [], evaluatorAttempts: 0, supervisorAborts: 0, workStops: 0, pendingContinuation: null, closing: false, backgroundTaskWatch: null, subagentWatch: null };
   store.sessions.set(host.sessionId, entry);
   while (store.sessions.size > MAX_SUPERVISED_SESSIONS) {
     const oldest = store.sessions.keys().next().value as string | undefined;
@@ -925,6 +973,7 @@ export function supervisionSnapshot(now = Date.now()): Record<string, {
   owedForMs: number | null;
   scheduled: boolean;
   supervisorAborts: number;
+  workStops: number;
   pendingContinuation: boolean;
   /** The reader's work watches: the silence each is measuring, and whether it has already escalated. */
   backgroundTaskSilenceMs: number | null;
@@ -937,6 +986,7 @@ export function supervisionSnapshot(now = Date.now()): Record<string, {
     owedForMs: number | null;
     scheduled: boolean;
     supervisorAborts: number;
+    workStops: number;
     pendingContinuation: boolean;
     backgroundTaskSilenceMs: number | null;
     subagentSilenceMs: number | null;
@@ -950,6 +1000,7 @@ export function supervisionSnapshot(now = Date.now()): Record<string, {
       scheduled: entry.timer !== null || entry.blockedTimer !== null
         || entry.backgroundTaskWatch?.timer != null || entry.subagentWatch?.timer != null,
       supervisorAborts: entry.supervisorAborts,
+      workStops: entry.workStops,
       pendingContinuation: entry.pendingContinuation !== null,
       backgroundTaskSilenceMs: entry.backgroundTaskWatch ? Math.max(0, now - entry.backgroundTaskWatch.lastProgressAt) : null,
       subagentSilenceMs: entry.subagentWatch ? Math.max(0, now - entry.subagentWatch.lastProgressAt) : null,
@@ -1047,6 +1098,88 @@ export function buildStallStopContinuation(
   ].join("\n\n");
 }
 
+/** The watched work a confirmed blocker can stop, named by the id the stop takes. */
+type StoppableWork =
+  | { kind: "background_task"; id: string; label: string }
+  | { kind: "subagent"; id: string; label: string };
+
+/**
+ * The watched work this trigger is about, when there is a piece of it left to stop.
+ *
+ * The work threshold is the only escalation whose subject is not the worker's own run, and that is the
+ * whole reason this exists: a conversation waiting on a silent task, or on a child that will not report,
+ * has **no run to end** — it is idle, waiting. Ending the worker would be surgery on the wrong organ; the
+ * thing the reader's threshold called silent is the task, or the child. So the verdict acts on that.
+ *
+ * Two cases have nothing left to stop. A background-task trigger whose facts named no id (the registry
+ * answered a count, not a task) is a fact the coordinator cannot act on, and `report_pending` is a child
+ * that **already finished** — its result exists and the worker never took it, so the instruction that
+ * helps is "read the result", not a stop.
+ */
+function stoppableWork(trigger: SupervisorEvaluationTrigger): StoppableWork | null {
+  if (trigger.kind === "background_task") {
+    if (!trigger.taskId) return null;
+    return { kind: "background_task", id: trigger.taskId, label: trigger.taskName || trigger.command || trigger.taskId };
+  }
+  if (trigger.kind === "subagent_silent") {
+    if (trigger.phase !== "running" || !trigger.subagentSessionId) return null;
+    return {
+      kind: "subagent",
+      id: trigger.subagentSessionId,
+      label: trigger.profile || trigger.description || trigger.subagentSessionId.slice(0, 8),
+    };
+  }
+  return null;
+}
+
+/**
+ * Stop the watched work a threshold was set for, on the evaluator's confirmed blocker.
+ *
+ * The authority is the same as the run stop's — a `BLOCKED` carrying its own next step — and so is the
+ * veto: `CONTINUE` means the judge read the task or the child and found it working, and nothing is stopped.
+ * The coordinator's own gates are the per-conversation work-stop budget and the host's grant of the stop,
+ * because the ability belongs to the wiring: the task's registry is the extension's, and the child's run
+ * table is the subagent controller's. Every refusal is a named log sentence, and a refusal never swallows
+ * the verdict — the row and the instruction go out either way.
+ *
+ * Returns whether the work was stopped. The row says so in its last sentence, because "the coordinator
+ * stopped the task" is a fact the reader cannot recover once the task's output is gone.
+ */
+async function stopWatchedWork(
+  entry: SupervisionEntry,
+  env: SupervisorEnv,
+  work: StoppableWork,
+): Promise<boolean> {
+  const host = entry.host;
+  const short = shortSession(host.sessionId);
+  const label = work.kind === "background_task" ? "background task" : "subagent";
+  if (env.maxWorkStops() <= 0) {
+    env.log(`[supervisor] ${short}: the evaluator confirmed a blocker in the watched ${label} and the coordinator's work stop is switched off (PI_WEB_SUPERVISOR_MAX_WORK_STOPS=0); nothing is stopped.`);
+    return false;
+  }
+  if (entry.workStops >= env.maxWorkStops()) {
+    env.log(`[supervisor] ${short}: the coordinator's work-stop budget is used (${String(entry.workStops)}/${String(env.maxWorkStops())}); the ${label} is the reader's to stop.`);
+    return false;
+  }
+  const stop = work.kind === "background_task" ? host.stopBackgroundTask : host.stopSubagent;
+  if (!stop) {
+    env.log(`[supervisor] ${short}: the evaluator confirmed a blocker in the watched ${label} and this conversation grants no stop of it; nothing is stopped.`);
+    return false;
+  }
+  try {
+    const refusal = await stop(work.id);
+    if (typeof refusal === "string" && refusal.trim()) {
+      env.log(`[supervisor] ${short}: the ${label} stop was refused: ${refusal.trim()}`);
+      return false;
+    }
+  } catch (error) {
+    env.log(`[supervisor] ${short}: the ${label} stop failed: ${error instanceof Error ? error.message : String(error)}`);
+    return false;
+  }
+  entry.workStops += 1;
+  env.log(`[supervisor] ${short}: stopped the ${label} \`${work.label}\` on the evaluator's verdict (${String(entry.workStops)}/${String(env.maxWorkStops())} work stop(s) used).`);
+  return true;
+}
 /**
  * Release the instruction the coordinator armed when it ended a held run.
  *
@@ -1817,6 +1950,7 @@ function runSupervisorEvaluator(
               instruction,
               refusedStop: false,
               delivery: "none",
+              stopped: null,
             });
             return;
           }
@@ -1836,6 +1970,7 @@ function runSupervisorEvaluator(
             instruction: resumed.instruction,
             refusedStop: false,
             delivery,
+            stopped: null,
           });
           if (blockedGeneration !== null && entry.blockedGeneration !== blockedGeneration) {
             env.log(`[supervisor] ${shortSession(host.sessionId)}: discarded a stale blocked-evaluator verdict because the reader responded while the notice was being written.`);
@@ -1872,6 +2007,12 @@ function runSupervisorEvaluator(
       // still owed to the reader, so it falls through to the row and the armed instruction below — the same
       // path a verdict that asked for nothing takes. A refused stop that swallowed its evaluation would be
       // the report "the coordinator didn't come out", wearing the log of a stop that never happened.
+      //
+      // The watched work is the other half. On a work threshold the worker has no run to end, so the piece of
+      // the conversation the reader's threshold called silent is the task, or the child — and the same
+      // authority, the same veto and the same "the verdict is never swallowed" rule decide what happens to it.
+      const work = judgeConfirmedBlocker ? stoppableWork(trigger) : null;
+      const stoppedWork = work && await stopWatchedWork(live, env, work) ? work.kind : null;
       const deliveryResult = trigger.kind === "blocked" && !result.instruction?.trim()
         ? {
             ...result,
@@ -1910,6 +2051,7 @@ function runSupervisorEvaluator(
         instruction: deliveryResult.instruction,
         refusedStop,
         delivery,
+        stopped: stoppedWork,
       });
       if (blockedGeneration !== null && entry.blockedGeneration !== blockedGeneration) {
         env.log(`[supervisor] ${shortSession(host.sessionId)}: discarded a stale blocked-evaluator verdict because the reader responded while the notice was being written.`);

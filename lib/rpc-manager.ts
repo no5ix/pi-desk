@@ -172,7 +172,7 @@ import {
   resolveBackgroundTasksExtension,
   withBackgroundTasksDedupe,
 } from "./background-tasks/extension";
-import { attachBackgroundTasksBridge, readBackgroundTaskWatchFacts, releaseBackgroundTasksBridge } from "./background-tasks/bridges";
+import { attachBackgroundTasksBridge, getBackgroundTasksBridge, readBackgroundTaskWatchFacts, releaseBackgroundTasksBridge } from "./background-tasks/bridges";
 import { runWokeByBackgroundTask } from "./background-tasks/completion-gate";
 
 // ============================================================================
@@ -6339,6 +6339,36 @@ export async function startRpcSession(
         && supervisorWrapper.isAlive()
         && supervisorWrapper.isSupervisorAbortable(),
       abort: (reason) => supervisorWrapper?.abortRunForSupervisor(reason),
+      // The two work thresholds' stops. A silent task or a child that will not report leaves the worker with
+      // no run of its own — it is waiting — so this is the only thing the verdict can act on.
+      //
+      // **Neither stop is the coordinator's own primitive.** A task's registry lives in this conversation's
+      // extension activation, so the coordinator asks the same bridge the panel's Stop asks, and the
+      // extension's answer is the fact (`killed`, or its own code). A child is stopped by the subagent
+      // controller, not by a raw abort: it has to leave a terminal result on the child, free the run table so
+      // the parent stops counting it unsettled, and let the report arrive — a stopped child whose report never
+      // lands is a worker held forever by the very thing the supervisor intervened for.
+      //
+      // Both answer `null` when the work is stopped and the sentence that says why it is not, which is what
+      // reaches the coordinator's log. A refusal never swallows the verdict.
+      stopBackgroundTask: async (taskId) => {
+        const bridge = getBackgroundTasksBridge(supervisedSessionId);
+        if (!bridge) return "this conversation has no background-task registry";
+        try {
+          await bridge.client.stop(taskId);
+          return null;
+        } catch (error) {
+          return error instanceof Error ? error.message : String(error);
+        }
+      },
+      stopSubagent: async (subagentSessionId) => {
+        try {
+          await abortSubagent(subagentSessionId);
+          return null;
+        } catch (error) {
+          return error instanceof Error ? error.message : String(error);
+        }
+      },
       evaluate: (trigger) => runSupervisorEvaluator(supervisedSessionId, trigger),
       // The coordinator's verdict becomes a row **in this conversation**, and the run is never touched.
       //

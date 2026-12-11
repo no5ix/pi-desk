@@ -183,14 +183,19 @@ export function supervisorNoticeText(payload: SupervisorNoticePayload): string {
       ? "The evaluator asked for the run to be ended and the coordinator kept it: a stop needs the evaluator's confirmed blocker and its own next step, and the evaluator wrote no next step."
       : "The coordinator did not end the run: the evaluator's verdict was not a confirmed blocker carrying a next step of its own.");
   } else if (payload.trigger === "background_task" || payload.trigger === "subagent_silent") {
-    // The watched work is not the worker's run, so nothing was ended and nothing will be: the task and the
-    // child belong to the worker, and what the coordinator can do is put the evaluator's read in front of it.
-    lines.push("The coordinator left the background work alone — a task and a subagent belong to the worker, and the coordinator ends neither."
+    // A work threshold is the one escalation whose subject is not the worker's run: the conversation handed
+    // the work away and is waiting, so the thing that can be stopped is the task, or the child. The row says
+    // which happened, because a stopped task leaves nothing behind the reader can read.
+    const work = payload.trigger === "background_task" ? "background task" : "subagent";
+    const stoppedWork = payload.stopped === "background_task" || payload.stopped === "subagent";
+    lines.push((stoppedWork
+      ? `The coordinator stopped the ${work} on the evaluator's verdict`
+      : `The coordinator left the ${work} running`)
       + (payload.delivery === "sent"
-        ? " The evaluator's instruction went to the worker as its next prompt: read its next reply for what it did with the task."
+        ? ", and the evaluator's instruction went to the worker as its next prompt: read its next reply for what it did."
         : payload.delivery === "queued"
-          ? " The worker was inside a run, so the coordinator armed the evaluator's instruction for the conversation's next quiet moment."
-          : " The evaluator wrote no instruction, so the worker was sent nothing and the work was left running."));
+          ? ", and the worker was inside a run, so the evaluator's instruction is armed for the conversation's next quiet moment."
+          : ", and the evaluator wrote no instruction, so the worker was sent nothing."));
   } else {
     lines.push(payload.delivery === "sent"
       // The evaluator wrote a next step and the conversation could take it, so the coordinator carried it:
@@ -222,6 +227,9 @@ export function supervisorNoticeMessage(payload: SupervisorNoticePayload): {
     instruction: payload.instruction,
     delivery: payload.delivery,
     refusedStop: payload.refusedStop === true,
+    // What the coordinator stopped, carried in the row: a stopped background task leaves nothing behind the
+    // reader can read, so the row is the only record that the stop happened.
+    stopped: isSupervisorNoticeStopped(payload.stopped) ? payload.stopped : null,
     evaluatorSessionId: payload.evaluatorSessionId,
   };
   return {

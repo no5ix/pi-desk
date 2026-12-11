@@ -1739,7 +1739,8 @@ improvises a value reaches nothing. **That field is a request and never the unlo
 ends the run on a confirmed `BLOCKED` that carries its own `prompt`, because the evaluator is a model
 copying a JSON example and a missing field must not strand a blocked worker. The verdict is the authority;
 the app's opinion about the command is not.
- Measured, and the reason this is written down: a real `sleep 900 && echo woke-up` run answered
+
+- Measured, and the reason this is written down: a real `sleep 900 && echo woke-up` run answered
 `{"decision":"BLOCKED","reason":…, "prompt":…}` — a correct verdict, written for a locked command, with no
 `intervention` key at all — and the coordinator ended nothing. What the evaluator decides, and alone, is
 `CONTINUE`: the command is doing useful work (a build, a test suite, the watch mode the task asked for), so
@@ -1755,6 +1756,23 @@ and the coordinator did nothing" was the honest outcome of a correct verdict. Th
 budget (`DEFAULT_SUPERVISOR_MAX_ABORTS` is one, `PI_WEB_SUPERVISOR_MAX_ABORTS=0` removes the ability — a
 kill that keeps re-ending a re-issued command is worse than the hang it began with), the host's **granted**
 stop, and a run that ended while the evaluator was reading it, which is not ended again.
+
+The two **work thresholds** need hands, because their subject is not the worker's run. A conversation
+waiting on a silent background task, or on a child that will not report, has no run in flight — it handed the
+work away and is idle — so ending the worker's run is never the surgery. The coordinator stops the thing the
+reader's threshold called silent, by the exact id the trigger named: the task through the conversation's own
+background-task bridge (the task registry lives in the extension's activation, so the coordinator asks the
+same bridge the panel's Stop asks, and the extension's answer is the fact), and the child through
+`abortSubagent` — the subagent controller, never a raw abort, because the stop has to leave a terminal result
+on the child, free the run table so the parent stops counting it unsettled, and let the report arrive. A
+stopped child whose report never lands is a worker held forever by the very thing the supervisor intervened
+for. The authority and the veto are the run stop's (`CONTINUE` stops nothing; no instruction, no stop) and
+the grant is the host's, per kind. `report_pending` is a child that **finished**, so there is nothing to stop
+there — the instruction that helps is the one that tells the worker to read the result that exists. The budget
+is its own (`DEFAULT_SUPERVISOR_MAX_WORK_STOPS` = 2 per conversation; `PI_WEB_SUPERVISOR_MAX_WORK_STOPS=0`
+takes the ability away), counted into `supervisionSnapshot().workStops`, and the row carries the `stopped`
+kind so the conversation says out loud what it ended — a stopped task leaves nothing behind for the reader to
+read, and a row that claims a stop the coordinator never made is worse than no row.
 
 **The ability is a run in flight; the watchdog's own bound fact stays its own.** `isSupervisorAbortable()`
 is now `alive && !closing && isRunning()` — the wrapper's safety on the kill, not a second opinion on the
