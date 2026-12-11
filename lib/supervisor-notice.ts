@@ -44,6 +44,15 @@ export interface SupervisorNoticePayload {
   /** The evaluator asked for the run to be ended and the coordinator kept it running. */
   refusedStop: boolean;
   /**
+   * The work the coordinator **ended** on this verdict, or nothing.
+   *
+   * The row's last sentence is the coordinator's account of what it did, and "it ended the worker's run" is
+   * a fact the reader cannot recover any other way: the run is gone, the evaluator's row sits in the sidebar,
+   * and the log lives in a process the reader is not looking at. Absent (and every row written before this
+   * field) means the coordinator ended nothing.
+   */
+  stopped?: SupervisorNoticeStopped | null;
+  /**
    * What the coordinator did with the evaluator's instruction, decided **before** the row is written so the
    * row cannot claim more than the coordinator did: `"sent"` (the conversation could take a prompt, and the
    * instruction went out as its next prompt), `"queued"` (it is armed and arrives at the conversation's next
@@ -61,6 +70,15 @@ export interface SupervisorNoticeDetails extends SupervisorNoticePayload {
 
 /** The coordinator's own account of where the evaluator's instruction went. */
 export type SupervisorNoticeDelivery = "sent" | "queued" | "none";
+
+/** What a coordinator stop ended: the worker's own run, or the watched work it was waiting on. */
+export type SupervisorNoticeStopped = "run" | "background_task" | "subagent";
+
+const NOTICE_STOPPED: readonly SupervisorNoticeStopped[] = ["run", "background_task", "subagent"];
+
+export function isSupervisorNoticeStopped(value: unknown): value is SupervisorNoticeStopped {
+  return NOTICE_STOPPED.includes(value as SupervisorNoticeStopped);
+}
 
 /**
  * The escalation a coordinator row answers.
@@ -114,6 +132,7 @@ export function readSupervisorNoticeDetails(details: unknown): SupervisorNoticeD
     instruction,
     delivery,
     refusedStop: candidate.refusedStop === true,
+    stopped: isSupervisorNoticeStopped(candidate.stopped) ? candidate.stopped : null,
     evaluatorSessionId: typeof candidate.evaluatorSessionId === "string" && candidate.evaluatorSessionId
       ? candidate.evaluatorSessionId
       : null,
@@ -152,12 +171,17 @@ export function supervisorNoticeText(payload: SupervisorNoticePayload): string {
       : "The evaluator wrote no advice.",
     "",
   ];
-  if (payload.trigger === "stalled") {
+  if (payload.stopped === "run") {
+    // The stop happened, and this is the only record of it inside the conversation: the run the sentence
+    // names is already gone.
+    lines.push("The coordinator ended the run on the evaluator's verdict — a confirmed blocker carrying its own next step, on a worker nothing could reach mid-run. The evaluator's instruction is armed and goes to the worker as its next prompt the moment the conversation can take one.");
+  } else if (payload.trigger === "stalled") {
+    // The row is written only when no stop happened, so this sentence is always the named reason a stalled
+    // run was kept: the coordinator ends one on the evaluator's confirmed blocker **carrying its own next
+    // step**, and one of those two is missing here.
     lines.push(payload.refusedStop
-      // The evaluator asked for the run to be ended. The coordinator ends a run only when a shell command
-      // with no bound is holding it, so on every other stalled run the answer is a named refusal.
-      ? "The evaluator asked for the run to be ended and the coordinator kept it: a coordinator stop belongs to a run a shell command with no bound is holding."
-      : "The coordinator did not end the run: a coordinator stop belongs to a run a shell command with no bound is holding.");
+      ? "The evaluator asked for the run to be ended and the coordinator kept it: a stop needs the evaluator's confirmed blocker and its own next step, and the evaluator wrote no next step."
+      : "The coordinator did not end the run: the evaluator's verdict was not a confirmed blocker carrying a next step of its own.");
   } else if (payload.trigger === "background_task" || payload.trigger === "subagent_silent") {
     // The watched work is not the worker's run, so nothing was ended and nothing will be: the task and the
     // child belong to the worker, and what the coordinator can do is put the evaluator's read in front of it.

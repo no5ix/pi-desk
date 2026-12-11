@@ -1111,16 +1111,25 @@ export class AgentSessionWrapper {
   }
 
   /**
-   * True when the supervisor is allowed to end this run: a run is in flight, the wrapper is alive and
-   * closing has not started, and what holds the run is a shell command with **no bound at all**.
+   * True while the supervisor is allowed to end this run: the wrapper is alive, closing has not started,
+   * and a run is in flight.
    *
-   * The condition is the liveness layer's own fact (`lib/command-timeout.ts` reads it out of the call's
-   * arguments), never the evaluator's opinion and never this layer's guess: a **bounded** command is never
-   * a stop candidate, because a twenty-minute build is a build, not a hang, and the watchdog's own rule
-   * says the same (`lib/agent-run-liveness.ts`: the stall abort must never reach a tool).
+   * The grant used to be narrower — only a run a shell command with **no bound at all** was holding
+   * (`lib/command-timeout.ts` reads that out of the call's arguments). That proof is precisely what a hung
+   * script, a request that never returns, or a tool waiting on input that will never arrive does not give,
+   * so the narrow grant left a confirmed-blocked worker unreachable: the judge said blocked, the row was
+   * written, and the run went on forever. **The authority to end a run is now the evaluator's verdict**,
+   * gated in `lib/agent-supervisor.ts` (`stopStalledRun`: the `CONTINUE` veto, the one-stop budget, the
+   * requirement that the verdict carry its own next step). This layer owns the safety of the kill, not the
+   * decision to make it.
+   *
+   * The kill is the supervisor's, never the reader's Stop — see `abortRunForSupervisor`, which takes no
+   * composer-queue pause, no parked-prompt recall, no forced teardown. The liveness **watchdog** keeps its
+   * own separate rule, and nothing here touches it: its automatic abort still never reaches a tool
+   * (`lib/agent-run-liveness.ts`), and its unbounded-command notice is its own clock.
    */
   isSupervisorAbortable(): boolean {
-    return this._alive && !this.closing && this.isRunning() && this.stallUnboundedCommand === true;
+    return this._alive && !this.closing && this.isRunning();
   }
 
   /**

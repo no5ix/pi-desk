@@ -1716,10 +1716,14 @@ Pinned by `lib/supervisor-evaluator-run.test.mjs`, whose fake session ends its r
 so, and by the source markers at the end of `lib/agent-supervisor.test.mjs` (`sendPrompt: (message) =>
 judge.send({ type: "prompt", message })`, the arm, and no `steer` in the evaluator's path).
 
-**A run held by a command with no bound is ended by the coordinator, and the instruction follows the
-run.** A stalled trigger has a third outcome: a confirmed `BLOCKED` for a run the liveness layer reports as
-held by a command with no bound (`intervention: "stop_run"` asks for it explicitly; a BLOCKED verdict
-without the field is enough, and `CONTINUE` is what protects the command). The
+**A stalled run is ended by the coordinator on the evaluator's confirmed blocker, and the instruction
+follows the run.** A stalled trigger has a third outcome: a confirmed `BLOCKED` that carries **its own
+next step** ends the worker's run (`intervention: "stop_run"` is the evaluator's request and asks for it
+explicitly; a `BLOCKED` with a `prompt` and no `intervention` field is enough, and `CONTINUE` is what
+protects the command). The
+rule used to be narrower and it is worth its own paragraph below; the short form is that the app cannot
+tell a hung build from a hung script by reading the command's arguments, and a gate that demanded that
+proof left the confirmed-blocked worker unreachable forever. The
 report it answers is a worker told to run `sleep 900 && echo woke-up` in the foreground: the evaluator
 confirmed it stuck, and the supervisor's instruction sat in the composer's queue for the whole length of
 the command — **pi consumes steering only between tool calls**, so a steer into a run a tool call holds is
@@ -1731,27 +1735,34 @@ queued before the kill is handed back to the reader's composer.
 
 The evaluator keeps no hand. It stays the read-only judge (`PRESET_READ_ONLY`), and
 `readSupervisorIntervention` narrows its `intervention` field to `"stop_run"` / `"none"` — a model that
-improvises a value reaches nothing. **That field is a request and never the unlock**: `stopUnboundedRun`
-ends the run on a confirmed `BLOCKED` for a stalled trigger whose liveness read says `unboundedCommand`,
-because the evaluator is a model copying a JSON example and a missing field must not strand a locked
-worker. Measured, and the reason this is written down: a real `sleep 900 && echo woke-up` run answered
+improvises a value reaches nothing. **That field is a request and never the unlock**: `stopStalledRun`
+ends the run on a confirmed `BLOCKED` that carries its own `prompt`, because the evaluator is a model
+copying a JSON example and a missing field must not strand a blocked worker. The verdict is the authority;
+the app's opinion about the command is not.
+ Measured, and the reason this is written down: a real `sleep 900 && echo woke-up` run answered
 `{"decision":"BLOCKED","reason":…, "prompt":…}` — a correct verdict, written for a locked command, with no
 `intervention` key at all — and the coordinator ended nothing. What the evaluator decides, and alone, is
 `CONTINUE`: the command is doing useful work (a build, a test suite, the watch mode the task asked for), so
-nothing is ended and nothing is sent — and a **bounded** command is never a stop candidate at all, however
-the evaluator answers, which is the same rule `lib/agent-run-liveness.ts` states for the watchdog's own
-abort (docs/agents/runtime.md, "The watchdog that says 'no progress for Ns'"). The remaining gates are
-`stopUnboundedRun`'s: the per-conversation
+nothing is ended and nothing is sent. **The veto is the protection of healthy work**, and it replaced the
+older rule that a **bounded** command is never a stop candidate however the evaluator answers — that rule
+was the same one `lib/agent-run-liveness.ts` states for the watchdog's own abort, and the watchdog keeps it
+(docs/agents/runtime.md, "The watchdog that says 'no progress for Ns'"). The supervisor gave it up because
+`shellToolCallHasBound` answers from the call's `timeout` argument alone: a script that hangs, a request
+that never returns, a tool waiting on input that will never arrive are all "bounded" to that reader, so the
+narrow gate ended provably-infinite commands and nothing else, and the report "the evaluator said blocked
+and the coordinator did nothing" was the honest outcome of a correct verdict. The remaining gates are
+`stopStalledRun`'s: the per-conversation
 budget (`DEFAULT_SUPERVISOR_MAX_ABORTS` is one, `PI_WEB_SUPERVISOR_MAX_ABORTS=0` removes the ability — a
 kill that keeps re-ending a re-issued command is worse than the hang it began with), the host's **granted**
 stop, and a run that ended while the evaluator was reading it, which is not ended again.
 
-**The stop's gate is recorded at the notice, never re-derived.** `isSupervisorAbortable()` reads
-`stallUnboundedCommand`, which the watchdog stores from the same `toolWatch()` read that justified the
-escalation. `toolWatch()` answers for the instant it is called, and the evaluator replies a minute later:
-a tool batch that moved on in that minute closes a re-derived gate on a run still held by the command the
-escalation was opened for, and the stop quietly never happens — a TOCTOU that reads as "the supervisor
-ignored a stuck worker". The host's half is **both** capabilities: `canAbort` and `abort` are required
+**The ability is a run in flight; the watchdog's own bound fact stays its own.** `isSupervisorAbortable()`
+is now `alive && !closing && isRunning()` — the wrapper's safety on the kill, not a second opinion on the
+verdict. It used to read `stallUnboundedCommand`, the fact the watchdog stores from the same `toolWatch()`
+read that justified the escalation (recorded at the notice, never re-derived, because `toolWatch()` answers
+for an instant and the evaluator replies a minute later). That fact is **kept** for the watchdog's own
+unbounded-command rule, and it is no longer the supervisor's gate: a rule the coordinator cannot evaluate
+truthfully is a rule that refuses the real cases. The host's half is **both** capabilities: `canAbort` and `abort` are required
 together, the call is never optional-chained (a host that grants `canAbort` and ships no `abort` used to
 optional-chain into nothing while the coordinator logged a stop it had not made and armed an instruction
 for a run that was never released), and `abortRunForSupervisor` **rejects** for a run that is not in flight
@@ -1780,15 +1791,22 @@ boilerplate first and only boilerplate when the advice was lost. What the coordi
 fact the evaluator cannot see — the tool, the command text and the newest `toolCallId` of the call it ended
 — plus the bounded-re-issue rule **only** where the evaluator's own instruction did not already state it,
 because repeating a rule the worker was just given reads as two authorities. A verdict that named no
-instruction stops the locked run (the lock is the coordinator's own liveness fact) and says so plainly
-("It wrote no instruction of its own, so follow the coordinator's …"); it never puts a sentence of the
-coordinator's in the evaluator's mouth. That is why the liveness report now carries `command` (truncated to
+instruction **ends nothing** — the stop exists to carry the evaluator's words, and the coordinator kills no
+run to deliver advice nobody wrote; the row and the log name the refusal, and the verdict still reaches the
+reader. (`buildStallStopContinuation` keeps the shape it would write for a stop whose verdict carried no
+`prompt`, and says plainly "It wrote no instruction of its own, so follow the coordinator's …"; nothing
+puts a sentence of the coordinator's in the evaluator's mouth. A **refused** stop — no grant, no budget, a
+run that ended, a wrapper that rejected — falls through to the row and the armed instruction, so a stop the
+host will not take never swallows the evaluation.) That is why the liveness report now carries `command` (truncated to
 `MAX_LIVENESS_COMMAND_CHARS`) and `toolCallIds`: "the `bash` call was ended" is not a fact a worker with
 four bash calls can act on. Delivery is at a checkpoint the coordinator already has — the killed run's own
 end report, `noteConversationQuiet`, the extension's frames — with the switch re-read live, and a reader
 who switches the conversation off takes the armed instruction back. Pinned by the stop cases in
-`lib/agent-supervisor.test.mjs`, including "a bounded command is never ended", "the budget refuses the
-second", "a stop the wrapper refuses takes the armed instruction back", "an evaluation that produced no
+`lib/agent-supervisor.test.mjs`, including "a bounded command is ended on the evaluator's confirmed
+blocker with its own next step", "the evaluator's CONTINUE is the veto: a quiet bounded build keeps running",
+"a confirmed blocker that wrote no next step ends nothing, and the refusal is named", "a refused stop still
+delivers the verdict", "the budget refuses the
+second", "a stop the wrapper refuses takes its own arming back, and the verdict still reaches the reader", "an evaluation that produced no
 verdict ends nothing, sends nothing", "the worker is sent the evaluator's words, verbatim" and the source
 markers that keep the narrow abort from growing back into the Stop path.
 
