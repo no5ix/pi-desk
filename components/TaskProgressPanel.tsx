@@ -339,7 +339,7 @@ export function TaskProgressPanel({
   // empty plan is a state it renders, not a reason to unmount. The conversation page owns
   // the one visibility rule that remains (a session with no plan tool shows the card only
   // when it has content) — see `planToolAvailable` in `ChatWindow`.
-  const hasContent = Boolean(plan) || subagents.length > 0 || Boolean(stall);
+  const hasContent = Boolean(plan) || subagents.length > 0;
   // Each keyed session starts collapsed on its first paint. The plan may arrive on a later render,
   // but replaying that plan never changes the fold; the reader chooses when to expand it.
   const [expanded, setExpanded] = useState(() => initialTaskPlanFold(hasContent).expanded);
@@ -466,6 +466,19 @@ export function TaskProgressPanel({
                 no steps is `0/0`, the same number the band carries once steps arrive. The empty
                 state's words belong to the body, never to the band. */}
             <span className="task-progress-count">{progress ? `${progress.completed}/${progress.total}` : "0/0"}</span>
+            {/* A stall is the header's number, not a paragraph under it: the seconds since the
+                run last moved ride right after the fraction, in the danger ink. The phase and
+                what ends the run stay in the tooltip — the band says how long, the card's Stop
+                control is the verb. */}
+            {stall && (
+              <span
+                className="task-progress-stall-duration"
+                role="status"
+                title={`No progress for ${durationLabel(stall.noProgressMs)} during ${stall.phase.replaceAll("_", " ")}. The existing Stop control remains available.`}
+              >
+                {durationLabel(stall.noProgressMs)}
+              </span>
+            )}
           </span>
           <span className="task-progress-heading-meta">
             {blockedCount > 0 && <span className="task-progress-blocked-count">{blockedCount} blocked</span>}
@@ -533,12 +546,6 @@ export function TaskProgressPanel({
       {/* Everything under the header band is padded by this box: the band itself runs
           edge to edge so its plate carries the card's radius. */}
       <div className="task-progress-content">
-        {stall && (
-          <div className="task-progress-stall" role="status">
-            <strong>Session may be stalled</strong>
-            <span>No progress for {durationLabel(stall.noProgressMs)} during {stall.phase.replaceAll("_", " ")}. The existing Stop control remains available.</span>
-          </div>
-        )}
         {/* The rows and the draft share one grid cell (`.task-progress-swap`): the card is as
             tall as the taller track, so a swap is a cross-fade between two heights — the closing
             rows and the opening draft overlap instead of dipping to zero and reopening. Folded,

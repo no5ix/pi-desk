@@ -17247,13 +17247,16 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
   white-space: nowrap;
 }
 .task-progress-count,
-.task-progress-blocked-count {
+.task-progress-blocked-count,
+.task-progress-stall-duration {
   color: var(--text-muted, currentColor);
   font-size: var(--fs-micro, 11px);
   white-space: nowrap;
 }
-.task-progress-blocked-count { color: var(--text-danger, #c55); }
-.task-progress-count {
+.task-progress-blocked-count,
+.task-progress-stall-duration { color: var(--text-danger, #c55); }
+.task-progress-count,
+.task-progress-stall-duration {
   flex-shrink: 0;
   font-variant-numeric: tabular-nums;
 }
@@ -17672,17 +17675,6 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
   font-size: var(--fs-micro);
   overflow-wrap: anywhere;
 }
-.task-progress-stall {
-  display: grid;
-  gap: 2px;
-  margin-top: 10px;
-  padding: 8px 9px;
-  border-left: 2px solid var(--text-danger, #c55);
-  background: var(--surface-tertiary, transparent);
-  color: var(--text-secondary);
-  font-size: var(--fs-micro);
-}
-.task-progress-stall strong { color: var(--text-danger, #c55); }
 .task-progress-section-label {
   display: block;
   margin-bottom: 6px;
