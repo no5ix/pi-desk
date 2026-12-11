@@ -599,30 +599,55 @@ things produced the steps, and all three are the shape of the spacer effect in
   few pixels off the tail, the compensation dropped out, and the hook's tail-follow snapped the
   remainder. Follow, drop, snap, repeat: jitter.
 
-The rule is **one number, moved two places**: the spacer's height on a damped curve
-(`createComposerSpacerFollow` in `lib/chat-composer-follow.ts`), and the scrollport by exactly that
-frame's `delta`, through `container.scrollTop += step.delta` — a **write**, with no layout read in
-the frame. Because the tail moved by exactly that much, the browser's clamp lands on it, so a frame
-the machine skipped can only under-compensate; the view is never pushed past the tail. Exponential
-damping and not a keyframed tween because the band retargets continuously (the composer card animates
-its own height over `--dur-fold` and the observer reports it every frame): a curve that resumes from
-its current value tracks that stream with no jump, absorbs a one-frame presence toggle as a glide,
-never overshoots, and the deltas sum to the height it set out to reach. A 40px/frame cap keeps a
-stalled clock (a backgrounded tab, a 300ms layout) from buying a 200px jump, and a 2px floor ends the
-exponential tail linearly, so a 700px band settles in ~30 frames and not for a second.
-The measured height comes off the observer **entry** (`borderBoxSize`, falling back to `contentRect`),
-never off `getBoundingClientRect()` in the frame. Riding the tail is decided **once per band change**
-on `CHAT_COMPOSER_FOLLOW_TOLERANCE` (24px, deliberately wider than the reader-facing
-`CHAT_SCROLL_TAIL_TOLERANCE` of 8px that decides the scroll-to-latest disc): losing the ride
-mid-animation is the jitter, and keeping it one band too long is capped by the clamp. The reader's
-own gesture takes the view back — the `onWheel` / `onTouchStart` / `onKeyDown` that cancel the prepend
-anchor clear `composerRidingTailRef` in the same breath, and the next band change re-reads where the
-view was left. `prefers-reduced-motion: reduce` collapses the curve, and the first measurement of a
-conversation is adopted, not animated. Pinned by `lib/chat-composer-follow.test.mjs` (the arithmetic:
-monotonic, no overshoot, deltas sum, bounded time, tracked stream, capped stall, reduced motion) and
-`components/ChatWindow.composer-follow.test.mjs` (the wiring: entry sizes, the `+=` write, no
-`scrollHeight` read in the frame, the wide tolerance, the cancel, the cancelled `requestAnimationFrame`,
-and the file chips folded in a prepare row like every other band row).
+The rule is **one number, moved one place**: the spacer's height on a damped curve
+(`createComposerSpacerFollow` in `lib/chat-composer-follow.ts`), and the scrollport **not at all**. The
+band is anchored to the scrollport's bottom edge, so it grows *upward, over* the transcript; the space
+it needs is space the reader was never looking at, so a Task Progress card opening, an image landing,
+a queue row arriving, the card turning into its tall editor, or any of them closing leaves every pixel
+of the text the reader is reading exactly where it was — at the tail and in history alike.
+`container.scrollTop += step.delta` is what this effect shipped with, and at the tail it is
+arithmetically the same write as `scrollTop = scrollHeight`: the sentences slid up the screen by the
+band's height on the gesture and back down on its reversal ("don't make the conversation content move
+up/down"), and they landed a few pixels short whenever a frame was skipped, which put the end of the
+conversation under the band ("the bottom of the conversation content would be blocked by the chat
+composer and task progress"). The mount is the **only** scrollport write left, where a conversation
+opens at its tail and nothing is animating.
+
+The spacer is the band's live height **plus** `CHAT_COMPOSER_SPACER_CLEARANCE_PX` (40px), so the
+bottom-most position of the scrollport shows the end of the conversation *above* the band: the band's
+box is not all it paints — `.chat-composer-overlay::before` fades 32px of transcript into its top
+edge and the card carries a shadow above that — and `.chat-scroll-container`'s `padding-bottom` (34px)
+clears one line of prose, not a card. A reader at the tail can scroll down a little bit and read the
+last line, which is the room the report asked for; the spacer follows the live band, so the room is
+there for a Task Progress card that opened and not a fixed guess. **A shrink of the curve is a
+shortening of the document**, and a `scrollTop` past the shorter document's maximum is clamped by the
+browser — that clamp is the content sliding down, the reversal half of the same jump. So a band height
+below the one painted is held in `deferredShrink` while `shrinkIsSafe` says the viewport cannot take
+it, and only the reader's own scroll releases it: the room goes away by their hand, never under them.
+
+Exponential damping and not a keyframed tween because the band retargets continuously (the composer
+card animates its own height over `--dur-fold` and the observer reports it every frame): a curve that
+resumes from its current value tracks that stream with no jump, absorbs a one-frame presence toggle as
+a glide, never overshoots, and the deltas sum to the height it set out to reach. A 40px/frame cap keeps
+a stalled clock (a backgrounded tab, a 300ms layout) from buying a 200px jump, and a 2px floor ends the
+exponential tail linearly, so a 700px band settles in ~30 frames and not for a second. The measured
+height comes off the observer **entry** (`borderBoxSize`, falling back to `contentRect`), never off
+`getBoundingClientRect()` in the frame, and the frame loop writes two styles and reads **nothing** —
+the one geometry read per band change is `shrinkIsSafe` (and the mount's `isScrollAtTail` on
+`CHAT_COMPOSER_FOLLOW_TOLERANCE`, 24px, wider than the reader-facing `CHAT_SCROLL_TAIL_TOLERANCE` of
+8px that decides the scroll-to-latest disc). Growing the band leaves the reader that many pixels off
+the tail, so the disc appears and its click lands the tail clear of the band: the app never scrolls
+them there by itself. The reader's own gesture takes the view back — the `onWheel` / `onTouchStart` /
+`onKeyDown` that cancel the prepend anchor clear `composerRidingTailRef` in the same breath. The band's
+own height is the transcript's news, so a grown band stops the stream's live following while the reader
+sits above the tail, and that is the deal: text that follows the reply is text that moves.
+`prefers-reduced-motion: reduce` collapses the curve, and the first measurement of a conversation is
+adopted, not animated. Pinned by `lib/chat-composer-follow.test.mjs` (the arithmetic: monotonic, no
+overshoot, deltas sum, bounded time, tracked stream, capped stall, reduced motion) and
+`components/ChatWindow.composer-follow.test.mjs` (the wiring: entry sizes, **no** `scrollTop +=` anywhere
+in `components/ChatWindow.tsx`, the clearance in the spacer's target, the deferred shrink and its
+scroll release, no geometry read in the frame, the mount write, the cancel, the cancelled
+`requestAnimationFrame`, and the file chips folded in a prepare row like every other band row).
 
 The **queued tray** rides the same curve, and so does the steering queue: `ComposerOutbox` is
 wrapped in `ComposerPrepareRow` as `.composer-outbox-prepare` and the steering panel as

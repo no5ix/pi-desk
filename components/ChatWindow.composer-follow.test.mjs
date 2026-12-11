@@ -36,11 +36,20 @@ function spacerEffect() {
  *  - the ride was decided by a 2px test recomputed each frame, so one lagging frame dropped the
  *    follow, and the tail-follow snapped the remainder — follow, drop, snap: jitter.
  *
- * The fix is one number, moved two places: the spacer's height on a damped curve, and the
- * scrollport by exactly that frame's delta.
+ * The fix is one number, moved one place: the spacer's height, on a damped curve. The band is
+ * anchored to the scrollport's bottom edge, so it grows upward, over the transcript, and the space it
+ * needs opens below the reader's row — the transcript keeps every pixel the reader was reading, and
+ * the bottom-most position lands the tail's last line clear of the band (`CLEARANCE_PX`, below).
+ *
+ * A fourth shape this effect shipped with is pinned as forbidden: compensating the scrollport by the
+ * spacer's delta (`scrollTop +=`). At the tail that is arithmetically `scrollTop = scrollHeight`, so
+ * the reader's sentences slid up the screen on the gesture and back down on its reversal — the report
+ * "don't make the conversation content move up/down" — and it landed a few pixels short whenever a
+ * frame was skipped, which is the report "the bottom of the conversation content is blocked by the
+ * chat composer and task progress".
  */
 
-test("the composer band's height rides a curve, and the scrollport follows the same delta", () => {
+test("the composer band's height rides a curve, and the scrollport is left alone", () => {
   const effect = spacerEffect();
   assert.match(effect, /createComposerSpacerFollow\(/, "the spacer height must be animated, not assigned");
   assert.match(effect, /reducedMotion: !prefersComposerSpacerMotion\(\)/,
@@ -48,16 +57,46 @@ test("the composer band's height rides a curve, and the scrollport follows the s
   assert.match(effect, /spacer\.style\.height = `\$\{step\.height\}px`;/);
   assert.match(effect, /setProperty\("--chat-composer-inset", `\$\{step\.height\}px`\)/,
     "the extension overlay stops above the band, so it follows the same number the spacer does");
-  // The compensation: the same delta, added. An absolute write (`= scrollHeight`) reads the layout
-  // it just invalidated, and the reader's row is moved by whatever the browser had settled.
-  assert.match(effect, /container\.scrollTop \+= step\.delta;/,
-    "the scrollport must move by exactly the pixels the spacer moved, as a write");
-  const paint = effect.slice(effect.indexOf("const paint = () => {"), effect.indexOf("const apply = (next: number)"));
-  assert.ok(!/container\.scrollTop = container\.scrollHeight/.test(paint),
-    "reading scrollHeight after writing the spacer's height forces a layout of the transcript per frame");
+  // The band moves the transcript by nothing. `scrollTop +=` the spacer's delta is, at the tail, the
+  // same write as `scrollTop = scrollHeight`: the content slides up by the band's height on the
+  // gesture and back down on its reversal. The clearance below is what makes the tail readable.
+  assert.ok(!/container\.scrollTop \+=/.test(effect),
+    "no scrollport compensation: a composer gesture must not move the conversation");
+  const paint = effect.slice(effect.indexOf("const paint = () => {"), effect.indexOf("const run = () => {"));
+  assert.ok(!/container\.scrollTop/.test(paint),
+    "the frame loop paints the spacer and never touches the view");
   assert.ok(!/getBoundingClientRect\(\)/.test(paint), "no layout read in the frame loop");
   assert.match(effect, /if \(frame !== null\) cancelAnimationFrame\(frame\);/,
     "the frame loop belongs to this conversation: a switch must not leave it running");
+});
+
+test("the tail keeps room to scroll clear of the band", () => {
+  const effect = spacerEffect();
+  // A spacer of exactly the band's height leaves the tail's last line 34px (`padding-bottom`) above
+  // the band's box, and the band paints above its box: `.chat-composer-overlay::before` fades 32px of
+  // transcript, the card carries a shadow. "The bottom of the conversation content would be blocked by
+  // the chat composer and task progress … I should be still able to scroll down a little bit."
+  assert.match(effect, /\+ CHAT_COMPOSER_SPACER_CLEARANCE_PX/,
+    "the spacer is the band's live height plus a clearance, so the bottom-most position reads the tail");
+  assert.match(follow, /export const CHAT_COMPOSER_SPACER_CLEARANCE_PX = (\d+);/);
+  const clearance = Number(follow.match(/export const CHAT_COMPOSER_SPACER_CLEARANCE_PX = (\d+);/)[1]);
+  assert.ok(clearance >= 32, "the clearance must clear the 32px fade above the band's box");
+  // The band still tracks the transcript's tail: a Task Progress card that opens is room the reader
+  // can scroll into, so the spacer follows the live band, it does not freeze at one height.
+  assert.match(effect, /follow\.measure\(height\)/);
+});
+
+test("a band shrink is held while it would clamp the scrollport", () => {
+  const effect = spacerEffect();
+  // Shrinking the spacer shortens the document; a `scrollTop` past the new maximum is clamped, and a
+  // clamped `scrollTop` is the content sliding down — the reversal half of the jump.
+  assert.match(effect, /let deferredShrink = -1;/);
+  assert.match(effect, /const shrinkIsSafe = \(from: number, to: number\) => \{\s*\n\s*const maxTop = container\.scrollHeight - \(from - to\) - container\.clientHeight;/);
+  assert.match(effect, /container\.scrollTop <= maxTop \+ CHAT_COMPOSER_FOLLOW_TOLERANCE;/);
+  assert.match(effect, /deferredShrink = deferredShrink < 0 \? height : Math\.min\(deferredShrink, height\);/);
+  // The reader's own scroll is the only release: it moves the view by their hand.
+  assert.match(effect, /container\.addEventListener\("scroll", releaseDeferredShrink, \{ passive: true \}\);/);
+  assert.match(effect, /container\.removeEventListener\("scroll", releaseDeferredShrink\);/);
 });
 
 test("the band's measured height comes off the observer entry, not off a forced layout", () => {
@@ -72,19 +111,26 @@ test("the band's measured height comes off the observer entry, not off a forced 
     "the one absolute write is the mount, where nothing is animating");
 });
 
-test("riding the tail is decided once per band change, on the wide tolerance", () => {
+test("the mount is the one scrollport write, and the reader's gesture owns the view", () => {
   const effect = spacerEffect();
   assert.match(effect, /const ridingTail = \(\) => isScrollAtTail\(/);
   assert.match(effect, /CHAT_COMPOSER_FOLLOW_TOLERANCE,\s*\n\s*\);/,
-    "the ride's tolerance is the wide one — a lagging frame must not drop the compensation mid-move");
-  assert.match(effect, /composerRidingTailRef\.current = ridingTail\(\);\s*\n\s*if \(follow\.measure\(height\)/,
-    "one geometry read per band change, never per frame");
+    "the mount read uses the wide tolerance — a long session's tail is a few pixels off");
+  assert.match(effect, /composerRidingTailRef\.current = ridingTail\(\);\s*\n\s*follow\.adopt\(height\);/,
+    "the first measurement is not an animation: land it, and keep the view at the tail if that is where it opened");
+  assert.match(effect, /if \(composerRidingTailRef\.current\) container\.scrollTop = container\.scrollHeight;/,
+    "the one absolute write is the mount, where nothing is animating");
+  // Geometry is read once per band change, never per frame: a read after a style write is the forced
+  // layout of the whole transcript that drops the frames.
+  const paint = effect.slice(effect.indexOf("const paint = () => {"), effect.indexOf("const run = () => {"));
+  assert.ok(!/scrollHeight|clientHeight|scrollTop|getBoundingClientRect/.test(paint),
+    "the frame loop writes two styles and reads nothing");
   // The reader's own gesture takes the view back, and the same handlers that cancel the prepend
   // anchor cancel this: the app moves the viewport, or the reader does, never both.
   const cancel = source.slice(source.indexOf("const cancelScrollAnchor = useCallback("), source.indexOf("}, []);", source.indexOf("const cancelScrollAnchor = useCallback(")));
   assert.match(cancel, /scrollAnchorRef\.current = null;/);
   assert.match(cancel, /composerRidingTailRef\.current = false;/,
-    "a wheel in the middle of a band change must not keep moving the view");
+    "a wheel in the middle of a band change must not leave the app holding the view");
   assert.match(source, /onWheel=\{cancelScrollAnchor\}/);
   assert.match(source, /onTouchStart=\{cancelScrollAnchor\}/);
   assert.match(source, /onKeyDown=\{cancelScrollAnchor\}/);

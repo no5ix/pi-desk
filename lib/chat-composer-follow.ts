@@ -8,9 +8,18 @@
  * into its tall editor — each takes a band of pixels, and the text the reader is looking at is the
  * thing that reacts.
  *
- * The fix is one number, moved two places: the spacer's height, and the scrollport by exactly the
- * number of pixels the spacer moved. A viewport riding the tail therefore keeps the row it was
- * showing, and the space opens and closes below it.
+ * The fix is one number, moved one place: the spacer's height, on a curve. The composer band is
+ * anchored to the scrollport's bottom edge, so it grows *upward, over* the transcript; the space
+ * the band needs opens **below** the reader's row and the scrollport is left alone. A reader at the
+ * bottom of a session therefore keeps every pixel of the text they were reading — the band opens
+ * over the space that the spacer already owns below it, and the bottom-most position of the
+ * scrollport lands the tail's last line clear of the band and its fade.
+ *
+ * Compensating the scrollport by the spacer's delta (`scrollTop +=`, the shape this module shipped
+ * with) does not keep the reader's text: at the tail it is arithmetically the same write as
+ * `scrollTop = scrollHeight`, so the transcript slides up by the band's height on the gesture and
+ * back down on its reversal, just in smaller steps. The one scrollport write left is the mount, where
+ * the conversation opens at its tail and nothing is animating.
  *
  * The old shape wrote the spacer and snapped `scrollTop = scrollHeight` inside the ResizeObserver
  * callback, and three things came out of that:
@@ -24,8 +33,11 @@
  *    tail, the follow dropped, and the hook's tail-follow snapped the remainder. Follow, drop,
  *    snap, repeat: jitter.
  *
- * So the spacer moves on a damped curve of its own and the scrollport follows it by the same delta,
- * through `scrollTop +=` — a write, with no layout read in the frame.
+ * So the spacer moves on a damped curve of its own, painted from `step.height`, with no scrollport
+ * write and no layout read in the frame. A shrink of the curve is a *shortening* of the document, and
+ * a `scrollTop` past the shorter document's maximum is clamped by the browser — that clamp is the
+ * content moving, so the caller holds a shrink back until the viewport can take it
+ * (`CHAT_COMPOSER_FOLLOW_TOLERANCE`) and releases it on the reader's own scroll.
  *
  * Exponential damping, not a keyframed tween, because the band retargets continuously: the composer
  * card animates its own height over `--dur-fold` and the observer reports it every frame, so the
@@ -66,11 +78,21 @@ export const CHAT_COMPOSER_FOLLOW_SNAP_PX = 2;
  *  is several pixels. Losing the ride mid-animation is the jitter; keeping it one band too long
  *  moves the view by the height of one band, and the browser's own clamp caps that at the tail. */
 export const CHAT_COMPOSER_FOLLOW_TOLERANCE = 24;
+/** The pixels the tail's last line gets on top of the band's height, so the bottom-most position of
+ *  the scrollport shows the end of the conversation *above* the band instead of underneath it. The
+ *  band's own box does not cover all it paints: `.chat-composer-overlay::before` fades 32px of
+ *  transcript into the band's top edge, and the card carries a shadow above that. The scrollport's
+ *  `padding-bottom` (34px) is what clears one line of prose; the clearance is the room a reader asks
+ *  for when they say "let me scroll down a little bit to see the bottom". It is a constant, so it
+ *  cancels out of every band-change delta and moves nothing. */
+export const CHAT_COMPOSER_SPACER_CLEARANCE_PX = 40;
 
 export interface ComposerSpacerStep {
   /** The whole-pixel height to paint on the spacer (and on `--chat-composer-inset`). */
   height: number;
-  /** The pixels the scrollport must move by this frame — `height` minus what was painted last. */
+  /** The pixels the spacer grew (or shrank) by this frame — `height` minus what was painted last.
+   *  Reported, never written to the scrollport: a band change moves the transcript by nothing, and
+   *  the number is what a shrink's clamp check measures against. */
   delta: number;
   /** True when the curve is on its target: no further frame is needed. */
   done: boolean;

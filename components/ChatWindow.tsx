@@ -46,7 +46,7 @@ import { formatAttachmentSize } from "@/lib/chat-attachments";
 import type { ToolEntry } from "@/lib/tool-presets";
 import { rememberModelSettingsFocus, type SettingsSection } from "@/lib/settings-navigation";
 import { findChatScrollAnchor, type ChatScrollPosition } from "@/lib/chat-scroll-position";
-import { CHAT_COMPOSER_FOLLOW_TOLERANCE, createComposerSpacerFollow, prefersComposerSpacerMotion } from "@/lib/chat-composer-follow";
+import { CHAT_COMPOSER_FOLLOW_TOLERANCE, CHAT_COMPOSER_SPACER_CLEARANCE_PX, createComposerSpacerFollow, prefersComposerSpacerMotion } from "@/lib/chat-composer-follow";
 import {
   CHAT_SCROLL_ANCHOR_WINDOW_MS,
   captureScrollDistance,
@@ -860,10 +860,12 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
   // Kept for a short window so content that grows after the prepend (deferred
   // code highlighting, images, a Mermaid render) cannot move the view.
   const scrollAnchorRef = useRef<{ entryId: string; top: number; until: number } | null>(null);
-  // True while the viewport rides the tail: every pixel the composer band gains is handed to the
-  // scrollport, so the row the reader is looking at keeps its place. The reader's own wheel, touch
-  // or key (through `cancelScrollAnchor`), and a scroll parked in history, take it back; the next
-  // band change re-reads where the viewport stands. `lib/chat-composer-follow.ts`.
+  // True while the conversation's first band measurement finds the viewport at the tail: the mount
+  // lands the spacer and leaves the view at the tail, and this is the one read that decides it.
+  // Nothing else moves the scrollport for a band change — the band grows over the transcript and the
+  // space opens below the reader's row (`lib/chat-composer-follow.ts`). The reader's own wheel, touch
+  // or key (`cancelScrollAnchor`) clears it, so a conversation opened mid-scroll never gets its
+  // mount write.
   const composerRidingTailRef = useRef(false);
   // One ask, one token: a cursor for a fetch, the window for a reveal. Declared with the rest of
   // the paging state because the session-switch block below clears it during render.
@@ -1169,9 +1171,8 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
   const cancelScrollAnchor = useCallback(() => {
     scrollAnchorRef.current = null;
     // The same rule for a composer band that is mid-move: a reader who starts a scroll in the
-    // middle of a band change gets their position back at once, and the next band change re-reads
-    // where they left the view. The frame loop keeps painting the spacer (it belongs to the
-    // layout, not to the view); only the scrollport stops moving.
+    // middle of a band change owns the view from that moment. The frame loop keeps painting the
+    // spacer (it belongs to the layout, not to the view) and no scrollport write follows it.
     composerRidingTailRef.current = false;
   }, []);
 
@@ -1671,12 +1672,21 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
   // the ResizeObserver: upstream dropped an earlier state-driven spacer
   // because the extra render made streaming scroll-follow jitter.
   //
-  // The band's height is the number that moves the conversation, so it is moved on a curve
-  // (`lib/chat-composer-follow.ts`) and the scrollport is moved by exactly the same delta. A
-  // viewport riding the tail therefore keeps the row it was showing while a Task Progress card
-  // opens, an image lands, a queue row arrives, the card turns into its tall editor, or any of
-  // them closes; a viewport parked in history does not move at all, because the spacer sits below
-  // every row.
+  // The band's height is the number the conversation reacts to, so it is moved on a curve
+  // (`lib/chat-composer-follow.ts`) and the scrollport is **not** moved at all. The band is anchored
+  // to the scrollport's bottom edge, so it grows upward, over the transcript, and the spacer it
+  // needs is space the reader was never looking at: a Task Progress card opening, an image landing,
+  // a queue row arriving, the card turning into its tall editor, or any of them closing leaves every
+  // pixel of the reader's text where it was, at the tail and in history alike. Adding the band's
+  // delta to `scrollTop` — the shape this effect shipped with — is at the tail the same write as
+  // `scrollTop = scrollHeight`, so it slid the sentences up on the gesture and back down on its
+  // reversal, which is the report ("don't make the conversation content move up/down").
+  //
+  // The spacer is the band's live height **plus** `CHAT_COMPOSER_SPACER_CLEARANCE_PX`, so the
+  // bottom-most position of the scrollport shows the end of the conversation above the band and its
+  // fade: a reader at the tail can scroll down a little bit and read the last line, which is the
+  // other half of the same report ("the bottom of the conversation content is blocked by the chat
+  // composer and task progress").
   const composerOverlayRef = useRef<HTMLDivElement | null>(null);
   const composerOverlaySpacerRef = useRef<HTMLDivElement | null>(null);
   const chatContentRegionRef = useRef<HTMLDivElement | null>(null);
@@ -1689,6 +1699,12 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
     const follow = createComposerSpacerFollow({ reducedMotion: !prefersComposerSpacerMotion() });
     let frame: number | null = null;
     let measuredOnce = false;
+    // A band height below the one now painted, kept out of the curve until the scrollport can take
+    // it. Shrinking the spacer shortens the document, and a `scrollTop` past the shorter document's
+    // maximum is clamped by the browser — that clamp is the content sliding down, the reversal half
+    // of the jump. The room is only ever released by the reader's own scroll, which moves the view
+    // by their hand and cannot be a surprise.
+    let deferredShrink = -1;
     const nowMs = () => (typeof performance === "undefined" ? Date.now() : performance.now());
     // Where the viewport stands, read once per band change and never inside the frame loop: a
     // `scrollTop` / `scrollHeight` read after a style write is the forced layout that drops the
@@ -1700,22 +1716,30 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
       container.scrollHeight,
       CHAT_COMPOSER_FOLLOW_TOLERANCE,
     );
+    // Can the document lose `from - to` pixels — the clearance is a constant, so it cancels — without
+    // the browser clamping `scrollTop` and moving the content?
+    const shrinkIsSafe = (from: number, to: number) => {
+      const maxTop = container.scrollHeight - (from - to) - container.clientHeight;
+      return container.scrollTop <= maxTop + CHAT_COMPOSER_FOLLOW_TOLERANCE;
+    };
     const paint = () => {
       frame = null;
       const step = follow.step(nowMs());
       spacer.style.height = `${step.height}px`;
       region.style.setProperty("--chat-composer-inset", `${step.height}px`);
-      // The same delta the spacer moved by, added to the scrollport. A `+=` write with no read:
-      // the tail moved by exactly this much, so the browser's clamp lands on it, and a frame the
-      // machine skipped can only under-compensate, never push the view past the tail.
-      if (step.delta !== 0 && composerRidingTailRef.current) container.scrollTop += step.delta;
+      // `step.delta` is reported and never written: the band grows over the transcript and the
+      // space opens below the reader's row, so the transcript keeps its pixels. The clearance keeps
+      // the tail readable at the bottom-most position.
       if (!step.done && frame === null) frame = requestAnimationFrame(paint);
     };
+    const run = () => {
+      if (frame === null) frame = requestAnimationFrame(paint);
+    };
     const apply = (next: number) => {
-      const height = Math.max(0, Math.round(next));
+      const height = Math.max(0, Math.round(next)) + CHAT_COMPOSER_SPACER_CLEARANCE_PX;
       if (!measuredOnce) {
         // The conversation's first measurement is not an animation: land the spacer, and keep the
-        // view at the tail if that is where it opened.
+        // view at the tail if that is where it opened. This is the only scrollport write here.
         measuredOnce = true;
         composerRidingTailRef.current = ridingTail();
         follow.adopt(height);
@@ -1724,8 +1748,24 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
         if (composerRidingTailRef.current) container.scrollTop = container.scrollHeight;
         return;
       }
-      composerRidingTailRef.current = ridingTail();
-      if (follow.measure(height) && frame === null) frame = requestAnimationFrame(paint);
+      if (height >= follow.height) {
+        // Growth is free: it opens space below the viewport, so the content cannot move.
+        deferredShrink = -1;
+        if (follow.measure(height)) run();
+        return;
+      }
+      deferredShrink = deferredShrink < 0 ? height : Math.min(deferredShrink, height);
+      if (shrinkIsSafe(follow.height, deferredShrink)) {
+        const target = deferredShrink;
+        deferredShrink = -1;
+        if (follow.measure(target)) run();
+      }
+    };
+    const releaseDeferredShrink = () => {
+      if (deferredShrink < 0 || !shrinkIsSafe(follow.height, deferredShrink)) return;
+      const target = deferredShrink;
+      deferredShrink = -1;
+      if (follow.measure(target)) run();
     };
     apply(composer.getBoundingClientRect().height);
     const observer = typeof ResizeObserver === "undefined"
@@ -1735,9 +1775,12 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
           apply(fromEntry ?? composer.getBoundingClientRect().height);
         });
     observer?.observe(composer);
+    // The reader's scroll is the moment a held room becomes safe, and it is the only one.
+    container.addEventListener("scroll", releaseDeferredShrink, { passive: true });
     return () => {
       if (frame !== null) cancelAnimationFrame(frame);
       observer?.disconnect();
+      container.removeEventListener("scroll", releaseDeferredShrink);
       region.style.removeProperty("--chat-composer-inset");
     };
   }, [isEmptyNew, scrollContainerRef]);

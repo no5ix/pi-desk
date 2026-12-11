@@ -927,13 +927,17 @@ test("sizes the floating-composer spacer without a React render", () => {
   // Upstream's state-driven spacer (bottomComposerHeight) made streaming
   // scroll-follow jitter; the overlay spacer is written from the observer.
   assert.doesNotMatch(chatWindowSource, /bottomComposer(?:Ref|Height|ScrollFrameRef)/);
-  // The spacer is painted on a curve and the scrollport is moved by the same delta: the band's
-  // height is the number that moves the conversation. `lib/chat-composer-follow.test.mjs` owns the
-  // arithmetic and `components/ChatWindow.composer-follow.test.mjs` the wiring; the two facts below
-  // are what this test has always been about — no React render, and the tail keeps the tail.
+  // The spacer is painted on a curve and the scrollport is left alone: the composer band grows
+  // **over** the transcript, so the conversation keeps every pixel the reader was reading. The old
+  // shape moved the scrollport by the spacer's delta, which at the tail is the same write as
+  // `scrollTop = scrollHeight` — the text slid up on the gesture and back down on its reversal.
+  // `lib/chat-composer-follow.test.mjs` owns the arithmetic and
+  // `components/ChatWindow.composer-follow.test.mjs` the wiring; the two facts below are what this
+  // test has always been about — no React render, and the tail keeps its room.
   assert.match(chatWindowSource, /createComposerSpacerFollow\(/);
   assert.match(chatWindowSource, /spacer\.style\.height = `\$\{step\.height\}px`/);
-  assert.match(chatWindowSource, /container\.scrollTop \+= step\.delta;/);
+  assert.doesNotMatch(chatWindowSource, /container\.scrollTop \s*[+*-]=/,
+    "a composer band change moves the conversation by nothing");
   assert.match(chatWindowSource, /if \(composerRidingTailRef\.current\) container\.scrollTop = container\.scrollHeight;/);
   // chat-composer-overlay only carries the fade above the composer; the positioning classes are what matter.
   assert.match(chatWindowSource, /className=\{isEmptyNew \? "relative shrink-0" : "chat-composer-overlay absolute inset-x-0 z-20"\}/);
