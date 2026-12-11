@@ -1746,12 +1746,13 @@ function noteWorkObservation<Facts>(
   }
   current.timer?.cancel();
   current.timer = null;
-  let timer: SupervisorTimer;
-  timer = env.schedule(Math.max(env.workWatchMinTickMs, thresholdMs - silenceMs), () => {
-    if (source.get(entry) !== current || current.timer !== timer) return;
+  const timerRef: { current: SupervisorTimer | null } = { current: null };
+  const timer = env.schedule(Math.max(env.workWatchMinTickMs, thresholdMs - silenceMs), () => {
+    if (source.get(entry) !== current || current.timer !== timerRef.current) return;
     current.timer = null;
     void recheckWorkWatch(entry, env, source);
   });
+  timerRef.current = timer;
   current.timer = timer;
 }
 
@@ -1881,6 +1882,7 @@ function observeSubagentProgress(entry: SupervisionEntry, env: SupervisorEnv): v
 export function clearSupervisedBackgroundTaskWatch(sessionId: string): void {
   const entry = supervisionStore().sessions.get(sessionId);
   if (!entry) return;
+  discardQueuedWorkEvaluation(entry, "backgroundTaskWatch");
   cancelWorkWatch(entry, "backgroundTaskWatch");
 }
 
