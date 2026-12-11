@@ -21,7 +21,7 @@ import { completeWords, collectDocumentWords, prefixAtCaret } from "@/lib/editor
 import { markdownHeadingLevelsOfText } from "@/lib/editor/markdown-headings";
 import { useI18n } from "@/hooks/useI18n";
 import { languageForPath } from "@/lib/editor/language";
-import { appGrammarFor, registerAppGrammar, type AppGrammar } from "@/lib/editor/app-grammars";
+import { APP_GRAMMARS, appGrammarFor, registerAppGrammar, type AppGrammar } from "@/lib/editor/app-grammars";
 import {
   DEFAULT_INDENT,
   detectIndentSetting,
@@ -258,13 +258,25 @@ let languageCatalog: EditorLanguageInfo[] | null = null;
  *
  * The list is Monaco's own registry, not a table this app keeps: an id the menu lists
  * is an id the editor can be told, and an id the editor can be told is an id the menu
- * lists. The full basic-languages set is registered on the first ask (the same import
- * `loadLanguageTokenizer` falls back to) so the list is the languages the app can
- * colour, and not the handful of tokenizers this page happens to have fetched.
+ * lists. The full basic-languages set **and** this app's own grammars
+ * (`lib/editor/app-grammars.ts` — `json`, `diff`, `makefile`, `erlang`,
+ * `groovy`, `vim`) are registered on the first ask, so the list is the languages
+ * the app can colour, and not the handful of tokenizers this page happens to have
+ * fetched. The app's six live in no Monaco bundle: without registering them here the
+ * menu listed them only after a file of that language had already been opened — the
+ * report "there is no `json` in the language menu". Their registration is one
+ * module the editor already loaded plus structural data, and each id registers once.
  */
 async function listMenuLanguages(monaco: MonacoModule): Promise<EditorLanguageInfo[]> {
   if (languageCatalog) return languageCatalog;
-  await import("monaco-editor/esm/vs/basic-languages/monaco.contribution").catch(() => {});
+  // The everyday languages Monaco ships no grammar for are this app's own: a reader
+  // who has never opened a `.json` file must still find `JSON` in the menu, so the
+  // menu asks for them before it reads the registry. A bundle that fails leaves the
+  // menu without it — the same graceful answer the basic-languages import gives.
+  await Promise.allSettled([
+    import("monaco-editor/esm/vs/basic-languages/monaco.contribution"),
+    ...Object.values(APP_GRAMMARS).map((grammar) => registerAppGrammarForLanguage(grammar)),
+  ]);
   const seen = new Map<string, string>();
   for (const info of monaco.languages.getLanguages()) {
     if (!isMenuLanguage(info.id)) continue;
