@@ -133,7 +133,7 @@ export interface PushDelivery {
   sent: number;
   /** Subscriptions the push service told us to drop (404 / 410). */
   pruned: number;
-  failures: { endpoint: string; statusCode: number }[];
+  failures: { endpoint: string; statusCode?: number }[];
 }
 /** An endpoint as a log line: enough to point at a device, not a whole URL on every row. */
 function shortEndpoint(endpoint: string): string {
@@ -360,7 +360,7 @@ export function createWebPushNotifier(environment: WebPushEnvironment): WebPushN
           delivery.sent += 1;
         } catch (error) {
           const statusCode = pushStatusCode(error);
-          delivery.failures.push({ endpoint: subscription.endpoint, statusCode: statusCode ?? 0 });
+          delivery.failures.push({ endpoint: subscription.endpoint, ...(statusCode === undefined ? {} : { statusCode }) });
           console.warn(
             `[pi-web] a web push did not reach ${shortEndpoint(subscription.endpoint)}`
             + `${subscription.login ? ` (login ${subscription.login})` : ""}`

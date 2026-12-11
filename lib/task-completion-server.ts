@@ -136,7 +136,7 @@ export interface CompletionAnnounceEnv {
    * that answers nothing is read as a send that worked.
    */
   notifyPush: (sessionId: string, event: SessionPushEvent, sessionName?: string | null) => Promise<PushDelivery | void>;
-  publishNtfy: (message: { title: string; body: string; priority?: number }) => Promise<Pick<NtfyPublishResult, "sent" | "status">>;
+  publishNtfy: (message: { title: string; body: string; priority?: number }) => Promise<Pick<NtfyPublishResult, "sent" | "status"> & Partial<Pick<NtfyPublishResult, "error" | "statusCode">>>;
   raiseLocal: (options: { title: string; body: string }) => Promise<boolean>;
   /** The installation's own notification settings: the switch and the language. */
   localSettings: () => { enabled: boolean; locale: string };
@@ -545,8 +545,8 @@ async function announceFinishedRun(
       .then((delivery) => ({ ok: delivery === undefined || delivery.sent > 0, delivery: delivery ?? null }),
         () => ({ ok: false, delivery: null as PushDelivery | null })),
     env.publishNtfy({ title: message.title, body: message.body, priority: NTFY_PRIORITY })
-      .then((result) => ({ ok: result.sent, status: result.status }),
-        () => ({ ok: false, status: "failed" as const })),
+      .then((result) => ({ ok: result.sent, status: result.status, error: result.error, statusCode: result.statusCode }),
+        (error: unknown) => ({ ok: false, status: "failed" as const, error: error instanceof Error ? error.message : String(error), statusCode: 0 })),
     // The Mac's own row is the installation's switch; the push has none, because a
     // subscription is a device opting in, and ntfy has its own server-side switch.
     settings.enabled
@@ -557,7 +557,7 @@ async function announceFinishedRun(
   sent.ntfy = ntfyResult.ok;
   sent.local = localRaised.ok;
   if (env.backgroundTasksObserved(sessionId)) book.completed.set(sessionId, now);
-  reportAnnouncement({ sessionId, sent, push: pushResult.delivery, ntfyStatus: ntfyResult.status });
+  reportAnnouncement({ sessionId, sent, push: pushResult.delivery, ntfy: ntfyResult });
   return { sent, key, title: message.title, body: message.body };
 }
 
@@ -577,9 +577,9 @@ function reportAnnouncement(facts: {
   sessionId: string;
   sent: AnnounceOutcome["sent"];
   push: PushDelivery | null;
-  ntfyStatus: string;
+  ntfy: { status: string; error?: string; statusCode?: number };
 }): void {
-  const { sessionId, sent, push, ntfyStatus } = facts;
+  const { sessionId, sent, push, ntfy } = facts;
   const pushWords = push
     ? `${push.attempted === 0
         ? "no device is subscribed"
@@ -588,8 +588,9 @@ function reportAnnouncement(facts: {
   const detail = (push?.failures ?? [])
     .map((failure) => `${shortEndpoint(failure.endpoint)} ${String(failure.statusCode)}`)
     .join(" ");
-  const line = `[pi-web] finished run in ${sessionId.slice(0, 8)}: push ${pushWords}, ntfy ${ntfyStatus}, mac ${sent.local ? "raised" : "not raised"}`;
-  if (!sent.push || !sent.ntfy) console.warn(`${line}${detail ? ` — refused: ${detail}` : ""}`);
+  const ntfyDetail = ntfy.error ? ` (${ntfy.error.slice(0, 300)})` : "";
+  const line = `[pi-web] finished run in ${sessionId.slice(0, 8)}: push ${pushWords}, ntfy ${ntfy.status}${ntfy.statusCode ? ` HTTP ${String(ntfy.statusCode)}` : ""}${ntfyDetail}, mac ${sent.local ? "raised" : "not raised"}`;
+  if (!sent.push || !sent.ntfy) console.warn(`${line}${detail ? ` — push failures: ${detail}` : ""}`);
   else console.info(line);
 }
 

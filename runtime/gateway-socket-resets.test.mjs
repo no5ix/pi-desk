@@ -294,6 +294,13 @@ test("a client that vanishes mid-stream, mid-upload, or mid-handshake is closed,
     upload.reset();
     await gateway.expect(/NEXT_UPLOAD_CLOSED/, "Next.js seeing the abandoned upload close");
 
+    // A peer that disconnects while Node is parsing a request is not a malformed-request
+    // refusal. The gateway should close it with an accurate diagnostic.
+    const partial = client(gateway.port);
+    partial.send("GET / HTTP/1.1\\r\\nHost: 127.0.0.1:");
+    partial.reset();
+    await gateway.expect(/client disconnected before request completed: ECONNRESET/, "the gateway client-disconnect classification");
+
     // 3. Garbage on a fresh connection: refused, logged, closed.
     const garbage = client(gateway.port);
     garbage.send("GARBAGE-LINE\r\n\r\n");

@@ -641,7 +641,15 @@ export async function startRemoteGateway(options: RemoteGatewayOptions): Promise
   // A malformed request line, announced by Node in place of its own silent socket destroy. Logged,
   // refused, closed: a scanner's garbage is news for the log, never a crash.
   server.on("clientError", (error: NodeJS.ErrnoException, socket) => {
-    log(`refused a malformed request: ${error.code ? `${error.code} ${error.message}` : error.message}`);
+    const detail = error.code ? `${error.code} ${error.message}` : error.message;
+    // A peer can reset its connection while Node is still parsing the request. That is a
+    // disconnect, not evidence that it sent a malformed request; reserve refusal wording
+    // for actual HTTP parser errors.
+    if (error.code === "ECONNRESET" || error.code === "EPIPE") {
+      log(`client disconnected before request completed: ${detail}`);
+    } else {
+      log(`refused a malformed request: ${detail}`);
+    }
     answerClientGone(socket);
   });
 
