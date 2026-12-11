@@ -23,7 +23,8 @@ function testStateOf(value: unknown): TestState {
   const record = value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
   const mode = record.mode === "standin" || record.mode === "judge" || record.mode === "off" ? record.mode as TestMode : "off";
   const intervention = record.intervention === "steer" ? "steer" : "stop";
-  const testTimeoutMs = typeof record.testTimeoutMs === "number" && record.testTimeoutMs > 0 ? record.testTimeoutMs : TEST_OFF.testTimeoutMs;
+  const testTimeoutMs = typeof record.testTimeoutMs === "number" && Number.isInteger(record.testTimeoutMs)
+    && record.testTimeoutMs >= 1000 && record.testTimeoutMs <= 86_400_000 ? record.testTimeoutMs : TEST_OFF.testTimeoutMs;
   return { mode, intervention, overrideRefusals: record.overrideRefusals === true, testTimeoutMs };
 }
 
@@ -54,6 +55,7 @@ export function SupervisorSettingsSection() {
   const [error, setError] = useState<string | null>(null);
   const [test, setTest] = useState<TestState | null>(null);
   const [testBusy, setTestBusy] = useState(false);
+  const [testTimeoutDraft, setTestTimeoutDraft] = useState("5");
   const [testError, setTestError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -77,7 +79,9 @@ export function SupervisorSettingsSection() {
       return response.json();
     }).then((data) => {
       if (cancelled) return;
-      setTest(testStateOf(data));
+      const next = testStateOf(data);
+      setTest(next);
+      setTestTimeoutDraft(String(Math.round(next.testTimeoutMs / 1000)));
     }).catch((cause) => {
       if (cancelled) return;
       setTest(TEST_OFF);
@@ -119,12 +123,23 @@ export function SupervisorSettingsSection() {
         body: JSON.stringify(part),
       });
       if (!response.ok) throw new Error("HTTP " + response.status);
-      setTest(testStateOf(await response.json()));
+      const next = testStateOf(await response.json());
+      setTest(next);
+      setTestTimeoutDraft(String(Math.round(next.testTimeoutMs / 1000)));
     } catch (cause) {
       setTestError(cause instanceof Error ? cause.message : String(cause));
     } finally {
       setTestBusy(false);
     }
+  }
+
+  async function applyTestTimeout() {
+    const seconds = Number(testTimeoutDraft.trim());
+    if (!/^\\d+$/.test(testTimeoutDraft.trim()) || !Number.isInteger(seconds) || seconds < 1 || seconds > 86400) {
+      setTestError("Enter a whole number of seconds from 1 to 86400.");
+      return;
+    }
+    await saveTest({ testTimeoutMs: seconds * 1000 });
   }
 
   async function save() {
@@ -218,6 +233,15 @@ export function SupervisorSettingsSection() {
             this switch, and the coordinator acts on its verdict in the conversation. Nothing here rewrites
             the thresholds above.
           </span>
+          <div className="remote-access-step">
+            <label className="settings-option-title" htmlFor="supervisor-test-timeout">Test threshold</label>
+            <span className="settings-option-hint">Apply this interval to every supervisor threshold while Test Mode is on. The saved production thresholds above are not changed. Use a whole number from 1 to 86400 seconds.</span>
+            <span className="supervisor-timeout-field">
+              <input id="supervisor-test-timeout" className="mcp-add-input" type="number" min={1} max={86400} step={1} inputMode="numeric" value={testTimeoutDraft} disabled={test === null || testBusy} onChange={(event) => { setTestTimeoutDraft(event.target.value); setTestError(null); }} />
+              <span className="supervisor-timeout-unit">seconds</span>
+              <ConfigButton className="settings-option-action" variant="secondary" disabled={test === null || testBusy || testTimeoutDraft === String(Math.round(test.testTimeoutMs / 1000))} onClick={() => void applyTestTimeout()}>{testBusy ? "Saving…" : "Apply"}</ConfigButton>
+            </span>
+          </div>
           <AppSelect
             aria-label="Test Mode"
             className="supervisor-test-mode-select"

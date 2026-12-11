@@ -61,10 +61,10 @@ test("the route is dynamic, and GET answers the whole record with the mode's own
 
 test("a partial PUT merges over what is saved, so one control cannot reset another", async () => {
   await writeSeed({ supervisorTestMode: { mode: "off", intervention: "steer", overrideRefusals: true } });
-  const response = await PUT(request("PUT", { mode: "standin" }));
+  const response = await PUT(request("PUT", { mode: "standin", testTimeoutMs: 12_000 }));
   assert.equal(response.status, 200);
   const body = await response.json();
-  assert.deepEqual(body, { mode: "standin", intervention: "steer", overrideRefusals: true, testTimeoutMs: 5000 },
+  assert.deepEqual(body, { mode: "standin", intervention: "steer", overrideRefusals: true, testTimeoutMs: 12000 },
     "the fields the page did not send keep the values the reader chose");
 });
 
@@ -80,7 +80,7 @@ test("the write stays in its own key: the reader's thresholds and pi's keys are 
   assert.equal(onDisk.supervisorTimeouts.modelNoProgressMs, 900_000,
     "Test Mode never rewrites the thresholds: the reader's patience is waiting for them to switch it off");
   assert.equal(onDisk.supervisorTimeouts.blockedWaitMs, 300_000);
-  assert.deepEqual(onDisk.supervisorTestMode, { mode: "judge", intervention: "stop", overrideRefusals: false });
+  assert.deepEqual(onDisk.supervisorTestMode, { mode: "judge", intervention: "stop", overrideRefusals: false, testTimeoutMs: 5_000 });
 });
 
 test("a value outside the sets is refused with the sentence that names the sets", async () => {
@@ -94,6 +94,8 @@ test("a value outside the sets is refused with the sentence that names the sets"
 });
 
 test("the route answers the requests it does not take", async () => {
+  const invalidInterval = await PUT(request("PUT", { testTimeoutMs: 999 }));
+  assert.equal(invalidInterval.status, 400, "the route refuses an interval below one second");
   const noJson = await PUT(request("PUT", { mode: "off" }, { host: "localhost", "Content-Type": "text/plain" }));
   assert.equal(noJson.status, 415);
   const badBody = new Request("http://localhost:3000/api/supervisor/test-mode", {

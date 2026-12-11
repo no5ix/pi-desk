@@ -31,7 +31,7 @@ import {
   releaseSupervisedSession,
   type SupervisorHost,
 } from "./agent-supervisor";
-import { getSupervisorTestSettingsSync, getSupervisorTimeoutsForTestSync, SUPERVISOR_TEST_MODE_TIMEOUT_MS } from "./supervisor-settings";
+import { getSupervisorTestSettingsSync, getSupervisorTimeoutsForTestSync } from "./supervisor-settings";
 import { evaluatorTitleTestSuffix, standInEvaluation, standInTranscriptRows, testJudgeBriefLines, testModeLabel } from "./supervisor-test-mode";
 import { runSupervisorEvaluationTurn } from "./supervisor-evaluator-run.ts";
 import type { SupervisorEvaluatorSettle } from "./supervisor-evaluator-run.ts";
@@ -5685,10 +5685,10 @@ async function runSupervisorEvaluator(
     const test = getSupervisorTestSettingsSync();
     const testLabel = testModeLabel(test.mode);
     if (test.mode === "standin") {
-      const result = standInEvaluation(trigger, { intervention: test.intervention, testTimeoutMs: SUPERVISOR_TEST_MODE_TIMEOUT_MS });
+      const result = standInEvaluation(trigger, { intervention: test.intervention, testTimeoutMs: test.testTimeoutMs });
       // The evaluator session is real, and so is the transcript: what was asked and what the app answered go
       // in as display-only rows, so the reader who opens this row reads the exercise, not a gap.
-      for (const row of standInTranscriptRows({ trigger, result, testTimeoutMs: SUPERVISOR_TEST_MODE_TIMEOUT_MS })) {
+      for (const row of standInTranscriptRows({ trigger, result, testTimeoutMs: test.testTimeoutMs })) {
         try {
           await evaluator.inner.sendCustomMessage(row, { triggerTurn: false });
         } catch (error) {
@@ -5722,7 +5722,7 @@ async function runSupervisorEvaluator(
       "Your decision is recorded in the runtime's log and read from your own session. The coordinator reads your answer only once your run has ended. For either decision on a blocked trigger, it sends your evaluator-generated \"prompt\" verbatim as the worker's next instruction. On BLOCKED, include what can be done without the missing input and one short question for the user. On CONTINUE, give concrete autonomous next steps. For a stalled trigger, CONTINUE leaves the running worker alone; BLOCKED on a locked run releases it and sends your prompt.",
       "Do not return CONTINUE to be agreeable: it means the worker can proceed without a human decision. On a blocked trigger, still include the actionable prompt that resumes it; on a stalled trigger, CONTINUE leaves the running worker alone. Do not return BLOCKED for an ordinary engineering choice you can make yourself.",
       'Never write that the user asked for a command to be ended. A coordinator stop is the supervisor\'s own act and the worker\'s prompt says so in its first sentence; a "prompt" that says the stop came "as the user requested" hands the worker two authorities and a false account of one of them, and it is sent verbatim.',
-      ...testJudgeBriefLines(test.mode, SUPERVISOR_TEST_MODE_TIMEOUT_MS),
+      ...testJudgeBriefLines(test.mode, test.testTimeoutMs),
     ].join("\n");
 
     if (testLabel) {

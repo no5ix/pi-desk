@@ -6,7 +6,6 @@ import {
   isSupervisorTestSettings,
   readSupervisorTestSettings,
   writeSupervisorTestSettings,
-  SUPERVISOR_TEST_MODE_TIMEOUT_MS,
 } from "@/lib/supervisor-settings";
 
 export const dynamic = "force-dynamic";
@@ -22,7 +21,7 @@ export const dynamic = "force-dynamic";
 export async function GET() {
   try {
     const settings = await readSupervisorTestSettings();
-    return NextResponse.json({ ...settings, testTimeoutMs: SUPERVISOR_TEST_MODE_TIMEOUT_MS });
+    return NextResponse.json({ ...settings, testTimeoutMs: settings.testTimeoutMs });
   } catch (error) { return mcpRefusalResponse(500, "internal", errorMessage(error)); }
 }
 
@@ -37,6 +36,6 @@ export async function PUT(req: Request) {
   try {
     const current = await readSupervisorTestSettings();
     const saved = await writeSupervisorTestSettings({ ...current, ...(body as object) });
-    return NextResponse.json({ ...saved, testTimeoutMs: SUPERVISOR_TEST_MODE_TIMEOUT_MS });
+    return NextResponse.json(saved);
   } catch (error) { return mcpRefusalResponse(500, "internal", errorMessage(error)); }
 }

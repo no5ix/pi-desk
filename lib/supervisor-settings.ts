@@ -52,9 +52,9 @@ const MAX_TIMEOUT_MS = 24 * 60 * 60_000;
  * opens an evaluator that ends the run and hands the worker the next step" has to arrange a real hung
  * process and wait ten minutes for a watchdog to agree.
  *
- * Test Mode is the one switch that makes the machine observable. It **overlays five-second thresholds**
+ * Test Mode is the one switch that makes the machine observable. It **overlays one configurable threshold**
  * (never rewriting the saved numbers: the reader's real patience is untouched, and off puts it back),
- * drops the work watches' 15-second floor so a 5s threshold is measurable, and chooses who answers the
+ * drops the work watches' 15-second floor so the configured threshold is measurable, and chooses who answers the
  * evaluator's brief:
  *
  * - `"off"` — the shipped supervisor. Nothing of this mode is visible.
@@ -91,12 +91,15 @@ export interface SupervisorTestSettings {
    * interrupted by it, which is what a run of four scenarios in a row needs.
    */
   overrideRefusals: boolean;
+  /** Shared threshold applied to every supervisor watch while Test Mode is on. */
+  testTimeoutMs: number;
 }
 
 export const DEFAULT_SUPERVISOR_TEST_SETTINGS: Readonly<SupervisorTestSettings> = Object.freeze({
   mode: "off",
   intervention: "stop",
   overrideRefusals: false,
+  testTimeoutMs: 5_000,
 } satisfies SupervisorTestSettings);
 
 const TEST_MODES: readonly SupervisorTestMode[] = ["off", "standin", "judge"];
@@ -137,6 +140,9 @@ function normalizeTest(value: unknown): SupervisorTestSettings {
     intervention: isSupervisorTestIntervention(record.intervention)
       ? record.intervention : DEFAULT_SUPERVISOR_TEST_SETTINGS.intervention,
     overrideRefusals: record.overrideRefusals === true,
+    testTimeoutMs: typeof record.testTimeoutMs === "number" && Number.isInteger(record.testTimeoutMs)
+      && record.testTimeoutMs >= 1_000 && record.testTimeoutMs <= MAX_TIMEOUT_MS
+      ? record.testTimeoutMs : DEFAULT_SUPERVISOR_TEST_SETTINGS.testTimeoutMs,
   };
 }
 
@@ -156,9 +162,13 @@ function readSettingsRecord(): Record<string, unknown> {
  * because the point of the overlay is that the saved patience is never rewritten — switching Test Mode off
  * puts the reader's own numbers back, in the same file, untouched.
  */
-export function overlaySupervisorTimeoutsForTest(timeouts: SupervisorTimeouts, mode: SupervisorTestMode): SupervisorTimeouts {
+export function overlaySupervisorTimeoutsForTest(
+  timeouts: SupervisorTimeouts,
+  mode: SupervisorTestMode,
+  testTimeoutMs = SUPERVISOR_TEST_MODE_TIMEOUT_MS,
+): SupervisorTimeouts {
   if (mode === "off") return timeouts;
-  const testMs = SUPERVISOR_TEST_MODE_TIMEOUT_MS;
+  const testMs = testTimeoutMs;
   const overlaid = {} as SupervisorTimeouts;
   for (const key of Object.keys(DEFAULT_SUPERVISOR_TIMEOUTS) as (keyof SupervisorTimeouts)[]) {
     overlaid[key] = testMs;
@@ -174,7 +184,8 @@ export function getSupervisorTimeoutsSync(): SupervisorTimeouts {
 /** The thresholds the watchdogs and watches act on, Test Mode overlay included. */
 export function getSupervisorTimeoutsForTestSync(): SupervisorTimeouts {
   const record = readSettingsRecord();
-  return overlaySupervisorTimeoutsForTest(normalize(record[SETTINGS_KEY]), normalizeTest(record[TEST_SETTINGS_KEY]).mode);
+  const test = normalizeTest(record[TEST_SETTINGS_KEY]);
+  return overlaySupervisorTimeoutsForTest(normalize(record[SETTINGS_KEY]), test.mode, test.testTimeoutMs);
 }
 
 export function getSupervisorTestSettingsSync(): SupervisorTestSettings {
@@ -183,7 +194,8 @@ export function getSupervisorTestSettingsSync(): SupervisorTestSettings {
 
 /** The cadence the work watches re-arm on: the shipped floor, lowered for Test Mode's short thresholds. */
 export function getWorkWatchMinTickMsSync(): number {
-  return getSupervisorTestSettingsSync().mode === "off" ? WORK_WATCH_SHIPPED_MIN_TICK_MS : SUPERVISOR_TEST_MODE_MIN_TICK_MS;
+  const test = getSupervisorTestSettingsSync();
+  return test.mode === "off" ? WORK_WATCH_SHIPPED_MIN_TICK_MS : Math.min(SUPERVISOR_TEST_MODE_MIN_TICK_MS, test.testTimeoutMs);
 }
 
 export async function readSupervisorTestSettings(): Promise<SupervisorTestSettings> {
@@ -202,7 +214,9 @@ export function isSupervisorTestSettings(value: unknown): value is Partial<Super
   return Object.entries(value as Record<string, unknown>).every(([key, candidate]) =>
     (key === "mode" && isSupervisorTestMode(candidate))
     || (key === "intervention" && isSupervisorTestIntervention(candidate))
-    || (key === "overrideRefusals" && typeof candidate === "boolean"));
+    || (key === "overrideRefusals" && typeof candidate === "boolean")
+    || (key === "testTimeoutMs" && typeof candidate === "number" && Number.isInteger(candidate)
+      && candidate >= 1_000 && candidate <= MAX_TIMEOUT_MS));
 }
 
 function normalize(value: unknown): SupervisorTimeouts {
