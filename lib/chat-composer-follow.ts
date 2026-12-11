@@ -203,28 +203,30 @@ export type ComposerSpacerShrinkRule =
   /** The view sits far enough above the bottom that the shorter document leaves it exactly where
    *  it is. Nothing moves, and the band's space simply stops existing below the viewport. */
   | "free"
-  /** The view is at the tail. The browser clamps `scrollTop` by exactly the pixels the spacer
-   *  lost, which slides every line of the conversation **down** by the band's whole shrink — the
-   *  report "expand a panel at the bottom, then collapse it, and the conversation content moves
-   *  down". So the shrink is held like `partial-clamp`: the reader's text keeps its pixels, the
-   *  space the band gave up sits below the viewport, and the release waits for the reader's own
-   *  scroll up — the one hand move that cannot be a surprise. */
+  /** The view is at (or within a frame's lag of) the tail. The browser clamps `scrollTop` by
+   *  the pixels the spacer lost — the band's whole shrink for a big step, the step itself for the
+   *  first frames of a fold's animation — and a clamped `scrollTop` is the content sliding
+   *  **down**: the report "expand a panel at the bottom, then collapse it, and the conversation
+   *  content moves down", and "…moves down slightly" when only the fold's first small steps landed.
+   *  So every shrink here is held: the reader's text keeps its pixels, the space the band gave up
+   *  sits below the viewport, and the release waits for the reader's own scroll up — the one hand
+   *  move that cannot be a surprise. */
   | "clamped-at-tail"
   /** The view sits between the two, so the clamp moves it by **less** than the band shrank: the
-   *  reader's text slides by a slice of the band with nothing to account for the rest. This is the
-   *  only window in which a shrink has to be held. */
+   *  reader's text slides by a slice of the band with nothing to account for the rest. Held like
+   *  the tail, until the reader's own scroll carries them out of the window. */
   | "partial-clamp";
 
 /** Which window a shrink of `from -> to` lands in.
  *
- *  The rule this replaced treated every shrink bigger than the tolerance as unsafe, and at the
- *  tail — the position a composer gesture is made from — that is every shrink: `scrollTop` equals
- *  `scrollHeight - clientHeight`, so the test reduces to `shrink <= tolerance`. The band
- *  collapsed on its own curve, the spacer stayed at the height of the band that had left, and the
- *  only release was the reader's own scroll. So the reversal of every band gesture was the jitter:
- *  the tail kept a dead gap the height of the card that left; the extension rows positioned by
- *  `--chat-composer-inset` floated over the space the band used to fill; and the whole step landed
- *  in one motion long after the gesture that caused it, when the reader happened to scroll. */
+ *  The tail is decided **first**, and by position alone: a view at the bottom clamps by whatever
+ *  the spacer lost, a step of any size included. The rule this replaced opened a
+ *  `shrink <= tolerance` escape first, and at the tail that escape is the residual report — a
+ *  fold animates over ~220ms, its first ResizeObserver frames report a handful of pixels, those
+ *  painted as "free" and clamped the view by the step, and the reader met the conversation slide
+ *  down **slightly** before the hold began. A view far above the bottom is the other extreme: the
+ *  shorter document clamps nothing there and the shrink paints outright, so the release of a
+ *  gesture made away from the tail is never a late jump. */
 export function classifyComposerSpacerShrink(
   window: ComposerScrollWindow,
   from: number,
@@ -233,10 +235,10 @@ export function classifyComposerSpacerShrink(
 ): ComposerSpacerShrinkRule {
   const shrink = Math.max(0, from - to);
   const maxTop = window.scrollHeight - window.clientHeight;
-  // A step no bigger than the tolerance can only clamp by the tolerance, and a view that far above
-  // the bottom keeps its pixels outright.
-  if (shrink <= tolerancePx || window.scrollTop <= maxTop - shrink + tolerancePx) return "free";
+  // At (or within a frame's lag of) the bottom, any shrink clamps the view by its own pixels.
   if (window.scrollTop >= maxTop - tolerancePx) return "clamped-at-tail";
+  // Far enough above the bottom that the shorter document leaves the text exactly where it is.
+  if (window.scrollTop <= maxTop - shrink + tolerancePx) return "free";
   return "partial-clamp";
 }
 
