@@ -27,6 +27,7 @@
  * `components/MessageView.tsx`) and the session reader import it, and neither may import the
  * coordinator's process state.
  */
+import type { SupervisorTestMode } from "./supervisor-settings.ts";
 import type { CustomMessage } from "./types.ts";
 
 /** The one custom type a coordinator notice is written under. */
@@ -61,6 +62,15 @@ export interface SupervisorNoticePayload {
   delivery: SupervisorNoticeDelivery;
   /** The worker's one evaluator session, so the card can open the full read. */
   evaluatorSessionId: string | null;
+  /**
+   * Test Mode, when the reader's switch produced this row (`"standin"` / `"judge"`).
+   *
+   * A row that stops a run, a task or a child is a fact about the conversation, and a rehearsal produces the
+   * same facts. The stamp is the difference between "the supervisor decided this" and "the reader rehearsed
+   * the supervisor deciding this" — the card, the text the worker reads at its next turn, and the runtime log
+   * all say it, because a reader of the transcript later has nothing else to tell them.
+   */
+  testMode?: SupervisorTestMode | null;
 }
 
 /** The shape of the notice's `details`, as stored in the session entry and read by the card. */
@@ -133,6 +143,7 @@ export function readSupervisorNoticeDetails(details: unknown): SupervisorNoticeD
     delivery,
     refusedStop: candidate.refusedStop === true,
     stopped: isSupervisorNoticeStopped(candidate.stopped) ? candidate.stopped : null,
+    testMode: candidate.testMode === "standin" || candidate.testMode === "judge" ? candidate.testMode : null,
     evaluatorSessionId: typeof candidate.evaluatorSessionId === "string" && candidate.evaluatorSessionId
       ? candidate.evaluatorSessionId
       : null,
@@ -155,7 +166,11 @@ export function supervisorNoticeFromMessage(message: CustomMessage): SupervisorN
  */
 export function supervisorNoticeText(payload: SupervisorNoticePayload): string {
   const lines = [
-    "Pi Supervisor: an independent read-only evaluator inspected this conversation and recommends the next step below.",
+    payload.testMode
+      // The mode is named in the sentence the worker reads at its next turn: a rehearsal's row must not be
+      // read as the supervisor's own judgement, least of all by the worker told to act on it.
+      ? `Pi Supervisor, Test Mode (${payload.testMode === "standin" ? "the app answered in place of the evaluator" : "the reader's rehearsal switch"}): an inspection of this conversation produced a confirmed blocker with a next step below.`
+      : "Pi Supervisor: an independent read-only evaluator inspected this conversation and recommends the next step below.",
     // What was watched, in one sentence, because the four escalations are four different questions and the
     // reader set two of these thresholds by hand.
     ...(payload.trigger === "background_task"
@@ -231,6 +246,7 @@ export function supervisorNoticeMessage(payload: SupervisorNoticePayload): {
     // reader can read, so the row is the only record that the stop happened.
     stopped: isSupervisorNoticeStopped(payload.stopped) ? payload.stopped : null,
     evaluatorSessionId: payload.evaluatorSessionId,
+    ...(payload.testMode && payload.testMode !== "off" ? { testMode: payload.testMode } : {}),
   };
   return {
     customType: SUPERVISOR_NOTICE_CUSTOM_TYPE,

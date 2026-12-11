@@ -31,7 +31,8 @@ import {
   releaseSupervisedSession,
   type SupervisorHost,
 } from "./agent-supervisor";
-import { getSupervisorTimeoutsForTestSync } from "./supervisor-settings";
+import { getSupervisorTestSettingsSync, getSupervisorTimeoutsForTestSync, SUPERVISOR_TEST_MODE_TIMEOUT_MS } from "./supervisor-settings";
+import { evaluatorTitleTestSuffix, standInEvaluation, standInTranscriptRows, testJudgeBriefLines, testModeLabel } from "./supervisor-test-mode";
 import { runSupervisorEvaluationTurn } from "./supervisor-evaluator-run.ts";
 import type { SupervisorEvaluatorSettle } from "./supervisor-evaluator-run.ts";
 import { conversationSupervisorEnabled } from "./session-ui-state-shared";
@@ -5669,11 +5670,33 @@ async function runSupervisorEvaluator(
         // Written once, at the row's birth: the row is the worker's one evaluator, so its name does
         // not change with the trigger that created it.
         try {
-          evaluator.inner.setSessionName(`${EVALUATOR_ROW_TITLE_PREFIX}${evaluatorTriggerLabel(trigger.kind)}`);
+          evaluator.inner.setSessionName(
+            `${EVALUATOR_ROW_TITLE_PREFIX}${evaluatorTriggerLabel(trigger.kind)}${evaluatorTitleTestSuffix(getSupervisorTestSettingsSync().mode)}`,
+          );
         } catch (error) {
           console.error("[supervisor] evaluator session name failed:", error instanceof Error ? error.message : String(error));
         }
       }
+    }
+
+    // Test Mode is read **here**, once per intervention, so a rehearsal never stamps a real decision and a
+    // real decision never wears the rehearsal's label: the mode is the reader's switch, and the whole
+    // workflow they want to watch is everything after this line.
+    const test = getSupervisorTestSettingsSync();
+    const testLabel = testModeLabel(test.mode);
+    if (test.mode === "standin") {
+      const result = standInEvaluation(trigger, { intervention: test.intervention, testTimeoutMs: SUPERVISOR_TEST_MODE_TIMEOUT_MS });
+      // The evaluator session is real, and so is the transcript: what was asked and what the app answered go
+      // in as display-only rows, so the reader who opens this row reads the exercise, not a gap.
+      for (const row of standInTranscriptRows({ trigger, result, testTimeoutMs: SUPERVISOR_TEST_MODE_TIMEOUT_MS })) {
+        try {
+          await evaluator.inner.sendCustomMessage(row, { triggerTurn: false });
+        } catch (error) {
+          console.error(`[supervisor] ${testLabel}: the row did not reach the evaluator's session:`, error instanceof Error ? error.message : String(error));
+        }
+      }
+      console.info(`[supervisor] ${testLabel}: answered the ${trigger.kind} inspection of ${workerSessionId.slice(0, 8)} in place of the judge (${test.intervention === "stop" ? "asking for the intervention" : "asking for nothing to be ended"}); the coordinator's own gates decide what happens next.`);
+      return result;
     }
 
     const prompt = [
@@ -5689,17 +5712,22 @@ async function runSupervisorEvaluator(
       'If trigger.kind is "stalled", distinguish a genuinely stuck model/preflight/MCP wait from a legitimate long-running tool or command. A tool doing useful work needs nothing: that answer is CONTINUE. A long build, test suite or e2e run needs nothing either — its length is not a hang. When the worker does need a new instruction, return BLOCKED and put that instruction in "prompt".',
       'If trigger.kind is "background_task", the worker handed work to the task manager and the app saw no progress from it for the reader\'s threshold. A task that is writing output, streaming a build, watching files, serving a dev server, or running a long test suite needs NOTHING: that answer is CONTINUE, and its length is not a hang — `runningMs` is how long it has run and `noProgressMs` how long it has said nothing, and a task with a `timeoutSeconds` of its own is bounded by design. Return BLOCKED only when the silence is the problem — a task waiting on input nobody will give it, a prompt that will never answer, a log that stopped at an error, a task whose result the worker needs before it can go on. Then "prompt" is what the worker does now: read the task\'s log, stop it, re-run it bounded, or finish the task from the work already on disk.',
       'If trigger.kind is "subagent_silent", the worker is waiting on a subagent. `phase: "running"` means the child has not finished: a research or build subagent works for many minutes and that needs NOTHING (CONTINUE); return BLOCKED only when the child is stuck and the worker should stop waiting, take what it has, and continue. `phase: "report_pending"` means the child HAS finished and the worker never took its result: that is a worker parked on a report that already exists, so return BLOCKED and put "call the tool that reads the subagent\'s result, then finish the task from it" in "prompt".',
-      'On a background-task or subagent trigger the coordinator ends NOTHING: a task and a child belong to the worker, and the only thing that reaches the worker is your "prompt" (it is idle, waiting on that work, so it can take a prompt). A CONTINUE on those triggers leaves the work running and sends nothing.',
-      'A run is **locked**, not slow, when trigger.unboundedCommand is true: the worker is inside a shell command with no timeout that nothing will ever stop, so no message can reach it and it can only be released from outside. On a locked run a BLOCKED verdict ends that command — the coordinator has the liveness facts and acts on them, so do not expect your prompt to arrive while the run is held. Only your CONTINUE keeps the command running, so answer CONTINUE when the command is doing useful work (a build, a test suite, a watch mode the task asked for) and BLOCKED when the worker is stuck behind it.',
+      'On a background-task or subagent trigger the watched work is not the worker\'s run: the worker is idle behind it and can take a prompt. Your BLOCKED is what lets the coordinator stop the silent task, or the child that has not reported. A child that has already finished (trigger.phase: "report_pending") is never stopped — for it, write the instruction that reads the result. A CONTINUE on those triggers leaves the work running and sends nothing.',
+      'A run is **locked**, not slow, when trigger.unboundedCommand is true: the worker is inside a shell command with no timeout that nothing will ever stop, so no message can reach it and it can only be released from outside. That is a fact to weigh, not a gate: on any stalled run your BLOCKED carrying a prompt is what lets the coordinator end the run. Only your CONTINUE keeps a run going, so answer CONTINUE when the command is doing useful work (a build, a test suite, a watch mode the task asked for) and BLOCKED when the worker is stuck behind it.',
       "Return exactly one JSON object and no Markdown:",
       '{"decision":"CONTINUE","prompt":"The evaluator-generated next instruction for the worker to continue the original task autonomously.","note":"Optional one-sentence explanation."} - on a blocked trigger, the coordinator sends this prompt because the worker has already stopped; on a stalled trigger, the coordinator leaves the running worker alone. Always include "prompt" for a blocked trigger.',
       '{"decision":"BLOCKED","reason":"The input, authorisation, or external dependency that genuinely blocks the worker.","prompt":"What you advise next: what the worker could do without the missing input, and the one short question to put to the user."}',
       'Write "reason" in two sentences and under 1,200 characters: it is the runtime\'s log line and one sentence in the worker\'s prompt, and past the coordinator\'s bound it is cut with a […] marker, so the sentences you keep are the ones the worker reads. Write "prompt" as one complete paragraph: it is the payload, and the worker obeys exactly the words that arrive.',
-      'On a stalled, locked run (trigger.unboundedCommand is true) that BLOCKED answer is what releases the worker: the coordinator ends the command and sends the worker your "prompt" with the call it ended named. Write "prompt" as the instruction a worker needs the moment its command is gone — above all, do not re-issue that command in the foreground. Add "intervention":"stop_run" to say so explicitly; leaving the field out changes nothing on a locked run, and "intervention":"none" is for a blocker on a run that is not locked.',
+      'On a stalled run that BLOCKED answer is what releases the worker: the coordinator ends the run and sends the worker your "prompt" with the call it ended named. Write "prompt" as the instruction a worker needs the moment its run is gone — above all, do not re-issue that command in the foreground. Add "intervention":"stop_run" to say so explicitly; leaving the field out changes nothing, and "intervention":"none" asks the coordinator to end nothing while your prompt is still sent.',
       "Your decision is recorded in the runtime's log and read from your own session. The coordinator reads your answer only once your run has ended. For either decision on a blocked trigger, it sends your evaluator-generated \"prompt\" verbatim as the worker's next instruction. On BLOCKED, include what can be done without the missing input and one short question for the user. On CONTINUE, give concrete autonomous next steps. For a stalled trigger, CONTINUE leaves the running worker alone; BLOCKED on a locked run releases it and sends your prompt.",
       "Do not return CONTINUE to be agreeable: it means the worker can proceed without a human decision. On a blocked trigger, still include the actionable prompt that resumes it; on a stalled trigger, CONTINUE leaves the running worker alone. Do not return BLOCKED for an ordinary engineering choice you can make yourself.",
-      'Never write that the user asked for a command to be ended. A coordinator stop is the supervisor\'s own act and the worker\'s prompt says so in its first sentence; a "prompt" that says the stop came \"as the user requested\" hands the worker two authorities and a false account of one of them, and it is sent verbatim.',
+      'Never write that the user asked for a command to be ended. A coordinator stop is the supervisor\'s own act and the worker\'s prompt says so in its first sentence; a "prompt" that says the stop came "as the user requested" hands the worker two authorities and a false account of one of them, and it is sent verbatim.',
+      ...testJudgeBriefLines(test.mode, SUPERVISOR_TEST_MODE_TIMEOUT_MS),
     ].join("\n");
+
+    if (testLabel) {
+      console.info(`[supervisor] ${testLabel}: the ${trigger.kind} inspection of ${workerSessionId.slice(0, 8)} is a rehearsal the reader switched on; the judge answers with the test brief.`);
+    }
 
     // The protocol in lib/supervisor-evaluator-run.ts owns the timing: an inspection already in flight is
     // finished first, the brief goes in as a fresh prompt (never a steer into a running evaluation), and the

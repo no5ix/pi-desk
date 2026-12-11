@@ -1795,6 +1795,30 @@ the reader may lift the **budgets** by name (`overrideRefusals`), and the machin
 Pinned by the Test Mode cases in `lib/agent-supervisor.test.mjs`, `lib/supervisor-settings.test.mjs`,
 `app/api/supervisor/test-mode/route.test.mjs` and `components/SupervisorSettingsSection.test.mjs`.
 
+**The rehearsal is legible where it is read.** `standin` writes two rows into the evaluator's own session
+(`lib/supervisor-test-mode.ts`, custom type `pi-web:supervisor-test-verdict`, display-only): what was asked, and
+what the app answered — the first row carrying "The evaluator model was not asked", the second carrying the
+worker's instruction verbatim. The verdict's `reason` begins with "Test Mode, stand-in judge: the app answered
+this inspection in place of the evaluator model", because that sentence is what the coordinator writes into the
+conversation and what the worker reads at its next turn: a `BLOCKED` that reads as a model's considered
+judgement is a fact the reader carries away wrong. The coordinator's row carries `testMode` in its `details` and
+wears the `Test` plate in its head (`components/MessageView.tsx`), and the first line of its text names the mode.
+In `judge` mode the real judge gets three extra brief lines — the exercise, the ban on inventing a blocker, and
+the reminder that its `BLOCKED` with a prompt is what lets a run, a task or a child be ended — and the evaluator's
+row keeps its `· Test` title suffix for the life of the pair, because a row born under the switch is a row the
+switch created.
+
+**The judge's brief describes the coordinator's powers as they are.** The brief is the evaluator's manual for
+what its verdict does, and three of its lines were written before the coordinator had hands: they told the judge
+that a background-task or subagent trigger ends nothing, and that a `BLOCKED` releases a run only when
+`trigger.unboundedCommand` is true. Both are false now, and a judge told its verdict is inert answers
+`CONTINUE` out of caution. `unboundedCommand` stays in the trigger as a fact to weigh — a shell command with no
+timeout that nothing will ever stop is genuinely locked — never as the gate.
+
+Pinned by `lib/supervisor-test-mode.test.mjs` (the verdict per trigger, the rows in the evaluator's session,
+the brief's stated powers), the stamp case in `lib/agent-supervisor.test.mjs`, and the Test Mode case in
+`lib/supervisor-notice.test.mjs`.
+
 **The ability is a run in flight; the watchdog's own bound fact stays its own.** `isSupervisorAbortable()`
 is now `alive && !closing && isRunning()` — the wrapper's safety on the kill, not a second opinion on the
 verdict. It used to read `stallUnboundedCommand`, the fact the watchdog stores from the same `toolWatch()`

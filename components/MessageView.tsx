@@ -16,6 +16,7 @@ import { formatTurnDurationCompact } from "@/lib/turn-duration";
 import { UNPARSED_TOOL_CALL_CUSTOM_TYPE } from "@/lib/unparsed-tool-call";
 import { isBackgroundTaskNotification } from "@/lib/background-tasks/notification";
 import { SUPERVISOR_NOTICE_CUSTOM_TYPE, supervisorNoticeFromMessage } from "@/lib/supervisor-notice";
+import { isSupervisorTestVerdict } from "@/lib/supervisor-test-mode";
 import { ClockIcon } from "./ClockIcon";
 import { ProcessDetailsContext } from "./process-details-context";
 import { MessageBranchAction } from "./message-branch-action";
@@ -2633,12 +2634,11 @@ function SupervisorNoticeView({ message, onOpenSession }: { message: CustomMessa
         : "chat.supervisorNoticeVerdict";
   const outcomeKey = notice?.trigger === "stalled"
     ? (notice.refusedStop ? "chat.supervisorNoticeKeptRunRefused" : "chat.supervisorNoticeKeptRun")
-    // A task and a child belong to the worker, so on the two work thresholds nothing is ever ended: the row
-    // says what went to the worker, and when the worker was inside a run it says the work was left alone.
+    // A task and a child belong to the worker, so the two work thresholds are the escalation where the
+    // coordinator acts on something that is not the worker's run. The stop is the sentence the reader needs —
+    // a stopped task leaves nothing behind to read — so it leads; when nothing was stopped, the row names
+    // which work is still running, and the body carries where the evaluator's instruction went.
     : workTrigger
-      // The one escalation where the coordinator can stop something that is not the worker's run. The stop
-      // is the sentence the reader needs — a stopped task leaves nothing behind to read — so it leads, and
-      // the row's body carries where the evaluator's instruction went.
       ? (notice?.stopped === "background_task"
         ? "chat.supervisorNoticeStoppedTask"
         : notice?.stopped === "subagent"
@@ -2647,7 +2647,9 @@ function SupervisorNoticeView({ message, onOpenSession }: { message: CustomMessa
             ? "chat.supervisorNoticeSentPrompt"
             : notice?.delivery === "queued"
               ? "chat.supervisorNoticeQueuedPrompt"
-              : "chat.supervisorNoticeWorkLeftRunning")
+              : notice?.trigger === "background_task"
+                ? "chat.supervisorNoticeLeftRunningTask"
+                : "chat.supervisorNoticeLeftRunningSubagent")
     // A blocked verdict's last sentence is what the coordinator **did** with the evaluator's instruction:
     // sent it, armed it because the worker was inside a run, or sent nothing because the evaluator wrote
     // none. The reader's question is "did anything happen?", and the three states look the same from the
@@ -2662,6 +2664,14 @@ function SupervisorNoticeView({ message, onOpenSession }: { message: CustomMessa
       <div className="supervisor-notice-head">
         <span className="supervisor-notice-dot" aria-hidden="true" />
         <span className="supervisor-notice-title">{t("chat.supervisorNoticeTitle")}</span>
+        {notice?.testMode && (
+          // The reader's Test Mode switch produced this supervision. The card says so in its head, because the
+          // row reports a stopped run, a stopped task or a stopped child, and a rehearsal of that is not the
+          // same fact.
+          <span className="supervisor-notice-test-flag" title={t("chat.supervisorNoticeTestTip")}>
+            {t("chat.supervisorNoticeTestFlag")}
+          </span>
+        )}
         <span className="supervisor-notice-verdict">{t(verdictKey)}</span>
         {time && <span className="supervisor-notice-time">{time}</span>}
       </div>
@@ -2722,7 +2732,11 @@ function CustomMessageView({ message, cwd, onOpenFile, onContentToggle }: { mess
   // label `title` already carries.
   const headerTitle = message.customType === UNPARSED_TOOL_CALL_CUSTOM_TYPE
     ? t("chat.unparsedToolCallTitle")
-    : title;
+    : isSupervisorTestVerdict(message.customType)
+      // The stand-in judge's rows are the app answering an inspection; the protocol string reads as a token in
+      // the middle of a transcript, and "this is a rehearsal" is the sentence that belongs there.
+      ? t("chat.supervisorTestVerdictTitle")
+      : title;
   const time = formatTime(message.timestamp, locale);
 
   const copyContent = () => {

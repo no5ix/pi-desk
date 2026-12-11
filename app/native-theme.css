@@ -18004,7 +18004,11 @@ html.dark .artifacts-thumb[data-tone="data"] { --tone: #4fc1d6; }
   min-width: 0;
 }
 
-.supervisor-test-mode-flag {
+/* One plate, two places: the settings switch that is on, and the coordinator's row the switch produced. A
+   stopped run, task or child is a fact about the conversation, and a rehearsal of it is a different fact, so
+   the row wears the same mark the switch does. */
+.supervisor-test-mode-flag,
+.supervisor-notice-test-flag {
   border-radius: 999px;
   background: var(--bg-selected);
   color: var(--accent);
@@ -18012,6 +18016,12 @@ html.dark .artifacts-thumb[data-tone="data"] { --tone: #4fc1d6; }
   letter-spacing: 0.04em;
   text-transform: uppercase;
   padding: 2px 8px;
+}
+
+.supervisor-notice-test-flag {
+  flex-shrink: 0;
+  align-self: center;
+  cursor: help;
 }
 
 .supervisor-test-mode-select {

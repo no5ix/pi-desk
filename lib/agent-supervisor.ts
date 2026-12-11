@@ -1903,7 +1903,9 @@ async function postCoordinatorNotice(entry: SupervisionEntry, env: SupervisorEnv
     return;
   }
   try {
-    await host.postNotice(notice);
+    // Test Mode stamps the row at the last moment, from the mode this intervention resolved: a row the reader's
+    // switch produced must not be read as the supervisor's own decision, by this reader or the next one.
+    await host.postNotice(env.testMode() === "off" ? notice : { ...notice, testMode: env.testMode() });
   } catch (error) {
     env.log(`[supervisor] ${shortSession(host.sessionId)}: the coordinator's row did not reach the conversation: ${error instanceof Error ? error.message : String(error)}`);
   }
