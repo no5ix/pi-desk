@@ -15470,6 +15470,14 @@ html.native-desktop :is(
   color: var(--text-dim);
   font-size: var(--fs-small);
 }
+/* A write the turn's own script made (a codemode fs call, a bash redirect):
+   the row says so, so the card never claims a write/edit/apply_patch call it
+   did not see. */
+.turn-files-scripted {
+  flex-shrink: 0;
+  color: var(--text-dim);
+  font-size: var(--fs-small);
+}
 
 /* Right panel with nothing open: the message and, while the file list is
    hidden, the way to show it. */

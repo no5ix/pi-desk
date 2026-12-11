@@ -18,6 +18,10 @@ export interface WrittenFile {
   added?: number;
   /** Lines removed across the turn's calls on this file, when any call reported them. */
   removed?: number;
+  /** The write was not a write/edit/apply_patch tool call: a script the turn ran
+   *  (codemode, bash, …) named this file at a resolvable literal path. The card
+   *  labels such rows so it never claims a tool call it did not see. */
+  scripted?: boolean;
 }
 
 interface LineStats {
@@ -192,11 +196,14 @@ function readApplyPatchPaths(input: Record<string, unknown> | undefined, result:
 /**
  * Collect the distinct files a single assistant turn actually wrote.
  *
- * Every entry is derived from a `write`/`edit`/`apply_patch` tool call whose
- * result arrived and did not error — never from the reply text. A path the
- * assistant merely mentions in prose is not evidence that any file was
- * touched, so it is not a source here; the tool call is the record of what
- * happened.
+ * Entries come from `write`/`edit`/`apply_patch` tool calls whose result arrived
+ * and did not error — never from the reply text. A turn may also write files
+ * through another tool: a codemode script calling `fs.writeFileSync` or a bash
+ * command redirecting into a file. Those are collected too, flagged
+ * `scripted`, and only when the target is a string literal at the call site (or
+ * a variable the same script assigned one). A path the assistant merely
+ * mentions in prose is not evidence that any file was touched, so it is not a
+ * source here; the call's own arguments are the record of what happened.
  *
  * Paths are resolved against `cwd`, deduped, and kept in first-seen order;
  * line counts of repeated calls on one file are summed.
@@ -211,7 +218,8 @@ export function extractTurnWrittenFiles(
   // Content is collected across a whole turn, so one malformed slot from a
   // session file or a late streaming delta must not take the chat down: gaps
   // become empty text blocks, which are not file-writing tools.
-  for (const block of fillContentGaps(content)) {
+  const blocks = fillContentGaps(content);
+  for (const block of blocks) {
     if (block.type !== "toolCall") continue;
     if (!isFileWritingToolName(block.toolName) && !isApplyPatchToolName(block.toolName)) continue;
 
@@ -245,5 +253,119 @@ export function extractTurnWrittenFiles(
     }
   }
 
+  // A write the turn's own scripts made: same deduplicated list, real calls win,
+  // and anything the scan cannot resolve is dropped rather than guessed.
+  for (const block of blocks) {
+    if (block.type !== "toolCall") continue;
+    if (isFileWritingToolName(block.toolName) || isApplyPatchToolName(block.toolName)) continue;
+    const result = toolResults?.get(block.toolCallId);
+    if (!result || result.isError) continue;
+    for (const filePath of collectScriptedWritePaths(collectScriptTexts(block.input), cwd)) {
+      if (byPath.has(filePath)) continue;
+      byPath.set(filePath, { filePath, scripted: true });
+    }
+  }
+
   return [...byPath.values()];
+}
+
+// ---------------------------------------------------------------------------
+// Scripted writes: files a turn changed through a tool other than
+// write/edit/apply_patch — a codemode script's fs calls, a bash command's
+// redirect or tee. Only unambiguous signals count, and only a path that is a
+// string literal at the call site (or a variable the same script assigned one)
+// is resolved; everything else is dropped.
+// ---------------------------------------------------------------------------
+
+/** Node's file-writing entry points, with the first argument up to a comma or paren. */
+const NODE_WRITE_CALL_RE = /\b(?:fs|fsp|fs\.promises)?\.?(writeFileSync|writeFile|appendFileSync|appendFile|copyFileSync|copyFile|createWriteStream)\s*\(([^,)]*)/g;
+/** A shell output redirect ("> file", ">> file"), never "=>" or ">=". */
+const SHELL_REDIRECT_RE = /(^|[\s;&|(:])>{1,2}(?!=)\s*("|')?([^\s"'|&;<>()]+)\2/g;
+/** `tee [-a] file`: the first non-flag argument. */
+const TEE_RE = /\btee\s+(?:-{1,2}[A-Za-z][\w-]*\s+)*("|')?([^\s"';|&<>]+)\1/g;
+/** Only the argument fields that hold code or a command — not descriptions. */
+const SCRIPT_FIELD_RE = /^(code|command|cmd|script|shell)$/i;
+
+/** Every code/command string inside a tool call's arguments. */
+function collectScriptTexts(input: unknown, depth = 0): string[] {
+  if (depth > 3 || input === null || typeof input !== "object") return [];
+  const out: string[] = [];
+  for (const [key, value] of Object.entries(input as Record<string, unknown>)) {
+    if (typeof value === "string") {
+      if (SCRIPT_FIELD_RE.test(key)) out.push(value);
+    } else if (value && typeof value === "object") {
+      out.push(...collectScriptTexts(value, depth + 1));
+    }
+  }
+  return out;
+}
+
+/** A quoted string literal at the start of the text, or null. */
+function stringLiteralAt(text: string): string | null {
+  const match = /^\s*(["'])((?:\\.|(?!\1)[^\\])*)\1/.exec(text);
+  if (!match) return null;
+  const value = (match[2] ?? "").replace(/\\(["'\\])/g, "$1");
+  return value.length > 0 ? value : null;
+}
+
+/** The string literal assigned to a const/let/var in the same script, or null. */
+function literalAssignedTo(script: string, identifier: string): string | null {
+  const escaped = identifier.replace(/\$/g, "\\$");
+  const re = new RegExp("(?:const|let|var)\\s+" + escaped + "\\s*=\\s*(['\"`])((?:\\\\.|(?!\\1)[^\\\\])*)\\1");
+  const match = re.exec(script);
+  if (!match) return null;
+  const value = match[2] ?? "";
+  return value.length > 0 && !value.includes(String.fromCharCode(36) + "{") ? value : null;
+}
+
+/** The path one write call's first argument names, when it is a literal. */
+function resolveScriptedCallTarget(script: string, firstArg: string): string | null {
+  const literal = stringLiteralAt(firstArg);
+  if (literal) return literal;
+  const identifier = /^\s*([A-Za-z_$][\w$]*)\s*$/.exec(firstArg);
+  if (identifier) return literalAssignedTo(script, identifier[1] ?? "");
+  return null;
+}
+
+/** A raw path worth resolving: a file, not a directory, glob, or expansion. */
+function plausibleScriptPath(rawPath: string): string | null {
+  const trimmed = rawPath.trim();
+  if (!trimmed || trimmed === "-") return null;
+  if (trimmed.endsWith("/") || trimmed.endsWith("\\")) return null;
+  if (trimmed.startsWith("$") || trimmed.startsWith("/dev/")) return null;
+  if (/[$*?{}()[\]!]/.test(trimmed)) return null;
+  return trimmed;
+}
+
+/**
+ * Every file the given scripts write, resolved against `cwd`, deduped, in
+ * first-seen order. Unresolvable targets are dropped.
+ */
+export function collectScriptedWritePaths(scripts: string[], cwd?: string): string[] {
+  const raw: string[] = [];
+  for (const script of scripts) {
+    for (const match of script.matchAll(NODE_WRITE_CALL_RE)) {
+      const target = resolveScriptedCallTarget(script, match[2] ?? "");
+      if (target) raw.push(target);
+    }
+    for (const match of script.matchAll(SHELL_REDIRECT_RE)) {
+      const target = match[3];
+      if (target) raw.push(target);
+    }
+    for (const match of script.matchAll(TEE_RE)) {
+      const target = match[2];
+      if (target) raw.push(target);
+    }
+  }
+  const resolved: string[] = [];
+  const seen = new Set<string>();
+  for (const rawPath of raw) {
+    const plausible = plausibleScriptPath(rawPath);
+    if (!plausible) continue;
+    const filePath = resolveLocalFilePath(plausible, cwd);
+    if (!filePath || seen.has(filePath)) continue;
+    seen.add(filePath);
+    resolved.push(filePath);
+  }
+  return resolved;
 }

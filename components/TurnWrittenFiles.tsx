@@ -111,7 +111,7 @@ export function TurnWrittenFiles({ files, onOpenFile, sessionId, defaultExpanded
           accessibility tree while they are clipped away. */}
       <div className={`turn-files-list${expanded ? " is-open" : ""}`} inert={!expanded}>
         <div className="turn-files-list-inner">
-          {files.map(({ filePath, added, removed }) => {
+          {files.map(({ filePath, added, removed, scripted }) => {
             const name = getFileName(filePath);
             const isMissing = missing.has(filePath);
             return (
@@ -126,6 +126,7 @@ export function TurnWrittenFiles({ files, onOpenFile, sessionId, defaultExpanded
               >
                 <span className="turn-files-icon">{getFileIcon(name, 14)}</span>
                 <span className="turn-files-name">{name}</span>
+                {scripted && <span className="turn-files-scripted">{t("chat.writtenFileScripted")}</span>}
                 {isMissing && <span className="turn-files-missing">{t("chat.writtenFileMissing")}</span>}
                 <LineStats added={added} removed={removed} />
                 <Chevron className="turn-files-row-chevron" />

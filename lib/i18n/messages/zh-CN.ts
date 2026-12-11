@@ -891,6 +891,7 @@ export const zhCNLocale: LocalePlugin = {
     "chat.filesWritten": "改动的文件",
     "chat.openWrittenFile": "打开 {name}",
     "chat.writtenFileMissing": "已不存在",
+    "chat.writtenFileScripted": "由脚本写入",
     "sidebar.expandProjectsSection": "展开项目列表",
     "sidebar.collapseProjectsSection": "折叠项目列表",
     "chat.editDraftNotEmpty": "已保留当前草稿。请先清空输入框及附件（或等待上传完成），再编辑历史消息。",
