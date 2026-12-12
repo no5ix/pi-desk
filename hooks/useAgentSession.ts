@@ -356,6 +356,8 @@ const EVENT_STREAM_READY_TIMEOUT_MS = 60_000;
  */
 const EVENT_STREAM_READY_CEILING_MS = 300_000;
 const EVENT_STREAM_RECONNECT_DELAY_MS = 1_000;
+/** Coalesce rapid reconnect flaps into one authoritative session recovery read. */
+const STREAM_RESUME_RECOVERY_DEBOUNCE_MS = 1_500;
 /**
  * A ready stream that delivered nothing at all — heartbeats included — for three of them
  * is dead: a half-open TCP connection, a proxy that dropped it, a phone whose tab the
@@ -771,6 +773,11 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   // The dropped stream's recovery read (#2070): declared here because the
   // connection is created before the callback exists, assigned beside it.
   const recoverAfterStreamResumeRef = useRef<((sid: string) => void) | null>(null);
+  // A reconnect flap can produce several `connected` events in quick succession.
+  // Keep only the last recovery request in that burst; the final session read
+  // contains all durable events missed while the stream was unstable.
+  const streamResumeRecoveryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const streamResumeRecoverySessionRef = useRef<string | null>(null);
   const initialScrollDoneRef = useRef(Boolean(opts.deferInitialScroll));
   const lastUserMsgRef = useRef<HTMLDivElement | null>(null);
   const pendingScrollToUserRef = useRef(false);
@@ -2154,25 +2161,40 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     }
   }, [finishPromptWithoutStream, syncLiveModel]);
 
-  // A stream that was live dropped and is connected again (#2070): every event
-  // sent meanwhile is gone — a tool's result, whole assistant messages, a run
-  // that settled. The server replays only what is still under way, so read the
-  // rest, exactly as the mount reads a session it just opened (history plus
-  // state; single-flight and the view cache keep a redundant read cheap), and
-  // settle a run the server no longer reports. The poll carries this run's id,
-  // so a late idle answer cannot end the next prompt.
+  // A stream that was live dropped and is connected again (#2070): events sent
+  // while it was down are gone, and the server replays only what is still under
+  // way. Recover from the durable session history and state once the connection
+  // has stayed up briefly. Debouncing reconnect flaps avoids repeatedly reading
+  // the same session while a proxy or network is cycling the stream.
+  //
+  // The final read still covers every event missed during the outage. The poll
+  // carries the current run id, so a late idle answer cannot end the next prompt.
   const recoverAfterStreamResume = useCallback((sid: string) => {
-    void loadSession(sid, false, true).then((agentState) => {
-      if (!sessionHookMountedRef.current || sessionIdRef.current !== sid) return;
-      // The flight map is Promise<unknown>, so the answer is cast, not narrowed.
-      const state = agentState !== null && typeof agentState === "object"
-        ? agentState as { running: boolean; state?: AgentStateResponse }
-        : null;
-      // A run that settled while the stream was down sent its end to nobody:
-      // confirm with a fresh status read, then settle it as a missed end would.
-      const live = Boolean(state?.running && (state.state?.isStreaming || state.state?.isPromptRunning));
-      if (state && !live && agentRunningRef.current) void waitForPromptSettlement(sid, promptRunIdRef.current);
-    });
+    if (!sessionHookMountedRef.current || sessionIdRef.current !== sid) return;
+    if (streamResumeRecoveryTimerRef.current !== null) {
+      clearTimeout(streamResumeRecoveryTimerRef.current);
+    }
+    streamResumeRecoverySessionRef.current = sid;
+    streamResumeRecoveryTimerRef.current = setTimeout(() => {
+      streamResumeRecoveryTimerRef.current = null;
+      if (
+        !sessionHookMountedRef.current
+        || sessionIdRef.current !== sid
+        || streamResumeRecoverySessionRef.current !== sid
+      ) return;
+      streamResumeRecoverySessionRef.current = null;
+      void loadSession(sid, false, true).then((agentState) => {
+        if (!sessionHookMountedRef.current || sessionIdRef.current !== sid) return;
+        // The flight map is Promise<unknown>, so the answer is cast, not narrowed.
+        const state = agentState !== null && typeof agentState === "object"
+          ? agentState as { running: boolean; state?: AgentStateResponse }
+          : null;
+        // A run that settled while the stream was down sent its end to nobody:
+        // confirm with a fresh status read, then settle it as a missed end would.
+        const live = Boolean(state?.running && (state.state?.isStreaming || state.state?.isPromptRunning));
+        if (state && !live && agentRunningRef.current) void waitForPromptSettlement(sid, promptRunIdRef.current);
+      });
+    }, STREAM_RESUME_RECOVERY_DEBOUNCE_MS);
   }, [loadSession, waitForPromptSettlement]);
   recoverAfterStreamResumeRef.current = recoverAfterStreamResume;
 
@@ -4052,6 +4074,11 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     }
     return () => {
       sessionHookMountedRef.current = false;
+      if (streamResumeRecoveryTimerRef.current !== null) {
+        clearTimeout(streamResumeRecoveryTimerRef.current);
+        streamResumeRecoveryTimerRef.current = null;
+      }
+      streamResumeRecoverySessionRef.current = null;
       const abandonedDraftKey = isNew ? newSessionDraftKey : null;
       if (abandonedDraftKey) {
         queueMicrotask(() => {
