@@ -2674,9 +2674,8 @@ function SessionFamilyItem({
   depth?: number;
   /** The indent this row box carries, separate from the tree level. A nested row
    *  lives INSIDE its parent's already-inset box, so the margin alone accumulates
-   *  down the DOM: an evaluator's subagent run is asked to sit at the evaluator
-   *  row's own indentation, which means no margin of its own inside that box, while
-   *  its `depth` (the row's aria-level) stays the evaluator's. Default: `depth`. */
+   *  down the DOM. Default: `depth`. Evaluator children pass the parent's indent so
+   *  their visible step matches the evaluator's own step under its worker. */
   marginDepth?: number;
   selectedSessionId: string | null;
   runningSessionIds: Set<string>;
@@ -2778,15 +2777,13 @@ function SessionFamilyItem({
             <SessionFamilyItem
               key={child.session.id}
               node={child}
-              // An evaluator's own subagent runs sit at the evaluator row's own
-              // indentation, not one step deeper: the run belongs to the evaluator as
-              // visibly as its row does. Their box sits inside the evaluator's
-              // already-inset box, so the step back comes out of the margin
-              // (`marginDepth`) while the tree level (`depth`, the row's aria-level)
-              // stays the evaluator's.
-              depth={node.session.relation?.kind === "evaluator" ? depth : depth + 1}
+              // The evaluator's subagent runs take the same ONE step the evaluator row
+              // itself takes under its worker: inside the evaluator's already-inset box
+              // their margin stays the parent's, so they read one step past the evaluator,
+              // matching the worker's step to it. `depth` stays the normal tree level.
+              depth={depth + 1}
               marginDepth={node.session.relation?.kind === "evaluator"
-                ? Math.max(0, indent - 1)
+                ? indent
                 : indent + 1}
               onInsertMention={onInsertMention}
               selectedSessionId={selectedSessionId}
