@@ -4,7 +4,7 @@ import {
   type SupervisorTestIntervention,
   type SupervisorTestMode,
 } from "./supervisor-settings.ts";
-import type { SupervisorNoticeInput } from "./supervisor-notice.ts";
+import type { SupervisorNoticeDelivery, SupervisorNoticeInput } from "./supervisor-notice.ts";
 
 /**
  * Lightweight same-session task supervision.
@@ -1389,7 +1389,7 @@ async function stopStalledRun(
     reason: result.reason,
     instruction: null,
     refusedStop: false,
-    delivery: "none",
+    delivery: "queued",
     stopped: "run",
   });
   // The wrapper's own run-end and quiet reports are the checkpoints that deliver the instruction. Tried
@@ -2102,17 +2102,17 @@ function runSupervisorEvaluator(
       }
       // **The coordinator comes out in the worker's conversation.** The row first, so the verdict is on the
       // page above the prompt the worker is about to run on.
-      // The row is written **before** the prompt goes out, so the verdict is on the page above the reply the
-      // worker is about to produce (a custom message appended while a run streams is deferred to that turn's
-      // end by pi). What the row claims is therefore decided here, from the same gates
-      // `deliverEvaluatorInstruction` obeys, and never after: a row that says the instruction was sent while
-      // the worker was inside a run is a sentence the coordinator cannot honour.
+      // The notice body is assessment-only. Delivery metadata still records whether the separate
+      // BLOCKED prompt was sent or queued, but the prompt itself is never duplicated in the notice.
+      const delivery: SupervisorNoticeDelivery = !deliveryResult.instruction?.trim()
+        ? "none"
+        : (canTakePromptNow(live.host) ? "sent" : "queued");
       await postCoordinatorNotice(live, env, {
         trigger: trigger.kind,
         reason: result.reason,
         instruction: null,
         refusedStop,
-        delivery: "none",
+        delivery,
         stopped: stoppedWork,
       });
       if (blockedGeneration !== null && entry.blockedGeneration !== blockedGeneration) {
