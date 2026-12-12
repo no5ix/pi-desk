@@ -51,6 +51,8 @@ function setup(fetchImpl, openLoad = null) {
   for (const name of ["ModelError", "ModelNames", "ModelScopeWarnings", "ModelThinkingLevels", "ModelThinkingLevelMaps", "ModelList", "NewSessionDefaultModel", "NewSessionDefaultThinkingLevel", "SavedDefaultThinkingLevel"]) {
     context[`set${name}`] = (value) => writes.push([name, value]);
   }
+  // loadModels writes the new-session default through the state + ref setter (#2020).
+  context.setDefaultThinkingLevel = (value) => writes.push(["NewSessionDefaultThinkingLevel", value]);
   context.loadModels = loadScript.runInNewContext(context);
   return { context, writes, delays, run: () => retryScript.runInNewContext(context) };
 }
