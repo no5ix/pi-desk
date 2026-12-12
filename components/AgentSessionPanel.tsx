@@ -25,7 +25,7 @@ interface Props {
   onDeleteSideChat?: (sessionId: string) => Promise<string | null>;
 }
 
-function sessionTitle(session: SessionInfo): string {
+export function sessionTitle(session: SessionInfo): string {
   return session.name || session.firstMessage || session.id.slice(0, 12);
 }
 

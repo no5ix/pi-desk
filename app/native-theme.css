@@ -15207,6 +15207,26 @@ html.native-desktop :is(
   background: var(--bg-hover);
 }
 
+/* A session-info row that navigates (a fork's origin session): a link, not a copied value. */
+.session-info-link {
+  min-width: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  white-space: normal;
+  cursor: pointer;
+}
+.session-info-link:hover,
+.session-info-link:focus-visible {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 /* Right panel as an embedded workbench: the panel is part of the shell, with
    one shared 48px header row above the chat and panel and no floating-card
    chrome. Content gets a calmer surface than the canvas, with hairline
@@ -20957,6 +20977,13 @@ button.custom-message-header {
   background: rgba(34, 197, 94, 0.085);
 }
 
+/* A call with no final result is neutral (upstream #2064, pi's TUI `toolPendingBg`):
+   not the success green, not the failure red — a page-toned band with the name in the
+   muted ink, so a long-running command does not read as a finished one. */
+.tool-call-card.is-pending {
+  background: var(--bg-subtle);
+}
+
 .tool-call-card.is-aborted {
   background: rgba(148, 163, 184, 0.11);
 }
@@ -20964,6 +20991,12 @@ button.custom-message-header {
 .tool-call-card.is-error {
   background: rgba(248, 113, 113, 0.1);
 }
+
+/* The tool name carries the state's hue, as the card's band does. */
+.tool-call-name { color: var(--success); }
+.tool-call-card.is-pending .tool-call-name { color: var(--text-muted); }
+.tool-call-card.is-aborted .tool-call-name { color: var(--text-dim); }
+.tool-call-card.is-error .tool-call-name { color: var(--danger); }
 
 /* A thinking card wore the page's own colour (the component's inline `--bg`), so the
    reasoning block and the prose around it were one field of text. The asked-for wash is

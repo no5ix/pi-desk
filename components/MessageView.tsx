@@ -1438,7 +1438,9 @@ function BlockView({ block, searchTarget, runningToolCallIds, runActive, isLastR
     // call unfinished, and the transcript moving past a row is what says that row is finished
     // from the run's point of view - there, "cancelled" is the honest word.
     const pending = runActive === true && isLastRow === true;
-    return <ToolCallBlock block={tc} result={result} duration={duration} onOpenSession={onOpenSession} aborted={!isStreaming && !result && !held && !pending} />;
+    // Upstream #2064: a call with no final result is neutral until it has one, so
+    // the held set and the live edge are the card's "running" signal.
+    return <ToolCallBlock block={tc} result={result} duration={duration} onOpenSession={onOpenSession} running={held === true || pending} aborted={!isStreaming && !result && !held && !pending} />;
   }
   return null;
 }
@@ -1626,7 +1628,7 @@ function isSubagentToolDetails(value: unknown): value is SubagentToolDetails {
   return details.kind === "pi-web-subagent" && typeof details.sessionId === "string";
 }
 
-function ToolCallBlock({ block, result, duration, aborted, defaultExpanded, onOpenSession, onExpandedChange }: { block: ToolCallContent; result?: ToolResultMessage; duration?: number; aborted?: boolean; defaultExpanded?: boolean; onOpenSession?: (sessionId: string) => void; onExpandedChange?: (expanded: boolean) => void }) {
+function ToolCallBlock({ block, result, duration, aborted, running, defaultExpanded, onOpenSession, onExpandedChange }: { block: ToolCallContent; result?: ToolResultMessage; duration?: number; aborted?: boolean; running?: boolean; defaultExpanded?: boolean; onOpenSession?: (sessionId: string) => void; onExpandedChange?: (expanded: boolean) => void }) {
   const { t } = useI18n();
   const [expanded, setExpanded] = useState(() => defaultExpanded ?? isToolCallExpanded(block.toolCallId));
   const toggleExpanded = () => {
@@ -1669,6 +1671,12 @@ function ToolCallBlock({ block, result, duration, aborted, defaultExpanded, onOp
   const resultIsEmpty = resultDisplayText === null ? false : (resultDisplayText.trim() === "(no output)" || resultDisplayText.trim() === "");
   const isError = (result?.isError ?? false)
     || (isApplyPatchToolName(block.toolName) && applyPatchResultHasFailures(result?.details));
+  // Neutral until the call has its final result, as pi's TUI draws a call in
+  // `toolPendingBg` until then (upstream #2064): a running card read the same green
+  // as a finished one. A held call's result is a partial result (a shell's live
+  // output), so it is still running; an aborted call will never get one.
+  const pending = running === true && !isError && aborted !== true;
+  const toolState = isError ? "error" : pending ? "pending" : aborted === true ? "aborted" : "done";
   const subagent = isSubagentToolDetails(result?.details) ? result.details : null;
   const savedFile = block.toolName === "save_to_downloads" && !isError && isSavedFileInfo(result?.details)
     ? result.details
@@ -1727,7 +1735,8 @@ function ToolCallBlock({ block, result, duration, aborted, defaultExpanded, onOp
     <div
       // The tool call's own tint. It is a class, not an inline fill, so the phone's
       // stylesheet owns how deep it sits on the page (app/native-theme.css).
-      className={`tool-call-card${isError ? " is-error" : aborted ? " is-aborted" : ""}`}
+      className={`tool-call-card${isError ? " is-error" : aborted ? " is-aborted" : pending ? " is-pending" : ""}`}
+      data-tool-state={toolState}
       style={{
         borderRadius: "var(--radius-md)",
         overflow: "hidden",
@@ -1755,7 +1764,8 @@ function ToolCallBlock({ block, result, duration, aborted, defaultExpanded, onOp
         >
           <span
             title={mcpLabel ? block.toolName : undefined}
-            style={{ color: isError ? "var(--danger)" : aborted ? "var(--text-dim)" : "var(--success)", fontFamily: "var(--font-mono)", fontWeight: "var(--fw-semibold)", fontSize: "var(--fs-micro)", flexShrink: 0 }}
+            className="tool-call-name"
+            style={{ fontFamily: "var(--font-mono)", fontWeight: "var(--fw-semibold)", fontSize: "var(--fs-micro)", flexShrink: 0 }}
           >
             {mcpLabel ? (
               <>
@@ -1821,7 +1831,7 @@ function ToolCallBlock({ block, result, duration, aborted, defaultExpanded, onOp
 
       {/* ── Expanded: the calls a codemode script made ── */}
       {expanded && codemode && (
-        <CodemodeCallList calls={codemode.calls} omitted={codemode.omitted} isError={isError} />
+        <CodemodeCallList calls={codemode.calls} omitted={codemode.omitted} divider={isError ? "1px solid rgba(248,113,113,0.25)" : pending ? "1px solid var(--border)" : "1px solid rgba(34,197,94,0.2)"} />
       )}
 
       {/* ── Result images — always visible, independent of the collapsed details ── */}
@@ -3078,6 +3088,7 @@ function BashExecutionView({ message, sessionId }: { message: BashExecutionMessa
       <ToolCallBlock
         block={block}
         result={result}
+        running={isRunning}
         defaultExpanded={isRunning}
         onExpandedChange={(next) => {
           // Phase 6: the full output loaded behind "view full output" is the
