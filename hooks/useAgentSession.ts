@@ -356,8 +356,9 @@ const EVENT_STREAM_READY_TIMEOUT_MS = 60_000;
  */
 const EVENT_STREAM_READY_CEILING_MS = 300_000;
 const EVENT_STREAM_RECONNECT_DELAY_MS = 1_000;
-/** Coalesce rapid reconnect flaps into one authoritative session recovery read. */
+/** Coalesce reconnect flaps and cap recovery reads during a prolonged outage. */
 const STREAM_RESUME_RECOVERY_DEBOUNCE_MS = 1_500;
+const STREAM_RESUME_RECOVERY_MIN_INTERVAL_MS = 5_000;
 /**
  * A ready stream that delivered nothing at all — heartbeats included — for three of them
  * is dead: a half-open TCP connection, a proxy that dropped it, a phone whose tab the
@@ -778,6 +779,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   // contains all durable events missed while the stream was unstable.
   const streamResumeRecoveryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const streamResumeRecoverySessionRef = useRef<string | null>(null);
+  const lastStreamResumeRecoveryAtRef = useRef(0);
   const initialScrollDoneRef = useRef(Boolean(opts.deferInitialScroll));
   const lastUserMsgRef = useRef<HTMLDivElement | null>(null);
   const pendingScrollToUserRef = useRef(false);
@@ -2175,14 +2177,24 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       clearTimeout(streamResumeRecoveryTimerRef.current);
     }
     streamResumeRecoverySessionRef.current = sid;
-    streamResumeRecoveryTimerRef.current = setTimeout(() => {
-      streamResumeRecoveryTimerRef.current = null;
+    const runRecovery = () => {
       if (
         !sessionHookMountedRef.current
         || sessionIdRef.current !== sid
         || streamResumeRecoverySessionRef.current !== sid
       ) return;
+      // Debounce reconnect flaps, then enforce a small per-session interval.
+      // If another outage occurs during the cooldown, keep one trailing read
+      // rather than dropping recovery for the events missed by that outage.
+      const cooldownRemaining = STREAM_RESUME_RECOVERY_MIN_INTERVAL_MS
+        - (Date.now() - lastStreamResumeRecoveryAtRef.current);
+      if (lastStreamResumeRecoveryAtRef.current > 0 && cooldownRemaining > 0) {
+        streamResumeRecoveryTimerRef.current = setTimeout(runRecovery, cooldownRemaining);
+        return;
+      }
+      streamResumeRecoveryTimerRef.current = null;
       streamResumeRecoverySessionRef.current = null;
+      lastStreamResumeRecoveryAtRef.current = Date.now();
       void loadSession(sid, false, true).then((agentState) => {
         if (!sessionHookMountedRef.current || sessionIdRef.current !== sid) return;
         // The flight map is Promise<unknown>, so the answer is cast, not narrowed.
@@ -2194,7 +2206,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         const live = Boolean(state?.running && (state.state?.isStreaming || state.state?.isPromptRunning));
         if (state && !live && agentRunningRef.current) void waitForPromptSettlement(sid, promptRunIdRef.current);
       });
-    }, STREAM_RESUME_RECOVERY_DEBOUNCE_MS);
+    };
+    streamResumeRecoveryTimerRef.current = setTimeout(runRecovery, STREAM_RESUME_RECOVERY_DEBOUNCE_MS);
   }, [loadSession, waitForPromptSettlement]);
   recoverAfterStreamResumeRef.current = recoverAfterStreamResume;
 
@@ -4079,6 +4092,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         streamResumeRecoveryTimerRef.current = null;
       }
       streamResumeRecoverySessionRef.current = null;
+      lastStreamResumeRecoveryAtRef.current = 0;
       const abandonedDraftKey = isNew ? newSessionDraftKey : null;
       if (abandonedDraftKey) {
         queueMicrotask(() => {
