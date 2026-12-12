@@ -188,11 +188,13 @@ export function parseSupervisorEvaluation(text: string): SupervisorEvaluationRes
       // CONTINUE is the whole answer, and the veto that protects a long command: nothing is built, sent
       // or ended. The evaluator used to have a prompt built out of its note and pushed into a healthy
       // conversation, which is a supervisor talking over a worker that needs nothing.
-      const instruction = readText(value.prompt ?? value.instruction ?? value.advice, MAX_INSTRUCTION_CHARS);
-      return { kind: "continue", note: readText(value.note, 2_000), instruction: instruction || null };
+      // CONTINUE is report-only. Ignore even a stray prompt field: it must never reach the worker.
+      return { kind: "continue", note: readText(value.note, 2_000), instruction: null };
     }
     if (decision === "BLOCKED") {
-      const reason = readText(value.reason, MAX_REASON_CHARS)
+      // "note" is the public assessment field; "reason" remains a backwards-compatible alias.
+      const reason = readText(value.note, MAX_REASON_CHARS)
+        || readText(value.reason, MAX_REASON_CHARS)
         || "The evaluator confirmed the worker is blocked, without naming the input it needs.";
       // `null`, never a sentence of the coordinator's: an instruction the evaluator did not write is not
       // sent, and the prompt the coordinator builds says so in its own words.

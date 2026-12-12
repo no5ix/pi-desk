@@ -2632,9 +2632,6 @@ function SupervisorNoticeView({ message, onOpenSession }: { message: CustomMessa
   const text = getMessageText(message.content);
   const time = formatTime(message.timestamp, locale);
   const evaluatorId = notice?.evaluatorSessionId ?? null;
-  // The four escalations read as four verdicts. The reader set the last two thresholds themselves, so a row
-  // that says only "a blocker" over a silent background task answers a question nobody asked.
-  const workTrigger = notice?.trigger === "background_task" || notice?.trigger === "subagent_silent";
   const verdictKey = notice?.trigger === "stalled"
     ? "chat.supervisorNoticeVerdictStalled"
     : notice?.trigger === "background_task"
@@ -2642,33 +2639,6 @@ function SupervisorNoticeView({ message, onOpenSession }: { message: CustomMessa
       : notice?.trigger === "subagent_silent"
         ? "chat.supervisorNoticeVerdictSubagent"
         : "chat.supervisorNoticeVerdict";
-  const outcomeKey = notice?.trigger === "stalled"
-    ? (notice.refusedStop ? "chat.supervisorNoticeKeptRunRefused" : "chat.supervisorNoticeKeptRun")
-    // A task and a child belong to the worker, so the two work thresholds are the escalation where the
-    // coordinator acts on something that is not the worker's run. The stop is the sentence the reader needs —
-    // a stopped task leaves nothing behind to read — so it leads; when nothing was stopped, the row names
-    // which work is still running, and the body carries where the evaluator's instruction went.
-    : workTrigger
-      ? (notice?.stopped === "background_task"
-        ? "chat.supervisorNoticeStoppedTask"
-        : notice?.stopped === "subagent"
-          ? "chat.supervisorNoticeStoppedSubagent"
-          : notice?.delivery === "sent"
-            ? "chat.supervisorNoticeSentPrompt"
-            : notice?.delivery === "queued"
-              ? "chat.supervisorNoticeQueuedPrompt"
-              : notice?.trigger === "background_task"
-                ? "chat.supervisorNoticeLeftRunningTask"
-                : "chat.supervisorNoticeLeftRunningSubagent")
-    // A blocked verdict's last sentence is what the coordinator **did** with the evaluator's instruction:
-    // sent it, armed it because the worker was inside a run, or sent nothing because the evaluator wrote
-    // none. The reader's question is "did anything happen?", and the three states look the same from the
-    // verdict alone.
-    : (notice?.delivery === "queued"
-      ? "chat.supervisorNoticeQueuedPrompt"
-      : (notice?.delivery === "sent" || Boolean(notice?.instruction))
-        ? "chat.supervisorNoticeSentPrompt"
-        : "chat.supervisorNoticeWaiting");
   return (
     <div className="supervisor-notice-card">
       <div className="supervisor-notice-head">
@@ -2688,13 +2658,6 @@ function SupervisorNoticeView({ message, onOpenSession }: { message: CustomMessa
       {notice ? (
         <>
           <p className="supervisor-notice-reason">{notice.reason}</p>
-          <p className="supervisor-notice-advice">
-            <span className="supervisor-notice-label">
-              {t(notice.instruction ? "chat.supervisorNoticeAdvice" : "chat.supervisorNoticeNoAdvice")}
-            </span>
-            {notice.instruction && <span className="supervisor-notice-advice-text">{notice.instruction}</span>}
-          </p>
-          <p className="supervisor-notice-outcome">{t(outcomeKey)}</p>
           {evaluatorId && onOpenSession && (
             <button
               type="button"

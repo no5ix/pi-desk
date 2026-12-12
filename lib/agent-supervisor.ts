@@ -4,7 +4,7 @@ import {
   type SupervisorTestIntervention,
   type SupervisorTestMode,
 } from "./supervisor-settings.ts";
-import type { SupervisorNoticeDelivery, SupervisorNoticeInput } from "./supervisor-notice.ts";
+import type { SupervisorNoticeInput } from "./supervisor-notice.ts";
 
 /**
  * Lightweight same-session task supervision.
@@ -1387,9 +1387,9 @@ async function stopStalledRun(
   await postCoordinatorNotice(entry, env, {
     trigger: "stalled",
     reason: result.reason,
-    instruction: result.instruction ?? null,
+    instruction: null,
     refusedStop: false,
-    delivery: "queued",
+    delivery: "none",
     stopped: "run",
   });
   // The wrapper's own run-end and quiet reports are the checkpoints that deliver the instruction. Tried
@@ -2034,67 +2034,17 @@ function runSupervisorEvaluator(
         return;
       }
       if (result.kind === "continue") {
-        // **CONTINUE on a work threshold is the evaluator's veto over the reader's own worry.** A task that is
-        // publishing, a child that is working: the answer is that nothing is done to it, and that is the whole
-        // verdict. What it may also carry is an instruction the idle worker can act on (read the task's log,
-        // stop the child and take its partial result), and the worker that opened the watch is stopped by
-        // definition — it is waiting on the work — so a CONTINUE that wrote one reaches it exactly as a blocked
-        // trigger's does. With no instruction there is nothing to do, and the coordinator invents none.
-        const workLabel = trigger.kind === "background_task" ? "background task" : "subagent";
-        if (trigger.kind === "blocked" || trigger.kind === "background_task" || trigger.kind === "subagent_silent") {
-          const evaluatorInstruction = result.instruction?.trim() || "";
-          // The coordinator's fallback exists for a blocked marker, where a worker that stopped with no word
-          // at all is the emergency. For a work threshold the reader's threshold was the alarm and the
-          // evaluator answered "nothing is wrong": a coordinator instruction on top of that is the supervisor
-          // talking over both the worker and its judge.
-          const instruction = trigger.kind === "blocked"
-            ? evaluatorInstruction || "Coordinator fallback (the evaluator omitted its required prompt): Continue the original task autonomously. Make reasonable, reversible engineering decisions, document assumptions, and ask the user only if a genuine blocker remains."
-            : evaluatorInstruction;
-          if (!instruction) {
-            env.log(`[supervisor] ${shortSession(host.sessionId)}: the evaluator found no blocker${result.note ? `: ${result.note}` : ""} and wrote no instruction; the ${workLabel} is left alone.`);
-            return;
-          }
-          if (trigger.kind !== "blocked" && !canTakePromptNow(targetHost)) {
-            // The worker is inside a run of its own, and the watched work is not what holds it, so an
-            // instruction armed across that run would arrive after the work it describes. The row is written
-            // for the reader and nothing is sent.
-            env.log(`[supervisor] ${shortSession(host.sessionId)}: the evaluator wrote an instruction for the ${workLabel} and the worker is inside a run; the row is written and nothing is armed into a run in flight.`);
-            await postCoordinatorNotice(live, env, {
-              trigger: trigger.kind,
-              reason: result.note || `The evaluator found the ${workLabel} healthy and wrote a next step the worker is not able to take mid-run.`,
-              instruction,
-              refusedStop: false,
-              delivery: "none",
-              stopped: null,
-            });
-            return;
-          }
-          const resumed = {
-            kind: "blocked" as const,
-            reason: result.note || (trigger.kind === "blocked"
-              ? "The evaluator found a viable path for the worker to continue autonomously."
-              : `The evaluator read the ${workLabel} and found the worker able to proceed.`),
-            instruction,
-          };
-          const delivery: SupervisorNoticeDelivery = canTakePromptNow(targetHost) ? "sent" : "queued";
-          await postCoordinatorNotice(live, env, {
-            // The row names the escalation the reader set, not a generic blocker: the row for a silent
-            // background task and the row for a printed blocked marker answer different questions.
-            trigger: trigger.kind,
-            reason: resumed.reason,
-            instruction: resumed.instruction,
-            refusedStop: false,
-            delivery,
-            stopped: null,
-          });
-          if (blockedGeneration !== null && entry.blockedGeneration !== blockedGeneration) {
-            env.log(`[supervisor] ${shortSession(host.sessionId)}: discarded a stale blocked-evaluator verdict because the reader responded while the notice was being written.`);
-            return;
-          }
-          await deliverEvaluatorInstruction(live, env, resumed);
-          return;
-        }
-        env.log(`[supervisor] ${shortSession(host.sessionId)}: the evaluator found no blocker${result.note ? `: ${result.note}` : ""}; the stalled run is left alone.`);
+        // CONTINUE is report-only for every trigger: it never sends, steers, queues, or stops.
+        // The notice is independent of worker communication and is always written.
+        await postCoordinatorNotice(live, env, {
+          trigger: trigger.kind,
+          reason: result.note || "The evaluator determined that no intervention is needed.",
+          instruction: null,
+          refusedStop: false,
+          delivery: "none",
+          stopped: null,
+        });
+        env.log(`[supervisor] ${shortSession(host.sessionId)}: CONTINUE — no worker message or intervention was sent${result.note ? `: ${result.note}` : "."}`);
         return;
       }
       // **The judge's verdict is the stop's authority.** The coordinator records the verdict, then acts on
@@ -2157,15 +2107,12 @@ function runSupervisorEvaluator(
       // end by pi). What the row claims is therefore decided here, from the same gates
       // `deliverEvaluatorInstruction` obeys, and never after: a row that says the instruction was sent while
       // the worker was inside a run is a sentence the coordinator cannot honour.
-      const delivery: SupervisorNoticeDelivery = !deliveryResult.instruction?.trim()
-        ? "none"
-        : (canTakePromptNow(live.host) ? "sent" : "queued");
       await postCoordinatorNotice(live, env, {
         trigger: trigger.kind,
         reason: result.reason,
-        instruction: deliveryResult.instruction,
+        instruction: null,
         refusedStop,
-        delivery,
+        delivery: "none",
         stopped: stoppedWork,
       });
       if (blockedGeneration !== null && entry.blockedGeneration !== blockedGeneration) {

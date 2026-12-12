@@ -165,67 +165,11 @@ export function supervisorNoticeFromMessage(message: CustomMessage): SupervisorN
  * ("it said blocked — did anything happen?") without a prompt.
  */
 export function supervisorNoticeText(payload: SupervisorNoticePayload): string {
-  const lines = [
-    payload.testMode
-      // The mode is named in the sentence the worker reads at its next turn: a rehearsal's row must not be
-      // read as the supervisor's own judgement, least of all by the worker told to act on it.
-      ? `Pi Supervisor, Test Mode (${payload.testMode === "standin" ? "the app answered in place of the evaluator" : "the reader's rehearsal switch"}): an inspection of this conversation produced a confirmed blocker with a next step below.`
-      : "Pi Supervisor: an independent read-only evaluator inspected this conversation and recommends the next step below.",
-    // What was watched, in one sentence, because the four escalations are four different questions and the
-    // reader set two of these thresholds by hand.
-    ...(payload.trigger === "background_task"
-      ? ["It was opened because this conversation's background task had stopped making progress."]
-      : payload.trigger === "subagent_silent"
-        ? ["It was opened because a subagent of this conversation had sent no report back."]
-        : []),
-    "",
-    `The evaluator's assessment: ${payload.reason}`,
-    "",
-    payload.instruction
-      ? `The next instruction sent to the worker: ${payload.instruction}`
-      : "The evaluator wrote no advice.",
-    "",
-  ];
-  if (payload.stopped === "run") {
-    // The stop happened, and this is the only record of it inside the conversation: the run the sentence
-    // names is already gone.
-    lines.push("The coordinator ended the run on the evaluator's verdict — a confirmed blocker carrying its own next step, on a worker nothing could reach mid-run. The evaluator's instruction is armed and goes to the worker as its next prompt the moment the conversation can take one.");
-  } else if (payload.trigger === "stalled") {
-    // The row is written only when no stop happened, so this sentence is always the named reason a stalled
-    // run was kept: the coordinator ends one on the evaluator's confirmed blocker **carrying its own next
-    // step**, and one of those two is missing here.
-    lines.push(payload.refusedStop
-      ? "The evaluator asked for the run to be ended and the coordinator kept it: a stop needs the evaluator's confirmed blocker and its own next step, and the evaluator wrote no next step."
-      : "The coordinator did not end the run: the evaluator's verdict was not a confirmed blocker carrying a next step of its own.");
-  } else if (payload.trigger === "background_task" || payload.trigger === "subagent_silent") {
-    // A work threshold is the one escalation whose subject is not the worker's run: the conversation handed
-    // the work away and is waiting, so the thing that can be stopped is the task, or the child. The row says
-    // which happened, because a stopped task leaves nothing behind the reader can read.
-    const work = payload.trigger === "background_task" ? "background task" : "subagent";
-    const stoppedWork = payload.stopped === "background_task" || payload.stopped === "subagent";
-    lines.push((stoppedWork
-      ? `The coordinator stopped the ${work} on the evaluator's verdict`
-      : `The coordinator left the ${work} running`)
-      + (payload.delivery === "sent"
-        ? ", and the evaluator's instruction went to the worker as its next prompt: read its next reply for what it did."
-        : payload.delivery === "queued"
-          ? ", and the worker was inside a run, so the evaluator's instruction is armed for the conversation's next quiet moment."
-          : ", and the evaluator wrote no instruction, so the worker was sent nothing."));
-  } else {
-    lines.push(payload.delivery === "sent"
-      // The evaluator wrote a next step and the conversation could take it, so the coordinator carried it:
-      // this row is the verdict, and the worker's next prompt is the evaluator's own paragraph.
-      ? "The coordinator sent the next instruction to the worker as its next prompt. Read the worker's next reply for what it did with it."
-      : payload.delivery === "queued"
-        // The worker was inside a run, and a prompt cannot be delivered into one. The instruction is armed,
-        // and the conversation's next quiet moment is what releases it — the row says so rather than
-        // claiming a delivery that has not happened.
-        ? "The worker was inside a run, so the coordinator armed the next instruction for the conversation's next quiet moment; nothing is sent into a run in flight."
-        // No instruction: the worker stays where its own reply put it. The coordinator has no sentence of its
-        // own to send in the evaluator's place.
-        : "No actionable instruction was available, so nothing was sent to the worker and no run was started: the worker keeps waiting for the user's answer.");
-  }
-  return lines.join("\n");
+  // The notice is an assessment only. The actionable BLOCKED prompt is delivered separately.
+  const prefix = payload.testMode
+    ? `Pi Supervisor, Test Mode (${payload.testMode === "standin" ? "the app answered in place of the evaluator" : "the reader's rehearsal switch"}):`
+    : "Pi Supervisor:";
+  return `${prefix} ${payload.reason}`;
 }
 
 /** The message to hand the worker's session, in the shape `sendCustomMessage` takes. */
