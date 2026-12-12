@@ -168,7 +168,7 @@ export function AppUpdatesSection({ onBusyChange }: Props) {
         <div className="settings-update-side">
           <span className="settings-update-status" role="status">{statusText}</span>
           {(updateAvailable || upgradeProgress) && (
-            <ConfigButton variant="primary" disabled={!canUpgrade} onClick={() => void handleUpgrade()}>
+            <ConfigButton variant="primary" disabled onClick={() => void handleUpgrade()}>
               {upgradeLabel}
             </ConfigButton>
           )}
