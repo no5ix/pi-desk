@@ -247,6 +247,14 @@ export function SupervisorSettingsSection() {
             this switch, and the coordinator acts on its verdict in the conversation. Nothing here rewrites
             the thresholds above.
           </span>
+          <AppSelect
+            aria-label="Test Mode"
+            className="supervisor-test-mode-select"
+            value={effectiveTest?.mode ?? "off"}
+            disabled={test === null || busy}
+            options={MODE_OPTIONS}
+            onValueChange={(mode) => updateTestPending({ mode: mode as TestMode })}
+          />
           {testOn && (
           <div className="remote-access-step">
             <label className="settings-option-title" htmlFor="supervisor-test-timeout">Test threshold</label>
@@ -257,14 +265,6 @@ export function SupervisorSettingsSection() {
             </span>
           </div>
           )}
-          <AppSelect
-            aria-label="Test Mode"
-            className="supervisor-test-mode-select"
-            value={effectiveTest?.mode ?? "off"}
-            disabled={test === null || busy}
-            options={MODE_OPTIONS}
-            onValueChange={(mode) => updateTestPending({ mode: mode as TestMode })}
-          />
           {testOn && (
             <label className="remote-access-step">
               <span className="settings-option-title">Intervention</span>
