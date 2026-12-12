@@ -110,6 +110,7 @@ import {
   SUBAGENT_CONTROL_TOOL_NAMES,
 } from "./subagents";
 import {
+  CODEMODE_TOOL,
   hasSideMetadata,
   readSideRelation,
   sideToolNames,
@@ -126,7 +127,7 @@ import { CHAT_ONLY_RESOURCE_LOADER_OPTIONS, contextFilesSystemPrompt } from "./c
 import { createExactSystemPromptExtension } from "./exact-system-prompt";
 import { createArtifactGuideExtension } from "./artifact-guide-extension";
 import { createUnparsedToolCallExtension } from "./unparsed-tool-call-extension.ts";
-import { createPiWebBuiltinExtensions, createSubagentCodemodeExtension, createSubagentMcpExtensions } from "./builtin-extensions";
+import { createPiWebBuiltinExtensions, createSideChatBuiltinExtensions, createSubagentCodemodeExtension, createSubagentMcpExtensions } from "./builtin-extensions";
 import type { McpHost } from "./mcp-host";
 import type { DebugMcpHost, DebugSessionLifecycle, DebugWrapperSnapshot } from "./debug-types";
 import { mcpPromptPreparation, type McpCommandCandidate } from "./mcp-command";
@@ -6112,6 +6113,8 @@ export async function startRpcSession(
     const builtins = subagentResources || chatOnly || sideChatTools || isSupervisorEvaluator
       ? undefined
       : await createPiWebBuiltinExtensions({ agentDir });
+    // A side chat loads only `codemode`, where a normal session loads all three (ADR 0007).
+    const sideBuiltins = sideChatTools ? await createSideChatBuiltinExtensions() : [];
     const subagentCodemode = subagentResources?.codemode
       ? await createSubagentCodemodeExtension({
           agentDir,
@@ -6225,7 +6228,7 @@ export async function startRpcSession(
         : {
             extensionFactories: [
               llamaCppExtension,
-              ...(builtins?.extensions ?? []),
+              ...(builtins?.extensions ?? sideBuiltins),
               createReadOnlyMcpPolicyExtension(),
               createArtifactGuideExtension(),
               createUnparsedToolCallExtension(),
@@ -6384,7 +6387,17 @@ export async function startRpcSession(
               : selectedToolNames ?? initialToolNames,
             initialToolNames,
           );
-      inner.setActiveToolsByName(chatRestricted ? restrictToChatTools(inner, activeToolNames, chatFolder) : activeToolNames);
+      // A side chat that runs Code mode activates it explicitly: `codemode` registers
+      // inactive by its own extension, and resolveActiveToolNames() carries no coding tool
+      // through unless it is in the selection, which a pin never names.
+      const sideCodemode = sideChatTools && selectedToolNames?.includes(CODEMODE_TOOL)
+        && !activeToolNames.includes(CODEMODE_TOOL)
+        && inner.getAllTools().some((tool) => tool.name === CODEMODE_TOOL)
+        ? [CODEMODE_TOOL]
+        : [];
+      inner.setActiveToolsByName(chatRestricted
+        ? restrictToChatTools(inner, [...activeToolNames, ...sideCodemode], chatFolder)
+        : [...activeToolNames, ...sideCodemode]);
     }
 
     skillsBinding?.setActiveToolsGetter(() => inner.getActiveToolNames());
