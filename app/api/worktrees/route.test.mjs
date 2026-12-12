@@ -7,6 +7,10 @@ import path from "node:path";
 import test from "node:test";
 import { createJiti } from "jiti";
 
+// Where a worktree's folder goes is a setting, so one inherited from the environment would move
+// the checkouts these tests assert the place of.
+delete process.env.PI_WEB_WORKTREE_BASE_SUFFIX;
+
 const jiti = createJiti(import.meta.url, {
   alias: { "@": process.cwd() },
   interopDefault: true,

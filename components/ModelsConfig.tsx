@@ -2,6 +2,8 @@
 
 import type { ModelContextSettings } from "./ModelContextWindow";
 import { withContextWindowOverride } from "@/lib/model-context";
+import { checkSamplingParams, parseSamplingParamsText, samplingParamsApply, SamplingParamsError, samplingParamsText, syncSamplingParamsText, validSamplingParams, type SamplingParamsField } from "@/lib/model-sampling-params";
+import { isRecord } from "@/lib/is-record";
 import { AppSelect } from "./AppSelect";
 import { ThinkingLevelProbe } from "./ThinkingLevelProbe";
 import { BuiltinModelNotice, BuiltinProviderNotice } from "./BuiltinMatchNotice";
@@ -121,6 +123,9 @@ interface ModelEntry {
   contextWindow?: number;
   maxTokens?: number;
   cost?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number; tiers?: unknown };
+  /** An object, or the typed text while it is not one (Save refuses it). */
+  samplingParams?: unknown;
+  samplingParamsByThinkingLevel?: unknown;
   headers?: Record<string, string>;
   compat?: Record<string, unknown>;
 }
@@ -783,6 +788,62 @@ function ThinkingLevelMapEditor({
   );
 }
 
+// ── Sampling params editor ──────────────────────────────────────────────────────
+
+// JSON text for `samplingParams` / `samplingParamsByThinkingLevel`. The text
+// stays local while it parses to the stored object, so typing is never
+// reformatted; a change from outside (Clear, catalog undo) replaces it.
+function SamplingParamsEditor({ field, label, placeholder, value, onChange }: {
+  field: SamplingParamsField;
+  label: string;
+  placeholder: string;
+  value: unknown;
+  onChange: (v: unknown) => void;
+}) {
+  const { t } = useI18n();
+  const id = useId();
+  const [text, setText] = useState(() => samplingParamsText(value));
+  const [shown, setShown] = useState(value);
+  if (shown !== value) {
+    setShown(value);
+    setText(syncSamplingParamsText(text, value));
+  }
+  const invalid = !validSamplingParams(field, value);
+
+  return (
+    <div>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, marginBottom: 6 }}>
+        <label htmlFor={id} style={{ fontSize: "var(--fs-micro)", color: "var(--text-dim)", fontWeight: "var(--fw-semibold)" }}>
+          {label}
+        </label>
+        {value !== undefined && (
+          <button
+            type="button"
+            onClick={() => onChange(undefined)}
+            style={{ fontSize: "var(--fs-micro)", padding: "2px 5px", background: "none", border: "none", color: "var(--text-dim)", cursor: "pointer" }}
+          >
+            {t("models.clearAll")}
+          </button>
+        )}
+      </div>
+      <textarea
+        id={id}
+        value={text}
+        onChange={(e) => {
+          setText(e.target.value);
+          onChange(parseSamplingParamsText(e.target.value));
+        }}
+        placeholder={placeholder}
+        spellCheck={false}
+        rows={Math.min(10, Math.max(3, text.split("\n").length))}
+        aria-invalid={invalid || undefined}
+        style={{ ...inputStyle, fontFamily: "var(--font-mono)", resize: "vertical", ...(invalid ? { borderColor: "var(--danger)" } : {}) }}
+      />
+      <div style={{ marginTop: 4, fontSize: "var(--fs-micro)", color: "var(--text-dim)", fontFamily: "var(--font-mono)" }}>{field}</div>
+    </div>
+  );
+}
+
 // ── Model detail ──────────────────────────────────────────────────────────────
 
 const DEEPSEEK_COMPAT = {
@@ -1160,7 +1221,17 @@ function ModelDetail({
     Object.keys(model.thinkingLevelMap ?? {}).length
       ? t("models.thinkingSummary", { count: Object.keys(model.thinkingLevelMap ?? {}).length })
       : null,
+    isRecord(model.samplingParams) && Object.keys(model.samplingParams).length
+      ? t("models.samplingSummary", { count: Object.keys(model.samplingParams).length })
+      : null,
+    isRecord(model.samplingParamsByThinkingLevel) && Object.keys(model.samplingParamsByThinkingLevel).length
+      ? t("models.samplingByLevelSummary", { count: Object.keys(model.samplingParamsByThinkingLevel).length })
+      : null,
   ].filter((part): part is string => Boolean(part));
+  // pi sends sampling params only on OpenAI-compatible APIs; a value already set stays editable.
+  // The per-level overrides show only once models.json sets them, so the section keeps one field.
+  const showSampling = samplingParamsApply(model.api ?? provider.api) || model.samplingParams !== undefined;
+  const showSamplingByLevel = model.samplingParamsByThinkingLevel !== undefined;
   const advancedSummary = advancedSummaryParts.length
     ? advancedSummaryParts.join(" · ")
     : t("models.providerDefaults");
@@ -1446,6 +1517,25 @@ function ModelDetail({
                   />
                 </div>
               </div>
+            )}
+
+            {showSampling && (
+              <SamplingParamsEditor
+                field="samplingParams"
+                label={t("models.samplingParams")}
+                placeholder={'{ "temperature": 0.7, "top_p": 0.8 }'}
+                value={model.samplingParams}
+                onChange={(v) => set("samplingParams", v)}
+              />
+            )}
+            {showSamplingByLevel && (
+              <SamplingParamsEditor
+                field="samplingParamsByThinkingLevel"
+                label={t("models.samplingByLevel")}
+                placeholder={'{ "off": { "temperature": 0.7 }, "high": { "top_k": 20 } }'}
+                value={model.samplingParamsByThinkingLevel}
+                onChange={(v) => set("samplingParamsByThinkingLevel", v)}
+              />
             )}
           </div>
         )}
@@ -2335,6 +2425,7 @@ export function ModelsConfig({ onClose, embedded = false, cwd = null, onOpenMcp 
       draft = renamed;
     }
     try {
+      checkSamplingParams(draft);
       const res = await fetch("/api/models-config", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
@@ -2361,7 +2452,9 @@ export function ModelsConfig({ onClose, embedded = false, cwd = null, onOpenMcp 
         void refreshAuthProviders().then((refreshed) => { if (refreshed) setSavedNames(nextSavedNames); });
       }
     } catch (e) {
-      setSaveError(String(e));
+      setSaveError(e instanceof SamplingParamsError
+        ? t(e.field === "samplingParams" ? "models.samplingParamsInvalid" : "models.samplingByLevelInvalid", { model: e.model })
+        : String(e));
     } finally {
       setSaving(false);
     }
