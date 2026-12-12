@@ -5726,7 +5726,7 @@ async function runSupervisorEvaluator(
       "This evaluator session may contain earlier inspections. Treat them as historical context, not binding decisions or current evidence. Judge the worker's transcript as it is now and answer only the trigger in front of you.",
       "",
       "## Read-only inspection",
-      "Inspect the worker's session JSONL to identify the original user request, actual objectives, latest work and decisions, outstanding blockers, errors, unfinished work, pending tool or subagent results, and whether the worker can safely continue. Inspect relevant project files, logs, and Git state when useful. Do not modify files, run commands, change Git state, or communicate directly with the worker. You only produce a verdict and instructions for the coordinator to deliver.",
+      "Inspect the worker's session JSONL to identify the original user request, actual objectives, latest work and decisions, outstanding blockers, errors, unfinished work, pending tool or subagent results, and whether the worker can safely continue. Inspect relevant project files, logs, and Git state when useful. Do not modify files, run commands, change Git state, or communicate directly with the worker. You produce a verdict and, only for BLOCKED, an instruction for the coordinator to deliver.",
       "",
       "## Delegated decision-making authority",
       "The user has delegated ordinary engineering and implementation decisions to you. Your default is to DECIDE and keep the task moving, not ask the user for permission.",

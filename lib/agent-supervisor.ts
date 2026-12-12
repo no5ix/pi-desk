@@ -427,9 +427,8 @@ export type SupervisorEvaluationTrigger =
     };
 
 export type SupervisorEvaluationResult =
-  /** The worker can proceed without a human decision. On a blocked trigger the evaluator's
-   *  `instruction` is sent as the worker's next prompt; on a stalled trigger the active run is left alone.
-   *  `note` is the evaluator's one-sentence account, for the log. */
+  /** The worker or watched operation can proceed without intervention. The evaluator's note is recorded
+   *  in the worker's conversation, but CONTINUE never carries an instruction or sends a worker message. */
   | { kind: "continue"; note: string; instruction: string | null }
   /** A genuine blocker, confirmed by the evaluator: its reason and the instruction it proposed.
    *
