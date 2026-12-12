@@ -2651,10 +2651,7 @@ function SupervisorNoticeView({ message }: { message: CustomMessage }) {
         {time && <span className="supervisor-notice-time">{time}</span>}
       </div>
       {notice ? (
-        <>
-          <p className="supervisor-notice-reason">{notice.reason}</p>
-
-        </>
+        <p className="supervisor-notice-reason">{notice.reason}</p>
       ) : (
         text && <p className="supervisor-notice-reason">{text}</p>
       )}
