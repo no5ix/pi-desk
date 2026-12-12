@@ -20,3 +20,36 @@ export function mergeCatalogRow(current: SessionInfo, refreshed: SessionInfo): S
     isWorktree: refreshed.isWorktree,
   };
 }
+
+/**
+ * Decide whether running sessions missing from the catalogue require a reload.
+ *
+ * While the initial `?summary=1` fetch is still in flight (`summaryInFlight`
+ * true), `allSessions` is still empty: triggering `loadSessions()` on the first
+ * running frame would supersede the fast summary with a full `/api/sessions`
+ * scan (every transcript parsed before the first rows paint). Once the summary
+ * settles — lands, fails, or its bounded wait (`INITIAL_SUMMARY_WAIT_MS`) runs
+ * out, so a stalled request cannot block the check forever — inspect all
+ * currently running sessions once (catching any that started after the summary
+ * snapshot), then only newly-running sessions thereafter.
+ */
+export function checkUnlistedRunningSessions(options: {
+  summaryInFlight: boolean;
+  checkedAfterInitialLoad: boolean;
+  runningSessionIds: ReadonlySet<string>;
+  newlyRunningSessionIds: readonly string[];
+  listedSessionIds: ReadonlySet<string>;
+}): { shouldReload: boolean; nextCheckedAfterInitialLoad: boolean } {
+  if (options.summaryInFlight) {
+    return { shouldReload: false, nextCheckedAfterInitialLoad: options.checkedAfterInitialLoad };
+  }
+  const candidates = options.checkedAfterInitialLoad
+    ? options.newlyRunningSessionIds
+    : options.runningSessionIds;
+  for (const id of candidates) {
+    if (!options.listedSessionIds.has(id)) {
+      return { shouldReload: true, nextCheckedAfterInitialLoad: true };
+    }
+  }
+  return { shouldReload: false, nextCheckedAfterInitialLoad: true };
+}
