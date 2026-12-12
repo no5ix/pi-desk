@@ -25,17 +25,26 @@ const plateStart = section.indexOf("supervisor-test-mode-block");
 const statusStart = section.indexOf("{status}");
 const saveStart = section.indexOf("onClick={() => void save()}");
 
-test("the Test Mode plate is its own, applied on change, above the Save row", () => {
+test("the Test Mode plate is its own, held until Save, above the Save row", () => {
   assert.ok(plateStart > 0, "the plate is rendered");
   assert.ok(statusStart > 0 && saveStart > 0, "the section has its status line and Save button");
   assert.ok(plateStart < statusStart && plateStart < saveStart,
     "the plate is read before the status line and the Save button it sits above");
-  assert.match(section, /fetch\("\/api\/supervisor\/test-mode", \{[\s\S]*?method: "PUT"/,
-    "the mode writes on its own, the moment a control moves");
-  assert.ok(!/dirty[\s\S]{0,40}test-mode/.test(section),
-    "the mode is never part of the thresholds' Save/Discard dirty state");
-  assert.ok(!/saveTest[\s\S]{0,80}discard\(\)/.test(section),
-    "Discard cannot take a rehearsal away, so it stays a thresholds-only control");
+  assert.match(section, /updateTestPending/,
+    "the controls hold their edits in local state, never on a PUT of their own");
+  assert.match(section, /const testDirty = test !== null && (testPending !== null/,
+    "unsaved Test Mode edits join the dirty state Save answers");
+  assert.match(section, /disabled={!loaded || busy || (!dirty && !testDirty)}/,
+    "Save is the button that writes them, and it wakes for Test Mode edits");
+  assert.match(section, /fetch("/api/supervisor/test-mode", {[sS]*?method: "PUT"/,
+    "the mode writes through Save, and nowhere else");
+  assert.ok(!/applyTestTimeout/.test(section), "the threshold has no Apply button of its own");
+  assert.ok(!/>Apply</.test(section), "and the plate paints no Apply control");
+  assert.match(section, /setTestPending(null);[sS]{0,80}setTestTimeoutDraft/,
+    "Discard takes the rehearsal back, because it was never saved");
+  assert.match(section, /{testOn && (s*
+s*<div className="remote-access-step">/,
+    "the threshold field shows only once the mode is on");
 });
 
 test("the plate says what the mode does, in numbers, and marks itself while it runs", () => {

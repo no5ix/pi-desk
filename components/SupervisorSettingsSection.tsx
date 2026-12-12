@@ -54,7 +54,7 @@ export function SupervisorSettingsSection() {
   const [note, setNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [test, setTest] = useState<TestState | null>(null);
-  const [testBusy, setTestBusy] = useState(false);
+  const [testPending, setTestPending] = useState<TestState | null>(null);
   const [testTimeoutDraft, setTestTimeoutDraft] = useState("5");
   const [testError, setTestError] = useState<string | null>(null);
 
@@ -70,7 +70,7 @@ export function SupervisorSettingsSection() {
     }).catch((cause) => {
       if (!cancelled) setError(cause instanceof Error ? cause.message : String(cause));
     });
-    // Test Mode is read beside the thresholds and applied on change, so the plate shows the truth of the
+    // Test Mode is read beside the thresholds; edits stay local until Save, and the plate shows the truth of the
     // moment it opens. A read that fails says so and shows Off — the safe position is the shipped one, and a
     // plate that silently displayed Off while the file said otherwise would be a Test Mode the reader was
     // not running.
@@ -94,6 +94,10 @@ export function SupervisorSettingsSection() {
   const saved = useMemo(() => (values ? draftOf(values) : null), [values]);
   const dirty = saved !== null && KEYS.some((key) => draft[key] !== saved[key]);
 
+  /** Unsaved Test Mode edits: a held local state or a threshold number the server has not been given. */
+  const testDirty = test !== null && (testPending !== null
+    || testTimeoutDraft !== String(Math.round(test.testTimeoutMs / 1000)));
+
   /** The row that holds a value the server would refuse, so Save can name it and stay put. */
   const invalid = useMemo(() => FIELDS.find(({ key }) => {
     const parsed = Number(draft[key]);
@@ -105,41 +109,22 @@ export function SupervisorSettingsSection() {
     setDraft(saved);
     setNote(null);
     setError(null);
+    if (test !== null) {
+      setTestPending(null);
+      setTestTimeoutDraft(String(Math.round(test.testTimeoutMs / 1000)));
+    }
   }
 
   /**
-   * Write one Test Mode field. It applies at once — the point of the switch is to be able to start a
-   * scenario in the next seconds — and it never touches the thresholds above it, which stay the reader's
-   * own numbers in the same file, ready to be lived by again the moment Test Mode is off.
+   * Hold one Test Mode field locally. Nothing here reaches the server until Save writes it, so a
+   * rehearsal that was never saved changes no supervisor decision — and it never touches the
+   * thresholds above it, which stay the reader's own numbers ready to be lived by again the moment
+   * Test Mode is off.
    */
-  async function saveTest(part: Partial<TestState>) {
-    if (testBusy) return;
-    setTestBusy(true);
+  function updateTestPending(part: Partial<TestState>) {
+    if (test === null) return;
+    setTestPending((current) => ({ ...(current ?? test), ...part }));
     setTestError(null);
-    try {
-      const response = await fetch("/api/supervisor/test-mode", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(part),
-      });
-      if (!response.ok) throw new Error("HTTP " + response.status);
-      const next = testStateOf(await response.json());
-      setTest(next);
-      setTestTimeoutDraft(String(Math.round(next.testTimeoutMs / 1000)));
-    } catch (cause) {
-      setTestError(cause instanceof Error ? cause.message : String(cause));
-    } finally {
-      setTestBusy(false);
-    }
-  }
-
-  async function applyTestTimeout() {
-    const seconds = Number(testTimeoutDraft.trim());
-    if (!/^[0-9]+$/.test(testTimeoutDraft.trim()) || !Number.isInteger(seconds) || seconds < 1 || seconds > 86400) {
-      setTestError("Enter a whole number of seconds from 1 to 86400.");
-      return;
-    }
-    await saveTest({ testTimeoutMs: seconds * 1000 });
   }
 
   async function save() {
@@ -148,22 +133,48 @@ export function SupervisorSettingsSection() {
       setError(`Enter a whole number of seconds from 0 to ${MAX_SECONDS} for "${invalid.label}".`);
       return;
     }
-    const body = Object.fromEntries(KEYS.map((key) => [key, Number(draft[key]) * 1000]));
+    let testTimeoutMs: number | null = null;
+    if (test !== null && testDirty) {
+      const seconds = Number(testTimeoutDraft.trim());
+      if (!/^[0-9]+$/.test(testTimeoutDraft.trim()) || !Number.isInteger(seconds) || seconds < 1 || seconds > 86400) {
+        setTestError("Enter a whole number of seconds from 1 to 86400.");
+        return;
+      }
+      testTimeoutMs = seconds * 1000;
+    }
     setBusy(true);
     setError(null);
     setNote(null);
+    setTestError(null);
     try {
-      const response = await fetch("/api/supervisor/settings", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(typeof data?.error === "string" ? data.error : "HTTP " + response.status);
-      const next = data as Values;
-      setValues(next);
-      setDraft(draftOf(next));
-      setNote("Saved. Active sessions pick the thresholds up on their next watchdog check.");
+      if (dirty) {
+        const body = Object.fromEntries(KEYS.map((key) => [key, Number(draft[key]) * 1000]));
+        const response = await fetch("/api/supervisor/settings", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(typeof data?.error === "string" ? data.error : "HTTP " + response.status);
+        const next = data as Values;
+        setValues(next);
+        setDraft(draftOf(next));
+        setNote("Saved. Active sessions pick the thresholds up on their next watchdog check.");
+      }
+      if (testTimeoutMs !== null) {
+        const response = await fetch("/api/supervisor/test-mode", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ...(testPending ?? {}), testTimeoutMs }),
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(typeof data?.error === "string" ? data.error : "HTTP " + response.status);
+        const next = testStateOf(data);
+        setTest(next);
+        setTestPending(null);
+        setTestTimeoutDraft(String(Math.round(next.testTimeoutMs / 1000)));
+        setNote("Saved. The supervisor picks the Test Mode changes up on its next check.");
+      }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
@@ -179,22 +190,25 @@ export function SupervisorSettingsSection() {
         ? "Unsaved changes — Save to apply them."
         : note ?? "Every threshold matches what is saved.";
 
-  const testOn = test !== null && test.mode !== "off";
-  const testSeconds = test ? Math.max(1, Math.round(test.testTimeoutMs / 1000)) : 5;
+  const effectiveTest = testPending ?? test;
+  const testOn = effectiveTest !== null && effectiveTest.mode !== "off";
+  const testSeconds = effectiveTest ? Math.max(1, Math.round(effectiveTest.testTimeoutMs / 1000)) : 5;
   const testStatus = test === null
     ? "Loading…"
     : testError
       ? testError
-      : testOn
-        ? `Test Mode is on: every threshold is watched at ${String(testSeconds)} seconds, and the numbers you saved above are untouched — Off puts them back.`
-          + (test.mode === "standin"
-            ? " The app answers the evaluator's brief itself, inside a real evaluator session you can open."
-            : " The real evaluator answers, and its brief says this is a test.")
-          + (test.intervention === "stop"
-            ? " It ends the stalled run, stops the silent task and stops the child that will not report, then sends the prompt."
-            : " It sends the prompt and ends nothing.")
-          + (test.overrideRefusals ? " Stop budgets are lifted for the length of the run of scenarios." : "")
-        : "Test Mode is off: the supervisor works at the thresholds above.";
+      : testDirty
+        ? "Test Mode changes are held locally — press Save to make them live. Nothing here takes effect until then."
+        : testOn
+          ? `Test Mode is on: every threshold is watched at ${String(testSeconds)} seconds, and the numbers you saved above are untouched — Off puts them back.`
+            + (effectiveTest.mode === "standin"
+              ? " The app answers the evaluator's brief itself, inside a real evaluator session you can open."
+              : " The real evaluator answers, and its brief says this is a test.")
+            + (effectiveTest.intervention === "stop"
+              ? " It ends the stalled run, stops the silent task and stops the child that will not report, then sends the prompt."
+              : " It sends the prompt and ends nothing.")
+            + (effectiveTest.overrideRefusals ? " Stop budgets are lifted for the length of the run of scenarios." : "")
+          : "Test Mode is off: the supervisor works at the thresholds above.";
 
   return (
     <section className="settings-general-section supervisor-settings-section">
@@ -233,22 +247,23 @@ export function SupervisorSettingsSection() {
             this switch, and the coordinator acts on its verdict in the conversation. Nothing here rewrites
             the thresholds above.
           </span>
+          {testOn && (
           <div className="remote-access-step">
             <label className="settings-option-title" htmlFor="supervisor-test-timeout">Test threshold</label>
             <span className="settings-option-hint">Apply this interval to every supervisor threshold while Test Mode is on. The saved production thresholds above are not changed. Use a whole number from 1 to 86400 seconds.</span>
             <span className="supervisor-timeout-field">
-              <input id="supervisor-test-timeout" className="mcp-add-input" type="number" min={1} max={86400} step={1} inputMode="numeric" value={testTimeoutDraft} disabled={test === null || testBusy} onChange={(event) => { setTestTimeoutDraft(event.target.value); setTestError(null); }} />
+              <input id="supervisor-test-timeout" className="mcp-add-input" type="number" min={1} max={86400} step={1} inputMode="numeric" value={testTimeoutDraft} disabled={test === null || busy} onChange={(event) => { setTestTimeoutDraft(event.target.value); setTestError(null); }} />
               <span className="supervisor-timeout-unit">seconds</span>
-              <ConfigButton className="settings-option-action" variant="secondary" disabled={test === null || testBusy || testTimeoutDraft === String(Math.round(test.testTimeoutMs / 1000))} onClick={() => void applyTestTimeout()}>{testBusy ? "Saving…" : "Apply"}</ConfigButton>
             </span>
           </div>
+          )}
           <AppSelect
             aria-label="Test Mode"
             className="supervisor-test-mode-select"
-            value={test?.mode ?? "off"}
-            disabled={test === null || testBusy}
+            value={effectiveTest?.mode ?? "off"}
+            disabled={test === null || busy}
             options={MODE_OPTIONS}
-            onValueChange={(mode) => void saveTest({ mode: mode as TestMode })}
+            onValueChange={(mode) => updateTestPending({ mode: mode as TestMode })}
           />
           {testOn && (
             <label className="remote-access-step">
@@ -261,10 +276,10 @@ export function SupervisorSettingsSection() {
               <AppSelect
                 aria-label="Test Mode intervention"
                 className="supervisor-test-mode-select"
-                value={test?.intervention ?? "stop"}
-                disabled={testBusy}
+                value={effectiveTest?.intervention ?? "stop"}
+                disabled={busy}
                 options={INTERVENTION_OPTIONS}
-                onValueChange={(intervention) => void saveTest({ intervention: intervention as TestIntervention })}
+                onValueChange={(intervention) => updateTestPending({ intervention: intervention as TestIntervention })}
               />
             </label>
           )}
@@ -278,12 +293,12 @@ export function SupervisorSettingsSection() {
                 are never lifted.
               </span>
               <ConfigSwitch
-                checked={test?.overrideRefusals === true}
+                checked={effectiveTest?.overrideRefusals === true}
                 label="Allow stops the supervisor would refuse"
                 describedBy="supervisor-test-override-hint"
-                loading={testBusy}
+                loading={busy}
                 disabled={test === null}
-                onChange={(checked) => void saveTest({ overrideRefusals: checked })}
+                onChange={(checked) => updateTestPending({ overrideRefusals: checked })}
               />
             </div>
           )}
@@ -291,7 +306,7 @@ export function SupervisorSettingsSection() {
         </div>
         <span className={error ? "supervisor-settings-status settings-general-error" : "supervisor-settings-status settings-option-hint"} role="status" aria-live="polite">{status}</span>
         <div className="settings-action-group">
-          <ConfigButton className="settings-option-action" variant="primary" disabled={!loaded || busy || !dirty} onClick={() => void save()}>
+          <ConfigButton className="settings-option-action" variant="primary" disabled={!loaded || busy || (!dirty && !testDirty)} onClick={() => void save()}>
             {busy ? "Saving…" : "Save"}
           </ConfigButton>
           {dirty && (
