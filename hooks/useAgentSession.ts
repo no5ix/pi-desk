@@ -16,6 +16,7 @@ import { isBlockingExtensionUiRequest } from "@/lib/browser-notifications";
 import { normalizeToolCalls } from "@/lib/normalize";
 import { attachmentAwareTitle, splitAttachedFiles } from "@/lib/chat-attachments";
 import { isPromptRejectedError, sendAgentCommand } from "@/lib/agent-client";
+import { clampThinkingLevel } from "@/lib/thinking-levels";
 import { mergeComposerQueueSnapshot, type ComposerQueueActionResult, type PendingComposerMessage } from "@/lib/composer-queue-types";
 import { sampleClientMemory } from "@/lib/client-memory";
 import { fetchWithRetry, fetchWithDeadline, readJsonWithDeadline, isRequestTimeout, isTransportFailure, PANEL_READ_TIMEOUT_MS, STOP_REQUEST_TIMEOUT_MS } from "@/lib/fetch-timeout";
@@ -650,6 +651,12 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   );
   const [newSessionThinkingLevel, setNewSessionThinkingLevel] = useState<ConcreteThinkingLevel | null>(null);
   const [newSessionDefaultThinkingLevel, setNewSessionDefaultThinkingLevel] = useState<ConcreteThinkingLevel | null>(null);
+  // The same, for a switch back to automatic to send once a pending start has answered.
+  const newSessionDefaultThinkingLevelRef = useRef<ConcreteThinkingLevel | null>(null);
+  const setDefaultThinkingLevel = useCallback((level: ConcreteThinkingLevel | null) => {
+    newSessionDefaultThinkingLevelRef.current = level;
+    setNewSessionDefaultThinkingLevel(level);
+  }, []);
   const [savedDefaultThinkingLevel, setSavedDefaultThinkingLevel] = useState<ConcreteThinkingLevel | null>(null);
   const [currentThinkingOverride, setCurrentThinkingOverride] = useState<ConcreteThinkingLevel | null>(null);
   const [liveThinkingLevel, setLiveThinkingLevel] = useState<ConcreteThinkingLevel | null>(null);
@@ -761,6 +768,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const bashRunningRef = useRef(false);
   const bashRecoveryIdRef = useRef(0);
   const handleAgentEventRef = useRef<((event: AgentEvent) => void) | null>(null);
+  // The dropped stream's recovery read (#2070): declared here because the
+  // connection is created before the callback exists, assigned beside it.
+  const recoverAfterStreamResumeRef = useRef<((sid: string) => void) | null>(null);
   const initialScrollDoneRef = useRef(Boolean(opts.deferInitialScroll));
   const lastUserMsgRef = useRef<HTMLDivElement | null>(null);
   const pendingScrollToUserRef = useRef(false);
@@ -797,6 +807,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const sessionHookMountedRef = useRef(true);
   // In-flight session reads, keyed by session id (or force:<id> for fresh reads).
   const loadFlightsRef = useRef(new Map<string, Promise<unknown>>());
+  // The ticket `invalidateSessionReads()` last retired: reads taken up to it
+  // predate a run's end, and a settle handler invalidates again only while no
+  // read has been taken since (a fresh read is the one to join).
+  const invalidatedReadTicketRef = useRef(0);
   // `addNotice` is declared further down the hook (it belongs to the notice block). The refs are
   // the hook's own established answer for a callback used by an earlier-declared one; referencing
   // `addNotice` in `loadSession`'s dependency array is a render-time TDZ crash, since the array
@@ -980,6 +994,14 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // The connection reconnects a silent stream; `connected` then re-snapshots the run,
       // and the reconcile below catches anything the outage swallowed.
       staleAfterMs: EVENT_STREAM_STALE_AFTER_MS,
+      // A stream that was live dropped and is connected again (#2070): every event
+      // sent meanwhile is gone — a tool's result, whole assistant messages, a run
+      // that settled. Read them, as the mount reads a session it just opened.
+      onResumed: (sid) => {
+        if (sessionHookMountedRef.current && sessionIdRef.current === sid) {
+          recoverAfterStreamResumeRef.current?.(sid);
+        }
+      },
       onUnexpectedError: (error) => {
         console.error("Failed to maintain the agent event stream:", error);
       },
@@ -1123,9 +1145,17 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       : null,
   );
   const currentThinkingLevel = currentThinkingOverride ?? liveThinkingLevel ?? contextThinkingLevel;
+  // A level the session has yet to start with shows as pi will run it on the shown
+  // model: a level the model does not offer (a `null` in its thinkingLevelMap) moves to
+  // the nearest it does (#1986). A live session's level is already pi's.
+  const displayModelLevels = displayModel
+    ? modelThinkingLevels[`${displayModel.provider}:${displayModel.modelId}`]
+    : undefined;
+  const startingThinkingLevel = (level: ConcreteThinkingLevel | null) =>
+    level && displayModelLevels ? clampThinkingLevel(level, displayModelLevels) : level;
   const displayThinkingLevel = isNew
-    ? (newSessionThinkingLevel ?? newSessionDefaultThinkingLevel)
-    : currentThinkingLevel ?? (data?.context.messages.length === 0 ? newSessionDefaultThinkingLevel : null);
+    ? startingThinkingLevel(newSessionThinkingLevel ?? newSessionDefaultThinkingLevel)
+    : currentThinkingLevel ?? (data?.context.messages.length === 0 ? startingThinkingLevel(newSessionDefaultThinkingLevel) : null);
   const composerDraftKey = session?.id ?? newSessionDraftKey ?? undefined;
 
   const syncLiveModel = useCallback((state?: AgentStateResponse) => {
@@ -1440,6 +1470,17 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     return await flight;
   }, [cachedHistoryFlags, chatWorkspace, resetLiveEntryIds, seedStreamingSnapshot, setToolPresetState, syncLiveModel]);
 
+  // A run's end makes every read already out stale: its snapshot lacks the run's
+  // last messages and its state still shows the run (#2070's race). Taking a ticket
+  // retires the older reads — `loadSession`'s isCurrent() refuses them when they
+  // return — and letting this session's flights go means the end's own read starts
+  // fresh instead of joining one that predated the run's end.
+  const invalidateSessionReads = (sid: string) => {
+    invalidatedReadTicketRef.current = sessionLoadSequenceRef.current.take();
+    loadFlightsRef.current.delete(sid);
+    loadFlightsRef.current.delete(`force:${sid}`);
+  };
+
   const loadContext = useCallback(async (sid: string, leafId: string | null, before?: string | null, options?: { tail?: number; signal?: AbortSignal; onLanded?: (rows: number, pageBytes: number) => void }) => {
     // Two staleness counters, because these are two unrelated reads wearing one name.
     //
@@ -1659,7 +1700,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       ) {
         setLiveThinkingLevel(asConcreteThinkingLevel(result.thinkingLevel));
         if (!selectedThinkingLevel) {
-          setNewSessionDefaultThinkingLevel(asConcreteThinkingLevel(result.thinkingLevel));
+          setDefaultThinkingLevel(asConcreteThinkingLevel(result.thinkingLevel));
         }
       }
       return realId;
@@ -2113,6 +2154,28 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     }
   }, [finishPromptWithoutStream, syncLiveModel]);
 
+  // A stream that was live dropped and is connected again (#2070): every event
+  // sent meanwhile is gone — a tool's result, whole assistant messages, a run
+  // that settled. The server replays only what is still under way, so read the
+  // rest, exactly as the mount reads a session it just opened (history plus
+  // state; single-flight and the view cache keep a redundant read cheap), and
+  // settle a run the server no longer reports. The poll carries this run's id,
+  // so a late idle answer cannot end the next prompt.
+  const recoverAfterStreamResume = useCallback((sid: string) => {
+    void loadSession(sid, false, true).then((agentState) => {
+      if (!sessionHookMountedRef.current || sessionIdRef.current !== sid) return;
+      // The flight map is Promise<unknown>, so the answer is cast, not narrowed.
+      const state = agentState !== null && typeof agentState === "object"
+        ? agentState as { running: boolean; state?: AgentStateResponse }
+        : null;
+      // A run that settled while the stream was down sent its end to nobody:
+      // confirm with a fresh status read, then settle it as a missed end would.
+      const live = Boolean(state?.running && (state.state?.isStreaming || state.state?.isPromptRunning));
+      if (state && !live && agentRunningRef.current) void waitForPromptSettlement(sid, promptRunIdRef.current);
+    });
+  }, [loadSession, waitForPromptSettlement]);
+  recoverAfterStreamResumeRef.current = recoverAfterStreamResume;
+
   const waitForBashSettlement = useCallback(async (sid: string) => {
     const recoveryId = bashRecoveryIdRef.current + 1;
     bashRecoveryIdRef.current = recoveryId;
@@ -2342,6 +2405,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           const sessionGeneration = sessionGenerationRef.current;
           const runId = promptRunIdRef.current;
           if (!sid) break;
+          // The run ended: let go of every read already out (a dropped stream's
+          // reconnect read, #2070) so this one starts fresh and theirs are
+          // refused when they return.
+          invalidateSessionReads(sid);
           loadSession(sid);
           fetch(`/api/agent/${encodeURIComponent(sid)}`)
             .then((r) => r.json())
@@ -2374,6 +2441,12 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         const wasRunning = settleUiStage();
         setIsCompacting(false);
         if (sid) {
+          // agent_end already let go of the reads older than the run's end, and
+          // the read it started came after it: only with none taken since does
+          // one predate the end, so invalidate again before reading.
+          if (sessionLoadSequenceRef.current.current() === invalidatedReadTicketRef.current) {
+            invalidateSessionReads(sid);
+          }
           void loadSession(sid);
           scheduleEventStreamClose(sid);
         }
@@ -3185,16 +3258,32 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       newSessionModelOverrideRef.current = selectedModel;
       setNewSessionModel(selectedModel);
       setPendingModel(selectedModel);
-      if (thinkingLevelOverrideRef.current === null) {
-        const pinned = thinkingLevelPinsRef.current[`${provider}/${modelId}`];
-        setNewSessionDefaultThinkingLevel(
-          asConcreteThinkingLevel(pinned) ?? defaultThinkingLevelRef.current,
-        );
-      }
+      // The new model's automatic level, which a pick hides until it goes back to automatic.
+      setDefaultThinkingLevel(
+        asConcreteThinkingLevel(thinkingLevelPinsRef.current[`${provider}/${modelId}`]) ?? defaultThinkingLevelRef.current,
+      );
       const sid = sessionIdRef.current ?? await ensuringNewSessionRef.current;
       if (!sid) return;
+      // A session already started behind the composer (a `/` menu, the System panel) runs the
+      // level a start with these picks would: pi's set_model takes the new model's own level or
+      // the default instead, while the composer still showed the pick (#1986).
+      const stillShown = () => sessionHookMountedRef.current && sessionIdRef.current === sid
+        && newSessionModelOverrideRef.current === selectedModel;
       try {
         await sendAgentCommand(sid, { type: "set_model", provider, modelId });
+        if (!stillShown()) return;
+        // Read once pi has switched: a level picked meanwhile may have reached it first.
+        const startLevel = thinkingLevelOverrideRef.current
+          ?? asConcreteThinkingLevel(thinkingLevelPinsRef.current[`${provider}/${modelId}`]);
+        if (startLevel) {
+          await sendAgentCommand(sid, { type: "set_thinking_level", level: startLevel });
+        } else {
+          // Without a pick or pin the composer shows the level pi took, as a start's answer does.
+          const res = await fetch(`/api/agent/${encodeURIComponent(sid)}`).catch(() => null);
+          const d = res?.ok ? await res.json().catch(() => null) as { state?: AgentStateResponse } | null : null;
+          const level = asConcreteThinkingLevel(d?.state?.thinkingLevel);
+          if (level && stillShown() && thinkingLevelOverrideRef.current === null) setDefaultThinkingLevel(level);
+        }
       } catch (e) {
         console.error("Failed to set model:", e);
       }
@@ -3245,7 +3334,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       modelSwitchPendingRef.current = false;
       setModelSwitching(false);
     }
-  }, [addNotice, currentModelOverride, isNew, loadSession, setNewSessionModel, syncLiveModel]);
+  }, [addNotice, currentModelOverride, isNew, loadSession, setNewSessionModel, syncLiveModel, setDefaultThinkingLevel]);
 
   const handleCompact = useCallback(async () => {
     const sid = sessionIdRef.current;
@@ -3317,12 +3406,12 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // Like pi, apply it to the model a new session starts with.
       const pinned = displayDefaultModel && d.thinkingLevelPins?.[`${displayDefaultModel.provider}/${displayDefaultModel.id}`];
       if (thinkingLevelOverrideRef.current === null) {
-        setNewSessionDefaultThinkingLevel(
+        setDefaultThinkingLevel(
           asConcreteThinkingLevel(pinned) ?? defaultThinkingLevelRef.current,
         );
       }
     }
-  }, [isNew, newSessionCwd, session?.cwd]);
+  }, [isNew, newSessionCwd, session?.cwd, setDefaultThinkingLevel]);
 
   // Picking a model or reasoning level is session-scoped, as in the TUI. The
   // selectors' star is the explicit Ctrl+S equivalent: it saves the global
@@ -3683,6 +3772,15 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       thinkingLevelOverrideRef.current = null;
       setNewSessionThinkingLevel(null);
       setCurrentThinkingOverride(null);
+      if (!isNew) return;
+      // A session already started behind the composer still runs the earlier pick: it gets the
+      // automatic level the composer now shows, as a start without a pick would (#1986).
+      const sid = sessionIdRef.current ?? await ensuringNewSessionRef.current;
+      const automatic = newSessionDefaultThinkingLevelRef.current;
+      if (!sid || !automatic || !sessionHookMountedRef.current || sessionIdRef.current !== sid
+        || thinkingLevelOverrideRef.current !== null) return;
+      await sendAgentCommand(sid, { type: "set_thinking_level", level: automatic })
+        .catch((e) => console.error("Failed to set thinking level:", e));
       return;
     }
     if (isNew) {
