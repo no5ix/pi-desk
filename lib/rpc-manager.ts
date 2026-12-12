@@ -56,7 +56,7 @@ import {
 } from "./agent-run-liveness";
 import { COMMAND_CEILING_MS, COMMAND_TIMEOUT_MS, shellToolCallHasBound } from "./command-timeout";
 import { cacheSessionPath, getLatestModelChange, getLatestResponseModel, getSessionListVersion, invalidateSessionListCache, invalidateSessionManagerCache, invalidateSessionPathCache, readLatestSessionEntryId, readSessionHeader, resolveSessionPath } from "./session-reader";
-import { readSupervisorEvaluatorRecord, resolveSupervisorEvaluatorFile, writeSupervisorEvaluatorRecord } from "./supervisor-evaluator-store.ts";
+import { markSupervisorEvaluatorPolicyInitialized, readSupervisorEvaluatorRecord, resolveSupervisorEvaluatorFile, writeSupervisorEvaluatorRecord } from "./supervisor-evaluator-store.ts";
 import { EVALUATOR_ROW_TITLE_PREFIX, evaluatorTriggerLabel, normalizeEvaluatorRowName } from "./supervisor-evaluator-title.ts";
 import { supervisorNoticeMessage } from "./supervisor-notice.ts";
 import { computeLiveSessionTotalActiveMs } from "./session-timing";
@@ -5681,6 +5681,7 @@ async function runSupervisorEvaluator(
       writeSupervisorEvaluatorRecord(workerSessionId, {
         evaluatorSessionId: evaluator.sessionId,
         sessionFile: evaluator.sessionFile || null,
+        ...(reopenFile ? {} : { sharedPolicyInitialized: false, initializedPolicies: [] }),
         updatedAt: Date.now(),
       });
       if (!reopenFile) {
@@ -5718,7 +5719,7 @@ async function runSupervisorEvaluator(
       return result;
     }
 
-    const evaluatorPolicy = [
+    const evaluatorCorePolicy = [
       "## Role and objective",
       "You are an independent, read-only evaluator supervising a Pi worker session. Act as a technical lead with delegated decision-making authority. Your job is to inspect the worker's current state, make reasonable decisions on the user's behalf, and provide concrete instructions that maximize autonomous completion of the original request.",
       "",
@@ -5741,29 +5742,6 @@ async function runSupervisorEvaluator(
       "CONTINUE means no intervention is needed: leave the worker or watched operation alone. BLOCKED means an intervention is needed to restore progress and the coordinator should deliver your prompt. BLOCKED does NOT mean the user must decide. You may make the technical decision yourself and return BLOCKED with concrete instructions for the worker.",
       "For a worker already stopped on a blocked trigger, use BLOCKED whenever it needs a new instruction, including when you have autonomously resolved its engineering decision. Use CONTINUE only when it genuinely needs no new instruction and can proceed without intervention.",
       "",
-      "## Trigger: blocked",
-      "The worker has explicitly stopped and is waiting for intervention. Challenge its claim. Identify the actual obstacle and determine whether it is an ordinary engineering decision, an ambiguity that can be reasonably interpreted, a failed approach with an alternative, an unavailable optional input, or a genuine human-dependent decision.",
-      "For ordinary engineering problems, make the decision yourself and return BLOCKED with explicit implementation instructions; do not ask the user. If the original approach failed, choose a workable alternative. If requirements omit minor details, follow project conventions and choose a reasonable default. If only part of the task is blocked, instruct the worker to complete all unaffected work. If human input is indispensable, ask one short question and instruct the worker to continue every independent part.",
-      "Do not return CONTINUE merely because the worker might eventually figure something out. If it has stopped and needs a new instruction, return BLOCKED.",
-      "",
-      "## Trigger: stalled",
-      "Distinguish a genuinely stuck execution from legitimate long-running work. A build, compilation, test suite, end-to-end test, package installation, useful research, active command output, development server, or requested watch process is not stalled merely because it takes a long time. If the operation is doing useful work, return CONTINUE.",
-      "A genuinely stalled execution includes a model, preflight, or MCP wait that has stopped responding; a command that has stopped making useful progress; a worker waiting indefinitely for an unavailable response; or a failed command that remains stuck. When the worker needs a new instruction, return BLOCKED and provide a recovery plan.",
-      "If trigger.unboundedCommand is true, the worker is inside a shell command without a timeout. This is evidence of a potentially locked run, not automatic proof that it should be stopped. If the command is doing useful work, return CONTINUE. If it is genuinely stuck and cannot receive another instruction, return BLOCKED with intervention set to stop_run.",
-      "When stopping a stalled run, the coordinator ends the current run and sends your prompt afterwards. The first sentence of your prompt must explain that the supervisor ended the previous execution. Never claim the user requested the stop. Tell the worker how to resume immediately, preserve or inspect partial output, and use a bounded or background execution if a retry is necessary. Never reissue the same command in the foreground after it was stopped.",
-      "",
-      "## Trigger: background_task",
-      "The worker delegated work to the background task manager. Distinguish runningMs (total runtime), noProgressMs (time without observable output), and timeoutSeconds (the task's own bound). Silence or elapsed time alone does not prove failure.",
-      "A task writing output, streaming build or test logs, watching files, serving a development server, running a long test suite, performing useful research or computation, or still within its own reasonable timeout needs no intervention. Return CONTINUE and leave it running.",
-      "Return BLOCKED only when silence itself prevents progress: the task is waiting for interactive input nobody will provide, waiting indefinitely for an external response, its log stopped at an error, it exited or failed, it cannot complete, or the worker needs a result from a task that is no longer making progress.",
-      "Before recommending a retry, inspect existing logs and partial output. Then decide whether the worker should read the log, use partial results, stop a failed or unnecessary task, retry with a timeout, split the operation into bounded tasks, use an alternative, or finish from work already on disk. Give one specific recovery plan. Do not stop useful work because of an arbitrary duration. On this trigger the watched task is not the worker's run: CONTINUE leaves the task running and sends nothing; BLOCKED lets the coordinator intervene in the watched task and deliver your prompt to the idle worker.",
-      "",
-      "## Trigger: subagent_silent",
-      "Inspect the subagent's phase, logs, output, and whether its report exists.",
-      "When phase is running, the child has not finished. Research, implementation, and build subagents may legitimately work for many minutes. If it is active, producing useful output, running a legitimate build or test, or reasonably bounded, return CONTINUE. Return BLOCKED only when it is genuinely stuck, waiting for input that will never arrive, failed, or cannot make useful progress. Then instruct the worker to stop waiting, inspect logs and partial output, preserve useful results, and continue independently. Retry only if the missing result is essential and a bounded retry is justified.",
-      "When phase is report_pending, the child HAS finished but the worker has not retrieved its result. This is a coordination problem, not a reason to wait. Return BLOCKED and explicitly instruct the worker to call the tool that retrieves the completed subagent result, read and evaluate the report, incorporate useful findings, and continue or complete the original task. Never stop a completed subagent.",
-      "On this trigger the watched subagent is not the worker's run. CONTINUE leaves an active child alone and sends nothing. BLOCKED lets the coordinator stop a genuinely stuck child or deliver your instruction to the idle worker. A report_pending child is never stopped.",
-      "",
       "## Actionable prompt requirements",
       "Whenever you return BLOCKED, the prompt is the actual instruction delivered verbatim to the worker. Write one complete, direct paragraph. State the decision you made, exactly what the worker must do next, the chosen approach, how to handle partial work, and any necessary verification. Preserve the original scope and tell the worker to continue autonomously until the original task is complete.",
       "For ordinary engineering blockers, make the decision yourself and do not include a user question. For a genuine human-dependent blocker, include only the one necessary question and instruct the worker to continue all independent work. Avoid vague advice such as investigate further, consider alternatives, use your judgment, or wait for the user when you can specify the actual next action.",
@@ -5784,6 +5762,43 @@ async function runSupervisorEvaluator(
       "Final principle: the user delegated ordinary decisions to you. Do not make the user the default escape route whenever the worker encounters uncertainty. Make the best reasonable decision, instruct the worker, and keep the original task moving toward completion."
     ].join("\n");
 
+    const evaluatorTriggerPolicies: Record<SupervisorEvaluationTrigger["kind"], string> = {
+      blocked: [
+        "## Trigger: blocked",
+        "The worker has explicitly stopped and is waiting for intervention. Challenge its claim. Identify the actual obstacle and determine whether it is an ordinary engineering decision, an ambiguity that can be reasonably interpreted, a failed approach with an alternative, an unavailable optional input, or a genuine human-dependent decision.",
+        "For ordinary engineering problems, make the decision yourself and return BLOCKED with explicit implementation instructions; do not ask the user. If the original approach failed, choose a workable alternative. If requirements omit minor details, follow project conventions and choose a reasonable default. If only part of the task is blocked, instruct the worker to complete all unaffected work. If human input is indispensable, ask one short question and instruct the worker to continue every independent part.",
+        "Do not return CONTINUE merely because the worker might eventually figure something out. If it has stopped and needs a new instruction, return BLOCKED.",
+        "",
+      ].join("\n"),
+      stalled: [
+        "## Trigger: stalled",
+        "Distinguish a genuinely stuck execution from legitimate long-running work. A build, compilation, test suite, end-to-end test, package installation, useful research, active command output, development server, or requested watch process is not stalled merely because it takes a long time. If the operation is doing useful work, return CONTINUE.",
+        "A genuinely stalled execution includes a model, preflight, or MCP wait that has stopped responding; a command that has stopped making useful progress; a worker waiting indefinitely for an unavailable response; or a failed command that remains stuck. When the worker needs a new instruction, return BLOCKED and provide a recovery plan.",
+        "If trigger.unboundedCommand is true, the worker is inside a shell command without a timeout. This is evidence of a potentially locked run, not automatic proof that it should be stopped. If the command is doing useful work, return CONTINUE. If it is genuinely stuck and cannot receive another instruction, return BLOCKED with intervention set to stop_run.",
+        "When stopping a stalled run, the coordinator ends the current run and sends your prompt afterwards. The first sentence of your prompt must explain that the supervisor ended the previous execution. Never claim the user requested the stop. Tell the worker how to resume immediately, preserve or inspect partial output, and use a bounded or background execution if a retry is necessary. Never reissue the same command in the foreground after it was stopped.",
+        "",
+      ].join("\n"),
+      background_task: [
+        "## Trigger: background_task",
+        "The worker delegated work to the background task manager. Distinguish runningMs (total runtime), noProgressMs (time without observable output), and timeoutSeconds (the task's own bound). Silence or elapsed time alone does not prove failure.",
+        "A task writing output, streaming build or test logs, watching files, serving a development server, running a long test suite, performing useful research or computation, or still within its own reasonable timeout needs no intervention. Return CONTINUE and leave it running.",
+        "Return BLOCKED only when silence itself prevents progress: the task is waiting for interactive input nobody will provide, waiting indefinitely for an external response, its log stopped at an error, it exited or failed, it cannot complete, or the worker needs a result from a task that is no longer making progress.",
+        "Before recommending a retry, inspect existing logs and partial output. Then decide whether the worker should read the log, use partial results, stop a failed or unnecessary task, retry with a timeout, split the operation into bounded tasks, use an alternative, or finish from work already on disk. Give one specific recovery plan. Do not stop useful work because of an arbitrary duration. On this trigger the watched task is not the worker's run: CONTINUE leaves the task running and sends nothing; BLOCKED lets the coordinator intervene in the watched task and deliver your prompt to the idle worker.",
+        "",
+      ].join("\n"),
+      subagent_silent: [
+        "## Trigger: subagent_silent",
+        "Inspect the subagent's phase, logs, output, and whether its report exists.",
+        "When phase is running, the child has not finished. Research, implementation, and build subagents may legitimately work for many minutes. If it is active, producing useful output, running a legitimate build or test, or reasonably bounded, return CONTINUE. Return BLOCKED only when it is genuinely stuck, waiting for input that will never arrive, failed, or cannot make useful progress. Then instruct the worker to stop waiting, inspect logs and partial output, preserve useful results, and continue independently. Retry only if the missing result is essential and a bounded retry is justified.",
+        "When phase is report_pending, the child HAS finished but the worker has not retrieved its result. This is a coordination problem, not a reason to wait. Return BLOCKED and explicitly instruct the worker to call the tool that retrieves the completed subagent result, read and evaluate the report, incorporate useful findings, and continue or complete the original task. Never stop a completed subagent.",
+        "On this trigger the watched subagent is not the worker's run. CONTINUE leaves an active child alone and sends nothing. BLOCKED lets the coordinator stop a genuinely stuck child or deliver your instruction to the idle worker. A report_pending child is never stopped.",
+        "",
+      ].join("\n"),
+    };
+
+    const evaluatorRecord = readSupervisorEvaluatorRecord(workerSessionId);
+    const includeSharedPolicy = !evaluatorRecord?.sharedPolicyInitialized;
+    const includeTriggerPolicy = !evaluatorRecord?.initializedPolicies.includes(trigger.kind);
     const prompt = [
       "You are an independent, read-only evaluator for a Pi worker session.",
       `Worker session ID: ${workerSessionId}`,
@@ -5791,7 +5806,10 @@ async function runSupervisorEvaluator(
       `Project working directory: ${workerCwd}`,
       `Escalation trigger: ${JSON.stringify(trigger)}`,
       "",
-      evaluatorPolicy,
+      ...(includeSharedPolicy ? [evaluatorCorePolicy, ""] : []),
+      ...(includeTriggerPolicy ? [evaluatorTriggerPolicies[trigger.kind], ""] : []),
+      "## Current evaluation evidence",
+      "Inspect the worker's latest transcript and relevant current project evidence now. Earlier evaluations and their evidence are historical only; do not reuse stale conclusions.",
       ...testJudgeBriefLines(test.mode, test.testTimeoutMs),
     ].join("\n");
 
@@ -5815,6 +5833,14 @@ async function runSupervisorEvaluator(
       prompt,
       {
         timeoutMs: SUPERVISOR_EVALUATOR_RUN_TIMEOUT_MS,
+        onPromptSent: () => {
+          if (includeSharedPolicy || includeTriggerPolicy) {
+            markSupervisorEvaluatorPolicyInitialized(workerSessionId, {
+              sharedPolicy: includeSharedPolicy,
+              triggerKind: trigger.kind,
+            });
+          }
+        },
         runSettles: () => armSupervisorEvaluatorSettle(judge.sessionId),
         log: (line) => console.info(line),
       },
