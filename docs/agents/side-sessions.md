@@ -36,3 +36,6 @@ Why it is built this way: [ADR 0007](../adr/0007-side-sessions.md).
 - The sidebar keeps listing family members under their parent, as it does for subagents, named with the same `sideChatTitle()` numbering as the tabs.
 - Chats (the non-project workspace) offer no side chat: `onSideSession` is not passed there.
 - The selected-text toolbar's "Ask in side chat" replaced the fork's "Ask in new chat"; the Artifacts page's "continue in new chat" still uses the fork-and-send path (`pendingQuotePrompt`).
+## Code mode in side chats
+
+A side chat whose parent's recorded loadout names `codemode` (and at least one side tool survives) initializes only the `codemode` built-in — `createSideChatBuiltinExtensions()` in `lib/builtin-extensions.ts` — never the full extension/MCP stack, and activates it explicitly in `lib/rpc-manager.ts` so its scripts run under both `codemode.mode: "on"` and `"only"`. The side chat's allow-list is the boundary: a disallowed tool is unregistered, so `tools.<name>` fails in scripts exactly as a direct call fails. (#2072)
