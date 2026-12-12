@@ -20,7 +20,8 @@
  * outcome is testable without a repository, a browser, or a model.
  *
  * - git finished (the commits replayed cleanly, or the branch was already based on
- *   the target) → a notice, no session, and **no push**.
+ *   the target) → a notice, no session, and the clean branch pushed to its own
+ *   upstream.
  * - git stopped on conflicts and left the checkout **mid-rebase** → a session in
  *   the same project, prompted with the conflicted paths and the rules it must
  *   finish the rebase by: resolve both sides, verify, `git rebase --continue`,
@@ -32,10 +33,11 @@
  * The one real difference from a merge is the push. `AI Merge` pushes a clean
  * merge: the repository's workflow ends with the branch on the remote, and a
  * merge commit is a normal fast-forward-free push. A rebase **rewrites** the
- * branch's commits, so the only push after one is `--force-with-lease` over
- * history the remote still holds — a decision the app never makes on the user's
- * behalf, and the reason this plan has no `push` field at all. The notice says the
- * rebase is local and the push is the reader's.
+ * branch's commits, so the push that fits one is `--force-with-lease` over the
+ * history the remote still holds — the command makes that push for a clean rebase
+ * with the branch's own upstream before answering, which is why this plan carries
+ * no `push` field. The notice says which of the two the reader is looking at:
+ * pushed, or local.
  *
  * The verification level is not a menu choice here (the row is one item, not
  * three), so it is fixed to the repository's **L2 Significant** — the level
@@ -142,17 +144,22 @@ export function planAiRebase(args: {
         session: null,
       };
     }
-    // git replayed the commits. What it did **not** do is push them: a rebased
-    // branch and its upstream have diverged by design, and the push that fits is
-    // `--force-with-lease` over history the remote still holds. The notice keeps the
-    // two facts apart: the rebase is in the tree, on this computer, and unpushed.
+    // git replayed the commits, and the command pushed them to the branch's own
+    // upstream with --force-with-lease before answering — a refused push throws, so
+    // an outcome that reaches here with an upstream was pushed. Without one the
+    // rebase stays local and the notice says so.
     const commit = outcome.headCommit ?? null;
+    const pushed = Boolean(outcome.upstream);
     return {
       kind: "rebased",
       level: AI_REBASE_LEVEL,
-      notice: commit
-        ? { kind: "success", key: "git.aiRebaseRebasedCommit", params: { branch: displayRef, current, commit } }
-        : { kind: "success", key: "git.aiRebaseRebased", params: { branch: displayRef, current } },
+      notice: pushed
+        ? commit
+          ? { kind: "success", key: "git.aiRebaseRebasedCommitPushed", params: { branch: displayRef, current, commit } }
+          : { kind: "success", key: "git.aiRebaseRebasedPushed", params: { branch: displayRef, current } }
+        : commit
+          ? { kind: "success", key: "git.aiRebaseRebasedCommit", params: { branch: displayRef, current, commit } }
+          : { kind: "success", key: "git.aiRebaseRebased", params: { branch: displayRef, current } },
       session: null,
     };
   }

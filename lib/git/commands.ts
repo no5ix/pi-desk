@@ -706,6 +706,12 @@ const COMMANDS: Record<string, CommandHandler> = {
   // Merge / rebase / cherry-pick ----------------------------------------
   async mergeBranch(params, context) {
     await context.git.merge(refName(params, "branch"));
+    // The merge finished cleanly: the branch it landed in is pushed to its own
+    // upstream, so the remote carries what the merge just wrote.
+    const push = await context.git.pushAfterCleanOperation(await context.git.getCurrentBranch(), false);
+    if (push.error) {
+      throw new GitCommandFailure("PUSH_FAILED", `The merge completed, but pushing it failed: ${push.error}`);
+    }
     return null;
   },
   async mergeBranchForAgent(params, context) {
@@ -722,6 +728,12 @@ const COMMANDS: Record<string, CommandHandler> = {
   },
   async rebaseBranch(params, context) {
     await context.git.rebase(requiredString(params, "onto"));
+    // The rebase finished cleanly: the branch is pushed to its own upstream with
+    // --force-with-lease, the only form that fits rewritten history.
+    const push = await context.git.pushAfterCleanOperation(await context.git.getCurrentBranch(), true);
+    if (push.error) {
+      throw new GitCommandFailure("PUSH_FAILED", `The rebase completed, but pushing it failed: ${push.error}`);
+    }
     return null;
   },
   async rebaseBranchForAgent(params, context) {
@@ -729,9 +741,17 @@ const COMMANDS: Record<string, CommandHandler> = {
     // first. When git stops on a conflict the repository is left mid-rebase and the
     // conflicted paths come back, because the reader that finishes the sequence is an
     // agent session the client starts — nothing here knows about sessions. The plain
-    // `rebaseBranch` pulls the upstream afterwards; this one does not, and it never
-    // pushes: a rebase rewrote history, and `--force-with-lease` is the user's call.
-    return context.git.rebaseWithAgentHandoff(refName(params, "branch"));
+    // `rebaseBranch` pulls the upstream afterwards; this one does not. A clean rebase
+    // is pushed to the branch's own upstream with --force-with-lease — the only form
+    // that fits rewritten history; a branch with no upstream stays local.
+    const outcome = await context.git.rebaseWithAgentHandoff(refName(params, "branch"));
+    if (outcome.status === "rebased") {
+      const push = await context.git.pushAfterCleanOperation(outcome.currentBranch, true);
+      if (push.error) {
+        throw new GitCommandFailure("PUSH_FAILED", `The rebase completed, but pushing it failed: ${push.error}`);
+      }
+    }
+    return outcome;
   },
   async checkoutAndRebase(params, context) {
     // The pair the branch menu's `Checkout and rebase onto the current branch` runs.
@@ -744,6 +764,9 @@ const COMMANDS: Record<string, CommandHandler> = {
     // A branch checked out in a sibling worktree is rebased **there**, so that
     // checkout's panels redraw too and not only the one the row was pressed in.
     publishMovedCheckout(context, outcome.cwd);
+    if (outcome.pushError) {
+      throw new GitCommandFailure("PUSH_FAILED", `The rebase completed, but pushing ${outcome.currentBranch ?? "the branch"} failed: ${outcome.pushError}`);
+    }
     return null;
   },
   async checkoutAndRebaseBranchForAgent(params, context) {
@@ -752,6 +775,9 @@ const COMMANDS: Record<string, CommandHandler> = {
     // by an agent session the client starts — in the checkout the rebase is in.
     const outcome = await context.git.checkoutAndRebaseWithAgentHandoff(refName(params, "branch"));
     publishMovedCheckout(context, outcome.cwd);
+    if (outcome.pushError) {
+      throw new GitCommandFailure("PUSH_FAILED", `The rebase completed, but pushing ${outcome.currentBranch ?? "the branch"} failed: ${outcome.pushError}`);
+    }
     return outcome;
   },
   async rebaseAction(params, context) {

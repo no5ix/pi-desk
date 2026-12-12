@@ -1489,6 +1489,11 @@ export class GitService {
       this.invalidateCache();
       const headCommit = await target.service.headShortHash().catch(() => null);
       const upstream = await target.service.getUpstreamBranch().catch(() => null);
+      // The clean pair leaves the branch's upstream in sync: the rebase rewrote it,
+      // so the push that fits is --force-with-lease over the remote's lease, run in
+      // the checkout that owns the branch. A rejected push is the operation's news,
+      // carried back on the outcome — the rebase itself did finish.
+      const push = await target.service.pushAfterCleanOperation(branchToCheckout, true);
       return {
         status: "rebased",
         currentBranch: branchToCheckout,
@@ -1500,6 +1505,7 @@ export class GitService {
         cwd,
         baseBranch: base,
         inLinkedWorktree: target.linked,
+        pushError: push.error,
       };
     } catch (error) {
       const message = error instanceof GitCommandError
@@ -1627,6 +1633,30 @@ export class GitService {
     const output = await this.execGit(args, MAX_BUFFER, NETWORK_OPTIONS);
     this.invalidateCache();
     return output;
+  }
+
+  /**
+   * The push an operation that finished cleanly leaves behind: the branch's own
+   * upstream, when it has one — a branch with no remote stays local and nothing is
+   * pushed. A rebase rewrote history, so `force` pushes it `--force-with-lease`,
+   * the only form that fits over history the remote still holds. A refused push
+   * comes back as text, never as a throw: the operation itself succeeded, and the
+   * caller decides how the push's news is said.
+   */
+  async pushAfterCleanOperation(
+    branch: string | null,
+    force = false,
+  ): Promise<{ pushed: boolean; error: string | null }> {
+    if (!branch) return { pushed: false, error: null };
+    const upstream = await this.getUpstreamBranch().catch(() => null);
+    if (!upstream) return { pushed: false, error: null };
+    try {
+      const remote = await this.getDefaultRemote(branch);
+      await this.push(branch, force, remote);
+      return { pushed: true, error: null };
+    } catch (error) {
+      return { pushed: false, error: gitErrorText(error).trim() || String(error) };
+    }
   }
 
   /**

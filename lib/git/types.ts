@@ -311,6 +311,12 @@ export interface AgentRebaseOutcome {
   /** True when `cwd` is a linked worktree, not the checkout the request came from. */
   inLinkedWorktree?: boolean;
   /**
+   * The pair's push after a clean rebase: git's words when the branch's upstream
+   * push was refused. Absent or null when the push went through, or when the branch
+   * has no upstream to push to.
+   */
+  pushError?: string | null;
+  /**
    * The branch the rebase replayed onto, read from the checkout **before** the pair
    * moved anything. `HEAD` cannot be asked after a checkout, because by then it names
    * the branch that was just checked out — the bug this menu row had.
