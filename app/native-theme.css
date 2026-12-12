@@ -17221,7 +17221,12 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
    page. The header is a band of its own (below), so the panel carries no padding of
    its own: the padded box is `.task-progress-content`, and the band runs edge to edge
    and takes the card's corners from the panel's `overflow`. */
+/* The card changes height while its rows animate. Letting either the conversation
+   scroller or the card's own scrollport choose an anchor inside those moving rows makes the
+   browser compensate scroll position on every animation frame — the visible panel jitters.
+   Keep the fold's geometry independent of scroll anchoring in both scroll containers. */
 .task-progress-panel {
+  overflow-anchor: none;
   display: flex;
   width: 100%;
   max-width: var(--chat-content-max-width, 820px);
@@ -17238,6 +17243,7 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
   color: var(--text, inherit);
 }
 .task-progress-content {
+  overflow-anchor: none;
   min-height: 0;
   padding: 0 12px;
   overflow-y: auto;

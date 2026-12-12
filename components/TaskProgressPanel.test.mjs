@@ -350,3 +350,12 @@ test("the card's styles are fork-sheet rules, not a stylesheet a component owns"
   assert.doesNotMatch(panelSource, /import "\.\/[^"]+\.css";/);
   assert.throws(() => statSync(new URL("./task-progress.css", import.meta.url)));
 });
+
+test("expanding and collapsing the task progress panel does not trigger scroll anchoring", () => {
+  const theme = readFileSync(new URL("../app/native-theme.css", import.meta.url), "utf8");
+  // The panel animates its height inside the conversation scroller, and may itself become a
+  // scrollport for long plans. Neither scroller should compensate its scroll position against
+  // rows whose positions are changing on every frame of the fold.
+  assert.match(theme, /\.task-progress-panel \{[\s\S]*?overflow-anchor: none;/);
+  assert.match(theme, /\.task-progress-content \{\n  overflow-anchor: none;/);
+});
