@@ -359,30 +359,64 @@ export function toggleImage(doc: MarkdownDocument, selections: readonly CursorSt
 }
 
 /**
- * Paste over a selection: a lone URL on the clipboard becomes a Markdown link.
- * Anything else is the plain paste, so the answer is null and the caller runs
- * the editor's own paste.
+ * Paste over the cursors: a lone URL on the clipboard becomes a Markdown link.
+ *
+ * The rule answers **every** cursor, not the primary one. Monaco reports the
+ * last cursor first — `getSelections()[0]` is the primary, the caret the reader
+ * placed last — and the capture-phase listener in `CodeEditor.tsx` prevents the
+ * event when this function answers, so Monaco's own paste (which does walk every
+ * cursor) never runs. An answer written for `selections[0]` alone is the report
+ * "multi-cursor paste lands only at the last cursor".
+ *
+ * A cursor the rule has nothing to say about — a bare caret, a selection across
+ * lines, text that is already a link — gets exactly the edit the editor's own
+ * paste would make there, so the clipboard reaches every cursor all the same.
+ *
+ * `null` means "run the editor's own paste": a clipboard that is not one link,
+ * and a set of cursors where none of them carries words to turn into a link (one
+ * bare caret stays the editor's business, exactly as it always was).
  */
 export function pasteAsLink(
   doc: MarkdownDocument,
   selections: readonly CursorState[],
   clipboardText: string,
 ): CommandResult | null {
-  const primary = selections[0];
-  if (!primary) return null;
-  const { start, end } = primary.selection;
-  if (start.line !== end.line) return null;
-  const selected = textOf(doc, primary.selection);
-  if (selected.trim() === "") return null;
-  if (LINK_SHAPE.test(selected.trim())) return null;
   const url = clipboardText.trim();
   if (!isSingleLink(url)) return null;
-  const edits: TextEdit[] = [{ range: primary.selection, text: `[${escapeLinkText(selected)}](${url})` }];
-  // The caret stays inside the brackets, at the end of the text that became the
-  // link — the reference leaves it there, so the reader can extend the wording
-  // before reaching for the address.
-  const at = position(start.line, start.column + selected.length + 1);
-  return { edits, selections: [caret(at.line, at.column)] };
+  const words = selections.map((state) => linkableSelectionText(doc, state));
+  if (!words.some((selected) => selected !== null)) return null;
+  const edits: TextEdit[] = [];
+  const carets: CursorState[] = [];
+  selections.forEach((state, index) => {
+    const selected = words[index];
+    const { start, end } = state.selection;
+    if (selected !== null) {
+      // The caret stays inside the brackets, at the end of the text that became the
+      // link — the reference leaves it there, so the reader can extend the wording
+      // before reaching for the address.
+      edits.push({ range: state.selection, text: `[${escapeLinkText(selected)}](${url})` });
+      const at = position(start.line, start.column + selected.length + 1);
+      carets.push(caret(at.line, at.column));
+      return;
+    }
+    // The editor's own paste, at this cursor: the clipboard replaces the selection.
+    edits.push({ range: state.selection, text: url });
+    carets.push(caret(end.line, end.column + url.length));
+  });
+  return { edits, selections: carets };
+}
+
+/**
+ * The words one cursor contributes to the rule, or `null` where it has none: a
+ * selection on one line that carries text and is not a link already.
+ */
+function linkableSelectionText(doc: MarkdownDocument, state: CursorState): string | null {
+  const { start, end } = state.selection;
+  if (start.line !== end.line) return null;
+  const selected = textOf(doc, state.selection);
+  if (selected.trim() === "") return null;
+  if (LINK_SHAPE.test(selected.trim())) return null;
+  return selected;
 }
 
 /**

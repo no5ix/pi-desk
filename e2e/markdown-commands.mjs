@@ -282,6 +282,53 @@ const caretText = await buffer();
 assert.match(caretText, /plain wordshttps:\/\/pi\.dev/, "with nothing selected, the editor's own paste inserted the text");
 assert.doesNotMatch(caretText, /\]\(https:\/\/pi\.dev\)/, "and no link was built around nothing");
 
+// Multi-cursor paste: the rule answers every cursor, not only the primary one.
+// Monaco reports the caret the reader placed last first (getSelections()[0]), and
+// the Markdown layer prevents the paste event whenever it answers — so an answer
+// written for that first selection alone left the other carets with no clipboard
+// at all. Three cursors, three links, is the whole assertion.
+const cursorCount = () =>
+  page.evaluate(() => document.querySelectorAll(".cursors-layer > .cursor").length);
+const threeCursors = async () => {
+  await page.evaluate(() => window.__set("# Notes\n\npi web\npi web\npi web\n"));
+  await page.waitForTimeout(400);
+  await focusEditor();
+  // The reader's own multi-edit. The keys that spell it (Cmd+D, Cmd+Shift+I)
+  // belong to the browser in a headless Chromium, so the mouse carries it: Alt+Click
+  // on each line's words, then Home and Shift+End, which every cursor obeys at once.
+  const rows = page.locator(".view-lines .view-line");
+  await rows.nth(4).click({ modifiers: ["Alt"] });
+  await rows.nth(3).click({ modifiers: ["Alt"] });
+  await rows.nth(2).click({ modifiers: ["Alt"] });
+  await page.keyboard.press("Home");
+  await page.keyboard.press("Shift+End");
+  await page.waitForTimeout(120);
+  trace("cursors", String(await cursorCount()));
+  assert.equal(await cursorCount(), 3, "three cursors are live");
+};
+
+await threeCursors();
+await dispatchPaste("https://pi.dev");
+await page.waitForTimeout(400);
+const everyCursor = await buffer();
+const linkText = "[pi web](https://pi.dev)";
+assert.equal(
+  everyCursor.split(linkText).length - 1,
+  3,
+  "the URL became a link at every cursor, not only the last one",
+);
+assert.equal(await cursorCount(), 3, "and the reader keeps all three carets");
+
+// Plain text is not this rule's business at any number of cursors: the editor's
+// own paste runs, and Monaco walks every selection with it.
+await threeCursors();
+await dispatchPaste("hello");
+await page.waitForTimeout(400);
+const plainPaste = await buffer();
+assert.equal((plainPaste.match(/hello/g) ?? []).length, 3, "plain text lands at every cursor");
+assert.ok(!plainPaste.includes("[pi web]"), "and no link was built around plain text");
+
+
 // ── 8. A notice is a sentence, not an edit ──────────────────────────────────
 // The notice strip itself is the file viewer's, and `components/
 // MarkdownEditorIntegration.test.mjs` checks that it appears, says the words and

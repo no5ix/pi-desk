@@ -198,6 +198,20 @@ editor boundary is one small file with a structural interface.
   reading the clipboard from the command — a permission prompt on every paste, and
   the reason the reference extension uses the paste event too. The e2e measures the
   DOM path and says so in its comment.
+- **The paste rule answers every cursor, not only the primary one.** `pasteAsLink` walks
+  all of the editor's selections. Monaco reports the caret the reader placed last
+  **first** (`getSelections()[0]`), and the capture-phase listener prevents the event
+  whenever this layer answers — so an answer written for `selections[0]` alone was a
+  multi-cursor paste that landed at the last cursor only, because Monaco's own paste
+  (which does walk every selection) never ran. A cursor the rule has nothing to say
+  about — a bare caret, a selection across lines, text that is already a link — is
+  answered with the plain insert the editor would have made there, so the clipboard
+  reaches every cursor all the same. `null` (the editor's own paste) stays the answer
+  for a clipboard that is not one link and for a set of cursors where none of them
+  carries words to link, so one bare caret behaves exactly as it always did.
+  Pinned by the multi-cursor cases in `lib/editor/markdown/formatting.test.mjs` and the
+  three-cursor paste in `e2e/markdown-commands.mjs` (Alt+Click, `Shift+End`, a DOM
+  `ClipboardEvent`).
 - **A keystroke command yields its chord while a keyboard widget is open.** The
   completion list, the parameter hints, the find bar and the rename box own the keys
   — Enter in the completion list accepts a completion, and Enter in the find bar

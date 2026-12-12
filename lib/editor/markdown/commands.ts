@@ -377,8 +377,9 @@ export function runMarkdownCommand(
 }
 
 /**
- * Paste over a selection with the clipboard's text: a lone URL becomes a link,
- * anything else is the editor's own paste. `null` means "run the plain paste".
+ * Paste over the cursors with the clipboard's text: a lone URL becomes a link at
+ * every cursor that carries words, anything else is the editor's own paste.
+ * `null` means "run the plain paste".
  */
 export function runMarkdownPaste(
   bridge: MarkdownEditorBridge,
