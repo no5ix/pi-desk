@@ -59,6 +59,8 @@ export interface SupervisorEvaluatorRunDeps {
   runSettles: (session: SupervisorEvaluatorSession) => SupervisorEvaluatorSettle;
   /** How long one phase (a run already in flight, the admission, the inspection) may take. */
   timeoutMs?: number;
+  /** Called once the fresh evaluation prompt has been admitted by the evaluator session. */
+  onPromptSent?: () => void;
   log?: (line: string) => void;
 }
 
@@ -145,6 +147,7 @@ export async function runSupervisorEvaluationTurn(
   const arm = deps.runSettles(session);
   try {
     await withDeadline(Promise.resolve(session.sendPrompt(brief)), timeoutMs, "the evaluator's inspection to start");
+    deps.onPromptSent?.();
   } catch (error) {
     arm.cancel();
     return { kind: "none", reason: `The evaluator's inspection could not be started: ${reason(error)}` };
