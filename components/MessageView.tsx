@@ -590,7 +590,7 @@ export const MessageView = memo(function MessageView({ message, isStreaming, run
     // The coordinator's verdict is the supervisor speaking **in the conversation it is about**, so it is a
     // card of its own, named for the reader: the evaluator's reason, its advice, and what was done.
     if ((message as CustomMessage).customType === SUPERVISOR_NOTICE_CUSTOM_TYPE) {
-      return <SupervisorNoticeView message={message as CustomMessage} onOpenSession={onOpenSession} />;
+      return <SupervisorNoticeView message={message as CustomMessage} />;
     }
     if ((message as CustomMessage).customType === "compaction") {
       return <CompactionMessageView message={message as CustomMessage} onContentToggle={notifyContentToggle} />;
@@ -2622,12 +2622,11 @@ function CompactionFileList({ title, files }: { title: string; files: string[] }
  * prompt is a separate message in the worker's conversation and is intentionally not repeated in this card.
  * A row with unrecognised `details` (a foreign writer, an older shape) falls back to the entry's own text.
  */
-function SupervisorNoticeView({ message, onOpenSession }: { message: CustomMessage; onOpenSession?: (sessionId: string) => void }) {
+function SupervisorNoticeView({ message }: { message: CustomMessage }) {
   const { t, locale } = useI18n();
   const notice = supervisorNoticeFromMessage(message);
   const text = getMessageText(message.content);
   const time = formatTime(message.timestamp, locale);
-  const evaluatorId = notice?.evaluatorSessionId ?? null;
   const verdictKey = notice?.trigger === "stalled"
     ? "chat.supervisorNoticeVerdictStalled"
     : notice?.trigger === "background_task"
@@ -2654,16 +2653,7 @@ function SupervisorNoticeView({ message, onOpenSession }: { message: CustomMessa
       {notice ? (
         <>
           <p className="supervisor-notice-reason">{notice.reason}</p>
-          {evaluatorId && onOpenSession && (
-            <button
-              type="button"
-              className="supervisor-notice-open"
-              onClick={() => onOpenSession(evaluatorId)}
-              title={t("chat.supervisorNoticeOpenEvaluator")}
-            >
-              {t("chat.supervisorNoticeOpenEvaluator")}
-            </button>
-          )}
+
         </>
       ) : (
         text && <p className="supervisor-notice-reason">{text}</p>
