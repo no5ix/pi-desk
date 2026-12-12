@@ -20298,11 +20298,12 @@ button.custom-message-header {
 }
 
 .supervisor-notice-open {
+  display: inline-block;
   margin-top: 8px;
-  padding: 4px 8px;
+  padding: 5px 12px;
   border: none;
   border-radius: var(--radius-sm);
-  background: none;
+  background: var(--bg-hover);
   color: var(--accent);
   font-family: inherit;
   font-size: var(--fs-micro);
@@ -20311,7 +20312,7 @@ button.custom-message-header {
 }
 
 .supervisor-notice-open:hover {
-  background: var(--bg-hover);
+  background: var(--bg-selected);
 }
 
 /* The scroll-to-latest disc: the hairline made it read as a form control and
