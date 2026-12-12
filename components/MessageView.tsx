@@ -2618,13 +2618,9 @@ function CompactionFileList({ title, files }: { title: string; files: string[] }
  * The supervisor's own row in a worker's conversation: an evaluator confirmed a blocker, and the
  * coordinator says so here in the reader's words.
  *
- * It renders only what the coordinator recorded (`details`), never a paraphrase, and it always carries the
- * sentence about what the coordinator **did** — the evaluator's instruction went to the worker, or the
- * evaluator wrote none. That sentence is the point of the card: a blocked verdict that lives only in a log
- * line and in the evaluator's session reads as a supervision that never ran, which is the report "the
- * evaluator's decision is `blocked`, but the coordinator didn't come out in the worker session". A row with
- * unrecognised `details` (a foreign writer, an older shape) falls back to the entry's own text, which says
- * the same facts.
+ * It renders the evaluator's assessment, alongside the trigger label and timestamp. The actionable BLOCKED
+ * prompt is a separate message in the worker's conversation and is intentionally not repeated in this card.
+ * A row with unrecognised `details` (a foreign writer, an older shape) falls back to the entry's own text.
  */
 function SupervisorNoticeView({ message, onOpenSession }: { message: CustomMessage; onOpenSession?: (sessionId: string) => void }) {
   const { t, locale } = useI18n();

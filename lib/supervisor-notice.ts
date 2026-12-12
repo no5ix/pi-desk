@@ -40,7 +40,7 @@ export interface SupervisorNoticePayload {
   trigger: SupervisorNoticeTrigger;
   /** The evaluator's assessment, in its words, bounded by `lib/supervisor-evaluation.ts`. */
   reason: string;
-  /** The evaluator's own advice, verbatim, or `null` when it wrote none — the card says so. */
+  /** Legacy compatibility field. Newly written notices keep this null; actionable prompts are separate messages. */
   instruction: string | null;
   /** The evaluator asked for the run to be ended and the coordinator kept it running. */
   refusedStop: boolean;
@@ -160,9 +160,8 @@ export function supervisorNoticeFromMessage(message: CustomMessage): SupervisorN
  * The text of the row — what the model reads at its next turn, what an exported transcript shows, and
  * what the card falls back to when a `details` payload it does not recognise arrives.
  *
- * The last paragraph is the load-bearing one. Every other sentence is the evaluator's; this one is the
- * coordinator's account of what it did, and it is the sentence that answers the reader's question
- * ("it said blocked — did anything happen?") without a prompt.
+ * The notice is deliberately limited to the evaluator's assessment. Any actionable BLOCKED prompt is a
+ * separate worker message, so it is never duplicated in this row.
  */
 export function supervisorNoticeText(payload: SupervisorNoticePayload): string {
   // The notice is an assessment only. The actionable BLOCKED prompt is delivered separately.

@@ -185,10 +185,8 @@ export function parseSupervisorEvaluation(text: string): SupervisorEvaluationRes
   if (value) {
     const decision = (value.decision as string).trim().toUpperCase();
     if (decision === "CONTINUE") {
-      // CONTINUE is the whole answer, and the veto that protects a long command: nothing is built, sent
-      // or ended. The evaluator used to have a prompt built out of its note and pushed into a healthy
-      // conversation, which is a supervisor talking over a worker that needs nothing.
-      // CONTINUE is report-only. Ignore even a stray prompt field: it must never reach the worker.
+      // CONTINUE is report-only: it may create a notice, but it never creates worker-directed communication.
+      // Ignore even a stray prompt field so it cannot accidentally reach the worker.
       return { kind: "continue", note: readText(value.note, 2_000), instruction: null };
     }
     if (decision === "BLOCKED") {
