@@ -20,6 +20,8 @@ import { isRecord } from "./is-record.ts";
  * the next escalation reopens **that transcript** instead of creating one, and the row the reader
  * already has is the row the next verdict is written into.
  */
+export type SupervisorEvaluatorTriggerKind = "blocked" | "stalled" | "background_task" | "subagent_silent";
+
 export interface SupervisorEvaluatorRecord {
   /** The worker this evaluator belongs to — the one pair's other half. */
   workerSessionId: string;
@@ -27,6 +29,10 @@ export interface SupervisorEvaluatorRecord {
   evaluatorSessionId: string;
   /** Its JSONL path when the app last saw one; `null` means "resolve it by id". */
   sessionFile: string | null;
+  /** Whether the shared evaluator contract has been introduced into this transcript. */
+  sharedPolicyInitialized: boolean;
+  /** Trigger policies already introduced into this evaluator transcript. */
+  initializedPolicies: SupervisorEvaluatorTriggerKind[];
   /** When this worker last escalated, for the bound's eviction order. */
   updatedAt: number;
 }
@@ -49,7 +55,14 @@ function parseRecord(workerSessionId: string, value: unknown): SupervisorEvaluat
   const updatedAt = typeof value.updatedAt === "number" && Number.isFinite(value.updatedAt)
     ? value.updatedAt
     : 0;
-  return { workerSessionId, evaluatorSessionId, sessionFile, updatedAt };
+  const validKinds: SupervisorEvaluatorTriggerKind[] = ["blocked", "stalled", "background_task", "subagent_silent"];
+  // Legacy evaluator transcripts already contain the shared core and all four trigger policies.
+  const sharedPolicyInitialized = typeof value.sharedPolicyInitialized === "boolean" ? value.sharedPolicyInitialized : true;
+  const initializedPolicies = Array.isArray(value.initializedPolicies)
+    ? [...new Set(value.initializedPolicies.filter((kind): kind is SupervisorEvaluatorTriggerKind =>
+        typeof kind === "string" && validKinds.includes(kind as SupervisorEvaluatorTriggerKind)))]
+    : [...validKinds];
+  return { workerSessionId, evaluatorSessionId, sessionFile, sharedPolicyInitialized, initializedPolicies, updatedAt };
 }
 
 /**
@@ -75,11 +88,13 @@ export function parseSupervisorEvaluatorRecords(text: string): Map<string, Super
 }
 
 export function serializeSupervisorEvaluatorRecords(records: ReadonlyMap<string, SupervisorEvaluatorRecord>): string {
-  const evaluators: Record<string, { evaluatorSessionId: string; sessionFile: string | null; updatedAt: number }> = {};
+  const evaluators: Record<string, { evaluatorSessionId: string; sessionFile: string | null; sharedPolicyInitialized: boolean; initializedPolicies: SupervisorEvaluatorTriggerKind[]; updatedAt: number }> = {};
   for (const [workerSessionId, record] of records) {
     evaluators[workerSessionId] = {
       evaluatorSessionId: record.evaluatorSessionId,
       sessionFile: record.sessionFile,
+      sharedPolicyInitialized: record.sharedPolicyInitialized,
+      initializedPolicies: record.initializedPolicies,
       updatedAt: record.updatedAt,
     };
   }
@@ -196,15 +211,18 @@ export function attachSupervisorEvaluatorRelations<T extends { id: string; relat
  */
 export function writeSupervisorEvaluatorRecord(
   workerSessionId: string,
-  record: { evaluatorSessionId: string; sessionFile?: string | null; updatedAt: number },
+  record: { evaluatorSessionId: string; sessionFile?: string | null; sharedPolicyInitialized?: boolean; initializedPolicies?: SupervisorEvaluatorTriggerKind[]; updatedAt: number },
   filePath = getSupervisorEvaluatorRecordFile(),
 ): void {
   if (!workerSessionId || !record.evaluatorSessionId) return;
   const records = readSupervisorEvaluatorRecords(filePath);
+  const previous = records.get(workerSessionId);
   records.set(workerSessionId, {
     workerSessionId,
     evaluatorSessionId: record.evaluatorSessionId,
     sessionFile: record.sessionFile ?? null,
+    sharedPolicyInitialized: record.sharedPolicyInitialized ?? previous?.sharedPolicyInitialized ?? false,
+    initializedPolicies: record.initializedPolicies ?? previous?.initializedPolicies ?? [],
     updatedAt: record.updatedAt,
   });
   evictSupervisorEvaluatorRecords(records);
@@ -274,4 +292,25 @@ export function rememberSupervisorEvaluatorSessionFile(
   const existing = readSupervisorEvaluatorRecord(workerSessionId, filePath);
   if (!existing || existing.sessionFile === sessionFile) return;
   writeSupervisorEvaluatorRecord(workerSessionId, { ...existing, sessionFile }, filePath);
+}
+
+
+/** Persist policy only after the evaluator accepted the prompt that introduced it. */
+export function markSupervisorEvaluatorPolicyInitialized(
+  workerSessionId: string,
+  input: { sharedPolicy: boolean; triggerKind: SupervisorEvaluatorTriggerKind },
+  filePath = getSupervisorEvaluatorRecordFile(),
+): void {
+  const existing = readSupervisorEvaluatorRecord(workerSessionId, filePath);
+  if (!existing) return;
+  const initializedPolicies = existing.initializedPolicies.includes(input.triggerKind)
+    ? existing.initializedPolicies
+    : [...existing.initializedPolicies, input.triggerKind];
+  if (existing.sharedPolicyInitialized && initializedPolicies === existing.initializedPolicies) return;
+  writeSupervisorEvaluatorRecord(workerSessionId, {
+    ...existing,
+    sharedPolicyInitialized: existing.sharedPolicyInitialized || input.sharedPolicy,
+    initializedPolicies,
+    updatedAt: Date.now(),
+  }, filePath);
 }
