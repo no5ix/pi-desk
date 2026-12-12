@@ -102,7 +102,10 @@ export function getSessionViewSnapshot(sessionId: string): SessionViewSnapshot |
 
 /** Store a snapshot; returns false when it was refused (oversize/invalid). */
 export function setSessionViewSnapshot(snapshot: Omit<SessionViewSnapshot, "savedAt">): boolean {
-	if (!snapshot.sessionId || !snapshot.revision) return false;
+	// A window with no rows is not a snapshot, it is the blank conversation area the fast path would
+	// paint on the next visit — and `revisionUnchanged` refuses to repair it, so the blank is sticky
+	// across visits. Refuse it and let the next read answer for real.
+	if (!snapshot.sessionId || !snapshot.revision || snapshot.messages.length === 0) return false;
 	const store = cache();
 	store.delete(snapshot.sessionId);
 	const entry: SessionViewSnapshot = { ...snapshot, savedAt: Date.now() };

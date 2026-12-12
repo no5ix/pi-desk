@@ -827,6 +827,7 @@ export const enLocale: LocalePlugin = {
     "files.videoLoadFailed": "Failed to load video",
     "files.dropToUpload": "Release to upload to {directory}",
     "chat.loadingSession": "Loading session...",
+    "chat.sessionEmpty": "No messages to show.",
     "chat.runningTool": "Running tool...",
     "chat.generatingToolInput": "Generating parameters...",
     "chat.truncatedByOutputLimit": "This response was cut off after reaching the model’s output limit. Send a follow-up to continue.",

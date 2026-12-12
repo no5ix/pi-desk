@@ -1032,17 +1032,33 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
       const token = lock?.claim(sessionId, { force: true, now: Date.now() }) ?? null;
       let before = initialHistory.historyCursor;
       let hasMore = initialHistory.hasEarlierMessages;
+      // The transcript is `visibility: hidden` while this runs, so **every** way out of here has to
+      // reveal it. The reveal used to live only on the happy path: `loadContext` answers a 404, a
+      // runtime outage, a dead socket or its own deadline by THROWING, the exception escaped this
+      // body (the `finally` only gave the paging right back), and the conversation stayed an empty
+      // box with its header, its task card and its composer painted normally — the report "when I
+      // switch to a session, the conversation area is empty", with no spinner and no Retry, until
+      // the reader switched away and back. A restore that cannot finish is a scroll that did not
+      // happen; the rows stay where the read put them and the tail is the safe place to stand.
+      let reveal = true;
       try {
         while (hasMore && before && !controller.signal.aborted) {
           const context = await loadContext(sessionId, activeLeafId, before, { signal: controller.signal });
-          if (controller.signal.aborted) return;
+          if (controller.signal.aborted) {
+            // The cleanup of this effect is the one that reveals a cancelled restore.
+            reveal = false;
+            return;
+          }
           if (!context) {
+            reveal = false;
             scrollToBottom("instant");
             setPendingScrollRestore(null);
             return;
           }
           growVisibleCount(current => current + Math.max(VISIBLE_PAGE_SIZE, context.messages.length * 2));
           if (context.entryIds.includes(position.anchorEntryId)) {
+            // The anchor's own row owns the reveal: the layout effect scrolls to it.
+            reveal = false;
             setRestoreAnchorReady(true);
             return;
           }
@@ -1050,13 +1066,15 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
           before = context.oldestEntryId;
           hasMore = context.hasMore;
         }
-        if (!controller.signal.aborted) {
-          scrollToBottom("instant");
-          setPendingScrollRestore(null);
-        }
+      } catch {
+        // A failed page read is not a lost conversation: the `finally` reveals the rows we have.
       } finally {
         lock?.release(token);
         setOlderSettleSeq((seq) => seq + 1);
+        if (reveal && !controller.signal.aborted) {
+          scrollToBottom("instant");
+          setPendingScrollRestore(null);
+        }
       }
     };
 
@@ -2456,6 +2474,12 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
             <div ref={messageContentRef} onPointerUp={captureQuotedSelection} style={{ width: "100%", minWidth: 0, maxWidth: "var(--chat-content-max-width, 820px)", margin: "0 auto" }}>
             {loading ? (
               <div className="chat-loading-hint">{t("chat.loadingSession")}</div>
+            ) : messages.length === 0 ? (
+              // A conversation that loaded, answered no error, and has no rows: the read returned an
+              // empty window (a session file carrying only its header, a 404 for an id the sidebar
+              // still lists, a page that answered nothing). It used to be silent — an empty box with
+              // no spinner, no "Load earlier", no Retry — which is what reads as a broken page.
+              <div className="chat-loading-hint">{t("chat.sessionEmpty")}</div>
             ) : (() => {
               let lastUserIdx = -1;
               for (let i = messages.length - 1; i >= 0; i--) {

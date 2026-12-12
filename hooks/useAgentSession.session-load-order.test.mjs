@@ -43,7 +43,10 @@ test("a read applies only while its ticket is the newest", () => {
 test("the fast paths that keep the view stable stay intact", () => {
   assert.match(source, /const revisionUnchanged = Boolean\(\s*d\.snapshotRevision\s*&& cached\?\.revision === d\.snapshotRevision/,
     "the view cache's freshness check is unchanged: a session that grew has a new revision");
-  assert.match(source, /const cached = promoted \? null : getSessionViewSnapshot\(session\.id\);/);
+  assert.match(source, /const stored = promoted \? null : getSessionViewSnapshot\(session\.id\);/);
+  assert.match(source, /const cached = stored && stored\.messages\.length > 0 \? stored : null;/,
+    "an empty cached window is never restored: it is the blank conversation area, and the forced read below is what fills the screen");
+  assert.match(source, /&& cached\.messages\.length > 0/, "a cached window of zero rows is never \"unchanged\", so the fresh read repairs it");
   assert.match(source, /const openLoad = loadSession\(session\.id, !cached && !promoted, true, \{ force: true \}\);/,
     "opening a session is the authoritative forced read (and ?force=1 evicts a wrapper the disk passed)");
   assert.match(source, /const requestId = isPage \? \+\+contextPageIdRef\.current : \+\+contextLoadIdRef\.current;/,

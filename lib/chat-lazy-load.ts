@@ -8,7 +8,11 @@ export function getVisibleRenderWindow(totalCount: number, visibleCount: number)
   startIndex: number;
   hasMore: boolean;
 } {
-  const clampedVisibleCount = Math.min(Math.max(visibleCount, 0), Math.max(totalCount, 0));
+  const requested = Math.min(Math.max(visibleCount, 0), Math.max(totalCount, 0));
+  // A window shows at least one row. `visibleCount: 0` is not "show nothing": it is the transcript
+  // painted as an empty area, and the older-history row cannot rescue it — that row promises rows
+  // from *above* the window, not the rows the window already holds.
+  const clampedVisibleCount = totalCount > 0 ? Math.max(requested, 1) : 0;
   const startIndex = Math.max(0, totalCount - clampedVisibleCount);
   return { startIndex, hasMore: startIndex > 0 };
 }

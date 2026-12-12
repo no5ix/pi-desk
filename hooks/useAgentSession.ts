@@ -1295,6 +1295,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       const revisionUnchanged = Boolean(
         d.snapshotRevision
         && cached?.revision === d.snapshotRevision
+        // A cached window of zero rows is never "unchanged": keeping it is keeping the blank
+        // conversation area. Fall through to the fresh window, which repairs the cache too.
+        && cached.messages.length > 0
         && cached.entryIds.length >= (d.context.entryIds ?? []).length,
       );
       const persistedMessages = revisionUnchanged ? messagesRef.current : d.context.messages;
@@ -3875,7 +3878,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       const promoted = promotedLoadRef.current;
       promotedLoadRef.current = false;
       promotedIdentityRef.current = null;
-      const cached = promoted ? null : getSessionViewSnapshot(session.id);
+      const stored = promoted ? null : getSessionViewSnapshot(session.id);
+      // Restoring an empty window is the blank conversation area this fast path exists to prevent;
+      // show nothing from it and let the forced read below fill the screen.
+      const cached = stored && stored.messages.length > 0 ? stored : null;
       if (cached) {
         setData({
           sessionId: session.id,

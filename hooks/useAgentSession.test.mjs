@@ -865,7 +865,14 @@ test("restores an in-page session viewport without the default tail jump", () =>
   assert.match(chatWindowSource, /findChatScrollAnchor\(/);
   assert.match(chatWindowSource, /while \(hasMore && before && !controller\.signal\.aborted\)/);
   assert.match(chatWindowSource, /context\.oldestEntryId === position\.oldestEntryId/);
-  assert.match(chatWindowSource, /if \(!context\) \{\s*scrollToBottom\("instant"\);\s*setPendingScrollRestore\(null\);/);
+  assert.match(chatWindowSource, /if \(!context\) \{\s*reveal = false;\s*scrollToBottom\("instant"\);\s*setPendingScrollRestore\(null\);/);
+  // Every way out of the walk reveals the transcript. The list is `visibility: hidden` while the
+  // walk pages toward the anchor row, and `loadContext` answers a 404, a runtime outage, a dead
+  // socket or its own deadline by THROWING: with the reveal on the happy path only, the exception
+  // left the conversation an empty box — header, task card and composer painted normally, no
+  // spinner and no Retry — for as long as the session stayed open. A walk that fails is a scroll
+  // that did not happen, never a lost conversation.
+  assert.match(chatWindowSource, /\}\s*catch\s*\{[\s\S]*?\} finally \{\s*lock\?\.release\(token\);[\s\S]*?if \(reveal && !controller\.signal\.aborted\) \{\s*scrollToBottom\("instant"\);\s*setPendingScrollRestore\(null\);/);
   assert.match(chatWindowSource, /scrollToMessage\(element, position\.anchorOffset\)/);
   assert.match(chatWindowSource, /visibility: pendingScrollRestore && !loading \? "hidden" : undefined/);
 });
