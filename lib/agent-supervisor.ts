@@ -907,6 +907,11 @@ export function registerSupervisedHost(host: SupervisorHost, overrides: Supervis
   const env = resolveSupervisorEnv(overrides);
   armWorkWatches(entry, env);
   void deliverPendingContinuation(entry, env, "the conversation reopened");
+  // A finished run's owed check outlived the release that cancelled its follow-up timer, and the
+  // reopened conversation is the checkpoint that reclaims it — the same right `deliverPendingContinuation`
+  // exercises above. Without this the check died with the released wrapper and the reopened conversation
+  // owed nothing: "the supervisor didn't come out in this session".
+  if (entry.owed) evaluateSupervision(entry, env, "the conversation reopened");
 }
 
 /**
@@ -986,15 +991,20 @@ export function releaseSupervisedSession(sessionId: string): boolean {
   const store = supervisionStore();
   const entry = store.sessions.get(sessionId);
   if (!entry) return false;
-  cancelFollowUp(entry);
   // Leaving the page is not a user response and must not accelerate or cancel the blocked grace period.
   // Retain the entry so the timer/evaluator can finish against the session file and a reopened wrapper can
   // reclaim any prompt that could not be delivered while this wrapper was closed.
+  // A finished run's owed check and its scheduled follow-up are retained for the same reason: deleting the
+  // entry here used to take the check with it — the conversation reopened with nothing owed and the
+  // supervisor never came out ("the switch is on, the session finished, and nothing was ever asked"). A
+  // fired timer against a closed conversation re-arms the owed check (its host cannot take a prompt), and
+  // `registerSupervisedHost` is the checkpoint that reclaims what remains.
   if (entry.blockedTimer || entry.evaluatorRunning || entry.pendingContinuation || entry.pendingEvaluations.length
-    || entry.backgroundTaskWatch?.timer || entry.subagentWatch?.timer) {
+    || entry.backgroundTaskWatch?.timer || entry.subagentWatch?.timer || entry.owed !== null || entry.timer !== null) {
     entry.closing = true;
     return true;
   }
+  cancelFollowUp(entry);
   cancelWorkWatches(entry);
   store.sessions.delete(sessionId);
   return true;
@@ -1004,7 +1014,7 @@ export function releaseSupervisedSession(sessionId: string): boolean {
 function closeClosingEntry(entry: SupervisionEntry): void {
   if (!entry.closing) return;
   if (entry.pendingContinuation || entry.blockedTimer || entry.evaluatorRunning || entry.pendingEvaluations.length
-    || entry.backgroundTaskWatch?.timer || entry.subagentWatch?.timer) return;
+    || entry.backgroundTaskWatch?.timer || entry.subagentWatch?.timer || entry.owed !== null || entry.timer !== null) return;
   entry.closing = false;
   const store = supervisionStore();
   if (store.sessions.get(entry.host.sessionId) === entry) store.sessions.delete(entry.host.sessionId);
