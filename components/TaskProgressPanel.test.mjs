@@ -288,7 +288,28 @@ test("the running dots breathe, and the card carries no live-phase stream", () =
   assert.doesNotMatch(panelSource, /AgentPhase|CURRENT ACTIVITY|task-progress-activity|task-progress-current|task-progress-item-status/);
   assert.doesNotMatch(chatWindowSource, /activity=\{agentPhase\}/);
   assert.doesNotMatch(chatWindowSource, /const hasTaskTrackerContent = Boolean\(taskTrackerLines \|\| subagentTasks\.length \|\| agentPhase/);
-  assert.match(chatWindowSource, /phaseLabel\(agentPhase, t, isCompacting, 0, runStall\)/);
+  assert.match(chatWindowSource, /<WorkingPhaseLabel phase=\{agentPhase\} isCompacting=\{isCompacting\} stall=\{runStall\} t=\{t\} \/>/);
+});
+
+test("the stall number is the silence that is happening, not the notice's frozen number", () => {
+  // The card's chip counts from the silence's own start, with the announced length as its
+  // floor, and the interval belongs to the chip — a per-second tick that re-rendered the
+  // card would re-render every task row with it.
+  assert.match(panelSource, /function StallDuration\(\{ stall \}: \{ stall: AgentRunStall \}\)/);
+  assert.match(panelSource, /useElapsedSince\(stall\.sinceAt\)/);
+  assert.match(panelSource, /stalledForMs\(stall, silenceMs\)/);
+  assert.match(panelSource, /\{stall && <StallDuration stall=\{stall\} \/>\}/);
+  assert.doesNotMatch(panelSource, /durationLabel\(stall\.noProgressMs\)/,
+    "nothing paints the notice's frozen number any more");
+
+  // The server render prints the announced length: the ticking hook has not measured on the
+  // first paint, and the mirror's floor is what the notice said.
+  const html = render({
+    lines: [],
+    stall: { phase: "waiting_model", noProgressMs: 309_000, sinceAt: Date.now() - 309_000, at: Date.now() },
+  });
+  assert.match(html, /class="task-progress-stall-duration"/);
+  assert.match(html, />5m 9s</);
 });
 
 test("the card never unmounts itself on an empty plan", () => {

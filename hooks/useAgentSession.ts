@@ -40,7 +40,14 @@ import { AgentEventConnection } from "@/lib/agent-event-connection";
 import { AGENT_EVENT_HEARTBEAT_MS, isNestedToolExecutionEvent, isSystemMessageEvent } from "@/lib/agent-event-wire";
 import { applyToolUpdateDelta, rememberToolUpdateState, type ToolUpdateState } from "@/lib/tool-update-delta";
 import type { PayloadTruncation } from "@/lib/event-payload-limit";
-import type { AgentRunLiveness, AgentRunPhase } from "@/lib/agent-run-liveness";
+import type { AgentRunLiveness } from "@/lib/agent-run-liveness";
+import { isAgentProgressEvent } from "@/lib/agent-run-states";
+import {
+  isSameRunStall,
+  runStallFromLiveness,
+  runStallFromNotice,
+  type AgentRunStall,
+} from "@/lib/chat-run-stall";
 import { formatTurnDurationCompact } from "@/lib/turn-duration";
 import { getToolExecutionProgress } from "@/lib/tool-execution-progress";
 import { CODEMODE_TOOL_NAME, getCodemodeProgress } from "@/lib/codemode-view";
@@ -212,18 +219,11 @@ export type AgentPhase =
  * A run the server says is busy, that has produced no event of its own for a while, in a
  * phase where only a request the app cannot see inside is outstanding (lib/agent-run-liveness.ts).
  * It is the difference between "Waiting for model…" forever and a number the user can act on.
+ * Its clock — the silence's own start, and the rule that the announced length is a floor and
+ * never a verdict that outlives the silence — lives in lib/chat-run-stall.ts; this is the name
+ * the chat column and the Task Progress card import.
  */
-export interface AgentRunStall {
-  phase: AgentRunPhase;
-  noProgressMs: number;
-  at: number;
-  /**
-   * A shell command is running that no timeout will ever reach, so the silence has no
-   * bound. The status line says that, not the generic sentence: "no progress" alone does not
-   * tell the reader that waiting longer changes nothing and that Stop is the only end.
-   */
-  unboundedCommand?: boolean;
-}
+export type { AgentRunStall };
 
 export interface CompactResultInfo {
   reason: "manual" | "threshold" | "overflow" | "auto" | string;
@@ -668,8 +668,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   /**
    * A run the server reports busy with nothing arriving (lib/agent-run-liveness.ts). The
    * server owns the clock — it sees the SDK's events — and this is only its mirror: set by
-   * the `agent_stalled` event and by any state read that reports silence, cleared when a
-   * read says the run is moving again, when a run boundary passes, and on a session switch.
+   * the `agent_stalled` event and by any state read that reports silence, and cleared when
+   * an event says the run moved, when a read says it is moving again, when a run boundary
+   * passes, and on a session switch.
    */
   const [runStall, setRunStall] = useState<AgentRunStall | null>(null);
   /**
@@ -678,23 +679,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
    * client that reconnects mid-run learns the stall from `get_state` alone.
    */
   const syncRunStall = useCallback((state?: AgentStateResponse | null) => {
-    const liveness = state?.runLiveness;
-    if (!liveness || liveness.phase === "idle" || liveness.stalledMs <= 0) {
-      setRunStall((previous) => (previous === null ? previous : null));
-      return;
-    }
-    const next: AgentRunStall = {
-      phase: liveness.phase,
-      noProgressMs: liveness.stalledMs,
-      at: Date.now(),
-      unboundedCommand: liveness.unboundedCommand === true,
-    };
-    setRunStall((previous) => (
-      previous && previous.phase === next.phase && previous.noProgressMs === next.noProgressMs
-        && previous.unboundedCommand === next.unboundedCommand
-        ? previous
-        : next
-    ));
+    const next = runStallFromLiveness(state?.runLiveness, Date.now());
+    setRunStall((previous) => (isSameRunStall(previous, next) ? previous : next));
   }, []);
 
   /**
@@ -2259,6 +2245,15 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   });
 
   const handleAgentEvent = useCallback((event: AgentEvent) => {
+    // The server's notice measures a silence, and this stream is the fastest witness that the
+    // silence is over: the first token, tool event or turn boundary of a live turn drops the
+    // mirror here, without waiting for a state read to say it. A page that only ever printed
+    // the frame's frozen number could accuse a turn that started seconds ago with a wait from
+    // earlier in the same run — a steer, a drained queued prompt, a retry and a subagent
+    // report all continue one run with no new `agent_start` to reset the line.
+    if (isAgentProgressEvent(event)) {
+      setRunStall((previous) => (previous === null ? previous : null));
+    }
     switch (event.type) {
       case "connected": {
         dispatch({ type: "end" });
@@ -2317,13 +2312,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         // cases use keeps a late event from dressing up a settled session as working.
         if (!agentRunningRef.current) break;
         const noProgressMs = typeof event.noProgressMs === "number" && event.noProgressMs > 0 ? event.noProgressMs : 0;
-        const phase = (typeof event.phase === "string" ? event.phase : "waiting_model") as AgentRunPhase;
-        setRunStall({
-          phase,
-          noProgressMs,
-          at: Date.now(),
-          unboundedCommand: event.reason === "unbounded_command" || event.unboundedCommand === true,
-        });
+        setRunStall(runStallFromNotice(event, Date.now()));
         addNotice({
           type: "warning",
           message: t("chat.stalledNotice", { duration: formatTurnDurationCompact(noProgressMs, { withSeconds: true }) }),

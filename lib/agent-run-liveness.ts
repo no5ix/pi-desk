@@ -38,6 +38,16 @@
  *    replaces both (preferUserBashExtension in lib/project-command-env.ts).
  */
 
+import type { AgentRunPhase } from "./agent-run-states";
+
+export {
+  AGENT_RUN_PHASES,
+  AGENT_PROGRESS_EVENT_TYPES,
+  isAgentRunPhase,
+  isAgentProgressEvent,
+} from "./agent-run-states";
+export type { AgentRunPhase } from "./agent-run-states";
+
 /** How often the running watchdog looks at the clock while a run is active. */
 export const RUN_LIVENESS_TICK_MS = 15_000;
 
@@ -65,57 +75,6 @@ export const DEFAULT_RUN_STALL_ABORT_MS = 0;
 
 /** Node's `setTimeout`/`setInterval` ceiling; beyond it a timer fires immediately. */
 const MAX_TIMER_DELAY_MS = 2_147_483_647;
-
-/**
- * SDK events that prove a run moved. Lifecycle events (`agent_start`, `agent_end`,
- * `agent_settled`, `prompt_done`) are not here: they say a boundary happened, not that
- * work advanced, and `agent_end` in particular is followed by the post-run pipeline.
- * `heartbeat` is a transport keep-alive and is not an SDK event at all.
- */
-export const AGENT_PROGRESS_EVENT_TYPES: ReadonlySet<string> = new Set([
-  "message_start",
-  "message_update",
-  "message_end",
-  "tool_execution_start",
-  "tool_execution_update",
-  "tool_execution_end",
-  "bash_execution_start",
-  "bash_execution_update",
-  "bash_execution_end",
-  "turn_start",
-  "turn_end",
-  "compaction_start",
-  "compaction_end",
-  "branch_summary_start",
-  "branch_summary_end",
-  "auto_retry_start",
-  "auto_retry_end",
-  "summarization_retry_scheduled",
-  "summarization_retry_attempt_start",
-  "summarization_retry_finished",
-  "queue_update",
-]);
-
-/** True when an SDK event is evidence of progress. */
-export function isAgentProgressEvent(event: { type?: unknown }): boolean {
-  return typeof event.type === "string" && AGENT_PROGRESS_EVENT_TYPES.has(event.type);
-}
-
-/**
- * What a run is busy with, in the order the app reads it. The order matters: a tool call
- * runs *inside* a streaming model turn, so `tool` must win over `waiting_model`, and an
- * unanswered extension dialog parks the run on a promise only a person can settle.
- */
-export type AgentRunPhase =
-  | "idle"
-  | "awaiting_input"
-  | "bash"
-  | "tool"
-  | "compaction"
-  | "retry_backoff"
-  | "mcp_wait"
-  | "waiting_model"
-  | "prompt_admission";
 
 export interface AgentRunFlags {
   running: boolean;
@@ -370,7 +329,14 @@ export interface AgentRunLiveness {
   /** The last progress event of the current run; null while nothing runs. */
   lastProgressAt: number | null;
   noProgressMs: number;
-  /** The notice has been sent for this run, and said how much silence it saw. */
+  /**
+   * The silence the notice currently in force reported, 0 for none.
+   *
+   * It is the silence's, not the run's: an SDK event saying work advanced drops it back to
+   * `0`, so a state read never dresses a moving turn as the run that went quiet an hour ago,
+   * and a run that goes quiet again is noticed on the new clock. The live silence is
+   * `noProgressMs` — this field only says a notice is outstanding, and with what number.
+   */
   stalledMs: number;
   noticeMs: number;
   abortMs: number;

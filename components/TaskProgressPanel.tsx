@@ -12,6 +12,8 @@ import {
   type TaskStatus,
 } from "@/lib/task-tracker/plan";
 import { initialTaskPlanFold, taskPlanFoldStep } from "@/lib/task-tracker/fold";
+import { useElapsedSince } from "@/hooks/useElapsedSince";
+import { stalledForMs } from "@/lib/chat-run-stall";
 import type { AgentRunStall } from "@/hooks/useAgentSession";
 
 /** The same chevron the turn's "Edited files" header uses: it points right folded
@@ -97,6 +99,31 @@ function durationLabel(ms: number): string {
   const minutes = Math.floor(seconds / 60);
   if (minutes < 60) return `${minutes}m ${seconds % 60}s`;
   return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+}
+
+/**
+ * The header's stall number, counted from the moment the silence began.
+ *
+ * The notice's number is the silence **as of the moment it was sent**. Painted as a constant,
+ * it is the report "no progress for 5min 9s" above a turn that started seconds ago — the
+ * number of a silence that ended when the run answered, never growing while a real one runs.
+ * This leaf counts from `stall.sinceAt`, with the announced length as its floor, and keeps the
+ * interval to itself so the card is not re-rendered once a second. The mirror it counts from
+ * is dropped by the hook the moment an event says the run moved, so a working conversation
+ * carries no stall number at all.
+ */
+function StallDuration({ stall }: { stall: AgentRunStall }) {
+  const silenceMs = useElapsedSince(stall.sinceAt);
+  const ms = stalledForMs(stall, silenceMs);
+  return (
+    <span
+      className="task-progress-stall-duration"
+      role="status"
+      title={`No progress for ${durationLabel(ms)} during ${stall.phase.replaceAll("_", " ")}. The existing Stop control remains available.`}
+    >
+      {durationLabel(ms)}
+    </span>
+  );
 }
 
 /** The row's accessible name and pointer tip: the state's words, which the mark paints and the row
@@ -470,15 +497,7 @@ export function TaskProgressPanel({
                 run last moved ride right after the fraction, in the danger ink. The phase and
                 what ends the run stay in the tooltip — the band says how long, the card's Stop
                 control is the verb. */}
-            {stall && (
-              <span
-                className="task-progress-stall-duration"
-                role="status"
-                title={`No progress for ${durationLabel(stall.noProgressMs)} during ${stall.phase.replaceAll("_", " ")}. The existing Stop control remains available.`}
-              >
-                {durationLabel(stall.noProgressMs)}
-              </span>
-            )}
+            {stall && <StallDuration stall={stall} />}
           </span>
           <span className="task-progress-heading-meta">
             {blockedCount > 0 && <span className="task-progress-blocked-count">{blockedCount} blocked</span>}

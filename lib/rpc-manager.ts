@@ -848,7 +848,15 @@ export class AgentSessionWrapper {
    */
   private readonly livenessNoticeOverride: number | null;
   private readonly livenessToolNoticeOverride: number | null;
-  // The silence the `agent_stalled` notice of this run reported, 0 for none sent.
+  /**
+   * The silence the `agent_stalled` notice currently in force reported, 0 for none sent.
+   *
+   * It belongs to a silence, not to a run: a progress event drops it back to 0, so the
+   * watchdog announces each silence once and never keeps a state read repeating the number of
+   * a wait that ended — the report "no progress for 5min 9s" printed above a turn that started
+   * seconds ago. A run continued by a steer, a drained queued prompt, a retry or a subagent
+   * report has no second `agent_start`, so this reset is what separates its turns.
+   */
   private stallNotifiedMs = 0;
   // The liveness layer's `unboundedCommand` fact as of the notice that opened the escalation. The
   // supervisor's stop is offered on this record and never re-derived: `toolWatch()` answers for the instant
@@ -1579,7 +1587,17 @@ export class AgentSessionWrapper {
       this.lastEventAt = Date.now();
       // SSE heartbeats are this app's own timer and never reach here; only SDK events
       // do, and only the ones that say work advanced count as progress.
-      if (isAgentProgressEvent(event)) this.lastProgressAt = Date.now();
+      if (isAgentProgressEvent(event)) {
+        this.lastProgressAt = Date.now();
+        // A notice measured a silence, not a run. The moment the run moves, that silence is
+        // over: the number it printed stops being news, the state read stops carrying it, and
+        // a fresh silence in the same run earns a notice of its own. A run continued by a
+        // steer, a drained queued prompt, an auto-retry or a subagent report emits no second
+        // `agent_start`, so this is the only place its turns are told apart — and the report
+        // this answers is "no progress for 5min 9s" printed above a turn that started seconds
+        // ago, the number of a wait the reader had already left behind.
+        this.stallNotifiedMs = 0;
+      }
       if (event.type === "agent_start") {
         // A run that starts in the moment after the extension reported a task settling, with no
         // request of this conversation behind it, is the extension handing in its result: the card

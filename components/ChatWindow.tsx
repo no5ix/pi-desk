@@ -36,8 +36,8 @@ import { TASK_TRACKER_WIDGET_KEY, freshestTaskPlan, parseTaskPlanLines, subagent
 import { AnsiText } from "./AnsiText";
 import { useI18n } from "@/hooks/useI18n";
 import { useIsMobile } from "@/hooks/useIsMobile";
-import { phaseLabel } from "@/lib/chat-phase-label";
-import { useAgentSession, type AgentEndInfo, type AgentRunStall, type NoticeItem } from "@/hooks/useAgentSession";
+import { WorkingPhaseLabel } from "./WorkingPhaseLabel";
+import { useAgentSession, type AgentEndInfo, type NoticeItem } from "@/hooks/useAgentSession";
 import { useDragDrop } from "@/hooks/useDragDrop";
 import { useOverlayScrollbars } from "@/hooks/useOverlayScrollbar";
 import { useArtifactPublisher } from "@/hooks/useArtifactPublisher";
@@ -2813,7 +2813,9 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
 
             {agentRunning && !hasStreamingContent && (agentPhase || isCompacting) && (
               <div className={`break-words py-2 text-[13px] text-text-muted${runStall ? " chat-phase-stalled" : ""}`}>
-                <span className="animate-[pulse_1.5s_infinite]">{phaseLabel(agentPhase, t, isCompacting, 0, runStall)}</span>
+                <span className="animate-[pulse_1.5s_infinite]">
+                  <WorkingPhaseLabel phase={agentPhase} isCompacting={isCompacting} stall={runStall} t={t} />
+                </span>
               </div>
             )}
 

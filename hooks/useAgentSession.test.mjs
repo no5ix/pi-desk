@@ -6,6 +6,7 @@ const jitiSource = async (url) => (await readFile(url, "utf8")).replace(/\r\n/g,
 const source = await jitiSource(new URL("./useAgentSession.ts", import.meta.url));
 const chatWindowSource = await jitiSource(new URL("../components/ChatWindow.tsx", import.meta.url));
 const phaseLabelSource = await jitiSource(new URL("../lib/chat-phase-label.ts", import.meta.url));
+const workingPhaseLabelSource = await jitiSource(new URL("../components/WorkingPhaseLabel.tsx", import.meta.url));
 const chatInputSource = await jitiSource(new URL("../components/ChatInput.tsx", import.meta.url));
 const composerPlusMenuSource = await jitiSource(new URL("../components/ComposerPlusMenu.tsx", import.meta.url));
 const messageViewSource = await jitiSource(new URL("../components/MessageView.tsx", import.meta.url));
@@ -436,10 +437,21 @@ test("delegates event stream readiness and hides an empty agent phase", () => {
   assert.match(chatWindowSource, /agentRunning && !hasStreamingContent && \(agentPhase \|\| isCompacting\)/);
   // Compaction is what the user needs to know while a turn is being compacted, so it is
   // forwarded to the label instead of letting the stream phase read as a hang.
-  assert.match(chatWindowSource, /phaseLabel\(agentPhase, t, isCompacting, 0, runStall\)/);
+  assert.match(chatWindowSource, /<WorkingPhaseLabel phase=\{agentPhase\} isCompacting=\{isCompacting\} stall=\{runStall\} t=\{t\} \/>/);
+  // The label is a leaf that counts the silence from its own start, and the interval is its
+  // own: the server's number is the silence **at the moment the notice was sent**, and a page
+  // that painted it frozen kept accusing a live turn with a wait the run had left behind
+  // ("no progress for 5min 9s" above a turn that started seconds ago), while a real silence
+  // never grew. A per-second tick that re-rendered ChatWindow would re-render the transcript.
+  assert.match(workingPhaseLabelSource, /useElapsedSince\(stall \? stall\.sinceAt : null\)/);
+  assert.match(workingPhaseLabelSource, /stalledForMs\(stall, silenceMs\)/);
+  assert.match(workingPhaseLabelSource, /phaseLabel\(phase, t, isCompacting, queuedCount, shown\)/);
+  assert.doesNotMatch(chatWindowSource, /useElapsedSince/, "the tick is the leaf's, never the chat column's");
   // A run the server says is silent is shown as one: the stall rides the same label, and the
   // line wears the stalled class so the running pulse stops.
   assert.match(chatWindowSource, /runStall \? " chat-phase-stalled" : ""/);
+  assert.match(chatWindowSource, /className="animate-\[pulse_1\.5s_infinite\]">\s*<WorkingPhaseLabel/,
+    "the pulse span stays the label's parent, so .chat-phase-stalled > span still stops the breathing");
   assert.match(phaseLabelSource, /if \(stall\) \{/);
   assert.match(phaseLabelSource, /chat\.stalledModel/);
   assert.match(source, /staleAfterMs: EVENT_STREAM_STALE_AFTER_MS/);
@@ -1021,6 +1033,18 @@ test("shows a run the server says has stopped, and clears it at every run bounda
   assert.match(source, /const \[runStall, setRunStall\] = useState<AgentRunStall \| null>\(null\)/);
   assert.match(eventSource, /case "agent_stalled":/, "the event must have a case, or the wire forwards it into silence");
   assert.match(eventSource, /chat\.stalledNotice/, "the notice is what makes a user press Stop");
+
+  // The mirror is the silence, taken from the wire with its start (lib/chat-run-stall.ts):
+  // a state read reports the silence **now**, and the first event that says the run moved
+  // clears the line without waiting for a read. A run continued by a steer, a drained queued
+  // prompt, a retry or a subagent report has no second `agent_start` to reset the line, so
+  // the progress rule is the only thing that tells its turns apart.
+  assert.match(source, /runStallFromLiveness\(state\?\.runLiveness, Date\.now\(\)\)/);
+  assert.match(eventSource, /setRunStall\(runStallFromNotice\(event, Date\.now\(\)\)\)/);
+  assert.match(eventSource, /if \(isAgentProgressEvent\(event\)\) \{\s*setRunStall\(\(previous\) => \(previous === null \? previous : null\)\);/,
+    "a live turn's own token drops the stall, on the same rule the watchdog counts by");
+  assert.match(source, /isSameRunStall\(previous, next\) \? previous : next/,
+    "the read's mirror is identity-compared, so a reconciliation costs no re-render");
 
   // Every boundary that ends a run drops the stall, so a finished session never reads as stuck.
   const settledSource = source.slice(source.indexOf('case "agent_start"'), source.indexOf('case "prompt_error"'));

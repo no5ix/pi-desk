@@ -32,13 +32,15 @@ export function runStatePhase(prev: AgentPhase, isStreaming: boolean): AgentPhas
  * words, so a user reads *what* is silent — and a command nothing will ever stop says so,
  * because "no progress" alone does not tell a reader that waiting longer changes nothing.
  * A run that is streaming, compacting, or waiting on a person is never described this way.
+ * A phase this build does not know gets the bare clock: the number is a fact, the naming of
+ * what is silent is not.
  */
 export function phaseLabel(
   phase: AgentPhase,
   t: Translate,
   isCompacting?: boolean,
   queuedCount = 0,
-  stall?: { phase: AgentRunPhase; noProgressMs: number; unboundedCommand?: boolean } | null,
+  stall?: { phase: AgentRunPhase | "unknown"; noProgressMs: number; unboundedCommand?: boolean } | null,
 ): string | null {
   if (isCompacting) return queuedCount > 0 ? t("chat.compactingQueued", { count: queuedCount }) : t("chat.compacting");
   if (stall) {

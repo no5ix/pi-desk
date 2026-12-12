@@ -373,7 +373,11 @@ separates that from a slow request; **the run's own events do**, and only they a
 
 - **Progress** is an SDK event in `AGENT_PROGRESS_EVENT_TYPES` (message, tool, bash, compaction,
   retry, turn). `agent_start` / `agent_end` / `agent_settled` / `prompt_done` are boundaries, not
-  progress, and a heartbeat is a transport keep-alive that counts nowhere.
+  progress, and a heartbeat is a transport keep-alive that counts nowhere. The set and the phase
+  list live in **`lib/agent-run-states.ts`** — the shared, environment-free vocabulary the page
+  imports too, so the browser clears a silence by the same rule the watchdog measures it by (the
+  watchdog's file resolves thresholds from `process.env` at load and has no business in a client
+  bundle; it re-exports all of this, and server imports stay where they are).
 - **Phase** (`agentRunPhase`) is read from the wrapper's live flags: `awaiting_input` (a blocking
   extension dialog), `bash`, `tool`, `compaction`, `retry_backoff`, `mcp_wait`, `waiting_model`,
   `prompt_admission`. A tool outranks the streaming turn it lives in; a dialog outranks everything.
@@ -382,13 +386,28 @@ separates that from a slow request; **the run's own events do**, and only they a
   dialog and a subagent's report are untouched however long they last — their length is not
   evidence of a hang, and a command is bounded by its own timeout (next section).
 - After `PI_WEB_RUN_STALL_NOTICE_MS` (default 5 min) of silence the wrapper emits
-  **`agent_stalled`** `{ phase, noProgressMs, at }` once per run and logs a `console.warn`. The wire
-  forwards it (whitelist-by-omission), `useAgentSession` mirrors it into `runStall`, and the
-  composer's status line names the phase with the silence attached (`chat.stalledModel` …) in the
-  palette's warning ink with the running pulse stopped (`.chat-phase-stalled`). It is cleared at
-  `agent_start`, `agent_end`, `agent_settled`, `prompt_done` and on a session switch, and a state
-  read that reports movement clears it — so a reconnecting page learns the stall from
-  `get_state.runLiveness` alone. It changes no run state and emits no lifecycle event.
+  **`agent_stalled`** `{ phase, noProgressMs, at }` and logs a `console.warn`: **once per
+  silence**, not once per run. The clock is `lastProgressAt`, and a progress event drops
+  `stallNotifiedMs` back to `0`, so a run that goes quiet again is noticed on the new silence. A
+  steer, a drained queued prompt, an auto-retry and a subagent report all continue one run with no
+  second `agent_start`, and "once per run" left every later turn of a long run wearing the first
+  silence's number — the report "the running session displays *no progress for 5min 9s*, but this
+  turn did not wait that long; a previous one did". `get_state.runLiveness.stalledMs` is that
+  notice's number and falls to `0` with it, so a state read never dresses a moving turn as stuck,
+  and `noProgressMs` stays the live silence.
+  The wire forwards the frame (whitelist-by-omission) and `useAgentSession` mirrors it into
+  `runStall` as a **start** — phase, the announced length as a floor, `sinceAt` on the device's own
+  clock (`lib/chat-run-stall.ts`) — and the status line names the phase with the silence attached
+  (`chat.stalledModel` …) in the palette's warning ink with the running pulse stopped
+  (`.chat-phase-stalled`). The number is counted **from `sinceAt`** by the leaf that owns the
+  one-second tick (`components/WorkingPhaseLabel.tsx`, and the Task Progress card's
+  `StallDuration`): a frozen frame number is the same accusation for an hour and never grows over a
+  silence that is, and the tick belongs to the leaf, never to `ChatWindow` (`TopbarElapsed`'s rule).
+  The mirror is cleared by the run's first **progress event** — without waiting for a read — by a
+  state read with no notice in force, at `agent_start`, `agent_end`, `agent_settled`,
+  `prompt_done`, and on a session switch, so a reconnecting page learns the stall from
+  `get_state.runLiveness` alone and a working turn carries no number at all. It changes no run state
+  and emits no lifecycle event.
 - `PI_WEB_RUN_STALL_ABORT_MS` (default **0** — off) additionally stops the run through the session's
   own `abort` command, i.e. the browser's Stop: the composer outbox pauses, parked prompts return,
   extension UI unwinds, the SDK's own `agent_end`/`agent_settled` close the run, and exactly one
@@ -403,10 +422,14 @@ a ready stream that delivered nothing at all for three heartbeats is dead (half-
 that dropped it, a phone whose tab the browser froze — `EventSource` reports none of those), so it
 reconnects and re-snapshots. The 15 s reconciliation stays the net for missed terminal events.
 
-Pinned by `lib/agent-run-liveness.test.mjs` (phases, progress, thresholds, one-escalation) and
+Pinned by `lib/agent-run-liveness.test.mjs` (phases, progress, thresholds, one-escalation),
+`lib/agent-run-states.test.mjs` (one progress rule for server and page, every phase nameable, no
+`process.env` in a module the browser imports), `lib/chat-run-stall.test.mjs` (the mirror as a
+silence's start, the announced length as a floor, a read with no notice in force is no stall) and
 `lib/rpc-manager-run-liveness.test.mjs` (normal run, hung request, six hours of streaming, an
 hour-long tool, a parked dialog, the opt-in stop and the run after it, a lost `agent_end`, a lost
-`agent_settled`, late events, Stop mid-request, a compaction).
+`agent_settled`, late events, Stop mid-request, a compaction, a run that **resumes** and is no
+longer reported by the silence that ended, and a run that goes quiet again on its own clock).
 
 ## Commands are bounded (`lib/command-timeout.ts`, `lib/project-command-env.ts`)
 
