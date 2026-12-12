@@ -414,10 +414,16 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
   playDoneSoundRef.current = playDoneSound;
   const soundEnabledRef = useRef(soundEnabled);
   soundEnabledRef.current = soundEnabled;
+  const backgroundTasksRunningRef = useRef(backgroundTasksRunning);
+  backgroundTasksRunningRef.current = backgroundTasksRunning;
   const extensionDialogShownRef = useRef(false);
   const wrappedOnAgentEnd = useCallback((end: AgentEndInfo) => {
     // A stopped run did not finish anything: no completion sound (pi's `agent_settled.aborted`).
-    if (!end.aborted && completionNotificationsEnabled && soundEnabledRef.current) {
+    // A run that ends while this conversation's background tasks are still running announces
+    // nothing on its own — the server keeps the notice until the conversation goes quiet
+    // (lib/task-completion-server.ts, `holdRunEnd`) — and the tone belongs to a delivered
+    // notification (web push, ntfy, the server's own notice), so it stays silent too.
+    if (!end.aborted && completionNotificationsEnabled && soundEnabledRef.current && backgroundTasksRunningRef.current === 0) {
       playDoneSoundRef.current();
     }
     // The chat's own end-of-run work (refresh, session hydrate). Nothing here raises a
