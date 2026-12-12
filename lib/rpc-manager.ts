@@ -5814,7 +5814,7 @@ async function runSupervisorEvaluator(
       "",
       "## Current response contract (authoritative; overrides any earlier response format in this evaluator session)",
       "Return exactly one JSON object. CONTINUE: {\\\"decision\\\":\\\"CONTINUE\\\",\\\"note\\\":\\\"One concise sentence explaining why no intervention is needed.\\\"}. Do not include prompt, instruction, or advice.",
-      "BLOCKED: {\\\"decision\\\":\\\"BLOCKED\\\",\\\"prompt\\\":\\\"One complete paragraph with the worker's concrete next instruction.\\\",\\\"note\\\":\\\"A concise assessment of why intervention is needed.\\\"}. For a stalled run that must be ended, also include \\\"intervention\\\":\\\"stop_run\\\"; otherwise use \\\"intervention\\\":\\\"none\\\".",
+      "BLOCKED: {\\\"decision\\\":\\\"BLOCKED\\\",\\\"prompt\\\":\\\"One complete paragraph with the worker's concrete next instruction.\\\",\\\"note\\\":\\\"Exactly two concise sentences explaining why intervention is needed.\\\"}. For a stalled run that must be ended, also include \\\"intervention\\\":\\\"stop_run\\\"; otherwise use \\\"intervention\\\":\\\"none\\\".",
       "The prompt is delivered only for BLOCKED. The note is displayed in the supervisor notice for both decisions and is never forwarded as a worker prompt.",
       ...testJudgeBriefLines(test.mode, test.testTimeoutMs),
     ].join("\n");
