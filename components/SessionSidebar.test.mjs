@@ -53,6 +53,31 @@ test("streams running sessions on the browser's one shared app-events stream", (
   assert.match(source, /await loadSessions\(\);/);
 });
 
+test("a newly-running session never supersedes the initial summary scan", () => {
+  // Upstream PR #2068, adapted to the fork's SSE stream: while the first
+  // ?summary=1 fetch is in flight (bounded by INITIAL_SUMMARY_WAIT_MS so a
+  // stalled request cannot block the checks forever), the unlisted-running
+  // check takes no reload; the decision is the catalog helper's.
+  assert.match(source, /import \{ checkUnlistedRunningSessions \} from "\.\/session-catalog-helpers";/);
+  assert.match(source, /const initialSummaryInFlight = useCallback\(\(\) => \{\n\s*const startedAt = initialSummaryStartedAtRef\.current;\n\s*return startedAt !== null && Date\.now\(\) - startedAt < INITIAL_SUMMARY_WAIT_MS;\n\s*\}, \[\]\);/);
+  assert.match(source, /const unlistedCheck = checkUnlistedRunningSessions\(\{\n\s*summaryInFlight: initialSummaryInFlight\(\),\n\s*checkedAfterInitialLoad: checkedUnlistedAfterLoadRef\.current,/);
+  assert.match(source, /checkedUnlistedAfterLoadRef\.current = unlistedCheck\.nextCheckedAfterInitialLoad;/);
+  // The once-over-all-first-check flag starts unset, so a session that started
+  // during the fetch is caught when the summary settles, not only later ones.
+  assert.match(source, /const checkedUnlistedAfterLoadRef = useRef\(false\);/);
+  // The invalidation path in applyFrame shares the one bounded predicate.
+  assert.match(source, /if \(initialSummaryInFlight\(\)\) return;\n\s*\/\/ Another window\/process changed the list/);
+});
+
+test("the bounded running refetch waits for the initial summary", () => {
+  // The per-id refetch chase (RUNNING_REFETCH_MAX_ATTEMPTS) also answers missing
+  // rows: it must not consume its attempts (or start a competing scan) while the
+  // summary loads — the summary's rows answer moments after it settles.
+  const refetch = source.slice(source.indexOf("const RUNNING_REFETCH_MAX_ATTEMPTS"));
+  assert.match(refetch, /useEffect\(\(\) => \{[\s\S]*?if \(initialSummaryInFlight\(\)\) return;[\s\S]*?attempts\.set\(id,[\s\S]*?\+ 1\);/);
+  assert.match(refetch, /\}, \[runningSessionIds, allSessions, loadSessions, initialSummaryInFlight\]\);/);
+});
+
 test("re-adding an archived project restores it to the list", () => {
   assert.match(source, /const activateProject = useCallback\(\(cwd: string\) => \{\s*restoreProjectRoot\(projectRootFor\(cwd\) \?\? cwd\);/);
   // The add-project dialog is the only picker left in the sidebar.

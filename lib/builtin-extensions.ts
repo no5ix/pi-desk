@@ -461,6 +461,11 @@ export interface PiWebBuiltinExtensions {
   mcpHost: McpHost | undefined;
 }
 
+/** `builtin:codemode` as a normal session loads it: empty while the sandbox cannot run scripts. */
+function codemodeBuiltin(sandbox: BuiltinFeatureStatus): InlineExtension {
+  return builtin("codemode", sandbox.available ? createCodemodeExtension() : unavailableExtension);
+}
+
 /** The built-in extensions of a normal session and the host that feeds the MCP one. */
 export async function createPiWebBuiltinExtensions(
   options: PiWebBuiltinExtensionsOptions,
@@ -473,10 +478,22 @@ export async function createPiWebBuiltinExtensions(
   });
   return {
     extensions: [
-      builtin("codemode", sandbox.available ? createCodemodeExtension() : unavailableExtension),
+      codemodeBuiltin(sandbox),
       createTaskTrackerExtension(),
       ...extensions,
     ],
     mcpHost,
   };
+}
+
+/**
+ * A side chat's built-ins (ADR 0007): `codemode` alone, loaded as a normal session loads it,
+ * in the same place. Its `prepareLoadout` hook is part of what the parent sends (under
+ * `codemode.mode: "only"` it hides the direct tools' declarations from every request), so a
+ * side chat without it declared the tools codemode had hidden in the head and missed the
+ * parent's cache. No `tool-search` or `mcp`: a side chat connects no MCP server, and the
+ * session's `tools` allow-list keeps the registry to the side chat's own tools.
+ */
+export async function createSideChatBuiltinExtensions(): Promise<InlineExtension[]> {
+  return [codemodeBuiltin(await checkCodemodeSandbox())];
 }

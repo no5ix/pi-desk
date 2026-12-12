@@ -67,10 +67,17 @@ const ScheduledView = dynamic(() => import("./scheduled/ScheduledView").then((m)
 // The Resource dashboard is a page, so it is a chunk: Monaco's model registry and the runtime's
 // report are only pulled by the reader who opens it, never by the conversation's own bundle.
 const ResourceDashboard = dynamic(() => import("./resources/ResourceDashboard").then((m) => m.ResourceDashboard), { ssr: false });
+// The default-closed overlays and top-bar panels (upstream #2069): Settings drags in every
+// settings section (MCP config, editors, fonts), the trust dialog only exists when a fresh
+// folder needs trusting, and the system/tools panels a header button opens. None is painted
+// until opened, so none ships in the initial chunk.
+const SettingsPanel = dynamic(() => import("./SettingsPanel").then((m) => m.SettingsPanel), { ssr: false });
+const ProjectTrustDialog = dynamic(() => import("./ProjectTrustDialog").then((m) => m.ProjectTrustDialog), { ssr: false });
+const SystemPromptPanel = dynamic(() => import("./SystemPromptPanel").then((m) => m.SystemPromptPanel), { ssr: false });
+const ToolDefinitionsPanel = dynamic(() => import("./ToolDefinitionsPanel").then((m) => m.ToolDefinitionsPanel), { ssr: false });
 import { openFileTab, saveFileViewerState, setTabCompareSnapshot, setTabDraft, setTabDirty, setTabIndent, setTabLanguage } from "./file-tab-state";
-import { SettingsPanel } from "./SettingsPanel";
 import { keepDocumentTitle } from "@/lib/document-title";
-import { ProjectTrustDialog, type ProjectTrustFailure } from "./ProjectTrustDialog";
+import type { ProjectTrustFailure } from "./ProjectTrustDialog";
 import { BranchNavigator, hasSessionBranches } from "./BranchNavigator";
 import { TopbarElapsed } from "./TopbarElapsed";
 import { TopbarSupervisorSwitch } from "./TopbarSupervisorSwitch";
@@ -122,11 +129,9 @@ import {
 import { useDesktopWorkspaceTabs } from "@/hooks/useDesktopWorkspaceTabs";
 import { useWorkspaceAvailability } from "@/hooks/useWorkspaceAvailability";
 import { WindowControls, useDesktopChrome, useReportDesktopReady, useWindowDrag } from "./desktop";
-import { SystemPromptPanel } from "./SystemPromptPanel";
 import { usePopTransition, useShownWhileClosing } from "@/hooks/usePopTransition";
-import { ToolDefinitionsPanel } from "./ToolDefinitionsPanel";
 import { ExtensionStatusList, visibleExtensionStatuses } from "./ExtensionStatusLine";
-import { AgentSessionPanel } from "./AgentSessionPanel";
+import { AgentSessionPanel, sessionTitle } from "./AgentSessionPanel";
 import { SessionChatPanel } from "./SessionChatPanel";
 import { newTerminalTab, type TerminalTab } from "./terminal-tab-state";
 import { focusTerminalComposerFromTouch, focusTerminalInputFromTouch } from "@/lib/terminal-focus";
@@ -5847,7 +5852,11 @@ export function AppShell() {
                     };
                     const totalActiveMs = sessionStats.totalActiveMs ?? 0;
                     const ws = isChatWorkspaceActive ? null : selectedSession;
-                    const sessionRows = [
+                    // A fork links back to its origin while that session still exists.
+                    const forkOriginId = ws?.relation?.kind === "fork" ? ws.relation.originSessionId : undefined;
+                    const forkParent = forkOriginId ? sessionCatalog.find((s) => s.id === forkOriginId) : undefined;
+                    const sessionRows: { label: string; value: string; copyField: SessionCopyField | null; onOpen?: () => void }[] = [
+                       ...(forkParent ? [{ label: translate("session.forkedFrom"), value: sessionTitle(forkParent), copyField: null, onOpen: () => handleSelectSession(forkParent) }] : []),
                        ...(sessionStats.sessionName ? [{ label: translate("session.name"), value: sessionStats.sessionName, copyField: null }] : []),
                        { label: translate("session.file"), value: sessionStats.sessionFile ?? translate("session.inMemory"), copyField: "file" as const },
                        { label: translate("session.id"), value: sessionStats.sessionId, copyField: "id" as const },
@@ -5982,7 +5991,7 @@ export function AppShell() {
                     // value, in one cell: the card fills the conversation column, and a
                     // stretched value track would push the button to the far edge, far from
                     // the path it copies.
-                    const fieldSection = (title: string, rows: { label: string; value: string; copyField: SessionCopyField | null }[]) => (
+                    const fieldSection = (title: string, rows: { label: string; value: string; copyField: SessionCopyField | null; onOpen?: () => void }[]) => (
                       <div style={{ minWidth: 0 }}>
                         <div style={{ fontSize: "var(--fs-micro)", fontWeight: "var(--fw-bold)", color: "var(--text)", marginBottom: 6 }}>{title}</div>
                         <div style={{
@@ -6003,13 +6012,19 @@ export function AppShell() {
                                 marginBottom: isMobile ? 1 : 0,
                               }}>{row.label}</div>
                               <div style={{ display: "flex", gap: 8, alignItems: "flex-start", minWidth: 0 }}>
-                                <span style={{
-                                  color: "var(--text-muted)",
-                                  minWidth: 0,
-                                  overflowWrap: "anywhere",
-                                  wordBreak: "break-word",
-                                  whiteSpace: "normal",
-                                }}>{row.value}</span>
+                                {row.onOpen ? (
+                                  <button type="button" className="session-info-link" onClick={row.onOpen}>
+                                    {row.value}
+                                  </button>
+                                ) : (
+                                  <span style={{
+                                    color: "var(--text-muted)",
+                                    minWidth: 0,
+                                    overflowWrap: "anywhere",
+                                    wordBreak: "break-word",
+                                    whiteSpace: "normal",
+                                  }}>{row.value}</span>
+                                )}
                                 {row.copyField ? copyButton(row.copyField, row.value) : null}
                               </div>
                             </div>

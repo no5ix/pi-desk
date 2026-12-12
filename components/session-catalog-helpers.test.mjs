@@ -3,7 +3,7 @@ import test from "node:test";
 import { createJiti } from "jiti";
 
 const jiti = createJiti(import.meta.url, { tsconfigPaths: true });
-const { mergeCatalogRow } = await jiti.import("./session-catalog-helpers.ts");
+const { mergeCatalogRow, checkUnlistedRunningSessions } = await jiti.import("./session-catalog-helpers.ts");
 
 function row(overrides = {}) {
   return {
@@ -50,4 +50,93 @@ test("values the catalogue does carry always win", () => {
   assert.equal(merged.modified, "2026-06-01");
   assert.equal(merged.messageCount, 99);
   assert.deepEqual(merged.relation, { kind: "subagent", parentSessionId: "p1" });
+});
+
+test("checkUnlistedRunningSessions waits for initial summary load before checking running sessions", () => {
+  // 1. Cold load: summary still in flight (allSessions empty), the first frame sees A running.
+  //    A reload here would supersede the fast summary with a full scan.
+  const duringColdLoad = checkUnlistedRunningSessions({
+    summaryInFlight: true,
+    checkedAfterInitialLoad: false,
+    runningSessionIds: new Set(["A"]),
+    newlyRunningSessionIds: ["A"],
+    listedSessionIds: new Set(),
+  });
+  assert.deepEqual(duringColdLoad, { shouldReload: false, nextCheckedAfterInitialLoad: false });
+
+  // 2. Summary lands containing A -> no reload needed.
+  const landedWithA = checkUnlistedRunningSessions({
+    summaryInFlight: false,
+    checkedAfterInitialLoad: false,
+    runningSessionIds: new Set(["A"]),
+    newlyRunningSessionIds: [],
+    listedSessionIds: new Set(["A", "B"]),
+  });
+  assert.deepEqual(landedWithA, { shouldReload: false, nextCheckedAfterInitialLoad: true });
+
+  // 3. Summary lands missing A -> reload once, then stay quiet without looping.
+  const landedMissingA = checkUnlistedRunningSessions({
+    summaryInFlight: false,
+    checkedAfterInitialLoad: false,
+    runningSessionIds: new Set(["A"]),
+    newlyRunningSessionIds: [],
+    listedSessionIds: new Set(["B"]),
+  });
+  assert.deepEqual(landedMissingA, { shouldReload: true, nextCheckedAfterInitialLoad: true });
+
+  const afterReloadWait = checkUnlistedRunningSessions({
+    summaryInFlight: false,
+    checkedAfterInitialLoad: true,
+    runningSessionIds: new Set(["A"]),
+    newlyRunningSessionIds: [],
+    listedSessionIds: new Set(["B"]),
+  });
+  assert.deepEqual(afterReloadWait, { shouldReload: false, nextCheckedAfterInitialLoad: true });
+
+  // 4. Steady state: new unlisted running session C triggers reload.
+  const steadyNewUnlisted = checkUnlistedRunningSessions({
+    summaryInFlight: false,
+    checkedAfterInitialLoad: true,
+    runningSessionIds: new Set(["A", "C"]),
+    newlyRunningSessionIds: ["C"],
+    listedSessionIds: new Set(["A", "B"]),
+  });
+  assert.deepEqual(steadyNewUnlisted, { shouldReload: true, nextCheckedAfterInitialLoad: true });
+
+  // 5. Steady state: already-listed session B starts running -> no reload needed.
+  const steadyListed = checkUnlistedRunningSessions({
+    summaryInFlight: false,
+    checkedAfterInitialLoad: true,
+    runningSessionIds: new Set(["A", "B"]),
+    newlyRunningSessionIds: ["B"],
+    listedSessionIds: new Set(["A", "B"]),
+  });
+  assert.deepEqual(steadyListed, { shouldReload: false, nextCheckedAfterInitialLoad: true });
+});
+
+test("a failed initial summary stops the wait, so running sessions still get their rows", () => {
+  // A failed (or stalled-out) summary clears summaryInFlight with the check
+  // never taken: the next run reloads for the missing running session, once.
+  const afterFailure = checkUnlistedRunningSessions({
+    summaryInFlight: false,
+    checkedAfterInitialLoad: false,
+    runningSessionIds: new Set(["A", "B"]),
+    newlyRunningSessionIds: [],
+    listedSessionIds: new Set(),
+  });
+  assert.deepEqual(afterFailure, { shouldReload: true, nextCheckedAfterInitialLoad: true });
+});
+
+test("the first check after the summary catches sessions that started before any frame", () => {
+  // The summary's snapshot missed a session that began running during the fetch
+  // and no running frame named it as newly-running afterwards; the once-over-all
+  // first check still finds it.
+  const missed = checkUnlistedRunningSessions({
+    summaryInFlight: false,
+    checkedAfterInitialLoad: false,
+    runningSessionIds: new Set(["A", "X"]),
+    newlyRunningSessionIds: [],
+    listedSessionIds: new Set(["A"]),
+  });
+  assert.deepEqual(missed, { shouldReload: true, nextCheckedAfterInitialLoad: true });
 });

@@ -801,3 +801,49 @@ test("the two timestamps of a finished reply carry the full date, not only the c
   const duration = html.match(/class="message-turn-duration"[^>]*>([\s\S]*?)<\/span>/);
   assert.ok(duration && !duration[1].includes(year), "the length stays compact (${duration?.[1]})");
 });
+
+test("a tool card is neutral until its call has a final result, as pi's TUI pending box (upstream #2064)", () => {
+  const block = { type: "toolCall", toolCallId: "call-bash-state", toolName: "bash", input: { command: "sleep 5" } };
+  const message = { role: "assistant", provider: "anthropic", model: "claude-test", content: [block] };
+  const stateOf = (props) => {
+    const html = renderMessage(message, props);
+    return {
+      state: html.match(/data-tool-state="(\w+)"/)?.[1],
+      cls: html.match(/class="tool-call-card([^"]*)"/)?.[1],
+      html,
+    };
+  };
+  const output = (isError) => ({ role: "toolResult", toolCallId: block.toolCallId, toolName: "bash", content: [{ type: "text", text: "out" }], isError });
+
+  // No result yet and the run holds the call: a neutral pending band, never the
+  // success green.
+  const held = stateOf({ toolResults: new Map(), runningToolCallIds: new Set([block.toolCallId]), runActive: true, isLastRow: true });
+  assert.equal(held.state, "pending", "no result yet");
+  assert.match(held.cls, /is-pending/);
+  assert.match(held.html, /class="tool-call-name"/, "the name is carried by the state class");
+
+  // A shell's live output arrives as a partial result while the call still runs.
+  const partial = stateOf({ toolResults: new Map([[block.toolCallId, output(false)]]), runningToolCallIds: new Set([block.toolCallId]) });
+  assert.equal(partial.state, "pending", "a held call with a partial result is still running");
+  assert.match(partial.cls, /is-pending/);
+
+  // The live edge of an active run: no held set yet, but the row is the run's last.
+  const liveEdge = stateOf({ toolResults: new Map(), runActive: true, isLastRow: true });
+  assert.equal(liveEdge.state, "pending");
+
+  // The call ended with a result: the finished (success) look.
+  const done = stateOf({ toolResults: new Map([[block.toolCallId, output(false)]]) });
+  assert.equal(done.state, "done");
+  assert.equal(done.cls, "", "the finished card keeps the plain success class");
+
+  // A failed call stays prominent.
+  const failed = stateOf({ toolResults: new Map([[block.toolCallId, output(true)]]) });
+  assert.equal(failed.state, "error");
+  assert.match(failed.cls, /is-error/);
+
+  // A call in a run that ended without it: pi runs none of those, so it is
+  // aborted — distinguishable from both pending and failed.
+  const aborted = stateOf({ toolResults: new Map(), runActive: false });
+  assert.equal(aborted.state, "aborted");
+  assert.match(aborted.cls, /is-aborted/);
+});

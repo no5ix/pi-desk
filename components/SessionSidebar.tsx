@@ -54,6 +54,7 @@ import { getDesktopPlatform, type DesktopPlatform } from "@/lib/desktop-window";
 import { useWindowDrag } from "./desktop";
 import { ChatConfirmDialog } from "./ChatConfirmDialog";
 import { SessionSearch } from "./SessionSearch";
+import { checkUnlistedRunningSessions } from "./session-catalog-helpers";
 import { SidebarUnreadChip } from "./SidebarUnreadChip";
 import { ProjectViewMenu, type ProjectViewMode } from "./ProjectViewMenu";
 import { applySidebarFold, useProjectFold } from "@/lib/sidebar-fold-motion";
@@ -395,10 +396,19 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
   const liveSessionEpochRef = useRef<number | null>(null);
   const sessionLoadIdRef = useRef(0);
   // While the first summary list is in flight, the running stream must not take the
-  // unknown list version for an invalidation and supersede it with a full scan.
+  // unknown list version for an invalidation and supersede it with a full scan,
+  // and the newly-running check must not start a competing scan while it loads.
   // Bounded: a summary request that stalls (a dropped phone connection) must not
-  // keep the stream from loading the list forever.
+  // keep any of these checks from loading the list forever.
   const initialSummaryStartedAtRef = useRef<number | null>(null);
+  const initialSummaryInFlight = useCallback(() => {
+    const startedAt = initialSummaryStartedAtRef.current;
+    return startedAt !== null && Date.now() - startedAt < INITIAL_SUMMARY_WAIT_MS;
+  }, []);
+  // Flipped once after the initial summary settles: the first check afterwards
+  // looks at every running session (one may have started after the summary's
+  // snapshot), every check after that only at newly-running ones.
+  const checkedUnlistedAfterLoadRef = useRef(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selectedCwd, setSelectedCwd] = useState<string | null>(null);
@@ -785,9 +795,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
           && data.sessionListVersion !== sessionListVersionRef.current)) {
         // The first summary may still be in flight (a cold disk): its version is
         // unknown, not stale, so a full scan must not supersede it.
-        const summaryStartedAt = initialSummaryStartedAtRef.current;
-        const summaryInFlight = summaryStartedAt !== null && Date.now() - summaryStartedAt < INITIAL_SUMMARY_WAIT_MS;
-        if (summaryInFlight) return;
+        if (initialSummaryInFlight()) return;
         // Another window/process changed the list; reuse the invalidated
         // server cache instead of forcing a fresh scan.
         await loadSessions();
@@ -809,7 +817,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
     return () => {
       release();
     };
-  }, [loadSessions, noteRevision]);
+  }, [loadSessions, noteRevision, initialSummaryInFlight]);
 
   useEffect(() => {
     if (!projectMenu) return;
@@ -935,9 +943,16 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
         return next;
       });
     }
-    const hasUnlistedRunningSession = newlyRunning.some(
-      (id) => !allSessions.some((session) => session.id === id),
-    );
+    const listedSessionIds = new Set(allSessions.map((session) => session.id));
+    const unlistedCheck = checkUnlistedRunningSessions({
+      summaryInFlight: initialSummaryInFlight(),
+      checkedAfterInitialLoad: checkedUnlistedAfterLoadRef.current,
+      runningSessionIds,
+      newlyRunningSessionIds: newlyRunning,
+      listedSessionIds,
+    });
+    checkedUnlistedAfterLoadRef.current = unlistedCheck.nextCheckedAfterInitialLoad;
+    const hasUnlistedRunningSession = unlistedCheck.shouldReload;
     if (completedInBackground.length > 0 || hasUnlistedRunningSession) {
       loadSessions(false, true);
     }
@@ -960,7 +975,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
     }
 
     previousRunningSessionIdsRef.current = runningSessionIds;
-  }, [runningSessionIds, selectedSessionId, loadSessions, allSessions]);
+  }, [runningSessionIds, selectedSessionId, loadSessions, allSessions, initialSummaryInFlight]);
 
   // A session that just started running has no row yet: pi had not flushed it
   // to disk when the list was last fetched, and a session the runtime made for
@@ -973,6 +988,10 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
   const RUNNING_REFETCH_MAX_ATTEMPTS = 3;
   const refetchedRunningIdsRef = useRef<Map<string, number>>(new Map());
   useEffect(() => {
+    // The initial summary is answering the same question first: a scan started
+    // now would supersede it, and its rows answer any missing id moments after
+    // it settles (this effect re-runs on the new list).
+    if (initialSummaryInFlight()) return;
     const attempts = refetchedRunningIdsRef.current;
     // A session that stopped running is no longer a row to chase; drop its counter so the map
     // holds only live ids and a later run of the same session gets its attempts back.
@@ -985,7 +1004,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
     missing.forEach((id) => attempts.set(id, (attempts.get(id) ?? 0) + 1));
     // Forced: the row is missing precisely because a cached read answered without it.
     void loadSessions(false, true);
-  }, [runningSessionIds, allSessions, loadSessions]);
+  }, [runningSessionIds, allSessions, loadSessions, initialSummaryInFlight]);
 
   useEffect(() => {
     if (!selectedSessionId) return;

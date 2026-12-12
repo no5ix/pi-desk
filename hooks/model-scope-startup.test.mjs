@@ -33,7 +33,7 @@ test("new-session startup adopts server state only while explicit overrides are 
     /thinkingLevelOverrideRef\.current === selectedThinkingLevel/,
   );
   assert.match(ensureSource, /setLiveThinkingLevel\(asConcreteThinkingLevel\(result\.thinkingLevel\)\)/);
-  assert.match(ensureSource, /setNewSessionDefaultThinkingLevel\(asConcreteThinkingLevel\(result\.thinkingLevel\)\)/);
+  assert.match(ensureSource, /setDefaultThinkingLevel\(asConcreteThinkingLevel\(result\.thinkingLevel\)\)/);
 });
 
 test("model-list refresh does not overwrite a live session or explicit thinking override", () => {
@@ -47,6 +47,6 @@ test("model-list refresh does not overwrite a live session or explicit thinking 
     loadModelsSource,
     /thinkingLevelOverrideRef\.current === null/,
   );
-  assert.match(loadModelsSource, /setNewSessionDefaultThinkingLevel\(/);
+  assert.match(loadModelsSource, /setDefaultThinkingLevel\(/);
   assert.doesNotMatch(loadModelsSource, /setThinkingLevel\(/);
 });

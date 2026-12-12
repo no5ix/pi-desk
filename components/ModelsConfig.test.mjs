@@ -78,6 +78,29 @@ test("disabling the developer role writes an explicit false override", () => {
   );
 });
 
+test("Save refuses sampling params pi would refuse before writing models.json (#2007)", () => {
+  assert.match(source, /checkSamplingParams\(draft\);\s*const res = await fetch\("\/api\/models-config"/);
+  assert.match(source, /e instanceof SamplingParamsError/);
+  assert.match(source, /models\.samplingParamsInvalid" : "models\.samplingByLevelInvalid"/);
+});
+
+test("the sampling params fields show for OpenAI-compatible APIs or when already set (#2007)", () => {
+  const modelDetail = source.slice(
+    source.indexOf("function ModelDetail"),
+    source.indexOf("// ── OAuth detail"),
+  );
+  // pi sends sampling params only on openai-completions/responses and
+  // azure-openai-responses; a value already set stays editable, and the
+  // per-level field shows once models.json sets it.
+  assert.match(modelDetail, /samplingParamsApply\(model\.api \?\? provider\.api\) \|\| model\.samplingParams !== undefined/);
+  assert.match(modelDetail, /model\.samplingParamsByThinkingLevel !== undefined/);
+  assert.match(modelDetail, /<SamplingParamsEditor/);
+  assert.match(modelDetail, /set\("samplingParams", v\)/);
+  assert.match(modelDetail, /set\("samplingParamsByThinkingLevel", v\)/);
+  assert.match(modelDetail, /t\("models\.samplingSummary", \{ count: Object\.keys\(model\.samplingParams\)\.length \}\)/);
+  assert.match(modelDetail, /t\("models\.samplingByLevelSummary", \{ count: Object\.keys\(model\.samplingParamsByThinkingLevel\)\.length \}\)/);
+});
+
 test("editing a header preserves row order and stable identities", () => {
   const rows = [
     { id: 10, name: "X-First", value: "one" },

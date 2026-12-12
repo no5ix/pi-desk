@@ -4,8 +4,10 @@
  * `lib/session-fork.ts`) with three differences, all decided here: a
  * `pi-web:side` entry hides it in its parent's family, it keeps only the
  * parent's read-mostly built-in tools, and a hidden message marks where the
- * inherited history ends. The prompt is not touched, so providers with native
- * mid-conversation updates keep the cached prefix.
+ * inherited history ends. It loads pi-web's `codemode` built-in as its parent
+ * does (`createSideChatBuiltinExtensions()`), so a Code mode parent's
+ * declarations stay the same too. The prompt is not touched, so providers with
+ * native mid-conversation updates keep the cached prefix.
  */
 
 import { getCurrentTools } from "@earendil-works/pi-ai";
@@ -16,6 +18,14 @@ export const SIDE_META_TYPE = "pi-web:side";
 
 /** The tools a side chat may keep of its parent's. */
 export const SIDE_TOOLS: readonly string[] = ["read", "bash", "powershell", "grep", "find", "ls"];
+
+/**
+ * Code mode runs in a side chat when its parent ran it: its scripts call tools through
+ * pi's tool pipeline, so the session's allow-list bounds a script's calls as it bounds
+ * direct ones, and a tool the side chat does not run stays unregistered. Under
+ * `codemode.mode: "only"` it is the model's only way to reach the parent's tools.
+ */
+export const CODEMODE_TOOL = "codemode";
 
 /** What pi's default tools leave when a parent recorded no tools (older transcripts). */
 const SIDE_FALLBACK_TOOLS: readonly string[] = ["read", "bash"];
@@ -86,16 +96,18 @@ export function sideOwnEntries<T extends { timestamp?: string }>(entries: readon
 
 /**
  * A side chat's tools, which `startRpcSession()` passes as pi's allow-list, so
- * nothing else registers, every extension, MCP, Code mode and subagent tool
- * included: the ones its transcript gives it, a pin first, then the loadout pi
- * recorded, cut down to `SIDE_TOOLS`. Never more than the parent had, so a
- * Read-only parent stays without a shell. Reopening reads the same answer back
- * from the side chat's own transcript.
+ * nothing else registers, every extension, MCP and subagent tool included:
+ * the ones its transcript gives it, a pin first, then the loadout pi recorded,
+ * cut down to `SIDE_TOOLS`, plus `codemode` when the parent's recorded loadout
+ * has it and its scripts have one of those to call. Never more than the parent
+ * had, so a Read-only parent stays without a shell. Reopening reads the same
+ * answer back from the side chat's own transcript.
  */
 export function sideToolNames(
   pinned: readonly string[] | undefined,
   systemMessages: Parameters<typeof getCurrentTools>[0],
 ): string[] {
   const recorded = systemMessages.length > 0 ? getCurrentTools(systemMessages).map((tool) => tool.name) : undefined;
-  return (pinned ?? recorded ?? SIDE_FALLBACK_TOOLS).filter((name) => SIDE_TOOLS.includes(name));
+  const runnable = (pinned ?? recorded ?? SIDE_FALLBACK_TOOLS).filter((name) => SIDE_TOOLS.includes(name));
+  return runnable.length > 0 && recorded?.includes(CODEMODE_TOOL) ? [...runnable, CODEMODE_TOOL] : runnable;
 }
