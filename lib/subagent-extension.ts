@@ -471,6 +471,10 @@ export function createSubagentExtension(
           wait_timeout: waitTimeoutParameter(),
         }),
         async execute(_toolCallId, params, signal, _onUpdate, ctx) {
+          const parentSessionId = ctx?.sessionManager?.getSessionId?.();
+          const refreshParentSubagentWatch = () => {
+            if (parentSessionId) noteSupervisedSubagentProgress(parentSessionId);
+          };
           let run: SubagentRunInfo | null | undefined;
           if (params.wait) {
             const timeoutMs = waitTimeoutMs(params.wait_timeout);
