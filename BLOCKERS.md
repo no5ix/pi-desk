@@ -1,4 +1,10 @@
-# BLOCKERS — merged: `wt/dt1-left-right-independent` into `test-merge/test-merge-pi-desk-main`
+# BLOCKERS — mission: whole-project optimization (wt/optimization-whole-project)
+
+No unresolved mission blockers at start. (Worktree had no node_modules; installing with `npm run ci:safe`.) Content below inherited from other tasks.
+
+---
+
+# (Inherited) BLOCKERS — merged: `wt/dt1-left-right-independent` into `test-merge/test-merge-pi-desk-main`
 
 - **Two checks were already red at the target, and stay red.** Both are measured, not assumed:
   `hooks/usePopTransition.test.mjs` → "the popups route through the hook, and keep their node only

@@ -1,4 +1,25 @@
-# The scheduler outlives the web server
+# MISSION — comprehensive performance, reliability, architecture optimization
+
+Branch `wt/optimization-whole-project` · base `ccefe38e9742af4323af0b397c3ef6a8604a748c` · Node v24.22.1, Darwin arm64, npm 11.19.1.
+Baseline references (main checkout's long-lived processes, sampled at mission start): pi-desk-runtime 549 MB RSS, next-server 571 MB RSS.
+
+## Scope and acceptance criteria (five workstreams)
+
+- [ ] **P0 Supervisor/Evaluator/Coordinator** — full lifecycle audit; state ownership documented; confirmed races/state-leaks fixed at root cause; systematic event-sequence regression tests added and passing; no known reproducible critical lifecycle defect.
+- [ ] **P0 Task Progress panel** — data flow audited (single authoritative plan owner); completion/disconnect states correct; expand/collapse jitter root cause identified and fixed (single smooth animation, updates never restart it); render isolation improved; unit + e2e regression tests pass.
+- [ ] **P0 Streaming performance & memory** — streamed tokens update only the streaming surface (measured, not asserted); no unbounded server/client caches in touched paths; SSE queue bounds verified; runtime stays independent of web/browser lifecycle; focused memory-lifecycle tests pass.
+- [ ] **P1 Editor & filesystem** — autosave cannot write stale content over newer (sequence/etag guard verified by tests); Monaco/model lifecycle bounded; watcher storms and refetch duplication reduced; focused tests pass.
+- [ ] **P1 Architecture & diagnostics** — ownership map documented in docs; lightweight opt-in diagnostics exposed (server/runtime RSS, active sessions, stream queue depth, event rate) without new dependencies.
+
+## Rules of engagement
+Targeted tests only — never the full suite (AGENTS §3). No new heavyweight frameworks. Runtime independence and persisted-session compatibility preserved. Commits are per-workstream, pushed to `origin wt/optimization-whole-project`.
+
+## Inherited documents
+Everything below in this PLAN/PROGRESS/BLOCKERS/DECISIONS file is **inherited history from other branches/tasks** (scheduler-in-runtime, runtime-reinstall-safe, merge tasks). Preserved for history; superseded by the mission above.
+
+---
+
+# (Inherited) The scheduler outlives the web server
 
 Branch: `test-merge/test-merge-pi-desk-main` · base `1408e5f81afa8ed41c71c632a3cfd4f5730ea454`
 

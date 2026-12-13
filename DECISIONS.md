@@ -1,4 +1,10 @@
-# DECISIONS — the pi-desk runtime is a daemon: `npm ci` never stops it
+# DECISIONS — mission: whole-project optimization (wt/optimization-whole-project)
+
+Decision log starts empty; entries will be appended as fixes are taken. Content below inherited from other tasks.
+
+---
+
+# (Inherited) DECISIONS — the pi-desk runtime is a daemon: `npm ci` never stops it
 
 Branch `wt/runtime-reinstall-safe`, base `cf7450eef0fb41f81a7ecec01e6f139b4a9d79b4`.
 

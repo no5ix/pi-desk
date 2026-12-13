@@ -1,4 +1,10 @@
-# PROGRESS — the pi-desk runtime is a daemon: `npm ci` never stops it
+# PROGRESS — mission: whole-project optimization (wt/optimization-whole-project)
+
+Base `ccefe38e`. Status: Phase 1 (audit + baseline) in progress. Parallel read-only audits launched for supervisor, task progress, streaming/memory/editor. `npm run ci:safe` install running (worktree had no node_modules). All content below is inherited from other tasks (labelled there); preserved for history.
+
+---
+
+# (Inherited) PROGRESS — the pi-desk runtime is a daemon: `npm ci` never stops it
 
 Branch `wt/runtime-reinstall-safe`, base `cf7450eef0fb41f81a7ecec01e6f139b4a9d79b4`. Node `v24.22.1`,
 Darwin arm64, npm `11.19.1`. Level 2 — Focused (behaviour inversion in the runtime/supervisor/install
