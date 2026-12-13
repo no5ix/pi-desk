@@ -59,80 +59,6 @@ export function planNudgeDue(turnsSincePlanChange: number, nudgesSoFar: number):
   return turnsSincePlanChange >= planNudgeTurnThreshold(nudgesSoFar);
 }
 
-/**
- * A guaranteed starter plan to publish before the model begins a run.
- * Simple prompts get one step; complex prompts are decomposed into actionable steps.
- */
-function summarizeStarterPrompt(request: string): { title: string; taskTitle: string } {
-  const compact = request.replace(/\s+/g, " ").trim();
-  if (!compact) return { title: "New task", taskTitle: "Complete the requested task" };
-
-  // Common UI requests benefit from a short, topic-focused label rather than a copy of
-  // the user's full instruction (which often includes execution directives and a checklist).
-  if (/task progress/i.test(compact) && /hover/i.test(compact)) {
-    return {
-      title: "Task Progress hover styling",
-      taskTitle: /header/i.test(compact) && /task row|every task row/i.test(compact)
-        ? "Update header and task-row hover states"
-        : "Refine Task Progress hover states",
-    };
-  }
-
-  // Preserve concise prompts as authored. Long prompts and checklists get a stable,
-  // readable starter label; the model can replace it with a richer plan when needed.
-  const hasChecklist = /(?:^|\n)\s*(?:\d+[.)]|[-*])\s/m.test(request);
-  if (compact.length <= 72 && !hasChecklist) {
-    return { title: compact, taskTitle: "Implement the requested change" };
-  }
-
-  const hasUiScope = /\b(ui|interface|button|panel|header|style|layout)\b/i.test(compact);
-  const hasFixIntent = /\b(fix|bug|broken|error|issue)\b/i.test(compact);
-  return {
-    title: hasUiScope ? "Requested UI refinements" : hasFixIntent ? "Requested bug fix" : "Requested changes",
-    taskTitle: hasUiScope ? "Apply the requested UI changes" : hasFixIntent ? "Resolve the reported issue" : "Implement the requested changes",
-  };
-}
-
-function starterTasksForPrompt(request: string, fallbackTitle: string): TaskPlanItem[] {
-  // Preserve explicit user checklists as the initial plan. This is host-side
-  // decomposition, so the panel is multi-step even if the model overlooks
-  // the instruction to call update_plan before its first tool.
-  const checklist = request.split(/\r?\n/)
-    .map((line) => line.match(/^\s*(?:\d+[.)]|[-*])\s+(.+?)\s*$/)?.[1]?.trim())
-    .filter((line): line is string => Boolean(line))
-    .slice(0, 8);
-
-  if (checklist.length >= 2) {
-    return checklist.map((title, index) => ({
-      id: "step-" + (index + 1),
-      title: title.replace(/^\*\*(.+)\*\*$/, "$1").slice(0, 240),
-      status: index === 0 ? "in_progress" : "pending",
-    }));
-  }
-
-  const compact = request.replace(/\s+/g, " ").trim();
-  const complex = compact.length >= 180
-    || /\b(and then|in addition|additionally|multiple|several|end-to-end|across the|both .{1,50} and)\b/i.test(compact);
-  if (complex) {
-    return [
-      { id: "inspect", title: "Inspect the relevant code and identify the required changes", status: "in_progress" },
-      { id: "implement", title: "Implement the requested changes", status: "pending" },
-      { id: "verify", title: "Review the implementation and verify the expected behavior", status: "pending" },
-    ];
-  }
-
-  return [{ id: "request", title: fallbackTitle, status: "in_progress" }];
-}
-
-export function createStarterTaskPlan(prompt: unknown, now = Date.now()): TaskPlan {
-  const request = typeof prompt === "string" ? prompt.trim() : "";
-  const summary = summarizeStarterPrompt(request);
-  return createTaskPlan({
-    title: summary.title,
-    tasks: starterTasksForPrompt(request, summary.taskTitle),
-  }, now);
-}
-
 function normalizeTaskPlanStaleness(stale: TaskPlanStaleness | null | undefined): TaskPlanStaleness | undefined {
   if (!stale || typeof stale !== "object") return undefined;
   const turns = Number.isFinite(stale.turns) ? Math.max(0, Math.floor(stale.turns)) : -1;
@@ -172,12 +98,7 @@ export function createTaskPlan(input: {
   if (tasks.filter((task) => task.status === "in_progress").length > 1) {
     throw new Error("Only one task can be in progress at a time.");
   }
-  // A plan with pending work must always identify the next task. Repair legacy/model-authored
-  // all-pending plans deterministically; blocked tasks remain blocked and completed tasks stay done.
-  if (!tasks.some((task) => task.status === "in_progress")) {
-    const firstPending = tasks.find((task) => task.status === "pending");
-    if (firstPending) firstPending.status = "in_progress";
-  }
+  // Statuses are the model's explicit claims. Never promote pending work or infer an active task.
   const stale = normalizeTaskPlanStaleness(input.stale);
   const revision = Number.isSafeInteger(input.revision) && (input.revision ?? 0) > 0
     ? input.revision!
@@ -354,20 +275,9 @@ export function advanceTaskPlan(plan: TaskPlan, now = Date.now()): TaskPlan | nu
   }, now);
 }
 
-/**
- * The row the plan itself says the run is on: the `in_progress` task; failing that, the row after
- * the last completed one; `-1` when every row is accounted for, because a finished plan has no
- * row to dot.
- */
+/** Only the row explicitly marked in_progress by the model is active. */
 export function taskPlanActiveIndex(plan: TaskPlan): number {
-  const inProgress = plan.tasks.findIndex((task) => task.status === "in_progress");
-  if (inProgress >= 0) return inProgress;
-  let lastCompleted = -1;
-  for (let index = 0; index < plan.tasks.length; index += 1) {
-    if (plan.tasks[index].status === "completed") lastCompleted = index;
-  }
-  if (lastCompleted === plan.tasks.length - 1) return -1;
-  return lastCompleted + 1;
+  return plan.tasks.findIndex((task) => task.status === "in_progress");
 }
 
 /**
