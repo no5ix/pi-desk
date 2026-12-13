@@ -361,8 +361,6 @@ export function TaskProgressPanel({
   subagents = [],
   stall = null,
   runActive = false,
-  onSavePlan,
-  canEditPlan = true,
   onOpenGit,
 }: {
   lines: string[];
