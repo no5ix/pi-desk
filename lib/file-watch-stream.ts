@@ -91,6 +91,86 @@ function watchKey(entry: FileWatchEntry): string {
   return `${entry.sessionId ?? ""}\u0000${entry.filePath}`;
 }
 
+/**
+ * The directory watchers are shared across streams, keyed by the directory.
+ *
+ * Each stream used to open its own `fs.watch` per watched entry: the same file open in
+ * two viewers (two entries, one leader stream) took two kernel watchers on one
+ * directory, and every stream on a machine paid one watcher per file it watched. The
+ * kernel fd limit and the per-platform watcher backends (kqueue, inotify, FSEvents)
+ * make that the first thing to run out under many tabs. One shared watcher per
+ * directory fans out to the streams' per-entry checks; a stream releases its handler
+ * when it closes, and the last release closes the watcher.
+ *
+ * The signatures, the `seen` baselines and the frames stay per stream: a stream's
+ * answer is built from what *that* stream last reported, and the shared watcher only
+ * says "look at this file now".
+ */
+interface SharedDirectoryHandler {
+  filePath: string;
+  /** The watcher says this file may have moved: the stream compares signatures and sends. */
+  fire: () => void;
+  /** The watcher died (the directory moved away, the backend failed): the stream ends and reconnects. */
+  fail: () => void;
+}
+interface SharedDirectoryWatch {
+  watcher: fs.FSWatcher;
+  handlers: Map<string, SharedDirectoryHandler>;
+}
+const SHARED_DIRECTORY_WATCHERS: symbol = Symbol.for("pi-desk:file-watch-directory-watchers");
+function sharedDirectoryWatches(): Map<string, SharedDirectoryWatch> {
+  const existing = (globalThis as Record<symbol, unknown>)[SHARED_DIRECTORY_WATCHERS];
+  if (existing instanceof Map) return existing as Map<string, SharedDirectoryWatch>;
+  const created = new Map<string, SharedDirectoryWatch>();
+  (globalThis as Record<symbol, unknown>)[SHARED_DIRECTORY_WATCHERS] = created;
+  return created;
+}
+function acquireDirectoryWatch(dir: string, key: string, handler: SharedDirectoryHandler): () => void {
+  const registry = sharedDirectoryWatches();
+  let shared = registry.get(dir);
+  if (!shared) {
+    const created: SharedDirectoryWatch = { watcher: null as unknown as fs.FSWatcher, handlers: new Map() };
+    const watcher = fs.watch(dir, (_eventType, changedName) => {
+      for (const entryHandler of created.handlers.values()) {
+        if (
+          changedName != null
+          && !isSameFile(path.join(dir, changedName.toString()), entryHandler.filePath)
+        ) {
+          continue;
+        }
+        entryHandler.fire();
+      }
+    });
+    watcher.on("error", () => {
+      try {
+        watcher.close();
+      } catch {
+        // Already closed.
+      }
+      registry.delete(dir);
+      for (const entryHandler of created.handlers.values()) entryHandler.fail();
+      created.handlers.clear();
+    });
+    created.watcher = watcher;
+    registry.set(dir, created);
+    shared = created;
+  }
+  shared.handlers.set(key, handler);
+  return () => {
+    const current = registry.get(dir);
+    if (!current) return;
+    current.handlers.delete(key);
+    if (current.handlers.size === 0) {
+      registry.delete(dir);
+      try {
+        current.watcher.close();
+      } catch {
+        // Already closed.
+      }
+    }
+  };
+}
+
 // The route bundle and this module are separate graphs, so this mirrors the route's
 // samePath rather than importing it.
 function isSameFile(left: string, right: string): boolean {
@@ -100,18 +180,20 @@ function isSameFile(left: string, right: string): boolean {
 }
 
 export function createFileWatchStream(entries: FileWatchEntry[], request: Request): Response {
-  const watchers = new Map<string, fs.FSWatcher>();
+  const releases: Array<() => void> = [];
+  // Handlers of one stream must not collide in the shared registry with the same
+  // file watched by another stream: the key carries this stream's identity.
+  const streamId = Math.random().toString(36).slice(2);
   let closed = false;
 
   const closeWatchers = () => {
-    for (const watcher of watchers.values()) {
+    for (const releaseHandler of releases.splice(0)) {
       try {
-        watcher.close();
+        releaseHandler();
       } catch {
-        // Already closed.
+        // Already released.
       }
     }
-    watchers.clear();
   };
 
   // One connection, one entry in the debug panel's count of open streams: what the
@@ -151,77 +233,68 @@ export function createFileWatchStream(entries: FileWatchEntry[], request: Reques
         const watchedDirectory = path.dirname(entry.filePath);
         let last = signatureOf(entry.filePath);
         seen.set(watchKey(entry), last);
-        let watcher: fs.FSWatcher;
-        try {
-          watcher = fs.watch(watchedDirectory, (_eventType, changedName) => {
-            if (
-              changedName != null
-              && !isSameFile(path.join(watchedDirectory, changedName.toString()), entry.filePath)
-            ) {
-              return;
-            }
-            const current = signatureOf(entry.filePath);
-            if (!current.exists) {
-              if (!last.exists) return;
-              last = ABSENT;
-              seen.set(watchKey(entry), ABSENT);
-              send({ type: "removed", filePath: entry.filePath, sessionId: entry.sessionId });
-              return;
-            }
-            // Some platforms report a change for reads and attribute access. The per-file
-            // stream ignores those so a client's own refresh read cannot loop.
-            if (
-              last.exists
-              && current.mtimeMs === last.mtimeMs
-              && current.ctimeMs === last.ctimeMs
-              && current.ino === last.ino
-              && current.size === last.size
-            ) {
-              return;
-            }
-            last = current;
-            seen.set(watchKey(entry), current);
-            // The frame names the version on disk. `self` preserves the process-level
-            // hint for older clients; `selfWriteId` lets a current viewer correlate the
-            // event to its exact request, without mistaking another window's write for its
-            // own.
-            const version = fileVersion(current.mtimeMs, current.size);
-            const selfWriteId = selfWriteIdFor(entry.filePath, version);
-            send({
-              type: "change",
-              filePath: entry.filePath,
-              sessionId: entry.sessionId,
-              mtime: new Date(current.mtimeMs).toISOString(),
-              size: current.size,
-              version,
-              self: isSelfWrite(entry.filePath, version),
-              ...(selfWriteId ? { selfWriteId } : {}),
-              mtimeMs: current.mtimeMs,
-              ctimeMs: current.ctimeMs,
-              ino: current.ino,
-            });
+        const fire = () => {
+          const current = signatureOf(entry.filePath);
+          if (!current.exists) {
+            if (!last.exists) return;
+            last = ABSENT;
+            seen.set(watchKey(entry), ABSENT);
+            send({ type: "removed", filePath: entry.filePath, sessionId: entry.sessionId });
+            return;
+          }
+          // Some platforms report a change for reads and attribute access. The per-file
+          // stream ignores those so a client's own refresh read cannot loop.
+          if (
+            last.exists
+            && current.mtimeMs === last.mtimeMs
+            && current.ctimeMs === last.ctimeMs
+            && current.ino === last.ino
+            && current.size === last.size
+          ) {
+            return;
+          }
+          last = current;
+          seen.set(watchKey(entry), current);
+          // The frame names the version on disk. `self` preserves the process-level
+          // hint for older clients; `selfWriteId` lets a current viewer correlate the
+          // event to its exact request, without mistaking another window's write for its
+          // own.
+          const version = fileVersion(current.mtimeMs, current.size);
+          const selfWriteId = selfWriteIdFor(entry.filePath, version);
+          send({
+            type: "change",
+            filePath: entry.filePath,
+            sessionId: entry.sessionId,
+            mtime: new Date(current.mtimeMs).toISOString(),
+            size: current.size,
+            version,
+            self: isSelfWrite(entry.filePath, version),
+            ...(selfWriteId ? { selfWriteId } : {}),
+            mtimeMs: current.mtimeMs,
+            ctimeMs: current.ctimeMs,
+            ino: current.ino,
           });
+        };
+        try {
+          releases.push(acquireDirectoryWatch(watchedDirectory, `${streamId}\u0000${watchKey(entry)}`, {
+            filePath: entry.filePath,
+            fire,
+            fail: () => {
+              // The watcher died (a dead directory, a backend failure). The client has
+              // no way to know which file this watcher belonged to, so the stream ends
+              // and the client's EventSource reconnects.
+              release();
+              try {
+                controller.close();
+              } catch {
+                // Already closed.
+              }
+            },
+          }));
         } catch (error) {
           send({ type: "error", message: `Failed to watch ${path.basename(entry.filePath)}: ${String(error)}` });
           continue;
         }
-        watcher.on("error", () => {
-          try {
-            watcher.close();
-          } catch {
-            // Already closed.
-          }
-          watchers.delete(watchKey(entry));
-          // The client has no way to know which file this watcher belonged to, so the
-          // stream ends and the client's EventSource reconnects.
-          release();
-          try {
-            controller.close();
-          } catch {
-            // Already closed.
-          }
-        });
-        watchers.set(watchKey(entry), watcher);
       }
 
       // After the watchers exist, as the per-file stream does: the client snapshots
