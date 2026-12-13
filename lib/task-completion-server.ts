@@ -389,6 +389,16 @@ function resolveEnv(overrides: Partial<CompletionAnnounceEnv> = {}): Required<Co
 }
 
 /**
+ * A finished run that announces nothing says why, once, on the log — naming the session and
+ * the key the announcement was booked under. This is the diagnostics for the report "the task
+ * finished and no notification came": every gate names its reason (`skipped: AnnounceSkip`),
+ * and nothing about the conversation itself is written — no prompt, no reply, no title.
+ */
+function skipAnnouncement(reason: AnnounceSkip, sessionId: string, key: string): void {
+  console.log(`[pi-web] finished run in ${sessionId.slice(0, 8)}: skipped ${reason} (${key})`);
+}
+
+/**
  * Announce one run's end: the phone push, the ntfy message, and the Mac's Notification
  * Center row, each in the words the app uses, each asked once per run.
  */
@@ -403,6 +413,7 @@ export async function announceRunEnd(
   // This call is a run of the conversation ending: its own work is over, whatever else is in flight.
   heldStore().running.delete(sessionId);
   if (request.outcome.status === "aborted") {
+    skipAnnouncement("aborted", sessionId, `${sessionId}|aborted`);
     quietIfConversationIdle(sessionId, env, overrides);
     return { skipped: "aborted", key: `${sessionId}|aborted`, sent };
   }
@@ -411,6 +422,7 @@ export async function announceRunEnd(
   // quota, an offline proxy), and the user asked not to be shown it: the failure is in
   // the chat, and it stays in the session file. Only a run that finished is announced.
   if (request.outcome.status === "failed") {
+    skipAnnouncement("failed", sessionId, `${sessionId}|failed`);
     quietIfConversationIdle(sessionId, env, overrides);
     return { skipped: "failed", key: `${sessionId}|failed`, sent };
   }
@@ -440,6 +452,7 @@ export async function announceRunEnd(
     || env.backgroundTasksObserved(sessionId)
     || request.backgroundWorkStarted === true
   ) {
+    skipAnnouncement("background-tasks", sessionId, `${sessionId}|background-tasks`);
     holdRunEnd(request, env, overrides);
     return { skipped: "background-tasks", key: `${sessionId}|background-tasks`, sent };
   }
@@ -463,6 +476,7 @@ export async function announceRunEnd(
   // announcer (the row moves, a failure wears its mark), and this run says nothing on the desktop,
   // over push, or over ntfy.
   if (typeof request.requestedAt === "number" && env.runWokeByBackgroundTask(sessionId, request.requestedAt)) {
+    skipAnnouncement("machine-woken", sessionId, `${sessionId}|machine-woken`);
     return { skipped: "machine-woken", key: `${sessionId}|machine-woken`, sent };
   }
   return announceFinishedRun(request, env);
@@ -489,6 +503,7 @@ async function announceFinishedRun(
   // run of it announces nothing on the phone, over ntfy, or in Notification Center. The
   // ledger is not touched, so switching it back on does not swallow the next finished run.
   if (!env.supervisorEnabled(sessionId)) {
+    skipAnnouncement("supervisor-off", sessionId, `${sessionId}|supervisor-off`);
     return { skipped: "supervisor-off", key: `${sessionId}|supervisor-off`, sent };
   }
 
@@ -501,6 +516,7 @@ async function announceFinishedRun(
   // A run whose end is older than the window is a run this process is catching up on
   // (a wrapper restored mid-run, a restart that settles what had already finished).
   if (typeof outcome.endedAt === "number" && now - outcome.endedAt > COMPLETION_NOTICE_MAX_AGE_MS) {
+    skipAnnouncement("stale", sessionId, key);
     return { skipped: "stale", key, sent };
   }
   // The format is fixed, on every channel: the **title** is the session's name, and the
@@ -520,17 +536,29 @@ async function announceFinishedRun(
   const parts = completionAnnouncement(title, outcome);
   if (!parts) {
     const skipped: AnnounceSkip = title ? "no-span" : "unnamed";
+    skipAnnouncement(skipped, sessionId, key);
     return { skipped, key, sent };
   }
   const book = ledger();
-  if (!claim(book, key, now)) return { skipped: "announced", key, sent };
+  if (!claim(book, key, now)) {
+    skipAnnouncement("announced", sessionId, key);
+    return { skipped: "announced", key, sent };
+  }
   // One notice per session per window, where a window of background work is producing the runs.
   // A task manager that finishes three tasks settles a run for each of them, and Notification
   // Center gets three rows of the same sentence about one job the user asked for once. A session
   // with no background work is not in that situation, and every finished task of it is news.
+  // A prompt the reader sent **after** the last notice is a new job, and it announces: its
+  // request stamp is later than the notice, and suppressing it is the report "a task that
+  // finished right after the last one said nothing on any channel". The cooldown only coalesces
+  // runs whose request predates the last notice — the turns one job's finished tasks woke.
   if (env.backgroundTasksObserved(sessionId)) {
     const lastCompletion = book.completed.get(sessionId);
-    if (typeof lastCompletion === "number" && now - lastCompletion < COMPLETION_NOTICE_COOLDOWN_MS) {
+    const freshRequest = typeof request.requestedAt === "number"
+      && typeof lastCompletion === "number"
+      && request.requestedAt > lastCompletion;
+    if (typeof lastCompletion === "number" && now - lastCompletion < COMPLETION_NOTICE_COOLDOWN_MS && !freshRequest) {
+      skipAnnouncement("cooldown", sessionId, key);
       return { skipped: "cooldown", key, sent };
     }
   }
@@ -815,13 +843,20 @@ export async function announceAttention(
   // watched, so a dialog it is parked on pushes nothing. Nothing is booked, so the next
   // conversation switched on is not behind a cooldown it never heard about.
   if (!env.supervisorEnabled(sessionId)) {
+    skipAnnouncement("supervisor-off", sessionId, `${sessionId}|supervisor-off`);
     return { skipped: "supervisor-off", key: `${sessionId}|supervisor-off`, sent };
   }
   const book = ledger();
   const key = requestId ? `attention|${sessionId}|${requestId}` : `attention|${sessionId}|bucket:${Math.floor(now / 30_000)}`;
-  if (!claim(book, key, now)) return { skipped: "announced", key, sent };
+  if (!claim(book, key, now)) {
+    skipAnnouncement("announced", sessionId, key);
+    return { skipped: "announced", key, sent };
+  }
   const last = book.attention.get(sessionId);
-  if (typeof last === "number" && now - last < ATTENTION_COOLDOWN_MS) return { skipped: "cooldown", key, sent };
+  if (typeof last === "number" && now - last < ATTENTION_COOLDOWN_MS) {
+    skipAnnouncement("cooldown", sessionId, key);
+    return { skipped: "cooldown", key, sent };
+  }
   book.attention.set(sessionId, now);
   sent.push = await env.notifyPush(sessionId, { kind: "attention", detail: prompt }, sessionName)
     .then(() => true, () => false);
