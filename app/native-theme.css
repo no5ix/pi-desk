@@ -17430,6 +17430,11 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
   flex: 1;
   gap: 0;
 }
+/* The row's words are the fold's handle too: clicking the title (or the open
+   description) toggles the detail, the same as the arrow. */
+.task-progress-item-copy.is-expandable {
+  cursor: pointer;
+}
 .task-progress-item-line {
   display: flex;
   min-width: 0;

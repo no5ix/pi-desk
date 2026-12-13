@@ -150,9 +150,9 @@ function stalenessTip(stale: TaskPlanStaleness): string {
 }
 
 /** One task's row. Its detail text is folded behind the small arrow after the title: a
- *  completed plan is nine rows of prose, and the reader comes for the titles first. Only the
- *  arrow opens it — clicking the title does nothing, so a row never expands under a reader
- *  who was reading the row. A finished task keeps its muted ink and loses its strike: the
+ *  completed plan is nine rows of prose, and the reader comes for the titles first. The row
+ *  opens on its own words: clicking the title (or the open description) folds the detail,
+ *  and the arrow stays the keyboard-accessible control that does the same. A finished task keeps its muted ink and loses its strike: the
  *  check says done, and struck text reads as a task that was deleted. */
 function TaskRow({ task, active = false, stale }: { task: TaskPlanItem; active?: boolean; stale?: TaskPlanStaleness }) {
   const [open, setOpen] = useState(false);
@@ -163,7 +163,10 @@ function TaskRow({ task, active = false, stale }: { task: TaskPlanItem; active?:
       {active
         ? <span className="task-progress-mark is-dot" role="img" aria-label={state} title={state} />
         : <span className="task-progress-mark" role="img" aria-label={state} title={state}>{statusMark(task.status)}</span>}
-      <span className="task-progress-item-copy">
+      <span
+        className={`task-progress-item-copy${details ? " is-expandable" : ""}`}
+        onClick={details ? () => setOpen((value) => !value) : undefined}
+      >
         <span className="task-progress-item-line">
           <span className={`task-progress-item-title${task.status === "completed" ? " is-complete" : ""}`}>{task.title}</span>
           {/* The current step's staleness, at the end of its own words. Only the row the dot marks
@@ -189,7 +192,10 @@ function TaskRow({ task, active = false, stale }: { task: TaskPlanItem; active?:
               className="task-progress-item-toggle"
               aria-expanded={open}
               aria-label={open ? `Hide details for ${task.title}` : `Show details for ${task.title}`}
-              onClick={() => setOpen((value) => !value)}
+              onClick={(event) => {
+                event.stopPropagation();
+                setOpen((value) => !value);
+              }}
             >
               <ChevronDown className={`task-progress-item-chevron${open ? " is-open" : ""}`} />
             </button>
