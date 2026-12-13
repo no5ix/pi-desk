@@ -14,6 +14,7 @@ import {
 import { MAX_SUBAGENT_INPUT_BYTES, MAX_SUBAGENT_INPUT_FILES } from "./subagent-input";
 import { worktreeHasUncommittedFiles } from "./worktree";
 import { errorMessage } from "./errors.ts";
+import { noteSupervisedSubagentProgress } from "./agent-supervisor.ts";
 
 export const HOST_SUBAGENT_EXTENSION_NAME = "pi-web-subagents";
 const HOST_SUBAGENT_EXTENSION_PATH = `<inline:${HOST_SUBAGENT_EXTENSION_NAME}>`;
@@ -349,8 +350,15 @@ export function createSubagentExtension(
           else signal?.addEventListener("abort", onParentAbort, { once: true });
           let attached = true;
           let latestRun: SubagentRunInfo | undefined;
+          const parentSessionId = ctx?.sessionManager?.getSessionId?.();
+          const refreshParentSubagentWatch = () => {
+            if (parentSessionId) noteSupervisedSubagentProgress(parentSessionId);
+          };
           const update = (run: SubagentRunInfo) => {
             latestRun = run;
+            // The runtime has already inserted or updated the authoritative child run before this callback.
+            // Feed that lifecycle event into the parent's existing watch; do not maintain a second run registry.
+            refreshParentSubagentWatch();
             if (attached) onUpdate?.({
               content: [{ type: "text", text: `${run.profile}: ${run.description} (${run.status})` }],
               details: subagentToolDetails(run),
@@ -358,7 +366,14 @@ export function createSubagentExtension(
           };
           const notifyOnCompletion = (execution: SubagentExecution) => {
             void execution.completion
-              .then((run) => runtime.notifyParent(run))
+              .then(async (run) => {
+                try {
+                  await runtime.notifyParent(run);
+                } finally {
+                  // notifyParent records the report-pending row after the child leaves the active run table.
+                  refreshParentSubagentWatch();
+                }
+              })
               .catch((error) => {
                 console.error(
                   "[pi-web] failed to deliver subagent completion:",
@@ -403,6 +418,13 @@ export function createSubagentExtension(
               signal: childAbort.signal,
               onUpdate: update,
                 });
+
+            // Completion resolves after the runtime releases the active-run entry. Refresh even for a
+            // foreground result, which is returned directly instead of becoming a parent notification.
+            void execution.completion.then(
+              () => refreshParentSubagentWatch(),
+              () => refreshParentSubagentWatch(),
+            );
 
             if (execution.run.runInBackground) {
               notifyOnCompletion(execution);
@@ -480,7 +502,10 @@ export function createSubagentExtension(
           }
           // A foreground call that hit its wait limit also owes a completion notification.
           // Mark every collected terminal run so either notification path can suppress duplicates.
-          if (TERMINAL_SUBAGENT_STATUSES.has(run.status)) runtime.markResultConsumed(run);
+          if (TERMINAL_SUBAGENT_STATUSES.has(run.status)) {
+            runtime.markResultConsumed(run);
+            refreshParentSubagentWatch();
+          }
           return {
             content: [{ type: "text", text: subagentFinalText(run) }],
             details: subagentToolDetails(run),
