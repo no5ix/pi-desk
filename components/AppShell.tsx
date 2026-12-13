@@ -3061,13 +3061,35 @@ export function AppShell() {
   useEffect(() => {
     setTitleHoverOk(window.matchMedia("(hover: hover) and (pointer: fine)").matches);
   }, []);
+  // The hover card closes on a beat, not on the title's own leave: the pointer travels
+  // from the title down into the card, and closing at the leave made the card vanish
+  // before the reader could reach it. The card's own enter cancels the timer; its leave
+  // closes at once, and any other close path (Escape, outside click, another panel)
+  // makes the timed close a no-op.
+  const hoverCloseTimerRef = useRef<number | null>(null);
+  const cancelFirstPromptHoverClose = useCallback(() => {
+    if (hoverCloseTimerRef.current !== null) {
+      window.clearTimeout(hoverCloseTimerRef.current);
+      hoverCloseTimerRef.current = null;
+    }
+  }, []);
   const handleTitleHoverEnter = useCallback(() => {
+    cancelFirstPromptHoverClose();
     if (!titleHoverOk || !showChat || pageOpen || !selectedSession || topMoreOpen) return;
     setActiveTopPanel((cur) => (cur === null ? "firstPrompt" : cur));
-  }, [titleHoverOk, showChat, pageOpen, selectedSession, topMoreOpen]);
+  }, [titleHoverOk, showChat, pageOpen, selectedSession, topMoreOpen, cancelFirstPromptHoverClose]);
   const handleTitleHoverLeave = useCallback(() => {
+    cancelFirstPromptHoverClose();
+    hoverCloseTimerRef.current = window.setTimeout(() => {
+      hoverCloseTimerRef.current = null;
+      setActiveTopPanel((cur) => (cur === "firstPrompt" ? null : cur));
+    }, 250);
+  }, [cancelFirstPromptHoverClose]);
+  const handleTopPanelHoverLeave = useCallback(() => {
+    cancelFirstPromptHoverClose();
     setActiveTopPanel((cur) => (cur === "firstPrompt" ? null : cur));
-  }, []);
+  }, [cancelFirstPromptHoverClose]);
+  useEffect(() => cancelFirstPromptHoverClose, [cancelFirstPromptHoverClose]);
   // The sidebar list carries a clipped firstMessage, so the panel reads the complete prompt
   // from the session detail read (info.firstMessage), once per session and cached; until the
   // read lands (or if it fails) the clipped value is what the card shows.
@@ -5855,6 +5877,8 @@ export function AppShell() {
           {topPanelPop.mounted && shownTopPanel && topPanelPos && (
             <div
               className={`top-panel-card${topPanelPop.className}`}
+              onMouseEnter={cancelFirstPromptHoverClose}
+              onMouseLeave={handleTopPanelHoverLeave}
               style={{
               position: "fixed",
               top: topPanelPos.top,
