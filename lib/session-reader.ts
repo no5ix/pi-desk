@@ -496,6 +496,42 @@ function getPathToIdCache(): Map<string, string> {
   return globalThis.__piPathToSessionIdCache;
 }
 
+/**
+ * The path caches join the pruner contract (lib/cache-registry.ts). They are small —
+ * one id→path pair per session the process has ever resolved — but they outlive every
+ * session, and a runtime that serves a person for months resolves thousands of them.
+ * The bytes are the strings themselves (2 per character, the UTF-16 rule every bound
+ * in this app counts by); the drop is oldest-insertion-first, and a dropped pair costs
+ * one targeted file scan to re-resolve, which is what `resolveSessionPath` does on a
+ * miss today.
+ */
+registerCachePruner({
+  name: "session-path-cache",
+  bytes() {
+    let total = 0;
+    for (const [id, filePath] of getPathCache()) total += (id.length + filePath.length) * 2;
+    for (const [pathKey, id] of getPathToIdCache()) total += (pathKey.length + id.length) * 2;
+    return total;
+  },
+  prune(targetBytes: number): number {
+    let current = this.bytes();
+    if (current <= targetBytes) return 0;
+    const pathCache = getPathCache();
+    const reverseCache = getPathToIdCache();
+    let freed = 0;
+    for (const [id, filePath] of pathCache) {
+      if (current <= targetBytes) break;
+      pathCache.delete(id);
+      const pathKey = sessionPathKey(filePath);
+      if (reverseCache.get(pathKey) === id) reverseCache.delete(pathKey);
+      const cost = (id.length + filePath.length) * 2;
+      current -= cost;
+      freed += cost;
+    }
+    return freed;
+  },
+});
+
 // ---------------------------------------------------------------------------
 // Read-only SessionManager cache.
 //
