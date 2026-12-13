@@ -2295,6 +2295,7 @@ function deliverSupervisorFollowUp(
   }
   void Promise.resolve(sending)
     .then(() => {
+      if (entry.evaluationGeneration !== generation) return;
       if (entry.owed === owed) entry.owed = null;
       env.log(`[supervisor] ${shortSession(host.sessionId)} is being checked (attempt ${String(attempt)}/${String(env.maxAttempts())}).`);
     })
