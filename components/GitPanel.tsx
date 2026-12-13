@@ -707,10 +707,11 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
     else onOpenFile(absolute, name);
   }, [toAbsolutePath, onOpenFile, onOpenFileGitDiff]);
 
-  // The Task Progress card's git glyph: the request to look at the commits log.
+  // The Task Progress card's git glyph: the request to look at the commit page —
+  // the changed files and the commit message, ready to check and commit.
   useEffect(() => {
     if (!gitLogRequest) return;
-    setTab("log");
+    setTab("commit");
   }, [gitLogRequest]);
   // A file's menu in the tree asked for its history: the log switches to that
   // file. The request is consumed at once — from then on the filter is the
