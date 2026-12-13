@@ -2,6 +2,20 @@
 
 Base `ccefe38e`. Status: Phase 1 (audit + baseline) in progress. Parallel read-only audits launched for supervisor, task progress, streaming/memory/editor. `npm run ci:safe` install running (worktree had no node_modules). All content below is inherited from other tasks (labelled there); preserved for history.
 
+## Mission progress — 2025-12-14 (this task)
+
+### Verified
+- Task Progress panel: read-only model-owned plan tests revived (`lib/task-tracker/plan.test.mjs` was dead: it imported removed exports); ladder/active-row expectations aligned to the documented model-owned rules; panel memoized; current-step strip folded into the animated swap track (jitter J1); `runStall` no longer opens/closes the band (J2); shared breathing-mark CSS incl. reduced-motion.
+- Supervisor: follow-up delay operator seam `PI_WEB_SUPERVISOR_FOLLOW_UP_DELAY_MS` (`runtime/supervisor-switch.test.mjs` deterministic); `lib/agent-supervisor.test.mjs` **114/114** (seven stale pins aligned to the current report-only-CONTINUE contract: row-per-verdict with `delivery` state, verbatim evaluator instruction, minimal framing — reason rides the coordinator row, not the worker prompt; work-watch brief is a per-trigger-kind map; intervention recommendation phrasing).
+- `lib/supervisor-evaluator-run.test.mjs` **9/9** (CONTINUE is report-only: a stray prompt is dropped by the protocol); `lib/supervisor-evaluator-record.test.mjs` **8/8** (policy-ledger fields are part of the record contract); `lib/session-view-cache.test.mjs` **10/10** (fixtures resized to the conservative wide-string estimator; eviction order intent preserved).
+- **P0 streaming render**: the documented `StreamingStore` design is wired. The streamed reply left `useAgentSession`'s `useReducer` (it re-rendered the hook body, ChatWindow, the transcript loop and the composer per token); `components/StreamingReply.tsx` is now the single token subscriber (bubble + artifact publisher + prompt-anchor measure). ChatWindow keeps only the two boolean selectors + a tool-call fingerprint for the live-files scan (text deltas no longer re-scan the turn). `ChatInput` is memoized and the dock composer's props are stabilized.
+- Focused suites green after the wiring: 269/269 across ChatWindow (composer-follow, notices, process-details, render-cache, edit-composer), MessageView.latest-thinking, useAgentSession (+live-entry-ids, +composer-queue, +history-owner), streaming-message, TaskProgressPanel, agent-supervisor, supervisor-evaluator-run/record, session-view-cache. `tsc --noEmit` clean; eslint on changed files: only two pre-existing warnings.
+- Test debt fixed: `useAgentSession.test.mjs` stale source pins (scrollToBottom band target, stall-clear guard, `restoreSubmission` marker, tool-update content shape); `live-entry-ids`/`composer-queue` vm harnesses given the globals the handler grew (`isAgentProgressEvent`, stall mirror, `isSupervisorNotice`).
+
+### Open
+- StreamingStore e2e measurement in a live dev server; composer memo hit-rate measurement.
+- P1: auto-save machine per resolved path (same file open twice); widget monotonic stamping; reduced-motion close in `ComposerPrepareRow`; editor/filesystem + diagnostics items; integration scenarios A–F.
+
 ---
 
 # (Inherited) PROGRESS — the pi-desk runtime is a daemon: `npm ci` never stops it
