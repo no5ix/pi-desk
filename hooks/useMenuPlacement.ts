@@ -91,7 +91,14 @@ export function useMenuPlacement(
     sideRef.current = null;
     firstRef.current = true;
     const place = () => {
-      const rect = element.getBoundingClientRect();
+      // The menu's layout box, never `getBoundingClientRect()`: the menu grows into view with a
+      // scale animation (`native-popover-in` / `app-pop-in`, `scale(0.985)`), and a rect taken
+      // mid-animation is a narrower box than the menu. A right-aligned left edge computed from
+      // that width overshoots the anchor, and the panel slides back when a later pass measures
+      // the settled box — the header's More menu "pops out and then moves left slightly". Same
+      // rule as components/TopbarTip.tsx.
+      const measuredWidth = element.offsetWidth;
+      const measuredHeight = element.offsetHeight;
       const box = visibleViewportBox();
       const topLimit = options.boundary?.(element) ?? 0;
       // The cap floor is in force while the menu is *born* and while it is
@@ -104,10 +111,10 @@ export function useMenuPlacement(
         : 0;
       // Is this pass placed for a height the content has not earned yet (born, or a list in flight)?
       const provisional = firstRef.current || options.growing;
-      const height = Math.max(rect.height, capFloor);
+      const height = Math.max(measuredHeight, capFloor);
       const next = placeMenuWithinViewport(
         anchor,
-        { width: rect.width, height },
+        { width: measuredWidth, height },
         box,
         { side: sideRef.current ?? options.side, topLimit, pinToTop: options.pinToTop },
       );
@@ -118,8 +125,8 @@ export function useMenuPlacement(
       // Side to side, the surface the menu belongs to wins over the window. A panel wider than
       // the box starts at its left edge and its owner's `max-width` is what keeps it inside.
       const bounds = options.horizontalBounds?.(element) ?? null;
-      const left = bounds && rect.width > 0
-        ? Math.min(Math.max(next.left, bounds.left), Math.max(bounds.left, bounds.right - rect.width))
+      const left = bounds && measuredWidth > 0
+        ? Math.min(Math.max(next.left, bounds.left), Math.max(bounds.left, bounds.right - measuredWidth))
         : next.left;
       sideRef.current = next.side;
       firstRef.current = false;
