@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type MutableRefObject, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type MutableRefObject, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useMenuPlacement } from "@/hooks/useMenuPlacement";
 import type { MenuAnchor } from "@/lib/menu-placement";
@@ -38,16 +38,16 @@ export function TopbarMoreMenu({
   const menuRef = useRef<HTMLDivElement>(null);
   const pop = usePopTransition(open);
   const placedPos = useMenuPlacement(pop.mounted ? anchor : null, menuRef);
-  const close = () => setOpen(false);
+  const close = useCallback(() => setOpen(false), []);
   closeRef.current = close;
   openRef.current = open;
 
-  const position = (element?: Element | null) => {
+  const position = useCallback((element?: Element | null) => {
     const rect = (element ?? triggerRef.current)?.getBoundingClientRect();
     if (!rect) return;
     setPos({ top: rect.bottom + 7, right: window.innerWidth - rect.right - 2 });
     setAnchor({ top: rect.top, bottom: rect.bottom, right: rect.right + 2 });
-  };
+  }, []);
 
   useMenuNavigation(open && Boolean(pos), menuRef, close);
 
@@ -57,7 +57,7 @@ export function TopbarMoreMenu({
     update();
     window.addEventListener("resize", update);
     return () => window.removeEventListener("resize", update);
-  }, [open]);
+  }, [open, position]);
 
   useEffect(() => {
     if (!open) return;
