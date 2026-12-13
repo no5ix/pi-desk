@@ -2,7 +2,6 @@ import { Type } from "typebox";
 import { defineTool, type InlineExtension } from "@earendil-works/pi-coding-agent";
 import {
   advanceTaskPlan,
-  createStarterTaskPlan,
   createTaskPlan,
   parseTaskPlanTasks,
   PLAN_STALE_TURNS,
@@ -14,9 +13,9 @@ import {
   type TaskPlan,
   type TaskPlanStaleness,
 } from "./plan";
-import { isSupervisorContinuationPrompt } from "../agent-supervisor";
 
-const TASK_TRACKER_GUIDANCE = `Every agent run begins with a durable starter plan created automatically from the submitted prompt. Simple requests get one step; checklists and sufficiently complex multi-part requests are seeded with several actionable steps before you start working, so the Task Progress panel does not depend on you remembering to create its initial structure. Inspect that plan immediately. If it does not cover all independently meaningful parts of the request, your first tool call must be update_plan to replace it with a complete plan before reading, running, changing, checking, or delegating anything. Do not collapse a multi-part request into a single generic step. A new agent run automatically starts a fresh plan and appends a durable session entry; earlier plans remain in session history. Do not create another plan for assistant/tool continuation within the same run. Keep the plan current throughout execution. When you finish and verify the active task, call advance_task immediately, before starting the next task; this completes the current step and activates the next pending step. You MUST also call advance_task after finishing and verifying the final task — the final task is not complete in the panel until that explicit call succeeds. Do not wait until the end of the run or batch several finished steps into one update. Call it once per completed step, including between delegated phases. If the work changes scope, use update_plan to revise the full list. Mark a task blocked with update_plan when progress depends on an unresolved issue or on the user. A task must not remain in_progress while you are actively working on a later task. Only explicit advance_task or update_plan calls may mark tasks completed. After the final advance_task, verify that every task is completed; if any task is blocked or pending, resolve it or leave it visibly unfinished and explain the blocker. A normal assistant stop is not proof that every step is finished: delegated work may still be running, reports may still be arriving, or the parent may need to review and integrate those reports. Never auto-complete pending or in-progress tasks when a run stops; leave unfinished work visible so the next run can continue it. Keep completed plans visible until a new agent run replaces them; never clear a plan automatically when work finishes, and clear it only when the user explicitly asks.`;
+const TASK_TRACKER_GUIDANCE = `You own the Task Progress plan. pi-desk never creates a starter plan, decomposes a user prompt into steps, replaces a plan when a new run starts, or changes task statuses on its own. The panel may remain empty: do not create a plan merely to populate it. Decide whether a durable plan would materially help manage the current request. For a simple, focused request, leave the plan empty or unchanged and work normally. For meaningful multi-step work, use update_plan to create a plan whose title and task list reflect your own understanding of the work; mark only the task you are actually working on as in_progress and leave other unfinished tasks pending or blocked as appropriate. Keep the plan current by calling update_plan when its scope or statuses need to change. When you finish and verify the active task, call advance_task before beginning the next task; this explicitly completes the current task and activates the next pending task. Call advance_task after the final task too, but only when you have actually finished and verified it. Never claim completion merely because a run stopped, a tool returned, or delegated work has not been reviewed and integrated. If an existing plan no longer describes the current request, explicitly replace it with update_plan, or call clear_plan when no plan should remain. Do not rely on pi-desk to infer what the current request means. Session restoration is read-only: a previously model-authored plan may remain visible until you explicitly update or clear it. Host reminders and staleness indicators are display-only and do not change the plan.`;
+
 
 const taskStatus = Type.Union([
   Type.Literal("pending"),
@@ -125,36 +124,13 @@ export function createTaskTrackerExtension(): InlineExtension {
         nudgesThisRun = 0;
       });
 
-      // Guarantee a durable plan before the model sees the request. A model can ignore
-      // instructions to call update_plan, so the starter plan is created by the host lifecycle
-      // hook rather than relying on the first generated tool call.
-      //
-      // A run started **by the machinery** is not a new request. before_agent_start also fires for
-      // a triggerTurn custom message — a subagent's report, a background task's completion wake —
-      // and that event carries no prompt at all: the empty placeholder ("New task / Complete the
-      // requested task") then stamps updatedAt with *now* and outlives the real plan in every
-      // merge (freshestTaskPlan prefers the newest), which is the report that the card "suddenly
-      // changes from 6 steps to one step" mid-session. The coordinator's recovery prompts continue
-      // the very task the plan describes, and a blank send (an image-only prompt) over an
-      // unfinished plan names no new task: the plan the conversation is working through survives
-      // all three, and only a real submitted request replaces the starter.
-      pi.on("before_agent_start", (event, ctx) => {
-        const { prompt, messageType } = event as { prompt?: unknown; messageType?: unknown };
+      // The host supplies policy only. It never creates, replaces, or advances a plan from a prompt.
+      pi.on("before_agent_start", (event) => {
         event.systemPromptOptions.sections.task_tracker = TASK_TRACKER_GUIDANCE;
-        const existing = planForBeat(ctx);
-        const openWork = existing?.tasks.some(
-          (task) => task.status === "in_progress" || task.status === "pending",
-        ) ?? false;
-        const text = typeof prompt === "string" ? prompt.trim() : "";
-        if (messageType === "custom" || isSupervisorContinuationPrompt(prompt) || (!text && openWork)) {
-          if (existing) publishPlan(ctx, existing);
-          return undefined;
-        }
-        const starterPlan = createStarterTaskPlan(prompt);
-        pi.appendEntry(TASK_TRACKER_SESSION_ENTRY_TYPE, starterPlan);
-        planChanged(starterPlan);
+        // Reset display/reminder bookkeeping only; the persisted plan and every task status remain
+        // exactly as the model last declared them.
+        turnsSincePlanChange = 0;
         nudgesThisRun = 0;
-        publishPlan(ctx, starterPlan);
         return undefined;
       });
 
@@ -199,7 +175,7 @@ export function createTaskTrackerExtension(): InlineExtension {
       pi.registerTool(defineTool({
         name: "update_plan",
         label: "Update task plan",
-        description: "Expand or revise the host-generated starter plan for the current request. Use this before doing other work when the request needs more or better-defined steps; keep a one-step plan only for a genuinely tiny request. Send the complete list each time and mark tasks completed only after verifying their work. Keep exactly one task in_progress whenever pending work remains; if no task is in_progress, the first pending task is activated automatically. Preserve blocked tasks until their blockers are resolved. The tasks list may be an array of task objects or that array as a JSON string.",
+        description: "Create or revise the model-authored task plan for the current request. Use only when a plan would materially help manage meaningful multi-step work; do not create a plan just to populate the panel. Send the complete list each time and set statuses explicitly to reflect what you have actually done. Pending tasks remain pending unless you explicitly change them. Preserve blocked tasks until their blockers are resolved. The tasks list may be an array of task objects or that array as a JSON string.",
         parameters: Type.Object({
           title: Type.String({ description: "Short title for the overall task." }),
           tasks: taskPlanItems,
@@ -277,7 +253,7 @@ export function createTaskTrackerExtension(): InlineExtension {
       pi.registerTool(defineTool({
         name: "clear_plan",
         label: "Clear task plan",
-        description: "Remove the visible task plan only when the user explicitly asks to clear or remove it. Do not use this when work finishes; completed plans remain visible as session history.",
+        description: "Explicitly remove the current plan when it no longer applies to the current request and no plan should remain visible. This is a model decision; pi-desk never clears a plan automatically. Do not use this merely because a run finishes.",
         parameters: Type.Object({}),
         async execute(_toolCallId, _params, _signal, _onUpdate, ctx) {
           pi.appendEntry(TASK_TRACKER_SESSION_ENTRY_TYPE, { clearTaskPlan: true });
