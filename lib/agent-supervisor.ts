@@ -220,6 +220,13 @@ export function decideSupervision(
 /** A live conversation the supervisor can act on, described by the session that owns it. */
 export interface SupervisorHost {
   sessionId: string;
+  /**
+   * The wiring's label for a session the app started for its own machinery. The coordinator never
+   * re-opens one for a worker's owed check: the evaluator's life belongs to
+   * `lib/supervisor-evaluator-run.ts`, and a worker's due check waking its own judge is the supervisor
+   * supervising the supervisor.
+   */
+  internalRole?: "supervisor-evaluator";
   /** The conversation's supervisor switch, read live from the server's state. */
   supervisorOn: () => boolean;
   /** Background tasks the extension says this conversation is running right now. */
@@ -278,6 +285,21 @@ export interface SupervisorHost {
    * can only describe in its own log, which is the same report.
    */
   postNotice?: (notice: SupervisorNoticeInput) => void | Promise<void>;
+  /**
+   * Re-open this conversation in this process. The start's own host registration hands the coordinator
+   * the live host (`registerSupervisedHost` reclaims the owed check); true when a live conversation was
+   * re-started.
+   *
+   * The seam exists because the release of a page (the five-second grace, the idle timeout, the memory
+   * valve) takes the wrapper and leaves the **owed check and its timer** on the entry
+   * (`releaseSupervisedSession`); the timer then fires against a host that cannot take a prompt, and the
+   * only checkpoint that ever arrives is the reader opening the page again. Measured: a run that ended at
+   * 20:29 with the 60-second "Worker finishes a turn" delay, and the follow-up delivered at 20:44 — the
+   * instant of the reader's click, fifteen minutes late and tied to their gesture. A host that omits
+   * `revive` is a conversation the coordinator leaves closed: the owed check survives and is reclaimed
+   * at the reopen, exactly as before the seam existed.
+   */
+  revive?: () => Promise<boolean>;
   /**
    * Whether the coordinator may end this run: a run is in flight, the wrapper is alive, and what holds it
    * is something nothing will ever stop. A host that does not answer is a host the coordinator never
@@ -599,8 +621,10 @@ export function resolveSupervisorEnv(overrides: SupervisorEnvOverrides = {}): Su
 
 interface SupervisionEntry {
   host: SupervisorHost;
-  /** The check a finished run owes, kept while the conversation is at work or a prompt is unavailable. */
-  owed: { outcome: "done" | "failed" | "aborted"; at: number; ready?: boolean; attempt?: number } | null;
+  /** The check a finished run owes, kept while the conversation is at work or a prompt is unavailable.
+   *  `reviveAttempted` marks the owed episode that already asked its closed conversation to re-open and
+   *  was refused: one revive attempt per episode, so the 5s retry never hammers a start the wiring refused. */
+  owed: { outcome: "done" | "failed" | "aborted"; at: number; ready?: boolean; attempt?: number; reviveAttempted?: true } | null;
   /** A check scheduled and not yet sent. */
   timer: SupervisorTimer | null;
   /** Prevent a quiet event and a retry timer from sending the same follow-up concurrently. */
@@ -619,6 +643,12 @@ interface SupervisionEntry {
    * released host). A live wrapper re-registering takes the entry back and clears this.
    */
   closing: boolean;
+  /**
+   * A revive of this closed conversation is in flight (or has been spent for a live registration's
+   * episode). The guard is for the 5-second retry tick: a start takes seconds, and a tick that saw the
+   * host still closed would ask for the same start again on every beat.
+   */
+  reviveInFlight?: boolean;
   /** Bound evaluator escalations independently of the existing recovery-attempt counter. */
   evaluatorAttempts: number;
   /** Runs the coordinator has ended itself. The budget is what stops a kill loop. */
@@ -684,8 +714,11 @@ function supervise(host: SupervisorHost): SupervisionEntry {
     existing.backgroundTaskWatch ??= null;
     existing.subagentWatch ??= null;
     // A live wrapper asked for this id: the conversation is in this process again, and the verdict's
-    // notice goes to it, not to the released wrapper the entry was keeping itself alive for.
+    // notice goes to it, not to the released wrapper the entry was keeping itself alive for. A revive
+    // that got here is over — the start's registration *is* the arrival — and a later owed episode may
+    // ask for a new one.
     existing.closing = false;
+    existing.reviveInFlight = false;
     return existing;
   }
   const entry: SupervisionEntry = { host, owed: null, timer: null, followUpSending: false, blockedTimer: null, blockedAt: null, evaluatorRunning: false, blockedGeneration: 0, evaluationGeneration: 0, pendingEvaluations: [], evaluatorAttempts: 0, supervisorAborts: 0, workStops: 0, pendingContinuation: null, closing: false, backgroundTaskWatch: null, subagentWatch: null };
@@ -816,6 +849,8 @@ function finishSupervision(entry: SupervisionEntry, env: SupervisorEnv, reason: 
   entry.evaluationGeneration = (entry.evaluationGeneration ?? 0) + 1;
   entry.pendingEvaluations = [];
   entry.owed = null;
+  // Nothing is owed, so nothing can be revived: the guard belongs to an owed episode, and this one is over.
+  entry.reviveInFlight = false;
   if (entry.pendingContinuation) {
     // The reader took the conversation back (or the switch went off, or the wait ran out): an instruction
     // the coordinator armed for a run it ended is no longer the coordinator's to send.
@@ -1506,6 +1541,17 @@ function evaluateSupervision(
   if (!canSend(host)) {
     if (why) env.log(`[supervisor] ${shortSession(host.sessionId)} cannot take a prompt after ${why}, the check stays owed.`);
     if (owed.ready) {
+      // A closed conversation is the one state the 5s retry can never fix: the wrapper is gone, every
+      // later tick meets the same `canSend`, and the only checkpoint that ever re-arms the host is the
+      // reader opening the page — which is how a 60-second check answered fifteen minutes late, at the
+      // click. The start's own registration delivers (see `reviveClosedConversation`), once per episode.
+      if (entry.closing
+        && host.revive
+        && host.internalRole !== "supervisor-evaluator"
+        && !entry.reviveInFlight
+        && !owed.reviveAttempted) {
+        reviveClosedConversation(entry, env, owed);
+      }
       scheduleSupervisorFollowUp(entry, owed.outcome, owed.attempt ?? 1, env, SUPERVISOR_FOLLOW_UP_RETRY_MS);
     } else {
       const decision = decideSupervision(host.sessionId, owed.outcome, text, env.maxAttempts());
@@ -2264,6 +2310,56 @@ async function deliverEvaluatorInstruction(
  */
 const SUPERVISOR_FOLLOW_UP_RETRY_MS = 5_000;
 
+/**
+ * Re-open the closed conversation a due check is owed, so the follow-up is sent on schedule.
+ *
+ * The coordinator runs in the Pi SDK runtime process, the process that owns `globalThis.__piSessions`,
+ * so a due check can ask for the conversation to be re-started there: the `revive` seam calls the same
+ * start the evaluator's record uses (`startRpcSession` in `lib/rpc-manager.ts`), and that start's own
+ * `registerSupervisedHost` hands the coordinator a live host and delivers the owed check — the reader's
+ * click stops being the checkpoint. The revived wrapper is an ordinary conversation afterwards (its idle
+ * timeout, the memory valve and a page's release all apply unchanged); the revive borrows the
+ * conversation for one prompt, it does not exempt it.
+ *
+ * One attempt per owed episode. `reviveInFlight` stops the 5s retry tick from asking for the same start
+ * while it runs; a refusal stamps the owed check (`reviveAttempted`) so the same episode never asks
+ * again — a session the wiring cannot start (no file, no project, a start that throws) is not fixed by
+ * repeating the start. On refusal the old rule stands: the owed check survives, the retry spins, and
+ * `registerSupervisedHost` reclaims it at the reopen.
+ */
+function reviveClosedConversation(
+  entry: SupervisionEntry,
+  env: SupervisorEnv,
+  owed: NonNullable<SupervisionEntry["owed"]>,
+): void {
+  const host = entry.host;
+  const short = shortSession(host.sessionId);
+  entry.reviveInFlight = true;
+  void Promise.resolve()
+    .then(() => host.revive!())
+    .then(
+      (reopened) => {
+        entry.reviveInFlight = false;
+        if (reopened) {
+          // The start's registration ran **before** this resolves, and it is the checkpoint: it took the
+          // entry off `closing`, handed the coordinator the live host and delivered the owed check. The
+          // sentence is the only trace that the conversation on screen was woken by the supervisor.
+          env.log(`[supervisor] ${short}: the finished run's check found the conversation closed; the conversation was re-opened to send the follow-up.`);
+          return;
+        }
+        // The refusal belongs to this owed episode: stamp it, and the 5s retry keeps the check owed
+        // without ever asking the same start twice.
+        if (entry.owed === owed) entry.owed = { ...owed, reviveAttempted: true };
+        env.log(`[supervisor] ${short}: the finished run's check found the conversation closed, and re-opening it was refused; the check stays owed until the conversation reopens.`);
+      },
+      (error: unknown) => {
+        entry.reviveInFlight = false;
+        if (entry.owed === owed) entry.owed = { ...owed, reviveAttempted: true };
+        env.log(`[supervisor] ${short}: the finished run's check found the conversation closed, and re-opening it failed: ${error instanceof Error ? error.message : String(error)}; the check stays owed until the conversation reopens.`);
+      },
+    );
+}
+
 function scheduleSupervisorFollowUp(
   entry: SupervisionEntry,
   outcome: "done" | "failed" | "aborted",
@@ -2290,6 +2386,9 @@ function scheduleSupervisorFollowUp(
       at: previous?.at ?? env.now(),
       ready: true,
       attempt: previous?.attempt ?? attempt,
+      // A refused revive is spent for this episode; the retry rebuilds the owed record, so the stamp has
+      // to survive the rebuild or every 5s tick would revive a conversation the wiring already refused.
+      ...(previous?.reviveAttempted ? { reviveAttempted: true as const } : {}),
     };
     evaluateSupervision(live, env, "the follow-up delay or retry elapsed");
   });

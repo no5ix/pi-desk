@@ -1945,6 +1945,20 @@ is asked **before** the report-run exclusion that mutes the announcer (`takeSuba
 a report run is a real turn of this conversation — the completion of what its subagents were doing — and
 `subagentsRunning` keeps the check owed for every report before the last one.
 
+**A due run-end check revives the conversation; the reader's click is not the checkpoint.** The paragraph
+above owns when a check asks; this owns who answers it. The release of a page (the five-second grace, the
+ten-minute idle timeout, the memory valve) takes the wrapper and leaves the owed check and its timer on
+the entry, and the only checkpoint that ever reached a closed conversation was the reader re-opening the
+page — measured: a run ended at 20:29 on the 60-second "Worker finishes a turn" delay, and the follow-up
+was delivered at 20:44, at the instant of the click. A due check that finds the entry `closing` now asks
+the conversation to be re-opened in the runtime process — `revive` on `SupervisorHost`, the same
+`startRpcSession` the evaluator's record uses, in the process that owns `globalThis.__piSessions` — and
+that start's own `registerSupervisedHost` delivers the follow-up on schedule with no page open. One
+attempt per owed episode: a refused revive keeps the old rule standing — the check stays owed, the retry
+spins harmlessly, and the reopen reclaims it. A chat, a side chat, a subagent run and the supervisor's
+own evaluator have no `revive` at all: the coordinator never wakes them. Pinned by the revive cases in
+`lib/agent-supervisor.test.mjs`.
+
 **The dot is on the new-session page, and the composer's Send disc wears its ink.** A conversation with
 no id has no supervision record — the record is keyed by the session id — yet the reader asked to
 control that state **before the first prompt**, so the header renders the dot for `showChat && !pageOpen`
