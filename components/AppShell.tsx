@@ -1144,18 +1144,24 @@ export function AppShell() {
   }, []);
 
   // Position the portaled More menu under its trigger and follow window resizes.
+  // The menu is positioned from the trigger's layout box the moment it opens — and again
+  // on every window resize. Computing the spot inside the click handler (not only in this
+  // passive effect) is what makes the menu mount in the first paint after the click: a
+  // menu waiting for the effect's rect is one commit behind the click, which reads as a
+  // slow pop-out on a busy header.
+  const positionTopMore = useCallback((anchorEl?: Element | null) => {
+    const rect = (anchorEl ?? topMoreRef.current)?.getBoundingClientRect();
+    if (!rect) return;
+    setTopMorePos({ top: rect.bottom + 7, right: window.innerWidth - rect.right - 2 });
+    setTopMoreAnchor({ top: rect.top, bottom: rect.bottom, right: rect.right + 2 });
+  }, []);
   useEffect(() => {
     if (!topMoreOpen) return;
-    const update = () => {
-      const rect = topMoreRef.current?.getBoundingClientRect();
-      if (!rect) return;
-      setTopMorePos({ top: rect.bottom + 7, right: window.innerWidth - rect.right - 2 });
-      setTopMoreAnchor({ top: rect.top, bottom: rect.bottom, right: rect.right + 2 });
-    };
+    const update = () => positionTopMore();
     update();
     window.addEventListener("resize", update);
     return () => window.removeEventListener("resize", update);
-  }, [topMoreOpen]);
+  }, [topMoreOpen, positionTopMore]);
 
   // The menu is measured after rendering, so a short window flips it above
   // the trigger instead of letting its last entries fall off the screen.
@@ -5599,6 +5605,7 @@ export function AppShell() {
                           openNativeMore(event.currentTarget);
                           return;
                         }
+                        positionTopMore(event.currentTarget);
                         setTopMoreOpen((open) => !open);
                       }}
                       title={translate("appshell.moreActions")}
