@@ -862,8 +862,10 @@ export function noteSupervisedRunEnd(run: SupervisorRunEnd, overrides: Superviso
   cancelFollowUp(entry);
   entry.owed = {
     outcome: run.outcome,
-    at: previousCheckWasDue ? previousOwed.at : env.now(),
-    ...(previousCheckWasDue ? { ready: true, attempt: previousOwed.attempt } : {}),
+    at: previousCheckWasDue && previousOwed ? previousOwed.at : env.now(),
+    ...(previousCheckWasDue && previousOwed
+      ? { ready: true, ...(previousOwed.attempt === undefined ? {} : { attempt: previousOwed.attempt }) }
+      : {}),
   };
   // The reader's work thresholds are armed for the work this run left outstanding, from the same facts the
   // deferral reads. No frame arrives for a background task that keeps saying nothing, and no event marks a
