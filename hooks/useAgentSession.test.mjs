@@ -10,6 +10,7 @@ const workingPhaseLabelSource = await jitiSource(new URL("../components/WorkingP
 const chatInputSource = await jitiSource(new URL("../components/ChatInput.tsx", import.meta.url));
 const composerPlusMenuSource = await jitiSource(new URL("../components/ComposerPlusMenu.tsx", import.meta.url));
 const messageViewSource = await jitiSource(new URL("../components/MessageView.tsx", import.meta.url));
+const streamingReplySource = await jitiSource(new URL("../components/StreamingReply.tsx", import.meta.url));
 const appShellSource = await jitiSource(new URL("../components/AppShell.tsx", import.meta.url));
 const historyPageControlSource = await jitiSource(new URL("../lib/history-page-control.ts", import.meta.url));
 
@@ -318,9 +319,11 @@ test("existing-session prompts rely on the persisted tool selection", () => {
 
 test("submission recovery updates live refs before a possible session rekey", () => {
   const restoreMethod = chatInputSource.slice(
-    chatInputSource.indexOf("    restoreSubmission(text:"),
-    chatInputSource.indexOf("    insertText(text:"),
+    chatInputSource.indexOf("    restoreSubmission("),
+    chatInputSource.indexOf("    restoreScheduledPrompt(", chatInputSource.indexOf("    restoreSubmission(")),
   );
+  assert.notEqual(chatInputSource.indexOf("    restoreSubmission("), -1);
+  assert.notEqual(chatInputSource.indexOf("    restoreScheduledPrompt("), -1);
 
   assert.ok(
     restoreMethod.indexOf("valueRef.current = restoredDraft.value")
@@ -432,8 +435,11 @@ test("delegates event stream readiness and hides an empty agent phase", () => {
   assert.match(source, /shouldMaintain: \(sid\)[\s\S]*?sessionIdRef\.current === sid/);
   assert.match(ensureSource, /eventConnectionRef\.current!\.ensureConnected\(sid\)/);
   assert.match(ensureSource, /eventConnectionRef\.current!\.maintain\(sid\)/);
-  assert.match(chatWindowSource, /const hasStreamingContent = Boolean\(streamState\.streamingMessage\?\.content\.length\)/);
-  assert.match(chatWindowSource, /streamState\.isStreaming && hasStreamingContent && streamState\.streamingMessage/);
+  assert.match(chatWindowSource, /const isStreaming = useStreamingSelector\(streamingStore, selectIsStreaming\)/);
+  assert.match(chatWindowSource, /const hasStreamingContent = useStreamingSelector\(streamingStore, selectHasStreamingContent\)/);
+  assert.match(chatWindowSource, /<StreamingReply[\s\S]*streamingStore=\{streamingStore\}/);
+  assert.match(streamingReplySource, /!hasStreamingContent \|\| !streamingMessage/);
+  assert.match(streamingReplySource, /useStreamingSelector\(streamingStore, selectStreamingMessage\)/);
   assert.match(chatWindowSource, /agentRunning && !hasStreamingContent && \(agentPhase \|\| isCompacting\)/);
   // Compaction is what the user needs to know while a turn is being compacted, so it is
   // forwarded to the label instead of letting the stream phase read as a hang.
@@ -604,7 +610,9 @@ test("keeps one reducer-owned assistant partial and consumes Pi JSON deltas", ()
     source.indexOf('case "tool_execution_start"'),
   );
 
-  assert.match(source, /streamReducer,[\s\S]*type ClientAssistantMessageEvent/);
+  assert.match(source, /createStreamingStore,[\s\S]*type ClientAssistantMessageEvent/);
+  assert.match(source, /streamingStoreRef = useRef<StreamingStore \| null>\(null\)/);
+  assert.match(source, /const dispatch = streamingStore\.dispatch/);
   assert.doesNotMatch(source, /streamingMessageRef/);
   assert.match(connectedSource, /dispatch\(\{ type: "end" \}\)/);
   assert.match(connectedSource, /event\.isStreaming === true/);
@@ -662,10 +670,11 @@ test("reconnects active shell output to its streaming tool call", () => {
 
   assert.match(updateSource, /name === "bash" \|\| name === "powershell" \|\| name === CODEMODE_TOOL_NAME/);
   assert.match(updateSource, /setActiveToolResults/);
-  assert.match(updateSource, /content,/);
+  assert.match(updateSource, /content: Array\.isArray\(content\) \? content : \[\],/);
   assert.match(endSource, /setActiveToolResults[\s\S]*next\.delete\(id\)/);
   assert.match(chatWindowSource, /const map = new Map\(activeToolResults\)/);
-  assert.match(chatWindowSource, /<MessageView message=\{streamState\.streamingMessage as AgentMessage\} toolResults=\{toolResultsMap\}/);
+  assert.match(chatWindowSource, /<StreamingReply[\s\S]*streamingStore=\{streamingStore\}[\s\S]*toolResults=\{toolResultsMap\}/);
+  assert.match(streamingReplySource, /<MessageView\n      message=\{streamingMessage as AgentMessage\}\n      toolResults=\{toolResults\}/);
 });
 
 test("reports a running script's newest call as its progress", () => {
@@ -846,7 +855,7 @@ test("keeps live following cancellable when the user scrolls away from the tail"
   assert.match(scrollHandlerSource, /const isAgentRunning = agentRunningRef\.current;[\s\S]*?isAgentRunning\s*\? CHAT_SCROLL_REATTACH_TOLERANCE\s*:\s*CHAT_SCROLL_TAIL_TOLERANCE/);
   assert.match(source, /previousScrollTopRef\.current = scrollTop/);
   assert.match(scrollToBottomSource, /const container = scrollContainerRef\.current;\s*if \(!container\) return;/);
-  assert.match(scrollToBottomSource, /container\.scrollTo\(\{ top: container\.scrollHeight, behavior \}\);\s*previousScrollTopRef\.current = container\.scrollTop;/);
+  assert.match(scrollToBottomSource, /container\.scrollTo\(\{ top: Math\.max\(0, container\.scrollHeight \+ pendingBandDelta\), behavior \}\);\s*previousScrollTopRef\.current = container\.scrollTop;/);
   assert.doesNotMatch(scrollToBottomSource, /scrollIntoView/);
   assert.match(streamUpdateSource, /liveFollowFrameRef\.current === null/);
   assert.match(streamUpdateSource, /requestAnimationFrame\(\(\) => \{[\s\S]*?liveFollowFrameRef\.current = null;[\s\S]*?if \(isNearBottomRef\.current\) scrollToBottom\("auto"\)/);
@@ -912,24 +921,16 @@ test("keeps prompt anchor measurement outside the React update cycle", () => {
     "useLayoutEffect(() => {\n    const spacer = promptAnchorSpacerRef.current;",
   );
   assert.notEqual(anchorEffectStart, -1);
-  const syncEffectStart = chatWindowSource.indexOf(
-    "useLayoutEffect(() => {\n    promptAnchorUpdateRef.current?.();",
-    anchorEffectStart,
-  );
-  assert.notEqual(syncEffectStart, -1);
   const anchorLifecycleEffectSource = chatWindowSource.slice(
     anchorEffectStart,
-    syncEffectStart,
+    chatWindowSource.indexOf("  const artifactSend = useCallback", anchorEffectStart),
   );
-  const anchorSyncEffectSource = chatWindowSource.slice(
-    syncEffectStart,
-    chatWindowSource.indexOf("const availableThinkingLevels"),
-  );
+  assert.notEqual(chatWindowSource.indexOf("  const artifactSend = useCallback", anchorEffectStart), -1,
+    "the anchor lifecycle effect ends where the streaming subscriber takes over its beat");
 
   assert.doesNotMatch(anchorLifecycleEffectSource, /\bset[A-Z][A-Za-z0-9]*\s*\(/);
-  assert.doesNotMatch(anchorSyncEffectSource, /\bset[A-Z][A-Za-z0-9]*\s*\(/);
   assert.doesNotMatch(chatWindowSource, /setPromptAnchorSpacer|useState[^\n]*promptAnchorSpacer/);
-  assert.doesNotMatch(anchorLifecycleEffectSource, /streamState\.streamingMessage/);
+  assert.doesNotMatch(chatWindowSource, /streamState\.streamingMessage/);
   assert.match(anchorLifecycleEffectSource, /spacer\.style\.height = nextPromptAnchorSpacerHeight > 0/);
   assert.match(anchorLifecycleEffectSource, /promptAnchorUpdateRef\.current = updatePromptAnchorSpacer/);
   assert.match(anchorLifecycleEffectSource, /new ResizeObserver\(schedulePromptAnchorMeasure\)/);
@@ -937,7 +938,13 @@ test("keeps prompt anchor measurement outside the React update cycle", () => {
   assert.match(anchorLifecycleEffectSource, /if \(disposed \|\| promptAnchorMeasureFrameRef\.current !== null\) return/);
   assert.match(anchorLifecycleEffectSource, /promptAnchorMeasureFrameRef\.current = requestAnimationFrame\(\(\) => \{\s*promptAnchorMeasureFrameRef\.current = null;\s*updatePromptAnchorSpacer\(\)/);
   assert.match(anchorLifecycleEffectSource, /disposed = true;[\s\S]*?promptAnchorUpdateRef\.current === updatePromptAnchorSpacer[\s\S]*?cancelAnimationFrame\(promptAnchorMeasureFrameRef\.current\)/);
-  assert.match(anchorSyncEffectSource, /promptAnchorUpdateRef\.current\?\.\(\);\s*\}, \[streamState\.streamingMessage\]\)/);
+  const streamingSyncEffectSource = streamingReplySource.slice(
+    streamingReplySource.indexOf("useLayoutEffect(() => {"),
+    streamingReplySource.indexOf("useArtifactPublisher("),
+  );
+  assert.match(streamingSyncEffectSource, /streamLayoutRef\.current\?\.\(\);\s*\}, \[streamingMessage, streamLayoutRef\]\)/,
+    "the anchor spacer re-measures on the streamed reply's own layout, in the subscriber, not in the chat page");
+  assert.doesNotMatch(streamingSyncEffectSource, /\bset[A-Z][A-Za-z0-9]*\s*\(/);
   assert.match(chatWindowSource, /<div ref=\{messageContentRef\}[^>]*style=\{\{/);
 });
 
@@ -1048,7 +1055,7 @@ test("shows a run the server says has stopped, and clears it at every run bounda
   // the progress rule is the only thing that tells its turns apart.
   assert.match(source, /runStallFromLiveness\(state\?\.runLiveness, Date\.now\(\)\)/);
   assert.match(eventSource, /setRunStall\(runStallFromNotice\(event, Date\.now\(\)\)\)/);
-  assert.match(eventSource, /if \(isAgentProgressEvent\(event\)\) \{\s*setRunStall\(\(previous\) => \(previous === null \? previous : null\)\);/,
+  assert.match(eventSource, /if \(isAgentProgressEvent\(event\)\) \{\s*if \(runStallRef\.current !== null\) \{\s*runStallRef\.current = null;\s*setRunStall\(null\);/,
     "a live turn's own token drops the stall, on the same rule the watchdog counts by");
   assert.match(source, /isSameRunStall\(previous, next\) \? previous : next/,
     "the read's mirror is identity-compared, so a reconciliation costs no re-render");

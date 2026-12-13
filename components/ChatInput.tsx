@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useRef, useState, useCallback, useEffect, useLayoutEffect, useMemo, useImperativeHandle, forwardRef, KeyboardEvent } from "react";
+import React, { useRef, useState, useCallback, useEffect, useLayoutEffect, useMemo, useImperativeHandle, forwardRef, memo, KeyboardEvent } from "react";
 import type { BuiltinSlashCommandResult, CompactResultInfo, QueuedMessages, SlashCommandInfo } from "@/hooks/useAgentSession";
 import type { SkillsResponse } from "@/lib/api-types";
 import type { ModelScopeWarning } from "@/lib/model-scope-warnings";
@@ -825,7 +825,7 @@ export function ModelScopeWarningBanner({
   );
 }
 
-export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
+const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
   onSend, onSendLater, sendLaterLocale, onAttachFiles, onAbort, subagentsRunning, onAbortSubagents, backgroundTasksRunning = 0, onAbortBackgroundTasks, evaluatorRunning = false, onSteer, onSideChat, onFollowUp, isStreaming, model, modelNames, modelList, modelError, workspaceUnavailable, onRecheckWorkspace, modelScopeWarnings, onDismissModelScopeWarnings, onOpenModelsConfig, onModelChange,
   defaultModel, onSetDefaultModel,
   onCompact, onAbortCompaction, isCompacting, compactError, compactNotice, compactResult, summarizationRetry, toolPreset, onToolPresetChange,
@@ -3747,3 +3747,11 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
     </fieldset>
   );
 });
+
+/**
+ * The composer is memoized: the chat page re-renders on state the composer never shows
+ * (a streamed tool event, a notice, a panel). With the streamed reply in the streaming
+ * store, its props are the hook's stable callbacks and memoized values, so an unrelated
+ * page render costs nothing here. The imperative handle rides the forwarded ref.
+ */
+export const ChatInput = memo(ChatInputBase);

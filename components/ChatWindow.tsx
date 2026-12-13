@@ -40,7 +40,9 @@ import { WorkingPhaseLabel } from "./WorkingPhaseLabel";
 import { useAgentSession, type AgentEndInfo, type NoticeItem } from "@/hooks/useAgentSession";
 import { useDragDrop } from "@/hooks/useDragDrop";
 import { useOverlayScrollbars } from "@/hooks/useOverlayScrollbar";
-import { useArtifactPublisher } from "@/hooks/useArtifactPublisher";
+import { StreamingReply } from "./StreamingReply";
+import { selectHasStreamingContent, selectIsStreaming, useStreamingSelector } from "@/hooks/useStreamingSelector";
+import type { StreamingState } from "@/lib/streaming-message";
 import type { SessionStatsInfo } from "@/lib/pi-types";
 import { importDroppedProjectFiles, partitionChatDroppedFiles } from "@/lib/chat-file-drop";
 import { formatAttachmentSize } from "@/lib/chat-attachments";
@@ -392,6 +394,25 @@ function ProcessDetailsGroup({ messageCount, toolCallCount, defaultExpanded = fa
   );
 }
 
+/**
+ * The streamed reply's tool calls as one number: ids, names and the length of the streamed
+ * arguments. A text or thinking delta leaves it untouched, so the live-files scan below runs
+ * when a write can have landed - not on every token of prose.
+ */
+function selectStreamingToolCallFingerprint(state: StreamingState): number {
+  const content = state.streamingMessage?.content;
+  if (!content) return 0;
+  let sum = 0;
+  for (const block of content) {
+    if (block.type === "toolCall") {
+      sum += block.toolCallId.length + block.toolName.length
+        + (typeof block.rawInput === "string" ? block.rawInput.length : 0)
+        + (block.input ? Object.keys(block.input).length : 0);
+    }
+  }
+  return sum;
+}
+
 export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTargetHandled, initialScrollPosition, onScrollPositionChange, sessionRunning, runningSubagentIds, evaluatorRunning = false, backgroundTasksRunning = 0, newSessionCwd, newSessionDraftKey, onAgentEnd, onAttentionNeeded, onSessionCreated, onSessionForked, modelsRefreshKey, workspaceUnavailable, onRecheckWorkspace, chatInputRef, onBranchDataChange, onSystemPromptChange, onSystemToolsChange, onSystemInfoLoaderChange, onSessionStatsChange, onSessionStatsPanelOpen, onOpenBackgroundTasks, onOpenSettings, onOpenModelsConfig, onContextUsageChange, onExtensionStatusesChange, onLastPromptChange, onOpenFile, onOpenFileDiff, onOpenSession, panel = false, onSideSession, onSelectProject, projectOptions, onProjectChange, onBranchChipCwd, composerProjectRoot, composerProjectIsWorktree, onBranchSwitched, onComposerWorktreeCreated, onComposerWorktreeSelected, onComposerWorktreeRemoved, onProjectFilesImported, quoteSelectionEnabled = true, conversationNavigatorEnabled = true, initialPrompt, onInitialPromptConsumed, soundEnabled = true, playDoneSound = () => {}, unlockAudio, onOpenGitCommits }: Props) {
   const { t, locale } = useI18n();
   const isMobile = useIsMobile();
@@ -467,7 +488,7 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
   const composerBandPendingDeltaRef = useRef(0);
 
   const {
-    loading, error, messages, activeToolResults, entryIds, historyCursor, hasEarlierMessages, streamState,
+    loading, error, messages, activeToolResults, entryIds, historyCursor, hasEarlierMessages, streamingStore,
     agentRunning, bashRunning, pendingBash, modelNames, modelList, modelError, modelScopeWarnings, modelThinkingLevels, modelThinkingLevelMaps, toolPreset, thinkingLevel,
     retryInfo, contextUsage, forkingEntryId, summarizationRetry, automation, handleSetAutomation,
     isCompacting, compactError, compactNotice, compactResult, displayModel: displayModelValue, modelSwitching, sessionStats,
@@ -509,6 +530,14 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
     onScrollPositionChange,
     loadedWindow,
   });
+  // The streamed reply lives in the streaming store, not in this page's state. The page asks the
+  // store for the two booleans its layout reads — they flip at the run's edges, not per token —
+  // and only StreamingReply subscribes to the message itself.
+  const isStreaming = useStreamingSelector(streamingStore, selectIsStreaming);
+  const hasStreamingContent = useStreamingSelector(streamingStore, selectHasStreamingContent);
+  // The writes that land in the streamed reply, as a cheap fingerprint: a text delta must not
+  // re-run the whole-turn file scan, only the moments a tool call appears or its arguments grow.
+  const streamingToolCalls = useStreamingSelector(streamingStore, selectStreamingToolCallFingerprint);
   const sessionBusy = agentRunning || bashRunning;
   /**
    * The Send Later prompts this conversation is still waiting for, as its waiting cards.
@@ -1653,7 +1682,7 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
   const { isDragOver, handleDragEnter, handleDragOver, handleDragLeave, handleDrop } = useDragDrop(onDrop);
 
   // Stable Map identity: `messages` doesn't change during streaming updates
-  // (the streaming message lives in streamState), so memoized MessageViews
+  // (the streamed reply lives in the streaming store), so memoized MessageViews
   // skip re-rendering on every message_update event. An inline `new Map()`
   // here used to defeat MessageView's memo() on each streamed chunk.
   const toolResultsMap = useMemo(() => {
@@ -1667,7 +1696,7 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
   }, [activeToolResults, messages]);
   const inputHistory = useMemo(() => buildComposerHistory(messages), [messages]);
 
-  const isEmptyNew = isNew && !loading && !error && messages.length === 0 && !streamState.isStreaming && !sessionBusy;
+  const isEmptyNew = isNew && !loading && !error && messages.length === 0 && !isStreaming && !sessionBusy;
   // The conversation's scrollport is an overlay scrollbar like the file list's: no bar at
   // rest, the thumb only while the box moves, and it fades on the same beat — one hook
   // (`hooks/useOverlayScrollbar.ts`) and one paint rule for the file tree, the sidebar's
@@ -1925,7 +1954,6 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
     editComposerRef.current?.replaceMessage(editingMessage);
   }, [editingMessage, editComposerSlot]);
 
-  const hasStreamingContent = Boolean(streamState.streamingMessage?.content.length);
   // "Edit from here" is offered on every prompt, at every moment — while the run is waiting for
   // the model, while it streams, inside a shell command, on the newest prompt and on the oldest
   // one. The click is a pure editing gesture that stops nothing: it opens that row's own composer,
@@ -2044,22 +2072,17 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
     scrollUserMsgToTop,
   ]);
 
-  useLayoutEffect(() => {
-    promptAnchorUpdateRef.current?.();
-  }, [streamState.streamingMessage]);
-
-  useArtifactPublisher(
-    session?.id ?? sessionIdRef.current,
-    messages,
-    streamState.isStreaming ? streamState.streamingMessage : null,
-    // While an earlier message is being edited, sending would replace that
-    // branch, so the request waits in the composer instead.
-    (text) => {
-      if (editEntryId) chatInputRef?.current?.insertText(text);
-      else void handleSend(text);
-    },
-    // A preview's `sendPrompt` only fills the composer; the user sends it.
-    chatInputRef ? (text) => chatInputRef.current?.insertText(text) : undefined,
+  // The streamed reply's artifact publishing and prompt-anchor measurement follow its tokens,
+  // so they live in StreamingReply, the one subscriber of the streamed message. While an
+  // earlier message is being edited, sending would replace that branch, so the request waits
+  // in the composer instead.
+  const artifactSend = useCallback((text: string) => {
+    if (editEntryId) chatInputRef?.current?.insertText(text);
+    else void handleSend(text);
+  }, [editEntryId, handleSend, chatInputRef]);
+  const artifactInsert = useCallback(
+    (text: string) => chatInputRef?.current?.insertText(text),
+    [chatInputRef],
   );
 
 
@@ -2093,7 +2116,7 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
   // its reply, so a turn never shows two cards.
   const liveFilesRef = useRef<WrittenFile[]>([]);
   const liveWrittenFiles = useMemo(() => {
-    if (!sessionBusy && !streamState.isStreaming) return EMPTY_WRITTEN_FILES;
+    if (!sessionBusy && !isStreaming) return EMPTY_WRITTEN_FILES;
     let anchorIdx = -1;
     for (let i = messages.length - 1; i >= 0; i--) {
       if (isMessageGroupAnchor(messages[i])) { anchorIdx = i; break; }
@@ -2103,7 +2126,9 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
       const message = messages[i];
       if (message.role === "assistant") content.push(...fillContentGaps((message as AssistantMessage).content));
     }
-    const streaming = streamState.streamingMessage as AssistantMessage | undefined;
+    // Read the live reply at the moment this memo runs: the tool-call fingerprint above is what
+    // schedules the run, and it changes exactly when a write can have appeared.
+    const streaming = streamingStore.getState().streamingMessage as AssistantMessage | undefined;
     if (streaming) content.push(...fillContentGaps(streaming.content));
     if (content.length === 0) return EMPTY_WRITTEN_FILES;
     const files = extractTurnWrittenFiles(content, toolResultsMap, messageCwd);
@@ -2113,12 +2138,54 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
     if (JSON.stringify(files) === JSON.stringify(liveFilesRef.current)) return liveFilesRef.current;
     liveFilesRef.current = files;
     return files;
-  }, [messages, streamState.isStreaming, streamState.streamingMessage, sessionBusy, toolResultsMap, messageCwd]);
+    // `streamingToolCalls` is the fingerprint that schedules this run (a text delta must not
+    // re-scan the turn), and the body reads the live reply through `streamingStore.getState()`
+    // at exactly that moment - a deliberate non-reactive read the lint rule cannot see.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [messages, isStreaming, streamingToolCalls, streamingStore, sessionBusy, toolResultsMap, messageCwd]);
+
+  // The plan and subagent scans walk the whole loaded window, and the page re-renders on every
+  // streamed token. They run on the inputs that prove a plan — the window's messages, the durable
+  // seed, the widget's lines — never on a text delta, and the card's `lines`/`subagents` prop
+  // references stay stable between plan moves (the pair of `TaskProgressPanel`'s memo). These sit
+  // above the render body's early returns, where the hook rules keep them.
+  const recoveredTaskPlan = useMemo(
+    () => freshestTaskPlan(taskPlanFromMessages(messages), taskPlanSeed),
+    [messages, taskPlanSeed],
+  );
+  const taskTrackerWidget = extensionWidgets.find((widget) => widget.key === TASK_TRACKER_WIDGET_KEY);
+  const liveTaskPlan = useMemo(
+    () => parseTaskPlanLines(taskTrackerWidget?.lines),
+    [taskTrackerWidget?.lines],
+  );
+  // The live widget and the persisted `update_plan`/`advance_task` tool result are two views of the
+  // same plan, and presence is not freshness: the widget published at `before_agent_start` is the
+  // oldest view there is, so preferring it because it exists is the card that sat on step 1 while
+  // the session ran steps 3, 4 and 5. The newer `updatedAt` is the truth of the pair.
+  const currentTaskPlan = useMemo(
+    () => freshestTaskPlan(liveTaskPlan, recoveredTaskPlan),
+    [liveTaskPlan, recoveredTaskPlan],
+  );
+  const taskTrackerLines = useMemo(
+    () => (currentTaskPlan ? [JSON.stringify(currentTaskPlan)] : undefined),
+    [currentTaskPlan],
+  );
+  const subagentTasks = useMemo(
+    () => subagentProgressFromMessages(messages, activeToolResults),
+    [messages, activeToolResults],
+  );
 
   // Every prop the two composer cards share: the conversation's card in the dock at the bottom
   // of the panel, and the card a prompt's row opens with "Edit from here". The per-card
   // differences (the ref, the draft key, the placement, the send source, the tall-editor
   // corner) are written at each instance below, so one source keeps both cards complete.
+  // Stable identity for the dock composer's Send Later: the composer is memoized, and a fresh
+  // arrow per page render defeats it. (The row's edit composer passes its own "edit" send on
+  // purpose — that card re-renders with the row it lives in.)
+  const onDockSendLater = useCallback(
+    (text: string, images: AttachedImage[] | undefined, at: string) => handleSendLater(text, images, at, "dock"),
+    [handleSendLater],
+  );
   const composerProps = {
     onAttachFiles: onAttachFiles,
     // Send Later: every composer of this conversation offers it — a running, completed,
@@ -2127,7 +2194,7 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
     // The row's card is the one exception: its send is a rewrite, so scheduling it moves the
     // conversation's branch there and needs an idle conversation for that one step
     // (hooks/useAgentSession.ts `handleSendLater`); the moment is refused, never ignored.
-    onSendLater: (text: string, images: AttachedImage[] | undefined, at: string) => handleSendLater(text, images, at, "dock"),
+    onSendLater: onDockSendLater,
     sendLaterLocale: locale,
     onAbort: handleAbort,
     subagentsRunning: subagentsRunning,
@@ -2290,21 +2357,13 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
     );
   }
 
-  const taskTrackerWidget = extensionWidgets.find((widget) => widget.key === TASK_TRACKER_WIDGET_KEY);
-  const liveTaskPlan = parseTaskPlanLines(taskTrackerWidget?.lines);
-  // Three views of one plan, and the chat window is the narrowest: `messages` is the loaded window,
-  // so a plan a long conversation wrote ten pages back is not in it, and the extension's live widget
-  // exists only once the runtime has built the session's wrapper. `taskPlanSeed` is the durable plan
-  // the session read recovered — the view that exists on the card's very first frame.
-  const recoveredTaskPlan = freshestTaskPlan(taskPlanFromMessages(messages), taskPlanSeed);
-  // The live widget and the persisted `update_plan`/`advance_task` tool result are two views of the
-  // same plan, and presence is not freshness: the widget published at `before_agent_start` is the
-  // oldest view there is, so preferring it because it exists is the card that sat on step 1 while
-  // the session ran steps 3, 4 and 5. The newer `updatedAt` is the truth of the pair.
-  const currentTaskPlan = freshestTaskPlan(liveTaskPlan, recoveredTaskPlan);
-  const taskTrackerLines = currentTaskPlan ? [JSON.stringify(currentTaskPlan)] : undefined;
-  const subagentTasks = subagentProgressFromMessages(messages, activeToolResults);
-  const hasTaskTrackerContent = Boolean(taskTrackerLines || subagentTasks.length || runStall);
+  // Three views of one plan, merged by freshness above (with the scans memoized there): the live
+  // widget, the loaded window's tool results, and the durable seed the session read recovered.
+  // A stall is a notice the card paints in its own header, not a reason to open and close the
+  // band: a stall appearing and clearing mid-run used to close the row (content kept for the
+  // 260 ms settle) and reopen it on the next frame — the band animation restarting under the
+  // reader. Once the conversation has started, the band is open anyway; the stall rides inside it.
+  const hasTaskTrackerContent = Boolean(taskTrackerLines || subagentTasks.length);
   // Once a conversation has started, the card is a fixture of it: it opens on the first prompt
   // and stays when the run ends. The task-tracker extension creates and persists a one-task starter
   // in before_agent_start, before the model can skip update_plan; larger tasks can expand it into
@@ -2534,7 +2593,7 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
                     if (r === "assistant") { showTimestamp = false; break; }
                   }
                   // Hide on the currently-streaming tail (the streaming bubble owns the live timestamp)
-                  if (showTimestamp && streamState.isStreaming && idx === messages.length - 1) {
+                  if (showTimestamp && isStreaming && idx === messages.length - 1) {
                     showTimestamp = false;
                   }
                 }
@@ -2586,7 +2645,7 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
                     isEditing={editEntryId === entryIds[idx]}
                     showTimestamp={showTimestamp}
                     turnDurationMs={turnDurationByIndex.get(idx)}
-                    expandLatestThinking={!streamState.isStreaming && idx === lastAssistantIndex}
+                    expandLatestThinking={!isStreaming && idx === lastAssistantIndex}
                     prevTimestamp={idx > 0 ? (messages[idx - 1] as AgentMessage & { timestamp?: number }).timestamp : undefined}
                     // The session that OWNS this row's entry, not the one the shell is
                     // pointed at. A deferred thinking block is read by (session, entry) and
@@ -2646,7 +2705,7 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
                 // A running turn keeps its most recent blocks as themselves, so the
                 // work in front of the user stays readable; everything older folds into
                 // the Process details card, exactly as a finished turn folds.
-                const liveTail = (sessionBusy || streamState.isStreaming) && endIdx === messages.length && userIdx === lastAnchorIdx;
+                const liveTail = (sessionBusy || isStreaming) && endIdx === messages.length && userIdx === lastAnchorIdx;
 
                 if (hasAnchor) rendered.push(renderMessage(userIdx));
 
@@ -2743,7 +2802,7 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
                     // The chip belongs to the row that ENDS the turn: the report.
                     branchRow: true,
                     writtenFiles: turnWrittenFiles,
-                    recoverTruncation: endIdx === messages.length && !streamState.isStreaming && !hasAssistantAnswer(finalAnswerMessage),
+                    recoverTruncation: endIdx === messages.length && !isStreaming && !hasAssistantAnswer(finalAnswerMessage),
                   }));
                 }
                 for (let renderIdx = finalAssistantIdx + 1; renderIdx < endIdx; renderIdx++) {
@@ -2834,9 +2893,19 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
             {pendingSendLater.map((task) => (
               <SendLaterPendingCard key={task.id} task={task} locale={locale} onEdit={editScheduledPrompt} />
             ))}
-            {streamState.isStreaming && hasStreamingContent && streamState.streamingMessage && (
-              <MessageView message={streamState.streamingMessage as AgentMessage} toolResults={toolResultsMap} isStreaming runningToolCallIds={runningToolCallIds} cwd={messageCwd} onOpenFile={openFile} onOpenSession={onOpenSession} expandLatestThinking />
-            )}
+            <StreamingReply
+              streamingStore={streamingStore}
+              toolResults={toolResultsMap}
+              runningToolCallIds={runningToolCallIds}
+              cwd={messageCwd}
+              onOpenFile={openFile}
+              onOpenSession={onOpenSession}
+              artifactSessionId={session?.id ?? sessionIdRef.current}
+              artifactMessages={messages}
+              onArtifactSend={artifactSend}
+              onArtifactInsert={artifactInsert}
+              streamLayoutRef={promptAnchorUpdateRef}
+            />
 
             {agentRunning && !hasStreamingContent && (agentPhase || isCompacting) && (
               <div className={`break-words py-2 text-[13px] text-text-muted${runStall ? " chat-phase-stalled" : ""}`}>

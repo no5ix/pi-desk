@@ -34,7 +34,7 @@ test("the running turn folds everything but its trailing blocks", () => {
     /const foldCount = liveTail\s*\?\s*Math\.max\(0, processIndexes\.length - LIVE_PROCESS_TAIL_BLOCKS\)\s*:\s*processIndexes\.length;/,
   );
   // Only the live tail unfolds: `liveTail` is the running session's last group.
-  assert.match(source, /const liveTail = \(sessionBusy \|\| streamState\.isStreaming\) && endIdx === messages\.length/);
+  assert.match(source, /const liveTail = \(sessionBusy \|\| isStreaming\) && endIdx === messages\.length/);
 });
 
 test("an unfolded block keeps its own ref so the rail and search find it", () => {
@@ -48,7 +48,7 @@ test("a running turn has one Edited files card, above the composer", () => {
   // The live card is the only file list while the agent works; the reply's own
   // card appears when the turn ends, so a finished turn shows exactly one.
   assert.match(source, /const liveWrittenFiles = useMemo\(/);
-  assert.match(source, /if \(!sessionBusy && !streamState\.isStreaming\) return EMPTY_WRITTEN_FILES;/);
+  assert.match(source, /if \(!sessionBusy && !isStreaming\) return EMPTY_WRITTEN_FILES;/);
   assert.match(source, /<TurnWrittenFiles\s+files=\{liveWrittenFiles\}\s+defaultExpanded=\{false\}/);
   assert.match(source, /const turnWrittenFiles = liveTail\s*\?\s*EMPTY_WRITTEN_FILES\s*:\s*getTurnWrittenFiles\(/);
   // The card sits in the composer overlay, whose height the spacers already track. The dock's

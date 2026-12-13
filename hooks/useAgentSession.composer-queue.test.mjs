@@ -18,6 +18,10 @@ function callback(name, overrides = {}) {
     Error, TypeError, mergeComposerQueueSnapshot,
     sessionIdRef: { current: 'session-a' }, sessionGenerationRef: { current: 1 },
     editEntryId: null, composerDraftKey: 'session-a', addNotice() {}, restoreSubmission() {}, setQueuedMessages() {},
+    // The handler opens by clearing the stall mirror on every event; the miniature has no
+    // recorded stall, which is the honest state for these frames.
+    isAgentProgressEvent: (event) => event?.type === 'message_update',
+    runStallRef: { current: null }, setRunStall() {},
     ...overrides,
   };
   return { env, run: new Script(ts.transpileModule(node.getText(source), { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText).runInNewContext(env) };

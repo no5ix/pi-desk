@@ -119,6 +119,12 @@ function model() {
     queueLiveEntryId,
     replaceTrailingEntryId,
     isSystemMessageEvent: (event) => event?.message?.role === "system",
+    // The stall mirror is real code on the progress path: the miniature answers "no stall
+    // recorded", which is exactly the state a run that never went silent has.
+    isAgentProgressEvent: (event) => event?.type === "message_update",
+    isSupervisorNotice: () => false,
+    runStallRef: { current: null },
+    setRunStall() {},
     normalizeToolCalls: (message) => message,
     userMessageKey: (message) => JSON.stringify({ text: textOf(message) }),
     dispatch() {},

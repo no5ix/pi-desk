@@ -87,9 +87,9 @@ import { useScopeWarningDismissal } from "@/hooks/useScopeWarningDismissal";
 import { useSessionAutomation, useSessionAutomationActions } from "@/hooks/useSessionAutomation";
 import { useForkAgentEvents, type PendingBash, type SummarizationRetry } from "@/hooks/useForkAgentEvents";
 import {
-  INITIAL_STREAMING_STATE,
-  streamReducer,
+  createStreamingStore,
   type ClientAssistantMessageEvent,
+  type StreamingStore,
 } from "@/lib/streaming-message";
 import { errorMessage } from "@/lib/errors";
 import { scheduledApi, ScheduledApiError, type TaskInput } from "@/lib/scheduled-tasks/client";
@@ -631,7 +631,14 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   }, []);
   const [historyCursor, setHistoryCursor] = useState<string | null>(null);
   const [hasEarlierMessages, setHasEarlierMessages] = useState(false);
-  const [streamState, dispatch] = useReducer(streamReducer, INITIAL_STREAMING_STATE);
+  // The streamed reply lives outside React state: a chunk updates only the components that
+  // subscribe to the part of it they show (StreamingReply, and the boolean selectors ChatWindow
+  // asks for), not the hook body, the transcript loop and the composer. Chunks that land between
+  // two paints batch into one subscriber render.
+  const streamingStoreRef = useRef<StreamingStore | null>(null);
+  if (!streamingStoreRef.current) streamingStoreRef.current = createStreamingStore();
+  const streamingStore = streamingStoreRef.current;
+  const dispatch = streamingStore.dispatch;
   const [agentRunning, setAgentRunning] = useState(false);
   const [bashRunning, setBashRunning] = useState(false);
   const [pendingBash, setPendingBash] = useState<PendingBash | null>(null);
@@ -1279,6 +1286,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     if (!message || typeof message !== "object" || (message as { role?: unknown }).role !== "assistant") return false;
     dispatch({ type: "snapshot", message: normalizeToolCalls(message as AgentMessage) });
     return true;
+    // The streaming store's dispatch is stable for the hook's whole life, exactly like the
+    // useReducer dispatch this replaced, so the dependency arrays keep it out on purpose.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const loadSession = useCallback(async (sid: string, showLoading = false, includeState = false, options?: { force?: boolean }) => {
@@ -2043,6 +2053,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     setActiveToolResults(new Map());
     dispatch({ type: "end" });
     return wasRunning;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- stable store dispatch (see above)
   }, []);
 
   // A run's wall clock, for the completion notification's start/end times. The start is
@@ -2831,6 +2842,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         handleForkAgentEvent(event);
         break;
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- stable store dispatch (see the snapshot site)
   }, [addNotice, beginRunTiming, cancelEventStreamGrace, endRunTiming, handleExtensionUiRequest, handleForkAgentEvent, loadSession, notifyPromptStage, onAgentEnd, reportCompactFailure, scheduleEventStreamClose, scrollToBottom, setCompactNotice, settleUiStage, syncLiveModel, t, queueLiveEntryId, replaceTrailingEntryId]);
   handleAgentEventRef.current = handleAgentEvent;
 
@@ -2989,6 +3001,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       setAgentPhase(null);
       dispatch({ type: "end" });
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- stable store dispatch (see the snapshot site)
   }, [isNew, newSessionCwd, newSessionModel, session, ensureNewSession, ensureEventsConnected, promoteNewSession, waitForPromptSettlement, addNotice, beginRunTiming, cancelEventStreamGrace, chatWorkspace, closeEvents, composerDraftKey, editDraftKey, reconcileAgentState, restoreSubmission, editEntryId, setEdit, branchSummarySessionIdRef, t, queueLiveEntryId, dropQueuedLiveEntryId]);
 
   /**
@@ -4327,7 +4340,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
 
   return {
     // State
-    data, loading, error, activeLeafId, messages, activeToolResults, entryIds, historySessionId, historyCursor, hasEarlierMessages, streamState,
+    data, loading, error, activeLeafId, messages, activeToolResults, entryIds, historySessionId, historyCursor, hasEarlierMessages, streamingStore,
     agentRunning, modelNames, modelList, modelError, modelScopeWarnings: visibleModelScopeWarnings, modelThinkingLevels, modelThinkingLevelMaps, newSessionModel, toolPreset, thinkingLevel,
     retryInfo, contextUsage, systemPrompt, forkingEntryId, retryLoad, dismissModelScopeWarnings,
     taskPlanSeed,

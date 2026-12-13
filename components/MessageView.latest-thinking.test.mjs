@@ -50,8 +50,10 @@ test("the last thinking block of the newest reply is the one that opens", async 
   // same card for every other thinking block.
   assert.match(view, /if \(block\.type === "thinking"\) \{[\s\S]*?return <ThinkingBlock[\s\S]*?expandByDefault=\{expandByDefault\} latestReply=\{latestReply\}/);
   // The owner decides which reply is the newest, and yields to a live reply.
-  assert.match(chat, /expandLatestThinking=\{!streamState\.isStreaming && idx === lastAssistantIndex\}/);
-  assert.match(chat, /<MessageView message=\{streamState\.streamingMessage[\s\S]*?expandLatestThinking \/>/,
+  assert.match(chat, /expandLatestThinking=\{!isStreaming && idx === lastAssistantIndex\}/);
+  const reply = await load("./StreamingReply.tsx");
+  assert.match(chat, /<StreamingReply[\s\S]*streamingStore=\{streamingStore\}/);
+  assert.match(reply, /<MessageView[\s\S]*message=\{streamingMessage as AgentMessage\}[\s\S]*expandLatestThinking\s*\/>/,
     "a streaming reply's last thinking block is the conversation's newest");
   assert.match(chat, /if \(messages\[index\]\.role === "assistant"\) return index;/, "the newest assistant reply");
 });
