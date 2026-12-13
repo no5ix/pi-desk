@@ -23,6 +23,9 @@ test("server defaults stay inside its fixture while the parent/browser environme
       NODE_ENV: "production", PI_OFFLINE: "1",
       __NEXT_PRIVATE_ORIGIN: "http://parent.invalid",
       __NEXT_PRIVATE_STANDALONE_CONFIG: '{"parent":true}',
+      PI_RUNTIME_CWD: parentHome, PI_RUNTIME_PROJECT_ROOT: parentHome,
+      PI_RUNTIME_LOG: join(parentHome, "runtime.log"),
+      PI_RUNTIME_ENDPOINT_FILE: join(parentHome, "endpoint.json"),
     });
     const before = { ...parent };
     const env = createE2EServerEnv(parent, agentDir, "dev");
@@ -35,7 +38,8 @@ test("server defaults stay inside its fixture while the parent/browser environme
     assert.equal(env.PI_WEB_PASSWORD, "");
     assert.equal(env.NEXT_TELEMETRY_DISABLED, "1");
     assert.equal(env.PI_WEB_DESKTOP_BUILD, "1", "keep the documented isolated build selector");
-    for (const key of ["PI_OFFLINE", "__NEXT_PRIVATE_ORIGIN", "__NEXT_PRIVATE_STANDALONE_CONFIG"]) {
+    for (const key of ["PI_OFFLINE", "__NEXT_PRIVATE_ORIGIN", "__NEXT_PRIVATE_STANDALONE_CONFIG",
+      "PI_RUNTIME_CWD", "PI_RUNTIME_PROJECT_ROOT", "PI_RUNTIME_LOG", "PI_RUNTIME_ENDPOINT_FILE"]) {
       assert.equal(Object.hasOwn(env, key), false, key);
     }
     const output = execFileSync(process.execPath, ["--input-type=module", "-e", `

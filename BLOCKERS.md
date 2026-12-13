@@ -1028,22 +1028,35 @@ None of the 37 is Markdown, and none is this task's:
 
 ## Mission (whole-project optimization) — current blockers
 
-- **`node e2e/run.mjs` cannot complete in a checkout that runs it cold.** Its
-  external-append section POSTs `/api/agent/<fixture>` `{type:"get_state"}`, which calls
-  `startRpcSession` → the Pi SDK runtime over the endpoint record; the harness's server env
-  (`createE2EServerEnv`) points `PI_CODING_AGENT_DIR` at a fresh `mkdtemp` directory, and the
-  endpoint record is keyed by that state directory — so no runtime that exists on the machine
-  is visible, and `next start` (the harness spawns `next` directly, not `scripts/dev-server.mjs`)
-  never boots one. Measured: POST answers 500 with `The Pi SDK runtime is not running`;
-  the suite's earlier sections pass. The smallest fix is a harness decision, not a product
-  one: spawn `bin/runtime.mjs start` from `e2e/run.mjs` with the temp env it already builds
-  (and stop it in the harness teardown), and verify against that run. Green CI runs that
-  covered this section ran the 0.22.2 package line, not this base's 0.15.0, so CI history does
-  not prove the base green.
-- Two older cases in `app/api/agent/debug-route.integration.test.mjs` ("the debug route only
-  reads…", "meters the process only when asked…") fail from the desktop app's shell at this
-  base too (verified by running the HEAD copies): session start needs provider state this
-  shell's inherited provider env changes under the test. The mission's new `?perf=1` case in
-  the same file passes. Not fixed by weakening: the provider-env clear/restore pattern from
-  `lib/rpc-manager-chat-only.integration.test.mjs` is the known cure and belongs to whoever
-  touches that route's session start.
+- **RESOLVED — `node e2e/run.mjs` no longer dies at the runtime seam.** The harness now owns a
+  Pi SDK runtime of its own: `scripts/e2e-server-env.mjs` strips the inherited `PI_RUNTIME_*`
+  coordinates (a worktree run from the desktop shell used to point the test server at the user's
+  main-checkout runtime), `e2e/run.mjs` boots `bin/runtime.mjs start` with its own temp env and
+  stops it in teardown, and the external-append section is gated on the runtime-availability
+  handshake the runtime split ships. Measured on this branch: the harness runtime starts
+  (`status 0`), and both sections PASS —
+  "bounded history, branch context, pagination root, and API errors" and
+  "external session-file appends are visible on force/mount reads" (the #632 regression, which
+  had run red in CI from this base). The driver then proceeds into the browser sections, which
+  had never executed from this base, and met three stale upstream UI expectations — the assistant
+  head strip (the fork's strip carries the model's *time*; per-model figures live in
+  `lib/usage-breakdown.ts`), the thinking rows (the fork's disclosures preview the thinking in
+  the accessible name, the newest opens by position, short blocks ride the session load so the
+  `/thinking` route stays untouched), and the sidebar's project tree (rows sit inside groups
+  that fold by default, so the treeitem opens them before a row is clicked). All three aligned
+  to the fork's shape and pass live.
+- **OPEN — the browser sections' depth is not green yet.** Past the alignments above, the driver
+  stops at the branch-restoration section (`e2e/run.mjs` ~605): after More → Branches, the
+  "E2E alternate history branch" item does not appear within 30s. This fork hosts the branch
+  dropdown in the top bar (`components/AppShell.tsx` ~5501) behind `hasSessionBranches(branchTree)`;
+  what the More menu's click must do for a hosted dropdown on a freshly loaded LONG session is
+  the open question. The cure is one live UI investigation, not a weakening; CI's full driver
+  remains the whole-tree gate, and this task's changes strictly moved the driver from
+  "cannot start" to "deep in the browser sections".
+- **RESOLVED — `app/api/agent/debug-route.integration.test.mjs`.** The two inherited failures
+  were not the provider-env story first suspected: at this base the debug route *delegates* the
+  live session registry, wrapper counts, the sessions list, and the live memory bucket to the
+  Pi SDK runtime, and no runtime answers a bare Node test process. The cases now assert the
+  shipped split (a `runtimeUnavailable` snapshot for the refuse case; the runtime's empty view
+  and the `sessions.live (runtime)` bucket label for the read-only cases, stream-label checks
+  running only when a real runtime is present). Focused: 4/4 pass.

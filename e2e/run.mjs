@@ -1,6 +1,6 @@
 // Adapted from @Nuctori's script-style CI/E2E fixtures in PR #617 (issue #599).
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { appendFileSync, createWriteStream, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
@@ -72,13 +72,32 @@ function writeSession(id, entries, cwd = project) {
 
 let server;
 let serverExited;
+let serverEnv;
+let runtimeStarted = false;
 let browser;
 let page;
 let context;
 let serverError;
 const serverLog = createWriteStream(join(artifacts, "server.log"));
+
+/**
+ * Stop the runtime this harness started, over its own socket, with its token — the
+ * only way a runtime ends (`bin/runtime.mjs stop`). Never a signal, never an unlinked
+ * socket, never a deleted endpoint record: the harness owns exactly the runtime its
+ * environment keys, and nothing else.
+ */
+function stopRuntime() {
+  if (!runtimeStarted || !serverEnv) return;
+  runtimeStarted = false;
+  const stop = spawnSync(process.execPath,
+    [join(root, "bin/runtime.mjs"), "stop", "--cwd", root, "--mode", mode === "dev" ? "dev" : "prod", "--reason", "e2e harness teardown"],
+    { cwd: root, env: serverEnv, stdio: ["ignore", "pipe", "pipe"], timeout: 30_000 });
+  appendFileSync(join(artifacts, "runtime.log"),
+    `\n[stop] status ${String(stop.status)}\n${stop.stdout?.toString() ?? ""}${stop.stderr?.toString() ?? ""}\n`);
+}
 const interrupt = () => {
   process.exitCode = 1;
+  stopRuntime();
   server?.kill("SIGTERM");
   void browser?.close().catch(() => {});
 };
@@ -86,7 +105,7 @@ process.once("SIGINT", interrupt);
 process.once("SIGTERM", interrupt);
 
 try {
-  const serverEnv = createE2EServerEnv(process.env, agentDir, mode);
+  serverEnv = createE2EServerEnv(process.env, agentDir, mode);
   for (const key of ["HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_DOWNLOAD_DIR", "APPDATA", "LOCALAPPDATA"]) {
     mkdirSync(serverEnv[key], { recursive: true });
   }
@@ -127,7 +146,9 @@ try {
       },
     ]),
   ];
-  Object.assign(richEntries.at(-1).message, { provider: "test", model: "E2E Model" });
+  // Real assistant messages carry their own timestamp (the head strip's model time reads
+  // it); provider/model ride along as the usage breakdown keys them, per lib/usage-breakdown.ts.
+  Object.assign(richEntries.at(-1).message, { provider: "test", model: "E2E Model", timestamp: "2026-08-23T00:00:05.000Z" });
   writeSession(RICH, richEntries);
   writeSession(CODE_BACKGROUND, [
     message("user", null, "user", "E2E code background"),
@@ -181,6 +202,19 @@ try {
   serverExited = once(server, "exit");
   server.stdout.pipe(serverLog, { end: false });
   server.stderr.pipe(serverLog, { end: false });
+
+  // The web process is a client of the Pi SDK runtime, and this harness drives live sessions
+  // over /api/agent (the #632 external-append check starts a wrapper), so the harness starts
+  // the runtime its server will find — keyed to this checkout and the isolated agent dir, the
+  // same way scripts/dev-server.mjs does for a user launch — and stops it over its own socket
+  // in teardown. A sessions-LIST-only suite would not need it; the live-wrapper section does.
+  const runtimeStart = spawnSync(process.execPath,
+    [join(root, "bin/runtime.mjs"), "start", "--cwd", root, "--mode", mode === "dev" ? "dev" : "prod"],
+    { cwd: root, env: serverEnv, stdio: ["ignore", "pipe", "pipe"], timeout: 120_000 });
+  writeFileSync(join(artifacts, "runtime.log"),
+    `[start] status ${String(runtimeStart.status)}\n${runtimeStart.stdout?.toString() ?? ""}${runtimeStart.stderr?.toString() ?? ""}\n`);
+  assert.equal(runtimeStart.status, 0, `The Pi SDK runtime did not start for the harness; see ${join(artifacts, "runtime.log")}`);
+  runtimeStarted = true;
 
   async function api(path, status = 200) {
     const response = await fetch(`${base}${path}`, { signal: AbortSignal.timeout(30_000) });
@@ -242,6 +276,18 @@ try {
   // keep that snapshot (two processes writing one JSONL is unsupported). A
   // mount/refresh GET (?force=1) must see the external append and stay stable.
   {
+    // The handshake: the wrapper lives in the runtime process, and the server's own debug
+    // snapshot says when its runtime client is connected. Without this the first POST races
+    // the runtime's boot and answers the harness with the runtime's own outage sentence.
+    const runtimeDeadline = Date.now() + 90_000;
+    while (true) {
+      const snapshot = await fetch(`${base}/api/agent/debug`, { signal: AbortSignal.timeout(5000) })
+        .then((response) => (response.ok ? response.json() : null)).catch(() => null);
+      const state = snapshot?.server?.runtime?.state;
+      if (state && state !== "unavailable") break;
+      assert.ok(Date.now() < runtimeDeadline, "The Pi SDK runtime never answered the harness server; see runtime.log and server.log");
+      await delay(500);
+    }
     const file = join(sessionDir, `2026-08-23T00-00-00-000Z_${APPEND}.jsonl`);
     await post(`/api/agent/${APPEND}`, { type: "get_state" });
     const beforeAppend = await api(`/api/sessions/${APPEND}`);
@@ -416,17 +462,36 @@ try {
     assert.equal(await thinking.count(), 0, "All thinking stays inside process details");
     const finalMessage = page.locator("[data-entry-id='answer']");
     assert.equal(await finalMessage.getByRole("button", { name: /^Thinking/ }).count(), 0);
-    assert.equal(await finalMessage.getByText("test/E2E Model", { exact: true }).count(), 1);
+    // Upstream pi-web prints `provider/model` in the assistant's head strip (b1a72962 updated that
+    // expectation here). This fork's strip carries the model's **time** — the clock row — and the
+    // per-model figures live in the usage breakdown (lib/usage-breakdown.ts), which the stats view
+    // renders. Pin the fork's shape, not the upstream's.
+    assert.equal(await finalMessage.locator(".message-assistant-model-time").count(), 1,
+      "the assistant's head strip shows the model's time");
+    assert.match(await finalMessage.locator(".message-assistant-model-time").innerText(), /\d/,
+      "and it shows a real time, not an empty clock");
     assert.equal(thinkingRequests.length, 0);
     await processDetails.click();
     assert.equal(await thinking.count(), 3);
-    assert.equal(await thinking.last().innerText(), "E2E final reasoning");
+    // The fork's thinking rows are disclosures whose accessible name carries the first line
+    // as a preview ("Thinking: E2E final reasoning"); the thinking text itself is read by
+    // (session, entry) and lives in the disclosure, never in the row's own ink. Upstream's
+    // expectation (the row's innerText being the first line) is upstream's row shape.
+    assert.equal(await thinking.last().getAttribute("aria-label"), "Thinking: E2E final reasoning",
+      "the last row previews the thinking it holds");
     assert.equal(thinkingRequests.length, 0);
-    for (const [index, text] of ["Intermediate thinking details.", "Follow-up thinking details.", "Final thinking details."].entries()) {
+    // The newest thinking card opens by position (expandLatestThinking), so its text is
+    // already visible and the reader's click would only close it; the older two need the
+    // click. These fixture blocks are short, so their text rides the session load: the
+    // deferred /thinking read is for the long reasoning the window keeps collapsed and
+    // measures in bytes — a short card opening must not touch the route (upstream's
+    // expectation of one request per expand is the shape of its eager deferral).
+    await page.getByText("Final thinking details.", { exact: false }).waitFor();
+    for (const [index, text] of ["Intermediate thinking details.", "Follow-up thinking details."].entries()) {
       await thinking.nth(index).click();
       await page.getByText(text, { exact: false }).waitFor();
     }
-    assert.equal(thinkingRequests.length, 3);
+    assert.equal(thinkingRequests.length, 0);
     const processText = await processDetails.locator("..").innerText();
     assert.ok(processText.indexOf("E2E intermediate reasoning") < processText.indexOf("echo E2E tool output"));
     assert.ok(processText.indexOf("echo E2E tool output") < processText.indexOf("E2E follow-up reasoning"));
@@ -445,6 +510,14 @@ try {
         "A compacted page with no loaded user turns must not show an empty conversation navigator");
 
       const selectSession = async (title, entryId) => {
+        // The sidebar is a project tree whose groups fold by default; a row inside a
+        // folded group is not clickable (the group container takes the pointer). The
+        // fold's own treeitem opens it — every folded group opens before a row is picked.
+        const collapsed = page.locator(".sidebar-project-tree-group.is-collapsed [data-sidebar-tree-row]");
+        for (;;) {
+          if ((await collapsed.count()) === 0) break;
+          await collapsed.first().click();
+        }
         await page.locator(`[title="${title}"]`).click();
         await page.locator(`[data-entry-id="${entryId}"]:not([data-message-role])`).waitFor({ state: "visible" });
       };
@@ -587,6 +660,7 @@ try {
     await serverExited;
     clearTimeout(forceKill);
   }
+  stopRuntime();
   serverLog.end();
   rmSync(agentDir, { recursive: true, force: true });
   process.off("SIGINT", interrupt);

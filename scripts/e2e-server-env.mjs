@@ -27,5 +27,14 @@ export function createE2EServerEnv(parentEnv, agentDir, mode) {
   delete env.__NEXT_PRIVATE_ORIGIN;
   delete env.__NEXT_PRIVATE_STANDALONE_CONFIG;
   delete env.PI_OFFLINE;
+  // The desktop shell also exports the runtime's coordinates for **its own** checkout
+  // (PI_RUNTIME_ENDPOINT_FILE names the endpoint file directly). A harness server whose
+  // PI_CODING_AGENT_DIR is an isolated temp dir must reach the runtime started for that
+  // dir, never the user's daemon — one inherited variable is a test suite driving live
+  // sessions in the developer's real agent state.
+  delete env.PI_RUNTIME_CWD;
+  delete env.PI_RUNTIME_PROJECT_ROOT;
+  delete env.PI_RUNTIME_LOG;
+  delete env.PI_RUNTIME_ENDPOINT_FILE;
   return env;
 }
