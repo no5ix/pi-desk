@@ -95,6 +95,11 @@ async function readBackgroundTaskWatchFactsOnce(
   // No bridge is not "no tasks": it is a conversation this process is no longer holding, and its watch is
   // taken back by `releaseBackgroundTasksBridge`. Answering null here keeps the two cases separate.
   if (!bridge) return null;
+  // The bridge is attached with its session wrapper, before the extension has necessarily received
+  // session_start. A list request in that interval can only answer UNAVAILABLE; the ready frame
+  // takes the lease and its initial counts re-arm this watch. Treat "not ready yet" as no observation,
+  // not as a failed supervisor read (and do not turn it into an empty task list).
+  if (!bridge.client.getState().ready) return null;
   const running: BgTaskSnapshot[] = [];
   let cursor: string | undefined;
   for (let page = 0; page < BG_WATCH_MAX_PAGES; page += 1) {
