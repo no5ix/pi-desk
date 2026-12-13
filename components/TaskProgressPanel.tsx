@@ -444,7 +444,7 @@ export function TaskProgressPanel({
     setExpanded(next);
   };
   const toggleFold = () => setFold(!foldRef.current.expanded);
-  const canWritePlan = Boolean(onSavePlan) && canEditPlan;
+  // Task plans are model-authored. The panel is read-only; it never creates or edits task state.
 
   const displayedPlan = editing ? draft : plan;
   // The dot marks the row the plan itself says the run is on: the task the agent marked
