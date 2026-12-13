@@ -79,6 +79,11 @@ export function supervisorMaxWorkStops(env: NodeJS.ProcessEnv = process.env): nu
   return Number.isInteger(value) && value >= 0 && value <= 10 ? value : DEFAULT_SUPERVISOR_MAX_WORK_STOPS;
 }
 
+/**
+ * The recovery prompts each conversation has been sent: the number printed in "attempt N of M"
+ * and the budget `decideSupervision` peeks. Written at delivery, never at a judgement — a check
+ * that was superseded, dropped, switched off or rejected consumed nothing.
+ */
 const attempts = new Map<string, number>();
 const MAX_TRACKED_SESSIONS = 200;
 
@@ -162,15 +167,18 @@ export function decideSupervision(
     attempts.delete(sessionId);
     return { kind: "blocked" };
   }
+  // A peek, never a burn: the attempt number and the budget count the recovery prompts this
+  // conversation has actually been sent, and the only writer is `noteSupervisorAttemptDelivery`,
+  // called by `deliverSupervisorFollowUp` as the send is taken. The old shape incremented here —
+  // at the moment a run *ended* — and never gave the increment back, so every marker-less run-end
+  // burned a number: a subagent's report run, a background task's woken run, a scheduled check
+  // superseded by the next worker turn, a check dropped by `finishSupervision`, a send that got
+  // rejected. The worker's FIRST delivered prompt then read "attempt 4 of 8" in a conversation
+  // that had received nothing. The number the reader sees is the number of interventions.
   const attempt = (attempts.get(sessionId) ?? 0) + 1;
   if (attempt > maxAttempts) {
     attempts.delete(sessionId);
     return { kind: "exhausted", attempts: maxAttempts };
-  }
-  attempts.delete(sessionId);
-  attempts.set(sessionId, attempt);
-  while (attempts.size > MAX_TRACKED_SESSIONS) {
-    attempts.delete(attempts.keys().next().value as string);
   }
   return { kind: "continue", attempt };
 }
@@ -1109,6 +1117,7 @@ export function clearAllSupervision(): number {
     cancelWorkWatches(entry);
   }
   store.sessions.clear();
+  attempts.clear();
   return count;
 }
 
@@ -2286,6 +2295,25 @@ function scheduleSupervisorFollowUp(
   });
 }
 
+/**
+ * Take the attempt number the moment its prompt is sent, and hand it back when the send is
+ * rejected. A judgement that decided a prompt is not the prompt: only the conversation receiving
+ * it is an intervention, so a conversation whose follow-ups never landed is on attempt 1, and the
+ * retry re-sends the number the rejected send gave back.
+ */
+export function noteSupervisorAttemptDelivery(sessionId: string, attempt: number): void {
+  attempts.set(sessionId, attempt);
+  while (attempts.size > MAX_TRACKED_SESSIONS) {
+    attempts.delete(attempts.keys().next().value as string);
+  }
+}
+
+function releaseSupervisorAttemptDelivery(sessionId: string, attempt: number): void {
+  if (attempts.get(sessionId) !== attempt) return; // a later delivery owns the counter
+  if (attempt <= 1) attempts.delete(sessionId);
+  else attempts.set(sessionId, attempt - 1);
+}
+
 /** Deliver a due follow-up exactly once, retaining it and retrying if the host rejects asynchronously. */
 function deliverSupervisorFollowUp(
   entry: SupervisionEntry,
@@ -2298,6 +2326,9 @@ function deliverSupervisorFollowUp(
   const generation = entry.evaluationGeneration;
   const attempt = owed.attempt ?? 1;
   const prompt = buildSupervisorPrompt(attempt, env.maxAttempts());
+  // The send is the intervention: take the number now, and the catch below hands it back
+  // when the host refuses the prompt.
+  noteSupervisorAttemptDelivery(host.sessionId, attempt);
   entry.followUpSending = true;
   let sending: void | Promise<unknown>;
   try {
@@ -2315,6 +2346,8 @@ function deliverSupervisorFollowUp(
       env.log(`[supervisor] ${shortSession(host.sessionId)} is being checked (attempt ${String(attempt)}/${String(env.maxAttempts())}).`);
     })
     .catch((error: unknown) => {
+      // The prompt was never taken, so it is not an intervention this conversation received.
+      releaseSupervisorAttemptDelivery(host.sessionId, attempt);
       if (entry.evaluationGeneration !== generation) {
         env.log(`[supervisor] ${shortSession(host.sessionId)}: the follow-up delivery failed after its supervision window was cancelled; no retry is armed.`);
         return;
@@ -2336,6 +2369,17 @@ function deliverSupervisorFollowUp(
         evaluateSupervision(entry, env, "the follow-up turn finished");
       }
     });
+}
+
+/**
+ * Every prompt the coordinator sends into a worker conversation opens with "Pi Supervisor"
+ * (`buildSupervisorPrompt`, `buildEvaluatorContinuation`, `buildStallStopContinuation`). The task
+ * tracker reads this to tell the coordinator's continuation of the current task from a reader's
+ * new request: a continuation keeps the plan the conversation is working through, a new request
+ * starts a fresh starter plan.
+ */
+export function isSupervisorContinuationPrompt(prompt: unknown): boolean {
+  return typeof prompt === "string" && prompt.trimStart().startsWith("Pi Supervisor");
 }
 
 export function buildSupervisorPrompt(attempt: number, maxAttempts: number): string {

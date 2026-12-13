@@ -14,6 +14,7 @@ import {
   type TaskPlan,
   type TaskPlanStaleness,
 } from "./plan";
+import { isSupervisorContinuationPrompt } from "../agent-supervisor";
 
 const TASK_TRACKER_GUIDANCE = `Every agent run begins with a durable starter plan created automatically from the submitted prompt. Simple requests get one step; checklists and sufficiently complex multi-part requests are seeded with several actionable steps before you start working, so the Task Progress panel does not depend on you remembering to create its initial structure. Inspect that plan immediately. If it does not cover all independently meaningful parts of the request, your first tool call must be update_plan to replace it with a complete plan before reading, running, changing, checking, or delegating anything. Do not collapse a multi-part request into a single generic step. A new agent run automatically starts a fresh plan and appends a durable session entry; earlier plans remain in session history. Do not create another plan for assistant/tool continuation within the same run. Keep the plan current throughout execution. When you finish and verify the active task, call advance_task immediately, before starting the next task; this completes the current step and activates the next pending step. You MUST also call advance_task after finishing and verifying the final task — the final task is not complete in the panel until that explicit call succeeds. Do not wait until the end of the run or batch several finished steps into one update. Call it once per completed step, including between delegated phases. If the work changes scope, use update_plan to revise the full list. Mark a task blocked with update_plan when progress depends on an unresolved issue or on the user. A task must not remain in_progress while you are actively working on a later task. Only explicit advance_task or update_plan calls may mark tasks completed. After the final advance_task, verify that every task is completed; if any task is blocked or pending, resolve it or leave it visibly unfinished and explain the blocker. A normal assistant stop is not proof that every step is finished: delegated work may still be running, reports may still be arriving, or the parent may need to review and integrate those reports. Never auto-complete pending or in-progress tasks when a run stops; leave unfinished work visible so the next run can continue it. Keep completed plans visible until a new agent run replaces them; never clear a plan automatically when work finishes, and clear it only when the user explicitly asks.`;
 
@@ -127,14 +128,33 @@ export function createTaskTrackerExtension(): InlineExtension {
       // Guarantee a durable plan before the model sees the request. A model can ignore
       // instructions to call update_plan, so the starter plan is created by the host lifecycle
       // hook rather than relying on the first generated tool call.
+      //
+      // A run started **by the machinery** is not a new request. before_agent_start also fires for
+      // a triggerTurn custom message — a subagent's report, a background task's completion wake —
+      // and that event carries no prompt at all: the empty placeholder ("New task / Complete the
+      // requested task") then stamps updatedAt with *now* and outlives the real plan in every
+      // merge (freshestTaskPlan prefers the newest), which is the report that the card "suddenly
+      // changes from 6 steps to one step" mid-session. The coordinator's recovery prompts continue
+      // the very task the plan describes, and a blank send (an image-only prompt) over an
+      // unfinished plan names no new task: the plan the conversation is working through survives
+      // all three, and only a real submitted request replaces the starter.
       pi.on("before_agent_start", (event, ctx) => {
-        const prompt = (event as { prompt?: unknown }).prompt;
+        const { prompt, messageType } = event as { prompt?: unknown; messageType?: unknown };
+        event.systemPromptOptions.sections.task_tracker = TASK_TRACKER_GUIDANCE;
+        const existing = planForBeat(ctx);
+        const openWork = existing?.tasks.some(
+          (task) => task.status === "in_progress" || task.status === "pending",
+        ) ?? false;
+        const text = typeof prompt === "string" ? prompt.trim() : "";
+        if (messageType === "custom" || isSupervisorContinuationPrompt(prompt) || (!text && openWork)) {
+          if (existing) publishPlan(ctx, existing);
+          return undefined;
+        }
         const starterPlan = createStarterTaskPlan(prompt);
         pi.appendEntry(TASK_TRACKER_SESSION_ENTRY_TYPE, starterPlan);
         planChanged(starterPlan);
         nudgesThisRun = 0;
         publishPlan(ctx, starterPlan);
-        event.systemPromptOptions.sections.task_tracker = TASK_TRACKER_GUIDANCE;
         return undefined;
       });
 

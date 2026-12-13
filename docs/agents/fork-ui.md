@@ -772,9 +772,18 @@ extension derives a one-task starter from the submitted prompt, appends it as a 
 entry, and publishes the widget **before the model starts working**. This is the guarantee that was
 missing when plan creation depended on the model voluntarily calling `update_plan`. A tiny fix
 keeps its one task; a request with multiple independently meaningful steps should replace the
-starter with a complete multi-step plan using `update_plan` as its first tool call. Each new agent
-run creates a fresh visible plan while earlier plans remain in the session log. Assistant/tool
-continuation within the same run does not create another plan.
+starter with a complete multi-step plan using `update_plan` as its first tool call. Each new **reader request** creates a fresh visible plan while earlier plans remain in the session
+log. Assistant/tool continuation within the same run does not create another plan — and neither
+does a run the **machinery** starts. before_agent_start also fires for a triggerTurn custom
+message (a subagent's report, a background task's completion wake), and that event carries **no
+prompt at all**: the empty placeholder ("New task / Complete the requested task") stamped
+updatedAt with *now* outlived the real plan in every merge (freshestTaskPlan prefers the newest
+entry), which is the report that the card "suddenly changes the task progress panel from 6 Steps
+to only one step" mid-run. So a woken run (messageType === "custom"), a coordinator prompt (every
+builder opens with "Pi Supervisor"; isSupervisorContinuationPrompt in lib/agent-supervisor.ts is
+the one predicate), and a blank send over a plan with open work all **keep** the plan the
+conversation is working through; only a real submitted request starts a fresh starter. Pinned by
+the woken-run and replacement cases in lib/task-tracker/extension.test.mjs.
 
 The plan's **content** is model-driven, and that is right; its **position** is not something the host
 may invent, because the measured reality of this app's own sessions is that a run calls no plan tool

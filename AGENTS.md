@@ -526,6 +526,23 @@ Each one undid a real regression; the linked note has the reasoning.
   finished, and the supervisor didn't come out". And `noteSupervisedRunEnd` is asked **before**
   `takeSubagentReportRun`'s early return, because a report run is a real turn of the parent conversation
   — skipping the call for it left a subagent-driven conversation owing no check at all. ([fork-ui](docs/agents/fork-ui.md))
+- **The recovery-attempt number counts the prompts the worker was sent, never the run-ends the
+  coordinator judged.** The `attempts` store is written by `deliverSupervisorFollowUp` as the send is
+  taken (`noteSupervisorAttemptDelivery`) and handed back when the send rejects, so the retry re-sends
+  the same number; `decideSupervision` only **peeks**. The old counter incremented at every judged
+  marker-less run-end and never gave it back — a subagent's report run, a background task's woken run,
+  a scheduled check superseded by the next worker turn, a check dropped by `finishSupervision` — and
+  the first recovery prompt a conversation ever received read "attempt 4 of 8" (measured on
+  `01a26ecb`). Pinned by the attempt cases in `lib/agent-supervisor.test.mjs`.
+- **A run started by the machinery is not a new request, and it never replaces the Task Progress plan.**
+  `before_agent_start` also fires for `triggerTurn` custom messages (a subagent's report,
+  a background task's completion wake) with no `prompt` at all; the empty placeholder starter
+  ("New task / Complete the requested task") stamped `updatedAt: now` beat the real plan in every
+  merge (`freshestTaskPlan` prefers the newest), which is the report that the panel "suddenly changes
+  from 6 steps to one step" mid-run. A woken run (`messageType === "custom"`), a coordinator prompt
+  (`isSupervisorContinuationPrompt`, the one predicate over the "Pi Supervisor" prefix) and a blank
+  send over a plan with open work keep the plan; only a real submitted request starts a fresh starter.
+  Pinned by the woken-run and replacement cases in `lib/task-tracker/extension.test.mjs`.
 - **A flip of the supervisor switch is an event, not only a new value — and the runtime has to be told.**
   Reading the switch live is what makes a flip change a conversation's *next* decision, and a conversation
   that has **already finished** has no next decision waiting: the coordinator only ever acts at a
