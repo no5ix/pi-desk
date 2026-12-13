@@ -77,8 +77,8 @@ const next = createServer((request, response) => {
   }
   if (request.url === "/stream") {
     response.writeHead(200, { "content-type": "text/event-stream" });
-    response.write("data: one\\n\\n");
-    const tick = setInterval(() => { try { response.write(": tick\\n\\n"); } catch { /* gone */ } }, 20);
+    response.write("data: one\n\n");
+    const tick = setInterval(() => { try { response.write(": tick\n\n"); } catch { /* gone */ } }, 20);
     request.on("close", () => { clearInterval(tick); console.log("NEXT_STREAM_CLOSED"); });
     return;
   }
@@ -96,8 +96,8 @@ const next = createServer((request, response) => {
   response.end("next-ok");
 });
 next.on("upgrade", (request, socket) => {
-  socket.write("HTTP/1.1 101 Switching Protocols\\r\\nUpgrade: websocket\\r\\nConnection: Upgrade\\r\\nSec-WebSocket-Accept: aa==\\r\\n\\r\\n");
-  const tick = setInterval(() => { try { socket.write(": ping\\n\\n"); } catch { /* gone */ } }, 20);
+  socket.write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: aa==\r\n\r\n");
+  const tick = setInterval(() => { try { socket.write(": ping\n\n"); } catch { /* gone */ } }, 20);
   tunnels.add(socket);
   socket.on("close", () => { clearInterval(tick); tunnels.delete(socket); console.log("NEXT_TUNNEL_CLOSED"); });
   socket.on("error", () => { clearInterval(tick); console.log("NEXT_TUNNEL_ERROR"); });
@@ -298,10 +298,10 @@ test("a client that vanishes mid-stream, mid-upload, or mid-handshake is closed,
     // refusal. The gateway should close it with an accurate diagnostic.
     const partialLogStart = gateway.lines.length;
     const partial = client(gateway.port);
-    partial.send("GET / HTTP/1.1\\r\\nHost: 127.0.0.1:");
+    partial.send("GET / HTTP/1.1\r\nHost: 127.0.0.1:");
     partial.reset();
     await gateway.expect(/dropped the client connection: ECONNRESET/, "the accepted socket's transport-reset diagnostic");
-    assert.doesNotMatch(gateway.lines.slice(partialLogStart).join("\\n"),
+    assert.doesNotMatch(gateway.lines.slice(partialLogStart).join("\n"),
       /client disconnected before request completed: ECONNRESET/,
       "the HTTP parser notification does not duplicate the socket guard's reset log");
 
