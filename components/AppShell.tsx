@@ -3062,6 +3062,34 @@ export function AppShell() {
   const handleTitleHoverLeave = useCallback(() => {
     setActiveTopPanel((cur) => (cur === "firstPrompt" ? null : cur));
   }, []);
+  // The sidebar list carries a clipped firstMessage, so the panel reads the complete prompt
+  // from the session detail read (info.firstMessage), once per session and cached; until the
+  // read lands (or if it fails) the clipped value is what the card shows.
+  const firstPromptFullRef = useRef(new Map<string, string>());
+  const [firstPromptFull, setFirstPromptFull] = useState<string | null>(null);
+  useEffect(() => {
+    const id = shownTopPanel === "firstPrompt" ? selectedSession?.id ?? null : null;
+    setFirstPromptFull(null);
+    if (!id) return;
+    const cache = firstPromptFullRef.current;
+    const cached = cache.get(id);
+    if (cached !== undefined) {
+      setFirstPromptFull(cached);
+      return;
+    }
+    let cancelled = false;
+    void fetch(`/api/sessions/${id}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { info?: { firstMessage?: unknown } } | null) => {
+        const text = data?.info?.firstMessage;
+        if (typeof text !== "string" || !text || cancelled) return;
+        if (cache.size >= 100) cache.clear();
+        cache.set(id, text);
+        setFirstPromptFull(text);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [shownTopPanel, selectedSession?.id]);
   // No chat to wait for: the placeholder is the final first screen. (A restored
   // chat reports from ChatWindow once its history has loaded.)
   useReportDesktopReady(showPlaceholder, "placeholder");
@@ -5868,7 +5896,7 @@ export function AppShell() {
               )}
               {shownTopPanel === "firstPrompt" && (
                 <UserFirstPromptPanel
-                  prompt={selectedSession?.firstMessage ?? null}
+                  prompt={firstPromptFull ?? selectedSession?.firstMessage ?? null}
                   translate={translate}
                 />
               )}
