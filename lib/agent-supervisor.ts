@@ -855,7 +855,15 @@ export function noteSupervisedRunEnd(run: SupervisorRunEnd, overrides: Superviso
     env.log(`[supervisor] ${shortSession(run.host.sessionId)}: the switch is off, a finished run asks for nothing.`);
     return;
   }
-  entry.owed = { outcome: run.outcome, at: env.now() };
+  // A new worker turn supersedes an older not-yet-due timer. If the older check was already due, however,
+  // preserve that readiness and take it as soon as this new turn settles rather than restarting the delay.
+  const previousOwed = entry.owed;
+  cancelFollowUp(entry);
+  entry.owed = {
+    outcome: run.outcome,
+    at: previousOwed?.ready ? previousOwed.at : env.now(),
+    ...(previousOwed?.ready ? { ready: true, attempt: previousOwed.attempt } : {}),
+  };
   // The reader's work thresholds are armed for the work this run left outstanding, from the same facts the
   // deferral reads. No frame arrives for a background task that keeps saying nothing, and no event marks a
   // subagent that never reports, so the checkpoint that knows the conversation is at work is the moment the
@@ -961,6 +969,7 @@ export function noteSupervisorSwitchChanged(
     env.log(`[supervisor] ${shortSession(sessionId)}: the switch is on, and there is no reply to audit yet.`);
     return;
   }
+  cancelFollowUp(entry);
   entry.owed = { outcome: "done", at: env.now() };
   armWorkWatches(entry, env);
   evaluateSupervision(entry, env, "the switch was turned on");
@@ -1465,6 +1474,9 @@ function evaluateSupervision(
     finishSupervision(entry, env, "the wait for the conversation to finish ran out");
     return;
   }
+  // A quiet/work frame can arrive during the configured delay. It must not restart that delay; the
+  // timer already owns the next decision unless the check has become ready.
+  if (!owed.ready && entry.timer) return;
   if (workInFlight || conversationAtWork(host)) {
     // The same checkpoint that defers the check is where the reader's work thresholds get their facts: the
     // conversation is at work, so the work is what a threshold can be armed against.
