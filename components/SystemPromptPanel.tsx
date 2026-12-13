@@ -10,11 +10,15 @@ interface PromptCardProps {
   hint: string;
   prompt: string | null;
   emptyText: string;
+  /** Fit the content: the card takes the prompt's height up to 60dvh and scrolls past it.
+   *  The system prompt card keeps its fixed reading height; the first-prompt card, whose
+   *  prompt is one short paragraph most of the time, must not be a tall empty box. */
+  autoHeight?: boolean;
 }
 
-function PromptMarkdownCard({ title, hint, prompt, emptyText }: PromptCardProps) {
+function PromptMarkdownCard({ title, hint, prompt, emptyText, autoHeight }: PromptCardProps) {
   return (
-    <section className="system-prompt-panel app-menu" aria-label={title}>
+    <section className={`system-prompt-panel${autoHeight ? " system-prompt-panel--fit" : ""} app-menu`} aria-label={title}>
       <div className="system-prompt-head">
         <strong className="system-prompt-title">{title}</strong>
         <span className="system-prompt-hint">{hint}</span>
@@ -36,6 +40,10 @@ function PromptMarkdownCard({ title, hint, prompt, emptyText }: PromptCardProps)
           height: min(600px, 75dvh);
           min-height: 220px;
           flex-direction: column;
+        }        .system-prompt-panel--fit {
+          height: auto;
+          min-height: 0;
+          max-height: 60dvh;
         }
         .system-prompt-scroll {
           min-height: 0;
@@ -97,6 +105,7 @@ export function UserFirstPromptPanel({ prompt, translate }: { prompt: string | n
       hint={translate("user.firstPrompt.view")}
       prompt={prompt ?? null}
       emptyText={translate("user.firstPrompt.empty")}
+      autoHeight
     />
   );
 }
