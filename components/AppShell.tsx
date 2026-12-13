@@ -3175,10 +3175,14 @@ export function AppShell() {
     setRightPanelOpen(true);
   };
   // The Task Progress card's git glyph: the same way into the view as the strip's
-  // button, plus a request that lands the view on the commits log.
+  // button, plus a request that lands the view on the commits log. The view reads the
+  // **conversation's** checkout: the session's project, its worktree and the branch
+  // that worktree stands on — never the panel's last repository pick.
   const [gitLogRequest, setGitLogRequest] = useState(0);
   const handleOpenGitCommits = () => {
     handleGitPanelOpen();
+    const sessionCwd = selectedSession?.cwd;
+    if (sessionCwd && activeWorkspaceKind !== "chat") handleGitPanelSwitchRepository(sessionCwd);
     setGitLogRequest((request) => request + 1);
   };
   // The Git tab is the view's way in and out of the panel's content area. Picking
