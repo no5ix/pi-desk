@@ -13,6 +13,7 @@ import {
 } from "@/lib/task-tracker/plan";
 import { initialTaskPlanFold, taskPlanFoldStep } from "@/lib/task-tracker/fold";
 import { useElapsedSince } from "@/hooks/useElapsedSince";
+import { GitCommitIcon } from "./git/git-ui";
 import { stalledForMs } from "@/lib/chat-run-stall";
 import type { AgentRunStall } from "@/hooks/useAgentSession";
 
@@ -348,6 +349,7 @@ export function TaskProgressPanel({
   runActive = false,
   onSavePlan,
   canEditPlan = true,
+  onOpenGit,
 }: {
   lines: string[];
   subagents?: SubagentProgressItem[];
@@ -359,6 +361,8 @@ export function TaskProgressPanel({
   /** False where the conversation registers no `update_plan` tool — a locked chat, a side
    *  chat — so the card never offers a plan that conversation cannot persist. */
   canEditPlan?: boolean;
+  /** The band's git glyph: opens the right panel's Git view on the commits log. */
+  onOpenGit?: () => void;
 }) {
   const planKey = lines.join("\n");
   const plan = useMemo(() => parseTaskPlanLines(planKey ? [planKey] : []), [planKey]);
@@ -439,6 +443,7 @@ export function TaskProgressPanel({
   const stale = editing ? undefined : displayedPlan?.stale;
   const progress = displayedPlan ? taskPlanProgress(displayedPlan) : null;
   const blockedCount = displayedPlan?.tasks.filter((task) => task.status === "blocked").length ?? 0;
+  const currentStep = activeIndex >= 0 ? (displayedPlan?.tasks[activeIndex]?.title ?? "").trim() : "";
   const save = (next: TaskPlan) => {
     onSavePlan?.(next);
     setEditing(false);
@@ -480,7 +485,6 @@ export function TaskProgressPanel({
         >
           <span className="task-progress-heading-main">
             <PlanGlyph className="task-progress-heading-icon" />
-            <span className="task-progress-heading-title">Task Progress</span>
             {/* The meter lives in the band, between the words and the count, so the card's
                 one number is a length and a fraction at the same glance. It flexes into the
                 room the title leaves; the label and the count never shrink. */}
@@ -552,6 +556,17 @@ export function TaskProgressPanel({
             </button>
           </>
         )}
+        {onOpenGit && (
+          <button
+            type="button"
+            className="task-progress-edit"
+            aria-label="Open Git commits"
+            title="Open Git commits"
+            onClick={onOpenGit}
+          >
+            <GitCommitIcon />
+          </button>
+        )}
         <button
           type="button"
           className="task-progress-collapse"
@@ -562,6 +577,15 @@ export function TaskProgressPanel({
           <Chevron className="task-progress-chevron" />
         </button>
       </div>
+      {/* A folded card still answers "what is the run doing?": while a run is in flight the
+          step the dot marks rides under the band, so the reader never has to unfold the card
+          to see the current step. */}
+      {!expanded && runActive && currentStep && (
+        <div className="task-progress-current" title={currentStep}>
+          <span className="task-progress-mark is-dot" aria-hidden="true" />
+          <span className="task-progress-current-copy">{currentStep}</span>
+        </div>
+      )}
       {/* Everything under the header band is padded by this box: the band itself runs
           edge to edge so its plate carries the card's radius. */}
       <div className="task-progress-content">
@@ -611,7 +635,7 @@ export function TaskProgressPanel({
               )}
               {subagents.length > 0 && (
                 <div className="task-progress-subagents">
-                  <span className="task-progress-section-label">DELEGATED AGENTS</span>
+                  <span className="task-progress-section-label">SUBAGENTS</span>
                   {subagents.map((item) => (
                     <div className="task-progress-subagent" key={item.sessionId}>
                       {/* A finished run is ticked, not dotted: the check is the same mark the

@@ -14,7 +14,7 @@ import { getTurnDurationMs } from "@/lib/turn-duration";
 import { ProcessDetailsContext } from "./process-details-context";
 import { buildComposerHistory } from "@/lib/composer-history";
 import { ConversationFind } from "./ConversationFind";
-import { extractTurnWrittenFiles, type WrittenFile } from "@/lib/turn-written-files";
+import { extractTurnWrittenFiles, SESSION_WRITTEN_FILES_PANEL_ENABLED, type WrittenFile } from "@/lib/turn-written-files";
 import { TurnWrittenFiles } from "./TurnWrittenFiles";
 import { buildQuotedSelection } from "@/lib/quoted-selection";
 import { MessageView } from "./MessageView";
@@ -131,6 +131,7 @@ interface Props {
   onSessionStatsPanelOpen?: () => void;
   /** The header's background-tasks card, opened by the extension's `/bg-tasks`. */
   onOpenBackgroundTasks?: () => void;
+  onOpenGitCommits?: () => void;
   /** Opens Settings on a section: a bare `/mcp` that pi's built-in MCP extension owns opens Settings › MCP. */
   onOpenSettings?: (section: SettingsSection) => void;
   onContextUsageChange?: (usage: { percent: number | null; contextWindow: number; tokens: number | null } | null) => void;
@@ -391,7 +392,7 @@ function ProcessDetailsGroup({ messageCount, toolCallCount, defaultExpanded = fa
   );
 }
 
-export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTargetHandled, initialScrollPosition, onScrollPositionChange, sessionRunning, runningSubagentIds, evaluatorRunning = false, backgroundTasksRunning = 0, newSessionCwd, newSessionDraftKey, onAgentEnd, onAttentionNeeded, onSessionCreated, onSessionForked, modelsRefreshKey, workspaceUnavailable, onRecheckWorkspace, chatInputRef, onBranchDataChange, onSystemPromptChange, onSystemToolsChange, onSystemInfoLoaderChange, onSessionStatsChange, onSessionStatsPanelOpen, onOpenBackgroundTasks, onOpenSettings, onOpenModelsConfig, onContextUsageChange, onExtensionStatusesChange, onLastPromptChange, onOpenFile, onOpenFileDiff, onOpenSession, panel = false, onSideSession, onSelectProject, projectOptions, onProjectChange, onBranchChipCwd, composerProjectRoot, composerProjectIsWorktree, onBranchSwitched, onComposerWorktreeCreated, onComposerWorktreeSelected, onComposerWorktreeRemoved, onProjectFilesImported, quoteSelectionEnabled = true, conversationNavigatorEnabled = true, initialPrompt, onInitialPromptConsumed, soundEnabled = true, playDoneSound = () => {}, unlockAudio }: Props) {
+export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTargetHandled, initialScrollPosition, onScrollPositionChange, sessionRunning, runningSubagentIds, evaluatorRunning = false, backgroundTasksRunning = 0, newSessionCwd, newSessionDraftKey, onAgentEnd, onAttentionNeeded, onSessionCreated, onSessionForked, modelsRefreshKey, workspaceUnavailable, onRecheckWorkspace, chatInputRef, onBranchDataChange, onSystemPromptChange, onSystemToolsChange, onSystemInfoLoaderChange, onSessionStatsChange, onSessionStatsPanelOpen, onOpenBackgroundTasks, onOpenSettings, onOpenModelsConfig, onContextUsageChange, onExtensionStatusesChange, onLastPromptChange, onOpenFile, onOpenFileDiff, onOpenSession, panel = false, onSideSession, onSelectProject, projectOptions, onProjectChange, onBranchChipCwd, composerProjectRoot, composerProjectIsWorktree, onBranchSwitched, onComposerWorktreeCreated, onComposerWorktreeSelected, onComposerWorktreeRemoved, onProjectFilesImported, quoteSelectionEnabled = true, conversationNavigatorEnabled = true, initialPrompt, onInitialPromptConsumed, soundEnabled = true, playDoneSound = () => {}, unlockAudio, onOpenGitCommits }: Props) {
   const { t, locale } = useI18n();
   const isMobile = useIsMobile();
   const chatOnly = workspaceKind === "chat" || session?.workspaceKind === "chat";
@@ -3027,6 +3028,7 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
                 runActive={sessionBusy}
                 canEditPlan={planToolAvailable}
                 onSavePlan={saveManualTaskPlan}
+                onOpenGit={onOpenGitCommits}
               />
             )}
             {aboveEditorWidgets.length > 0 && (
@@ -3060,7 +3062,7 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
             measures, so opening the card, closing it, and the count growing inside it moved the
             transcript by the card. The row folds the band's track in both directions and keeps the
             card mounted while it closes. */}
-        <ComposerPrepareRow open={liveWrittenFiles.length > 0}>
+        <ComposerPrepareRow open={SESSION_WRITTEN_FILES_PANEL_ENABLED && liveWrittenFiles.length > 0}>
           <div className="chat-live-files">
             <div className="chat-live-files-inner">
               <TurnWrittenFiles

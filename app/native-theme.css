@@ -17251,6 +17251,22 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
   scrollbar-width: thin;
   scrollbar-color: var(--border) transparent;
 }
+/* The folded card's current-step strip: while a run is in flight the step the dot marks
+   rides under the band, so the reader sees what the run is doing without unfolding. */
+.task-progress-current {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px 8px;
+  color: var(--text-muted, inherit);
+  font-size: 12px;
+}
+.task-progress-current-copy {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .task-progress-heading {
   display: flex;
   width: 100%;

@@ -3174,6 +3174,13 @@ export function AppShell() {
     setGitPanelOpen(true);
     setRightPanelOpen(true);
   };
+  // The Task Progress card's git glyph: the same way into the view as the strip's
+  // button, plus a request that lands the view on the commits log.
+  const [gitLogRequest, setGitLogRequest] = useState(0);
+  const handleOpenGitCommits = () => {
+    handleGitPanelOpen();
+    setGitLogRequest((request) => request + 1);
+  };
   // The Git tab is the view's way in and out of the panel's content area. Picking
   // it takes that area from the file, terminal, artifact and side-chat tabs;
   // picking one of those hands it back. Closing the tab hides the view — the tab
@@ -6106,6 +6113,7 @@ export function AppShell() {
               newSessionCwd={effectiveNewSessionCwd}
               newSessionDraftKey={newSessionDraftKey}
               onAgentEnd={handleAgentEnd}
+              onOpenGitCommits={handleOpenGitCommits}
               onAttentionNeeded={handleAttentionNeeded}
               onSessionCreated={handleSessionCreated}
               onSessionForked={handleSessionForked}
@@ -6536,6 +6544,7 @@ export function AppShell() {
                 onOpenFileGitDiff={handleGitPanelOpenFileDiff}
                 fileHistoryPath={gitFileRequest?.kind === "history" ? gitFileRequest.path : null}
                 onGitFileRequestDone={() => setGitFileRequest(null)}
+                gitLogRequest={gitLogRequest}
                 onChangesCountChange={setGitViewChangesCount}
                 onRepositoryChanged={handleGitRepositoryChanged}
                 onAiMerge={handleAiMerge}

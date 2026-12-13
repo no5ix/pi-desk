@@ -29,6 +29,7 @@ import { isApplyPatchToolName, isEditToolName, isWriteToolName } from "@/lib/too
 import { isToolCallExpanded, setToolCallExpanded } from "@/lib/tool-call-expansion";
 import { isThinkingExpandedByDefault, THINKING_EXPANDED_EVENT } from "@/lib/thinking-expansion-preference";
 import { TurnWrittenFiles } from "./TurnWrittenFiles";
+import { SESSION_WRITTEN_FILES_PANEL_ENABLED } from "@/lib/turn-written-files";
 import type { WrittenFile } from "@/lib/turn-written-files";
 import { skillExpansionToCommand } from "@/lib/slash-display";
 import { splitAttachedFiles } from "@/lib/chat-attachments";
@@ -1310,7 +1311,7 @@ function AssistantMessageView({
         </div>
       )}
 
-      {writtenFiles && writtenFiles.length > 0 && (
+      {SESSION_WRITTEN_FILES_PANEL_ENABLED && writtenFiles && writtenFiles.length > 0 && (
         <TurnWrittenFiles
           files={writtenFiles}
           onOpenFile={onOpenFileDiff

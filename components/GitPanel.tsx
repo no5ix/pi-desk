@@ -76,6 +76,9 @@ interface Props {
    */
   fileHistoryPath?: string | null;
   onGitFileRequestDone?: () => void;
+  /** The Task Progress card's git glyph: a nonce, every press a request to land on the
+   *  commits log — even when the previous request was already taken. */
+  gitLogRequest?: number;
   /** The shell's busy line: a git operation the panel started. */
   onBusyChange?: (label: string | null) => void;
   /**
@@ -169,7 +172,7 @@ const SPLIT_MAX = 420;
  */
 const LOCATE_REF_MARK_MS = 3000;
 
-export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepository, onBusyChange, projects, fileHistoryPath, onGitFileRequestDone, active = true, onAiMerge, onAiRebase, onChangesCountChange, onRepositoryChanged }: Props) {
+export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepository, onBusyChange, projects, fileHistoryPath, onGitFileRequestDone, gitLogRequest, active = true, onAiMerge, onAiRebase, onChangesCountChange, onRepositoryChanged }: Props) {
   const { t } = useI18n();
   const [activeCwd, setActiveCwd] = useState(cwd);
   // The phone opens on the branch tree (the list it shows first), and the split opens
@@ -704,6 +707,11 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
     else onOpenFile(absolute, name);
   }, [toAbsolutePath, onOpenFile, onOpenFileGitDiff]);
 
+  // The Task Progress card's git glyph: the request to look at the commits log.
+  useEffect(() => {
+    if (!gitLogRequest) return;
+    setTab("log");
+  }, [gitLogRequest]);
   // A file's menu in the tree asked for its history: the log switches to that
   // file. The request is consumed at once — from then on the filter is the
   // panel's own state, and clearing it must not be undone by switching tabs
