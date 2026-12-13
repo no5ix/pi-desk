@@ -63,11 +63,18 @@ export function ComposerPrepareRow({
     if (!wasOpen) return;
     setClosing(true);
     if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+    // Under `prefers-reduced-motion: reduce` the CSS switches the closing animation off,
+    // so the settle timer's only job is unmounting the ghost. Keeping the removed row
+    // on screen for 260ms to imitate an animation that will never paint is the snap
+    // with a delay; the reduced-motion reader wants the space back now.
+    const reduced = typeof window !== "undefined"
+      && typeof window.matchMedia === "function"
+      && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     closeTimerRef.current = setTimeout(() => {
       closeTimerRef.current = null;
       setShow(false);
       setClosing(false);
-    }, CLOSE_SETTLE_MS);
+    }, reduced ? 0 : CLOSE_SETTLE_MS);
   }, [open]);
 
   useEffect(() => () => {
