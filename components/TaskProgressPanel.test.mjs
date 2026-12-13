@@ -232,6 +232,35 @@ test("a plan the run keeps current carries no staleness badge", () => {
   assert.match(html, /class="task-progress-mark is-dot" role="img" aria-label="In progress"/);
 });
 
+test("the folded card's current-step strip carries the same staleness badge as the active row", () => {
+  // The report: expanded, the active step wore its `77` and its `4` asks; folded, the strip
+  // under the band showed the step's words alone — closing the card took the two numbers away.
+  // The strip marks the same step the row's dot marks, so it wears the same badge.
+  const html = render({
+    lines: [JSON.stringify({
+      version: 1,
+      title: "Fix jitter",
+      tasks: [task("a", "completed", "Map the feature"), task("b", "in_progress", "Find the jitter root cause")],
+      updatedAt: 1_700_000_000_000,
+      stale: { turns: 77, asks: 4 },
+    })],
+    runActive: true,
+    onSavePlan: () => {},
+  });
+  // The card starts folded, and a run in flight rides the current step under the band.
+  assert.match(html, /aria-expanded="false"/);
+  const strip = (html.split('<div class="task-progress-current"')[1] ?? "").split("</div>")[0];
+  assert.ok(strip, "the folded card shows the current step");
+  assert.match(strip, /Find the jitter root cause/);
+  assert.match(strip, /class="task-progress-item-stale" role="img"/);
+  assert.match(strip, /aria-label="The plan has not moved for 77 turns/);
+  assert.match(strip, /class="task-progress-stale-turns" aria-hidden="true">77<\/span>/);
+  assert.match(strip, /class="task-progress-stale-asks" aria-hidden="true"><span class="task-progress-stale-asks-glyph">🗣️<\/span>4<\/span>/);
+  // One component for both places, so the row and the folded strip never drift apart.
+  assert.match(panelSource, /function StalenessBadge\(\{ stale \}: \{ stale: TaskPlanStaleness \}\)/);
+  assert.match(panelSource, /\{stale && <StalenessBadge stale=\{stale\} \/>\}/);
+});
+
 test("the row the agent marked in progress is the dotted row, in its own filled disc", () => {
   const html = render({
     lines: planLines([
@@ -284,8 +313,10 @@ test("the running dots breathe, and the card carries no live-phase stream", () =
     /@media \(prefers-reduced-motion: reduce\) \{\s*\.task-progress-mark\.is-dot::after,\s*\.task-progress-subagent-dot \{\s*animation: none;/,
   );
   // The two blocks and the stream that fed them are gone from the card; the composer's status
-  // line is the one place the running phase is read.
-  assert.doesNotMatch(panelSource, /AgentPhase|CURRENT ACTIVITY|task-progress-activity|task-progress-current|task-progress-item-status/);
+  // line is the one place the running phase is read. The folded card's current-step strip
+  // (`.task-progress-current`) is the card's own answer to "what is the run doing", added later
+  // and pinned by the folded-strip test below — it is not part of that deleted live-phase pair.
+  assert.doesNotMatch(panelSource, /AgentPhase|CURRENT ACTIVITY|task-progress-activity|task-progress-item-status/);
   assert.doesNotMatch(chatWindowSource, /activity=\{agentPhase\}/);
   assert.doesNotMatch(chatWindowSource, /const hasTaskTrackerContent = Boolean\(taskTrackerLines \|\| subagentTasks\.length \|\| agentPhase/);
   assert.match(chatWindowSource, /<WorkingPhaseLabel phase=\{agentPhase\} isCompacting=\{isCompacting\} stall=\{runStall\} t=\{t\} \/>/);

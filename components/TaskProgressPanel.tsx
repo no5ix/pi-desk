@@ -149,6 +149,27 @@ function stalenessTip(stale: TaskPlanStaleness): string {
   return `The plan has not moved for ${stale.turns} turns — ${asked}. The checks and the count are the run's own.`;
 }
 
+/** The active step's two numbers, in one place so the row and the folded strip never drift.
+ *  The expanded card wears it at the end of the active row's words; the folded card wears the
+ *  same badge on the current-step strip, because folding takes nothing away from the reader —
+ *  the strip is that same step the dot marks. */
+function StalenessBadge({ stale }: { stale: TaskPlanStaleness }) {
+  return (
+    <span
+      className="task-progress-item-stale"
+      role="img"
+      aria-label={stalenessTip(stale)}
+      title={stalenessTip(stale)}
+    >
+      <span className="task-progress-stale-turns" aria-hidden="true">{stale.turns}</span>
+      <span className="task-progress-stale-asks" aria-hidden="true">
+        <span className="task-progress-stale-asks-glyph">🗣️</span>
+        {stale.asks}
+      </span>
+    </span>
+  );
+}
+
 /** One task's row. Its detail text is folded behind the small arrow after the title: a
  *  completed plan is nine rows of prose, and the reader comes for the titles first. The row
  *  opens on its own words: clicking the title (or the open description) folds the detail,
@@ -172,20 +193,7 @@ function TaskRow({ task, active = false, stale }: { task: TaskPlanItem; active?:
           {/* The current step's staleness, at the end of its own words. Only the row the dot marks
               carries it: a count pinned to a step the run is not on would restate the very guess the
               dot's rule buried. */}
-          {active && stale && (
-            <span
-              className="task-progress-item-stale"
-              role="img"
-              aria-label={stalenessTip(stale)}
-              title={stalenessTip(stale)}
-            >
-              <span className="task-progress-stale-turns" aria-hidden="true">{stale.turns}</span>
-              <span className="task-progress-stale-asks" aria-hidden="true">
-                <span className="task-progress-stale-asks-glyph">🗣️</span>
-                {stale.asks}
-              </span>
-            </span>
-          )}
+          {active && stale && <StalenessBadge stale={stale} />}
           {details && (
             <button
               type="button"
@@ -590,6 +598,9 @@ export function TaskProgressPanel({
         <div className="task-progress-current" title={currentStep}>
           <span className="task-progress-mark is-dot" aria-hidden="true" />
           <span className="task-progress-current-copy">{currentStep}</span>
+          {/* Folding the card must not take the two numbers away: the strip marks the same step
+              the row's dot marks, so it wears the same staleness badge. */}
+          {stale && <StalenessBadge stale={stale} />}
         </div>
       )}
       {/* Everything under the header band is padded by this box: the band itself runs
