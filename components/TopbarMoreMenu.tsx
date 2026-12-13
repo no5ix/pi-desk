@@ -74,7 +74,7 @@ export function TopbarMoreMenu({
       document.removeEventListener("mousedown", onPointerDown);
       document.removeEventListener("keydown", onKeyDown);
     };
-  }, [open]);
+  }, [open, close]);
 
   return (
     <div className="app-topbar-more" ref={triggerRef}>
