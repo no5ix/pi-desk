@@ -407,10 +407,12 @@ export function freshestTaskPlan(
 ): TaskPlan | null {
   if (!live) return persisted ?? null;
   if (!persisted) return live;
-  const liveRevision = live.revision ?? 0;
-  const persistedRevision = persisted.revision ?? 0;
-  if (liveRevision !== persistedRevision) return persistedRevision > liveRevision ? persisted : live;
-  return (persisted.updatedAt ?? 0) > (live.updatedAt ?? 0) ? persisted : live;
+  const liveUpdatedAt = live.updatedAt ?? 0;
+  const persistedUpdatedAt = persisted.updatedAt ?? 0;
+  if (liveUpdatedAt !== persistedUpdatedAt) return persistedUpdatedAt > liveUpdatedAt ? persisted : live;
+  // Revisions only break ties within the same timestamp window; timestamps still distinguish
+  // separate runs whose revision counters restart from their starter plan.
+  return (persisted.revision ?? 0) > (live.revision ?? 0) ? persisted : live;
 }
 
 export function taskPlanProgress(plan: TaskPlan): { completed: number; total: number; percent: number } {
