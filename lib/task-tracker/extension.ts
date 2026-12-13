@@ -151,7 +151,6 @@ export function createTaskTrackerExtension(): InlineExtension {
         if (!plan) return undefined;
         // Nothing to move means nothing to report: a one-row plan, and a plan with no row left to
         // work on (every row accounted for) — the run is at its end, not behind its plan.
-        if (plan.tasks.length < 2) return undefined;
         if (!plan.tasks.some((task) => task.status === "in_progress" || task.status === "pending")) return undefined;
         if (turnsSincePlanChange < PLAN_STALE_TURNS) return undefined;
         publishPlan(ctx, plan, { turns: turnsSincePlanChange, asks: nudgesThisRun });
