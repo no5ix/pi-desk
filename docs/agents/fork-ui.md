@@ -1694,6 +1694,60 @@ field existed reads its delivery from the instruction it carries. Pinned by the 
 mid-evaluation), by `lib/supervisor-notice.test.mjs`, and by the wiring assertions at the end of the first
 file.
 
+**The supervisor audit batch: what a verdict, a marker and a stop are *about*.** A twelve-defect audit of
+the coordinator, verified against this tree and fixed at the roots, all in one sentence: a decision is a
+fact about one episode — the run, the stall, the conversation that asked — and every later hand-off has
+to carry that identity. Pinned by the audit-batch tests in `lib/agent-supervisor.test.mjs` and
+`lib/supervisor-evaluation.test.mjs`:
+
+- **The coordinator's own prompts are not the reader's response** (the wrapper's run-starter gate calls
+  `isSupervisorContinuationPrompt` before `noteSupervisedUserInput`). A coordinator follow-up used to read
+  as a user answer: it took the armed evaluator instruction back, advanced the blocked generation, and
+  discarded the in-flight verdict — the machinery cancelling its own intervention mid-episode.
+- **A stop is the stalled run's, never the conversation's in general.** Every run end bumps
+  `entry.runEnds`; a stalled trigger stamps the count it was opened at, and `stopStalledRun` refuses when
+  the count moved (or went negative across a reopen): the run in flight is a **replacement** — the reader's
+  next prompt, a report run, a woken task — and an evaluator verdict that lands minutes after the silence
+  must not end work it never observed.
+- **One checkpoint, one prompt.** A continuation armed by a stop **owns** the checkpoint: when its send is
+  accepted, the owed follow-up path defers to the next checkpoint. `host.send` marks the wrapper running
+  only once admission resolves, so the old fire-and-forget let the owed path's synchronous `canSend`
+  re-read see an idle conversation and admit a second prompt in the same frame, burning an attempt number
+  for a prompt nobody read.
+- **An entry's teardown takes its clocks with it.** Store eviction now calls `cancelBlockedWait` (an
+  evicted entry left a blocked timer whose verdict re-landed on a fresh entry it did not own), an armed
+  continuation carries its own expiry (`armContinuationExpiry`, the reader's `maxWaitMs`) so a kept
+  instruction on a closed conversation expires by name instead of pinning the entry forever, and the
+  evaluator's `finally` clears `evaluatorRunning` on the **originating** entry — a verdict landing on a
+  re-resolved entry must not open the running slot a *new* evaluation is standing in. For a stalled
+  trigger the verdict's landing guard is the same run-count rule the stop uses.
+- **A marker belongs to the run that printed it.** `noteSupervisedRunEnd` carries `assistantText`, pinned
+  into `entry.owed.text`, into the follow-up timer's rebuilds, and into `entry.lastRun` (outcome + text,
+  kept past the owed record's life). Reading `readAssistantText(host)` at the checkpoint judged whatever
+  reply happened to be newest: a provider-error run inherited the *previous* run's
+  `[PI_SUPERVISOR_COMPLETE]` and the supervisor answered "reported verified completion" for a request that
+  failed; the switch flipped onto an old finished conversation manufactured `done` and judged the session's
+  newest reply. The fallback read is only for a host with no pinned text (a reopen, a switch onto history).
+- **The attempt ledger lives on `globalThis`** (`__piWebSupervisorAttempts`), like the supervision store:
+  a hot reload replaced the module and silently zeroed "attempt N of M", letting one conversation pass
+  `maxAttempts` again after every dev-server restart.
+- **The switch moved off at a run's end is a full `finishSupervision`**, window, watches and armed
+  instruction included, with the one sentence; switching on keeps the finished run's outcome (`failed`
+  stays `failed`) and its pinned text — a new checkpoint, not a fresh verdict.
+- **The parser reads the judge, not the judged.** `findDecisionObject` returns the **last** decision-shaped
+  JSON object in the answer. The supervisor teaches workers to print `{"decision":…}` as their last line, so a
+  judge quoting its evidence carries a complete, valid decision object *inside* its transcript; the
+  first-object scan parsed the worker's own `CONTINUE` as the verdict — a worker suppressing its own
+  supervision and a log sentence recording a judgement nobody made. The brief asks the judge to answer
+  last, so the last object is the verdict and quoted evidence can only precede it.
+
+The audit's D9 ("the brief understates the coordinator's powers") does not apply to this tree: the brief
+that ships is built in `lib/rpc-manager.ts` (`evaluatorCorePolicy` + `evaluatorTriggerPolicies`) and
+already tells the judge that a confirmed stalled blocker ends the run, that a silent child is stoppable
+("BLOCKED lets the coordinator stop a genuinely stuck child"), and that `unboundedCommand` is evidence,
+not a gate. `lib/supervisor-test-mode.test.mjs` pinned the *removed* brief's strings (a pre-existing
+failure from base, one of the 23); it now pins the shipped sentences.
+
 **The answer belongs to the evaluator's run, so the coordinator reads it at that run's end.** The report
 this pins: "the prompt provided by evaluator is different from the prompt sent by coordinator, and even
 if the evaluator session hasn't ended, the coordinator had sent a prompt". Measured on the pair the reader

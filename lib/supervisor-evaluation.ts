@@ -100,15 +100,24 @@ function boundText(text: string, maxChars: number): string {
 }
 
 /**
- * The first balanced JSON object in the text whose shape is a decision, or null.
+ * The **last** balanced JSON object in the text whose shape is a decision, or null.
  *
  * `indexOf("{")` to `lastIndexOf("}")` is the shape that broke: an evaluator that quotes `{ ... }` in its
  * prose, adds a closing sentence after the object, or prints two fenced attempts yields a slice that is
  * not JSON, and the whole answer was lost. A brace scan keeps the string state, so a brace inside a
- * string cannot open an object, and each candidate is accepted only when it carries a `decision` key —
- * the first object with a decision is the answer, and a JSON-looking quote in prose is skipped.
+ * string cannot open an object, and each candidate is accepted only when it carries a `decision` key.
+ *
+ * The answer is the **last** candidate, not the first. The judge reads the worker's transcript and quotes
+ * its evidence, and a worker transcript that ends on a decision JSON — the very shape this supervisor
+ * teaches workers to print — puts a complete, valid decision object **inside** the judge's evidence.
+ * The first-object scan parsed that quote as the verdict: a worker that prints
+ * `{"decision":"CONTINUE"}` suppresses its own supervision, and the coordinator records "the evaluator
+ * determined that no intervention is needed" for a judgement nobody made. The brief asks the judge to
+ * answer last — its own verdict is what closes the reply — so the last decision-shaped object is the
+ * verdict, and quoted evidence can only ever precede it.
  */
 export function findDecisionObject(text: string): Record<string, unknown> | null {
+  let verdict: Record<string, unknown> | null = null;
   for (let start = 0; start < text.length; start += 1) {
     if (text[start] !== "{") continue;
     let depth = 0;
@@ -132,7 +141,9 @@ export function findDecisionObject(text: string): Record<string, unknown> | null
           const value = JSON.parse(candidate) as unknown;
           if (value && typeof value === "object" && !Array.isArray(value)
             && typeof (value as { decision?: unknown }).decision === "string") {
-            return value as Record<string, unknown>;
+            // The scan moves on and keeps the newest decision; a fenced draft followed by the
+            // clean answer lands on the clean one, exactly as the first-match shape promised.
+            verdict = value as Record<string, unknown>;
           }
         } catch {
           // Not JSON: keep scanning. An evaluator that prints a fenced attempt, then a clean one, reaches
@@ -142,7 +153,7 @@ export function findDecisionObject(text: string): Record<string, unknown> | null
       }
     }
   }
-  return null;
+  return verdict;
 }
 
 /** The evaluator's first sentence, which is what a log line and a prompt can carry. */

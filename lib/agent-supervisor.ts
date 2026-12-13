@@ -83,8 +83,20 @@ export function supervisorMaxWorkStops(env: NodeJS.ProcessEnv = process.env): nu
  * The recovery prompts each conversation has been sent: the number printed in "attempt N of M"
  * and the budget `decideSupervision` peeks. Written at delivery, never at a judgement — a check
  * that was superseded, dropped, switched off or rejected consumed nothing.
+ *
+ * On `globalThis`, like every other store in this subsystem (the module map used to be a plain
+ * `Map`: a hot reload replaced the module and silently zeroed "attempt N of M" while the
+ * supervision entries survived, letting a conversation exceed `maxAttempts` interventions).
  */
-const attempts = new Map<string, number>();
+const ATTEMPTS_KEY = "__piWebSupervisorAttempts";
+function supervisorAttempts(): Map<string, number> {
+  const globals = globalThis as Record<string, unknown>;
+  const existing = globals[ATTEMPTS_KEY] as Map<string, number> | undefined;
+  if (existing instanceof Map) return existing;
+  const created = new Map<string, number>();
+  globals[ATTEMPTS_KEY] = created;
+  return created;
+}
 const MAX_TRACKED_SESSIONS = 200;
 
 export function supervisorEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
@@ -172,15 +184,15 @@ export function decideSupervision(
 ): SupervisorDecision {
   const marker = supervisorMarker(outcome, assistantText);
   if (marker === "skip") {
-    attempts.delete(sessionId);
+    supervisorAttempts().delete(sessionId);
     return { kind: "skip" };
   }
   if (marker === "complete") {
-    attempts.delete(sessionId);
+    supervisorAttempts().delete(sessionId);
     return { kind: "complete" };
   }
   if (marker === "blocked") {
-    attempts.delete(sessionId);
+    supervisorAttempts().delete(sessionId);
     return { kind: "blocked" };
   }
   // A peek, never a burn: the attempt number and the budget count the recovery prompts this
@@ -191,9 +203,9 @@ export function decideSupervision(
   // superseded by the next worker turn, a check dropped by `finishSupervision`, a send that got
   // rejected. The worker's FIRST delivered prompt then read "attempt 4 of 8" in a conversation
   // that had received nothing. The number the reader sees is the number of interventions.
-  const attempt = (attempts.get(sessionId) ?? 0) + 1;
+  const attempt = (supervisorAttempts().get(sessionId) ?? 0) + 1;
   if (attempt > maxAttempts) {
-    attempts.delete(sessionId);
+    supervisorAttempts().delete(sessionId);
     return { kind: "exhausted", attempts: maxAttempts };
   }
   return { kind: "continue", attempt };
@@ -419,6 +431,11 @@ export type SupervisorEvaluationTrigger =
       /** The ids of the calls the run holds, oldest first. The newest is the one a stop names. */
       toolCallIds: string[];
       unboundedCommand: boolean;
+      /** How many runs had ended when this stall was observed. The stop is the **stalled run's**:
+       *  an evaluator verdict lands minutes later, and if a run ended and a new one started in the
+       *  meantime — the reader's next prompt, a report run, a woken task — the run in flight is not
+       *  the one this trigger named. The count moves at every run end, so the coordinator can tell. */
+      runEnds?: number;
     }
   /**
    * A background task of this conversation has said nothing for the reader's threshold
@@ -507,6 +524,15 @@ export interface SupervisorRunEnd {
   outcome: "done" | "failed" | "aborted";
   /** The run called the extension's task tool, so work is in flight whatever the frames say yet. */
   backgroundWorkStarted: boolean;
+  /**
+   * The ended run's own final assistant text, read at the moment it ended. The marker is a fact
+   * about the run that printed it, and a marker read from the *session* at checkpoint time is a
+   * fact about whatever reply was newest then: a `failed` run that wrote no text inherits an
+   * older run's `[PI_SUPERVISOR_COMPLETE]` and its verified-completion skip is a lie about a
+   * request nobody finished. The wrapper reads the text at the run's end, where the identity of
+   * the reply is not a question; the coordinator reads it from the owed record.
+   */
+  assistantText?: string;
 }
 
 /** A follow-up waiting to be sent, with the way to take it back. */
@@ -639,8 +665,10 @@ interface SupervisionEntry {
   host: SupervisorHost;
   /** The check a finished run owes, kept while the conversation is at work or a prompt is unavailable.
    *  `reviveAttempted` marks the owed episode that already asked its closed conversation to re-open and
-   *  was refused: one revive attempt per episode, so the 5s retry never hammers a start the wiring refused. */
-  owed: { outcome: "done" | "failed" | "aborted"; at: number; ready?: boolean; attempt?: number; reviveAttempted?: true } | null;
+   *  was refused: one revive attempt per episode, so the 5s retry never hammers a start the wiring refused.
+   *  `text` is the ended run's own final assistant text, pinned at the run's end — the marker is judged on
+   *  that text, never on whatever reply the session happens to hold at the checkpoint. */
+  owed: { outcome: "done" | "failed" | "aborted"; at: number; ready?: boolean; attempt?: number; reviveAttempted?: true; text?: string } | null;
   /** A check scheduled and not yet sent. */
   timer: SupervisorTimer | null;
   /** Prevent a quiet event and a retry timer from sending the same follow-up concurrently. */
@@ -693,6 +721,21 @@ interface SupervisionEntry {
    * the reader's Stop, which takes the instruction back.
    */
   pendingContinuation: { prompt: string; reason: string; at: number; claimed: boolean; sending?: boolean } | null;
+  /** How many of this conversation's runs have ended in this process. The stalled trigger stamps
+   *  the number it saw; a stop whose number moved is ending a run the trigger never observed. */
+  runEnds: number;
+  /**
+   * The last run's outcome and final text, kept past the life of the owed record.
+   *
+   * The run-end checkpoint consumes the owed record and hands the check to the follow-up
+   * timer; the switch-on path rebuilds one from nothing. Every such rebuild used to
+   * manufacture `done` and judge the session's NEWEST reply — which can be an older run's
+   * marker. The marker of a run belongs to that run's text for the whole supervision, not
+   * for the length of one record.
+   */
+  lastRun?: { outcome: "done" | "failed" | "aborted"; text?: string };
+  /** The expiry of the continuation the coordinator armed (see `armContinuationExpiry`). */
+  continuationTimer: SupervisorTimer | null;
 }
 
 interface SupervisionStore {
@@ -729,6 +772,9 @@ function supervise(host: SupervisorHost): SupervisionEntry {
     existing.closing ??= false;
     existing.backgroundTaskWatch ??= null;
     existing.subagentWatch ??= null;
+    existing.runEnds ??= 0;
+    existing.continuationTimer ??= null;
+    existing.lastRun ??= undefined;
     // A live wrapper asked for this id: the conversation is in this process again, and the verdict's
     // notice goes to it, not to the released wrapper the entry was keeping itself alive for. A revive
     // that got here is over — the start's registration *is* the arrival — and a later owed episode may
@@ -737,7 +783,7 @@ function supervise(host: SupervisorHost): SupervisionEntry {
     existing.reviveInFlight = false;
     return existing;
   }
-  const entry: SupervisionEntry = { host, owed: null, timer: null, followUpSending: false, blockedTimer: null, blockedAt: null, evaluatorRunning: false, blockedGeneration: 0, evaluationGeneration: 0, pendingEvaluations: [], evaluatorAttempts: 0, supervisorAborts: 0, workStops: 0, pendingContinuation: null, closing: false, backgroundTaskWatch: null, subagentWatch: null };
+  const entry: SupervisionEntry = { host, owed: null, timer: null, followUpSending: false, blockedTimer: null, blockedAt: null, evaluatorRunning: false, blockedGeneration: 0, evaluationGeneration: 0, pendingEvaluations: [], evaluatorAttempts: 0, supervisorAborts: 0, workStops: 0, pendingContinuation: null, closing: false, backgroundTaskWatch: null, subagentWatch: null, runEnds: 0, continuationTimer: null };
   store.sessions.set(host.sessionId, entry);
   while (store.sessions.size > MAX_SUPERVISED_SESSIONS) {
     const oldest = store.sessions.keys().next().value as string | undefined;
@@ -746,6 +792,11 @@ function supervise(host: SupervisorHost): SupervisionEntry {
     if (evicted) {
       cancelFollowUp(evicted);
       cancelWorkWatches(evicted);
+      // The blocked timer lives on the entry. Leaving it armed is leaving a closure that
+      // opens an evaluator for a conversation the store has given up on: its verdict then
+      // re-resolves to a *fresh* entry and mutates state it does not own. Eviction tears
+      // down every clock the entry holds — the blocked window is one of them.
+      cancelBlockedWait(evicted);
     }
     store.sessions.delete(oldest);
   }
@@ -887,6 +938,9 @@ function finishSupervision(entry: SupervisionEntry, env: SupervisorEnv, reason: 
 export function noteSupervisedRunEnd(run: SupervisorRunEnd, overrides: SupervisorEnvOverrides = {}): void {
   const env = resolveSupervisorEnv(overrides);
   const entry = supervise(run.host);
+  // A run of this conversation just ended. The stalled trigger stamps the count it saw, so the
+  // coordinator can tell the stalled run's end from a replacement run started after the verdict.
+  entry.runEnds = (entry.runEnds ?? 0) + 1;
   if (!env.enabled()) return;
   // Stop is the user taking the conversation back: nothing is owed for a run they interrupted, and a
   // check scheduled for one is taken back (the same rule `decideSupervision` applies to an abort).
@@ -909,9 +963,16 @@ export function noteSupervisedRunEnd(run: SupervisorRunEnd, overrides: Superviso
     // Say it even when nothing was owed: this is the whole reason a conversation gets no check, and a
     // silent no-op is how "why didn't the supervisor come out?" became unauditable. The announcer
     // (`lib/task-completion-server.ts`) logs its own `supervisor-off` skip for the same reason.
-    cancelFollowUp(entry);
-    entry.owed = null;
-    env.log(`[supervisor] ${shortSession(run.host.sessionId)}: the switch is off, a finished run asks for nothing.`);
+    // `finishSupervision` is the same teardown every other off-signal uses — a run-end off-signal
+    // that cleared only the follow-up timer left the blocked window, the watches and an armed
+    // continuation to self-heal through later gates, each with its own log sentence, for a
+    // conversation the reader has switched off. It speaks only when something was taken back, so
+    // the nothing-owed case keeps its own sentence.
+    const hadAnything = entry.owed !== null || entry.timer !== null || entry.blockedTimer !== null
+      || entry.backgroundTaskWatch?.timer != null || entry.subagentWatch?.timer != null
+      || entry.pendingContinuation !== null;
+    finishSupervision(entry, env, "the switch is off, a finished run asks for nothing");
+    if (!hadAnything) env.log(`[supervisor] ${shortSession(run.host.sessionId)}: the switch is off, a finished run asks for nothing.`);
     return;
   }
   // A new worker turn supersedes an older not-yet-due timer. If the older check was already due, however,
@@ -919,9 +980,11 @@ export function noteSupervisedRunEnd(run: SupervisorRunEnd, overrides: Superviso
   const previousOwed = entry.owed;
   const previousCheckWasDue = previousOwed?.ready === true && !entry.followUpSending;
   cancelFollowUp(entry);
+  entry.lastRun = { outcome: run.outcome, ...(run.assistantText !== undefined ? { text: run.assistantText } : {}) };
   entry.owed = {
     outcome: run.outcome,
     at: previousCheckWasDue && previousOwed ? previousOwed.at : env.now(),
+    ...(run.assistantText !== undefined ? { text: run.assistantText } : {}),
     ...(previousCheckWasDue && previousOwed
       ? { ready: true, ...(previousOwed.attempt === undefined ? {} : { attempt: previousOwed.attempt }) }
       : {}),
@@ -1032,7 +1095,18 @@ export function noteSupervisorSwitchChanged(
     return;
   }
   cancelFollowUp(entry);
-  entry.owed = { outcome: "done", at: env.now() };
+  // Keep the outcome the owed episode carries. Overwriting `failed` with `done` made the follow-up
+  // prompt tell the worker its finished run succeeded — the switch moving is a new checkpoint, not
+  // a new verdict about the old run. The pinned text follows the same rule: it belongs to the ended
+  // run, and a rebuild that falls back to the session's newest reply judges an older run's marker.
+  entry.owed = {
+    outcome: entry.owed?.outcome ?? entry.lastRun?.outcome ?? "done",
+    at: env.now(),
+    ...(() => {
+      const pinnedText = entry.owed?.text ?? entry.lastRun?.text;
+      return pinnedText !== undefined ? { text: pinnedText } : {};
+    })(),
+  };
   armWorkWatches(entry, env);
   evaluateSupervision(entry, env, "the switch was turned on");
 }
@@ -1168,7 +1242,7 @@ export function clearAllSupervision(): number {
     cancelWorkWatches(entry);
   }
   store.sessions.clear();
-  attempts.clear();
+  supervisorAttempts().clear();
   return count;
 }
 
@@ -1336,6 +1410,37 @@ async function stopWatchedWork(
  *
  * Returns whether the conversation was given the prompt. `false` keeps it armed for the next checkpoint.
  */
+/**
+ * The armed continuation gets the reader's max wait, and nothing more.
+ *
+ * The arming sites park an instruction the conversation could not take, and the rule "the
+ * coordinator sends on a checkpoint, never on a timer of its own" keeps it out of the middle of
+ * work — with one consequence the rule did not name: a conversation that closes without ever
+ * taking a prompt has no checkpoint, and the entry holding only this armed instruction is kept
+ * alive by `releaseSupervisedSession` and refused by `closeClosingEntry` forever. The one timer
+ * is an **expiry, not a delivery**: it never sends anything; it says the instruction found no
+ * conversation able to take it, takes it back, and lets the entry close. The coordinator does
+ * not interrupt work — an armed instruction whose conversation is running is a normal state the
+ * checkpoints deliver, and the expiry only ever drops the armed record at its deadline.
+ */
+function armContinuationExpiry(
+  entry: SupervisionEntry,
+  env: SupervisorEnv,
+  pending: NonNullable<SupervisionEntry["pendingContinuation"]>,
+): void {
+  entry.continuationTimer?.cancel();
+  entry.continuationTimer = env.schedule(env.maxWaitMs, () => {
+    entry.continuationTimer = null;
+    // Identity, not truthiness: delivered, taken back, replaced by a newer arming — in every
+    // case the armed moment has passed and this timer is spent. No cancel is needed at those
+    // sites; a spent timer that fires reads the identity and does nothing.
+    if (entry.pendingContinuation !== pending) return;
+    entry.pendingContinuation = null;
+    env.log(`[supervisor] ${shortSession(entry.host.sessionId)}: the continuation the coordinator armed reached its expiry with no conversation able to take it; it is taken back, and the conversation is the reader's.`);
+    closeClosingEntry(entry);
+  });
+}
+
 async function deliverPendingContinuation(
   entry: SupervisionEntry,
   env: SupervisorEnv,
@@ -1430,6 +1535,16 @@ async function stopStalledRun(
     env.log(`[supervisor] ${short}: the evaluator confirmed a blocker and the run has already ended; nothing is ended (${stopGates(entry, env, host)}).`);
     return false;
   }
+  if (trigger.runEnds !== undefined && (entry.runEnds ?? 0) !== trigger.runEnds) {
+    // A run ended between the stall and this verdict, and the conversation is running again: the run
+    // in flight is a **replacement** — the reader's next prompt, a report run, a woken task — and its
+    // only shared property with the stalled one is that it runs. Ending it is ending a run this
+    // trigger never observed; the evaluator read the silence it was given, not this work. A *negative*
+    // count is a re-opened entry (its count starts over), which moved past the stall the same way.
+    const endedSinceStall = (entry.runEnds ?? 0) - trigger.runEnds;
+    env.log(`[supervisor] ${short}: the evaluator confirmed a blocker, and the stalled run is over — the conversation is in a replacement run now (${String(endedSinceStall)} run end(s) counted since the stall${endedSinceStall < 0 ? ", on a re-opened entry" : ""}); nothing is ended.`);
+    return false;
+  }
   if (!canAbort(host)) {
     // Every reason this fires is a wiring fact, so the sentence names the state: a host that grants
     // `canAbort` without `abort`, a wrapper that has stopped running, a run that is no longer killable.
@@ -1444,6 +1559,7 @@ async function stopStalledRun(
     at: env.now(),
     claimed: false,
   };
+  armContinuationExpiry(entry, env, entry.pendingContinuation);
   env.log(`[supervisor] ${short}: ending the run — ${describeHeldCall(trigger)} went quiet past the reader's threshold and the evaluator confirmed the worker is blocked with a next step of its own (${String(nextAbortCount)}/${String(env.maxAborts())} stop(s) used)${budgetSpent ? ", past the budget, allowed by Test Mode" : ""}${testStamp(env)}.`);
   try {
     // Called directly, never optional-chained: `canAbort` has already proved `abort` exists, and a host
@@ -1509,7 +1625,28 @@ function evaluateSupervision(
   // A continuation armed by the coordinator's stop is what this checkpoint owes first. It is a fact about
   // a run that has already been ended, so it never waits behind the check another run is owed, and it is
   // released by exactly the checkpoints that mean "this conversation can take a prompt".
-  void deliverPendingContinuation(entry, env, why);
+  //
+  // It also **owns** the checkpoint when it sends. `host.send` marks the wrapper running only once prompt
+  // admission resolves, so a fire-and-forget continuation left the owed path's synchronous `canSend`
+  // re-read below seeing an idle conversation: both prompts were admitted at one checkpoint (the second
+  // lands in the SDK's follow-up queue) and the attempt counter burns a number for a prompt the reader
+  // never read. When the continuation is accepted, the owed check waits for the next checkpoint — the
+  // run that continuation starts is the next checkpoint.
+  if (entry.pendingContinuation && !entry.pendingContinuation.sending) {
+    void deliverPendingContinuation(entry, env, why).then((sent) => {
+      if (!sent) evaluateSupervisionOwed(entry, env, why, workInFlight);
+    });
+    return;
+  }
+  evaluateSupervisionOwed(entry, env, why, workInFlight);
+}
+
+function evaluateSupervisionOwed(
+  entry: SupervisionEntry,
+  env: SupervisorEnv,
+  why?: string,
+  workInFlight = false,
+): void {
   const owed = entry.owed;
   if (!owed) return;
   if (entry.followUpSending) return;
@@ -1519,7 +1656,10 @@ function evaluateSupervision(
     finishSupervision(entry, env, "the supervisor is off for this conversation");
     return;
   }
-  const text = readAssistantText(host);
+  // The marker is judged on the text the ended run itself wrote (pinned at the run's end); a
+  // host with no pinned text — a switch flipped onto an old reply, a check inherited across a
+  // reopen — is judged on the newest reply, which is the only text that episode can mean.
+  const text = owed.text ?? readAssistantText(host);
   if (supervisorMarker(owed.outcome, text)) {
     // The marker is consumed by this checkpoint, so no later checkpoint judges the same reply twice.
     entry.owed = null;
@@ -2033,7 +2173,7 @@ export function noteSupervisedStall(
   if (!entry || !env.enabled() || !supervisorOn(entry.host)) return;
   entry.evaluatorRunning ??= false;
   entry.evaluatorAttempts ??= 0;
-  runSupervisorEvaluator(entry, { kind: "stalled", ...details }, env);
+  runSupervisorEvaluator(entry, { kind: "stalled", runEnds: entry.runEnds ?? 0, ...details }, env);
 }
 
 /**
@@ -2239,8 +2379,14 @@ function runSupervisorEvaluator(
       env.log(`[supervisor] ${shortSession(host.sessionId)}: evaluator failed: ${error instanceof Error ? error.message : String(error)}`);
     })
     .finally(() => {
+      // The running slot is cleared on **this** evaluation's entry, never on the
+      // conversation-resolved target: a reopened conversation starts its own evaluation, and
+      // an older verdict landing now would clear the new entry's flag mid-flight and admit a
+      // second evaluator over the one evaluator session. The queue pops stay aimed at the
+      // target: a queue left on a released entry has no other drain, and if the target is
+      // already evaluating, `runSupervisorEvaluator`'s own gate puts the trigger back in its
+      // queue — the hand-off cannot bypass the one-at-a-time invariant.
       entry.evaluatorRunning = false;
-      target.evaluatorRunning = false;
       let next = entry.pendingEvaluations.shift() ?? target.pendingEvaluations.shift();
       while (next && !queuedEvaluationIsCurrent(target, next)) {
         env.log(`[supervisor] ${shortSession(host.sessionId)}: discarded an obsolete queued ${next.kind} escalation before opening its evaluator.`);
@@ -2315,6 +2461,7 @@ async function deliverEvaluatorInstruction(
     // it takes back the instruction armed by the coordinator's stop.
     claimed: true,
   };
+  armContinuationExpiry(entry, env, entry.pendingContinuation);
   const sent = await deliverPendingContinuation(entry, env, "the evaluator's instruction");
   env.log(`[supervisor] ${short}: the coordinator came out in the conversation and ${sent
     ? "sent the evaluator's instruction to the worker"
@@ -2391,6 +2538,10 @@ function scheduleSupervisorFollowUp(
 ): void {
   cancelFollowUp(entry);
   const sessionId = entry.host.sessionId;
+  // The ended run's own text, read when the check is handed to the timer: the rebuild below
+  // may run with no owed record left (the run-end checkpoint consumed it), and a rebuild that
+  // falls back to the session's newest reply judges the wrong run.
+  const pinnedText = entry.owed?.text ?? entry.lastRun?.text;
   entry.timer = env.schedule(delayMs, () => {
     entry.timer = null;
     const live = supervisionStore().sessions.get(sessionId) ?? entry;
@@ -2411,6 +2562,10 @@ function scheduleSupervisorFollowUp(
       // A refused revive is spent for this episode; the retry rebuilds the owed record, so the stamp has
       // to survive the rebuild or every 5s tick would revive a conversation the wiring already refused.
       ...(previous?.reviveAttempted ? { reviveAttempted: true as const } : {}),
+      // Same rule for the pinned reply: the rebuild that marks the check ready must not send it
+      // back to reading the session's newest reply — the ended run's own text is the marker's
+      // identity, and the retry rebuilds the record many times over a long owed episode.
+      ...((previous?.text ?? pinnedText) !== undefined ? { text: previous?.text ?? pinnedText } : {}),
     };
     evaluateSupervision(live, env, "the follow-up delay or retry elapsed");
   });
@@ -2423,16 +2578,16 @@ function scheduleSupervisorFollowUp(
  * retry re-sends the number the rejected send gave back.
  */
 export function noteSupervisorAttemptDelivery(sessionId: string, attempt: number): void {
-  attempts.set(sessionId, attempt);
-  while (attempts.size > MAX_TRACKED_SESSIONS) {
-    attempts.delete(attempts.keys().next().value as string);
+  supervisorAttempts().set(sessionId, attempt);
+  while (supervisorAttempts().size > MAX_TRACKED_SESSIONS) {
+    supervisorAttempts().delete(supervisorAttempts().keys().next().value as string);
   }
 }
 
 function releaseSupervisorAttemptDelivery(sessionId: string, attempt: number): void {
-  if (attempts.get(sessionId) !== attempt) return; // a later delivery owns the counter
-  if (attempt <= 1) attempts.delete(sessionId);
-  else attempts.set(sessionId, attempt - 1);
+  if (supervisorAttempts().get(sessionId) !== attempt) return; // a later delivery owns the counter
+  if (attempt <= 1) supervisorAttempts().delete(sessionId);
+  else supervisorAttempts().set(sessionId, attempt - 1);
 }
 
 /** Deliver a due follow-up exactly once, retaining it and retrying if the host rejects asynchronously. */

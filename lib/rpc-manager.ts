@@ -21,6 +21,7 @@ import {
 } from "./project-command-env";
 import {
   lastAssistantText,
+  isSupervisorContinuationPrompt,
   noteSupervisedConversationQuiet,
   noteSupervisedRunEnd,
   noteSupervisedStall,
@@ -2728,7 +2729,14 @@ export class AgentSessionWrapper {
     // user's task and its finish is announced, whatever the background task card has to say.
     if (RUN_STARTING_COMMANDS.has(type)) {
       this.localRunRequestedAt = Date.now();
-      noteSupervisedUserInput(this.sessionId);
+      // The reader's response ends a blocked episode; the **coordinator's** prompts are not one.
+      // Its follow-up and its evaluator instruction go through this same `send`, and reading them
+      // as user input erased the armed instruction the send itself was carrying, dropped queued
+      // blocked escalations and discarded in-flight verdicts — a row forever claiming a delivery
+      // that had been taken back by its own sender.
+      if (!(type === "prompt" && isSupervisorContinuationPrompt(command.message))) {
+        noteSupervisedUserInput(this.sessionId);
+      }
     }
     const allowedDuringReplacement = COMMANDS_ALLOWED_DURING_SESSION_REPLACEMENT.has(type);
     if (this.sessionReplacement && !allowedDuringReplacement) {
@@ -6630,6 +6638,10 @@ export async function startRpcSession(
             host: supervisorHost,
             outcome: outcome.status,
             backgroundWorkStarted,
+            // The marker is a fact about THIS run: the text is read at the run's end, where the
+            // newest reply is the run's own. Read at the checkpoint, a failed run that wrote
+            // nothing inherits an older reply's marker.
+            assistantText: supervisorHost.assistantText(),
           });
         }
         // The live session knows its own name, and a nameless session titles itself by its

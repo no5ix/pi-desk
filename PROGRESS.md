@@ -5318,3 +5318,50 @@ same failure reproduces at the base commit, so it is a Node-mode matter, not thi
 - Verification this pass: `tsc --noEmit` clean; eslint clean on every changed file;
   `components/MessageView.latest-thinking.test.mjs` 3/3.
 
+
+## Mission progress — part 4 (supervisor subsystem audit: twelve defects)
+
+A full audit of the supervisor / evaluator / coordinator named twelve defects (D1-D12). Each claim was
+verified against this tree before touching anything; ten were real, one (D9, the brief understating the
+coordinator's powers) describes a brief that does not exist in this tree (the shipped brief in
+lib/rpc-manager.ts already states the real powers), and one pre-existing test failure
+(lib/supervisor-test-mode.test.mjs, brief wording) was inherited from base commit 32965b32 and is
+now aligned to the shipped brief.
+
+Implemented (in lib/agent-supervisor.ts, lib/rpc-manager.ts, lib/supervisor-evaluation.ts):
+
+- D1 the wrapper's run-starter gate calls isSupervisorContinuationPrompt - the coordinator's prompts
+  no longer read as the reader's response (no more taking back the armed instruction, bumping the
+  blocked generation, discarding the in-flight verdict).
+- D2 entry.runEnds counted at every run end, stamped into stalled triggers; stopStalledRun refuses to
+  end a replacement run (count moved, including negative across a reopen).
+- D3 the armed continuation owns the checkpoint: when its send is accepted, the owed follow-up defers
+  to the next checkpoint - one checkpoint, one prompt, one attempt number.
+- D4 store eviction calls cancelBlockedWait - evicted entries leave no armed blocked timer.
+- D5 the evaluator's finally clears evaluatorRunning on the originating entry; the verdict's landing
+  guard for a stalled trigger is the run-count rule, so a verdict from an evicted episode cannot open
+  a new evaluation's running slot.
+- D6 the attempts ledger moved to globalThis (__piWebSupervisorAttempts): attempt numbers survive hot
+  reload, like the supervision store.
+- D7 the run's marker is judged on the run's own text: SupervisorRunEnd.assistantText (wired from
+  supervisorHost.assistantText() in lib/rpc-manager.ts), pinned into owed.text, kept across the
+  follow-up timer's rebuilds and in entry.lastRun (outcome + text) for the switch-on and no-owed
+  rebuilds. Newest-reply fallback only for hosts with no pinned text.
+- D8 armed continuations expire after maxWaitMs (armContinuationExpiry): a kept instruction on a
+  closed conversation is taken back by name, and the closing entry can close.
+- D10 findDecisionObject returns the LAST decision-shaped JSON object: a worker's quoted decision
+  CONTINUE inside the judge's evidence cannot speak for the judge.
+- D11 the run-end off-signal is the same full finishSupervision every other off-signal is, one sentence.
+- D12 the switch-on rebuild keeps the last run's outcome and pinned text - a checkpoint, not a verdict.
+
+Docs: the audit batch is recorded in docs/agents/fork-ui.md (supervisor section).
+
+Verification (targeted, per AGENTS section 3):
+- tsc --noEmit: clean.
+- eslint on the three changed sources: clean.
+- Supervisor batch (agent-supervisor, supervisor-evaluation, supervisor-evaluator-run,
+  supervisor-evaluator-record, supervisor-notice, supervisor-settings, supervisor-test-mode,
+  supervisor-evaluator-store, runtime/supervisor-switch): 192/192 pass - includes the 12 new
+  audit-batch pins (10 in agent-supervisor.test.mjs, 2 in supervisor-evaluation.test.mjs) and the
+  aligned test-mode brief pin.
+- rpc-manager focused batch (widgets, run-liveness, unbounded-command, chat-run-stall): 42/42 pass.
