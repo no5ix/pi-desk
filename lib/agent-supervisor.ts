@@ -2308,6 +2308,12 @@ function deliverSupervisorFollowUp(
     })
     .finally(() => {
       entry.followUpSending = false;
+      // The host's prompt promise settles only after the worker's turn ends. That turn may itself have
+      // produced a new owed check while this delivery guard was held; its run-end and quiet callbacks
+      // deliberately did not race the still-pending send, so resume that newer obligation now.
+      if (entry.owed && entry.owed !== owed) {
+        evaluateSupervision(entry, env, "the follow-up turn finished");
+      }
     });
 }
 
