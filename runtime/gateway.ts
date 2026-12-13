@@ -645,9 +645,9 @@ export async function startRemoteGateway(options: RemoteGatewayOptions): Promise
     // A peer can reset its connection while Node is still parsing the request. That is a
     // disconnect, not evidence that it sent a malformed request; reserve refusal wording
     // for actual HTTP parser errors.
-    if (error.code === "ECONNRESET" || error.code === "EPIPE") {
-      log(`client disconnected before request completed: ${detail}`);
-    } else {
+    if (error.code !== "ECONNRESET" && error.code !== "EPIPE") {
+      // The accepted socket's guard already records transport resets. Logging the same parser
+      // notification here produces a second line for one ordinary client disconnect.
       log(`refused a malformed request: ${detail}`);
     }
     answerClientGone(socket);

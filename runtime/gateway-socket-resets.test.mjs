@@ -296,10 +296,14 @@ test("a client that vanishes mid-stream, mid-upload, or mid-handshake is closed,
 
     // A peer that disconnects while Node is parsing a request is not a malformed-request
     // refusal. The gateway should close it with an accurate diagnostic.
+    const partialLogStart = gateway.lines.length;
     const partial = client(gateway.port);
-    partial.send("GET / HTTP/1.1\r\nHost: 127.0.0.1:");
+    partial.send("GET / HTTP/1.1\\r\\nHost: 127.0.0.1:");
     partial.reset();
-    await gateway.expect(/client disconnected before request completed: ECONNRESET/, "the gateway client-disconnect classification");
+    await gateway.expect(/dropped the client connection: ECONNRESET/, "the accepted socket's transport-reset diagnostic");
+    assert.doesNotMatch(gateway.lines.slice(partialLogStart).join("\\n"),
+      /client disconnected before request completed: ECONNRESET/,
+      "the HTTP parser notification does not duplicate the socket guard's reset log");
 
     // 3. Garbage on a fresh connection: refused, logged, closed.
     const garbage = client(gateway.port);
