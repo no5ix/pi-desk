@@ -1077,3 +1077,16 @@ test("shows a run the server says has stopped, and clears it at every run bounda
   assert.match(source, /const syncRunStall = useCallback/, "one place decides what a state read says about silence");
   assert.match(source, /runLiveness\?: AgentRunLiveness \| null;/);
 });
+
+test("widget state is ordered by the server's stamp, not by which frame arrives last", () => {
+  // The lost-update pair: a setWidget event that lands after a state read is newer, and the
+  // read arriving late must not paint its snapshot back over the live frame; a replayed old
+  // event must not undo a newer accepted snapshot either. Both directions are decided by
+  // the per-key generation the server stamps on events, clears and state reads.
+  assert.match(source, /if \(applied !== undefined && request\.widgetGeneration <= applied\) break;/);
+  assert.match(source, /widgetStampsRef\.current\.set\(request\.widgetKey, request\.widgetGeneration\)/);
+  assert.match(source, /mergeSnapshotWidgets\(previous, incoming, state\.widgetGenerations, widgetStampsRef\.current\)/);
+  assert.match(source, /widgetStampsRef\.current\.clear\(\);/, "a session switch starts the stamps with the new conversation");
+  assert.ok(!/if \(state\.extensionWidgets !== undefined\) setExtensionWidgets\(state\.extensionWidgets/.test(source),
+    "no wholesale snapshot replacement is left");
+});

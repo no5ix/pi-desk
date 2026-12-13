@@ -216,6 +216,12 @@ export type ExtensionUiRequest =
       widgetKey: string;
       widgetLines?: string[];
       widgetPlacement?: "aboveEditor" | "belowEditor";
+      /**
+       * The server's per-key widget generation at the moment this frame was made.
+       * Widget state reads carry the same numbers, so a client can tell a stale frame
+       * from a live one by the stamp and never let an older read overwrite a newer event.
+       */
+      widgetGeneration?: number;
     }
   | {
       type: "extension_ui_request";

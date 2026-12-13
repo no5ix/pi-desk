@@ -52,7 +52,7 @@ import {
 import { formatTurnDurationCompact } from "@/lib/turn-duration";
 import { getToolExecutionProgress } from "@/lib/tool-execution-progress";
 import { CODEMODE_TOOL_NAME, getCodemodeProgress } from "@/lib/codemode-view";
-import { updateExtensionWidgets } from "@/lib/extension-widgets";
+import { mergeSnapshotWidgets, updateExtensionWidgets } from "@/lib/extension-widgets";
 import { bareMcpOpensSettings } from "@/lib/mcp-command";
 import { bgTasksCommandOpensPanel } from "@/lib/background-tasks/command";
 import type { SettingsSection } from "@/lib/settings-navigation";
@@ -165,6 +165,8 @@ type AgentStateResponse = {
   streamingMessage?: AgentMessage;
   extensionStatuses?: ExtensionStatusItem[];
   extensionWidgets?: ExtensionWidgetItem[];
+  /** The server's per-key widget generations behind `extensionWidgets` (lost-update guard). */
+  widgetGenerations?: Record<string, number> | null;
   routedModel?: RoutedModelInfo;
   cacheWarming?: CacheWarmingInfo;
   queuedMessages?: { steering?: string[]; followUp?: string[]; pending?: PendingComposerMessage[]; pendingVersion?: number } | null;
@@ -753,6 +755,17 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   // The latest widget snapshot also guards event bursts that arrive before React commits a render.
   const extensionWidgetsRef = useRef(extensionWidgets);
   extensionWidgetsRef.current = extensionWidgets;
+  // The newest widget generation applied per key, from setWidget events and accepted
+  // snapshots. A snapshot at or below the applied generation is older than the frame the
+  // page already shows, and a replayed event of the same age is refused: the stamp, not
+  // the arrival order, decides which widget state wins.
+  const widgetStampsRef = useRef<Map<string, number>>(new Map());
+  const syncExtensionWidgetState = useCallback((state: AgentStateResponse | null | undefined) => {
+    if (state?.extensionWidgets === undefined) return;
+    const incoming = state.extensionWidgets ?? [];
+    setExtensionWidgets((previous) =>
+      mergeSnapshotWidgets(previous, incoming, state.widgetGenerations, widgetStampsRef.current));
+  }, []);
   // The plan the session read recovered, for the Task Progress card's first paint. Owned by the
   // conversation: the identity reset below clears it, so a plan read for session A is never painted
   // on session B.
@@ -1149,6 +1162,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     setSystemPrompt(null);
     setExtensionStatuses([]);
     setExtensionWidgets([]);
+    widgetStampsRef.current.clear();
     setQueuedMessages({ steering: [], followUp: [] });
     setLiveModel(null);
     setRoutedModel(null);
@@ -1457,7 +1471,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           if (liveState.contextUsage !== undefined) setContextUsage(liveState.contextUsage ?? null);
           if (liveState.systemPrompt !== undefined) setSystemPrompt(liveState.systemPrompt ?? null);
           if (liveState.extensionStatuses !== undefined) setExtensionStatuses(liveState.extensionStatuses ?? []);
-          if (liveState.extensionWidgets !== undefined) setExtensionWidgets(liveState.extensionWidgets ?? []);
+          syncExtensionWidgetState(liveState);
           if (liveState.queuedMessages !== undefined) setQueuedMessages(previous => mergeQueuedMessages(previous, liveState.queuedMessages));
         } else if (!agentState.running) {
           setQueuedMessages({ steering: [], followUp: [] });
@@ -1492,7 +1506,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       if (loadFlightsRef.current.get(flightKey) === flight) loadFlightsRef.current.delete(flightKey);
     });
     return await flight;
-  }, [cachedHistoryFlags, chatWorkspace, resetLiveEntryIds, seedStreamingSnapshot, setToolPresetState, syncLiveModel]);
+  }, [cachedHistoryFlags, chatWorkspace, resetLiveEntryIds, seedStreamingSnapshot, setToolPresetState, syncExtensionWidgetState, syncLiveModel]);
 
   // A run's end makes every read already out stale: its snapshot lacks the run's
   // last messages and its state still shows the run (#2070's race). Taking a ticket
@@ -2016,6 +2030,14 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         });
         break;
       case "setWidget": {
+        // The stamp decides over arrival order: a replayed frame at or below the newest
+        // generation this page applied carries the widget's past, and painting it back over
+        // the live frame is the lost update. A frame with no stamp (pre-stamp server) applies.
+        if (request.widgetGeneration !== undefined) {
+          const applied = widgetStampsRef.current.get(request.widgetKey);
+          if (applied !== undefined && request.widgetGeneration <= applied) break;
+          widgetStampsRef.current.set(request.widgetKey, request.widgetGeneration);
+        }
         const previous = extensionWidgetsRef.current;
         const next = updateExtensionWidgets(
           previous,
@@ -2328,13 +2350,13 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       if (state) {
         if (state.systemPrompt !== undefined) setSystemPrompt(state.systemPrompt ?? null);
         if (state.extensionStatuses !== undefined) setExtensionStatuses(state.extensionStatuses ?? []);
-        if (state.extensionWidgets !== undefined) setExtensionWidgets(state.extensionWidgets ?? []);
+        syncExtensionWidgetState(state);
       }
       await finishPromptWithoutStream(sid, runId);
     } catch {
       // Network still down — the next poll / visibility / online tick retries.
     }
-  }, [finishPromptWithoutStream, seedStreamingSnapshot, syncLiveModel, syncRunStall, syncRunningToolCallIds]);
+  }, [finishPromptWithoutStream, seedStreamingSnapshot, syncExtensionWidgetState, syncLiveModel, syncRunStall, syncRunningToolCallIds]);
 
   // Recovery net for missed SSE events: while the agent is running, verify
   // against the server periodically and whenever the tab returns to the
@@ -2483,7 +2505,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
               if (d.state?.contextUsage !== undefined) setContextUsage(d.state.contextUsage ?? null);
               if (d.state?.systemPrompt !== undefined) setSystemPrompt(d.state.systemPrompt ?? null);
               if (d.state?.extensionStatuses !== undefined) setExtensionStatuses(d.state.extensionStatuses ?? []);
-              if (d.state?.extensionWidgets !== undefined) setExtensionWidgets(d.state.extensionWidgets ?? []);
+              syncExtensionWidgetState(d.state);
               // Aborted turns can leave messages queued in pi (delivered with the
               // next turn); dead wrapper (no state) means the queue is gone.
               setQueuedMessages(previous => mergeQueuedMessages(previous, d.state?.queuedMessages));
@@ -3918,6 +3940,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       clearSlashCommands();
       setExtensionStatuses([]);
       setExtensionWidgets([]);
+      widgetStampsRef.current.clear();
       const [state] = await Promise.all([
         sendAgentCommand<AgentStateResponse>(activeSessionId, { type: "get_state" }),
         loadTools(activeSessionId),
@@ -3944,6 +3967,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     clearSlashCommands();
     setExtensionStatuses([]);
     setExtensionWidgets([]);
+    widgetStampsRef.current.clear();
     try {
       const [state] = await Promise.all([
         sendAgentCommand<AgentStateResponse>(sid, { type: "get_state" }),
@@ -4108,7 +4132,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           if (agentState.state.contextUsage !== undefined) setContextUsage(agentState.state.contextUsage ?? null);
           if (agentState.state.systemPrompt !== undefined) setSystemPrompt(agentState.state.systemPrompt ?? null);
           if (agentState.state.extensionStatuses !== undefined) setExtensionStatuses(agentState.state.extensionStatuses ?? []);
-          if (agentState.state.extensionWidgets !== undefined) setExtensionWidgets(agentState.state.extensionWidgets ?? []);
+          syncExtensionWidgetState(agentState.state);
           if (agentState.state.queuedMessages !== undefined) setQueuedMessages(previous => mergeQueuedMessages(previous, agentState.state?.queuedMessages));
         }
       });

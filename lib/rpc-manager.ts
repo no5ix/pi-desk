@@ -3059,6 +3059,7 @@ export class AgentSessionWrapper {
           thinkingLevel: this.inner.agent.state?.thinkingLevel ?? "off",
           extensionStatuses: this.getExtensionStatuses(),
           extensionWidgets: this.getExtensionWidgets(),
+          widgetGenerations: this.getExtensionWidgetGenerations(),
           routedModel: this.getRoutedModel(),
           cacheWarming: this.getCacheWarming(),
         };
@@ -3643,6 +3644,19 @@ export class AgentSessionWrapper {
     return Array.from(this.extensionWidgets.values());
   }
 
+  /**
+   * The widget generations behind `getExtensionWidgets()`: every state read carries them,
+   * so a client that has applied a newer setWidget event can refuse the older snapshot
+   * instead of painting it back over the live frame (the lost-update window).
+   */
+  private getExtensionWidgetGenerations(): Record<string, number> {
+    const out: Record<string, number> = {};
+    for (const key of this.extensionWidgets.keys()) {
+      out[key] = this.extensionWidgetGenerations.get(key) ?? 0;
+    }
+    return out;
+  }
+
   private nextExtensionWidgetGeneration(key: string): number {
     const generation = (this.extensionWidgetGenerations.get(key) ?? 0) + 1;
     this.extensionWidgetGenerations.set(key, generation);
@@ -3660,7 +3674,7 @@ export class AgentSessionWrapper {
     }
   }
 
-  private emitExtensionWidgetClear(key: string): void {
+  private emitExtensionWidgetClear(key: string, generation?: number): void {
     this.emit({
       type: "extension_ui_request",
       id: randomUUID(),
@@ -3668,6 +3682,7 @@ export class AgentSessionWrapper {
       widgetKey: key,
       widgetLines: undefined,
       widgetPlacement: undefined,
+      widgetGeneration: generation,
     } as ExtensionUiRequest as AgentEvent);
   }
 
@@ -3679,7 +3694,7 @@ export class AgentSessionWrapper {
     this.extensionWidgets.delete(key);
     if (active) this.disposeExtensionWidgetComponent(active.component);
     if (this.extensionWidgetGenerations.get(key) !== generation) return generation;
-    if (emitClear) this.emitExtensionWidgetClear(key);
+    if (emitClear) this.emitExtensionWidgetClear(key, generation);
     return generation;
   }
 
@@ -3739,7 +3754,7 @@ export class AgentSessionWrapper {
       return;
     }
     this.extensionWidgets.delete(key);
-    if (shouldEmitClear) this.emitExtensionWidgetClear(key);
+    if (shouldEmitClear) this.emitExtensionWidgetClear(key, generation);
     this.emitExtensionWidgetError(key, error);
   }
 
@@ -3784,6 +3799,7 @@ export class AgentSessionWrapper {
       widgetKey: active.key,
       widgetLines,
       widgetPlacement: active.placement,
+      widgetGeneration: active.generation,
     } as ExtensionUiRequest as AgentEvent);
   }
 
@@ -4119,6 +4135,7 @@ export class AgentSessionWrapper {
           widgetKey: key,
           widgetLines: content,
           widgetPlacement: options?.placement,
+          widgetGeneration: generation,
         } as ExtensionUiRequest as AgentEvent);
       },
       setFooter: () => {},
