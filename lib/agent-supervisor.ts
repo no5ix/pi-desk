@@ -1158,6 +1158,12 @@ export function releaseSupervisedSession(sessionId: string): boolean {
 }
 
 /** Take back the entry a released conversation left behind for its verdict. */
+/**
+ * Take back the entry a released conversation left behind for its verdict, its blocked
+ * window, its armed instruction, its owed check. The entry is kept while any of
+ * that state lives (`releaseSupervisedSession`); this closes it once the last of
+ * the state settles, so no entry outlives the episode it was kept for.
+ */
 function closeClosingEntry(entry: SupervisionEntry): void {
   if (!entry.closing) return;
   if (entry.pendingContinuation || entry.blockedTimer || entry.evaluatorRunning || entry.pendingEvaluations.length
@@ -1167,12 +1173,6 @@ function closeClosingEntry(entry: SupervisionEntry): void {
   if (store.sessions.get(entry.host.sessionId) === entry) store.sessions.delete(entry.host.sessionId);
 }
 
-/**
- * Give a blocked worker its evaluator as its conversation closes, naming every reason it does not get one.
- *
- * This is the last checkpoint the escalation has, so it is also the last moment the reader's question can
- * be answered from the log alone.
- */
 /** Every supervised conversation: for the debug view and the tests, states and ages only. */
 export function supervisionSnapshot(now = Date.now()): Record<string, {
   owed: boolean;

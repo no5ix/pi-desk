@@ -767,23 +767,24 @@ tool that `lib/task-tracker/extension.ts` registers, in the composer's band
 (`.chat-task-tracker-band`). Two rules, and the code used to do the opposite of both. It is a
 fixture of a **started** conversation: the first prompt puts it on screen and it never leaves —
 not when a turn settles, not when the plan is gone — while a composer that has never sent a prompt
-shows no card, because there is no work to track. The plan lifecycle is run-scoped and host-created: on every `before_agent_start`, the
-extension derives a one-task starter from the submitted prompt, appends it as a durable session
-entry, and publishes the widget **before the model starts working**. This is the guarantee that was
-missing when plan creation depended on the model voluntarily calling `update_plan`. A tiny fix
-keeps its one task; a request with multiple independently meaningful steps should replace the
-starter with a complete multi-step plan using `update_plan` as its first tool call. Each new **reader request** creates a fresh visible plan while earlier plans remain in the session
-log. Assistant/tool continuation within the same run does not create another plan — and neither
-does a run the **machinery** starts. before_agent_start also fires for a triggerTurn custom
-message (a subagent's report, a background task's completion wake), and that event carries **no
-prompt at all**: the empty placeholder ("New task / Complete the requested task") stamped
-updatedAt with *now* outlived the real plan in every merge (freshestTaskPlan prefers the newest
-entry), which is the report that the card "suddenly changes the task progress panel from 6 Steps
-to only one step" mid-run. So a woken run (messageType === "custom"), a coordinator prompt (every
-builder opens with "Pi Supervisor"; isSupervisorContinuationPrompt in lib/agent-supervisor.ts is
-the one predicate), and a blank send over a plan with open work all **keep** the plan the
-conversation is working through; only a real submitted request starts a fresh starter. Pinned by
-the woken-run and replacement cases in lib/task-tracker/extension.test.mjs.
+shows no card, because there is no work to track. The plan lifecycle is **model-owned**: the host supplies policy only. `before_agent_start`
+puts the `TASK_TRACKER_GUIDANCE` section in the system prompt and resets display bookkeeping
+and nothing else — it never creates a starter from the prompt, never replaces a plan, never
+advances a task. The model calls `update_plan` to create or replace a plan and `advance_task`
+to complete one; a simple request leaves the panel empty on purpose, and a restored model-authored
+plan stays visible untouched until the model updates or clears it. The shape this replaced is the
+documented history, not the contract: the host used to derive a one-task starter from every
+submitted prompt, and because `before_agent_start` also fires for a `triggerTurn` custom message
+(a subagent's report, a background task's completion wake) with **no prompt at all**, the empty
+placeholder ("New task / Complete the requested task") stamped `updatedAt` with *now* and outlived
+the real plan in every merge (`freshestTaskPlan` prefers the newest entry) — the report that the
+card "suddenly changes the task progress panel from 6 Steps to only one step" mid-run. A run the
+machinery starts, a coordinator prompt (`isSupervisorContinuationPrompt` in `lib/agent-supervisor.ts`
+is the one predicate over the "Pi Supervisor" prefix, now consumed by the wrapper's run-starter gate
+in `lib/rpc-manager.ts`), and a blank send therefore change nothing: the host touches no plan at any
+prompt. Pinned by the model-ownership cases in `lib/task-tracker/extension.test.mjs` ("a new request
+never creates or replaces a task plan on the host", "a multi-step request stays unplanned until the
+model explicitly calls update_plan", "no agent stop reason creates or completes task steps").
 
 The plan's **content** is model-driven, and that is right; its **position** is not something the host
 may invent, because the measured reality of this app's own sessions is that a run calls no plan tool
@@ -1548,9 +1549,14 @@ therefore lasted exactly as long as they kept the worker's page open: walk away 
 `releaseSupervisedSession` cancelled the window in silence, leaving no evaluator row, no verdict and no log
 line. Measured: a worker whose reply ended on `[PI_SUPERVISOR_BLOCKED]` at 20:45:49, the reader opening
 another conversation at 20:46:05, and that worker never owning an evaluator session while the test
-conversation opened next did. So `releaseSupervisedSession` hands the escalation to
-`escalateBlockedAtRelease` before the entry goes, and the evaluator is opened at the moment the conversation
-closes — the last moment it can be, because the evaluator is reached through that conversation's host. A
+conversation opened next did. So `releaseSupervisedSession` **retains the entry** (marked
+`closing`) for exactly the life of the open episode — a blocked window, an evaluation in flight, an
+armed instruction, a live watch, an owed check each holds the entry open — and the blocked window
+keeps **its full grace period**: leaving the worker page neither accelerates the escalation nor
+cancels it (the test row: *leaving the worker page preserves the blocked grace period*). The
+evaluator opens at the window's normal expiry, at the last moment it can, because the evaluator is
+reached through that conversation's host. `closeClosingEntry` closes the entry once the last of
+that state settles, and a re-registration takes the entry back alive. A
 reader who left is not the user input the window waits for (that is `noteSupervisedUserInput`, taken when
 they send a prompt), and the switch, the marker and the attempt budget are re-read on the way, each refusal
 a sentence in the log. This is why the evaluator's read of a **released** worker must not need a live

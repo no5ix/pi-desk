@@ -534,15 +534,22 @@ Each one undid a real regression; the linked note has the reasoning.
   a scheduled check superseded by the next worker turn, a check dropped by `finishSupervision` — and
   the first recovery prompt a conversation ever received read "attempt 4 of 8" (measured on
   `01a26ecb`). Pinned by the attempt cases in `lib/agent-supervisor.test.mjs`.
-- **A run started by the machinery is not a new request, and it never replaces the Task Progress plan.**
-  `before_agent_start` also fires for `triggerTurn` custom messages (a subagent's report,
-  a background task's completion wake) with no `prompt` at all; the empty placeholder starter
-  ("New task / Complete the requested task") stamped `updatedAt: now` beat the real plan in every
-  merge (`freshestTaskPlan` prefers the newest), which is the report that the panel "suddenly changes
-  from 6 steps to one step" mid-run. A woken run (`messageType === "custom"`), a coordinator prompt
-  (`isSupervisorContinuationPrompt`, the one predicate over the "Pi Supervisor" prefix) and a blank
-  send over a plan with open work keep the plan; only a real submitted request starts a fresh starter.
-  Pinned by the woken-run and replacement cases in `lib/task-tracker/extension.test.mjs`.
+- **The host supplies Task Progress policy only — it never creates, replaces, or advances a plan from a prompt.**
+  The plan is model-owned: `TASK_TRACKER_GUIDANCE` tells the model it creates plans with
+  `update_plan` and advances them with `advance_task`, and host reminders and staleness rows are
+  display-only; a restored model-authored plan stays untouched until the model updates or clears it,
+  and a simple request leaves the panel empty on purpose. The retired shape is history, not contract:
+  the host used to derive a one-task starter at every `before_agent_start`, and that event also fires
+  for `triggerTurn` custom messages (a subagent's report, a background task's completion wake) with no
+  `prompt` at all, so the empty placeholder starter ("New task / Complete the requested task") stamped
+  `updatedAt: now` beat the real plan in every merge (`freshestTaskPlan` prefers the newest) — the
+  report that the panel "suddenly changes from 6 steps to one step" mid-run. A woken run
+  (`messageType === "custom"`), a coordinator prompt and a blank send therefore change nothing: the
+  host touches no plan at any prompt. `isSupervisorContinuationPrompt` (the one predicate over the
+  "Pi Supervisor" prefix) is consumed by the wrapper's run-starter gate in `lib/rpc-manager.ts` — a
+  coordinator prompt is never read as the reader's response. Pinned by the model-ownership cases in
+  `lib/task-tracker/extension.test.mjs` ("a new request never creates or replaces a task plan on the
+  host", "no agent stop reason creates or completes task steps").
 - **A flip of the supervisor switch is an event, not only a new value — and the runtime has to be told.**
   Reading the switch live is what makes a flip change a conversation's *next* decision, and a conversation
   that has **already finished** has no next decision waiting: the coordinator only ever acts at a
