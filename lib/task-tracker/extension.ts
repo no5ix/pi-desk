@@ -15,7 +15,7 @@ import {
   type TaskPlanStaleness,
 } from "./plan";
 
-const TASK_TRACKER_GUIDANCE = `Every agent run begins with a durable starter plan created automatically from the submitted prompt. Simple requests get one step; checklists and sufficiently complex multi-part requests are seeded with several actionable steps before you start working, so the Task Progress panel does not depend on you remembering to create its initial structure. Inspect that plan immediately. If it does not cover all independently meaningful parts of the request, your first tool call must be update_plan to replace it with a complete plan before reading, running, changing, checking, or delegating anything. Do not collapse a multi-part request into a single generic step. A new agent run automatically starts a fresh plan and appends a durable session entry; earlier plans remain in session history. Do not create another plan for assistant/tool continuation within the same run. Keep the plan current throughout execution. When you finish and verify the active task, call advance_task immediately, before starting the next task; this completes the current step and activates the next pending step. Do not wait until the end of the run or batch several finished steps into one update. Call it once per completed step, including between delegated phases. If the work changes scope, use update_plan to revise the full list. Mark a task blocked with update_plan when progress depends on an unresolved issue or on the user. A task must not remain in_progress while you are actively working on a later task. Only explicit advance_task or update_plan calls may mark tasks completed. A normal assistant stop is not proof that every step is finished: delegated work may still be running, reports may still be arriving, or the parent may need to review and integrate those reports. Never auto-complete pending or in-progress tasks when a run stops; leave unfinished work visible so the next run can continue it. Keep completed plans visible until a new agent run replaces them; never clear a plan automatically when work finishes, and clear it only when the user explicitly asks.`;
+const TASK_TRACKER_GUIDANCE = `Every agent run begins with a durable starter plan created automatically from the submitted prompt. Simple requests get one step; checklists and sufficiently complex multi-part requests are seeded with several actionable steps before you start working, so the Task Progress panel does not depend on you remembering to create its initial structure. Inspect that plan immediately. If it does not cover all independently meaningful parts of the request, your first tool call must be update_plan to replace it with a complete plan before reading, running, changing, checking, or delegating anything. Do not collapse a multi-part request into a single generic step. A new agent run automatically starts a fresh plan and appends a durable session entry; earlier plans remain in session history. Do not create another plan for assistant/tool continuation within the same run. Keep the plan current throughout execution. When you finish and verify the active task, call advance_task immediately, before starting the next task; this completes the current step and activates the next pending step. You MUST also call advance_task after finishing and verifying the final task — the final task is not complete in the panel until that explicit call succeeds. Do not wait until the end of the run or batch several finished steps into one update. Call it once per completed step, including between delegated phases. If the work changes scope, use update_plan to revise the full list. Mark a task blocked with update_plan when progress depends on an unresolved issue or on the user. A task must not remain in_progress while you are actively working on a later task. Only explicit advance_task or update_plan calls may mark tasks completed. After the final advance_task, verify that every task is completed; if any task is blocked or pending, resolve it or leave it visibly unfinished and explain the blocker. A normal assistant stop is not proof that every step is finished: delegated work may still be running, reports may still be arriving, or the parent may need to review and integrate those reports. Never auto-complete pending or in-progress tasks when a run stops; leave unfinished work visible so the next run can continue it. Keep completed plans visible until a new agent run replaces them; never clear a plan automatically when work finishes, and clear it only when the user explicitly asks.`;
 
 const taskStatus = Type.Union([
   Type.Literal("pending"),
@@ -95,7 +95,8 @@ export function createTaskTrackerExtension(): InlineExtension {
       // a run calls no plan tool at all, so this counter, not the agent, is what knows the plan is
       // stale: a 12-minute run published one plan and left the card on row 1 the whole time.
       let turnsSincePlanChange = 0;
-      // Asks spent on this run. The nudge is a prompt, and a prompt that repeats is noise.
+      // Number of reminders already issued on this run. The interval widens without a hard cap,
+      // so a long-running session cannot silently outlive its last reminder.
       let nudgesThisRun = 0;
 
       const planForBeat = (ctx: unknown): TaskPlan | null => {
@@ -152,10 +153,8 @@ export function createTaskTrackerExtension(): InlineExtension {
       });
 
       // The inference is the display's answer. This is the real one: ask the run to move its own
-      // plan, on the widening ladder (`planNudgeDue`: 6, 18, 36, 60, 90 turns), at most
-      // `PLAN_NUDGE_BUDGET` times a run. The old rule fired at turns 6, 12 and 18 and stopped, so
-      // the measured 225-turn run was asked three times in its first few minutes and never again
-      // while its panel sat on one step for the rest of the hour.
+      // plan on an unbounded widening ladder (6, 18, 36, 60, 90, 126, ...). A long-running session
+      // continues to receive reminders, but each ignored reminder makes the next one less frequent.
       // The message is a context transform, not a transcript write — a run that answers with
       // `advance_task` never sees it again, and a reader's transcript gains no note about the card.
       pi.on("context", (event) => {
@@ -175,14 +174,18 @@ export function createTaskTrackerExtension(): InlineExtension {
       pi.registerTool(defineTool({
         name: "update_plan",
         label: "Update task plan",
-        description: "Expand or revise the host-generated starter plan for the current request. Use this before doing other work when the request needs more or better-defined steps; keep a one-step plan only for a genuinely tiny request. Send the complete list each time and mark tasks completed only after verifying their work. The tasks list may be an array of task objects or that array as a JSON string.",
+        description: "Expand or revise the host-generated starter plan for the current request. Use this before doing other work when the request needs more or better-defined steps; keep a one-step plan only for a genuinely tiny request. Send the complete list each time and mark tasks completed only after verifying their work. Keep exactly one task in_progress whenever pending work remains; if no task is in_progress, the first pending task is activated automatically. Preserve blocked tasks until their blockers are resolved. The tasks list may be an array of task objects or that array as a JSON string.",
         parameters: Type.Object({
           title: Type.String({ description: "Short title for the overall task." }),
           tasks: taskPlanItems,
         }),
         async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
           try {
-            const plan = createTaskPlan({ title: params.title, tasks: parseTaskPlanTasks(params.tasks) });
+            const plan = createTaskPlan({
+              title: params.title,
+              tasks: parseTaskPlanTasks(params.tasks),
+              revision: (publishedPlan?.revision ?? 0) + 1,
+            });
             pi.appendEntry(TASK_TRACKER_SESSION_ENTRY_TYPE, plan);
             planChanged(plan);
             publishPlan(ctx, plan);
@@ -204,7 +207,7 @@ export function createTaskTrackerExtension(): InlineExtension {
       pi.registerTool(defineTool({
         name: "advance_task",
         label: "Advance task progress",
-        description: "Call immediately after the current in-progress task is finished and verified, before beginning the next task. Marks the active task completed and activates the next pending task in plan order. This is the lightweight progress checkpoint; use update_plan only when the task list itself needs to change.",
+        description: "Call immediately after the current in-progress task is finished and verified, before beginning the next task. ALWAYS call it again after the final task is finished and verified; the plan is complete only when this call succeeds and every task is marked completed. Marks the active task completed and activates the next pending task in plan order. This is the lightweight progress checkpoint; use update_plan only when the task list itself needs to change. Never infer completion from an agent stop or from delegated work that has not been reviewed and integrated.",
         parameters: Type.Object({}),
         async execute(_toolCallId, _params, _signal, _onUpdate, ctx) {
           const entries = (ctx as TaskTrackerUi | undefined)?.sessionManager?.getEntries?.() ?? [];
@@ -229,12 +232,17 @@ export function createTaskTrackerExtension(): InlineExtension {
           planChanged(nextPlan);
           publishPlan(ctx, nextPlan);
           const nextTask = nextPlan.tasks.find((task) => task.status === "in_progress");
+          const pendingTasks = nextPlan.tasks.filter((task) => task.status === "pending");
+          const blockedTasks = nextPlan.tasks.filter((task) => task.status === "blocked");
+          const allCompleted = nextPlan.tasks.every((task) => task.status === "completed");
           return {
             content: [{
               type: "text",
               text: nextTask
                 ? `Completed "${activeTask?.title ?? "current task"}"; now working on "${nextTask.title}".`
-                : `Completed "${activeTask?.title ?? "current task"}"; no pending tasks remain.`,
+                : allCompleted
+                  ? `Completed "${activeTask?.title ?? "current task"}"; all ${nextPlan.tasks.length} tasks are complete.`
+                  : `Completed "${activeTask?.title ?? "current task"}"; ${pendingTasks.length} pending and ${blockedTasks.length} blocked tasks remain. The plan is not complete.`,
             }],
             details: nextPlan,
           };
