@@ -591,10 +591,12 @@ export function resolveSupervisorEnv(overrides: SupervisorEnvOverrides = {}): Su
 
 interface SupervisionEntry {
   host: SupervisorHost;
-  /** The check a finished run owes, kept while the conversation is at work. */
-  owed: { outcome: "done" | "failed" | "aborted"; at: number } | null;
+  /** The check a finished run owes, kept while the conversation is at work or a prompt is unavailable. */
+  owed: { outcome: "done" | "failed" | "aborted"; at: number; ready?: boolean; attempt?: number } | null;
   /** A check scheduled and not yet sent. */
   timer: SupervisorTimer | null;
+  /** Prevent a quiet event and a retry timer from sending the same follow-up concurrently. */
+  followUpSending: boolean;
   blockedTimer: SupervisorTimer | null;
   blockedAt: number | null;
   /** Prevent overlapping evaluator sessions for one worker. */
@@ -660,6 +662,7 @@ function supervise(host: SupervisorHost): SupervisionEntry {
     existing.host = host;
     // Hot reload can carry entries created by the previous module shape.
     existing.blockedTimer ??= null;
+    existing.followUpSending ??= false;
     existing.blockedAt ??= null;
     existing.evaluatorRunning ??= false;
     existing.blockedGeneration ??= 0;
@@ -677,7 +680,7 @@ function supervise(host: SupervisorHost): SupervisionEntry {
     existing.closing = false;
     return existing;
   }
-  const entry: SupervisionEntry = { host, owed: null, timer: null, blockedTimer: null, blockedAt: null, evaluatorRunning: false, blockedGeneration: 0, evaluationGeneration: 0, pendingEvaluations: [], evaluatorAttempts: 0, supervisorAborts: 0, workStops: 0, pendingContinuation: null, closing: false, backgroundTaskWatch: null, subagentWatch: null };
+  const entry: SupervisionEntry = { host, owed: null, timer: null, followUpSending: false, blockedTimer: null, blockedAt: null, evaluatorRunning: false, blockedGeneration: 0, evaluationGeneration: 0, pendingEvaluations: [], evaluatorAttempts: 0, supervisorAborts: 0, workStops: 0, pendingContinuation: null, closing: false, backgroundTaskWatch: null, subagentWatch: null };
   store.sessions.set(host.sessionId, entry);
   while (store.sessions.size > MAX_SUPERVISED_SESSIONS) {
     const oldest = store.sessions.keys().next().value as string | undefined;
@@ -1437,6 +1440,7 @@ function evaluateSupervision(
   void deliverPendingContinuation(entry, env, why);
   const owed = entry.owed;
   if (!owed) return;
+  if (entry.followUpSending) return;
   if (!env.enabled()) return;
   const host = entry.host;
   if (!supervisorOn(host)) {
@@ -1470,12 +1474,29 @@ function evaluateSupervision(
         ? `[supervisor] ${shortSession(host.sessionId)} started background work, the check waits for it.`
         : `[supervisor] ${shortSession(host.sessionId)} is at work (${String(backgroundTasksRunning(host))} background task(s), subagents ${subagentsRunning(host) ? "running" : "quiet"}) after ${why}, the check stays owed.`);
     }
+    if (owed.ready) scheduleSupervisorFollowUp(entry, owed.outcome, owed.attempt ?? 1, env, SUPERVISOR_FOLLOW_UP_RETRY_MS);
     return;
   }
-  // A continuation needs the conversation able to take a prompt; the follow-up timer asks again when it
-  // fires, and a conversation that became busy in the delay keeps what it owes.
+  // Once the configured delay has elapsed, a quiet event can deliver the check immediately. If the
+  // wrapper still cannot accept it, retry on a short bounded cadence instead of leaving it owed forever.
   if (!canSend(host)) {
     if (why) env.log(`[supervisor] ${shortSession(host.sessionId)} cannot take a prompt after ${why}, the check stays owed.`);
+    if (owed.ready) {
+      scheduleSupervisorFollowUp(entry, owed.outcome, owed.attempt ?? 1, env, SUPERVISOR_FOLLOW_UP_RETRY_MS);
+    } else {
+      const decision = decideSupervision(host.sessionId, owed.outcome, text, env.maxAttempts());
+      if (decision.kind === "continue") {
+        entry.owed = { ...owed, attempt: decision.attempt };
+        scheduleSupervisorFollowUp(entry, owed.outcome, decision.attempt, env);
+      } else {
+        entry.owed = null;
+        if (decision.kind === "exhausted") env.log(`[supervisor] ${shortSession(host.sessionId)} reached the recovery limit (${String(decision.attempts)}).`);
+      }
+    }
+    return;
+  }
+  if (owed.ready) {
+    deliverSupervisorFollowUp(entry, env, owed);
     return;
   }
   entry.owed = null;
@@ -2209,40 +2230,77 @@ async function deliverEvaluatorInstruction(
 }
 
 /**
- * The short pause before a check, then the check.
+ * Retry a follow-up that has already reached its due time but could not be delivered.
  *
- * The delay is the old inline timer's, and the re-reads are the point: a switch flipped, a task
- * started, a prompt queued in the pause all land before the prompt goes out, because every part is
- * asked again when the timer fires. A conversation that became busy in the pause keeps what it owes.
+ * The first delay remains the reader's configured "Worker finishes a turn" threshold. Once it expires,
+ * the check is ready: a quiet event delivers it immediately, and a bounded retry catches sessions whose
+ * wrapper becomes sendable without producing another quiet event (for example, a dialog or wrapper
+ * transition). The retry always resolves the current host from the supervision entry, never the wrapper
+ * captured when the original turn ended.
  */
+const SUPERVISOR_FOLLOW_UP_RETRY_MS = 5_000;
+
 function scheduleSupervisorFollowUp(
   entry: SupervisionEntry,
   outcome: "done" | "failed" | "aborted",
   attempt: number,
   env: SupervisorEnv,
+  delayMs = env.followUpDelayMs,
 ): void {
   cancelFollowUp(entry);
-  const host = entry.host;
-  entry.timer = env.schedule(env.followUpDelayMs, () => {
+  const sessionId = entry.host.sessionId;
+  entry.timer = env.schedule(delayMs, () => {
     entry.timer = null;
-    if (!env.enabled()) return;
-    if (!supervisorOn(host)) {
-      env.log(`[supervisor] ${shortSession(host.sessionId)}: switched off, the scheduled check was dropped.`);
+    const live = supervisionStore().sessions.get(sessionId) ?? entry;
+    if (!env.enabled()) {
+      finishSupervision(live, env, "the installation's switch is off, the scheduled check was dropped");
       return;
     }
-    if (conversationAtWork(host) || !canSend(host)) {
-      entry.owed = { outcome, at: env.now() };
-      env.log(`[supervisor] ${shortSession(host.sessionId)} is at work, the check waits.`);
+    if (!supervisorOn(live.host)) {
+      finishSupervision(live, env, "the conversation's switch is off, the scheduled check was dropped");
       return;
     }
-    try {
-      host.send(buildSupervisorPrompt(attempt, env.maxAttempts()));
-    } catch (error) {
-      console.error("[supervisor] continuation prompt failed:", error instanceof Error ? error.message : String(error));
-      return;
-    }
-    env.log(`[supervisor] ${shortSession(host.sessionId)} is being checked (attempt ${String(attempt)}/${String(env.maxAttempts())}).`);
+    const previous = live.owed;
+    live.owed = {
+      outcome: previous?.outcome ?? outcome,
+      at: previous?.at ?? env.now(),
+      ready: true,
+      attempt: previous?.attempt ?? attempt,
+    };
+    evaluateSupervision(live, env, "the follow-up delay or retry elapsed");
   });
+}
+
+/** Deliver a due follow-up exactly once, retaining it and retrying if the host rejects asynchronously. */
+function deliverSupervisorFollowUp(
+  entry: SupervisionEntry,
+  env: SupervisorEnv,
+  owed: NonNullable<SupervisionEntry["owed"]>,
+): void {
+  if (entry.followUpSending) return;
+  cancelFollowUp(entry);
+  const host = entry.host;
+  const attempt = owed.attempt ?? 1;
+  const prompt = buildSupervisorPrompt(attempt, env.maxAttempts());
+  entry.followUpSending = true;
+  void Promise.resolve()
+    .then(() => host.send(prompt))
+    .then(() => {
+      if (entry.owed === owed) entry.owed = null;
+      env.log(`[supervisor] ${shortSession(host.sessionId)} is being checked (attempt ${String(attempt)}/${String(env.maxAttempts())}).`);
+    })
+    .catch((error: unknown) => {
+      env.log(`[supervisor] ${shortSession(host.sessionId)} could not deliver the follow-up prompt; it remains owed and will retry: ${error instanceof Error ? error.message : String(error)}`);
+      if (!entry.owed) entry.owed = { ...owed, ready: true };
+      if (env.enabled() && supervisorOn(entry.host)) {
+        scheduleSupervisorFollowUp(entry, owed.outcome, attempt, env, SUPERVISOR_FOLLOW_UP_RETRY_MS);
+      } else {
+        finishSupervision(entry, env, "supervision was switched off after follow-up delivery failed");
+      }
+    })
+    .finally(() => {
+      entry.followUpSending = false;
+    });
 }
 
 export function buildSupervisorPrompt(attempt: number, maxAttempts: number): string {
