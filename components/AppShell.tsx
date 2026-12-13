@@ -10,9 +10,8 @@ import { selectProjectDirectoryNative } from "./ProjectPicker";
 import { SessionSidebar } from "./SessionSidebar";
 import { ChatWindow } from "./ChatWindow";
 import { AppNoticeShelf } from "./AppNoticeShelf";
+import { TopbarMoreMenu } from "./TopbarMoreMenu";
 import { appNotify, updateAppNotice } from "@/lib/notification-store";
-import { useMenuPlacement } from "@/hooks/useMenuPlacement";
-import type { MenuAnchor } from "@/lib/menu-placement";
 import { useScheduledRunNotifications } from "@/hooks/useScheduledRunNotifications";
 import type { ChatScrollPosition } from "@/lib/chat-scroll-position";
 import { clearDraft, registerDraftMirror } from "@/lib/draft-store";
@@ -98,7 +97,6 @@ import { useTheme } from "@/hooks/useTheme";
 import { useFonts } from "@/hooks/useFonts";
 import { useI18n } from "@/hooks/useI18n";
 import { useIsMobile } from "@/hooks/useIsMobile";
-import { useMenuNavigation } from "@/hooks/useMenuNavigation";
 import { APP_PREF_KEYS, getPrefBool, getPrefJson, setPref } from "@/lib/app-prefs";
 import { useViewportHeight } from "@/hooks/useViewportHeight";
 import { useStandaloneSafeArea } from "@/hooks/useStandaloneSafeArea";
@@ -130,7 +128,7 @@ import {
 import { useDesktopWorkspaceTabs } from "@/hooks/useDesktopWorkspaceTabs";
 import { useWorkspaceAvailability } from "@/hooks/useWorkspaceAvailability";
 import { WindowControls, useDesktopChrome, useReportDesktopReady, useWindowDrag } from "./desktop";
-import { usePopTransition, useShownWhileClosing } from "@/hooks/usePopTransition";
+import { useShownWhileClosing } from "@/hooks/usePopTransition";
 import { ExtensionStatusList, visibleExtensionStatuses } from "./ExtensionStatusLine";
 import { AgentSessionPanel, sessionTitle } from "./AgentSessionPanel";
 import { SessionChatPanel } from "./SessionChatPanel";
@@ -605,16 +603,8 @@ export function AppShell() {
   useEffect(() => () => {
     if (settingsExitRef.current !== null) window.clearTimeout(settingsExitRef.current);
   }, []);
-  const [topMoreOpen, setTopMoreOpen] = useState(false);
-  // The menu is mounted by the click that opens it. Held for the shared exit animation
-  // (hooks/usePopTransition.ts), it leaves the way it came; `topMorePos` is never cleared,
-  // so the closing menu keeps its spot.
-  const topMorePop = usePopTransition(topMoreOpen);
-  const topMoreRef = useRef<HTMLDivElement>(null);
-  const topMoreMenuRef = useRef<HTMLDivElement>(null);
-  const [topMorePos, setTopMorePos] = useState<{ top: number; right: number } | null>(null);
-  const [topMoreAnchor, setTopMoreAnchor] = useState<MenuAnchor | null>(null);
-  useMenuNavigation(topMoreOpen && Boolean(topMorePos), topMoreMenuRef, () => setTopMoreOpen(false));
+  const topMoreCloseRef = useRef<(() => void) | null>(null);
+  const topMoreOpenRef = useRef(false);
   const [shortcutHelpOpen, setShortcutHelpOpen] = useState(false);
   const shortcutHelpDialogRef = useRef<HTMLDivElement | null>(null);
   const [projectTrust, setProjectTrust] = useState<ProjectTrustStatus | null>(null);
@@ -1058,7 +1048,7 @@ export function AppShell() {
     panel: "agents" | "branches" | "system" | "tools" | "session" | "tasks" | "firstPrompt",
   ) => {
     if (isMobile) setSidebarOpen(false);
-    setTopMoreOpen(false);
+    topMoreCloseRef.current?.();
     setActiveTopPanel((cur) => cur === panel ? null : panel);
   }, [isMobile]);
 
@@ -1132,7 +1122,7 @@ export function AppShell() {
   // panel does not pop the software keyboard.
   const handleRightPanelClose = useCallback(() => {
     if (isMobile) setActiveTopPanel(null);
-    setTopMoreOpen(false);
+    topMoreCloseRef.current?.();
     setRightPanelOpen(false);
     setRightPanelExpanded(false);
     if (!isMobile) chatInputRef.current?.focus();
@@ -1143,58 +1133,6 @@ export function AppShell() {
     setRightPanelExpanded((expanded) => !expanded);
   }, []);
 
-  // Position the portaled More menu under its trigger and follow window resizes.
-  // The menu is positioned from the trigger's layout box the moment it opens — and again
-  // on every window resize. Computing the spot inside the click handler (not only in this
-  // passive effect) is what makes the menu mount in the first paint after the click: a
-  // menu waiting for the effect's rect is one commit behind the click, which reads as a
-  // slow pop-out on a busy header.
-  const positionTopMore = useCallback((anchorEl?: Element | null) => {
-    const rect = (anchorEl ?? topMoreRef.current)?.getBoundingClientRect();
-    if (!rect) return;
-    setTopMorePos({ top: rect.bottom + 7, right: window.innerWidth - rect.right - 2 });
-    setTopMoreAnchor({ top: rect.top, bottom: rect.bottom, right: rect.right + 2 });
-  }, []);
-  useEffect(() => {
-    if (!topMoreOpen) return;
-    const update = () => positionTopMore();
-    update();
-    window.addEventListener("resize", update);
-    return () => window.removeEventListener("resize", update);
-  }, [topMoreOpen, positionTopMore]);
-
-  // The menu is measured after rendering, so a short window flips it above
-  // the trigger instead of letting its last entries fall off the screen.
-  // Placement stays keyed to the mounted flag, not the click flag: the closing menu has to
-  // keep the spot it was placed in, or it jumps on the way out.
-  const placedTopMorePos = useMenuPlacement(topMorePop.mounted ? topMoreAnchor : null, topMoreMenuRef);
-
-  useEffect(() => {
-    if (!topMoreOpen) return;
-
-    const handlePointerDown = (event: MouseEvent) => {
-      // The menu is portaled to <body> (the open file panel's z-index 100 sits
-      // above the topbar's z-index 90 stacking context and used to cover the
-      // menu), so clicks inside it need this second containment check.
-      const inside = topMoreRef.current?.contains(event.target as Node)
-        || topMoreMenuRef.current?.contains(event.target as Node);
-      if (!inside) setTopMoreOpen(false);
-    };
-    const handleEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !isImeComposing(event)) setTopMoreOpen(false);
-    };
-
-    document.addEventListener("mousedown", handlePointerDown);
-    document.addEventListener("keydown", handleEscape);
-    return () => {
-      document.removeEventListener("mousedown", handlePointerDown);
-      document.removeEventListener("keydown", handleEscape);
-    };
-  }, [topMoreOpen]);
-
-  useEffect(() => {
-    setTopMoreOpen(false);
-  }, [selectedSession?.id]);
 
   useEffect(() => {
     if (!activeTopPanel) return;
@@ -2134,7 +2072,7 @@ export function AppShell() {
     setSessionStats(null);
     setContextUsage(null);
     setActiveTopPanel(null);
-    setTopMoreOpen(false);
+    topMoreCloseRef.current?.();
     setSystemTools(null);
     setSystemInfoLoading(false);
     setInitialSessionRestored(true);
@@ -2288,14 +2226,14 @@ export function AppShell() {
     }
     if (payload === "settings-general" || payload === "settings-models") {
       setActiveTopPanel(null);
-      setTopMoreOpen(false);
+      topMoreCloseRef.current?.();
       openSettings(payload === "settings-general" ? "general" : "models");
     }
   }, [activeCwd, blockArchivedNewSession, chatWorkspaceCwd, handleNewSession, isChatWorkspaceActive, openSettings]);
 
   const openSettingsAtLastSection = useCallback(() => {
     setActiveTopPanel(null);
-    setTopMoreOpen(false);
+    topMoreCloseRef.current?.();
     // P1: the plain Settings button opens a phone's Settings on its list of sections.
       setSettingsOpenAtHome(true);
       // A project-only section without a project falls back to General (SettingsPanel re-checks).
@@ -2308,7 +2246,7 @@ export function AppShell() {
     setShortcutHelpOpen((open) => {
       if (!open) {
         setActiveTopPanel(null);
-        setTopMoreOpen(false);
+        topMoreCloseRef.current?.();
       }
       return !open;
     });
@@ -2818,7 +2756,7 @@ export function AppShell() {
       setSidebarOpen(false);
       setActiveTopPanel(null);
     }
-    setTopMoreOpen(false);
+    topMoreCloseRef.current?.();
     if (rightPanelOpen) {
       setRightPanelExpanded(false);
       setRightPanelOpen(false);
@@ -3075,9 +3013,9 @@ export function AppShell() {
   }, []);
   const handleTitleHoverEnter = useCallback(() => {
     cancelFirstPromptHoverClose();
-    if (!titleHoverOk || !showChat || pageOpen || !selectedSession || topMoreOpen) return;
+    if (!titleHoverOk || !showChat || pageOpen || !selectedSession || topMoreOpenRef.current) return;
     setActiveTopPanel((cur) => (cur === null ? "firstPrompt" : cur));
-  }, [titleHoverOk, showChat, pageOpen, selectedSession, topMoreOpen, cancelFirstPromptHoverClose]);
+  }, [titleHoverOk, showChat, pageOpen, selectedSession, cancelFirstPromptHoverClose]);
   const handleTitleHoverLeave = useCallback(() => {
     cancelFirstPromptHoverClose();
     hoverCloseTimerRef.current = window.setTimeout(() => {
@@ -3241,7 +3179,7 @@ export function AppShell() {
   // only way in, so this is one-way: the tab closes the view, nothing else does.
   const handleGitPanelOpen = () => {
     if (isMobile) setSidebarOpen(false);
-    setTopMoreOpen(false);
+    topMoreCloseRef.current?.();
     setGitPanelOpen(true);
     setRightPanelOpen(true);
   };
@@ -3275,7 +3213,7 @@ export function AppShell() {
       return;
     }
     if (isMobile) setSidebarOpen(false);
-    setTopMoreOpen(false);
+    topMoreCloseRef.current?.();
     setGitPanelOpen(true);
     setRightPanelOpen(true);
   }, [gitPanelOpen, isMobile]);
@@ -5549,36 +5487,14 @@ export function AppShell() {
                 />
               )}
               {(() => {
-                // Persisted stats win so compressed sessions can still name
-                // themselves; the file message count covers sessions whose
-                // stats were never computed. Transient (not-yet-flushed)
-                // sessions must never trigger JSONL-dependent naming.
-                const hasMessages = Boolean(
-                  selectedSession
-                  && ((sessionStats?.userMessages ?? 0) > 0 || selectedSession.messageCount > 0),
-                );
+                const hasMessages = Boolean(selectedSession && ((sessionStats?.userMessages ?? 0) > 0 || selectedSession.messageCount > 0));
                 const nameDisabled = !selectedSession || selectedSession.transient || !hasMessages || autoNameStatus.kind === "naming";
                 const isSuccess = autoNameStatus.kind === "success";
                 const isError = autoNameStatus.kind === "error";
-                const nameLabel = autoNameStatus.kind === "naming"
-                  ? translate("title.generating")
-                  : isSuccess
-                    ? translate("title.updated")
-                    : isError
-                      ? translate("title.failed")
-                      : translate("title.generate");
-                const nameDescription = !hasMessages
-                  ? translate("appshell.afterFirstMessage")
-                  : isError
-                    ? autoNameStatus.message
-                    : translate("title.generateSession");
-
-                // Desktop shell: the same four actions as a native popup. A
-                // native item holds one line, so the DOM menu's caption is
-                // appended to the label where it carries live state.
+                const nameLabel = autoNameStatus.kind === "naming" ? translate("title.generating") : isSuccess ? translate("title.updated") : isError ? translate("title.failed") : translate("title.generate");
+                const nameDescription = !hasMessages ? translate("appshell.afterFirstMessage") : isError ? autoNameStatus.message : translate("title.generateSession");
                 const historyDisabled = !selectedSession || selectedSession.transient;
                 const showBranches = !isChatWorkspaceActive;
-
                 const openNativeMore = (anchor: Element) => {
                   void showNativeMenu([
                     ...(showBranches ? [{
@@ -5613,247 +5529,196 @@ export function AppShell() {
                       checked: activeTopPanel === "session" ? true : undefined,
                       onSelect: () => toggleTopPanel("session"),
                     },
-                  ], menuPointBelow(anchor, "right")).then((shown) => { if (!shown) setTopMoreOpen(true); });
+                  ], menuPointBelow(anchor, "right"));
                 };
-
                 return (
-                  <div className="app-topbar-more" ref={topMoreRef}>
-                    <button
-                      className="native-toolbar-button app-topbar-more-trigger"
-                      type="button"
-                      onClick={(event) => {
-                        setActiveTopPanel(null);
-                        if (canUseNativeMenu()) {
-                          openNativeMore(event.currentTarget);
-                          return;
-                        }
-                        positionTopMore(event.currentTarget);
-                        setTopMoreOpen((open) => !open);
-                      }}
-                      title={translate("appshell.moreActions")}
-                      aria-label={translate("appshell.moreActions")}
-                      aria-expanded={topMoreOpen}
-                      aria-haspopup="menu"
-                      style={{
-                        display: "flex", alignItems: "center", gap: 5,
-                        height: "100%", padding: "0 12px",
-                        background: topMoreOpen ? "var(--bg-selected)" : "none",
-                        border: "none",
-                        borderTop: topMoreOpen ? "2px solid var(--accent)" : "2px solid transparent",
-                        color: topMoreOpen ? "var(--text)" : "var(--text-muted)",
-                        cursor: "pointer",
-                        fontSize: "var(--fs-micro)", whiteSpace: "nowrap",
-                        transition: "color var(--dur-fast) var(--ease-native), background var(--dur-fast) var(--ease-native)",
-                      }}
-                    >
-                      <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                        <circle cx="5" cy="12" r="1.65" />
-                        <circle cx="12" cy="12" r="1.65" />
-                        <circle cx="19" cy="12" r="1.65" />
-                      </svg>
-                    </button>
-                    {topMorePop.mounted && topMorePos && createPortal(
-                      <div
-                        ref={topMoreMenuRef}
-                        className={`native-popover app-menu app-topbar-more-menu${topMorePop.className}`}
-                        role="menu"
-                        aria-label={translate("appshell.moreActions")}
-                        style={{
-                          position: "fixed", zIndex: 700,
-                          ...(placedTopMorePos
-                            ? { top: placedTopMorePos.top, left: placedTopMorePos.left }
-                            : { top: topMorePos.top, right: topMorePos.right }),
-                        }}
-                      >
-                        {showBranches && (
-                          <button
-                            className="app-topbar-more-item"
-                            type="button"
-                            role="menuitem"
-                            disabled={!sessionHasBranches}
-                            onClick={() => toggleTopPanel("branches")}
-                          >
-                            <span
-                              className="app-topbar-more-icon"
-                              style={{ color: activeTopPanel === "branches" ? "var(--accent)" : "var(--text-muted)" }}
-                            >
-                              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                                <line x1="6" y1="3" x2="6" y2="15" />
-                                <circle cx="18" cy="6" r="3" />
-                                <circle cx="6" cy="18" r="3" />
-                                <path d="M18 9a9 9 0 0 1-9 9" />
-                              </svg>
-                            </span>
-                            <span className="app-topbar-more-copy">
-                              <span>{translate("i18n.branches")}</span>
-                              <small>{sessionHasBranches ? translate("appshell.branchesHint") : translate("i18n.noBranches")}</small>
-                            </span>
-                          </button>
-                        )}
-                        <button
-                          className="app-topbar-more-item"
-                          type="button"
-                          role="menuitem"
-                          disabled={historyDisabled}
-                          onClick={() => {
-                            setTopMoreOpen(false);
-                            handleViewFullHistory();
-                          }}
-                        >
-                          <span className="app-topbar-more-icon" style={{ color: historyDisabled ? "var(--text-dim)" : "var(--text-muted)" }}>
-                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                              <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
-                              <path d="M3 3v5h5" />
-                              <path d="M12 7v5l3 2" />
-                            </svg>
-                          </span>
-                          <span className="app-topbar-more-copy">
-                            <span>{translate("history.full")}</span>
-                            <small>{historyDisabled ? translate("history.unsaved") : translate("appshell.historyHint")}</small>
-                          </span>
-                        </button>
-                        <div className="app-topbar-more-separator" role="separator" />
-                        <button
-                          className="app-topbar-more-item app-topbar-more-title"
-                          type="button"
-                          role="menuitem"
-                          disabled={nameDisabled}
-                          onClick={() => {
-                            setTopMoreOpen(false);
-                            void handleAutoName();
-                          }}
-                        >
-                          <span
-                            className="app-topbar-more-icon"
-                            style={{
-                              color: isError
-                                ? "var(--danger)"
-                                : isSuccess
-                                  ? "var(--accent)"
-                                  : nameDisabled
-                                    ? "var(--text-dim)"
-                                    : "var(--text-muted)",
-                            }}
-                          >
-                            {autoNameStatus.kind === "naming" ? (
-                              <svg className="animate-spin" width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                                <circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="2" opacity="0.25" />
-                                <path d="M21 12a9 9 0 0 0-9-9" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
-                              </svg>
-                            ) : isSuccess ? (
-                              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                                <polyline points="20 6 9 17 4 12" />
-                              </svg>
-                            ) : (
-                              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                                <path d="m15 4 5 5L7 22l-5-5Z" />
-                                <path d="m14 5 5 5" />
-                                <path d="M6 4V2M5 3H3M19 19v3M17.5 20.5h3" />
-                              </svg>
-                            )}
-                          </span>
-                          <span className="app-topbar-more-copy">
-                            <span>{nameLabel}</span>
-                            <small>{nameDescription}</small>
-                          </span>
-                        </button>
-                        <button
-                          className="app-topbar-more-item"
-                          type="button"
-                          role="menuitem"
-                          onClick={() => handleSystemInfoToggle("system")}
-                        >
-                          <span
-                            className="app-topbar-more-icon"
-                            style={{ color: systemPrompt !== null ? "var(--accent)" : "var(--text-muted)" }}
-                          >
-                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-                              <polyline points="14 2 14 8 20 8" />
-                              <line x1="8" y1="13" x2="16" y2="13" />
-                              <line x1="8" y1="17" x2="13" y2="17" />
-                            </svg>
-                          </span>
-                          <span className="app-topbar-more-copy">
-                            <span>{translate("system.prompt")}</span>
-                            <small>{systemPrompt === null ? translate("appshell.systemLoads") : systemPrompt ? translate("appshell.viewInstructions") : translate("appshell.toolsDisabled")}</small>
-                          </span>
-                        </button>
-                        <button
-                          className="app-topbar-more-item"
-                          type="button"
-                          role="menuitem"
-                          onClick={() => toggleTopPanel("firstPrompt")}
-                        >
-                          <span
-                            className="app-topbar-more-icon"
-                            style={{ color: activeTopPanel === "firstPrompt" ? "var(--accent)" : "var(--text-muted)" }}
-                          >
-                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                              <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-                            </svg>
-                          </span>
-                          <span className="app-topbar-more-copy">
-                            <span>{translate("user.firstPrompt")}</span>
-                            <small>{translate("user.firstPrompt.view")}</small>
-                          </span>
-                        </button>
-                        {/* No Agents row here, in this menu or in the native one: the
-                            header's project row carries the family's counts (`[head] ✓2 ⚠1 ↻3`)
-                            as the control that opens the Agents card, and it carries the live
-                            state. A menu row for the same panel was a second, state-blind
-                            target — a row that says "Sub-agent" next to a count that says
-                            "1 running". */}
-                        <button
-                          className="app-topbar-more-item"
-                          type="button"
-                          role="menuitem"
-                          onClick={() => handleSystemInfoToggle("tools")}
-                        >
-                          <span
-                            className="app-topbar-more-icon"
-                            style={{ color: activeTopPanel === "tools" ? "var(--accent)" : "var(--text-muted)" }}
-                          >
-                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                              <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.8-3.8a6 6 0 0 1-7.9 7.9l-6.9 6.9a2.1 2.1 0 0 1-3-3l6.9-6.9a6 6 0 0 1 7.9-7.9z" />
-                            </svg>
-                          </span>
-                          <span className="app-topbar-more-copy">
-                            <span>{translate("tools.label")}</span>
-                            <small>{translate("tools.title")}</small>
-                          </span>
-                        </button>
-                        {(() => {
-                          const summary = statsSummary;
-                          return (
-                            <button
-                              className="app-topbar-more-item"
-                              type="button"
-                              role="menuitem"
-                              disabled={!sessionPanelHasContent}
-                              onClick={() => toggleTopPanel("session")}
-                            >
-                              <span
-                                className="app-topbar-more-icon"
-                                style={{ color: activeTopPanel === "session" ? "var(--accent)" : "var(--text-muted)" }}
-                              >
-                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                                  <line x1="18" y1="20" x2="18" y2="10" />
-                                  <line x1="12" y1="20" x2="12" y2="4" />
-                                  <line x1="6" y1="20" x2="6" y2="14" />
-                                </svg>
-                              </span>
-                              <span className="app-topbar-more-copy">
-                                <span>{translate("appshell.sessionStats")}</span>
-                                <small>{summary}</small>
-                              </span>
-                            </button>
-                          );
-                        })()}
-                      </div>,
-                      document.body,
-                    )}
-                  </div>
+                  <TopbarMoreMenu label={translate("appshell.moreActions")} nativeMenuEnabled={canUseNativeMenu()} onNativeMenu={openNativeMore} onBeforeOpen={() => setActiveTopPanel(null)} closeRef={topMoreCloseRef} openRef={topMoreOpenRef}>
+                                            {showBranches && (
+                                              <button
+                                                className="app-topbar-more-item"
+                                                type="button"
+                                                role="menuitem"
+                                                disabled={!sessionHasBranches}
+                                                onClick={() => toggleTopPanel("branches")}
+                                              >
+                                                <span
+                                                  className="app-topbar-more-icon"
+                                                  style={{ color: activeTopPanel === "branches" ? "var(--accent)" : "var(--text-muted)" }}
+                                                >
+                                                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                                    <line x1="6" y1="3" x2="6" y2="15" />
+                                                    <circle cx="18" cy="6" r="3" />
+                                                    <circle cx="6" cy="18" r="3" />
+                                                    <path d="M18 9a9 9 0 0 1-9 9" />
+                                                  </svg>
+                                                </span>
+                                                <span className="app-topbar-more-copy">
+                                                  <span>{translate("i18n.branches")}</span>
+                                                  <small>{sessionHasBranches ? translate("appshell.branchesHint") : translate("i18n.noBranches")}</small>
+                                                </span>
+                                              </button>
+                                            )}
+                                            <button
+                                              className="app-topbar-more-item"
+                                              type="button"
+                                              role="menuitem"
+                                              disabled={historyDisabled}
+                                              onClick={() => {
+                                                topMoreCloseRef.current?.();
+                                                handleViewFullHistory();
+                                              }}
+                                            >
+                                              <span className="app-topbar-more-icon" style={{ color: historyDisabled ? "var(--text-dim)" : "var(--text-muted)" }}>
+                                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                                  <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+                                                  <path d="M3 3v5h5" />
+                                                  <path d="M12 7v5l3 2" />
+                                                </svg>
+                                              </span>
+                                              <span className="app-topbar-more-copy">
+                                                <span>{translate("history.full")}</span>
+                                                <small>{historyDisabled ? translate("history.unsaved") : translate("appshell.historyHint")}</small>
+                                              </span>
+                                            </button>
+                                            <div className="app-topbar-more-separator" role="separator" />
+                                            <button
+                                              className="app-topbar-more-item app-topbar-more-title"
+                                              type="button"
+                                              role="menuitem"
+                                              disabled={nameDisabled}
+                                              onClick={() => {
+                                                topMoreCloseRef.current?.();
+                                                void handleAutoName();
+                                              }}
+                                            >
+                                              <span
+                                                className="app-topbar-more-icon"
+                                                style={{
+                                                  color: isError
+                                                    ? "var(--danger)"
+                                                    : isSuccess
+                                                      ? "var(--accent)"
+                                                      : nameDisabled
+                                                        ? "var(--text-dim)"
+                                                        : "var(--text-muted)",
+                                                }}
+                                              >
+                                                {autoNameStatus.kind === "naming" ? (
+                                                  <svg className="animate-spin" width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                                                    <circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="2" opacity="0.25" />
+                                                    <path d="M21 12a9 9 0 0 0-9-9" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+                                                  </svg>
+                                                ) : isSuccess ? (
+                                                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                                    <polyline points="20 6 9 17 4 12" />
+                                                  </svg>
+                                                ) : (
+                                                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                                    <path d="m15 4 5 5L7 22l-5-5Z" />
+                                                    <path d="m14 5 5 5" />
+                                                    <path d="M6 4V2M5 3H3M19 19v3M17.5 20.5h3" />
+                                                  </svg>
+                                                )}
+                                              </span>
+                                              <span className="app-topbar-more-copy">
+                                                <span>{nameLabel}</span>
+                                                <small>{nameDescription}</small>
+                                              </span>
+                                            </button>
+                                            <button
+                                              className="app-topbar-more-item"
+                                              type="button"
+                                              role="menuitem"
+                                              onClick={() => handleSystemInfoToggle("system")}
+                                            >
+                                              <span
+                                                className="app-topbar-more-icon"
+                                                style={{ color: systemPrompt !== null ? "var(--accent)" : "var(--text-muted)" }}
+                                              >
+                                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                                                  <polyline points="14 2 14 8 20 8" />
+                                                  <line x1="8" y1="13" x2="16" y2="13" />
+                                                  <line x1="8" y1="17" x2="13" y2="17" />
+                                                </svg>
+                                              </span>
+                                              <span className="app-topbar-more-copy">
+                                                <span>{translate("system.prompt")}</span>
+                                                <small>{systemPrompt === null ? translate("appshell.systemLoads") : systemPrompt ? translate("appshell.viewInstructions") : translate("appshell.toolsDisabled")}</small>
+                                              </span>
+                                            </button>
+                                            <button
+                                              className="app-topbar-more-item"
+                                              type="button"
+                                              role="menuitem"
+                                              onClick={() => toggleTopPanel("firstPrompt")}
+                                            >
+                                              <span
+                                                className="app-topbar-more-icon"
+                                                style={{ color: activeTopPanel === "firstPrompt" ? "var(--accent)" : "var(--text-muted)" }}
+                                              >
+                                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                                  <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+                                                </svg>
+                                              </span>
+                                              <span className="app-topbar-more-copy">
+                                                <span>{translate("user.firstPrompt")}</span>
+                                                <small>{translate("user.firstPrompt.view")}</small>
+                                              </span>
+                                            </button>
+                                            {/* No Agents row here, in this menu or in the native one: the
+                                                header's project row carries the family's counts (`[head] ✓2 ⚠1 ↻3`)
+                                                as the control that opens the Agents card, and it carries the live
+                                                state. A menu row for the same panel was a second, state-blind
+                                                target — a row that says "Sub-agent" next to a count that says
+                                                "1 running". */}
+                                            <button
+                                              className="app-topbar-more-item"
+                                              type="button"
+                                              role="menuitem"
+                                              onClick={() => handleSystemInfoToggle("tools")}
+                                            >
+                                              <span
+                                                className="app-topbar-more-icon"
+                                                style={{ color: activeTopPanel === "tools" ? "var(--accent)" : "var(--text-muted)" }}
+                                              >
+                                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                                  <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.8-3.8a6 6 0 0 1-7.9 7.9l-6.9 6.9a2.1 2.1 0 0 1-3-3l6.9-6.9a6 6 0 0 1 7.9-7.9z" />
+                                                </svg>
+                                              </span>
+                                              <span className="app-topbar-more-copy">
+                                                <span>{translate("tools.label")}</span>
+                                                <small>{translate("tools.title")}</small>
+                                              </span>
+                                            </button>
+                                            {(() => {
+                                              const summary = statsSummary;
+                                              return (
+                                                <button
+                                                  className="app-topbar-more-item"
+                                                  type="button"
+                                                  role="menuitem"
+                                                  disabled={!sessionPanelHasContent}
+                                                  onClick={() => toggleTopPanel("session")}
+                                                >
+                                                  <span
+                                                    className="app-topbar-more-icon"
+                                                    style={{ color: activeTopPanel === "session" ? "var(--accent)" : "var(--text-muted)" }}
+                                                  >
+                                                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                                      <line x1="18" y1="20" x2="18" y2="10" />
+                                                      <line x1="12" y1="20" x2="12" y2="4" />
+                                                      <line x1="6" y1="20" x2="6" y2="14" />
+                                                    </svg>
+                                                  </span>
+                                                  <span className="app-topbar-more-copy">
+                                                    <span>{translate("appshell.sessionStats")}</span>
+                                                    <small>{summary}</small>
+                                                  </span>
+                                                </button>
+                                              );
+                                            })()}
+                  </TopbarMoreMenu>
                 );
               })()}
             </div>
