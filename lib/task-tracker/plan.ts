@@ -372,12 +372,12 @@ export function taskPlanActiveIndex(plan: TaskPlan): number {
 
 /**
  * The one sentence that asks a run to move its own plan, or null when it must not be asked:
- * a one-row plan has nothing to move, a plan with no active row is finished, and a plan that has
- * been touched recently is not stale. The caller fires this on an unbounded widening ladder
+ * a plan with no active row is finished, and a plan that has been touched recently is not
+ * stale. Single-task plans are eligible too: their final checkpoint must not be exempt from nudges.
+ * The caller fires this on an unbounded widening ladder
  * (`planNudgeDue`), so long-running sessions keep receiving increasingly spaced reminders.
  */
 export function taskPlanNudgeText(plan: TaskPlan, turnsSincePlanChange: number): string | null {
-  if (plan.tasks.length < 2) return null;
   const active = plan.tasks.find((task) => task.status === "in_progress");
   if (!active) return null;
   if (turnsSincePlanChange < PLAN_NUDGE_TURNS) return null;
