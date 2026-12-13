@@ -63,11 +63,17 @@ type TaskTrackerUi = {
  *  really made. */
 function publishPlan(ctx: unknown, plan: TaskPlan, stale?: TaskPlanStaleness): void {
   const payload = stale ? { ...plan, stale } : plan;
-  (ctx as TaskTrackerUi | undefined)?.ui?.setWidget?.(
-    TASK_TRACKER_WIDGET_KEY,
-    [JSON.stringify(payload)],
-    { placement: "aboveEditor" },
-  );
+  // The durable session entry is authoritative. A transient widget failure must not turn a
+  // successfully persisted checkpoint into a failed tool call or lose the saved progress.
+  try {
+    (ctx as TaskTrackerUi | undefined)?.ui?.setWidget?.(
+      TASK_TRACKER_WIDGET_KEY,
+      [JSON.stringify(payload)],
+      { placement: "aboveEditor" },
+    );
+  } catch {
+    // The next session restore republishes the latest durable plan.
+  }
 }
 
 function clearPlan(ctx: unknown): void {
