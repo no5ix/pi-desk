@@ -2283,8 +2283,16 @@ function deliverSupervisorFollowUp(
   const attempt = owed.attempt ?? 1;
   const prompt = buildSupervisorPrompt(attempt, env.maxAttempts());
   entry.followUpSending = true;
-  void Promise.resolve()
-    .then(() => host.send(prompt))
+  let sending: void | Promise<unknown>;
+  try {
+    // Invoke synchronously so the host can atomically admit the prompt in the same turn as the
+    // coordinator's decision. Promise rejection is handled below; a surrounding try/catch alone
+    // would miss the asynchronous failures that previously lost follow-ups.
+    sending = host.send(prompt);
+  } catch (error) {
+    sending = Promise.reject(error);
+  }
+  void Promise.resolve(sending)
     .then(() => {
       if (entry.owed === owed) entry.owed = null;
       env.log(`[supervisor] ${shortSession(host.sessionId)} is being checked (attempt ${String(attempt)}/${String(env.maxAttempts())}).`);
