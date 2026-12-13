@@ -2314,10 +2314,6 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
   // affordance because it cannot persist a plan.
   const planToolAvailable = session?.relation?.kind !== "side" && (!chatOnly || chatAccess?.state.unlocked === true);
   const showTaskProgress = hasTaskTrackerContent || (planToolAvailable && !isEmptyNew);
-  const saveManualTaskPlan = (plan: { title: string; tasks: Array<{ id: string; title: string; status: string; description?: string }> }) => {
-    const exactPlan = JSON.stringify({ title: plan.title, tasks: plan.tasks });
-    void handleSend(`Update the task tracker to match this exact manually edited plan. Use the update_plan tool with these values and do not otherwise change the task or perform additional work:\n\n${exactPlan}`);
-  };
   const aboveEditorWidgets = extensionWidgets.filter((widget) => widget.placement !== "belowEditor" && widget.key !== TASK_TRACKER_WIDGET_KEY);
   const belowEditorWidgets = extensionWidgets.filter((widget) => widget.placement === "belowEditor");
 
@@ -3026,8 +3022,6 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
                 // replays: `sessionBusy` is that conversation's own run, so switching to an idle
                 // conversation leaves its card folded.
                 runActive={sessionBusy}
-                canEditPlan={planToolAvailable}
-                onSavePlan={saveManualTaskPlan}
                 onOpenGit={onOpenGitCommits}
               />
             )}
