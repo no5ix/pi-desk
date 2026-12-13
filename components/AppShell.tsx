@@ -128,7 +128,7 @@ import {
 import { useDesktopWorkspaceTabs } from "@/hooks/useDesktopWorkspaceTabs";
 import { useWorkspaceAvailability } from "@/hooks/useWorkspaceAvailability";
 import { WindowControls, useDesktopChrome, useReportDesktopReady, useWindowDrag } from "./desktop";
-import { useShownWhileClosing } from "@/hooks/usePopTransition";
+import { usePopTransition, useShownWhileClosing } from "@/hooks/usePopTransition";
 import { ExtensionStatusList, visibleExtensionStatuses } from "./ExtensionStatusLine";
 import { AgentSessionPanel, sessionTitle } from "./AgentSessionPanel";
 import { SessionChatPanel } from "./SessionChatPanel";
