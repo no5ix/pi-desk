@@ -75,3 +75,14 @@ test("the dots stay an SVG, not text that rides the baseline", () => {
   assert.match(trigger, /<circle cx="5" cy="12" r="1\.65" \/>\s*<circle cx="12" cy="12" r="1\.65" \/>\s*<circle cx="19" cy="12" r="1\.65" \/>/);
   assert.ok(!/[·⋯…]/.test(trigger), "no text dots in the trigger");
 });
+
+
+test("the conversation header More menu opens without an expensive blur and uses a snappy entrance", () => {
+  const menuRule = css.slice(
+    css.indexOf(".native-popover.app-menu.app-topbar-more-menu:not(.is-closing) {"),
+    css.indexOf("}", css.indexOf(".native-popover.app-menu.app-topbar-more-menu:not(.is-closing) {")) + 1,
+  );
+  assert.match(menuRule, /backdrop-filter:\s*none;/);
+  assert.match(menuRule, /animation:\s*app-topbar-more-in 65ms/);
+  assert.match(css, /@keyframes app-topbar-more-in/);
+});
