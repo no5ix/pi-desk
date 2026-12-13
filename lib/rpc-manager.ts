@@ -6445,6 +6445,10 @@ export async function startRpcSession(
     // check is taken and not for the moment the session started (lib/agent-supervisor.ts).
     let supervisorWrapper: AgentSessionWrapper | null = null;
     const supervisedSessionId = inner.sessionId as string;
+    // The conversations supervision acts on. The same gate registers the host with the coordinator and
+    // grants it the revive seam, so a conversation the coordinator never watches (a chat, a side chat, a
+    // subagent run, the supervisor's own evaluator) is also never woken by a due check.
+    const canRevive = !subagentResources && !chatOnly && !isSideChat && !isSupervisorEvaluator;
     const supervisorHost: SupervisorHost = {
       sessionId: supervisedSessionId,
       supervisorOn: () => conversationSupervisorEnabled(readSessionUiState(), supervisedSessionId),
@@ -6545,6 +6549,41 @@ export async function startRpcSession(
           (error: unknown) => console.error(`[supervisor] ${short}: the coordinator's row did not reach the conversation's file:`, error instanceof Error ? error.message : String(error)),
         );
       },
+      // The host's role, stated for the coordinator's own gates: an evaluator conversation is a session
+      // the app opened for its own machinery, and a worker's due check must never wake it.
+      ...(isSupervisorEvaluator ? { internalRole: "supervisor-evaluator" as const } : {}),
+      // A due run-end check that finds this conversation's wrapper gone re-opens it **in this process**,
+      // so the follow-up goes out on schedule and not at the reader's next click: the coordinator lives
+      // in the Pi SDK runtime, the process that owns `globalThis.__piSessions`, so the revive is a
+      // same-process `startRpcSession` — the seam the evaluator's record uses to reopen its pair — and
+      // that start's own registration below hands the coordinator the live host, which delivers the owed
+      // check. The revived wrapper is an ordinary conversation afterwards: its idle timeout, the memory
+      // valve and a page's release on switch all apply to it unchanged — the revive borrows the
+      // conversation for one prompt, it does not exempt it. A page reopening while this is in flight is
+      // no double wrapper: `startRpcSession` answers the alive registry entry, and concurrent starts
+      // share the `__piStartLocks` promise for this id (and the closing wrapper's grace wait, when the
+      // release is still unwinding).
+      //
+      // Only a registered host gets the seam (the same `canRevive` gate as the registration below): a
+      // chat, a side chat, a subagent run and the supervisor's own evaluator are conversations the
+      // coordinator must never wake — a worker's check restarting the judge that inspects it is the
+      // supervisor supervising the supervisor.
+      ...(canRevive ? {
+        revive: async () => {
+          try {
+            // The destroyed wrapper keeps its `inner`, so its file is the same path the release and
+            // delete paths read; the scanner is the fallback for a conversation pi has not written a
+            // file for in this process yet.
+            const file = supervisorWrapper?.sessionFile || await resolveSessionPath(supervisedSessionId);
+            if (!file) return false;
+            await startRpcSession(supervisedSessionId, file, undefined);
+            return true;
+          } catch (error) {
+            console.error(`[supervisor] ${supervisedSessionId.slice(0, 8)}: re-opening the finished conversation for its due check failed:`, error instanceof Error ? error.message : error);
+            return false;
+          }
+        },
+      } : {}),
     };
     const wrapper = new AgentSessionWrapper(inner, {
       exactSystemPrompt,
@@ -6624,7 +6663,7 @@ export async function startRpcSession(
     // owed check and no log line to answer it. Only the conversations supervision can act on are
     // registered, so a chat, a side chat and a subagent run stay out of it exactly as `noteSupervisedRunEnd`
     // keeps them out.
-    if (!subagentResources && !chatOnly && !isSideChat && !isSupervisorEvaluator) registerSupervisedHost(supervisorHost);
+    if (canRevive) registerSupervisedHost(supervisorHost);
     const realSessionId = inner.sessionId as string;
     registerRpcWrapper(wrapper);
     recordStartRegisteredId(sessionId, realSessionId);

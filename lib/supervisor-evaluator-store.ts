@@ -1,7 +1,10 @@
 import { mkdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
-import { writePrivateFileAtomicSync } from "./atomic-file";
+// The .ts specifier is what lets this module's own test file load under
+// `node --experimental-strip-types`; an extensionless sibling import kills the whole test file at
+// resolution (ERR_MODULE_NOT_FOUND), leaving the feature with zero tests running.
+import { writePrivateFileAtomicSync } from "./atomic-file.ts";
 import { isRecord } from "./is-record.ts";
 
 /**
