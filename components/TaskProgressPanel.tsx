@@ -369,9 +369,6 @@ export function TaskProgressPanel({
   /** True while this conversation has a run in flight. Run state is tracked, but never opens
    *  the panel; expansion is an explicit reader choice (see `lib/task-tracker/fold.ts`). */
   runActive?: boolean;
-  /** False where the conversation registers no `update_plan` tool — a locked chat, a side
-   *  chat — so the card never offers a plan that conversation cannot persist. */
-  canEditPlan?: boolean;
   /** The band's git glyph: opens the right panel's Git view on the commits log. */
   onOpenGit?: () => void;
 }) {
