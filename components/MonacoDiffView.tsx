@@ -454,7 +454,23 @@ export function MonacoDiffView({
         return;
       }
     }
-    const previous = modelsRef.current ?? [];
+    // Keep the pair for this file and update its models in place. Replacing and immediately
+    // disposing a pair races Monaco's asynchronous diff worker: a render can still be
+    // asking the old pair for its result after its models have been disposed, producing
+    // "no diff result available" during a fast refresh or edit.
+    if (current) {
+      const [currentOriginal, currentModified] = current;
+      applyingRef.current = true;
+      try {
+        if (currentOriginal.getValue() !== original) currentOriginal.setValue(original);
+        if (currentModified.getValue() !== modified) currentModified.setValue(modified);
+      } finally {
+        applyingRef.current = false;
+      }
+      selfReportedRef.current = modified;
+      return;
+    }
+
     const pairId = ++modelPairSeq;
     const created: DiffModel[] = [];
     for (const side of ["original", "modified"] as const) {
@@ -489,7 +505,6 @@ export function MonacoDiffView({
     // The pair's right document is now the widget's own text, whatever it was
     // before: the recognition above answers to this value and to nothing older.
     selfReportedRef.current = modified;
-    disposeDiffModels(previous);
   }, [original, modified, filePath, modifiedPath, language, modifiedLanguage, ready, editable]);
 
   // The right column's keystrokes, handed to the viewer as the buffer's words.
