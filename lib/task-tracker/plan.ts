@@ -14,7 +14,7 @@ export interface TaskPlanStaleness {
   /** Turns the run has spent since the plan last changed. Display only: the extension publishes it
    *  beside the plan, and no tool writes it into a durable entry. */
   turns: number;
-  /** Asks this run has already spent moving its own plan (`PLAN_NUDGE_BUDGET` is the ceiling). */
+  /** Number of progressively spaced reminders already issued during this run. */
   asks: number;
 }
 
@@ -43,10 +43,8 @@ export const PLAN_STALE_TURNS = 6;
  *  and the honest fix: the agent's own `advance_task` is the truth, the dot is the inference. */
 export const PLAN_NUDGE_TURNS = PLAN_STALE_TURNS;
 
-/** Asks one run may spend. A model that will not move its plan after a few asks is not moved by
- *  another, and a prompt that repeats every six turns is a run that burns tokens on the card. The
- *  asks widen (`planNudgeTurnThreshold`): the measured 225-turn run spent all three of its asks
- *  inside its first 18 turns and then never heard about its plan again for the rest of the hour. */
+/** Reminder intervals widen after each ignored ask. This keeps nudges useful in short runs
+ *  while still reaching long-running sessions without a fixed reminder ceiling. */
 /** The turn count at which ask number `nudgesSoFar + 1` is due. The triangular schedule
  *  (6, 18, 36, 60, 90, 126, ...) widens indefinitely, keeping long runs accountable without
  *  repeating a reminder every few turns. */
