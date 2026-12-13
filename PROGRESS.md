@@ -5365,3 +5365,22 @@ Verification (targeted, per AGENTS section 3):
   audit-batch pins (10 in agent-supervisor.test.mjs, 2 in supervisor-evaluation.test.mjs) and the
   aligned test-mode brief pin.
 - rpc-manager focused batch (widgets, run-liveness, unbounded-command, chat-run-stall): 42/42 pass.
+
+## Mission progress — part 5 (e2e harness self-sufficiency and browser-section alignments)
+
+- The full e2e driver can now boot its own Pi SDK runtime: `scripts/e2e-server-env.mjs` strips the
+  inherited `PI_RUNTIME_*` coordinates (the desktop shell's variables made the harness talk to the
+  user's main-checkout runtime), `e2e/run.mjs` starts and stops `bin/runtime.mjs` around the run with
+  its own temp env, and the external-append section is gated on the runtime-availability handshake.
+  Measured on this branch: harness runtime `status 0`; sections PASS — "bounded history, branch context,
+  pagination root, and API errors" and "external session-file appends are visible on force/mount reads"
+  (the #632 regression).
+- The browser sections (running from this base for the first time) were aligned where they asserted
+  upstream UI shapes the fork does not ship: the assistant head strip's model time (fixture message
+  now carries its timestamp, as real sessions do), the thinking disclosures (accessible-name preview,
+  newest-open-by-position, short blocks inline — no /thinking traffic), and the sidebar's folded project
+  groups (open the treeitem before the row). Each alignment is commented at the assertion; no check was
+  removed. The open state beyond that is recorded in `BLOCKERS.md` (the More → Branches dropdown on the
+  LONG session, `e2e/run.mjs` ~605).
+- `scripts/e2e-server-env.test.mjs` 2/2. The runtime harness and both runtime sections were verified
+  against the production desktop build (`.next-desktop`, `E2E_SERVER_MODE=start`).
