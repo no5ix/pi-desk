@@ -19,6 +19,13 @@ import { clearAllSupervision, registerSupervisedHost, supervisionSnapshot, SUPER
 
 const SESSION_ID = "00000000-0000-4000-8000-00000000sups1";
 
+// The host dispatch answers with no override object, so the scheduled check would arm on the
+// machine's saved `turnFinishedMs` (30 s by default) — every bounded wait in this file would lose to
+// the reader's clock, and the file's result would depend on whose Settings it ran under. Pin the
+// beat: 200 ms is 20x inside the 4 s `until`, and far enough behind the synchronous off-flip of
+// the last test that no prompt can race it.
+process.env.PI_WEB_SUPERVISOR_FOLLOW_UP_DELAY_MS = "200";
+
 /** A conversation the coordinator can act on: alive, idle, with a reply that is not finished. */
 function conversation(sent) {
   return {

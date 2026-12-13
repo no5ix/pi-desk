@@ -98,6 +98,22 @@ export function supervisorMaxAttempts(env: NodeJS.ProcessEnv = process.env): num
     : DEFAULT_SUPERVISOR_MAX_ATTEMPTS;
 }
 
+/**
+ * The operator seam for the follow-up delay: `PI_WEB_SUPERVISOR_FOLLOW_UP_DELAY_MS` pins the beat at
+ * which an owed check turns into the prompt, ahead of the reader's saved `turnFinishedMs`. The
+ * process-local dispatches (the runtime's host answering `session.supervisorChanged`) take their env
+ * from the machine's Settings file, and a test that drives the real dispatch through the real host
+ * has no way to pass an override object — without this knob the check is scheduled on the reader's
+ * clock (30 s by default) and every bounded wait in the test's process loses to it. Junk is ignored,
+ * exactly as the other `PI_WEB_SUPERVISOR_*` numbers ignore junk.
+ */
+export function supervisorFollowUpDelayMs(env: NodeJS.ProcessEnv = process.env): number | undefined {
+  const value = Number(env.PI_WEB_SUPERVISOR_FOLLOW_UP_DELAY_MS);
+  return Number.isInteger(value) && value >= 1 && value <= 600_000
+    ? value
+    : undefined;
+}
+
 export function lastAssistantText(entries: unknown[]): string {
   for (let index = entries.length - 1; index >= 0; index -= 1) {
     const entry = entries[index] as {
@@ -604,7 +620,7 @@ export function resolveSupervisorEnv(overrides: SupervisorEnvOverrides = {}): Su
     maxAttempts: overrides.maxAttempts ?? SUPERVISION_ENV_DEFAULTS.maxAttempts,
     maxAborts: overrides.maxAborts ?? SUPERVISION_ENV_DEFAULTS.maxAborts,
     maxWorkStops: overrides.maxWorkStops ?? SUPERVISION_ENV_DEFAULTS.maxWorkStops,
-    followUpDelayMs: overrides.followUpDelayMs ?? timeouts.turnFinishedMs,
+    followUpDelayMs: overrides.followUpDelayMs ?? supervisorFollowUpDelayMs() ?? timeouts.turnFinishedMs,
     maxWaitMs: overrides.maxWaitMs ?? SUPERVISION_ENV_DEFAULTS.maxWaitMs,
     blockedWaitMs: overrides.blockedWaitMs ?? timeouts.blockedWaitMs,
     backgroundTaskNoProgressMs: overrides.backgroundTaskNoProgressMs ?? timeouts.backgroundTaskNoProgressMs,
