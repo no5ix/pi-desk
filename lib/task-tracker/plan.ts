@@ -23,6 +23,8 @@ export interface TaskPlan {
   title: string;
   tasks: TaskPlanItem[];
   updatedAt: number;
+  /** Monotonic within a plan lineage; resolves same-millisecond snapshot races. */
+  revision?: number;
   /** The card's own note that a run has left its plan behind. Absent means the plan is current. */
   stale?: TaskPlanStaleness;
 }
@@ -45,11 +47,9 @@ export const PLAN_NUDGE_TURNS = PLAN_STALE_TURNS;
  *  another, and a prompt that repeats every six turns is a run that burns tokens on the card. The
  *  asks widen (`planNudgeTurnThreshold`): the measured 225-turn run spent all three of its asks
  *  inside its first 18 turns and then never heard about its plan again for the rest of the hour. */
-export const PLAN_NUDGE_BUDGET = 5;
-
-/** The turn count at which ask number `nudgesSoFar + 1` is due — 6, 18, 36, 60, 90. The gap grows
- *  with every ask, so a run that ignores the card is asked less, not more, while a long run is
- *  still asked through the hour rather than only in its opening minutes. */
+/** The turn count at which ask number `nudgesSoFar + 1` is due. The triangular schedule
+ *  (6, 18, 36, 60, 90, 126, ...) widens indefinitely, keeping long runs accountable without
+ *  repeating a reminder every few turns. */
 export function planNudgeTurnThreshold(nudgesSoFar: number): number {
   const ask = Math.max(0, nudgesSoFar) + 1;
   return (PLAN_NUDGE_TURNS * ask * (ask + 1)) / 2;
@@ -58,7 +58,6 @@ export function planNudgeTurnThreshold(nudgesSoFar: number): number {
 /** True on the beat that the next ask is due. The caller counts its own asks, because the ask is a
  *  context transform and the plan does not know how many the run has already ignored. */
 export function planNudgeDue(turnsSincePlanChange: number, nudgesSoFar: number): boolean {
-  if (nudgesSoFar >= PLAN_NUDGE_BUDGET) return false;
   return turnsSincePlanChange >= planNudgeTurnThreshold(nudgesSoFar);
 }
 
@@ -148,6 +147,7 @@ export function createTaskPlan(input: {
   title: string;
   tasks: TaskPlanItem[];
   stale?: TaskPlanStaleness | null;
+  revision?: number;
 }, now = Date.now()): TaskPlan {
   const title = input.title.trim().slice(0, 160);
   if (!title) throw new Error("A task plan needs a title.");
@@ -174,8 +174,17 @@ export function createTaskPlan(input: {
   if (tasks.filter((task) => task.status === "in_progress").length > 1) {
     throw new Error("Only one task can be in progress at a time.");
   }
+  // A plan with pending work must always identify the next task. Repair legacy/model-authored
+  // all-pending plans deterministically; blocked tasks remain blocked and completed tasks stay done.
+  if (!tasks.some((task) => task.status === "in_progress")) {
+    const firstPending = tasks.find((task) => task.status === "pending");
+    if (firstPending) firstPending.status = "in_progress";
+  }
   const stale = normalizeTaskPlanStaleness(input.stale);
-  return { version: 1, title, tasks, updatedAt: now, ...(stale ? { stale } : {}) };
+  const revision = Number.isSafeInteger(input.revision) && (input.revision ?? 0) > 0
+    ? input.revision!
+    : 1;
+  return { version: 1, title, tasks, updatedAt: now, revision, ...(stale ? { stale } : {}) };
 }
 
 /** One fenced code block around a JSON body, as models wrap the task list. */
@@ -248,7 +257,12 @@ export function parseTaskPlanValue(value: unknown): TaskPlan | null {
   try {
     const parsed = value as TaskPlan;
     if (parsed.version !== 1 || typeof parsed.title !== "string" || !Array.isArray(parsed.tasks)) return null;
-    return createTaskPlan({ title: parsed.title, tasks: parsed.tasks, stale: parsed.stale }, parsed.updatedAt);
+    return createTaskPlan({
+      title: parsed.title,
+      tasks: parsed.tasks,
+      stale: parsed.stale,
+      revision: parsed.revision,
+    }, parsed.updatedAt);
   } catch {
     return null;
   }
@@ -271,11 +285,11 @@ export function taskPlanFromMessages(
     const message = messages[index];
     if (message.role !== "toolResult") continue;
     if (message.toolName === "clear_plan") return null;
-    if (message.toolName === "update_plan") {
+    if (message.toolName === "update_plan" || message.toolName === "advance_task") {
       const details = message.details as { clearTaskPlan?: unknown } | undefined;
       if (details?.clearTaskPlan === true) return null;
       const plan = parseTaskPlanValue(message.details);
-      // A rejected update_plan call wrote no plan (isError, details undefined):
+      // Both plan tools return the canonical snapshot. A rejected call has no valid snapshot;
       // keep walking back to the last plan the session actually has.
       if (plan) return plan;
     }
@@ -305,7 +319,7 @@ export function taskPlanFromSessionEntries(
     if (entry.type === "message" && entry.message?.role === "toolResult") {
       if (entry.message.toolName === "clear_plan"
         || (entry.message.details as { clearTaskPlan?: unknown } | undefined)?.clearTaskPlan === true) return null;
-      if (entry.message.toolName === "update_plan") {
+      if (entry.message.toolName === "update_plan" || entry.message.toolName === "advance_task") {
         const plan = parseTaskPlanValue(entry.message.details);
         if (plan) return plan;
       }
@@ -333,6 +347,7 @@ export function advanceTaskPlan(plan: TaskPlan, now = Date.now()): TaskPlan | nu
 
   return createTaskPlan({
     title: plan.title,
+    revision: (plan.revision ?? 0) + 1,
     tasks: plan.tasks.map((task, index) => {
       if (index === activeIndex) return { ...task, status: "completed" as const };
       if (index === nextPendingIndex) return { ...task, status: "in_progress" as const };
@@ -360,8 +375,8 @@ export function taskPlanActiveIndex(plan: TaskPlan): number {
 /**
  * The one sentence that asks a run to move its own plan, or null when it must not be asked:
  * a one-row plan has nothing to move, a plan with no active row is finished, and a plan that has
- * been touched recently is not stale. The caller fires this on the widening ladder
- * (`planNudgeDue`), at most `PLAN_NUDGE_BUDGET` times per run.
+ * been touched recently is not stale. The caller fires this on an unbounded widening ladder
+ * (`planNudgeDue`), so long-running sessions keep receiving increasingly spaced reminders.
  */
 export function taskPlanNudgeText(plan: TaskPlan, turnsSincePlanChange: number): string | null {
   if (plan.tasks.length < 2) return null;
@@ -372,7 +387,8 @@ export function taskPlanNudgeText(plan: TaskPlan, turnsSincePlanChange: number):
   return [
     `Task Progress: "${active.title}" is marked in progress and the plan has not changed for ${turnsSincePlanChange} turns (${completed}/${plan.tasks.length} completed).`,
     "The panel above the composer still shows this as the active step, so the reader cannot see how far in the run is.",
-    "If that step is finished, call advance_task now. If the work has moved to a later step, call advance_task or update_plan so the plan matches what you are doing; if the plan no longer describes the work, replace it with update_plan.",
+    "If that step is finished, call advance_task now, even when it is the final step. After the final advance, confirm that every task is completed before considering the request complete. If the work has moved to a later step, call advance_task or update_plan so the plan matches what you are doing; if the plan no longer describes the work, replace it with update_plan.",
+    "If the plan has pending tasks but no active task, use update_plan to select the next task as in_progress. Preserve blocked tasks until their blockers are resolved; never mark work complete merely because a run stopped.",
     "Do not answer this note in prose — make the tool call and carry on.",
   ].join(" ");
 }
@@ -391,6 +407,9 @@ export function freshestTaskPlan(
 ): TaskPlan | null {
   if (!live) return persisted ?? null;
   if (!persisted) return live;
+  const liveRevision = live.revision ?? 0;
+  const persistedRevision = persisted.revision ?? 0;
+  if (liveRevision !== persistedRevision) return persistedRevision > liveRevision ? persisted : live;
   return (persisted.updatedAt ?? 0) > (live.updatedAt ?? 0) ? persisted : live;
 }
 
