@@ -858,11 +858,12 @@ export function noteSupervisedRunEnd(run: SupervisorRunEnd, overrides: Superviso
   // A new worker turn supersedes an older not-yet-due timer. If the older check was already due, however,
   // preserve that readiness and take it as soon as this new turn settles rather than restarting the delay.
   const previousOwed = entry.owed;
+  const previousCheckWasDue = previousOwed?.ready === true && !entry.followUpSending;
   cancelFollowUp(entry);
   entry.owed = {
     outcome: run.outcome,
-    at: previousOwed?.ready ? previousOwed.at : env.now(),
-    ...(previousOwed?.ready ? { ready: true, attempt: previousOwed.attempt } : {}),
+    at: previousCheckWasDue ? previousOwed.at : env.now(),
+    ...(previousCheckWasDue ? { ready: true, attempt: previousOwed.attempt } : {}),
   };
   // The reader's work thresholds are armed for the work this run left outstanding, from the same facts the
   // deferral reads. No frame arrives for a background task that keeps saying nothing, and no event marks a
