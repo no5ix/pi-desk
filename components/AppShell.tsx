@@ -74,6 +74,7 @@ const ResourceDashboard = dynamic(() => import("./resources/ResourceDashboard").
 const SettingsPanel = dynamic(() => import("./SettingsPanel").then((m) => m.SettingsPanel), { ssr: false });
 const ProjectTrustDialog = dynamic(() => import("./ProjectTrustDialog").then((m) => m.ProjectTrustDialog), { ssr: false });
 const SystemPromptPanel = dynamic(() => import("./SystemPromptPanel").then((m) => m.SystemPromptPanel), { ssr: false });
+const UserFirstPromptPanel = dynamic(() => import("./SystemPromptPanel").then((m) => m.UserFirstPromptPanel), { ssr: false });
 const ToolDefinitionsPanel = dynamic(() => import("./ToolDefinitionsPanel").then((m) => m.ToolDefinitionsPanel), { ssr: false });
 import { openFileTab, saveFileViewerState, setTabCompareSnapshot, setTabDraft, setTabDirty, setTabIndent, setTabLanguage } from "./file-tab-state";
 import { keepDocumentTitle } from "@/lib/document-title";
@@ -987,7 +988,7 @@ export function AppShell() {
   }, []);
 
   // Single active panel — only one dropdown open at a time
-  const [activeTopPanel, setActiveTopPanel] = useState<"agents" | "branches" | "system" | "tools" | "session" | "tasks" | null>(null);
+  const [activeTopPanel, setActiveTopPanel] = useState<"agents" | "branches" | "system" | "tools" | "session" | "tasks" | "firstPrompt" | null>(null);
   // The running-task index for the controls that are not the card: the composer's disc and the
   // sidebar's running mark (hooks/useBackgroundTasksRunning.ts).
   const bgTasksRunning = useBackgroundTasksRunning();
@@ -1054,7 +1055,7 @@ export function AppShell() {
   }, [rightPanelFullWidth]);
 
   const toggleTopPanel = useCallback((
-    panel: "agents" | "branches" | "system" | "tools" | "session" | "tasks",
+    panel: "agents" | "branches" | "system" | "tools" | "session" | "tasks" | "firstPrompt",
   ) => {
     if (isMobile) setSidebarOpen(false);
     setTopMoreOpen(false);
@@ -1233,7 +1234,7 @@ export function AppShell() {
         setTopPanelPos(placeAgentsPanel(topBarRect, topbarTasksRef.current?.getBoundingClientRect() ?? null, isMobile, BACKGROUND_TASKS_PANEL_WIDTH));
         return;
       }
-      if (activeTopPanel === "system" || activeTopPanel === "tools" || activeTopPanel === "session") {
+      if (activeTopPanel === "system" || activeTopPanel === "tools" || activeTopPanel === "session" || activeTopPanel === "firstPrompt") {
         // The three read-only panels are opened from the More button at the header's right
         // end, so they open as cards under it — the same card the Agents panel wears, and
         // the same rule on a phone: centred on the page. They used to be sheets: full
@@ -1245,7 +1246,7 @@ export function AppShell() {
           // The prompt is prose and the tool list is two panes: both keep a reading width.
           // The stats card is three columns of numbers, so it takes the conversation's
           // whole width and lays its columns out for the width it gets.
-          activeTopPanel === "system" ? SYSTEM_PROMPT_PANEL_WIDTH
+          (activeTopPanel === "system" || activeTopPanel === "firstPrompt") ? SYSTEM_PROMPT_PANEL_WIDTH
             : activeTopPanel === "tools" ? TOOLS_PANEL_WIDTH
               : "fill",
         ));
@@ -3047,6 +3048,20 @@ export function AppShell() {
     : selectedSession?.cwd ?? effectiveNewSessionCwd;
   // While restoring initial session from URL, don't show the placeholder
   const showPlaceholder = initialSessionRestored && !showChat;
+  // Hovering the conversation's title on a hover-capable device opens its first-prompt
+  // card: the title names the conversation, the first prompt is what it is about. A touch
+  // device has no hover, so there the card stays the More menu's item.
+  const [titleHoverOk, setTitleHoverOk] = useState(false);
+  useEffect(() => {
+    setTitleHoverOk(window.matchMedia("(hover: hover) and (pointer: fine)").matches);
+  }, []);
+  const handleTitleHoverEnter = useCallback(() => {
+    if (!titleHoverOk || !showChat || pageOpen || !selectedSession || topMoreOpen) return;
+    setActiveTopPanel((cur) => (cur === null ? "firstPrompt" : cur));
+  }, [titleHoverOk, showChat, pageOpen, selectedSession, topMoreOpen]);
+  const handleTitleHoverLeave = useCallback(() => {
+    setActiveTopPanel((cur) => (cur === "firstPrompt" ? null : cur));
+  }, []);
   // No chat to wait for: the placeholder is the final first screen. (A restored
   // chat reports from ChatWindow once its history has loaded.)
   useReportDesktopReady(showPlaceholder, "placeholder");
@@ -5318,7 +5333,11 @@ export function AppShell() {
                   newSessionDraftKey={newSessionDraftKey}
                 />
               )}
-              <span title={topBarTitle}>{topBarTitle}</span>
+              <span
+                title={topBarTitle}
+                onMouseEnter={handleTitleHoverEnter}
+                onMouseLeave={handleTitleHoverLeave}
+              >{topBarTitle}</span>
             </span>
             {topBarSubtitle && (
               <span className="app-topbar-subtitle-row">
@@ -5521,6 +5540,12 @@ export function AppShell() {
                       onSelect: () => handleSystemInfoToggle("system"),
                     },
                     {
+                      label: translate("user.firstPrompt"),
+                      disabled: !selectedSession,
+                      checked: activeTopPanel === "firstPrompt" ? true : undefined,
+                      onSelect: () => toggleTopPanel("firstPrompt"),
+                    },
+                    {
                       label: translate("tools.label"),
                       checked: activeTopPanel === "tools" ? true : undefined,
                       onSelect: () => handleSystemInfoToggle("tools"),
@@ -5697,6 +5722,25 @@ export function AppShell() {
                             <small>{systemPrompt === null ? translate("appshell.systemLoads") : systemPrompt ? translate("appshell.viewInstructions") : translate("appshell.toolsDisabled")}</small>
                           </span>
                         </button>
+                        <button
+                          className="app-topbar-more-item"
+                          type="button"
+                          role="menuitem"
+                          onClick={() => toggleTopPanel("firstPrompt")}
+                        >
+                          <span
+                            className="app-topbar-more-icon"
+                            style={{ color: activeTopPanel === "firstPrompt" ? "var(--accent)" : "var(--text-muted)" }}
+                          >
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                              <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+                            </svg>
+                          </span>
+                          <span className="app-topbar-more-copy">
+                            <span>{translate("user.firstPrompt")}</span>
+                            <small>{translate("user.firstPrompt.view")}</small>
+                          </span>
+                        </button>
                         {/* No Agents row here, in this menu or in the native one: the
                             header's project row carries the family's counts (`[head] ✓2 ⚠1 ↻3`)
                             as the control that opens the Agents card, and it carries the live
@@ -5819,6 +5863,12 @@ export function AppShell() {
                 <SystemPromptPanel
                   loading={systemInfoLoading}
                   prompt={systemPrompt}
+                  translate={translate}
+                />
+              )}
+              {shownTopPanel === "firstPrompt" && (
+                <UserFirstPromptPanel
+                  prompt={selectedSession?.firstMessage ?? null}
                   translate={translate}
                 />
               )}
