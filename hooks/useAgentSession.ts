@@ -683,6 +683,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
    * passes, and on a session switch.
    */
   const [runStall, setRunStall] = useState<AgentRunStall | null>(null);
+  const runStallRef = useRef<AgentRunStall | null>(null);
+  runStallRef.current = runStall;
   /**
    * Mirror the server's liveness read. A state response with no silence, or one whose run
    * moved on, clears the notice: a run that resumes must not stay marked stuck, and a
@@ -741,6 +743,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const [extensionCustomUis, setExtensionCustomUis] = useState<ExtensionUiCustomRequest[]>([]);
   const [extensionStatuses, setExtensionStatuses] = useState<ExtensionStatusItem[]>([]);
   const [extensionWidgets, setExtensionWidgets] = useState<ExtensionWidgetItem[]>([]);
+  // The latest widget snapshot also guards event bursts that arrive before React commits a render.
+  const extensionWidgetsRef = useRef(extensionWidgets);
+  extensionWidgetsRef.current = extensionWidgets;
   // The plan the session read recovered, for the Task Progress card's first paint. Owned by the
   // conversation: the identity reset below clears it, so a plan read for session A is never painted
   // on session B.
@@ -2000,14 +2005,21 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
             : rest;
         });
         break;
-      case "setWidget":
-        setExtensionWidgets((prev) => updateExtensionWidgets(
-          prev,
+      case "setWidget": {
+        const previous = extensionWidgetsRef.current;
+        const next = updateExtensionWidgets(
+          previous,
           request.widgetKey,
           request.widgetLines,
           request.widgetPlacement,
-        ));
+        );
+        // Do not schedule React state at all for a repeated, value-identical widget event.
+        if (next !== previous) {
+          extensionWidgetsRef.current = next;
+          setExtensionWidgets(next);
+        }
         break;
+      }
       case "setTitle":
         if (request.title) document.title = request.title;
         break;
@@ -2353,7 +2365,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     // earlier in the same run — a steer, a drained queued prompt, a retry and a subagent
     // report all continue one run with no new `agent_start` to reset the line.
     if (isAgentProgressEvent(event)) {
-      setRunStall((previous) => (previous === null ? previous : null));
+      if (runStallRef.current !== null) {
+        runStallRef.current = null;
+        setRunStall(null);
+      }
     }
     switch (event.type) {
       case "connected": {
