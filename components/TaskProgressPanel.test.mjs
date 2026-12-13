@@ -36,107 +36,13 @@ test("an empty conversation renders the card instead of nothing", () => {
   assert.ok(html.includes("task-progress-panel"));
 });
 
-test("the empty state opens a plan from the header, not from a button in its body", () => {
-  // The card's verbs live in its band. The empty state is one muted sentence: the pencil in the
-  // header is the way into a plan, in every state, and it reuses the card's own editing logic.
-  const writable = render({ lines: [], onSavePlan: () => {} });
-  assert.match(writable, /aria-label="Edit plan"/);
-  assert.match(writable, /task-progress-edit/);
-  assert.doesNotMatch(writable, /Add tasks/);
-  assert.doesNotMatch(writable, /task-progress-empty-add/);
-  // The glyph is a sheet with a pen over its corner, not the bare diagonal this band shipped
-  // with: at 13px one lone stroke read as a mark, not as a verb, and the sheet is what says the
-  // verb targets the plan (and keeps the control distinct from the card's checked square).
-  assert.match(panelSource, /function EditPlanIcon/);
-  assert.match(panelSource, /<EditPlanIcon \/>/);
-  assert.doesNotMatch(panelSource, /function PencilIcon|<PencilIcon \/>/);
-});
-
-test("a session task progress card starts collapsed until the reader opens it", () => {
-  const empty = render({ lines: [], onSavePlan: () => {} });
-  assert.match(empty, /aria-expanded="false"/);
-  assert.doesNotMatch(empty, /aria-expanded="true"/);
-  assert.doesNotMatch(empty, /task-progress-body is-open/);
-  const planned = render({ lines: planLines([task("a", "in_progress", "Read the report")]), onSavePlan: () => {} });
-  assert.match(planned, /aria-expanded="false"/);
-  assert.doesNotMatch(planned, /task-progress-body is-open/);
-  assert.match(planned, /Read the report/);
-  assert.match(panelSource, /useState\(\(\) => initialTaskPlanFold\(hasContent\)\.expanded\)/);
-  assert.match(panelSource, /useRef\(initialTaskPlanFold\(hasContent\)\)/);
-  assert.match(panelSource, /taskPlanFoldStep\(foldRef\.current, \{ hasContent, runActive, editing \}\)/);
-  assert.match(panelSource, /if \(\(event\.target as HTMLElement\)\.closest\("button"\)\) return/);
-  assert.match(panelSource, /task-progress-heading-row collapsible-card-header/);
-  assert.match(chatWindowSource, /key=\{session\?\.id \?\? "new-session"\}/,
-    "each session remounts its card, resetting the manual fold");
-  assert.match(chatWindowSource, /runActive=\{sessionBusy\}/);
-});
-
-test("the draft rides the card's animated fold instead of unmounting under it", () => {
-  // Folding the card mid-edit used to drop the fields out of the tree: the collapse jumped. The
-  // editor is a `0fr → 1fr` track like the rows, so the boxes close and reopen in one move.
-  assert.doesNotMatch(panelSource, /expanded && editing && draft/);
-  assert.match(panelSource, /editorMounted && draft && \(\n\s*<div className=\{`task-progress-body/);
-  assert.match(panelSource, /inert=\{!expanded \|\| editing\}/, "the rows are clipped and inert under a draft");
-  assert.match(panelSource, /inert=\{!editorVisible\}/, "the clipped fields are out of the tab order");
-});
-
-test("Cancel cross-fades the draft and the rows in one beat, not a swap of boxes", () => {
-  // The report: pressing Cancel closed the panel and reopened it (a jump), because the draft
-  // unmounted the instant `editing` went false. Both tracks are in the tree through the swap —
-  // the rows never unmount, the draft leaves only after the fold — and they share one grid cell,
-  // so the card is as tall as the taller track and the two heights cross in the same 220ms.
-  assert.match(panelSource, /const editorVisible = editing && expanded;/);
-  // A track mounted at `1fr` has no starting value, so the fields mount closed and open on the
-  // next frame.
-  assert.match(panelSource, /setEditorMounted\(true\);\n\s*const openFrame = requestAnimationFrame\(\(\) => setEditorOpen\(true\)\);/);
-  // The rows are mounted in every state: closed and inert under a draft, never unmounted.
-  assert.doesNotMatch(panelSource, /\{!editing && \(\n\s*<div className=\{`task-progress-body/);
-  assert.match(panelSource, /className=\{`task-progress-body\$\{expanded && !editing \? " is-open" : ""\}\`\} inert=\{!expanded \|\| editing\}/);
-  // The unmount waits exactly the sheet's fold, and the reduced-motion rule (no transition) must
-  // not become a stall.
-  assert.match(panelSource, /const FOLD_MS = 220;/);
-  assert.match(panelSource, /setTimeout\(\(\) => setEditorMounted\(false\), prefersReducedMotion\(\) \? 0 : FOLD_MS\)/);
-  // Folding the card mid-edit closes the fields; it does not remove them, so an unfold reopens the
-  // draft the reader was typing. Only the end of the edit arms the unmount.
-  assert.match(panelSource, /setEditorOpen\(false\);\n\s*if \(editing\) return;/);
-  const theme = readFileSync(new URL("../app/native-theme.css", import.meta.url), "utf8");
-  assert.match(theme, /grid-template-rows 220ms/, "the sheet's fold is FOLD_MS");
-  assert.match(theme, /\.task-progress-swap \{[\s\S]*?display: grid;\n  align-items: start;/);
-  assert.match(theme, /\.task-progress-swap > \.task-progress-body \{\n  grid-area: 1 \/ 1;/);
-  // The draft's model is restored when its fields are gone, not mid-collapse.
-  assert.match(panelSource, /if \(!editing && !editorMounted\) setDraft\(plan\);/);
-});
-
-test("every editor box carries a glyph and the remove plate is a red square", () => {
-  const theme = readFileSync(new URL("../app/native-theme.css", import.meta.url), "utf8");
-  assert.match(panelSource, /<Field icon=\{<PlanFieldIcon className="task-progress-field-icon" \/>/);
-  assert.match(panelSource, /<Field icon=\{<TaskFieldIcon className="task-progress-field-icon" \/>/);
-  assert.match(panelSource, /task-progress-editor-description" icon=\{<DetailFieldIcon/);
-  // Same height as the task's box, and a square: width === height. Red at 30% of the app's
-  // destructive ink — 70% shallower than the filled plate, so the row is marked destructive
-  // without a saturated block punching through the card.
-  assert.match(theme, /\.task-progress-editor-remove \{[\s\S]*?width: 30px;\s*height: 30px;/);
-  assert.match(theme, /\.task-progress-editor-remove \{[\s\S]*?background: color-mix\(in srgb, var\(--danger\) 30%, transparent\);/);
-  assert.match(theme, /\.task-progress-editor-task \{ display: grid; grid-template-columns: minmax\(0, 1fr\) auto 30px;/);
-  // The header's pencil is a ghost of the band: no plate at rest, one only on the pointer. The
-  // card's committed plate belongs to the draft's `Save plan`, not to a control always visible.
-  assert.match(theme, /\.task-progress-collapse,\n\.task-progress-edit \{[\s\S]*?background: transparent;/);
-  assert.doesNotMatch(theme, /\.task-progress-edit,\n\.task-progress-editor-action \{/);
-});
-
-test("a locked chat or side chat gets no write affordance in any state", () => {
-  // Their session registers no `update_plan` tool (lib/rpc-manager.ts builds no Pi Desk
-  // builtins for a locked chat or a side chat), so a plan offered there is a dead end:
-  // the prompt would ask the model for a tool the conversation does not have.
-  const empty = render({ lines: [], onSavePlan: () => {}, canEditPlan: false });
-  assert.doesNotMatch(empty, /Add tasks/);
-  const planned = render({
-    lines: planLines([task("a", "in_progress", "Read the report")]),
-    onSavePlan: () => {},
-    canEditPlan: false,
-  });
-  assert.match(planned, /Read the report/);
-  assert.doesNotMatch(planned, /aria-label="Edit plan"/);
+test("the empty state is read-only and waits for the model to create a plan", () => {
+  const html = render({ lines: [], onSavePlan: () => {}, canEditPlan: true });
+  assert.match(html, /No plan yet/);
+  assert.doesNotMatch(html, /aria-label="Edit plan"/);
+  assert.doesNotMatch(html, /aria-label="Add task"/);
+  assert.doesNotMatch(html, /aria-label="Save plan"/);
+  assert.doesNotMatch(html, /task-progress-editor/);
 });
 
 test("a plan renders its rows and the header fraction; the mark is the state, never a word", () => {
