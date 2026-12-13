@@ -5496,7 +5496,7 @@ export function AppShell() {
                 const historyDisabled = !selectedSession || selectedSession.transient;
                 const showBranches = !isChatWorkspaceActive;
                 const openNativeMore = (anchor: Element) => {
-                  void showNativeMenu([
+                  return showNativeMenu([
                     ...(showBranches ? [{
                       label: translate("i18n.branches"),
                       disabled: !sessionHasBranches,
