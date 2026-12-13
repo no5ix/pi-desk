@@ -2280,6 +2280,7 @@ function deliverSupervisorFollowUp(
   if (entry.followUpSending) return;
   cancelFollowUp(entry);
   const host = entry.host;
+  const generation = entry.evaluationGeneration;
   const attempt = owed.attempt ?? 1;
   const prompt = buildSupervisorPrompt(attempt, env.maxAttempts());
   entry.followUpSending = true;
@@ -2298,6 +2299,10 @@ function deliverSupervisorFollowUp(
       env.log(`[supervisor] ${shortSession(host.sessionId)} is being checked (attempt ${String(attempt)}/${String(env.maxAttempts())}).`);
     })
     .catch((error: unknown) => {
+      if (entry.evaluationGeneration !== generation) {
+        env.log(`[supervisor] ${shortSession(host.sessionId)}: the follow-up delivery failed after its supervision window was cancelled; no retry is armed.`);
+        return;
+      }
       env.log(`[supervisor] ${shortSession(host.sessionId)} could not deliver the follow-up prompt; it remains owed and will retry: ${error instanceof Error ? error.message : String(error)}`);
       if (!entry.owed) entry.owed = { ...owed, ready: true };
       if (env.enabled() && supervisorOn(entry.host)) {
