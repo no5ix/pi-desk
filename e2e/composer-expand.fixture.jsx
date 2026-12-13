@@ -28,6 +28,11 @@ function Composer({ expanded, onExpandedChange }) {
     && (window.matchMedia?.("(max-width: 640px)").matches || window.matchMedia?.("(pointer: coarse)").matches);
   const cornerMinLines = finger ? 2 : 1;
   const cornerVisible = expanded || textLines > cornerMinLines;
+  // The app's own shape rule (components/ChatInput.tsx): one row while the prompt is one
+  // line, the text's own row above the controls once it wraps. `data-stacked` is what
+  // app/native-theme.css lays that shape out on, and the corner's gutter (40px inline,
+  // 46px stacked on a finger) rides the same attribute.
+  const stacked = textLines > 1;
 
   useEffect(() => {
     const ta = textareaRef.current;
@@ -82,12 +87,13 @@ function Composer({ expanded, onExpandedChange }) {
       <div
         className="chat-composer-editor"
         data-inline="true"
+        data-stacked={stacked ? "true" : undefined}
         style={{
           minWidth: 0,
           display: "flex",
-          flexDirection: "row",
+          flexDirection: stacked ? "column" : "row",
           gap: 0,
-          alignItems: "flex-end",
+          alignItems: stacked ? "stretch" : "flex-end",
           background: "var(--bg)",
           borderRadius: 14,
           padding: "6px 6px 6px 12px",

@@ -80,6 +80,64 @@ interface TokenEstimateCacheEntry {
   tokens: number;
 }
 
+/**
+ * The assistant row's head: the model's time and, while the reply streams, the running
+ * meter — the estimated token count and the t/s pill. Exported because the numeric columns
+ * are a layout contract `e2e/streaming-metrics.mjs` measures across token counts from nine
+ * to six digits (the header keeps its height, the columns keep their places, the rate pill
+ * never pushes the row over). It renders from props; `MessageView` owns the measurement.
+ */
+export function AssistantMessageHeader({ modelTime, isStreaming = true, estimatedTokens, tps }: {
+  modelTime?: string | null;
+  isStreaming?: boolean;
+  estimatedTokens?: number;
+  tps?: number | null;
+}) {
+  const { t } = useI18n();
+  const est = Math.round(estimatedTokens ?? 0);
+  return (
+    <div
+      className="message-assistant-model"
+      style={{
+        fontSize: "var(--fs-micro)",
+        color: "var(--text-dim)",
+        marginBottom: 4,
+        display: "flex",
+        alignItems: "center",
+        gap: 6,
+      }}
+    >
+      {modelTime && (
+        <span className="message-assistant-model-time">
+          <ClockIcon size={12} />
+          {modelTime}
+        </span>
+      )}
+      {isStreaming && est > 0 && (
+        <span style={{ display: "flex", alignItems: "center", gap: 4, color: "var(--text)" }} title={t("i18n.estimatedTokens")}>
+          {/* The numeric columns are a contract (e2e/streaming-metrics.mjs): the count is
+              tabular and holds a six-digit column, the rate pill is a fixed plate, so the
+              row does not shuffle as the reply grows. */}
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 2, fontSize: "var(--fs-micro)", fontWeight: "var(--fw-regular)" }}>
+            <svg width="12" height="12" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round">
+              <line x1="5" y1="1.5" x2="5" y2="8.5" /><polyline points="2 6 5 8.5 8 6" />
+            </svg>
+            <span style={{ fontVariantNumeric: "tabular-nums", width: 40, textAlign: "right", overflow: "hidden" }}>{est}</span>
+          </span>
+          {tps !== null && tps !== undefined && (() => {
+            const bg = tps >= 50 ? "#53b3cb" : tps >= 30 ? "#9bc53d" : tps >= 15 ? "#f9c22e" : "#e01a4f";
+            return (
+              <span style={{ marginLeft: 6, padding: "1px 6px", width: 66, boxSizing: "border-box", textAlign: "center", borderRadius: "var(--radius-xs)", background: bg, color: "#fff", fontSize: "var(--fs-micro)", fontWeight: "var(--fw-regular)", fontVariantNumeric: "tabular-nums" }}>
+                {tps.toFixed(1)} t/s
+              </span>
+            );
+          })()}
+        </span>
+      )}
+    </div>
+  );
+}
+
 export function getTokenEstimateText(block: AssistantContentBlock): string | null {
   if (block.type === "text") return block.text;
   if (block.type === "thinking") return block.thinking;
@@ -1174,51 +1232,16 @@ function AssistantMessageView({
       data-entry-id={entryId}
       style={{ marginBottom: 16 }}
     >
-      {/* Model label */}
-      <div
-        className="message-assistant-model"
-        style={{
-          fontSize: "var(--fs-micro)",
-          color: "var(--text-dim)",
-          marginBottom: 4,
-          display: "flex",
-          alignItems: "center",
-          gap: 6,
-        }}
-      >
-        {modelTime && (
-          <span className="message-assistant-model-time">
-            <ClockIcon size={12} />
-            {modelTime}
-          </span>
-        )}
-        {isStreaming && (() => {
-          const est = Math.round(estimatedTokens);
-          return (
-            <>
-
-              {est > 0 && (
-                <span style={{ display: "flex", alignItems: "center", gap: 4, color: "var(--text)" }} title={t("i18n.estimatedTokens")}>
-                  <span style={{ display: "flex", alignItems: "center", gap: 2, fontSize: "var(--fs-micro)", fontWeight: "var(--fw-regular)" }}>
-                    <svg width="12" height="12" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round">
-                      <line x1="5" y1="1.5" x2="5" y2="8.5" /><polyline points="2 6 5 8.5 8 6" />
-                    </svg>
-                    {est}
-                  </span>
-                  {tps !== null && (() => {
-                    const bg = tps >= 50 ? "#53b3cb" : tps >= 30 ? "#9bc53d" : tps >= 15 ? "#f9c22e" : "#e01a4f";
-                    return (
-                      <span style={{ marginLeft: 6, padding: "1px 6px", borderRadius: "var(--radius-xs)", background: bg, color: "#fff", fontSize: "var(--fs-micro)", fontWeight: "var(--fw-regular)" }}>
-                        {tps.toFixed(1)} t/s
-                      </span>
-                    );
-                  })()}
-                </span>
-              )}
-            </>
-          );
-        })()}
-      </div>
+      {/* Model label + the live streaming meter. The strip moved into the exported
+          `AssistantMessageHeader` beside this component: the token count and the t/s pill
+          are a layout contract that `e2e/streaming-metrics.mjs` measures across nine-to-
+          six-digit counts, and an inline block has no door for that. Same markup. */}
+      <AssistantMessageHeader
+        modelTime={modelTime}
+        isStreaming={isStreaming}
+        estimatedTokens={Math.round(estimatedTokens)}
+        tps={tps}
+      />
 
       <div className="message-assistant-content" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
         {blockItems.map(({ block, originalIndex }, orderIndex) => (

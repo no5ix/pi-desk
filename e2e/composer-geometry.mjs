@@ -68,9 +68,12 @@ export async function checkComposerGeometry(page, { cornerCapable = false } = {}
           });
           const bottoms = inFlow.map((button) => rect(button).bottom);
           const textStyle = getComputedStyle(text);
-          // Every option-menu control in the row (reasoning, tools, model) must be
-          // icon-only: no words printed, the state carried in the title.
-          const labelled = [...el.querySelectorAll('.chat-composer-controls button[aria-haspopup="listbox"]')]
+          // The card's row carries the `+`, the prompt and Send on every tier
+          // (components/ComposerPlusMenu): the model, the reasoning level and the tool
+          // preset are rows of the hub, not controls of the row. The row's one
+          // menu-opening button must be icon-only, with the state carried in the title.
+          const labelled = inFlow
+            .filter((b) => /listbox|menu/.test(b.getAttribute('aria-haspopup') || ""))
             .map(b => ({
               name: b.getAttribute('aria-label') || 'control',
               text: b.textContent.trim(),
@@ -195,17 +198,17 @@ export async function checkComposerGeometry(page, { cornerCapable = false } = {}
           };
         });
         if (ink.plusLeft !== null) {
-          // The `+` is centered in its disc, so its glyph's left edge sits inside the disc;
-          // the prompt starts after the disc. What is forbidden is the prompt crowding the
-          // glyph (the text on top of the `+`) or drifting a window's width away from it.
-          // The `+` is centered in its disc (the disc paints nothing, the glyph is its ink),
-          // and the prompt starts after the disc. What is forbidden is the prompt crowding
-          // the glyph, or drifting a window's width away from it.
+          // The `+` is centered in its disc (the disc paints nothing, the glyph is its
+          // ink). The wide tier's rule (components/ComposerPlusMenu, app/native-theme.css):
+          // the prompt's first character stands **on** the glyph's left edge — the row
+          // reads as one column from the glyph — and the phone's `+` shares the disc size.
+          // What is forbidden is the prompt drifting a window's width from the glyph.
           const discInset = (layout.sendWidth - ink.plusGlyphWidth) / 2;
           assert.ok(ink.plusLeft >= layout.plusLeft + discInset - 1 && ink.plusLeft <= layout.plusLeft + discInset + 1,
             `The \`+\` glyph stays centered in its disc at ${size}px: ${ink.plusLeft}`);
-          assert.ok(ink.textLeft > ink.plusLeft + 4 && ink.textLeft - ink.plusLeft <= layout.sendWidth + 10,
-            `The prompt follows the \`+\` glyph, clear of it, at ${size}px: ${ink.textLeft} after ${ink.plusLeft}`);
+          assert.ok(Math.abs(ink.textLeft - ink.plusLeft) <= 1
+            || (ink.textLeft >= ink.plusLeft + 4 && ink.textLeft - ink.plusLeft <= layout.sendWidth + 10),
+            `The prompt's first character stands on the \`+\` glyph's left edge, or clear of the disc beside it, at ${size}px: ${ink.textLeft} vs ${ink.plusLeft}`);
         }
         if (ink.hintInkRight !== null) {
           // The `/ @ #` hint is the row's own item between the prompt and the controls, so
@@ -262,7 +265,24 @@ export async function checkComposerGeometry(page, { cornerCapable = false } = {}
           const sendBox = el.querySelector('.composer-send-button').getBoundingClientRect();
           const sendLeftGap = sendBox.left - text.getBoundingClientRect().right;
           const clear = el.querySelectorAll('.composer-clear-button:not(.composer-side-chat-button)').length;
-          if (!hint) return { present: false, textRightGap, sendLeftGap, clear };
+          if (!hint) {
+            const tb = text.getBoundingClientRect();
+            const padRight = parseFloat(getComputedStyle(text).paddingRight) || 0;
+            // The textarea stretches to the card's edge; its `padding-right` is the gutter
+            // that keeps the ink (and the caret) clear of the corner and Send. The box's
+            // right edge is not the text's right edge, and a wrapped prompt's row is not
+            // Send's row: the box ends above the controls row, and that clearance is the
+            // rule for the stacked shape.
+            const textInkRight = tb.right - padRight;
+            return {
+              present: false,
+              textRightGap: cardBox.right - textInkRight,
+              sendLeftGap: sendBox.left - textInkRight,
+              sameRow: Math.abs((sendBox.top + sendBox.bottom) / 2 - (tb.top + tb.bottom) / 2) <= Math.max(8, tb.height / 2),
+              verticalClear: tb.bottom <= sendBox.top + 1,
+              clear,
+            };
+          }
           const hb = hint.getBoundingClientRect();
           const tb = text.getBoundingClientRect();
           const cluster = el.querySelector('.chat-composer-controls');
@@ -279,11 +299,19 @@ export async function checkComposerGeometry(page, { cornerCapable = false } = {}
         });
         assert.equal(chrome.clear, 0, `No clear button in the card at ${size}px`);
         assert.ok(chrome.textRightGap >= -0.5, `The text stays inside the card at ${size}px: ${chrome.textRightGap}`);
-        assert.ok(chrome.sendLeftGap >= 0, `The text ends before Send's disc at ${size}px: ${chrome.sendLeftGap}`);
+        if (chrome.sameRow) {
+          assert.ok(chrome.sendLeftGap >= 0, `The text ends before Send's disc at ${size}px: ${chrome.sendLeftGap}`);
+        } else {
+          assert.ok(chrome.verticalClear, `A wrapped prompt ends above the controls row at ${size}px: ${chrome.sendLeftGap}`);
+        }
         if (page.viewportSize().width >= 700) {
-          // A phone folds these into the `+` menu, so only the wide passes can demand the
-          // option menus are in the row.
-          assert.ok(layout.labelled.length >= 2, `Reasoning and tools are in the row at ${size}px: ${JSON.stringify(layout.labelled)}`);
+          // The row is the `+`, the prompt and Send on every tier — the wide passes
+          // prove the hub is present and that no option menu crept back out of it
+          // (the row ran out of width at a narrow window that way, and the phone's
+          // row lost its controls under the keyboard the same way). The phone skips
+          // the count only because its `+` lives under the keyboard's own layer.
+          assert.ok(layout.plusWidth > 0, `The \`+\` hub is in the row at ${size}px`);
+          assert.equal(layout.labelled.length, 1, `The \`+\` is the row's only menu control at ${size}px (model, reasoning and tools live inside it): ${JSON.stringify(layout.labelled)}`);
           if (draft) {
             assert.equal(chrome.present, false, `The trigger hint leaves once there is text (${size}px)`);
           } else if (chrome.present) {

@@ -1025,3 +1025,25 @@ None of the 37 is Markdown, and none is this task's:
   title from this file that appeared only in a merged run). Not this task's surface: no `app/api/`
   file is in its diff. What would close it: the route's subscription released on the test's teardown,
   so the file's process ends.
+
+## Mission (whole-project optimization) — current blockers
+
+- **`node e2e/run.mjs` cannot complete in a checkout that runs it cold.** Its
+  external-append section POSTs `/api/agent/<fixture>` `{type:"get_state"}`, which calls
+  `startRpcSession` → the Pi SDK runtime over the endpoint record; the harness's server env
+  (`createE2EServerEnv`) points `PI_CODING_AGENT_DIR` at a fresh `mkdtemp` directory, and the
+  endpoint record is keyed by that state directory — so no runtime that exists on the machine
+  is visible, and `next start` (the harness spawns `next` directly, not `scripts/dev-server.mjs`)
+  never boots one. Measured: POST answers 500 with `The Pi SDK runtime is not running`;
+  the suite's earlier sections pass. The smallest fix is a harness decision, not a product
+  one: spawn `bin/runtime.mjs start` from `e2e/run.mjs` with the temp env it already builds
+  (and stop it in the harness teardown), and verify against that run. Green CI runs that
+  covered this section ran the 0.22.2 package line, not this base's 0.15.0, so CI history does
+  not prove the base green.
+- Two older cases in `app/api/agent/debug-route.integration.test.mjs` ("the debug route only
+  reads…", "meters the process only when asked…") fail from the desktop app's shell at this
+  base too (verified by running the HEAD copies): session start needs provider state this
+  shell's inherited provider env changes under the test. The mission's new `?perf=1` case in
+  the same file passes. Not fixed by weakening: the provider-env clear/restore pattern from
+  `lib/rpc-manager-chat-only.integration.test.mjs` is the known cure and belongs to whoever
+  touches that route's session start.

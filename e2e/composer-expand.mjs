@@ -74,9 +74,7 @@ for (const needle of [
   'className="chat-input-textarea"',
   'className="chat-composer-actions"',
   "data-inline={compact ? undefined : \"true\"}",
-  "flexDirection: compact ? \"column\" : \"row\",",
-  "alignItems: compact ? \"stretch\" : \"flex-end\",",
-  "flex: compact ? \"none\" : \"1 1 auto\",",
+  "data-stacked={stacked ? \"true\" : undefined}",
   "minHeight: compact ? 96 : 24,",
   "maxHeight: 200,",
   'className="chat-composer-expand"',
@@ -96,6 +94,8 @@ assert.ok(chatWindow.includes('className={isEmptyNew ? "relative shrink-0" : "ch
   "the card floats in the overlay; the fixture must mirror it");
 for (const needle of [
   ".chat-composer > .chat-composer-expand",
+  ".chat-composer-editor[data-inline] {",
+  ".chat-composer-editor[data-stacked] {",
   "top: calc(var(--composer-send-size) / 2 - 5px);",
   "right: calc(var(--composer-send-size) / 2 - 5px);",
   "top: calc(var(--composer-send-size) / 2 - 10px);",
@@ -199,8 +199,13 @@ async function shape({ name, engine, viewport, coarse }) {
   assert.ok(Math.abs(rest.corner.w - plate) < 1, `${name}: the corner's plate is ${plate}px for this pointer (${rest.corner.w})`);
   const cardInsetTop = rest.corner.top - rest.card.top;
   const cardInsetRight = rest.card.right - rest.corner.right;
-  assert.ok(cardInsetTop >= 0 && cardInsetTop <= 10, `${name}: the corner sits in the card's top edge (${Math.round(cardInsetTop)}px in)`);
-  assert.ok(cardInsetRight >= 0 && cardInsetRight <= 10, `${name}: the corner sits in the card's RIGHT edge (${Math.round(cardInsetRight)}px in)`);
+  // The inset is the shipped rule, not a taste: the corner plate ends at the centre of
+  // Send's disc (`--composer-send-size` 44 on a finger, 28.8 on a pointer), so the inset
+  // the stylesheet writes is 44/2-10 = 12 on a phone and 28.8/2-5 = 9.4 on a pointer
+  // (app/native-theme.css spells both out next to the corner's rules).
+  const insetExpected = (coarse ? 44 : 28.8) / 2 - (coarse ? 10 : 5);
+  assert.ok(Math.abs(cardInsetTop - insetExpected) < 1.5, `${name}: the corner's top inset follows Send's centre (${cardInsetTop.toFixed(1)} vs ${insetExpected.toFixed(1)}px in)`);
+  assert.ok(Math.abs(cardInsetRight - insetExpected) < 1.5, `${name}: the corner's right inset follows Send's centre (${cardInsetRight.toFixed(1)} vs ${insetExpected.toFixed(1)}px in)`);
   assert.ok(Math.abs(rest.taPadRight - gutter) < 1, `${name}: the text keeps a ${gutter}px gutter for the corner (${rest.taPadRight})`);
   const textInkRight = rest.ta.right - rest.taPadRight;
   assert.ok(textInkRight <= rest.corner.x + 1,
@@ -230,12 +235,12 @@ async function shape({ name, engine, viewport, coarse }) {
   assert.ok(/Collapse/.test(wide.cornerLabel), `${name}: and is labelled for it (${wide.cornerLabel})`);
   assert.ok(wide.ta.h >= 300, `${name}: the editor is a screen of text, not a 200px box (${Math.round(wide.ta.h)}px)`);
   assert.ok(wide.ta.h > rest.ta.h + 200, `${name}: it took the room the collapsed card did not have`);
-  assert.equal(wide.editorDirection, "row", `${name}: the card stays one row: the text grows, the controls ride its bottom edge`);
+  assert.equal(wide.editorDirection, "column", `${name}: the tall editor is the stacked shape taken further: the text takes the card's top row, the `+` and Send keep the row under it`);
   assert.ok(wide.card.bottom <= wide.shell.bottom + 1, `${name}: the grown card stays inside the shell (${Math.round(wide.card.bottom)} of ${Math.round(wide.shell.bottom)})`);
   assert.ok(wide.send.bottom <= wide.card.bottom + 1 && wide.send.right <= wide.card.right + 1,
     `${name}: Send keeps the card's bottom-right corner while the card grows`);
-  assert.ok(wide.corner.top - wide.card.top <= 10 && wide.card.right - wide.corner.right <= 10,
-    `${name}: the corner stays in the card's upper-right as the card grows`);
+  assert.ok(wide.corner.top - wide.card.top <= insetExpected + 1 && wide.card.right - wide.corner.right <= insetExpected + 1,
+    `${name}: the corner stays in the card's upper-right as the card grows (inset ${Math.round(wide.corner.top - wide.card.top)}px of ${insetExpected}px)`);
   assert.ok(wide.scrollWidth <= wide.innerWidth, `${name}: nothing runs sideways`);
 
   // A long prompt: the editor scrolls its own text and never outgrows the screen.

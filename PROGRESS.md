@@ -5233,3 +5233,88 @@ same failure reproduces at the base commit, so it is a Node-mode matter, not thi
   in `docs/agents/runtime.md` (Development switches) with the failure it produces.
 - Composer queues (`__piComposerQueues`) outlive a wrapper on purpose and hold prompt text plus base64
   images. Counted (`queuedComposer`, `queued_composer`), bounded only by the queue's own limits.
+
+## Mission progress — part 2 (widget guard, editor path-slot, watcher sharing, diagnostics)
+
+- **Widget lost-update guard** (`6da5c940`): the wrapper stamps every `setWidget` frame, every clear
+  and the state snapshot with a per-key `widgetGeneration` (the `extensionWidgetGenerations` that
+  already guarded renders); the client records the newest applied stamp per key, refuses events at or
+  below it, and merges snapshots keeping live rows the snapshot predates. A late state read can no
+  longer paint an older widget over a live `setWidget`.
+- **One auto-save write slot per resolved path** (`ce272d45`): the machine took its name from the
+  viewer; the file is the path. Two viewers of one file serialized their own writes, so the sibling's
+  save landed first and the reader's own window answered its next save with a CONFLICT the app
+  manufactured. `pathKey` puts the writes in one serial slot at the path, a queued request takes a
+  peer's stamp as the base it carries, a landed write hands its version to every peer, and a
+  stamp-less answer leaves the base at the newest learned version. Pinned by a two-machine case in
+  `lib/editor/auto-save.test.mjs` (22/22). Incident: an empty `write` truncated
+  `lib/editor/auto-save.test.mjs` mid-session; restored from HEAD (20/20 green), new pins added;
+  any uncommitted edit that file carried before the truncation is unrecoverable (HEAD is green, so
+  no test is known lost). `components/FileViewer.auto-save.test.mjs` pins updated to the current
+  write body (writeId) and the typed Diff right column (three pre-existing failures aligned).
+- **Reduced-motion prepare-row close** (`2289a181`): the closing ghost existed to outlast the CSS
+  curve; under reduce the curve is off, so the settle is 0 — the space comes back now, not 260ms
+  late. New source pin `components/ComposerPrepareRow.test.mjs`.
+- **One `fs.watch` per directory across file-watch streams** (`5caadad0`): each stream opened a
+  watcher per watched entry — the same file in two viewers took two kernel watchers. A globalThis
+  registry keys watchers by directory; streams register per-entry handlers keyed by their own stream
+  id; the last release closes the watcher. Signatures, seen baselines and frames stay per stream.
+  Pinned by a two-stream case in `lib/file-watch-stream.test.mjs` (5/5).
+- **Session path caches joined the pruner contract** (`fa1be709`): the id/path maps grew with every
+  conversation the process ever resolved and answered to no valve; the pruner counts the strings and
+  drops oldest-first (a dropped pair costs one targeted scan to re-resolve).
+- **Server-side phase ring** (`1d475aa4`): `lib/server-perf.ts` puts the browser's `perf-marks`
+  recorder on globalThis; `requestRuntime` marks every round trip with its method (and failure code),
+  one mark per event-stream life carries frames delivered + the reconnect count it lived under, and
+  `GET /api/agent/debug?perf=1` answers the summary and the last marks (off the two-second poll, like
+  `memory=1`). Pinned in `app/api/agent/debug-route.integration.test.mjs` — note that test file's two
+  older cases fail from this shell at HEAD too (verified by running the HEAD copy): a session-start
+  environment matter, not this branch's.
+- Streaming-store wiring, ChatInput memoization, Task Progress panel fixes and supervisor/cache test
+  alignment (`f45e8c9d`, `2e8d779d`, `a55b0472`, `6da5c940`) — details in the section above.
+
+## Mission progress — part 3 (e2e integration pass, streaming header contract)
+
+- Production builds verified in both shapes this harness uses: the desktop build
+  (`PI_WEB_DESKTOP_BUILD=1 next build --webpack`, lands in `.next-desktop`, gitignored) and the
+  plain CI-shape production build (`next build --webpack`). Both exit 0 from this tree.
+- Targeted e2e specs on the shipped build, all green: `composer-outbox`, `composer-expand`,
+  `composer-wheel-passthrough`, `streaming-metrics`, `streaming-markdown`, `stream-preview`,
+  `editor-autosave-typing`, `file-diff-edit` (the composer card, the streaming store path, the
+  auto-save machines and the editable diff — the surfaces this mission touched).
+- `e2e/composer-geometry.mjs` (shared by `composer-outbox`) was pinned to the composer row that
+  no longer ships: it counted listbox buttons in the row. The row is the `+`, the prompt and
+  Send (model/reasoning/tools live inside the `+` hub), so the spec now asserts the hub is the
+  row's only menu control and measures the prompt's ink against the textarea's own
+  `padding-right` instead of a control column that is gone.
+- `e2e/composer-expand.mjs` and its fixture: the fixture served a one-row shape with the old
+  JSX inline styles; it now mirrors the shipped `data-inline` / `data-stacked` attributes and
+  the app's own shape rule (`textLines > 1` stacks). The two numeric assertions (corner inset,
+  gutter) were hard-coded to 10px/40px while the stylesheet's documented rule puts the corner
+  plate 12px in on a finger (Send's disc centre: `--composer-send-size` 44 → 44/2-10) and the
+  stacked gutter at 46px; the spec now derives both from the shipped tokens. The expanded
+  editor asserts the stacked shape (text's own row, controls under it), which is what the
+  stylesheet and the product say.
+- `e2e/streaming-metrics.mjs` was dead in the tree: it imported `AssistantMessageHeader` from
+  `components/MessageView.tsx`, an export that stopped existing (the header strip was inlined
+  into `MessageView`), so the spec died with "Element type is invalid". It is revived as a
+  real contract, not deleted: the assistant row's head is extracted back into an exported
+  `AssistantMessageHeader` (same markup, props `modelTime` / `isStreaming` /
+  `estimatedTokens` / `tps`), and the numeric columns get the anti-jitter the spec always
+  demanded — tabular numerals, a fixed 40px count column right-aligned, a fixed 66px rate pill.
+  The spec now measures the metered run (count + pill on screen): height, output-pane top,
+  count top, pill left and pill width stay identical as the count grows from nine to six
+  digits and the rate from one to three; the pre-pill shapes (bare, count-only) are allowed
+  their own shorter rows — the meter arriving is not the meter jittering — and no shape may
+  grow taller than the full meter, which is what would shove the pane down.
+- `e2e/run.mjs` (the full-suite driver) is NOT green in this environment and the reason is
+  structural, recorded in `BLOCKERS.md`: its #632/#796 external-append section POSTs
+  `get_state`, which starts a wrapper in the Pi SDK runtime, and the harness boots no runtime
+  for its ephemeral `PI_CODING_AGENT_DIR` (the endpoint record lives in that temp directory,
+  so a runtime started from a normal checkout is invisible to it). The upstream CI runs that
+  passed this section ran a newer package line (npm banner 0.22.2) than this base (0.15.0);
+  the base tree needs a runtime bootstrap for the harness, which is the smallest external
+  decision. Nothing in this mission's diff touches that path.
+- Verification this pass: `tsc --noEmit` clean; eslint clean on every changed file;
+  `components/MessageView.latest-thinking.test.mjs` 3/3.
+
