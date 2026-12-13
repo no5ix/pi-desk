@@ -2006,6 +2006,12 @@ export function noteSupervisedStall(
   details: Omit<Extract<SupervisorEvaluationTrigger, { kind: "stalled" }>, "kind">,
   overrides: SupervisorEnvOverrides = {},
 ): void {
+  // An Agent call is the parent worker waiting for its child, not a stalled foreground tool.
+  // The child's subagentNoReportMs watch owns this silence and escalates it as subagent_silent.
+  // Keep this escalation silent: running a second evaluator here races the child-specific one and
+  // can incorrectly judge the parent while it is doing exactly what delegation asked it to do.
+  if (details.runningTool?.name === "Agent") return;
+
   const env = resolveSupervisorEnv(overrides);
   const entry = supervisionStore().sessions.get(sessionId);
   if (!entry || !env.enabled() || !supervisorOn(entry.host)) return;
