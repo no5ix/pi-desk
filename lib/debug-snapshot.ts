@@ -24,6 +24,7 @@ import {
 } from "./runtime-client";
 import { listRegisteredSessionLivenessProviders, listSessionLivenessProviders } from "./session-liveness";
 import { sampleServerMemory } from "./server-memory";
+import { serverPerf } from "./server-perf.ts";
 import { hasUnsettledSubagentRun, subagentDebugSnapshot } from "./subagent-runtime";
 import { getTerminalStats } from "./terminal-manager";
 
@@ -126,7 +127,7 @@ async function buildDetail(
 export async function buildDebugSnapshot(
   sessionId: string | null,
   now = Date.now(),
-  options: { memory?: boolean } = {},
+  options: { memory?: boolean; perf?: boolean } = {},
 ): Promise<DebugSnapshotResponse> {
   // The sessions are the runtime's; the streams, terminals and file watches are this process's.
   // Both are read here so the panel answers one snapshot of the whole app, and each source is read
@@ -247,6 +248,13 @@ export async function buildDebugSnapshot(
     // and cannot throw the panel into an error, so it goes through `read` like
     // every other source.
     ...(options.memory ? { memory: read(() => sampleServerMemory(now), null) } : {}),
+    // `?perf=1`: the phase ring (lib/server-perf.ts). The RPC round trips, the
+    // event-stream lives (frames over seconds), and the stream opens — the three
+    // rates an investigation names and the panel could not answer.
+    ...(options.perf ? {
+      perf: read(() => serverPerf().summary(), {}),
+      perfRecent: read(() => serverPerf().recent(16), []),
+    } : {}),
   };
 
   return {

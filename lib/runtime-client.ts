@@ -56,6 +56,7 @@ import type { RuntimeSchedulerStatus } from "./scheduled-tasks/service-runtime.t
 import type { AgentEventLike } from "./agent-event-wire.ts";
 import type { ComposerQueueSnapshot, PendingComposerMessage } from "./composer-queue-types.ts";
 import { rebuildSessionTree, type FlatSessionTreeNode, type SessionTreeWireNode } from "./session-tree-wire.ts";
+import { serverPerf } from "./server-perf.ts";
 import type { NoticeModelLookup } from "./transcript-notices-server.ts";
 import type { SessionViewParams, SessionViewPayload } from "./session-view.ts";
 
@@ -530,6 +531,24 @@ export async function requestRuntime<T = unknown>(
   params: Record<string, unknown> = {},
   options: { key?: string; timeoutMs?: number; signal?: AbortSignal; retries?: number } = {},
 ): Promise<T> {
+  // The socket round trip, in the debug ring (lib/server-perf.ts): the routes all
+  // speak through this one door, so one mark here is the whole RPC latency picture.
+  const done = serverPerf().start("runtime.rpc", { method });
+  try {
+    const value = await requestRuntimeInner<T>(method, params, options);
+    done();
+    return value;
+  } catch (error) {
+    done({ failed: true, ...(error instanceof RuntimeClientError ? { code: error.code } : {}) });
+    throw error;
+  }
+}
+
+async function requestRuntimeInner<T = unknown>(
+  method: RuntimeMethod,
+  params: Record<string, unknown> = {},
+  options: { key?: string; timeoutMs?: number; signal?: AbortSignal; retries?: number } = {},
+): Promise<T> {
   const seam = testRequestHandler();
   if (seam) return await (seam(method, params) as Promise<T>);
   const current = state();
@@ -625,6 +644,11 @@ function openEventStream(): void {
   if (!current.transport || current.closed) return;
   current.streamRelease?.();
   current.streamRelease = null;
+  // One mark per stream life (lib/server-perf.ts): the count is the open/reconnect
+  // total, and each life's meta says how many events it delivered over how many
+  // seconds — the events-per-second a "it feels laggy" report needs, per stream.
+  const openedAt = Date.now();
+  let framesDelivered = 0;
   const since = current.status.seq;
   const release = current.transport.stream({
     since,
@@ -649,10 +673,15 @@ function openEventStream(): void {
       // sequence and always passes.
       if (frame.seq >= 0 && frame.seq <= current.status.seq) return;
       if (frame.seq > current.status.seq) setState({ seq: frame.seq });
+      framesDelivered += 1;
       applyFrame(frame);
     },
     onEnd: (error) => {
       current.streamRelease = null;
+      serverPerf().record("runtime.event-stream", Math.max(0, Date.now() - openedAt), {
+        frames: framesDelivered,
+        reconnects: current.reconnects,
+      });
       if (current.closed) return;
       if (error && error.code === "protocol_mismatch") {
         setState({ state: "incompatible", lastError: error.message });

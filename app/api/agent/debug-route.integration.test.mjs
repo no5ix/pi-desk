@@ -230,3 +230,30 @@ test("a lease renewal carries the page's memory numbers without changing what a 
     assert.equal(plain.status, 200, raw === undefined ? "no body" : "a body that is not JSON");
   }
 });
+
+test("?perf=1 answers the server's phase ring; the default snapshot stays small", async (t) => {
+  const { GET } = await jiti.import("./debug/route.ts");
+  const { serverPerf } = await jiti.import("../../../lib/server-perf.ts");
+  // The snapshot reads the runtime over its transport; the client's connection is
+  // the process's own, and a test that leaves it open keeps the test alive.
+  const { closeRuntimeClient } = await jiti.import("../../../lib/runtime-client.ts");
+  t.after(() => closeRuntimeClient());
+  serverPerf().clear();
+
+  const plain = JSON.parse(await (await GET(new Request("http://localhost/api/agent/debug"))).text());
+  assert.equal(plain.server.perf, undefined, "the panel's two-second poll carries no ring");
+
+  // Recorded after the plain read: that read's own runtime calls are marks too, and
+  // the ring's recent window is counted from the newest. The point of the assertion
+  // is the shape of a stream mark, not that it is the oldest thing on the machine.
+  serverPerf().record("runtime.rpc", 12.5, { method: "session.send" });
+  serverPerf().record("runtime.event-stream", 60_000, { frames: 84, reconnects: 1 });
+
+  const withPerf = JSON.parse(await (await GET(new Request("http://localhost/api/agent/debug?perf=1"))).text());
+  assert.ok(withPerf.server.perf["runtime.rpc"], "the RPC round trip is summarised");
+  assert.ok(withPerf.server.perf["runtime.rpc"].count >= 1);
+  assert.equal(withPerf.server.perf["runtime.event-stream"].count, 1, "one mark per stream life");
+  const streamMark = withPerf.server.perfRecent.find((mark) => mark.name === "runtime.event-stream");
+  assert.equal(streamMark.meta.frames, 84, "a stream's mark carries its delivered events");
+  assert.equal(streamMark.meta.reconnects, 1, "and the reconnect count it lived under");
+});

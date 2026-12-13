@@ -11,6 +11,7 @@ import type { AgentRunLiveness } from "./agent-run-liveness";
 // Type-only: the memory report is built by the module that meters the process
 // (lib/server-memory.ts), so the panel's shape names it once.
 import type { DebugMemoryReport } from "./server-memory";
+import type { PerfMark, PerfSummaryEntry } from "./perf-marks";
 
 export interface DebugWrapperRun {
   /** `isRunning()`: a prompt, a queued one, a `!` command or a compaction. */
@@ -281,6 +282,14 @@ export interface DebugServerGlobal {
    * and how much the store itself can name.
    */
   memory?: DebugMemoryReport | null;
+  /**
+   * The server's phase ring (lib/server-perf.ts), only with `?perf=1`: per-name
+   * count / mean / max over the ring — the runtime RPC round trips, one mark per
+   * event-stream life with its frames and seconds, and the stream open total.
+   */
+  perf?: Record<string, PerfSummaryEntry>;
+  /** The last marks, newest first, only with `?perf=1`. */
+  perfRecent?: PerfMark[];
 }
 
 export interface DebugSnapshotResponse {

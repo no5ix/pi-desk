@@ -12,6 +12,7 @@ interface AgentDebugParams {
   sessionId: string | null;
   /** The metered view (lib/server-memory.ts). */
   memory: boolean;
+  perf: boolean;
   /** Run the pressure valve before answering (`memory=1&pressure=1`). */
   pressure: boolean;
   /** Collect now, when the process has `--expose-gc` (`memory=1&gc=1`). */
@@ -24,6 +25,7 @@ function parseAgentDebugParams(url: string): AgentDebugParams {
   return {
     sessionId: requested && requested.length <= MAX_SESSION_ID_LENGTH ? requested : null,
     memory: searchParams.get("memory") === "1",
+    perf: searchParams.get("perf") === "1",
     pressure: searchParams.get("pressure") === "1",
     gc: searchParams.get("gc") === "1",
   };
@@ -37,9 +39,9 @@ function parseAgentDebugParams(url: string): AgentDebugParams {
 // runs the release valve and `gc=1` collects now — the two knobs a memory investigation needs to
 // see what a store is worth, and the route is local-only, so they are not a remote control.
 export async function GET(req: Request) {
-  const { sessionId, memory, pressure, gc } = parseAgentDebugParams(req.url);
+  const { sessionId, memory, perf, pressure, gc } = parseAgentDebugParams(req.url);
   if (memory && pressure) await applyMemoryPressure("requested");
-  const snapshot = await buildDebugSnapshot(sessionId, Date.now(), { memory });
+  const snapshot = await buildDebugSnapshot(sessionId, Date.now(), { memory, perf });
   if (memory && gc && snapshot.server.memory) snapshot.server.memory.gcRequested = collectGarbage();
   return NextResponse.json(snapshot, { headers: { "Cache-Control": "no-store" } });
 }
