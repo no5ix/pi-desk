@@ -2065,6 +2065,11 @@ function TextFileViewer({
     write: (buffer, base, opts) => (shellWriterRef.current
       ? writeThroughShell(buffer)
       : writeBuffer(buffer, base, opts.overwrite)),
+    // The file, not the tab: the same path open in two viewers (a split group keeps
+    // both live) shares one write slot, and each landed write's stamp moves the
+    // sibling machine's base instead of manufacturing a CONFLICT against it. A
+    // shell-written buffer has no server-resolved path to share, and stays per-machine.
+    pathKey: () => (shellWriterRef.current ? null : filePathRef.current),
     onSettled: (content, settledBase) => {
       // The disk holds exactly what the buffer held, and the buffer has not moved
       // since. Say so *before* the draft is cleared: clearing first left one

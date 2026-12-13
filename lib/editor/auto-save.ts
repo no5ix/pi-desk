@@ -136,6 +136,49 @@ export interface AutoSaveEnv {
   autoEnabled?: () => boolean;
   /** Called when a base a caller offered was refused as older than the disk. */
   onStaleBase?: (offered: AutoSaveBase | null, kept: AutoSaveBase | null) => void;
+  /**
+   * The resolved path this buffer writes to. The same file open in two viewers means
+   * two machines over one file: `pathKey` puts their writes in one serial slot at the
+   * path and hands every landed write's stamp to the peers, so a sibling's save moves
+   * the other machine's base instead of manufacturing a CONFLICT against it.
+   */
+  pathKey?: () => string | null;
+}
+
+/**
+ * The shared half of the machine: the write slot and the peer list per resolved path.
+ * Machines are per viewer (each owns a buffer, a timer, its editor's callbacks); the
+ * disk is per path, and it is the disk that the version rule guards.
+ */
+interface PathPeer { acceptPeerStamp(stamp: AutoSaveBase | null): void }
+const pathPeers = new Map<string, Set<PathPeer>>();
+interface PathSlot { active: boolean; waiting: Array<() => void> }
+const pathSlots = new Map<string, PathSlot>();
+function withPathSlot<T>(path: string, run: () => Promise<T>): Promise<T> {
+  let slot = pathSlots.get(path);
+  if (!slot) {
+    slot = { active: false, waiting: [] };
+    pathSlots.set(path, slot);
+  }
+  const owner = slot;
+  const finish = () => {
+    owner.active = false;
+    owner.waiting.shift()?.();
+    if (!owner.active && owner.waiting.length === 0 && pathSlots.get(path) === owner) {
+      pathSlots.delete(path);
+    }
+  };
+  return new Promise<T>((resolve, reject) => {
+    const begin = () => {
+      owner.active = true;
+      run().then(
+        (value) => { finish(); resolve(value); },
+        (error: unknown) => { finish(); reject(error); },
+      );
+    };
+    if (!owner.active) begin();
+    else owner.waiting.push(begin);
+  });
 }
 
 export interface AutoSaveStats {
@@ -234,6 +277,10 @@ export function createAutoSave(env: AutoSaveEnv): AutoSaveDocument {
     content: string;
     overwrite: boolean;
     base: AutoSaveBase | null;
+    /** The shared slot this write was serialized at, so its stamp reaches the peers of that path. */
+    path: string | null;
+    /** True once the request left through the slot; before that, a peer's stamp is its base. */
+    sent: boolean;
   } | null = null;
   let inFlightPromise: Promise<boolean> | null = null;
   let queued: { overwrite: boolean; press?: boolean; flush?: boolean } | null = null;
@@ -247,6 +294,32 @@ export function createAutoSave(env: AutoSaveEnv): AutoSaveDocument {
    * the `stopped` flag over the setup that followed it.
    */
   let lifetime = 0;
+  /**
+   * This machine's peer handle at its resolved path. A landed write moves the disk
+   * under every peer; the peer takes the stamp as a non-authoritative base update,
+   * so its own next write carries the version its sibling left behind.
+   */
+  const peerSelf: PathPeer = {
+    acceptPeerStamp: (stamp) => {
+      if (inFlight && !inFlight.sent) {
+        // Queued at the shared slot, not yet on the wire: this stamp is the disk the
+        // queued request is about to save against. Take it as the base that request
+        // carries — refusing it is the sibling-manufactured CONFLICT.
+        base = stamp;
+        inFlight.base = stamp;
+        return;
+      }
+      document.setBase(stamp, { authoritative: false });
+    },
+  };
+  const registerPeer = (path: string) => {
+    let set = pathPeers.get(path);
+    if (!set) {
+      set = new Set();
+      pathPeers.set(path, set);
+    }
+    set.add(peerSelf);
+  };
 
   const stats: AutoSaveStats = {
     writes: 0, staleDropped: 0, followUps: 0, queued: 0,
@@ -292,16 +365,21 @@ export function createAutoSave(env: AutoSaveEnv): AutoSaveDocument {
     }
     unschedule();
     const write = token += 1;
+    const path = env.pathKey?.() ?? null;
+    if (path) registerPeer(path);
     // The base leaves with the request. A response's stamp is applied to the same
     // record it was built from, so no answer can describe a save the machine is not
     // running, and no read can describe a disk the machine has already moved past.
-    inFlight = { token: write, revision, content, overwrite, base };
+    inFlight = { token: write, revision, content, overwrite, base, path, sent: false };
+    const flight = inFlight;
     stats.writes += 1;
     phase("saving", null);
     // A save's own milliseconds, next to the editor's: the typist's felt pause is
     // the quiet period plus this request, and the queue behind it.
     const done = perf.start("editor.save", { bytes: content.length, overwrite });
-    const running = env.write(inFlight.content, inFlight.base, { overwrite })
+    const writeNow = () => {
+      flight.sent = true;
+      return env.write(flight.content, base, { overwrite })
       .then((result) => {
         done({ ok: result.ok, code: result.ok ? "wrote" : result.code ?? "failed" });
         return settle(write, result);
@@ -312,6 +390,10 @@ export function createAutoSave(env: AutoSaveEnv): AutoSaveDocument {
           message: error instanceof Error ? error.message : String(error),
         });
       });
+    };
+    // One write per file, and the file is the path, not the viewer: a sibling machine
+    // writing the same path is queued behind this write, never overlapped.
+    const running = path ? withPathSlot(path, writeNow) : writeNow();
     inFlightPromise = running;
     return running;
   };
@@ -344,11 +426,21 @@ export function createAutoSave(env: AutoSaveEnv): AutoSaveDocument {
     }
 
     // The write's own answer is the newest word on the disk, and it moves the base
-    // in this step. An answer with no stamp leaves the base at the version the write
-    // went out with: the write succeeded, so that version is still what the disk holds.
-    const nextBase = result.base ?? inFlightBaseOf(mine);
+    // in this step. An answer with no stamp leaves the base where it is now — the
+    // version this machine (or a peer of the same path, through the shared slot)
+    // most recently learned the disk holds: the write succeeded, so nothing older
+    // than that knowledge describes it.
+    const nextBase = result.base ?? base;
     base = nextBase;
     savedRevision = Math.max(savedRevision, mine.revision);
+    if (mine.path) {
+      // The disk moved; every machine of this path whose base this write moved takes
+      // the new version. Their own in-flight writes are serialized by the slot, so a
+      // peer is never mid-write against this stamp.
+      for (const other of pathPeers.get(mine.path) ?? []) {
+        if (other !== peerSelf) other.acceptPeerStamp(base);
+      }
+    }
 
     /**
      * The disk moved; decide what the buffer does next. It is newer than what was
@@ -401,9 +493,6 @@ export function createAutoSave(env: AutoSaveEnv): AutoSaveDocument {
     return true;
   };
 
-  /** The base a completed write leaves behind when it answers with no stamp. */
-  const inFlightBaseOf = (mine: NonNullable<typeof inFlight>): AutoSaveBase | null => mine.base;
-
   const pump = async (): Promise<boolean> => {
     if (inFlight) {
       queued = queued ?? { overwrite: false };
@@ -415,7 +504,7 @@ export function createAutoSave(env: AutoSaveEnv): AutoSaveDocument {
     return start(false);
   };
 
-  return {
+  const document: AutoSaveDocument = {
     setContent(next) {
       if (next === content) return;
       content = next;
@@ -526,6 +615,8 @@ export function createAutoSave(env: AutoSaveEnv): AutoSaveDocument {
       inFlight = null;
       inFlightPromise = null;
       stopped = true;
+      // A closing viewer stops taking its sibling's stamps; a later write re-registers.
+      for (const set of pathPeers.values()) set.delete(peerSelf);
     },
 
     activate() {
@@ -557,4 +648,5 @@ export function createAutoSave(env: AutoSaveEnv): AutoSaveDocument {
       return { ...stats };
     },
   };
+  return document;
 }

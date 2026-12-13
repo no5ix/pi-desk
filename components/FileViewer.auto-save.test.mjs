@@ -61,8 +61,8 @@ test("one PUT per file, built in one place", () => {
   // server. `baseMtime` rides along for a server that has not learned the version rule,
   // and is the rounded `stat.mtime` shape that rule keeps working.
   assert.match(viewer,
-    /body: JSON\.stringify\(\{[\s\S]*?content: buffer,[\s\S]*?baseVersion: base\?\.version \?\? undefined,[\s\S]*?baseMtime:[\s\S]*?allowOverwrite: overwrite,[\s\S]*?\}\)/,
-    "the write carries the buffer, the version it was read at, the legacy time, and the explicit overwrite");
+    /body: JSON\.stringify\(\{\s*content,\s*baseVersion: base\?\.version \?\? undefined,[\s\S]*?baseMtime:[\s\S]*?allowOverwrite: overwrite,\s*writeId,\s*\}\)/,
+    "the write carries the buffer, the version it was read at, the legacy time, the explicit overwrite, and the write id the answer is matched by");
 });
 
 test("the settled answer clears the buffer; the stale one does not", () => {
@@ -162,12 +162,12 @@ test("the app's auto save switch gates the machine's own writes, and is read at 
   // the document that failed joins the row. The meaning pinned here is unchanged: the
   // row is that shape for a file with a path exactly when the machine is off. It is
   // pinned through the definition and its use, not an inline literal.
-  assert.match(viewer, /const bufferNews = effectiveDisplayMode === "edit" && \(untitled \|\| !autoSaveOn\);/,
+  assert.match(viewer, /const bufferNews = \(effectiveDisplayMode === "edit" \|\| diffEditable\) && \(untitled \|\| !autoSaveOn\);/,
     "the saver's row is shown for a file with a path exactly when the machine is off");
-  assert.match(viewer, /\{bufferNews \|\| \(readFailure !== null && !saveNews\) \? \(/,
-    "the row keeps that shape, and takes the read's news when nothing on the row is more urgent");
-  assert.match(viewer, /effectiveDisplayMode === "edit" && !untitled && !autoSaveOn \?/,
-    "the chip is offered to a file with a path exactly when the machine is off");
+  assert.match(viewer, /\{bufferNews \|\| \(readFailure !== null && !saveNews\) \|\| blameNotice !== null \? \(/,
+    "the row keeps that shape, and takes the read's news and the blame page's news when nothing on the row is more urgent");
+  assert.match(viewer, /\(effectiveDisplayMode === "edit" \|\| diffEditable\) && !untitled && !autoSaveOn \?/,
+    "the chip is offered to a file with a path exactly when the machine is off — in Edit and in the typed Diff right column, the two places the machine writes");
   assert.match(viewer, /className="file-viewer-icon-button file-viewer-save-button"[\s\S]*?onClick=\{\(\) => void saveDraft\(\)\}[\s\S]*?aria-label=\{t\("files\.save"\)\}/,
     "the chip presses the machine, and its accessible name is Save");
   assert.match(viewer, /<FileSaveIcon \/>/,
