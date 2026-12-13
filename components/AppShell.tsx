@@ -1685,6 +1685,34 @@ export function AppShell() {
   useEffect(() => {
     setGitViewChangesCount(null);
   }, [gitFolder]);
+  /**
+   * Whether a worker conversation is running in the repository the Git view has
+   * open — the signal behind the Commit page's 8-second auto-refresh (the clock
+   * lives in `GitPanel`).
+   *
+   * The sidebar's running set (`/api/agent/running/events`, reported up as
+   * `runningSessionIds`) names the conversations at work; a conversation belongs to
+   * this repository when it runs in this checkout's folder, and this folder's
+   * running background tasks (`bgTasksRunning.projectCounts`, the task card's
+   * counts) are work of the same folder. The clock stops when the run ends.
+   *
+   * `lib/paths.ts`'s `samePath` is server-only (fs/path), and the browser's own
+   * `process.platform` is never "win32"; the drive-letter shape names a Windows
+   * path on its own, so case folds exactly where the filesystem ignores case.
+   */
+  const gitPanelWorkerRunning = useMemo(() => {
+    if (!gitFolder) return false;
+    if (bgTasksRunning.projectCounts(gitFolder).running > 0) return true;
+    const folderKey = (p: string) => {
+      const norm = p.replace(/\\/g, "/").replace(/\/+$/, "");
+      return /^[a-zA-Z]:\//.test(norm) ? norm.toLowerCase() : norm;
+    };
+    const gitKey = folderKey(gitFolder);
+    for (const session of sessionsWithSelection) {
+      if (runningSessionIds.has(session.id) && folderKey(session.cwd) === gitKey) return true;
+    }
+    return false;
+  }, [gitFolder, runningSessionIds, sessionsWithSelection, bgTasksRunning.projectCounts]);
   // The Git view is **not** a tab of the bar: it is the strip's button, right after
   // the file list's toggle, and that button wears the count of changed files (the
   // number that decides opening the view). A view that opens from the tab row is
@@ -6516,6 +6544,7 @@ export function AppShell() {
                 key={gitFolder}
                 cwd={gitFolder}
                 active={rightPanelOpen && gitPanelOpen}
+                workerRunning={gitPanelWorkerRunning}
                 projects={appProjectList.length ? appProjectList : undefined}
                 onSwitchRepository={handleGitPanelSwitchRepository}
                 onOpenFile={handleGitPanelOpenFile}

@@ -26,8 +26,11 @@ import { ProjectFolderIcon, WorktreeIcon } from "./GitIcons";
  * commit graph and list, one commit's message, files and diff. **Commit** is
  * Branchshift's staging workflow, with its Shelf (git stash) and Idea Shelf
  * tabs. Both read the ported backend through `POST /api/git/execute`, and both
- * refresh from the same event stream (`GET /api/git/events`): the panel has no
- * timer, exactly as the app's first Git view had none.
+ * refresh from the same event stream (`GET /api/git/events`): the panel keeps no
+ * timer of its own, exactly as the app's first Git view kept none. The Commit page
+ * is the one exception (2026-08, by request): while a worker session runs in this
+ * repository and the page is on screen, the working tree re-reads every 8 seconds
+ * (`COMMIT_AUTO_REFRESH_MS`), and the clock ends with the run.
  *
  * The columns split with a drag and stack when the panel is too narrow, so the
  * view is usable at a phone width without a sideways page scroll.
@@ -39,7 +42,8 @@ import { ProjectFolderIcon, WorktreeIcon } from "./GitIcons";
  * it. `active` is the view's eyes — hidden, it reads nothing and forgets nothing.
  * The Commit page is the deliberate exception: it is mounted only while its tab is
  * open, so switching to that tab reads the working tree again (its rows are painted
- * from the panel's read while git answers).
+ * from the panel's read while git answers), and while a worker conversation is
+ * running in this repository it re-reads on its 8-second clock (`workerRunning`).
  *
  * The repository is the project folder the panel was opened with; the switcher
  * lists that checkout's worktrees and the repositories nested in it, and the
@@ -57,6 +61,14 @@ interface Props {
    * and its watcher stream are all quiet) and keeps what it has.
    */
   active?: boolean;
+  /**
+   * Whether a worker conversation is running in this repository — the shell's
+   * running-session report, plus this folder's running background tasks. While it
+   * is true and the Commit page is on screen, the commit panel re-reads the working
+   * tree on a clock (`COMMIT_AUTO_REFRESH_MS`) so its rows follow the agent's edits;
+   * the timer ends with the run.
+   */
+  workerRunning?: boolean;
   /** A file, opened as a panel tab (the shell's `handleOpenFile`). The path is the
    *  file's own — an absolute path, which is what a tab is keyed by. */
   onOpenFile: (filePath: string, fileName: string) => void;
@@ -172,7 +184,18 @@ const SPLIT_MAX = 420;
  */
 const LOCATE_REF_MARK_MS = 3000;
 
-export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepository, onBusyChange, projects, fileHistoryPath, onGitFileRequestDone, gitLogRequest, active = true, onAiMerge, onAiRebase, onChangesCountChange, onRepositoryChanged }: Props) {
+/**
+ * How often the Commit page re-reads the working tree while a worker session runs
+ * (2026-08, by request): **eight seconds** — a few reads a minute for a quiet
+ * repository, and rows that follow the agent's writes while it works. The clock
+ * belongs to the run: `active`, the `commit` tab and `workerRunning` are its gate,
+ * and the interval is cleared the moment one of them goes false. Outside a running
+ * conversation this view keeps its no-polling rule — the watcher stream, the
+ * refresh buttons, the tab mount.
+ */
+const COMMIT_AUTO_REFRESH_MS = 8000;
+
+export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepository, onBusyChange, projects, fileHistoryPath, onGitFileRequestDone, gitLogRequest, active = true, workerRunning = false, onAiMerge, onAiRebase, onChangesCountChange, onRepositoryChanged }: Props) {
   const { t } = useI18n();
   const [activeCwd, setActiveCwd] = useState(cwd);
   // The phone opens on the branch tree (the list it shows first), and the split opens
@@ -458,6 +481,34 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
     onRepositoryChanged?.();
     void gitCommand(target, "refreshGitState").catch(() => null);
   }, [target, onRepositoryChanged]);
+
+  /**
+   * The Commit page's clock while a worker session runs (2026-08, by request).
+   *
+   * The files a conversation is writing are the news this page is for, and the
+   * watcher stream is no guarantee: while the reader watches the Commit panel, the
+   * agent stages nothing and commits nothing — only files move. So while this view
+   * is on screen (`active`), its Commit page is the visible one (`tab`, in both the
+   * phone's stack and the split's columns), and the shell reports a running
+   * conversation in this repository (`workerRunning`), the working tree is re-read
+   * every `COMMIT_AUTO_REFRESH_MS`. The run ending, the view hiding, and the tab
+   * moving off Commit each clear the interval, and the panel goes back to its
+   * event stream and its refresh buttons.
+   *
+   * This is the **quiet** refresh: the panel's own reads, no `onRepositoryChanged`.
+   * The shell's file list and its open Diff tabs follow a git command the reader
+   * ran, not a clock; re-listing the tree every 8 seconds is churn they were never
+   * asked for. `gitCommand(target, …)` names the repository **this** view reads —
+   * the same target every other read of this render uses.
+   */
+  useEffect(() => {
+    if (!active || !workerRunning || tab !== "commit") return;
+    const timer = setInterval(() => {
+      setRefreshToken((value) => value + 1);
+      void gitCommand(target, "refreshGitState").catch(() => null);
+    }, COMMIT_AUTO_REFRESH_MS);
+    return () => clearInterval(timer);
+  }, [active, workerRunning, tab, target]);
 
   /**
    * The panel's "read again" is a fetch, then a read.
