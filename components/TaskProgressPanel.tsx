@@ -369,7 +369,6 @@ export function TaskProgressPanel({
   /** True while this conversation has a run in flight. Run state is tracked, but never opens
    *  the panel; expansion is an explicit reader choice (see `lib/task-tracker/fold.ts`). */
   runActive?: boolean;
-  onSavePlan?: (plan: TaskPlan) => void;
   /** False where the conversation registers no `update_plan` tool — a locked chat, a side
    *  chat — so the card never offers a plan that conversation cannot persist. */
   canEditPlan?: boolean;
@@ -457,8 +456,8 @@ export function TaskProgressPanel({
   const progress = displayedPlan ? taskPlanProgress(displayedPlan) : null;
   const blockedCount = displayedPlan?.tasks.filter((task) => task.status === "blocked").length ?? 0;
   const currentStep = activeIndex >= 0 ? (displayedPlan?.tasks[activeIndex]?.title ?? "").trim() : "";
-  const save = (next: TaskPlan) => {
-    onSavePlan?.(next);
+  const save = (_next: TaskPlan) => {
+    // The editor is disabled; retain a harmless close handler for its unreachable markup.
     setEditing(false);
   };
   // The draft's verbs live in the header band, beside the fold, so the draft's state lives
