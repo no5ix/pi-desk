@@ -30,7 +30,7 @@ test("an empty conversation renders the card instead of nothing", () => {
   // activity phase) and disappeared when the turn settled, because no plan existed.
   // Nothing to show is a state the card paints, never a reason to unmount it.
   const html = render({ lines: [] });
-  assert.match(html, /Task Progress/);
+  assert.match(html, /aria-label="Task progress"/);
   assert.match(html, /No plan/);
   assert.match(html, /No plan yet\. During multi-step work the agent keeps its steps here\./);
   assert.ok(html.includes("task-progress-panel"));
@@ -58,8 +58,9 @@ test("a plan renders its rows and the header fraction; the mark is the state, ne
   assert.match(html, /1\/3/);
   assert.match(html, /Patch the gate/);
   assert.match(html, /1 blocked/);
-  // The header's write control is a glyph on a plate, not a word: its name is the label.
-  assert.match(html, /aria-label="Edit plan"/);
+  // The plan is model-authored: the card is read-only, and the header carries no write control
+  // (the manual editor was retired — `canWritePlan` is false in the component).
+  assert.doesNotMatch(html, /aria-label="Edit plan"/);
   assert.doesNotMatch(html, /No plan/);
   // No `CURRENT` line: the active task is the row whose dot breathes, and the row itself names
   // the task — a second copy of it above the list restated the list.
@@ -101,9 +102,12 @@ test("a plan the run left behind is the current step's two numbers, and the dot 
   assert.match(html, /class="task-progress-stale-turns" aria-hidden="true">45<\/span>/);
   assert.match(html, /class="task-progress-stale-asks" aria-hidden="true"><span class="task-progress-stale-asks-glyph">🗣️<\/span>3<\/span>/);
   assert.ok(html.indexOf("task-progress-stale-turns") < html.indexOf("task-progress-stale-asks"));
-  // Exactly one badge, and it sits on the row the dot marks — a count pinned to a step the run is
-  // not on is the positional guess the dot's rule buried.
-  assert.equal(html.match(/task-progress-item-stale/g)?.length, 1, "one staleness badge on the card");
+  // Exactly one badge in the rows, on the row the dot marks — a count pinned to a step the run is
+  // not on is the positional guess the dot's rule buried. The folded strip wears the same badge (its
+  // own test pins that), so the rows region is the scope of this one.
+  const rowsHtml = html.slice(html.indexOf('<li class="task-progress-item'));
+  assert.equal(rowsHtml.match(/task-progress-item-stale/g)?.length, 1, "one staleness badge on the active row");
+  assert.equal(html.match(/task-progress-item-stale/g)?.length, 2, "the mounted strip carries the same badge, clipped");
   const activeRow = html.split('<li class="task-progress-item').find((row) => row.includes("is-active")) ?? "";
   assert.match(activeRow, /task-progress-item-stale/, "the numbers belong to the active row");
   // The sentence is the badge's tip, never painted prose above the rows: the reader's report was
@@ -165,6 +169,11 @@ test("the folded card's current-step strip carries the same staleness badge as t
   // One component for both places, so the row and the folded strip never drift apart.
   assert.match(panelSource, /function StalenessBadge\(\{ stale \}: \{ stale: TaskPlanStaleness \}\)/);
   assert.match(panelSource, /\{stale && <StalenessBadge stale=\{stale\} \/>\}/);
+  // The strip is the swap's second animated track: mounted while the plan has an active row, opened
+  // by a class. Conditional mounting on `!expanded && runActive` removed its ~26px in ONE frame
+  // exactly when the rows track began animating — the band dipped and the spacer chased it.
+  assert.doesNotMatch(panelSource, /!expanded && runActive && currentStep &&/);
+  assert.match(panelSource, /task-progress-current-fold\$\{!expanded && runActive \? " is-open" : ""\}/);
 });
 
 test("the row the agent marked in progress is the dotted row, in its own filled disc", () => {
@@ -191,7 +200,7 @@ test("delegated agents keep their section, and the dot is the row's state", () =
       status: "running",
     }],
   });
-  assert.match(html, /DELEGATED AGENTS/);
+  assert.match(html, /SUBAGENTS/);
   assert.match(html, /Inspect the gate/);
   // The header counts the plan, never the agents: a running subagent is the dot on its own
   // row in Delegated agents below, and the app header carries the app-wide count.
@@ -211,12 +220,14 @@ test("the running dots breathe, and the card carries no live-phase stream", () =
   const theme = readFileSync(new URL("../app/native-theme.css", import.meta.url), "utf8");
   // One running beat for the card: the active task's dot and a live agent's dot, 1.6s, damped
   // for a reader who asks for no motion.
-  assert.match(theme, /\.task-progress-mark\.is-dot::after \{[^}]*task-progress-dot-breathe/);
+  assert.match(theme, /\.task-progress-mark\.is-dot::after,[^{]*\{[^}]*task-progress-dot-breathe/, "the row's dot and the strip's disc share the one breathing rule");
   assert.match(theme, /\.task-progress-subagent-dot\.is-running,[^{]*\{[^}]*task-progress-dot-breathe/);
   assert.match(theme, /@keyframes task-progress-dot-breathe/);
+  // The damped pair plus the staleness disc: every breathing thing on the card goes still
+  // together in one reduced-motion block.
   assert.match(
     theme,
-    /@media \(prefers-reduced-motion: reduce\) \{\s*\.task-progress-mark\.is-dot::after,\s*\.task-progress-subagent-dot \{\s*animation: none;/,
+    /@media \(prefers-reduced-motion: reduce\) \{\s*\.task-progress-mark\.is-dot::after,\s*\.task-progress-stale-turns,\s*\.task-progress-subagent-dot \{\s*animation: none;/,
   );
   // The two blocks and the stream that fed them are gone from the card; the composer's status
   // line is the one place the running phase is read. The folded card's current-step strip
@@ -261,9 +272,17 @@ test("a started conversation keeps the card; a fresh composer shows no card", ()
   // `isEmptyNew` is the composer that has never sent a prompt: no work to track, so no card.
   // Once the session has started the card is a fixture: it survives the end of every turn.
   assert.match(chatWindowSource, /const showTaskProgress = hasTaskTrackerContent \|\| \(planToolAvailable && !isEmptyNew\);/);
-  assert.match(chatWindowSource, /\{\(showTaskProgress \|\| aboveEditorWidgets\.length > 0\) && \(/);
+  assert.match(chatWindowSource, /<ComposerPrepareRow open=\{showTaskProgress \|\| aboveEditorWidgets\.length > 0\}/);
   assert.match(chatWindowSource, /\{showTaskProgress && \(\n              <TaskProgressPanel/);
-  assert.match(chatWindowSource, /canEditPlan=\{planToolAvailable\}/);
+  // The band opens on plan content, the subagent list, or a started plan-capable conversation — a
+  // transient stall rides INSIDE the card and never opens/closes the band (that flicker restarted
+  // the row animation mid-gesture).
+  assert.match(chatWindowSource, /const hasTaskTrackerContent = Boolean\(taskTrackerLines \|\| subagentTasks\.length\);/);
+  assert.doesNotMatch(chatWindowSource, /Boolean\(taskTrackerLines \|\| subagentTasks\.length \|\| runStall\)/);
+  // The card is read-only, so the page passes no write affordance at all — the retired
+  // `canEditPlan` prop must stay out of the wiring.
+  assert.doesNotMatch(chatWindowSource, /canEditPlan/);
+  assert.match(chatWindowSource, /runActive=\{sessionBusy\}/);
   // The content-only gate alone is gone: it is the rule that hid the card the moment a turn settled.
   assert.doesNotMatch(chatWindowSource, /\{hasTaskTrackerContent && \(/);
 });

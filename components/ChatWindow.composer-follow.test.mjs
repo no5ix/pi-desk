@@ -83,7 +83,7 @@ test("the tail keeps room to scroll clear of the band", () => {
   assert.ok(clearance >= 32, "the clearance must clear the 32px fade above the band's box");
   // The band still tracks the transcript's tail: a Task Progress card that opens is room the reader
   // can scroll into, so the spacer follows the live band, it does not freeze at one height.
-  assert.match(effect, /follow\.measure\(height\)/);
+  assert.match(effect, /follow\.measure\(plan\.target\)/, "the spacer follows the band's live target through the planner");
 });
 
 test("a band shrink is held while it would clamp the scrollport, tail included", () => {

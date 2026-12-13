@@ -26,5 +26,5 @@ test("lets keyboard users pause and scroll long notices", () => {
   assert.match(source, /onFocus=\{\(\) => onPauseChange\?\.\(notice\.id\)\}/);
   assert.match(source, /onBlur=\{\(event\) => \{\s*if \(!event\.currentTarget\.matches\(":hover"\)\) onPauseChange\?\.\(null\)/);
   assert.match(source, /onMouseLeave=\{\(event\) => \{\s*if \(!event\.currentTarget\.contains\(document\.activeElement\)\) onPauseChange\?\.\(null\)/);
-  assert.match(source, /<span\s+tabIndex=\{0\}\s+style=\{\{[^}]*overflowY: "auto"/);
+  assert.match(source, /<span[^>]*tabIndex=\{0\}[^>]*style=\{\{[^}]*overflowY: "auto"/);
 });

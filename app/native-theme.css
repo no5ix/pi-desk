@@ -17403,12 +17403,15 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
    mark's own 12px, so its ink is ~11px wide, and the 7px disc the card used to paint read as a
    smaller mark beside them ("the blue dot should have the same size as those hollow circles").
    11px is that ink, in px so the breathing has a fixed box, centred in the same 14px column. */
-.task-progress-mark.is-dot {
+/* The folded strip's disc is the same mark the row wears — one rule, so the two can never drift. */
+.task-progress-mark.is-dot,
+.task-progress-mark.task-progress-current-mark {
   display: inline-flex;
   align-items: center;
   justify-content: center;
 }
-.task-progress-mark.is-dot::after {
+.task-progress-mark.is-dot::after,
+.task-progress-mark.task-progress-current-mark::after {
   content: "";
   width: 11px;
   height: 11px;
@@ -17801,6 +17804,9 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
   .task-progress-mark.is-dot::after,
   .task-progress-stale-turns,
   .task-progress-subagent-dot {
+    animation: none;
+  }
+  .task-progress-mark.task-progress-current-mark::after {
     animation: none;
   }
 }

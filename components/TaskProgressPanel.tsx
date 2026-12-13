@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   parseTaskPlanLines,
   taskPlanActiveIndex,
@@ -356,7 +356,7 @@ function emptyPlanDraft(): TaskPlan {
   };
 }
 
-export function TaskProgressPanel({
+function TaskProgressPanelBase({
   lines,
   subagents = [],
   stall = null,
@@ -586,18 +586,6 @@ export function TaskProgressPanel({
           <Chevron className="task-progress-chevron" />
         </button>
       </div>
-      {/* A folded card still answers "what is the run doing?": while a run is in flight the
-          step the dot marks rides under the band, so the reader never has to unfold the card
-          to see the current step. */}
-      {!expanded && runActive && currentStep && (
-        <div className="task-progress-current" title={currentStep}>
-          <span className="task-progress-mark is-dot" aria-hidden="true" />
-          <span className="task-progress-current-copy">{currentStep}</span>
-          {/* Folding the card must not take the two numbers away: the strip marks the same step
-              the row's dot marks, so it wears the same staleness badge. */}
-          {stale && <StalenessBadge stale={stale} />}
-        </div>
-      )}
       {/* Everything under the header band is padded by this box: the band itself runs
           edge to edge so its plate carries the card's radius. */}
       <div className="task-progress-content">
@@ -610,6 +598,28 @@ export function TaskProgressPanel({
             — as this card used to — is a collapse that jumps, and unmounting a draft on Cancel is
             the same jump on the way out. */}
         <div className="task-progress-swap">
+          {/* A folded card still answers "what is the run doing?": while a run is in flight the
+              step the dot marks rides under the band. The strip is the swap's SECOND track, mounted
+              whenever the plan has an active row: expand/collapse and run start/stop flip a class,
+              they never unmount it. Mounting it conditionally — as this card used to — removed 26px
+              in one frame exactly when the rows track began animating, so the band dipped and rose
+              mid-gesture and the composer spacer chased the flap. */}
+          {currentStep && (
+            <div
+              className={`task-progress-body task-progress-current-fold${!expanded && runActive ? " is-open" : ""}`}
+              inert={!expanded && runActive ? undefined : true}
+            >
+              <div className="task-progress-body-inner">
+                <div className="task-progress-current" title={currentStep}>
+                  <span className="task-progress-mark task-progress-current-mark" aria-hidden="true" />
+                  <span className="task-progress-current-copy">{currentStep}</span>
+                  {/* Folding the card must not take the two numbers away: the strip marks the same
+                      step the row's dot marks, so it wears the same staleness badge. */}
+                  {stale && <StalenessBadge stale={stale} />}
+                </div>
+              </div>
+            </div>
+          )}
           <div className={`task-progress-body${expanded && !editing ? " is-open" : ""}`} inert={!expanded || editing}>
             <div className="task-progress-body-inner">
               {/* Nothing to show is a state with words. The way to start a plan is the header's
@@ -680,3 +690,12 @@ export function TaskProgressPanel({
     </section>
   );
 }
+
+/**
+ * The composer band lives inside the conversation page, and the page re-renders on every streamed
+ * token. The card answers the PLAN, the subagent list, the stall and the run — none of which move
+ * per token — so the plan/subagent scans and the row trees re-rendered thousands of times per
+ * reply for nothing. The chat page keeps the prop references stable (the plan lines and the
+ * subagent list are memoized at the source); this memo is the second half of that pair.
+ */
+export const TaskProgressPanel = memo(TaskProgressPanelBase);
