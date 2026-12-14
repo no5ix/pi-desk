@@ -405,7 +405,7 @@ export interface SupervisorBackgroundTaskFacts {
 export interface SupervisorSubagentRunFact {
   subagentSessionId: string;
   startAt: number | null;
-  waitingMs: number;
+  waitingMs: number | null;
   reportPending: boolean;
   profile: string | null;
   description: string | null;
