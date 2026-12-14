@@ -329,6 +329,8 @@ export function createTaskTrackerExtension(): InlineExtension {
 
       pi.registerTool(defineTool({
         name: "update_plan",
+        // Plan mutations must be callable directly by the model, never through codemode.
+        exposure: "model-only",
         label: "Update task plan",
         description: "Create or replace the complete model-authored plan for the current request. Call at the beginning of every request, including simple one-step requests; pi-desk never creates a starter plan or changes task statuses on your behalf. Send the complete list each time and set statuses explicitly to reflect what you have actually done. Pending tasks remain pending unless you explicitly change them. Preserve blocked tasks until their blockers are resolved. The tasks list may be an array of task objects or that array as a JSON string.",
         parameters: Type.Object({
@@ -365,6 +367,8 @@ export function createTaskTrackerExtension(): InlineExtension {
 
       pi.registerTool(defineTool({
         name: "advance_task",
+        // Plan mutations must be callable directly by the model, never through codemode.
+        exposure: "model-only",
         label: "Advance task progress",
         description: "Call immediately after the current in-progress task is finished and verified, before beginning the next task. ALWAYS call it again after the final task is finished and verified; the plan is complete only when this call succeeds and every task is marked completed. Marks the active task completed and activates the next pending task in plan order. This is the lightweight progress checkpoint; use update_plan only when the task list itself needs to change. Never infer completion from an agent stop or from delegated work that has not been reviewed and integrated.",
         parameters: Type.Object({}),
@@ -410,6 +414,8 @@ export function createTaskTrackerExtension(): InlineExtension {
 
       pi.registerTool(defineTool({
         name: "clear_plan",
+        // Plan mutations must be callable directly by the model, never through codemode.
+        exposure: "model-only",
         label: "Clear task plan",
         description: "Explicitly remove the current plan when it no longer applies to the current request and no plan should remain visible. This is a model decision; pi-desk never clears a plan automatically. Do not use this merely because a run finishes.",
         parameters: Type.Object({}),
