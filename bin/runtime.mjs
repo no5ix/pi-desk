@@ -38,8 +38,8 @@ import { formatBytes, formatDuration, memoryEnvSummary } from "../lib/runtime-me
 export const RUNTIME_SUBDIR = "pi-desk";
 export const RUNTIME_DIR_NAME = "runtime";
 const SUPERVISOR_FILE = "supervisor.json";
-const LOG_MAX_BYTES = 2 * 1024 * 1024;
-const LOG_KEEP_BYTES = 1024 * 1024;
+export const LOG_MAX_BYTES = 2 * 1024 * 1024;
+export const LOG_KEEP_BYTES = 1024 * 1024;
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, "..");
@@ -117,6 +117,40 @@ function writeJson(path, value) {
 /** One runtime's log file. Every runtime has its own; nothing shares a log. */
 export function runtimeLogPath(cwd, env = process.env) {
   return join(runtimeStateDir(env), `runtime-${runtimeKeyFor(cwd)}.log`);
+}
+
+/**
+ * The Next.js server's own log, keyed by the same checkout as the runtime's.
+ *
+ * The gateway starts a web launcher (`scripts/dev-server.mjs` / `scripts/start-server.mjs`) and
+ * the launcher starts `next` with inherited stdio (runtime/gateway.ts's `nextLauncherSpawn`). A
+ * foreground runtime's stdio is the terminal, so the server's words went to the terminal; a
+ * `--bg` runtime's stdio is `runtimeLogPath`, so every Next.js line landed in the runtime's log
+ * beside its own, with nothing naming it. The server gets a file of its own,
+ * `next-<checkout key>.log`, in the same state directory.
+ *
+ * `PI_WEB_NEXT_LOG` moves the file; `PI_WEB_NEXT_LOG=off` declines it and the server's stdio
+ * stays inherited exactly as before.
+ */
+export function nextServerLogPath(cwd, env = process.env) {
+  const explicit = env.PI_WEB_NEXT_LOG;
+  if (explicit === "off" || explicit === "0") return null;
+  if (explicit) return resolve(explicit);
+  return join(runtimeStateDir(env), `next-${runtimeKeyFor(cwd)}.log`);
+}
+
+/**
+ * Open the server's log for append at the runtime log's rotation bound, returning
+ * `{ path, fd }` (null when the log is declined). A launcher with no terminal hands the fd
+ * straight to `next`; a launcher attached to one streams into it and forwards the same bytes
+ * to the terminal (bin/server-log.js).
+ */
+export function openNextServerLog(cwd, env = process.env) {
+  const logPath = nextServerLogPath(cwd, env);
+  if (!logPath) return null;
+  mkdirSync(dirname(logPath), { recursive: true, mode: 0o700 });
+  rotateLogFile(logPath);
+  return { path: logPath, fd: openSync(logPath, "a") };
 }
 
 export function readEndpointRecord(cwd, env = process.env) {
@@ -392,10 +426,17 @@ async function startDetachedRuntime({ cwd, env, logPath, timeoutMs, probe, detac
   throw new Error(`the runtime did not become ready within ${String(timeoutMs)}ms (${lastReason}). Its log: ${logPath}`);
 }
 
-function rotateLogFile(logPath) {
+/**
+ * Keep a log bounded in place: past `maxBytes`, the file becomes a marker plus its last
+ * `keepBytes`. The runtime's log and the Next.js server's log (bin/server-log.js) share this
+ * one rule, and a writer that holds the file open keeps appending after the rewrite.
+ */
+export function rotateLogFile(logPath, options = {}) {
+  const maxBytes = options.maxBytes ?? LOG_MAX_BYTES;
+  const keepBytes = options.keepBytes ?? LOG_KEEP_BYTES;
   try {
-    if (statSync(logPath).size <= LOG_MAX_BYTES) return;
-    const tail = readFileSync(logPath, "utf8").slice(-LOG_KEEP_BYTES);
+    if (statSync(logPath).size <= maxBytes) return;
+    const tail = readFileSync(logPath, "utf8").slice(-keepBytes);
     writeFileSync(logPath, `… rotated …\n${tail}`, "utf8");
   } catch {
     // A log that cannot be rotated is not a reason to refuse to start.
@@ -470,6 +511,7 @@ export async function runtimeStatus(options = {}) {
         : "no runtime endpoint record",
       socketPath: runtimeSocketPath(cwd, env),
       logPath: runtimeLogPath(cwd, env),
+      nextLogPath: nextServerLogPath(cwd, env),
     };
   }
   if (!probe.live) {
@@ -483,6 +525,7 @@ export async function runtimeStatus(options = {}) {
         : probe.reason,
       record,
       logPath: runtimeLogPath(cwd, env),
+      nextLogPath: nextServerLogPath(cwd, env),
       supervisor: entry,
     };
   }
@@ -508,6 +551,7 @@ export async function runtimeStatus(options = {}) {
     ...(memory ? { memory } : {}),
     supervisor: entry,
     logPath: runtimeLogPath(cwd, env),
+    nextLogPath: nextServerLogPath(cwd, env),
     endpointPath: runtimeEndpointPath(cwd, env),
   };
 }
@@ -809,7 +853,7 @@ function report(args, value) {
     return;
   }
   if (value?.running === false) {
-    process.stdout.write(`Pi SDK runtime: not running (${value.reason})\n  log: ${value.logPath}\n`);
+    process.stdout.write(`Pi SDK runtime: not running (${value.reason})\n  log: ${value.logPath}\n  next log: ${value.nextLogPath ?? "off (PI_WEB_NEXT_LOG=off)"}\n`);
     return;
   }
   if (value?.running) {
@@ -821,6 +865,7 @@ function report(args, value) {
       `  protocol     ${String(value.record.protocol)}`,
       `  endpoint     ${value.endpointPath}`,
       `  log          ${value.logPath}`,
+      `  next log     ${value.nextLogPath ?? "off (PI_WEB_NEXT_LOG=off)"}`,
       `  sessions     ${String(info.sessions ?? 0)} running, ${String(info.agentSessions ?? 0)} loaded`,
       `  mcp children ${String(info.mcpProcesses ?? 0)}, tool calls ${String(info.activeToolCalls ?? 0)}`,
       ...(value.installDrift

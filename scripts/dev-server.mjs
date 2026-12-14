@@ -18,7 +18,7 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
-import { ensureRuntime, runtimeLaunchLine, stopRuntime } from "../bin/runtime.mjs";
+import { ensureRuntime, runtimeLaunchLine, stopRuntime, openNextServerLog, LOG_MAX_BYTES, LOG_KEEP_BYTES } from "../bin/runtime.mjs";
 
 const require = createRequire(import.meta.url);
 const { getNextNodeArgs } = require("../bin/pi-web-node-args.js");
@@ -27,6 +27,7 @@ const { resolveNextBin } = require("../bin/next-launch.js");
 const { wireChildProcessLifecycle, createTerminationSignalGate, spawnOwnedChildProcess, shutdownChild } = require("../bin/process-lifecycle.js");
 const { startParentDeathWatch } = require("../bin/parent-death-watch.js");
 const { applyDevEnvDefaults, applyServerMemoryEnv, maxOldSpaceMb } = require("../bin/server-flags.js");
+const { planNextServerStdio, createNextLogWriter, attachNextLogTee, serverLogLaunchLine } = require("../bin/server-log.js");
 
 const pkgDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -117,10 +118,15 @@ try {
   fail(error instanceof Error ? error.message : String(error));
 }
 applyDevDistDir(env, port);
+// The server's own log on disk, opened before the child exists so a spawn failure is written
+// to a file that already has a name. bin/server-log.js decides the shape (fd for a detached
+// gateway, tee for a terminal); PI_WEB_NEXT_LOG moves the file and =off declines it.
+const serverLog = openNextServerLog(pkgDir, process.env);
 console.log(
   `[pi-web] dev server port: ${port} · `
   + (requestedPort ? "as requested" : "first free port from 30141")
   + ` · Next output: ${env.PI_WEB_DEV_DIST_DIR}`
+  + ` · ${serverLogLaunchLine(serverLog)}`
   + " · -p / --port / PI_WEB_PORT override",
 );
 
@@ -139,19 +145,26 @@ const nextArgs = ["dev", "-H", "127.0.0.1", ...stripPortArguments(nextArgsFromCl
 // `lib/agent-runtime-state.ts`, so it is visible in the app instead of being a
 // missing session in the sidebar.
 function startNext() {
+  // A dev restart gets a fresh tee, so the old writer closes with the old child.
   // A child of its own process group (POSIX), so the shutdown ladder reaches the
   // server `next dev` forks under itself, not only the CLI process spawned here.
-  return spawnOwnedChildProcess(
+  const plan = planNextServerStdio({ log: serverLog, isTTY: Boolean(process.stdout.isTTY), env });
+  const child = spawnOwnedChildProcess(
     process.execPath,
     getNextNodeArgs(nextBin, nextArgs),
     {
       cwd: pkgDir,
-      // Inherited, not piped: `next dev` writes its ready line, its progress and
-      // its notices to a terminal, and nothing here has to read them.
-      stdio: "inherit",
-      env,
+      // The server's words go to a file *and* to this launcher's stdout/stderr: a terminal, a
+      // pipe, the gateway's log and a test that reads Next's own lines all keep what they read
+      // today. bin/server-log.js; `PI_WEB_NEXT_LOG=off` leaves the plain inherited stdio.
+      stdio: plan.stdio,
+      env: plan.env,
     },
   );
+  if (plan.mode === "tee") {
+    attachNextLogTee(child, createNextLogWriter(serverLog, { maxBytes: LOG_MAX_BYTES, keepBytes: LOG_KEEP_BYTES }));
+  }
+  return child;
 }
 const lifecycle = wireChildProcessLifecycle(startNext(), process, undefined, console.error, { restart: startNext });
 // The child exists and is supervised: from this call it owns shutdown, and a

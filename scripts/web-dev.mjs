@@ -3,7 +3,7 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
-import { ensureRuntime, runtimeLaunchLine } from "../bin/runtime.mjs";
+import { ensureRuntime, runtimeLaunchLine, openNextServerLog, LOG_MAX_BYTES, LOG_KEEP_BYTES } from "../bin/runtime.mjs";
 
 const require = createRequire(import.meta.url);
 const { getHelpText, parseLaunchOptions } = require("../bin/pi-web-options.js");
@@ -13,6 +13,7 @@ const { resolveNextBin } = require("../bin/next-launch.js");
 const { wireChildProcessLifecycle } = require("../bin/process-lifecycle.js");
 const { attachReadyHandoff, shouldOpenBrowser } = require("../lib/browser-open.js");
 const { applyDevEnvDefaults, applyServerMemoryEnv } = require("../bin/server-flags.js");
+const { planNextServerStdio, createNextLogWriter, attachNextLogTee, serverLogLaunchLine } = require("../bin/server-log.js");
 
 const pkgDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const loopbackHosts = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
@@ -70,10 +71,14 @@ const env = applyDevDistDir(applyDevEnvDefaults(applyServerMemoryEnv({
   PI_WEB_VERBOSE: launchOptions.verbose ? "1" : "0",
 }, "dev")), port);
 
+// The server's own log on disk (bin/server-log.js): tee into it while a terminal watches,
+// write straight into it when there is no terminal. PI_WEB_NEXT_LOG moves it, =off declines it.
+const serverLog = openNextServerLog(pkgDir, process.env);
 console.log(
   `[pi-web] dev server port: ${port} · `
   + (requestedPort ? "as requested" : "first free port from 30141")
   + ` · Next output: ${env.PI_WEB_DEV_DIST_DIR}`
+  + ` · ${serverLogLaunchLine(serverLog)}`
   + " · -p / --port / PI_WEB_PORT override",
 );
 
@@ -93,25 +98,37 @@ if (!scriptArgs.includes("--no-runtime")) {
 }
 
 function startNext() {
-  return spawn(
+  const plan = planNextServerStdio({ log: serverLog, isTTY: Boolean(process.stdout.isTTY), env });
+  const child = spawn(
     process.execPath,
     getNextNodeArgs(nextBin, ["dev", "-H", "127.0.0.1", "-p", port]),
     {
       cwd: pkgDir,
-      stdio: ["inherit", "pipe", "inherit"],
+      // stdout was already a pipe (the ready handoff below reads it), so the tee costs nothing
+      // here: every chunk goes to the launcher's own streams and to the disk log. A declined log
+      // (`PI_WEB_NEXT_LOG=off`) restores the shape this file had before: stdout piped, stderr inherited.
+      stdio: plan.mode === "tee" ? plan.stdio : ["inherit", "pipe", "inherit"],
       // The capped heap and the shorter dev session warm-keeping, the same as
       // `npm run dev`: every dev entry point must run under one ceiling, so a
       // measured number means the same thing in both. bin/server-flags.js.
-      env,
+      env: plan.env,
     },
   );
+  if (plan.mode === "tee") {
+    attachNextLogTee(child, createNextLogWriter(serverLog, { maxBytes: LOG_MAX_BYTES, keepBytes: LOG_KEEP_BYTES }));
+  }
+  return child;
 }
 const child = startNext();
 
-attachReadyHandoff(child.stdout, {
-  port,
-  wantOpen: launchOptions.openBrowser && shouldOpenBrowser(process.env),
-});
+// Only when the child's stdout is a stream this process can read: with the log declined and
+// stdio inherited, the URL line comes from the server itself, not from this launcher.
+if (child.stdout) {
+  attachReadyHandoff(child.stdout, {
+    port,
+    wantOpen: launchOptions.openBrowser && shouldOpenBrowser(process.env),
+  });
+}
 // A dev server that asks to restart (exit 77) gets a new process here. The ready
 // handoff is attached to the first child only: its job is to open the browser
 // once, and a restart must not open a second window.

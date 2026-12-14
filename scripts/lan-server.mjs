@@ -6,7 +6,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { ensureRuntime, runtimeLaunchLine } from "../bin/runtime.mjs";
+import { ensureRuntime, runtimeLaunchLine, openNextServerLog, LOG_MAX_BYTES, LOG_KEEP_BYTES } from "../bin/runtime.mjs";
 
 const require = createRequire(import.meta.url);
 const { checkNetworkExposure } = require("../bin/network-exposure-warning.js");
@@ -15,6 +15,7 @@ const { readPortArgument, stripPortArguments, resolveServerPort, applyDevDistDir
 const { resolveNextBin } = require("../bin/next-launch.js");
 const { wireChildProcessLifecycle } = require("../bin/process-lifecycle.js");
 const { applyDevEnvDefaults, applyServerMemoryEnv } = require("../bin/server-flags.js");
+const { planNextServerStdio, createNextLogWriter, attachNextLogTee, serverLogLaunchLine } = require("../bin/server-log.js");
 
 const HOSTNAME = "0.0.0.0";
 const mode = process.argv[2];
@@ -69,9 +70,13 @@ if (!scriptArgs.includes("--no-runtime")) {
   }
 }
 
+// A server on 0.0.0.0 is the one whose failures are worth a file: nobody is watching the
+// terminal when the machine that reaches it is a phone. bin/server-log.js.
+const serverLog = openNextServerLog(root, process.env);
 console.log(
   `[pi-web] LAN ${mode} server port: ${port} · `
   + (requestedPort ? "as requested" : "first free port from 30141")
+  + ` · ${serverLogLaunchLine(serverLog)}`
   + " · -p / --port / PI_WEB_PORT override",
 );
 
@@ -89,11 +94,18 @@ if (mode === "dev") {
   applyDevDistDir(env, port);
 }
 function startNext() {
-  return spawn(process.execPath, [nextBin, mode, "-H", HOSTNAME, ...stripPortArguments(scriptArgs), ...keepAlive, "-p", port], {
+  // Same rule as every other launcher: the server's words are tee'd - to this launcher's
+  // stdout/stderr and to `next-<checkout key>.log`. bin/server-log.js.
+  const plan = planNextServerStdio({ log: serverLog, isTTY: Boolean(process.stdout.isTTY), env });
+  const child = spawn(process.execPath, [nextBin, mode, "-H", HOSTNAME, ...stripPortArguments(scriptArgs), ...keepAlive, "-p", port], {
     cwd: root,
-    stdio: "inherit",
-    env,
+    stdio: plan.stdio,
+    env: plan.env,
   });
+  if (plan.mode === "tee") {
+    attachNextLogTee(child, createNextLogWriter(serverLog, { maxBytes: LOG_MAX_BYTES, keepBytes: LOG_KEEP_BYTES }));
+  }
+  return child;
 }
 // A server that asks to restart gets a new process on the same port, up to the
 // restart budget (bin/process-lifecycle.js).

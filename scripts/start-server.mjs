@@ -4,7 +4,7 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
-import { ensureRuntime, runtimeLaunchLine, stopRuntime } from "../bin/runtime.mjs";
+import { ensureRuntime, runtimeLaunchLine, stopRuntime, openNextServerLog, LOG_MAX_BYTES, LOG_KEEP_BYTES } from "../bin/runtime.mjs";
 
 const require = createRequire(import.meta.url);
 const { readPortArgument, stripPortArguments, resolveServerPort } = require("../bin/worktree-port.js");
@@ -13,6 +13,7 @@ const { keepAliveArgs } = require("../bin/keep-alive.js");
 const { wireChildProcessLifecycle, createTerminationSignalGate, spawnOwnedChildProcess, shutdownChild } = require("../bin/process-lifecycle.js");
 const { startParentDeathWatch } = require("../bin/parent-death-watch.js");
 const { applyServerMemoryEnv } = require("../bin/server-flags.js");
+const { planNextServerStdio, createNextLogWriter, attachNextLogTee, serverLogLaunchLine } = require("../bin/server-log.js");
 
 const pkgDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -43,9 +44,14 @@ try {
 } catch (error) {
   fail(error instanceof Error ? error.message : String(error));
 }
+// The server's own log on disk, before the child exists. bin/server-log.js decides the shape:
+// the log's fd when this launcher has no terminal, a tee (terminal + file) when it has one, so
+// `npm start` in Terminal.app keeps printing every error it prints today.
+const serverLog = openNextServerLog(pkgDir, process.env);
 console.log(
   `[pi-web] production server port: ${port} · `
   + (requestedPort ? "as requested" : "first free port from 30141")
+  + ` · ${serverLogLaunchLine(serverLog)}`
   + " · -p / --port / PI_WEB_PORT override",
 );
 
@@ -109,17 +115,27 @@ const nextArgs = [
 function startNext() {
   // A child of its own process group (POSIX), so the shutdown ladder reaches the
   // processes the server forks under itself, not only the CLI process spawned here.
-  return spawnOwnedChildProcess(
+  // The heap ceiling every entry point sets (bin/server-flags.js): the server keeps every
+  // loaded session's transcript in this one process.
+  const serverEnv = applyServerMemoryEnv({ ...process.env }, "start");
+  const plan = planNextServerStdio({ log: serverLog, isTTY: Boolean(process.stdout.isTTY), env: serverEnv });
+  const child = spawnOwnedChildProcess(
     process.execPath,
     [nextBin, ...nextArgs],
     {
       cwd: pkgDir,
-      stdio: "inherit",
-      // The heap ceiling every entry point sets (bin/server-flags.js): the server keeps every
-      // loaded session's transcript in this one process.
-      env: applyServerMemoryEnv({ ...process.env }, "start"),
+      // `npm start` in Terminal.app keeps printing every error it prints today - the tee
+      // forwards each byte - and the same bytes land in `next-<checkout key>.log`, so the
+      // 3 a.m. crash is readable after the window closes. PI_WEB_NEXT_LOG moves the file;
+      // PI_WEB_NEXT_LOG=off leaves the plain inherited stdio of before. bin/server-log.js.
+      stdio: plan.stdio,
+      env: plan.env,
     },
   );
+  if (plan.mode === "tee") {
+    attachNextLogTee(child, createNextLogWriter(serverLog, { maxBytes: LOG_MAX_BYTES, keepBytes: LOG_KEEP_BYTES }));
+  }
+  return child;
 }
 // A production server that exits with Next's restart code gets a new process from
 // this launcher: the published app stays reachable on the same port, and a server

@@ -15,7 +15,7 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { Server } from "node:net";
@@ -40,6 +40,10 @@ const LAUNCHER_FILES = [
   // Node's ESM resolver - `Cannot find module …/bin/runtime.mjs` - which is exactly the loader stack
   // the "no installed dependencies" test exists to catch, arriving for the wrong reason.
   "bin/runtime.mjs",
+  // Every launcher requires the Next-log helper at module scope (bin/server-log.js): the
+  // child's stdio plan, the tee, the rotation. Same rule as bin/runtime.mjs above - leave it
+  // out and every launcher test dies in the loader for the wrong reason.
+  "bin/server-log.js",
   "lib/runtime-install-stamp.mjs",
   "lib/runtime-memory-settings.mjs",
   "scripts/dev-server.mjs",
@@ -81,6 +85,10 @@ function npm(dir, script, spelling) {
   }
   delete env.PI_WEB_PORT;
   delete env.PORT;
+  // The launcher tees `next`'s stdout/stderr to a disk log (bin/server-log.js). Point it inside the
+  // fixture: the test's stdout keeps every byte (that is what nextArgv reads), the file lands
+  // where the fixture cleans it, and nothing is written to the developer's real state directory.
+  env.PI_WEB_NEXT_LOG = path.join(dir, "next-server.log");
   return spawnSync(npmBin, ["run", script, ...(spelling.length ? spelling : [])], {
     cwd: dir,
     encoding: "utf8",
@@ -124,7 +132,12 @@ test("npm run dev -p / -port / --port reaches next as one -p", async (t) => {
     assert.deepEqual(argv.filter((arg) => /^\d+$/.test(arg) && arg !== "30166"), [],
       `${label} leaves a bare number for next to read as a project directory`);
     assert.match(result.stdout, /dev server port: 30166 · as requested/);
+    assert.match(result.stdout, /Next log: .*next-server\.log/, `${label}: the banner names the file it writes`);
   }
+  // The tee's other half, end to end: the bytes the launcher printed for Next are in the file
+  // the launcher named on its own banner. bin/server-log.js.
+  const logged = await readFile(path.join(dir, "next-server.log"), "utf8");
+  assert.match(logged, /NEXT_ARGV=/, "the disk log carries the server's own lines");
 });
 
 test("npm start -p / -port reaches the production server with the keep-alive window", async (t) => {

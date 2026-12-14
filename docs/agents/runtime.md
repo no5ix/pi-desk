@@ -44,6 +44,29 @@ dev server, an HMR restart, and `next dev` exiting send it no signal. It writes 
 `<stateDir>/runtime-<key>.log` (a detached process has no terminal; the log is how an operator
 reads it, and it rotates at 2 MiB).
 
+The Next.js server has a log of its own beside it: `<stateDir>/next-<key>.log`. Every launcher
+(`scripts/dev-server.mjs`, `start-server.mjs`, `web-dev.mjs`, `lan-server.mjs`) tees the child's
+stdout and stderr — every byte goes to the launcher's own stdout/stderr **and** into the file
+(`bin/server-log.js`) — so `npm start` in Terminal.app still prints every error it printed,
+`npm run dev | tee log` still receives them, and the gateway a `--bg` runtime started has a file
+that names the server's lines instead of burying them in `runtime-<key>.log` beside memory lines.
+The tee is the only shape: handing the log's fd to the child is the cheaper answer and it is
+wrong, because the launcher's stdout is what a reader, a pipe, the gateway's log and the launcher
+tests read (measured with the fd shape: the port-launch fixture's fake Next went silent and its
+`NEXT_ARGV` assertion failed). Colours follow the reader — `FORCE_COLOR` is set for the child only
+when the launcher's stdout is a terminal, so a piped file stays plain text. The bound is the
+runtime log's (`LOG_MAX_BYTES` / `LOG_KEEP_BYTES`, passed by the launcher), and the tee rotates
+**through the fd** (truncate, marker, tail it has written): the stream buffers, so a disk-size
+check lags the bytes and never fires at a low bound. `PI_WEB_NEXT_LOG=<path>` moves the file,
+`PI_WEB_NEXT_LOG=off` declines it and the child keeps the inherited stdio of before;
+`npm run runtime:status` prints `next log …`, and every launcher's banner names the file it wrote.
+The packaged desktop app is a separate story: its shell writes `server.log` and `desktop.log`
+under the OS app log directory (`src-tauri/src/lib.rs`, opened by the "Open log directory"
+command), not here.
+
+`bin/server-log.test.mjs` pins the keying, the env switches, the plan (tee, never the fd), the
+rotation through the fd, the status line, and that every launcher source carries the tee.
+
 ### Who stops it: an agent's teardown
 
 The detachment that lets the runtime survive a web restart is also why an agent leaves one running.
