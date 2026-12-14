@@ -109,12 +109,4 @@ and when that id is the calling session's own it says so: the steered report is 
 transcript, not in a run record, and the ids to poll are the ones `create_subagent` returned
 (`withSubagentCandidates` lists this session's latest subagents).
 
-**A subagent ending notifies nothing.** A background report that *wakes* the parent is delivered
-as a custom message that starts a run, and that run announces no completion on any channel:
-`lib/subagent-report-runs.ts` marks the parent at the delivery, and
-`lib/rpc-manager.ts` consumes the mark at the run's end, which is where the one announcer
-(`lib/task-completion-server.ts`) decides to stay quiet. One mark is spent per run, so the run
-of a prompt the user typed is announced as usual, and the child session itself was already
-silent (`suppressCompletionNotifications` in `lib/rpc-manager.ts`). A report steered into a run
-that was already going marks nothing: that run is the user's own, and its end announces as
-usual. The report card in the chat is the notice.
+**The subagent's report turn is the job's end, and it notifies.** A background report that *wakes* the parent is delivered as a custom message that starts a run; `lib/subagent-report-runs.ts` marks the parent at the delivery and `lib/rpc-manager.ts` consumes the mark at the announcement. Run ends are silent while any subagent of the family is at work (the #1434 `hasUnsettledSubagentRun` gate), and the last report's turn — the parent answering the final report — is the end of the job the reader asked for: it is announced on every channel, speaking the whole job's span (the silenced mid-job ends record the job's start; `subagentJobStartedAt`, `lib/rpc-manager.ts`). Silencing exactly that last turn is what made subagent-driven tasks finish with no notification on any channel while plain tasks announced, the report "completion notifications are unreliable". The child session itself stays silent (`suppressCompletionNotifications` in `lib/rpc-manager.ts`); a report steered into a run that was already going marks nothing: that run is the user's own, and the #1434 gate is what decides its announcement. The report card in the chat remains where the report is read.

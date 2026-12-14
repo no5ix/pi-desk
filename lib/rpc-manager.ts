@@ -119,7 +119,7 @@ import {
 import { SIDE_SESSION_NAME, sideChatNameFrom } from "./session-family";
 import { promptTitleFromEntries } from "./session-prompt-title";
 import { createSubagentController, getLiveSubagentStatus, hasUnsettledSubagentRun, subagentWatchFacts } from "./subagent-runtime";
-import { takeSubagentReportRun } from "./subagent-report-runs";
+import { peekSubagentReportRuns, takeSubagentReportRun } from "./subagent-report-runs";
 import { isBuiltInSubagentsEnabled } from "./subagent-settings";
 import { generateSessionTitle } from "./session-title";
 import { isAutoTitleEnabled } from "./session-title-settings";
@@ -765,6 +765,17 @@ export class AgentSessionWrapper {
    * the app's frames have reported yet, and the run's own end is not the end of the job.
    */
   private runStartsBackgroundWork = false;
+  /**
+   * When the subagent job whose end the wrapper last owed an announcement for began.
+   *
+   * A run that ends while a subagent of this session is at work is mid-job and stays silent
+   * (#1434): the reports wake the parent's turns, and the last report's turn is the job's
+   * end. That turn's own span covers only its reading of the report, so the first silenced
+   * end of the job records its start here, and the announcement speaks the whole job's span.
+   * Cleared when the job is announced, when a Stop ends it, and when a prompt the reader
+   * sent starts a job with no subagent at work.
+   */
+  private subagentJobStartedAt: number | null = null;
   // Set once this wrapper has named the session, or found it already named.
   private autoTitleSettled = false;
   private retrying = false;
@@ -1615,6 +1626,13 @@ export class AgentSessionWrapper {
         this.postRunCompactionGuard = false;
         this.runStartedAt ??= Date.now();
         this.runStartsBackgroundWork = false;
+        // A prompt the reader sent with no subagent at work starts a new job: the start kept
+        // for an earlier job is history. A report's wake carries the mark
+        // (lib/subagent-report-runs.ts) and keeps the job's start, so the announcement of the
+        // last report's turn speaks from the job's beginning, not from this turn.
+        if (!hasUnsettledSubagentRun(this.sessionId) && !peekSubagentReportRuns().includes(this.sessionId)) {
+          this.subagentJobStartedAt = null;
+        }
         this.lastRunAborted = false;
         // A run starts its own silence clock and forgets the last run's stall, so a
         // recovered session can be noticed, and stopped, all over again.
@@ -1820,15 +1838,29 @@ export class AgentSessionWrapper {
       return;
     }
     // A subagent of this session is still at work: each report starts a run here, and the run
-    // after the last one is the end of the task (#1434).
-    if (hasUnsettledSubagentRun(this.sessionId)) return;
+    // after the last one is the end of the task (#1434). The job's start is kept, so the
+    // announcement of that last end speaks the whole job's span, not the last turn's.
+    if (hasUnsettledSubagentRun(this.sessionId)) {
+      this.subagentJobStartedAt ??= runStartedAt ?? finishedAt;
+      return;
+    }
     this.autoTitleAfterRun();
     recordRecentRunOutcome(this.sessionId, this.lastFinishedRun);
+    // A run woken by a subagent's report is the parent's answer to that report. The subagent's
+    // own ending announces nothing — the child's wrapper is suppressed, and lib/subagent-runtime.ts
+    // marks the parent's woken run at delivery — and with every subagent settled (the gate
+    // above), this end is the end of the job the reader asked for. It is announced like any
+    // other finished task; swallowing it here is what made subagent-driven tasks finish
+    // silently on every channel. The mark is consumed here so the announcement carries the
+    // job's span: runs that ended silenced mid-job recorded its start.
+    const reportRun = takeSubagentReportRun(this.sessionId);
+    const announceStartedAt = reportRun ? (this.subagentJobStartedAt ?? runStartedAt) : runStartedAt;
+    this.subagentJobStartedAt = null;
     // A stopped run still reports its "aborted" outcome; listeners decide what to announce.
     try {
       this.onAgentRunComplete?.(
         this.sessionId,
-        withRunSpan(this.lastRunOutcome, runStartedAt, finishedAt),
+        withRunSpan(this.lastRunOutcome, announceStartedAt, finishedAt),
         this.localRunRequestedAt,
         backgroundWorkStarted,
       );
@@ -6647,11 +6679,12 @@ export async function startRpcSession(
         // The live session knows its own name, and a nameless session titles itself by its
         // first prompt, straight out of its own entries (the sidebar's rule).
         const sessionName = getRpcSessionNotificationTitle(inner);
-        // A run started by a subagent's report is that subagent's ending, and a subagent
-        // finishing announces nothing: the user asked for no notice when one ends. The mark
-        // is set at the delivery and consumed here, so a run of a prompt the user typed is
-        // announced as usual (lib/subagent-runtime.ts).
-        if (takeSubagentReportRun(completedSessionId)) return;
+        // A subagent's own session is silent (its wrapper carries `suppressCompletionNotifications`),
+        // and the parent's run woken by a report is the parent's answer: the wrapper consumes the
+        // report mark and announces that run when every subagent has settled (the #1434 gate, and
+        // `notifyAgentRunComplete`). Returning here for a marked run was what left a subagent-driven
+        // task's end unannounced on every channel — the run that ends the job is precisely the run
+        // that answers the last report (lib/subagent-runtime.ts, lib/subagent-report-runs.ts).
         // One sender for every channel that needs no page: the phone push, the ntfy
         // message, the Mac's Notification Center row. Announced once per run, and never
         // for a run this process is only catching up on, nor for a run the user stopped

@@ -1362,9 +1362,11 @@ export function createSubagentController(
     }
     if (takeResultConsumed(run)) return;
     if (!parent.isAlive()) throw new Error(`Parent session is no longer available: ${run.parentSessionId}`);
-    // This delivery starts the parent's next run, and that run's end is this subagent's
-    // ending. Marked here so the announcement of that run is skipped (see `takeSubagentReportRun`).
-    // A report steered into a run that was already going starts nothing, so it marks nothing.
+    // This delivery starts the parent's next run, and that run is the parent answering this
+    // report. Marked here so the wrapper knows the run it announces (the #1434 gate keeps it
+    // silent while siblings work, and the last report's turn ends the job) and speaks the whole
+    // job's span (see `takeSubagentReportRun`, lib/rpc-manager.ts). A report steered into a run
+    // that was already going starts nothing, so it marks nothing.
     markSubagentReportRun(run.parentSessionId);
     const delivery = parent.inner.sendCustomMessage(parentNotificationMessage(run), { deliverAs: "followUp", triggerTurn: true });
     // pi starts the turn before its first await, and resolves only once that turn settled. From
