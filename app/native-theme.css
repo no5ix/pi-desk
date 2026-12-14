@@ -8026,6 +8026,9 @@ html.dark {
     box-shadow: none;
     animation: none;
   }
+  .settings-dialog-header {
+    border-bottom: 0;
+  }
 }
 
 /* macOS (and GNOME, which draws the same kind): a filled track with a white,
@@ -20465,24 +20468,12 @@ button.custom-message-header {
   background: color-mix(in srgb, var(--surface) 88%, transparent);
 }
 
-/* Settings on a phone: a list of rows, iOS-style. The separator begins under the
-   label's first letter, and no row carries a line under its icon; the group's
-   last row ends without one. Upstream draws a full-width `border-bottom`
-   (settings.css is byte-identical), so the zero is named here. */
+/* Settings on a phone: a list of rows, iOS-style, with no divider lines at
+   all — the rows' height carries the separation. Upstream draws a full-width
+   `border-bottom` on each row (settings.css is byte-identical), so the zero
+   is named here. */
 .settings-phone-home-item {
-  position: relative;
   border-bottom: 0;
-}
-
-.settings-phone-home-item:not(:last-child)::after {
-  content: "";
-  position: absolute;
-  /* 18px of row padding + a 20px icon + the row's 14px gap: the label's ink. */
-  left: 52px;
-  right: 0;
-  bottom: 0;
-  height: 1px;
-  background: var(--separator);
 }
 
 /* The composer's lift, when the keyboard raises it.
