@@ -1045,14 +1045,25 @@ None of the 37 is Markdown, and none is this task's:
   `/thinking` route stays untouched), and the sidebar's project tree (rows sit inside groups
   that fold by default, so the treeitem opens them before a row is clicked). All three aligned
   to the fork's shape and pass live.
-- **OPEN — the browser sections' depth is not green yet.** Past the alignments above, the driver
-  stops at the branch-restoration section (`e2e/run.mjs` ~605): after More → Branches, the
-  "E2E alternate history branch" item does not appear within 30s. This fork hosts the branch
-  dropdown in the top bar (`components/AppShell.tsx` ~5501) behind `hasSessionBranches(branchTree)`;
-  what the More menu's click must do for a hosted dropdown on a freshly loaded LONG session is
-  the open question. The cure is one live UI investigation, not a weakening; CI's full driver
-  remains the whole-tree gate, and this task's changes strictly moved the driver from
-  "cannot start" to "deep in the browser sections".
+- **RESOLVED — the More → Branches dropdown.** The driver stopped at `e2e/run.mjs` ~605 because a
+  live, long session's branch rows were labeled by entry **type** ("message",
+  "thinking_level_change"), not by the branch prompts. Root cause chain, all fixed at
+  `96a45b96`: the runtime's flat tree wire dropped `branchPreview`/`compressedEntryIds`
+  (the labels died on the socket), `tree=summary` carried no role (turn vs transcript
+  system entry indistinguishable client-side), and the branch projection counted every
+  root/child as a branch (the runtime appends model/thinking leaves; a windowed read
+  hangs chains on system entries). Verified live: rows are
+  "U E2E alternate history branch" / "A +4999 E2E message 0001", the alternate click
+  restores the leaf, and the driver prints
+  "PASS: session reading offsets, collapsed process details, and cancelled branch
+  restoration".
+- **OPEN — the driver's next section: the file-panel HTML preview.** `e2e/run.mjs` ~619
+  (`e2e/file-panel.mjs:41`) opens the panel, clicks the fixture `.html` file, and waits
+  for the preview `iframe`; it never appears. The fork's panel file viewer is a
+  **mode** surface (`FileViewModeMenu`: Source / Edit / Preview, with the HTML preview's
+  auto-run and sandbox rules) where upstream auto-mounted the preview; the alignment is
+  one live investigation of the fork's open-a-file-to-preview flow (and its settings
+  switches), not a weakening. CI's full driver remains the whole-tree gate.
 - **RESOLVED — `app/api/agent/debug-route.integration.test.mjs`.** The two inherited failures
   were not the provider-env story first suspected: at this base the debug route *delegates* the
   live session registry, wrapper counts, the sessions list, and the live memory bucket to the

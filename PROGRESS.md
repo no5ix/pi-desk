@@ -5384,3 +5384,23 @@ Verification (targeted, per AGENTS section 3):
   LONG session, `e2e/run.mjs` ~605).
 - `scripts/e2e-server-env.test.mjs` 2/2. The runtime harness and both runtime sections were verified
   against the production desktop build (`.next-desktop`, `E2E_SERVER_MODE=start`).
+
+## Mission progress — part 6 (the branch subsystem on the runtime-separated wire)
+
+- The More → Branches dropdown of a live, long session labeled its rows by entry type.
+  Four defects, one chain, fixed at `96a45b96` with pins:
+  `flattenSessionTree`/`rebuildSessionTree` carry `branchPreview` and
+  `compressedEntryIds` (the wire had been dropping the projection's labels);
+  `tree=summary` carries the message role and nothing of the body;
+  `selectTopLevelBranches`/`hasSessionBranches` work over chains that hold a turn —
+  entry shape, summary role, or the contracted chain's preview — and transcript system
+  entries (window boundaries, appended model/thinking leaves) are transparent.
+- Live verification: the LONG session's dropdown rows are
+  "U E2E alternate history branch" / "A +4999 E2E message 0001"; the alternate click
+  switches the leaf; the driver's third section PASSes
+  ("session reading offsets, collapsed process details, and cancelled branch restoration").
+- Focused: BranchNavigator 18/18, session-tree-wire 8/8, project-tree 10/10, session-view 8/8;
+  tsc and eslint clean. `AppShell.topbar-branch.test.mjs` 13/18 — the same 5 pre-existing
+  source-pattern failures as at the base, on files this work does not touch.
+- The driver's next open section (file-panel HTML preview, `e2e/file-panel.mjs:41`) is recorded
+  in `BLOCKERS.md`.
