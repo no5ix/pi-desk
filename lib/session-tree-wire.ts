@@ -19,12 +19,18 @@
 //
 // Both directions are iterative and both are here, so the two halves of one format cannot drift.
 
+import type { BranchPreview } from "./types.ts";
+
 /** One node of the SDK's `getTree()` answer, structurally: what this module touches. */
 export interface SessionTreeWireNode {
   entry: { id: string; parentId?: string | null; timestamp?: string } & Record<string, unknown>;
   children: SessionTreeWireNode[];
   label?: string;
   labelTimestamp?: string;
+  /** Projection extras: the ids a contracted chain swallowed, and the bounded preview
+   *  of the chain's first message. Branch rows read both; the wire must carry them. */
+  compressedEntryIds?: string[];
+  branchPreview?: BranchPreview;
 }
 
 /** One node on the wire. `children` are entry ids, in the source's order. */
@@ -34,6 +40,8 @@ export interface FlatSessionTreeNode {
   children: string[];
   label?: string;
   labelTimestamp?: string;
+  compressedEntryIds?: string[];
+  branchPreview?: BranchPreview;
 }
 
 /**
@@ -66,6 +74,10 @@ export function flattenSessionTree(roots: readonly SessionTreeWireNode[]): FlatS
       children: childIds,
       ...(typeof node.label === "string" ? { label: node.label } : {}),
       ...(typeof node.labelTimestamp === "string" ? { labelTimestamp: node.labelTimestamp } : {}),
+      ...(Array.isArray(node.compressedEntryIds) && node.compressedEntryIds.length
+        ? { compressedEntryIds: node.compressedEntryIds }
+        : {}),
+      ...(node.branchPreview ? { branchPreview: node.branchPreview } : {}),
     });
 
     // Reverse, so the first child is the next one off the stack.
@@ -108,6 +120,10 @@ export function rebuildSessionTree(
       children: [],
       ...(typeof node.label === "string" ? { label: node.label } : {}),
       ...(typeof node.labelTimestamp === "string" ? { labelTimestamp: node.labelTimestamp } : {}),
+      ...(Array.isArray(node.compressedEntryIds) && node.compressedEntryIds.length
+        ? { compressedEntryIds: node.compressedEntryIds }
+        : {}),
+      ...(node.branchPreview ? { branchPreview: node.branchPreview } : {}),
     });
   }
 

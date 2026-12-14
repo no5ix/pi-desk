@@ -82,14 +82,47 @@ export function compressChain(node: SessionTreeNode): {
   return { node: current, skipped, branchPreview, labelEntry: labelEntry ?? current.entry };
 }
 
-// Top-level rows of the panel: with multiple roots (a branch was started from
-// the very first message) the roots themselves are the branches; otherwise the
-// children of the first branching node.
+// Transcript system entries (a read window's boundary row, usage and context-edit
+// lines, the model_change / thinking_level_change records the runtime appends) carry
+// turns, they never take one. In the branch UI they are transparent: a branch is a
+// chain that **holds** a user/assistant turn, and a chain of pure system entries is
+// never a row. `isMessageEntry` above is the same rule one level down (such an entry
+// never labels a branch); this is the rule at the level of the whole chain, and it
+// answers the `tree=summary` wire shape too — there the entry carries no body, only
+// `type` and the copied `role`, and the preview of the chain's first message.
+function entryIsTurn(entry: SessionEntry): boolean {
+  if (entry.type !== "message") return false;
+  if ("message" in entry) return isMessageEntry(entry);
+  const role = (entry as { role?: unknown }).role;
+  return typeof role === "string" && role !== "system";
+}
+
+function subtreeHasTurn(node: SessionTreeNode): boolean {
+  const stack: SessionTreeNode[] = [node];
+  while (stack.length > 0) {
+    const current = stack.pop()!;
+    if (entryIsTurn(current.entry)) return true;
+    // A contracted chain lives in compressedEntryIds, and its first message is the
+    // preview — a system entry that swallowed the whole rest of the session is a
+    // branch with thousands of turns, and the preview names them.
+    const preview = current.branchPreview;
+    if (preview?.role === "user" || preview?.role === "assistant") return true;
+    for (const child of current.children) stack.push(child);
+  }
+  return false;
+}
+
+// Top-level rows of the panel: with multiple turn-carrying roots (a branch was
+// started from the very first message) the roots themselves are the branches;
+// otherwise the children of the first branching node. Roots and children that hold
+// no turn (the system entries a windowed read hangs the window on, a leaf
+// thinking_level_change the runtime appended) are not branches and never rows.
 export function selectTopLevelBranches(tree: SessionTreeNode[]): SessionTreeNode[] {
-  if (tree.length > 1) return tree;
-  if (tree.length === 0) return [];
-  const first = compressChain(tree[0]).node;
-  return first.children.length > 1 ? first.children : [];
+  const roots = tree.filter(subtreeHasTurn);
+  if (roots.length > 1) return roots;
+  if (roots.length === 0) return [];
+  const first = compressChain(roots[0]).node;
+  return first.children.length > 1 ? first.children.filter(subtreeHasTurn) : [];
 }
 
 function getLabel(entry: SessionEntry): string {
@@ -115,9 +148,12 @@ function getLabel(entry: SessionEntry): string {
 // Does the tree have any branching at all? Iterative: a linear chain has no
 // branching but recursing over it would overflow the stack, so walk with a stack.
 export function hasSessionBranches(nodes: SessionTreeNode[]): boolean {
-  // Sessions branched from the very first message have multiple root nodes.
-  if (nodes.length > 1) return true;
-  const stack: SessionTreeNode[] = [...nodes];
+  // Sessions branched from the very first message have multiple root nodes — counted
+  // over the roots that hold a turn, so the system entries a windowed read sits on
+  // never read as a branch.
+  const roots = nodes.filter(subtreeHasTurn);
+  if (roots.length > 1) return true;
+  const stack: SessionTreeNode[] = [...roots];
   while (stack.length > 0) {
     const node = stack.pop()!;
     if (node.children.length > 1) return true;

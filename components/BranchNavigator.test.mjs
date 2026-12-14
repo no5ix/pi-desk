@@ -209,3 +209,58 @@ test("a locked navigator keeps the tree readable but offers no branch to switch 
   assert.equal((locked.match(/cursor:pointer/g) ?? []).length, 1);
   assert.equal((locked.match(/cursor:default/g) ?? []).length, 2);
 });
+
+test("branch rows ignore transcript system entries at the roots and the branch point", () => {
+  // The shape a windowed read serves for a long session: a transcript system boundary
+  // entry above the window's chains, and a bare thinking_level_change leaf the runtime
+  // appended at a turn. The conversation truly branched: a user leaf beside the chain.
+  const sys = (id) => ({ type: "message", id, parentId: null, timestamp: "t", message: { role: "system", content: "window boundary" } });
+  const think = (id) => ({ type: "thinking_level_change", id, parentId: null, timestamp: "t", thinkingLevel: "medium" });
+  const main = node(msg("e1", "user", "E2E message 0001"), [node(msg("a1", "assistant", "answer"))]);
+  const alt = node(msg("alt", "user", "E2E alternate history branch"));
+  const boundary = node(sys("sys1"), [main, alt, node(think("d1"))]);
+  assert.deepEqual(selectTopLevelBranches([boundary]).map((n) => n.entry.id), ["e1", "alt"]);
+  assert.equal(hasSessionBranches([boundary]), true);
+  // A tree of pure system entries — the roots a window sits on with no turns under
+  // them — is no branch at all, and none of them is a row.
+  const sysRoots = [node(sys("s1")), node(think("t1"))];
+  assert.deepEqual(selectTopLevelBranches(sysRoots), []);
+  assert.equal(hasSessionBranches(sysRoots), false);
+});
+
+test("the branch projection answers the tree=summary wire shape, roles only", () => {
+  // The summary wire carries no message body: entry {id, parentId, type, timestamp, role?}.
+  // A transcript system boundary sits above the window's chains, the runtime appended a
+  // bare thinking_level_change leaf; the chain beside it is the real branch.
+  const sum = (id, extra, children = []) => ({ entry: { id, parentId: null, type: "message", timestamp: "t", ...extra }, children });
+  const sysLeaf = (id) => ({ entry: { id, parentId: null, type: "thinking_level_change", timestamp: "t" }, children: [] });
+  const boundary = sum("sys", { role: "system" }, [sum("e1", { role: "user" }), sysLeaf("tlc")]);
+  assert.deepEqual(selectTopLevelBranches([boundary]).map((n) => n.entry.id), ["e1"]);
+  assert.equal(hasSessionBranches([boundary]), true);
+  // A pure system root beside the boundary is no second branch, and never a row.
+  assert.deepEqual(
+    selectTopLevelBranches([boundary, sysLeaf("t2")]).map((n) => n.entry.id),
+    ["e1"],
+  );
+  assert.equal(hasSessionBranches([sysLeaf("t1"), sysLeaf("t2")]), false);
+});
+
+test("a contracted chain behind a system entry is a branch: the preview names its turns", () => {
+  // The projection hangs the whole main chain on the thinking_level_change the runtime
+  // appended: children empty, thousands of ids in compressedEntryIds, the chain's first
+  // message in branchPreview. That chain is a branch, and its row must exist.
+  const sum = (id, extra, children = [], extras = {}) => ({
+    entry: { id, parentId: null, type: "message", timestamp: "t", ...extra },
+    children,
+    ...extras,
+  });
+  const thinkChain = {
+    entry: { id: "tlc", parentId: "e0", type: "thinking_level_change", timestamp: "t" },
+    children: [],
+    compressedEntryIds: ["e1", "e2", "e3"],
+    branchPreview: { role: "user", text: "E2E message 0001" },
+  };
+  const boundary = sum("sys", { role: "system" }, [sum("alt", { role: "user" }), thinkChain]);
+  assert.deepEqual(selectTopLevelBranches([boundary]).map((n) => n.entry.id), ["alt", "tlc"]);
+  assert.equal(hasSessionBranches([boundary]), true);
+});

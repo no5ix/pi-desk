@@ -19,6 +19,12 @@ export interface SummaryTreeNode {
     parentId: string | null;
     type: string;
     timestamp: string;
+    /**
+     * A message entry's role, kept (and only the role) so the branch UI can tell a
+     * turn from a transcript system entry — the summary's whole point is that no body
+     * crosses the wire, and the branch rows must label turns, never system entries.
+     */
+    role?: string;
   };
   children: SummaryTreeNode[];
   compressedEntryIds?: string[];
@@ -27,7 +33,7 @@ export interface SummaryTreeNode {
 
 /** Loose input shape: accepts the SDK tree as well as the projected tree. */
 interface SummaryInputNode {
-  entry: { id: string; type: string; parentId?: string | null; timestamp?: string };
+  entry: { id: string; type: string; parentId?: string | null; timestamp?: string; message?: unknown };
   children: SummaryInputNode[];
   compressedEntryIds?: string[];
   branchPreview?: BranchPreview;
@@ -59,6 +65,9 @@ export function toSummaryTree(nodes: readonly SummaryInputNode[]): SummaryTreeNo
         parentId: input.entry.parentId ?? null,
         type: input.entry.type,
         timestamp: input.entry.timestamp ?? "",
+        ...(isRecord(input.entry.message) && typeof input.entry.message.role === "string"
+          ? { role: input.entry.message.role }
+          : {}),
       },
       children: [],
       ...(input.compressedEntryIds?.length ? { compressedEntryIds: input.compressedEntryIds } : {}),
