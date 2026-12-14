@@ -733,7 +733,7 @@ interface SupervisionEntry {
    * the killed run — the abort the coordinator issued is what makes it — and a *later* aborted run end is
    * the reader's Stop, which takes the instruction back.
    */
-  pendingContinuation: { prompt: string; reason: string; at: number; claimed: boolean; sending?: boolean } | null;
+  pendingContinuation: { prompt: string; reason: string; at: number; claimed: boolean; sending?: boolean; watchTrigger?: SupervisorEvaluationTrigger } | null;
   /** How many of this conversation's runs have ended in this process. The stalled trigger stamps
    *  the number it saw; a stop whose number moved is ending a run the trigger never observed. */
   runEnds: number;
@@ -1455,6 +1455,26 @@ function armContinuationExpiry(
   });
 }
 
+function resumeWorkWatchAfterIntervention(
+  entry: SupervisionEntry,
+  env: SupervisorEnv,
+  trigger: SupervisorEvaluationTrigger | undefined,
+): void {
+  if (!trigger) return;
+  if (trigger.kind === "background_task" && entry.backgroundTaskWatch) {
+    entry.backgroundTaskWatch.escalated = false;
+    entry.backgroundTaskWatch.lastProgressAt = env.now();
+    noteWorkObservation(entry, env, BACKGROUND_TASK_WATCH, entry.backgroundTaskWatch.facts);
+  } else if (trigger.kind === "subagent_silent" && trigger.subagentSessionId) {
+    const watch = entry.subagentWatches.get(trigger.subagentSessionId);
+    if (watch) {
+      watch.escalated = false;
+      watch.lastProgressAt = env.now();
+      observeSubagentProgress(entry, env);
+    }
+  }
+}
+
 async function deliverPendingContinuation(
   entry: SupervisionEntry,
   env: SupervisorEnv,
@@ -1482,6 +1502,9 @@ async function deliverPendingContinuation(
   try {
     await host.send(pending.prompt);
     if (entry.pendingContinuation === pending) entry.pendingContinuation = null;
+    if (pending.reason === "the evaluator's instruction") {
+      resumeWorkWatchAfterIntervention(entry, env, pending.watchTrigger);
+    }
     env.log(`[supervisor] ${shortSession(host.sessionId)}: the conversation accepted the instruction armed for ${pending.reason}.`);
     return true;
   } catch (error) {
@@ -2463,7 +2486,7 @@ function runSupervisorEvaluator(
         return;
       }
       if (trigger.kind === "blocked" || deliveryResult.instruction?.trim()) {
-        await deliverEvaluatorInstruction(live, env, deliveryResult);
+        await deliverEvaluatorInstruction(live, env, deliveryResult, trigger);
       }
     })
     .catch((error: unknown) => {
@@ -2555,6 +2578,7 @@ async function deliverEvaluatorInstruction(
   entry: SupervisionEntry,
   env: SupervisorEnv,
   result: Extract<SupervisorEvaluationResult, { kind: "blocked" }>,
+  trigger?: SupervisorEvaluationTrigger,
 ): Promise<void> {
   const short = shortSession(entry.host.sessionId);
   const instruction = result.instruction?.trim();
@@ -2569,6 +2593,7 @@ async function deliverEvaluatorInstruction(
     // The reader's next Stop is theirs: an aborted run end after this takes the instruction back, exactly as
     // it takes back the instruction armed by the coordinator's stop.
     claimed: true,
+    watchTrigger: trigger,
   };
   armContinuationExpiry(entry, env, entry.pendingContinuation);
   const sent = await deliverPendingContinuation(entry, env, "the evaluator's instruction");
