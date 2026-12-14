@@ -218,7 +218,7 @@ export function createTaskTrackerExtension(): InlineExtension {
       // A missing plan must never silently permit implementation. Ask for a model-authored
       // checkpoint through bounded hidden continuations; after the limit, leave the gate closed.
       // Once a plan exists, use a separate bounded reconciliation for unfinished tasks.
-      pi.on("agent_before_settle", (event) => {
+      pi.on("agent_before_settle", (event, ctx) => {
         if (event.continue || !event.context.canContinue) return undefined;
 
         if (planning.active) {
@@ -238,7 +238,7 @@ export function createTaskTrackerExtension(): InlineExtension {
           };
         }
 
-        const plan = planForBeat(undefined);
+        const plan = planForBeat(ctx);
         if (!plan?.tasks.some((task) => task.status === "in_progress" || task.status === "pending")) {
           return undefined;
         }
@@ -249,13 +249,13 @@ export function createTaskTrackerExtension(): InlineExtension {
         const unfinished = plan.tasks
           .filter((task) => task.status === "in_progress" || task.status === "pending")
           .map((task) => `- ${task.title} (${task.status})`)
-          .join("\\n");
+          .join("\n");
         return {
           entries: [{
             type: "custom_message" as const,
             customType: FINAL_RECONCILIATION_MESSAGE_TYPE,
             display: false,
-            content: `Before settling, reconcile the remaining model-authored task plan. Continue and verify unfinished work where possible; otherwise update the plan to accurately represent blockers and explain what remains. Never mark work completed unless you finished and verified it. Do not claim the overall task is complete while these tasks remain:\\n${unfinished}`,
+            content: `Before settling, reconcile the remaining model-authored task plan. Continue and verify unfinished work where possible; otherwise update the plan to accurately represent blockers and explain what remains. Never mark work completed unless you finished and verified it. Do not claim the overall task is complete while these tasks remain:\n${unfinished}`,
           }],
           continue: true,
         };
