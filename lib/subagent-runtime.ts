@@ -437,7 +437,18 @@ export function hasUnsettledSubagentRun(sessionId: string): boolean {
  *    grandchild that goes silent is the parent's stall and the parent's parent's stall, in that order, each
  *    with its own row in the run tables.
  */
+export interface SubagentWatchRunFact {
+  sessionId: string;
+  startAt: number | null;
+  waitingMs: number;
+  reportPending: boolean;
+  profile: string | null;
+  description: string | null;
+}
+
 export interface SubagentWatchFacts {
+  /** Every unsettled run, each with its own dispatch clock. */
+  runs: SubagentWatchRunFact[];
   /** Unsettled runs under this conversation, at any depth. */
   pending: number;
   /** When these facts were read; the instant every age in them was measured at. */
@@ -503,6 +514,14 @@ export function subagentWatchFacts(sessionId: string, now = Date.now()): Subagen
     .sort()
     .join("|");
   return {
+    runs: rows.map((row) => ({
+      sessionId: row.id,
+      startAt: row.startAt,
+      waitingMs: row.startAt === null ? 0 : Math.max(0, now - row.startAt),
+      reportPending: row.reportPending,
+      profile: row.profile,
+      description: row.description,
+    })),
     pending: rows.length,
     observedAt: now,
     oldestStartAt: oldest.startAt,
