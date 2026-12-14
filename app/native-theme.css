@@ -17281,7 +17281,16 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 12px 8px;
+  /* The folded strip is a centred row of its own, not a row tucked under the band. The padding
+     is symmetric ("padding-block"), and it carries no "padding-inline" of its own because the
+     card's 12px column already belongs to ".task-progress-content": the disc's centre lands in
+     the header glyph's column (12 + 7 = 19px, over the 13px glyph's 18.5px centre) and the
+     words' left edge at 12 + 14 + 8 = 34px, exactly where the band's meter starts. The old
+     "6px 12px 8px" was a second, deeper indent on top of the content's own 12px, and its unequal
+     top and bottom made the step read as sitting high and left of the band's content, crowded
+     against the header. */
+  padding-block: 10px;
+  padding-inline: 0;
   color: var(--text-muted, inherit);
   font-size: 12px;
 }
@@ -17430,6 +17439,13 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
      than the step text"). The breathe is opacity-only, so nothing fights the shift. */
   transform: translateY(calc(0.46em - 0.38em));
   animation: task-progress-dot-breathe 1.6s var(--ease-native) infinite;
+}
+/* The nudge belongs to the list rows, which align on the text baseline. The folded strip centres
+   its row ("align-items: center"), so carrying the nudge there drops the disc ~1px below the
+   words' centre; the strip's disc needs none. The breathe is opacity-only, so nothing here is
+   overridden by it. */
+.task-progress-current .task-progress-mark.task-progress-current-mark::after {
+  transform: none;
 }
 /* The dot the host moves no longer exists: the card's dot is the row the agent marked, and a plan
    the run left behind is the current step's two numbers (`.task-progress-item-stale`, below). This
@@ -17671,6 +17687,13 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
    10px under the last row and the folded card ends at its header band. */
 .task-progress-body-inner > :last-child {
   margin-bottom: 10px;
+}
+/* The folded strip is already a complete, centred box: its own 10px of "padding-block" is the
+   room under it. The margin that closes an open card rode under that padding for the strip as
+   well, so the step's ink sat 6px below the band and 18px above the card's edge — the strip
+   takes its bottom room from its padding, and the card still ends 10px under the words. */
+.task-progress-current-fold .task-progress-body-inner > :last-child {
+  margin-bottom: 0;
 }
 .task-progress-body.is-open .task-progress-body-inner > * {
   opacity: 1;
