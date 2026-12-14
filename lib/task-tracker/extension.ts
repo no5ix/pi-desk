@@ -20,7 +20,7 @@ const PLANNING_RECOVERY_MESSAGE_TYPE = "pi-desk-task-tracker-planning-recovery";
 const FINAL_RECONCILIATION_MESSAGE_TYPE = "pi-desk-task-tracker-final-reconciliation";
 const PLAN_MUTATION_TOOLS = new Set(["update_plan", "advance_task", "clear_plan"]);
 
-const TASK_TRACKER_GUIDANCE = `You own the Task Progress plan. Every new user request must have a model-authored plan before substantive work begins, including simple requests that need only one step. At the start of each new request, immediately call update_plan yourself: use one clear task for a simple request, or decompose meaningful multi-step work into the steps needed to complete it. Never wait for pi-desk to create a starter; pi-desk does not create, replace, advance, or complete plans. The plan and every task status are exclusively model-authored. Keep the plan current by calling update_plan when its scope or statuses need to change. Mark only the task you are actually working on as in_progress and leave other unfinished tasks pending or blocked as appropriate. When you finish and verify the active task, call advance_task before beginning the next task; call it after the final task too, but only when all work is actually finished and verified. Never infer completion merely because a run stopped, a tool returned, or delegated work has not been reviewed and integrated. If an existing plan no longer describes the current request, replace it with update_plan. Use clear_plan only when the current request genuinely has no remaining work to track or the user explicitly asks to clear the plan. Session restoration republishes the latest durable model-authored plan. Host reminders and staleness indicators are display-only and do not change task statuses. The supervisor/evaluator does not create, revise, advance, or complete task plans; task-plan ownership stays exclusively with you.`;
+const TASK_TRACKER_GUIDANCE = `You own the Task Progress plan. Every new user request must have a model-authored plan before substantive work begins, including simple requests that need only one step. At the start of each new request, immediately call update_plan yourself: use one clear task for a simple request, or decompose meaningful multi-step work into the steps needed to complete it. Never wait for pi-desk to create a starter; pi-desk does not create, replace, advance, or complete plans. The plan and every task status are exclusively model-authored. Keep the plan current by calling update_plan when its scope or statuses need to change. Mark only the task you are actually working on as in_progress and leave other unfinished tasks pending or blocked as appropriate. When you finish and verify the active task, call advance_task before beginning the next task; call it after the final task too, but only when all work is actually finished and verified. Never infer completion merely because a run stopped, a tool returned, or delegated work has not been reviewed and integrated. If an existing plan no longer describes the current request, replace it with update_plan. Use clear_plan only when the current request genuinely has no remaining work to track or the user explicitly asks to clear the plan. Session restoration republishes the latest durable model-authored plan. Host reminders and staleness indicators are display-only and do not change task statuses. The supervisor/evaluator does not create, revise, advance, or complete task plans; task-plan ownership stays exclusively with you. Tools already active for this session remain visible while you plan, but pi-desk blocks their execution until your top-level update_plan call has been successfully persisted. A tool being visible does not authorize using it before that checkpoint. Do not describe a temporarily blocked tool as unavailable; create the plan first, then use the tool if the request permits it.`;
 
 
 const taskStatus = Type.Union([
@@ -126,7 +126,6 @@ export function createTaskTrackerExtension(): InlineExtension {
       // own update_plan checkpoint before any other tool can execute.
       const planning = {
         active: false,
-        originalTools: [] as string[],
         recoveryAttempts: 0,
         finalReconciliationAttempts: 0,
         failurePendingNotice: false,
@@ -135,28 +134,20 @@ export function createTaskTrackerExtension(): InlineExtension {
       let customTriggerRun = false;
 
       const beginPlanning = () => {
-        if (!planning.active) {
-          planning.originalTools = pi.getActiveTools();
-          planning.active = true;
-        }
+        // Keep the normal tool loadout visible. Visibility tells the model what the runtime can do;
+        // the tool_call gate below independently prevents execution until its plan is persisted.
+        // Hiding tools here made temporarily blocked tools look genuinely unavailable to the model.
+        planning.active = true;
         planning.recoveryAttempts = 0;
         planning.finalReconciliationAttempts = 0;
         planning.failurePendingNotice = false;
-        pi.setActiveTools(["update_plan"]);
       };
 
       const releasePlanningGate = () => {
         if (!planning.active) return;
-        // Include the original loadout and tools activated while planning was in progress.
-        // Pi can auto-activate newly registered direct/model-only tools (for example MCP tools).
-        // Filter against the current registry so removed tools are not resurrected.
-        const registered = new Set(pi.getAllTools().map((tool) => tool.name));
-        const activeDuringPlanning = pi.getActiveTools();
-        const restored = [...new Set([...planning.originalTools, ...activeDuringPlanning])]
-          .filter((name) => registered.has(name));
-        pi.setActiveTools(restored);
+        // The active tool loadout was never changed. Releasing the protocol gate therefore only
+        // changes execution permission; it must not overwrite runtime/user tool activation choices.
         planning.active = false;
-        planning.originalTools = [];
         planning.recoveryAttempts = 0;
         planning.failurePendingNotice = false;
       };
