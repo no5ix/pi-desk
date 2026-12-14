@@ -2365,9 +2365,10 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
   // reader. Once the conversation has started, the band is open anyway; the stall rides inside it.
   const hasTaskTrackerContent = Boolean(taskTrackerLines || subagentTasks.length);
   // Once a conversation has started, the card is a fixture of it: it opens on the first prompt
-  // and stays when the run ends. The task-tracker extension creates and persists a one-task starter
-  // in before_agent_start, before the model can skip update_plan; larger tasks can expand it into
-  // meaningful steps. The empty state remains a defensive fallback for sessions without the
+  // and stays when the run ends. Plan creation and every plan update are exclusively model-owned:
+  // the extension exposes update_plan/advance_task and persists their explicit calls, but never
+  // creates a starter in before_agent_start. The card may therefore show its empty state until the
+  // model calls update_plan. The empty state is also a defensive fallback for sessions without the
   // extension or for an unstarted composer. The exception is a conversation whose session registers
   // no update_plan tool (a locked chat or side chat): it keeps the content-gated card and no write
   // affordance because it cannot persist a plan.
