@@ -1925,46 +1925,6 @@ const BACKGROUND_TASK_WATCH: WorkWatchSource<SupervisorBackgroundTaskFacts> = {
  * "read the result and finish the task". The run tables `hasUnsettledSubagentRun()` reads are the source, so
  * a nested chain is watched through its parents exactly as the supervision deferral already counts it.
  */
-const SUBAGENT_WATCH: WorkWatchSource<SupervisorSubagentFacts> = {
-  key: "subagentWatch",
-  get: (entry) => entry.subagentWatch,
-  set: (entry, watch) => { entry.subagentWatch = watch; },
-  threshold: (env) => env.subagentNoReportMs,
-  read: (host) => host.subagentProgress?.() ?? null,
-  signature: (facts) => facts.signature,
-  outstanding: (facts) => facts.pending > 0,
-  describe: (facts, noProgressMs) => {
-    const who = facts.profile || facts.description || facts.subagentSessionId?.slice(0, 8) || "a subagent";
-    const waited = Math.round(subagentWaitingMs(facts, noProgressMs) / 1000);
-    const why = facts.reportPending
-      ? "it finished and the worker never took its result"
-      : "it is still running";
-    return `${String(waited)}s with no report from the subagent \`${who}\` (${why}); opening the evaluator.`;
-  },
-  trigger: (facts, noProgressMs) => ({
-    kind: "subagent_silent",
-    subagentSessionId: facts.subagentSessionId,
-    profile: facts.profile,
-    description: facts.description,
-    phase: facts.reportPending ? "report_pending" : "running",
-    waitingMs: subagentWaitingMs(facts, noProgressMs),
-    pendingRuns: facts.pending,
-  }),
-};
-
-/**
- * How long the worker has waited for the report, in the source's own terms.
- *
- * Two clocks answer the same question and the larger is the honest one: the run's own age (dispatch to now,
- * which is what the reader set a threshold about), and the silence of the run tables since the coordinator
- * last saw them move (what this process can actually evidence, on its own clock). A run stored before a hot
- * reload has no dispatch time and is measured by the silence alone.
- */
-function subagentWaitingMs(facts: SupervisorSubagentFacts, noProgressMs: number): number {
-  if (facts.oldestStartAt === null) return noProgressMs;
-  return Math.max(noProgressMs, facts.observedAt - facts.oldestStartAt);
-}
-
 /** Remove queued escalations whose watched work has settled or materially changed. */
 function discardQueuedWorkEvaluation(entry: SupervisionEntry, source: "backgroundTaskWatch" | "subagentWatch"): void {
   const kind = source === "backgroundTaskWatch" ? "background_task" : "subagent_silent";
