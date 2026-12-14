@@ -131,11 +131,13 @@ export function createTaskTrackerExtension(): InlineExtension {
       // the user's plan or create a new request boundary.
       pi.on("before_agent_start", (event, ctx) => {
         event.systemPromptOptions.sections.task_tracker = TASK_TRACKER_GUIDANCE;
-        turnsSincePlanChange = 0;
-        nudgesThisRun = 0;
-
         const prompt = typeof event.prompt === "string" ? event.prompt.trim() : "";
         if (!prompt) return undefined;
+
+        // Only a new user request starts a new plan/reminder lifecycle. Custom trigger turns
+        // must leave the current plan's staleness clock and reminder budget untouched.
+        turnsSincePlanChange = 0;
+        nudgesThisRun = 0;
 
         const entries = (ctx as TaskTrackerUi | undefined)?.sessionManager?.getEntries?.() ?? [];
         const previousPlan = taskPlanFromSessionEntries(entries);
