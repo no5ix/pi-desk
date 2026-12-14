@@ -14,6 +14,12 @@ import {
   type TaskPlanStaleness,
 } from "./plan";
 
+const MAX_PLANNING_RECOVERY_ATTEMPTS = 2;
+const MAX_FINAL_RECONCILIATION_ATTEMPTS = 2;
+const PLANNING_RECOVERY_MESSAGE_TYPE = "pi-desk-task-tracker-planning-recovery";
+const FINAL_RECONCILIATION_MESSAGE_TYPE = "pi-desk-task-tracker-final-reconciliation";
+const PLAN_MUTATION_TOOLS = new Set(["update_plan", "advance_task", "clear_plan"]);
+
 const TASK_TRACKER_GUIDANCE = `You own the Task Progress plan. Every new user request must have a model-authored plan before substantive work begins, including simple requests that need only one step. At the start of each new request, immediately call update_plan yourself: use one clear task for a simple request, or decompose meaningful multi-step work into the steps needed to complete it. Never wait for pi-desk to create a starter; pi-desk does not create, replace, advance, or complete plans. The plan and every task status are exclusively model-authored. Keep the plan current by calling update_plan when its scope or statuses need to change. Mark only the task you are actually working on as in_progress and leave other unfinished tasks pending or blocked as appropriate. When you finish and verify the active task, call advance_task before beginning the next task; call it after the final task too, but only when all work is actually finished and verified. Never infer completion merely because a run stopped, a tool returned, or delegated work has not been reviewed and integrated. If an existing plan no longer describes the current request, replace it with update_plan. Use clear_plan only when the current request genuinely has no remaining work to track or the user explicitly asks to clear the plan. Session restoration republishes the latest durable model-authored plan. Host reminders and staleness indicators are display-only and do not change task statuses. The supervisor/evaluator does not create, revise, advance, or complete task plans; task-plan ownership stays exclusively with you.`;
 
 
@@ -116,6 +122,44 @@ export function createTaskTrackerExtension(): InlineExtension {
         publishedPlan = plan;
       };
 
+      // Planning is a protocol gate, not a host-authored plan. The model must persist its
+      // own update_plan checkpoint before any other tool can execute.
+      const planning = {
+        active: false,
+        originalTools: [] as string[],
+        recoveryAttempts: 0,
+        finalReconciliationAttempts: 0,
+        failurePendingNotice: false,
+      };
+      let skipInitialUserMessage = false;
+
+      const beginPlanning = () => {
+        if (!planning.active) {
+          planning.originalTools = pi.getActiveTools();
+          planning.active = true;
+        }
+        planning.recoveryAttempts = 0;
+        planning.finalReconciliationAttempts = 0;
+        planning.failurePendingNotice = false;
+        pi.setActiveTools(["update_plan"]);
+      };
+
+      const releasePlanningGate = () => {
+        if (!planning.active) return;
+        // Include the original loadout and tools activated while planning was in progress.
+        // Pi can auto-activate newly registered direct/model-only tools (for example MCP tools).
+        // Filter against the current registry so removed tools are not resurrected.
+        const registered = new Set(pi.getAllTools().map((tool) => tool.name));
+        const activeDuringPlanning = pi.getActiveTools();
+        const restored = [...new Set([...planning.originalTools, ...activeDuringPlanning])]
+          .filter((name) => registered.has(name));
+        pi.setActiveTools(restored);
+        planning.active = false;
+        planning.originalTools = [];
+        planning.recoveryAttempts = 0;
+        planning.failurePendingNotice = false;
+      };
+
       // Unlike a transient extension widget, custom session entries survive
       // runtime/server restarts and are restored whenever this session opens.
       pi.on("session_start", (_event, ctx) => {
@@ -124,20 +168,122 @@ export function createTaskTrackerExtension(): InlineExtension {
         nudgesThisRun = 0;
       });
 
-      // Every real user request gets a durable one-task starter before the model begins. This
-      // guarantees a visible plan without asking the host to interpret or decompose the request:
-      // the model immediately replaces the generic row with its own one-step or multi-step plan.
-      // Custom trigger turns (subagent reports/background wakes) have no prompt and must not reset
-      // the user's plan or create a new request boundary.
-      // Planning is exclusively model-owned. This hook only supplies instructions and resets
-      // per-request reminder bookkeeping; it never creates or mutates a task plan.
+      // Only an actual user-started run establishes a new planning boundary. Custom
+      // trigger turns (subagent reports/background wakes) inherit the existing plan and gate.
       pi.on("before_agent_start", (event) => {
         event.systemPromptOptions.sections.task_tracker = TASK_TRACKER_GUIDANCE;
-        if (typeof event.prompt === "string" && event.prompt.trim()) {
+        if (event.messageType === "user") {
           turnsSincePlanChange = 0;
           nudgesThisRun = 0;
+          beginPlanning();
+          // The initial user message is delivered through message_start immediately after this
+          // hook. Do not mistake it for a second, queued request.
+          skipInitialUserMessage = true;
         }
         return undefined;
+      });
+
+      // Steering/follow-up user messages are injected into the existing Agent loop and do not
+      // trigger before_agent_start. message_start is awaited before the next provider request,
+      // making it the correct boundary for a queued user request.
+      pi.on("message_start", (event) => {
+        if (event.message.role !== "user") return;
+        if (skipInitialUserMessage) {
+          skipInitialUserMessage = false;
+          return;
+        }
+        turnsSincePlanChange = 0;
+        nudgesThisRun = 0;
+        beginPlanning();
+      });
+
+      // Defense in depth: active-tool filtering alone cannot restrict codemode/deferred tools,
+      // and nested executeTool() calls must not be able to mutate plans on the model's behalf.
+      pi.on("tool_call", (event) => {
+        if (event.parentToolCallId && PLAN_MUTATION_TOOLS.has(event.toolName)) {
+          return {
+            block: true,
+            reason: "Only a top-level model tool call may change the task plan.",
+          };
+        }
+        if (planning.active && (event.toolName !== "update_plan" || event.parentToolCallId)) {
+          return {
+            block: true,
+            reason: "Create and persist the model-authored task plan with update_plan before using any other tool.",
+          };
+        }
+        return undefined;
+      });
+
+      // A missing plan must never silently permit implementation. Ask for a model-authored
+      // checkpoint through bounded hidden continuations; after the limit, leave the gate closed.
+      // Once a plan exists, use a separate bounded reconciliation for unfinished tasks.
+      pi.on("agent_before_settle", (event) => {
+        if (event.continue || !event.context.canContinue) return undefined;
+
+        if (planning.active) {
+          if (planning.recoveryAttempts >= MAX_PLANNING_RECOVERY_ATTEMPTS) {
+            planning.failurePendingNotice = true;
+            return undefined;
+          }
+          planning.recoveryAttempts += 1;
+          return {
+            entries: [{
+              type: "custom_message" as const,
+              customType: PLANNING_RECOVERY_MESSAGE_TYPE,
+              display: false,
+              content: "Planning is a required execution checkpoint. You have not successfully persisted a valid plan for this user request. Call update_plan now with the complete model-authored task list. Do not attempt implementation or use other tools until update_plan succeeds.",
+            }],
+            continue: true,
+          };
+        }
+
+        const plan = planForBeat(undefined);
+        if (!plan?.tasks.some((task) => task.status === "in_progress" || task.status === "pending")) {
+          return undefined;
+        }
+        if (planning.finalReconciliationAttempts >= MAX_FINAL_RECONCILIATION_ATTEMPTS) {
+          return undefined;
+        }
+        planning.finalReconciliationAttempts += 1;
+        const unfinished = plan.tasks
+          .filter((task) => task.status === "in_progress" || task.status === "pending")
+          .map((task) => `- ${task.title} (${task.status})`)
+          .join("\\n");
+        return {
+          entries: [{
+            type: "custom_message" as const,
+            customType: FINAL_RECONCILIATION_MESSAGE_TYPE,
+            display: false,
+            content: `Before settling, reconcile the remaining model-authored task plan. Continue and verify unfinished work where possible; otherwise update the plan to accurately represent blockers and explain what remains. Never mark work completed unless you finished and verified it. Do not claim the overall task is complete while these tasks remain:\\n${unfinished}`,
+          }],
+          continue: true,
+        };
+      });
+
+      pi.on("agent_settled", (event, ctx) => {
+        skipInitialUserMessage = false;
+        if (event.aborted) {
+          planning.failurePendingNotice = false;
+          return;
+        }
+        if (planning.active && planning.failurePendingNotice) {
+          ctx.ui.notify(
+            "Task planning could not be established after repeated attempts. Implementation tools remain blocked; submit a new request to retry planning.",
+            "error",
+          );
+          planning.failurePendingNotice = false;
+          return;
+        }
+        if (!planning.active && planning.finalReconciliationAttempts >= MAX_FINAL_RECONCILIATION_ATTEMPTS) {
+          const plan = planForBeat(ctx);
+          if (plan?.tasks.some((task) => task.status === "in_progress" || task.status === "pending")) {
+            ctx.ui.notify(
+              "The agent stopped with unfinished task-plan items. Their statuses were left unchanged.",
+              "warning",
+            );
+          }
+        }
       });
 
       // A turn the agent did not move its plan on is evidence that the plan is behind the work. The
@@ -193,9 +339,12 @@ export function createTaskTrackerExtension(): InlineExtension {
               tasks: parseTaskPlanTasks(params.tasks),
               revision: (publishedPlan?.revision ?? 0) + 1,
             });
+            // appendEntry is synchronous and durable in the session log. Do not release the
+            // execution gate until validation and persistence have both succeeded.
             pi.appendEntry(TASK_TRACKER_SESSION_ENTRY_TYPE, plan);
             planChanged(plan);
             publishPlan(ctx, plan);
+            releasePlanningGate();
             const completed = plan.tasks.filter((task) => task.status === "completed").length;
             return {
               content: [{ type: "text", text: `Task plan updated: ${completed}/${plan.tasks.length} completed.` }],
