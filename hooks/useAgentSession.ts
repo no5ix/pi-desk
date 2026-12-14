@@ -641,6 +641,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   if (!streamingStoreRef.current) streamingStoreRef.current = createStreamingStore();
   const streamingStore = streamingStoreRef.current;
   const dispatch = streamingStore.dispatch;
+  // External-store subscribers include StreamingReply. Reset only after ChatWindow commits;
+  // dispatching during this hook's render would update that sibling while it is rendering.
+  const pendingStreamingResetRef = useRef(false);
   const [agentRunning, setAgentRunning] = useState(false);
   const [bashRunning, setBashRunning] = useState(false);
   const [pendingBash, setPendingBash] = useState<PendingBash | null>(null);
@@ -1145,7 +1148,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     setHistorySessionId(isNew ? null : existingSessionId ?? null);
     setHistoryCursor(null);
     setHasEarlierMessages(false);
-    dispatch({ type: "end" });
+    pendingStreamingResetRef.current = true;
     setAgentRunning(false);
     setBashRunning(false);
     setPendingBash(null);
@@ -1169,6 +1172,15 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     setCacheWarming(null);
     setLiveThinkingLevel(null);
   }
+
+  // The session-switch reset above must stay in render so the departing transcript is cleared
+  // atomically, but notifying StreamingReply is an external-store update. Flush it after commit,
+  // before paint, so no stale streamed reply is shown for the newly selected session.
+  useLayoutEffect(() => {
+    if (!pendingStreamingResetRef.current) return;
+    pendingStreamingResetRef.current = false;
+    dispatch({ type: "end" });
+  }, [sessionIdentity, dispatch]);
 
   const currentModel = currentModelOverride ?? liveModel ?? data?.context.model ?? pendingModel ?? null;
   const displayModel = isNew
