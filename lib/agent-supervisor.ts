@@ -1468,18 +1468,19 @@ function resumeWorkWatchAfterIntervention(
   trigger: SupervisorEvaluationTrigger | undefined,
 ): void {
   if (!trigger) return;
-  if (trigger.kind === "background_task" && entry.backgroundTaskWatch) {
+  const now = env.now();
+  if (entry.backgroundTaskWatch && (!entry.backgroundTaskWatch.escalated || trigger.kind === "background_task")) {
     entry.backgroundTaskWatch.escalated = false;
-    entry.backgroundTaskWatch.lastProgressAt = env.now();
+    entry.backgroundTaskWatch.lastProgressAt = now;
     noteWorkObservation(entry, env, BACKGROUND_TASK_WATCH, entry.backgroundTaskWatch.facts);
-  } else if (trigger.kind === "subagent_silent" && trigger.subagentSessionId) {
-    const watch = entry.subagentWatches.get(trigger.subagentSessionId);
-    if (watch) {
-      watch.escalated = false;
-      watch.lastProgressAt = env.now();
-      observeSubagentProgress(entry, env);
-    }
   }
+  for (const [id, watch] of entry.subagentWatches) {
+    if (watch.escalated && !(trigger.kind === "subagent_silent" && trigger.subagentSessionId === id)) continue;
+    watch.escalated = false;
+    watch.lastProgressAt = now;
+  }
+  observeSubagentProgress(entry, env);
+  drainQueuedEvaluations(entry, env);
 }
 
 async function deliverPendingContinuation(
@@ -2000,6 +2001,11 @@ function noteWorkObservation<Facts>(
   }
   current.facts = facts;
   source.set(entry, current);
+  if (entry.pendingContinuation?.reason === "the evaluator's instruction") {
+    current.timer?.cancel();
+    current.timer = null;
+    return;
+  }
   if (current.escalated) return;
   const silenceMs = Math.max(0, env.now() - current.lastProgressAt);
   if (silenceMs >= thresholdMs) {
@@ -2182,6 +2188,11 @@ function observeSubagentProgress(entry: SupervisionEntry, env: SupervisorEnv): v
       watch.timer = null;
     }
     watch.facts = row;
+    if (entry.pendingContinuation?.reason === "the evaluator's instruction") {
+      watch.timer?.cancel();
+      watch.timer = null;
+      continue;
+    }
     if (watch.escalated) continue;
     const silenceMs = Math.max(0, env.now() - watch.lastProgressAt);
     if (silenceMs >= env.subagentNoReportMs) {
@@ -2300,6 +2311,16 @@ function queuedEvaluationIsCurrent(entry: SupervisionEntry, trigger: SupervisorE
     ? entry.subagentWatches.get(trigger.subagentSessionId)?.escalated === true
     : entry.subagentWatch?.escalated === true;
   return true;
+}
+
+function drainQueuedEvaluations(entry: SupervisionEntry, env: SupervisorEnv): void {
+  if (entry.evaluatorRunning || entry.pendingContinuation?.reason === "the evaluator's instruction") return;
+  let next = entry.pendingEvaluations.shift();
+  while (next && !queuedEvaluationIsCurrent(entry, next)) {
+    env.log(`[supervisor] ${shortSession(entry.host.sessionId)}: discarded an obsolete queued ${next.kind} escalation before opening its evaluator.`);
+    next = entry.pendingEvaluations.shift();
+  }
+  if (next) runSupervisorEvaluator(entry, next, env);
 }
 
 function runSupervisorEvaluator(
@@ -2500,12 +2521,14 @@ function runSupervisorEvaluator(
           }
         }
       }
-      let next = entry.pendingEvaluations.shift() ?? target.pendingEvaluations.shift();
-      while (next && !queuedEvaluationIsCurrent(target, next)) {
-        env.log(`[supervisor] ${shortSession(host.sessionId)}: discarded an obsolete queued ${next.kind} escalation before opening its evaluator.`);
-        next = entry.pendingEvaluations.shift() ?? target.pendingEvaluations.shift();
+      if (target.pendingContinuation?.reason !== "the evaluator's instruction") {
+        let next = entry.pendingEvaluations.shift() ?? target.pendingEvaluations.shift();
+        while (next && !queuedEvaluationIsCurrent(target, next)) {
+          env.log(`[supervisor] ${shortSession(host.sessionId)}: discarded an obsolete queued ${next.kind} escalation before opening its evaluator.`);
+          next = entry.pendingEvaluations.shift() ?? target.pendingEvaluations.shift();
+        }
+        if (next) runSupervisorEvaluator(target, next, env);
       }
-      if (next) runSupervisorEvaluator(target, next, env);
       closeClosingEntry(entry);
       closeClosingEntry(target);
     });
