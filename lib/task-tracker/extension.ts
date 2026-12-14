@@ -132,6 +132,7 @@ export function createTaskTrackerExtension(): InlineExtension {
         failurePendingNotice: false,
       };
       let skipInitialUserMessage = false;
+      let customTriggerRun = false;
 
       const beginPlanning = () => {
         if (!planning.active) {
@@ -173,12 +174,15 @@ export function createTaskTrackerExtension(): InlineExtension {
       pi.on("before_agent_start", (event) => {
         event.systemPromptOptions.sections.task_tracker = TASK_TRACKER_GUIDANCE;
         if (event.messageType === "user") {
+          customTriggerRun = false;
           turnsSincePlanChange = 0;
           nudgesThisRun = 0;
           beginPlanning();
           // The initial user message is delivered through message_start immediately after this
           // hook. Do not mistake it for a second, queued request.
           skipInitialUserMessage = true;
+        } else {
+          customTriggerRun = true;
         }
         return undefined;
       });
@@ -192,6 +196,7 @@ export function createTaskTrackerExtension(): InlineExtension {
           skipInitialUserMessage = false;
           return;
         }
+        customTriggerRun = false;
         turnsSincePlanChange = 0;
         nudgesThisRun = 0;
         beginPlanning();
@@ -200,6 +205,12 @@ export function createTaskTrackerExtension(): InlineExtension {
       // Defense in depth: active-tool filtering alone cannot restrict codemode/deferred tools,
       // and nested executeTool() calls must not be able to mutate plans on the model's behalf.
       pi.on("tool_call", (event) => {
+        if (customTriggerRun && PLAN_MUTATION_TOOLS.has(event.toolName)) {
+          return {
+            block: true,
+            reason: "Custom trigger turns cannot create, advance, or clear the user task plan.",
+          };
+        }
         if (event.parentToolCallId && PLAN_MUTATION_TOOLS.has(event.toolName)) {
           return {
             block: true,
@@ -263,6 +274,7 @@ export function createTaskTrackerExtension(): InlineExtension {
 
       pi.on("agent_settled", (event, ctx) => {
         skipInitialUserMessage = false;
+        customTriggerRun = false;
         if (event.aborted) {
           planning.failurePendingNotice = false;
           return;
