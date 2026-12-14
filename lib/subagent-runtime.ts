@@ -438,9 +438,9 @@ export function hasUnsettledSubagentRun(sessionId: string): boolean {
  *    with its own row in the run tables.
  */
 export interface SubagentWatchRunFact {
-  sessionId: string;
+  subagentSessionId: string;
   startAt: number | null;
-  waitingMs: number;
+  waitingMs: number | null;
   reportPending: boolean;
   profile: string | null;
   description: string | null;
@@ -515,9 +515,9 @@ export function subagentWatchFacts(sessionId: string, now = Date.now()): Subagen
     .join("|");
   return {
     runs: rows.map((row) => ({
-      sessionId: row.id,
+      subagentSessionId: row.id,
       startAt: row.startAt,
-      waitingMs: row.startAt === null ? 0 : Math.max(0, now - row.startAt),
+      waitingMs: row.startAt === null ? null : Math.max(0, now - row.startAt),
       reportPending: row.reportPending,
       profile: row.profile,
       description: row.description,
