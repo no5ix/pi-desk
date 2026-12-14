@@ -6404,7 +6404,12 @@ html.dark {
   border-radius: var(--choice-row-radius);
 }
 .config-sidebar-item:not(.models-sidebar-indented-item) { padding-inline: 10px; }
-.config-list-action { padding: var(--choice-inset); }
+/* The "+ Add" row's over-line is gone with the rest of the panels' separator
+   lines - the zeros of the other four live in the Settings panels block below. */
+.config-list-action {
+  padding: var(--choice-inset);
+  border-top: 0;
+}
 .config-list-action-button { padding-inline: 10px; }
 .config-sidebar-item[aria-current="page"],
 .config-list-action-button[aria-current="page"],
@@ -8029,6 +8034,22 @@ html.dark {
   .settings-dialog-header {
     border-bottom: 0;
   }
+}
+
+/* Settings panels, every viewport: no separator lines. The line under the
+   Sub-agents' feature row, under Models' settings-path banner, and under every
+   notice (MCP's trust/undo/added notices, the models notices); the over-line of
+   the footer bars (Save, Refresh, the server count). Upstream draws all of them
+   (settings.css is byte-identical), so the zeros are named here; the rows keep
+   their height and the spacing carries the separation. */
+.agents-feature-setting,
+.enabled-models-banner,
+.config-notice {
+  border-bottom: 0;
+}
+
+.config-footer {
+  border-top: 0;
 }
 
 /* macOS (and GNOME, which draws the same kind): a filled track with a white,
