@@ -17256,8 +17256,12 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
   max-width: var(--chat-content-max-width, 820px);
   /* Half the window, and the list scrolls inside it: a 30-task plan used to grow the card
      past the conversation, so the chat it belongs to disappeared above it. The band is a
-     flex sibling that never shrinks, so the header and the fraction stay on screen. */
-  max-height: 50dvh;
+     flex sibling that never shrinks, so the header and the fraction stay on screen. The fold
+     reads this same number (below, on the body): the animating track is capped to what the
+     card can show, so a plan taller than the card folds the visible card, not the whole
+     content stacked behind the cap. Keep the two in one place. */
+  --task-progress-card-max-height: 50dvh;
+  max-height: var(--task-progress-card-max-height);
   flex-direction: column;
   margin: 0 auto 10px;
   overflow: hidden;
@@ -17677,6 +17681,30 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
 .task-progress-body-inner {
   overflow: hidden;
   min-height: 0;
+  /* The cap the card itself wears (the panel's `--task-progress-card-max-height`) less the
+     38px header band, so this box is exactly the card's room under it — the card lands at
+     its cap, not past it, and the padded box never grows its own scrollbar next to this
+     one. The open card's 10px breathing margin sits inside this scroll box. The track interpolates
+     toward this box's height, so capping it caps the animation: `grid-template-rows: 0fr ->
+     1fr` for a plan taller than the card is otherwise e.g. 1400px of travel while the visible
+     card saturates at its cap about 15ms into the fast-opening easing — the expand pops to
+     full height in two frames and the collapse runs ~90ms of dead zone before the last 300px
+     leaves in five coarse steps, which is the "jittery" fold. Capped here (on the track's
+     contributor, NOT on `.task-progress-body`: the grid container's box stays at the cap
+     while its track animates, so the card pops and lags instead of following the track), the
+     220ms animates exactly the height the reader can see and the content past the cap scrolls
+     in the open body, below. A plan shorter than the cap is untouched — its content is its
+     track, as before. */
+  max-height: calc(var(--task-progress-card-max-height, 50dvh) - 38px);
+}
+.task-progress-body.is-open .task-progress-body-inner {
+  /* Past the cap the open body scrolls its own content, the way the card's padded box
+     did — moved to where the capped track clips. Only the open state scrolls: a folding
+     track clips with `overflow: hidden`. */
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
 }
 .task-progress-body-inner > * {
   opacity: 0;

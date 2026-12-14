@@ -315,3 +315,25 @@ test("expanding and collapsing the task progress panel does not trigger scroll a
   assert.match(theme, /\.task-progress-panel \{[\s\S]*?overflow-anchor: none;/);
   assert.match(theme, /\.task-progress-content \{\n  overflow-anchor: none;/);
 });
+test("the fold animates the card's visible height, not the content stacked behind the cap", () => {
+  // The fold is `grid-template-rows: 0fr -> 1fr`, and the track interpolates toward the inner
+  // box. Unguided, a plan taller than the card animates e.g. 1400px of travel while the card
+  // itself is capped at 50dvh: the visible band saturates at the cap about 15ms into the
+  // fast-opening easing (expand pops in two frames), and a collapse runs ~90ms of dead zone
+  // before the remainder leaves in five coarse steps. The cap therefore belongs on the
+  // track's contributor — `.task-progress-body-inner` — so the 220ms moves exactly the height
+  // the reader sees, and the content past it scrolls in the open body.
+  const theme = readFileSync(new URL("../app/native-theme.css", import.meta.url), "utf8");
+  const panelRule = theme.match(/\.task-progress-panel \{[\s\S]*?\n\}/)?.[0] ?? "";
+  assert.match(panelRule, /--task-progress-card-max-height: 50dvh;/);
+  assert.match(panelRule, /max-height: var\(--task-progress-card-max-height\);/);
+  const bodyRule = theme.match(/\.task-progress-body \{[\s\S]*?\n\}/)?.[0] ?? "";
+  // NOT on the grid container: its box sits at the cap the whole animation while the track
+  // moves underneath, so the card pops and lags instead of following the 220ms curve.
+  assert.doesNotMatch(bodyRule, /max-height/);
+  const innerRule = theme.match(/\.task-progress-body-inner \{[\s\S]*?\n\}/)?.[0] ?? "";
+  assert.match(innerRule, /max-height: calc\(var\(--task-progress-card-max-height, 50dvh\) - 38px\);/);
+  const openInnerRule = theme.match(/\.task-progress-body\.is-open \.task-progress-body-inner \{[\s\S]*?\n\}/)?.[0] ?? "";
+  assert.match(openInnerRule, /overflow-y: auto;/);
+  assert.match(openInnerRule, /overscroll-behavior: contain;/);
+});

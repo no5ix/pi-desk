@@ -929,6 +929,23 @@ height — and red at **30% of `var(--danger)`** (70% shallower than the filled 
 the same red for the cross, deepened to 45% on the pointer), so a row is marked destructive
 without a saturated block punching through the card.
 
+The card opens and folds (the `.task-progress-collapse` chevron toggles the rows body's `is-open`,
+and the 220ms `grid-template-rows: 0fr → 1fr` transition is the whole motion). The card is capped at
+`--task-progress-card-max-height` (50dvh) — a 30-task plan must not grow past the conversation — and
+the grid track interpolates toward the **inner's** content height, not the card's visible height:
+for a plan taller than the card that is ~1400px of travel while the visible band saturates at the cap
+~15ms into the fast-opening easing — the expand pops to full height in two frames, the collapse runs
+~90ms of dead zone and leaves the rest in five coarse steps. That is the "jittery" fold. So the cap
+rides the track's contributor, `.task-progress-body-inner` (`calc(50dvh − 111px)`: the header band
+and the open card's bottom margin), **not** the grid container `.task-progress-body` — whose box sits
+at the cap for the whole animation, the card popping and lagging behind its own track. Capped on the
+inner, the 220ms animates exactly the height the reader can see, and the composer spacer (above)
+rides that same curve; the content past the cap scrolls inside the open body (`overflow-y: auto`
+only in the open state — a folding track clips with `overflow: hidden`). A plan shorter than the cap
+is untouched: its content is its track, as before. Pinned by
+`components/TaskProgressPanel.test.mjs` ("the fold animates the card's visible height, not the
+content stacked behind the cap").
+
 The exceptions are the conversations whose session registers no `update_plan`: a locked chat and
 a side chat, because `lib/rpc-manager.ts` builds no Pi Desk builtins for them (`builtins` is
 `undefined` when `chatOnly || sideChatTools`). Those keep the content-gated card and receive
