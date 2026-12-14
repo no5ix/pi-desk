@@ -1224,7 +1224,8 @@ export function supervisionSnapshot(now = Date.now()): Record<string, {
       owed: entry.owed !== null,
       owedForMs: entry.owed ? Math.max(0, now - entry.owed.at) : null,
       scheduled: entry.timer !== null || entry.blockedTimer !== null
-        || entry.backgroundTaskWatch?.timer != null || (entry.subagentWatches?.size ?? 0) > 0,
+        || entry.backgroundTaskWatch?.timer != null
+        || [...(entry.subagentWatches?.values() ?? [])].some((watch) => watch.timer !== null),
       supervisorAborts: entry.supervisorAborts,
       workStops: entry.workStops,
       pendingContinuation: entry.pendingContinuation !== null,
