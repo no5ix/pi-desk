@@ -1468,16 +1468,21 @@ function resumeWorkWatchAfterIntervention(
   trigger: SupervisorEvaluationTrigger | undefined,
 ): void {
   if (!trigger) return;
-  const now = env.now();
-  if (entry.backgroundTaskWatch && (!entry.backgroundTaskWatch.escalated || trigger.kind === "background_task")) {
+  if (trigger.kind === "background_task" && entry.backgroundTaskWatch) {
     entry.backgroundTaskWatch.escalated = false;
-    entry.backgroundTaskWatch.lastProgressAt = now;
-    noteWorkObservation(entry, env, BACKGROUND_TASK_WATCH, entry.backgroundTaskWatch.facts);
+    entry.backgroundTaskWatch.lastProgressAt = env.now();
   }
-  for (const [id, watch] of entry.subagentWatches) {
-    if (watch.escalated && !(trigger.kind === "subagent_silent" && trigger.subagentSessionId === id)) continue;
-    watch.escalated = false;
-    watch.lastProgressAt = now;
+  if (trigger.kind === "subagent_silent" && trigger.subagentSessionId) {
+    const watch = entry.subagentWatches.get(trigger.subagentSessionId);
+    if (watch) {
+      watch.escalated = false;
+      watch.lastProgressAt = env.now();
+    }
+  }
+  // Other work sources keep their own clocks. They may have continued progressing while
+  // this instruction was queued; observing again re-arms only the clocks that were paused.
+  if (entry.backgroundTaskWatch) {
+    noteWorkObservation(entry, env, BACKGROUND_TASK_WATCH, entry.backgroundTaskWatch.facts);
   }
   observeSubagentProgress(entry, env);
   drainQueuedEvaluations(entry, env);
