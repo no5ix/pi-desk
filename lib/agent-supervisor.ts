@@ -402,7 +402,18 @@ export interface SupervisorBackgroundTaskFacts {
  * unsettled runs, with the time each has been outstanding. `signature` is that set as a string, so the
  * coordinator can tell "the same runs are still outstanding" (silence) from "the set changed" (progress).
  */
+export interface SupervisorSubagentRunFact {
+  subagentSessionId: string;
+  startAt: number | null;
+  waitingMs: number;
+  reportPending: boolean;
+  profile: string | null;
+  description: string | null;
+}
+
 export interface SupervisorSubagentFacts {
+  /** Every outstanding child, each retaining its own dispatch clock. */
+  runs: SupervisorSubagentRunFact[];
   /** Unsettled runs under this conversation, at any depth. */
   pending: number;
   /** When the run tables were read; the instant every age in here was measured at. */
@@ -711,6 +722,8 @@ interface SupervisionEntry {
   backgroundTaskWatch: SupervisorWorkWatch<SupervisorBackgroundTaskFacts> | null;
   /** The reader's "No report from a Subagent" watch, in the same shape. */
   subagentWatch: SupervisorWorkWatch<SupervisorSubagentFacts> | null;
+  /** Independent watchdog clocks keyed by child session id. */
+  subagentWatches: Map<string, SupervisorWorkWatch<SupervisorSubagentRunFact>>;
   /**
    * The instruction the coordinator armed for this conversation when it ended a run held by an unbounded
    * command. It is *armed*, never sent at the kill: the run has to unwind first, and a conversation is not
@@ -772,6 +785,7 @@ function supervise(host: SupervisorHost): SupervisionEntry {
     existing.closing ??= false;
     existing.backgroundTaskWatch ??= null;
     existing.subagentWatch ??= null;
+    existing.subagentWatches ??= new Map();
     existing.runEnds ??= 0;
     existing.continuationTimer ??= null;
     existing.lastRun ??= undefined;
@@ -783,7 +797,7 @@ function supervise(host: SupervisorHost): SupervisionEntry {
     existing.reviveInFlight = false;
     return existing;
   }
-  const entry: SupervisionEntry = { host, owed: null, timer: null, followUpSending: false, blockedTimer: null, blockedAt: null, evaluatorRunning: false, blockedGeneration: 0, evaluationGeneration: 0, pendingEvaluations: [], evaluatorAttempts: 0, supervisorAborts: 0, workStops: 0, pendingContinuation: null, closing: false, backgroundTaskWatch: null, subagentWatch: null, runEnds: 0, continuationTimer: null };
+  const entry: SupervisionEntry = { host, owed: null, timer: null, followUpSending: false, blockedTimer: null, blockedAt: null, evaluatorRunning: false, blockedGeneration: 0, evaluationGeneration: 0, pendingEvaluations: [], evaluatorAttempts: 0, supervisorAborts: 0, workStops: 0, pendingContinuation: null, closing: false, backgroundTaskWatch: null, subagentWatch: null, subagentWatches: new Map(), runEnds: 0, continuationTimer: null };
   store.sessions.set(host.sessionId, entry);
   while (store.sessions.size > MAX_SUPERVISED_SESSIONS) {
     const oldest = store.sessions.keys().next().value as string | undefined;
@@ -1834,6 +1848,8 @@ function cancelWorkWatch(entry: SupervisionEntry, key: "backgroundTaskWatch" | "
 function cancelWorkWatches(entry: SupervisionEntry): void {
   cancelWorkWatch(entry, "backgroundTaskWatch");
   cancelWorkWatch(entry, "subagentWatch");
+  for (const watch of entry.subagentWatches?.values() ?? []) watch.timer?.cancel();
+  entry.subagentWatches?.clear();
 }
 
 /**
@@ -2078,7 +2094,7 @@ function armWorkWatches(entry: SupervisionEntry, env: SupervisorEnv): void {
       .catch((error: unknown) => env.log(`[supervisor] ${shortSession(sessionId)}: the background-task watch could not read the task manager: ${error instanceof Error ? error.message : String(error)}`));
   }
   if (env.subagentNoReportMs > 0 && entry.host.subagentProgress) {
-    noteWorkObservation(entry, env, SUBAGENT_WATCH, entry.host.subagentProgress());
+    observeSubagentProgress(entry, env);
   }
 }
 
@@ -2127,11 +2143,81 @@ function observeSubagentProgress(entry: SupervisionEntry, env: SupervisorEnv): v
   try {
     facts = entry.host.subagentProgress?.() ?? null;
   } catch {
-    // A run table that cannot be read is no reason to cancel a watch already running: the tick keeps its
-    // last facts and its clock, exactly as a task manager that answers nothing does.
+    // An unavailable run-table read is not evidence that a child settled.
     facts = entry.subagentWatch?.facts ?? null;
   }
-  noteWorkObservation(entry, env, SUBAGENT_WATCH, facts);
+  const rows = facts?.runs ?? [];
+  const activeIds = new Set(rows.map((row) => row.subagentSessionId));
+  for (const [id, watch] of entry.subagentWatches) {
+    if (activeIds.has(id)) continue;
+    watch.timer?.cancel();
+    entry.subagentWatches.delete(id);
+    entry.pendingEvaluations = entry.pendingEvaluations.filter(
+      (trigger) => trigger.kind !== "subagent_silent" || trigger.subagentSessionId !== id,
+    );
+  }
+  if (!facts || rows.length === 0 || env.subagentNoReportMs <= 0 || !env.enabled() || !supervisorOn(entry.host)) {
+    for (const watch of entry.subagentWatches.values()) watch.timer?.cancel();
+    entry.subagentWatches.clear();
+    entry.subagentWatch = null;
+    return;
+  }
+  for (const row of rows) {
+    const id = row.subagentSessionId;
+    const signature = `${id}:${String(row.startAt ?? "unknown")}:${row.reportPending ? "report" : "running"}`;
+    let watch = entry.subagentWatches.get(id);
+    if (!watch) {
+      watch = {
+        lastProgressAt: row.startAt ?? facts.observedAt,
+        signature,
+        facts: row,
+        escalated: false,
+        timer: null,
+      };
+      entry.subagentWatches.set(id, watch);
+    } else if (watch.signature !== signature) {
+      watch.timer?.cancel();
+      watch.signature = signature;
+      watch.lastProgressAt = row.startAt ?? facts.observedAt;
+      watch.escalated = false;
+      watch.timer = null;
+    }
+    watch.facts = row;
+    if (watch.escalated) continue;
+    const silenceMs = Math.max(0, env.now() - watch.lastProgressAt);
+    if (silenceMs >= env.subagentNoReportMs) {
+      watch.escalated = true;
+      watch.timer?.cancel();
+      watch.timer = null;
+      env.log(`[supervisor] ${shortSession(entry.host.sessionId)}: ${Math.round(silenceMs / 1000)}s with no report from subagent \`${row.profile || row.description || id.slice(0, 8)}\` (${row.reportPending ? "report pending" : "still running"}); opening its independent evaluator check.`);
+      runSupervisorEvaluator(entry, {
+        kind: "subagent_silent",
+        subagentSessionId: id,
+        profile: row.profile,
+        description: row.description,
+        phase: row.reportPending ? "report_pending" : "running",
+        waitingMs: row.waitingMs || silenceMs,
+        pendingRuns: rows.length,
+      }, env);
+      continue;
+    }
+    watch.timer?.cancel();
+    const timerRef: { current: SupervisorTimer | null } = { current: null };
+    const timer = env.schedule(Math.max(env.workWatchMinTickMs, env.subagentNoReportMs - silenceMs), () => {
+      if (entry.subagentWatches.get(id) !== watch || watch!.timer !== timerRef.current) return;
+      watch!.timer = null;
+      observeSubagentProgress(entry, env);
+    });
+    timerRef.current = timer;
+    watch.timer = timer;
+  }
+  // Preserve the aggregate snapshot consumed by the existing diagnostics/UI while the actual clocks
+  // above remain independent for every child.
+  const oldest = [...entry.subagentWatches.values()].sort((left, right) => left.lastProgressAt - right.lastProgressAt)[0];
+  entry.subagentWatch = oldest ? {
+    ...oldest,
+    timer: oldest.timer,
+  } as SupervisorWorkWatch<SupervisorSubagentFacts> : null;
 }
 
 /** The task manager went away with this conversation's bridge: its watch goes with it. */
@@ -2208,7 +2294,9 @@ async function postCoordinatorNotice(entry: SupervisionEntry, env: SupervisorEnv
  */
 function queuedEvaluationIsCurrent(entry: SupervisionEntry, trigger: SupervisorEvaluationTrigger): boolean {
   if (trigger.kind === "background_task") return entry.backgroundTaskWatch?.escalated === true;
-  if (trigger.kind === "subagent_silent") return entry.subagentWatch?.escalated === true;
+  if (trigger.kind === "subagent_silent") return trigger.subagentSessionId
+    ? entry.subagentWatches.get(trigger.subagentSessionId)?.escalated === true
+    : entry.subagentWatch?.escalated === true;
   return true;
 }
 
@@ -2220,10 +2308,12 @@ function runSupervisorEvaluator(
   if (!env.enabled() || !supervisorOn(entry.host)) return;
   if (entry.evaluatorRunning) {
     entry.pendingEvaluations ??= [];
-    const duplicate = entry.pendingEvaluations.some((pending) => pending.kind === trigger.kind);
+    const duplicate = entry.pendingEvaluations.some((pending) => pending.kind === trigger.kind
+      && (trigger.kind !== "subagent_silent"
+        || (pending.kind === "subagent_silent" && pending.subagentSessionId === trigger.subagentSessionId)));
     if (duplicate) {
       env.log(`[supervisor] ${shortSession(entry.host.sessionId)}: an equivalent ${trigger.kind} escalation is already queued; the duplicate was ignored.`);
-    } else if (entry.pendingEvaluations.length < 8) {
+    } else if (entry.pendingEvaluations.length < 64) {
       entry.pendingEvaluations.push(trigger);
       env.log(`[supervisor] ${shortSession(entry.host.sessionId)}: an evaluator is already running; queued the ${trigger.kind} escalation.`);
     } else {
@@ -2231,11 +2321,12 @@ function runSupervisorEvaluator(
     }
     return;
   }
-  if (entry.evaluatorAttempts >= env.maxAttempts()) {
+  const recurringWorkTrigger = trigger.kind === "background_task" || trigger.kind === "subagent_silent";
+  if (!recurringWorkTrigger && entry.evaluatorAttempts >= env.maxAttempts()) {
     env.log(`[supervisor] ${shortSession(entry.host.sessionId)} reached the evaluator escalation limit (${String(env.maxAttempts())}).`);
     return;
   }
-  entry.evaluatorAttempts += 1;
+  if (!recurringWorkTrigger) entry.evaluatorAttempts += 1;
   entry.evaluatorRunning = true;
   const evaluationGeneration = entry.evaluationGeneration;
   const host = entry.host;
@@ -2387,6 +2478,24 @@ function runSupervisorEvaluator(
       // already evaluating, `runSupervisorEvaluator`'s own gate puts the trigger back in its
       // queue — the hand-off cannot bypass the one-at-a-time invariant.
       entry.evaluatorRunning = false;
+      // A work threshold is a recurring watchdog, not a one-shot alert. Once the evaluator has
+      // finished (and any BLOCKED instruction has either been delivered or left queued), begin
+      // a fresh silence window. A queued instruction owns the next checkpoint; do not evaluate
+      // the same unresolved condition repeatedly while it is waiting to be delivered.
+      if (!target.pendingContinuation || target.pendingContinuation.reason !== "the evaluator's instruction") {
+        if (trigger.kind === "background_task" && target.backgroundTaskWatch) {
+          target.backgroundTaskWatch.escalated = false;
+          target.backgroundTaskWatch.lastProgressAt = env.now();
+          noteWorkObservation(target, env, BACKGROUND_TASK_WATCH, target.backgroundTaskWatch.facts);
+        } else if (trigger.kind === "subagent_silent" && trigger.subagentSessionId) {
+          const childWatch = target.subagentWatches.get(trigger.subagentSessionId);
+          if (childWatch) {
+            childWatch.escalated = false;
+            childWatch.lastProgressAt = env.now();
+            observeSubagentProgress(target, env);
+          }
+        }
+      }
       let next = entry.pendingEvaluations.shift() ?? target.pendingEvaluations.shift();
       while (next && !queuedEvaluationIsCurrent(target, next)) {
         env.log(`[supervisor] ${shortSession(host.sessionId)}: discarded an obsolete queued ${next.kind} escalation before opening its evaluator.`);
