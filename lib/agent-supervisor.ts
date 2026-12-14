@@ -2129,7 +2129,14 @@ function observeSubagentProgress(entry: SupervisionEntry, env: SupervisorEnv): v
     // An unavailable run-table read is not evidence that a child settled.
     facts = entry.subagentWatch?.facts ?? null;
   }
-  const rows = facts?.runs ?? [];
+  const rows = facts?.runs ?? (facts?.pending && facts.subagentSessionId ? [{
+    subagentSessionId: facts.subagentSessionId,
+    startAt: facts.oldestStartAt,
+    waitingMs: facts.oldestStartAt === null ? null : Math.max(0, facts.observedAt - facts.oldestStartAt),
+    reportPending: facts.reportPending,
+    profile: facts.profile,
+    description: facts.description,
+  }] : []);
   const activeIds = new Set(rows.map((row) => row.subagentSessionId));
   for (const [id, watch] of entry.subagentWatches) {
     if (activeIds.has(id)) continue;
@@ -2151,7 +2158,9 @@ function observeSubagentProgress(entry: SupervisionEntry, env: SupervisorEnv): v
     let watch = entry.subagentWatches.get(id);
     if (!watch) {
       watch = {
-        lastProgressAt: row.startAt ?? facts.observedAt,
+        // The first observation is the dispatch checkpoint in the live runtime. Keep a
+        // process-local clock per child rather than deriving all children from the oldest run.
+        lastProgressAt: env.now(),
         signature,
         facts: row,
         escalated: false,
@@ -2161,7 +2170,7 @@ function observeSubagentProgress(entry: SupervisionEntry, env: SupervisorEnv): v
     } else if (watch.signature !== signature) {
       watch.timer?.cancel();
       watch.signature = signature;
-      watch.lastProgressAt = row.startAt ?? facts.observedAt;
+      watch.lastProgressAt = env.now();
       watch.escalated = false;
       watch.timer = null;
     }
