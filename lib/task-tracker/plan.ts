@@ -281,11 +281,10 @@ export function taskPlanActiveIndex(plan: TaskPlan): number {
 }
 
 /**
- * The one sentence that asks a run to move its own plan, or null when it must not be asked:
- * a plan with no active row is finished, and a plan that has been touched recently is not
- * stale. Single-task plans are eligible too: their final checkpoint must not be exempt from nudges.
- * The caller fires this on an unbounded widening ladder
- * (`planNudgeDue`), so long-running sessions keep receiving increasingly spaced reminders.
+ * A periodic suggestion to refresh the model-authored plan. This is advisory only:
+ * reminders never gate tools, require a plan mutation, or prevent the agent from settling.
+ * The caller fires this on an unbounded widening ladder (`planNudgeDue`), so long-running
+ * sessions continue receiving increasingly spaced reminders.
  */
 export function taskPlanNudgeText(plan: TaskPlan, turnsSincePlanChange: number): string | null {
   const active = plan.tasks.find((task) => task.status === "in_progress");
@@ -293,11 +292,10 @@ export function taskPlanNudgeText(plan: TaskPlan, turnsSincePlanChange: number):
   if (turnsSincePlanChange < PLAN_NUDGE_TURNS) return null;
   const completed = plan.tasks.filter((task) => task.status === "completed").length;
   return [
-    `Task Progress: "${active.title}" is marked in progress and the plan has not changed for ${turnsSincePlanChange} turns (${completed}/${plan.tasks.length} completed).`,
-    "The panel above the composer still shows this as the active step, so the reader cannot see how far in the run is.",
-    "If that step is finished, call advance_task now, even when it is the final step. After the final advance, confirm that every task is completed before considering the request complete. If the work has moved to a later step, call advance_task or update_plan so the plan matches what you are doing; if the plan no longer describes the work, replace it with update_plan.",
-    "If the plan has pending tasks but no active task, use update_plan to select the next task as in_progress. Preserve blocked tasks until their blockers are resolved; never mark work complete merely because a run stopped.",
-    "Do not answer this note in prose — make the tool call and carry on.",
+    `Task Progress suggestion: "${active.title}" is marked in progress and the plan has not changed for ${turnsSincePlanChange} turns (${completed}/${plan.tasks.length} completed).`,
+    "Consider updating the plan so the panel reflects the work you have actually completed and what remains. If the active task is finished, advance_task can record that progress; update_plan can revise the task list or statuses when the work has changed.",
+    "If the plan has pending tasks but no active task, consider using update_plan to select the next task as in_progress. Preserve blocked tasks until their blockers are resolved; never mark work complete merely because a run stopped.",
+    "These are optional progress updates. Continue working normally whether or not you update the plan; do not delay tools, the response, or task completion for a planning call.",
   ].join(" ");
 }
 
