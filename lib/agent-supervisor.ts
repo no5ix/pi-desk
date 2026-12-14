@@ -2329,6 +2329,17 @@ function runSupervisorEvaluator(
   env: SupervisorEnv,
 ): void {
   if (!env.enabled() || !supervisorOn(entry.host)) return;
+  if (entry.pendingContinuation?.reason === "the evaluator's instruction" && !entry.evaluatorRunning) {
+    entry.pendingEvaluations ??= [];
+    const duplicate = entry.pendingEvaluations.some((pending) => pending.kind === trigger.kind
+      && (trigger.kind !== "subagent_silent"
+        || (pending.kind === "subagent_silent" && pending.subagentSessionId === trigger.subagentSessionId)));
+    if (!duplicate) {
+      entry.pendingEvaluations.push(trigger);
+      env.log(`[supervisor] ${shortSession(entry.host.sessionId)}: deferred the ${trigger.kind} escalation until the queued evaluator instruction is delivered.`);
+    }
+    return;
+  }
   if (entry.evaluatorRunning) {
     entry.pendingEvaluations ??= [];
     const duplicate = entry.pendingEvaluations.some((pending) => pending.kind === trigger.kind
