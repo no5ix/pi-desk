@@ -2339,7 +2339,9 @@ function runSupervisorEvaluator(
         || (pending.kind === "subagent_silent" && pending.subagentSessionId === trigger.subagentSessionId)));
     if (duplicate) {
       env.log(`[supervisor] ${shortSession(entry.host.sessionId)}: an equivalent ${trigger.kind} escalation is already queued; the duplicate was ignored.`);
-    } else if (entry.pendingEvaluations.length < 64) {
+    } else if (trigger.kind === "subagent_silent" || entry.pendingEvaluations.length < 8) {
+      // Every child owns a separate clock and therefore a separate escalation. Never collapse
+      // or refuse a due child merely because another child's evaluator is still running.
       entry.pendingEvaluations.push(trigger);
       env.log(`[supervisor] ${shortSession(entry.host.sessionId)}: an evaluator is already running; queued the ${trigger.kind} escalation.`);
     } else {
