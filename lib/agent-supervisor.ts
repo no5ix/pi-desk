@@ -916,7 +916,13 @@ export function noteSupervisedUserInput(sessionId: string): void {
     || entry.pendingContinuation?.reason === "the evaluator's instruction";
   cancelBlockedWait(entry);
   entry.pendingEvaluations = entry.pendingEvaluations.filter((trigger) => trigger.kind !== "blocked");
-  if (entry.pendingContinuation?.reason === "the evaluator's instruction") entry.pendingContinuation = null;
+  if (entry.pendingContinuation?.reason === "the evaluator's instruction") {
+    const pending = entry.pendingContinuation;
+    entry.pendingContinuation = null;
+    // The reader has taken the evaluator's queued instruction back. Their response is now
+    // the intervention; keep watching the child/task instead of leaving its watchdog disarmed.
+    resumeWorkWatchAfterIntervention(entry, resolveSupervisorEnv(), pending.watchTrigger);
+  }
   if (hadBlockedWork) console.info(`[supervisor] ${shortSession(sessionId)}: user response invalidated the blocked escalation and any stale evaluator instruction.`);
 }
 
@@ -1450,6 +1456,7 @@ function armContinuationExpiry(
     // sites; a spent timer that fires reads the identity and does nothing.
     if (entry.pendingContinuation !== pending) return;
     entry.pendingContinuation = null;
+    resumeWorkWatchAfterIntervention(entry, env, pending.watchTrigger);
     env.log(`[supervisor] ${shortSession(entry.host.sessionId)}: the continuation the coordinator armed reached its expiry with no conversation able to take it; it is taken back, and the conversation is the reader's.`);
     closeClosingEntry(entry);
   });
