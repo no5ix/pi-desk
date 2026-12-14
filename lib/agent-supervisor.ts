@@ -2238,9 +2238,12 @@ function observeSubagentProgress(entry: SupervisionEntry, env: SupervisorEnv): v
   // above remain independent for every child.
   const oldest = [...entry.subagentWatches.values()].sort((left, right) => left.lastProgressAt - right.lastProgressAt)[0];
   entry.subagentWatch = oldest ? {
-    ...oldest,
+    lastProgressAt: oldest.lastProgressAt,
+    signature: facts.signature,
+    facts,
+    escalated: [...entry.subagentWatches.values()].every((watch) => watch.escalated),
     timer: oldest.timer,
-  } as SupervisorWorkWatch<SupervisorSubagentFacts> : null;
+  } : null;
 }
 
 /** The task manager went away with this conversation's bridge: its watch goes with it. */
