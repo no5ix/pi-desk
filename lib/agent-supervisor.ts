@@ -923,7 +923,7 @@ export function noteSupervisedUserInput(sessionId: string): void {
 /** Nothing is owed and nothing is scheduled for this conversation any more. */
 function finishSupervision(entry: SupervisionEntry, env: SupervisorEnv, reason: string): void {
   const had = entry.owed !== null || entry.timer !== null || entry.blockedTimer !== null
-    || entry.backgroundTaskWatch?.timer != null || entry.subagentWatch?.timer != null;
+    || entry.backgroundTaskWatch?.timer != null || (entry.subagentWatches?.size ?? 0) > 0;
   cancelFollowUp(entry);
   cancelBlockedWait(entry);
   cancelWorkWatches(entry);
@@ -983,7 +983,7 @@ export function noteSupervisedRunEnd(run: SupervisorRunEnd, overrides: Superviso
     // conversation the reader has switched off. It speaks only when something was taken back, so
     // the nothing-owed case keeps its own sentence.
     const hadAnything = entry.owed !== null || entry.timer !== null || entry.blockedTimer !== null
-      || entry.backgroundTaskWatch?.timer != null || entry.subagentWatch?.timer != null
+      || entry.backgroundTaskWatch?.timer != null || (entry.subagentWatches?.size ?? 0) > 0
       || entry.pendingContinuation !== null;
     finishSupervision(entry, env, "the switch is off, a finished run asks for nothing");
     if (!hadAnything) env.log(`[supervisor] ${shortSession(run.host.sessionId)}: the switch is off, a finished run asks for nothing.`);
@@ -1161,7 +1161,7 @@ export function releaseSupervisedSession(sessionId: string): boolean {
   // fired timer against a closed conversation re-arms the owed check (its host cannot take a prompt), and
   // `registerSupervisedHost` is the checkpoint that reclaims what remains.
   if (entry.blockedTimer || entry.evaluatorRunning || entry.pendingContinuation || entry.pendingEvaluations.length
-    || entry.backgroundTaskWatch?.timer || entry.subagentWatch?.timer || entry.owed !== null || entry.timer !== null) {
+    || entry.backgroundTaskWatch?.timer || (entry.subagentWatches?.size ?? 0) > 0 || entry.owed !== null || entry.timer !== null) {
     entry.closing = true;
     return true;
   }
@@ -1181,7 +1181,7 @@ export function releaseSupervisedSession(sessionId: string): boolean {
 function closeClosingEntry(entry: SupervisionEntry): void {
   if (!entry.closing) return;
   if (entry.pendingContinuation || entry.blockedTimer || entry.evaluatorRunning || entry.pendingEvaluations.length
-    || entry.backgroundTaskWatch?.timer || entry.subagentWatch?.timer || entry.owed !== null || entry.timer !== null) return;
+    || entry.backgroundTaskWatch?.timer || (entry.subagentWatches?.size ?? 0) > 0 || entry.owed !== null || entry.timer !== null) return;
   entry.closing = false;
   const store = supervisionStore();
   if (store.sessions.get(entry.host.sessionId) === entry) store.sessions.delete(entry.host.sessionId);
@@ -1218,7 +1218,7 @@ export function supervisionSnapshot(now = Date.now()): Record<string, {
       owed: entry.owed !== null,
       owedForMs: entry.owed ? Math.max(0, now - entry.owed.at) : null,
       scheduled: entry.timer !== null || entry.blockedTimer !== null
-        || entry.backgroundTaskWatch?.timer != null || entry.subagentWatch?.timer != null,
+        || entry.backgroundTaskWatch?.timer != null || (entry.subagentWatches?.size ?? 0) > 0,
       supervisorAborts: entry.supervisorAborts,
       workStops: entry.workStops,
       pendingContinuation: entry.pendingContinuation !== null,
