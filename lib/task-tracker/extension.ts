@@ -14,7 +14,7 @@ import {
   type TaskPlanStaleness,
 } from "./plan";
 
-const TASK_TRACKER_GUIDANCE = `You own the Task Progress plan. pi-desk never creates a starter plan, decomposes a user prompt into steps, replaces a plan when a new run starts, or changes task statuses on its own. The panel may remain empty: do not create a plan merely to populate it. Decide whether a durable plan would materially help manage the current request. For a simple, focused request, leave the plan empty or unchanged and work normally. For meaningful multi-step work, use update_plan to create a plan whose title and task list reflect your own understanding of the work; mark only the task you are actually working on as in_progress and leave other unfinished tasks pending or blocked as appropriate. Keep the plan current by calling update_plan when its scope or statuses need to change. When you finish and verify the active task, call advance_task before beginning the next task; this explicitly completes the current task and activates the next pending task. Call advance_task after the final task too, but only when you have actually finished and verified it. Never claim completion merely because a run stopped, a tool returned, or delegated work has not been reviewed and integrated. If an existing plan no longer describes the current request, explicitly replace it with update_plan, or call clear_plan when no plan should remain. Do not rely on pi-desk to infer what the current request means. Session restoration is read-only: a previously model-authored plan may remain visible until you explicitly update or clear it. Host reminders and staleness indicators are display-only and do not change the plan.`;
+const TASK_TRACKER_GUIDANCE = `You own the Task Progress plan. Every new user request must have a plan immediately, before substantive work begins. pi-desk creates a temporary one-task starter so the panel is never empty; you own the meaningful plan: immediately call update_plan to replace that starter with a plan that reflects your understanding of the current request. For a simple, focused request, use one clear task. For meaningful multi-step work, decompose it into the steps needed to complete the request. Do not leave the generic starter in place once you understand the request. Mark only the task you are actually working on as in_progress and leave other unfinished tasks pending or blocked as appropriate. Keep the plan current by calling update_plan when its scope or statuses need to change. When you finish and verify the active task, call advance_task before beginning the next task; this explicitly completes the current task and activates the next pending task. Call advance_task after the final task too, but only when you have actually finished and verified it. Never claim completion merely because a run stopped, a tool returned, or delegated work has not been reviewed and integrated. If an existing plan no longer describes the current request, replace it with update_plan. Use clear_plan only when the current request genuinely has no remaining work to track or the user explicitly asks to clear the plan. A new user request always receives a fresh starter plan. Session restoration republishes the latest durable plan. Host reminders and staleness indicators are display-only and do not change task statuses. The supervisor/evaluator does not create, revise, advance, or complete task plans; task-plan ownership stays here with you.`;
 
 
 const taskStatus = Type.Union([
@@ -124,13 +124,34 @@ export function createTaskTrackerExtension(): InlineExtension {
         nudgesThisRun = 0;
       });
 
-      // The host supplies policy only. It never creates, replaces, or advances a plan from a prompt.
-      pi.on("before_agent_start", (event) => {
+      // Every real user request gets a durable one-task starter before the model begins. This
+      // guarantees a visible plan without asking the host to interpret or decompose the request:
+      // the model immediately replaces the generic row with its own one-step or multi-step plan.
+      // Custom trigger turns (subagent reports/background wakes) have no prompt and must not reset
+      // the user's plan or create a new request boundary.
+      pi.on("before_agent_start", (event, ctx) => {
         event.systemPromptOptions.sections.task_tracker = TASK_TRACKER_GUIDANCE;
-        // Reset display/reminder bookkeeping only; the persisted plan and every task status remain
-        // exactly as the model last declared them.
         turnsSincePlanChange = 0;
         nudgesThisRun = 0;
+
+        const prompt = typeof event.prompt === "string" ? event.prompt.trim() : "";
+        if (!prompt) return undefined;
+
+        const entries = (ctx as TaskTrackerUi | undefined)?.sessionManager?.getEntries?.() ?? [];
+        const previousPlan = taskPlanFromSessionEntries(entries);
+        const revision = (previousPlan?.revision ?? publishedPlan?.revision ?? 0) + 1;
+        const starter = createTaskPlan({
+          title: "Current request",
+          tasks: [{
+            id: `request-${revision}`,
+            title: "Complete the current request",
+            status: "in_progress",
+          }],
+          revision,
+        });
+        pi.appendEntry(TASK_TRACKER_SESSION_ENTRY_TYPE, starter);
+        planChanged(starter);
+        publishPlan(ctx, starter);
         return undefined;
       });
 
@@ -175,7 +196,7 @@ export function createTaskTrackerExtension(): InlineExtension {
       pi.registerTool(defineTool({
         name: "update_plan",
         label: "Update task plan",
-        description: "Create or revise the model-authored task plan for the current request. Use only when a plan would materially help manage meaningful multi-step work; do not create a plan just to populate the panel. Send the complete list each time and set statuses explicitly to reflect what you have actually done. Pending tasks remain pending unless you explicitly change them. Preserve blocked tasks until their blockers are resolved. The tasks list may be an array of task objects or that array as a JSON string.",
+        description: "Replace the generic starter with the model-authored plan for the current request. Call at the beginning of every request, including simple one-step requests. Send the complete list each time and set statuses explicitly to reflect what you have actually done. Pending tasks remain pending unless you explicitly change them. Preserve blocked tasks until their blockers are resolved. The tasks list may be an array of task objects or that array as a JSON string.",
         parameters: Type.Object({
           title: Type.String({ description: "Short title for the overall task." }),
           tasks: taskPlanItems,
