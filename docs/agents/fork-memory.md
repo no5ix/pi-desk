@@ -179,7 +179,8 @@ Invariants, each of which undoes a regression if dropped:
   process has been up for 32 hours. Each clause is an `IdleRetentionReason`
   (`running`, `browser_listener`, `pending_extension_request`, `active_custom_ui`,
   `queued_composer`, `grace`, `no_session_file`, `session_file_gone`,
-  `active_liveness_provider`, `forced_shutdown`, `not_alive`, `eligible`), the
+  `active_liveness_provider`, `background_tasks`, `forced_shutdown`, `not_alive`,
+  `eligible`), the
   runtime counts them into `status.sessions.retainedBy`, and each session row in
   `npm run runtime:memory` carries its own. `session_file_gone` is the case the
   boolean hid: a session whose transcript file was deleted made `statSync` throw,
@@ -392,6 +393,24 @@ cannot be parsed is a frame the page drops.
   `contentUrl` when the session entry holds the full text. **A shortened value must
   never render as if it were complete**: `ToolCallBlock` shows the notice and
   offers the entry's real text.
+- **The same cap answers a session page** (2026-02, by request: "sometimes when i
+  switch to a session, it would take about 10 seconds to load"). A full-suite run
+  leaves single `bash` toolResults of 1–2.5 MB, and the 50-row window the switch
+  ships carried them whole — the transfer over the reader's connection *is* the
+  load, and the headers-arriving `fetch` deadline never bounds the body. So
+  `buildSessionContext` takes `payloadLimitBytes` and runs the identical cut on
+  each toolResult in the window, and the four chat-view readers (the
+  `sessions/[id]` disk branch, the runtime's `session-view` detail and paging
+  projections, the `context` paging route) pass `resolveSessionPageToolResultBytes`
+  = the event budget tightened to 256 KiB. The row lands with the live path's
+  marker and the same `tool-result-content?blockIndex=N` URL, so the card prints
+  its note and fetches the block on demand; entry ids and turn addresses do not
+  shift. Callers that read entries for their content (file-diff, references,
+  export) pass no budget and get the entries untouched. `useAgentSession` reads
+  the page body through `readJsonWithDeadline` like every other state-releasing
+  read: headers-then-silence used to leave "Loading session…" pending forever,
+  because the deadline lived around `fetch` and `res.json()` had none. Pinned by
+  the `payloadLimitBytes` case in `lib/session-reader.pagination.test.mjs`.
 
 ## The loaded window slides; a collapsed card gives its content back (Phase 6)
 
@@ -849,6 +868,7 @@ quietly regrows any of these is the regression to watch for.
 `lib/cache-registry.ts`, `lib/idle-session-cap.ts`, `lib/rpc-manager.ts`
 (`everPrompted`, `releaseIdleTimer`, `idleCapCandidate`, `enforceIdleSessionCap`),
 `lib/session-reader.ts` (`SM_CACHE_LIMITS`, `shrinkSessionManagerCache`),
+`lib/session-view.ts` (the runtime projection's page cap),
 `lib/session-prompts.ts`, `lib/artifact-index.ts`, `lib/composer-queue.ts`,
 `lib/terminal-manager.ts`, `app/api/file-index/route.ts`,
 `app/api/agent/debug/route.ts`, `app/api/agent/[id]/lease/route.ts`,
@@ -871,6 +891,7 @@ Tests: `scripts/server-flags.test.mjs`, `scripts/prod-server-flags.test.mjs`,
 `lib/deferred-message-content.test.mjs`, `lib/tool-update-delta.test.mjs`,
 `lib/event-payload-limit.test.mjs`, `lib/agent-event-stream-phases.test.mjs`
 (the wire: deferral, order, deltas, the budget), `lib/chat-lazy-load.test.mjs`,
+`lib/session-reader.pagination.test.mjs` (the page cap on a history window),
 `lib/sse-backpressure.test.mjs` (the byte strategy, the drop, the close, every
 route's guard)
 (the sliding window, the cursor, the protected row),
@@ -955,7 +976,8 @@ The rules behind it, each of which is a defect that was live:
 - **Retention answers with a code, not a boolean.** `IdleRetentionReason`
   (`running`, `browser_listener`, `pending_extension_request`, `active_custom_ui`,
   `queued_composer`, `grace`, `no_session_file`, `session_file_gone`,
-  `active_liveness_provider`, `forced_shutdown`, `not_alive`, `eligible`), counted
+  `active_liveness_provider`, `background_tasks`, `forced_shutdown`, `not_alive`,
+  `eligible`), counted
   into `status.sessions.retainedBy` and carried per row in the report.
   `session_file_gone` is the case the boolean hid: a deleted transcript made
   `statSync` throw, the candidate was `null`, and the parsed session was kept

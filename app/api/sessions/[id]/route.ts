@@ -35,6 +35,7 @@ import { moveFolderToTrash } from "@/lib/trash";
 import { replaceFileAtomicSync } from "@/lib/atomic-file";
 import { forgetSessionUiState } from "@/lib/session-ui-state";
 import { errorMessage } from "@/lib/errors";
+import { resolveSessionPageToolResultBytes } from "@/lib/event-payload-limit";
 
 export async function GET(
   req: Request,
@@ -145,6 +146,7 @@ export async function GET(
         tail,
         wholeTurns,
         sessionId: id, // local: lazy URLs for historical tool-result images
+        payloadLimitBytes: resolveSessionPageToolResultBytes(process.env.PI_WEB_MAX_EVENT_PAYLOAD_BYTES),
       });
       perf?.span("context");
       totalActiveMs = computeSessionTotalActiveMs(entries);

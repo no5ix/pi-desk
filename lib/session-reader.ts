@@ -13,6 +13,7 @@ import { isMessageGroupAnchor } from "./message-display";
 import { BACKGROUND_TASK_NOTIFICATION_CUSTOM_TYPE } from "./background-tasks/notification.ts";
 import { SUPERVISOR_NOTICE_CUSTOM_TYPE } from "./supervisor-notice.ts";
 import { deferThinkingBlocks, deferToolResultBase64Images } from "./deferred-message-content";
+import { capEventPayloadJson } from "./event-payload-limit.ts";
 import { projectIdentityKey } from "./project-identity";
 import { sessionPathKey } from "./session-path";
 import { skillExpansionToCommand } from "./slash-display";
@@ -935,6 +936,18 @@ export interface BuildSessionContextOptions {
    * ancestor chain (the documented route contract, pinned by e2e).
    */
   wholeTurns?: boolean;
+  /**
+   * Cap each toolResult in the window to this serialized byte budget (2026-02, by request:
+   * "sometimes when i switch to a session, it would take about 10 seconds to load"). A full
+   * suite run leaves single bash results of several megabytes, and the chat page that opens
+   * that session shipped them whole — the window's transfer over the reader's connection is
+   * the whole load. A capped row carries the live path's `payloadTruncated` marker and the
+   * same entry-scoped block URL, so the card prints its note and fetches the full text on
+   * demand (`lib/event-payload-limit.ts`, `tool-result-content`). The chat-view callers pass
+   * the `PI_WEB_MAX_EVENT_PAYLOAD_BYTES` budget; callers that read the entries' content
+   * (file-diff, references) pass nothing and get the entries untouched.
+   */
+  payloadLimitBytes?: number;
   /** Session id used to build lazy URLs for historical tool-result images. */
   sessionId?: string;
 }
@@ -956,10 +969,11 @@ export function buildSessionContext(
   // Convert messages and their IDs together to keep fork/navigation targets aligned.
   const messages: AgentMessage[] = [];
   const entryIds: string[] = [];
+  const payloadLimitBytes = options.payloadLimitBytes ?? 0;
   for (const entry of sliced) {
     const m = entryToUiMessage(entry, options);
     if (m) {
-      messages.push(m);
+      messages.push(capToolResultMessagePayload(m, entry.id, options.sessionId, payloadLimitBytes));
       entryIds.push(entry.id);
     }
   }
@@ -972,6 +986,40 @@ export function buildSessionContext(
     turnsBefore,
     ...getSessionSettings(entries, leafId),
   };
+}
+
+/**
+ * The history-side twin of the stream's per-event payload limit: one toolResult over the
+ * budget is cut in the same structure, with the same marker and the same entry-scoped fetch
+ * URL, so a session page never re-ships megabytes of test-suite output the collapsed card
+ * cannot show. Returns the message untouched when it fits, is not a toolResult, or has no
+ * budget. See `BuildSessionContextOptions.payloadLimitBytes`.
+ */
+function capToolResultMessagePayload(
+  message: AgentMessage,
+  entryId: string,
+  sessionId: string | undefined,
+  limitBytes: number,
+): AgentMessage {
+  if (!limitBytes || (message as { role?: string }).role !== "toolResult") return message;
+  let json: string;
+  try {
+    json = JSON.stringify(message);
+  } catch {
+    return message;
+  }
+  if (json.length <= limitBytes) return message;
+  const capped = capEventPayloadJson(message, json, {
+    limitBytes,
+    ...(sessionId ? { sessionId } : {}),
+    ...(entryId ? { entryId } : {}),
+  });
+  if (!capped) return message;
+  try {
+    return JSON.parse(capped.json) as AgentMessage;
+  } catch {
+    return message;
+  }
 }
 
 /**

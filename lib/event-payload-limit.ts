@@ -80,6 +80,22 @@ export function resolveMaxEventPayloadBytes(raw: string | undefined): number {
   return Math.min(value, MAX_EVENT_PAYLOAD_BYTES_CEILING);
 }
 
+/**
+ * One toolResult inside a **session page** (2026-02, by request: "sometimes when i switch
+ * to a session, it would take about 10 seconds to load"). The live budget bounds one
+ * streamed event; a session page ships a whole window of rows, and the card that opens
+ * the session shows a collapsed head, not a megabyte test-suite log. So the page budget
+ * is the event budget, tightened: a full-suite session's multi-megabyte bash results
+ * arrive as fetchable heads, and the window fits the reader's connection.
+ */
+export const MAX_SESSION_PAGE_TOOL_RESULT_BYTES = 256 * 1024;
+
+export function resolveSessionPageToolResultBytes(raw: string | undefined): number {
+  const eventBudget = resolveMaxEventPayloadBytes(raw);
+  if (!eventBudget) return 0; // the env switch turns the page cap off too
+  return Math.min(eventBudget, MAX_SESSION_PAGE_TOOL_RESULT_BYTES);
+}
+
 interface CutSite {
   path: string;
   kind: "string" | "array" | "image" | "drop";

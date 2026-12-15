@@ -3,6 +3,7 @@ import { resolveSessionPath, openSessionManager, buildSessionContext } from "@/l
 import { getLiveRpcSession, requestRuntimeSessionView } from "@/lib/runtime-client";
 import { runtimeFailureResponse } from "@/lib/runtime-http";
 import { attachTranscriptNotices, readSessionTranscriptNotices } from "@/lib/transcript-notices-server";
+import { resolveSessionPageToolResultBytes } from "@/lib/event-payload-limit";
 import type { SessionEntry } from "@/lib/types";
 
 export async function GET(
@@ -68,6 +69,7 @@ export async function GET(
       excludeLeaf: Boolean(before),
       wholeTurns,
       sessionId: id,
+      payloadLimitBytes: resolveSessionPageToolResultBytes(process.env.PI_WEB_MAX_EVENT_PAYLOAD_BYTES),
     }), transcriptNotices);
 
     return NextResponse.json({ context, tail, before: before ?? null });

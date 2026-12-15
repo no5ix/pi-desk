@@ -1366,7 +1366,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         const failure = await res.json().catch(() => null) as { error?: unknown } | null;
         throw new Error(typeof failure?.error === "string" ? failure.error : `HTTP ${String(res.status)}`);
       }
-      const d = await res.json() as SessionData;
+      // The body of a session read is the big part of the switch (a full-suite session's window
+      // is the largest page the chat ships); headers-then-silence on a starved HTTP/1.1 pool
+      // used to leave "Loading session…" pending forever, because `res.json()` had no deadline.
+      const d = await readJsonWithDeadline<SessionData>(res, PANEL_READ_TIMEOUT_MS);
       if (!isCurrent()) return null;
       // Freshness check: when the disk snapshot is unchanged (same opaque
       // revision), keep any history the user already paged in instead of

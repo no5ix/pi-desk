@@ -29,6 +29,7 @@ import { flattenSessionTree, type SessionTreeWireNode } from "./session-tree-wir
 import { attachTranscriptNotices, readSessionTranscriptNotices, type NoticeModelLookup } from "./transcript-notices-server.ts";
 import { sideOwnEntries } from "./side-session.ts";
 import { taskPlanFromSessionEntries } from "./task-tracker/plan.ts";
+import { resolveSessionPageToolResultBytes } from "./event-payload-limit.ts";
 import type { SessionEntry } from "./types.ts";
 
 export type SessionViewMode = "detail" | "context" | "stats";
@@ -196,6 +197,7 @@ export function buildSessionViewPayload(
       excludeLeaf: Boolean(params.before),
       wholeTurns: params.wholeTurns,
       sessionId: identity.sessionId,
+      payloadLimitBytes: resolveSessionPageToolResultBytes(process.env.PI_WEB_MAX_EVENT_PAYLOAD_BYTES),
     }), notices);
     payload.tail = params.tail;
     payload.before = params.before ?? null;
@@ -235,6 +237,7 @@ export function buildSessionViewPayload(
     tail: params.tail,
     wholeTurns: params.wholeTurns,
     sessionId: identity.sessionId,
+    payloadLimitBytes: resolveSessionPageToolResultBytes(process.env.PI_WEB_MAX_EVENT_PAYLOAD_BYTES),
   });
   payload.stats = computeSessionStats(entries);
   payload.totalActiveMs = computeSessionTotalActiveMs(entries as never);
