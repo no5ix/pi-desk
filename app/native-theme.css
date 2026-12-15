@@ -5314,6 +5314,13 @@ html:not(.dark) .session-item.is-selected .session-item-time {
   align-items: center;
   flex: 0 0 auto;
   margin-left: 2px;
+  /* The ring paints above every plate the bar can hand it. The actions group comes after the
+     title in the DOM, so its open and focused plates (the task chip's, the More trigger's)
+     paint over a row that overflows its column, and the ring — the row's last control — is
+     the first thing they cut. An icon is never the thing that gets cut here: the three names
+     (the session title, the project, the branch) ellipsize, the ring is painted over. */
+  position: relative;
+  z-index: 6;
 }
 
 .app-topbar-project-hit,
@@ -5466,11 +5473,24 @@ html:not(.dark) .session-item.is-selected .session-item-time {
     padding: 2px 7px;
   }
 
-  .app-topbar-context-hit,
   .app-topbar-evaluator-hit {
     min-width: 28px;
     min-height: 28px;
     padding: 0;
+    justify-content: center;
+  }
+
+  .app-topbar-context-hit {
+    /* 34px with 3px of side padding, not the 28px flush box: the row's chips carry a
+       `:focus-visible` outline that reaches 3px outside their boxes (a 2px line at a 1px
+       offset), and the row's gap is 5px. On Safari a tap leaves the tapped chip focused, and
+       that outline's band crossed the gap and cut the sliver of the 11px ring a flush box
+       handed it. The circle now sits 11px inside the hit box: every neighbour's outline — the
+       task chip's, the subagent counts' — stops in the gap's own air, and the ring's glyph is
+       never a clipped shape. 34px stays a real thumb target, as this tier promised. */
+    min-width: 34px;
+    min-height: 28px;
+    padding: 0 3px;
     justify-content: center;
   }
 }
@@ -5927,9 +5947,15 @@ html:not(.dark) .session-item.is-selected .session-item-time {
   color: #fff;
 }
 
+/* The icon group never squeezes. The title — the session name and the project and branch
+   names, the only three things the bar may cut — absorbs every tight pixel (it is
+   `flex: 1 1 auto` down to `min-width: 0`), and these icons keep their full boxes. A
+   shrinking group was the bar that ground the actions' plates into the context ring's row
+   and clipped the toggle at the window controls. */
 .app-topbar-actions {
   display: flex !important;
   height: 34px !important;
+  flex: 0 0 auto;
   margin-left: auto;
   margin-right: 8px;
   align-items: center !important;

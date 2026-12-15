@@ -108,6 +108,36 @@ test("the chip is styled with the row's other controls", () => {
     "the tip's value never ellipsizes: it carries what the row cut");
 });
 
+test("no icon in the header is ever cut off — only the three names ellipsize", () => {
+  // The bar's contract: the context ring and every other icon keep their whole glyph; the
+  // session title, the project name and the branch name are the three things that get cut;
+  // with room to spare the row shows everything whole. The report this pins: on a phone the
+  // ring sat half under the task chip's plate and the row's focus outlines, "cut off a little".
+  // 1. The thumb's tier grew the ring's hit box *with* air inside it: the 11px circle sits
+  //    11px inside a 34px box, so a neighbour's :focus-visible outline (a 2px line at a 1px
+  //    offset) crossing the row's 5px gap stops in the gap's own air, never on the ring.
+  const coarseTier = css.slice(css.indexOf('@media (pointer: coarse)'));
+  const ringCoarse = coarseTier.slice(coarseTier.indexOf(".app-topbar-context-hit {"));
+  assert.match(ringCoarse, /min-width:\s*34px;/, "the box grew to hold the padding");
+  assert.match(ringCoarse, /padding:\s*0 3px;/, "the ring keeps air inside its hit box");
+  // The evaluator chip keeps its flush 28px box: it is not the row's last control and no
+  // plate sits to its right at the row's end.
+  const evaluatorCoarse = coarseTier.slice(coarseTier.indexOf(".app-topbar-evaluator-hit {"));
+  assert.match(evaluatorCoarse, /min-width:\s*28px;\s*min-height:\s*28px;\s*padding:\s*0;/);
+  // 2. The ring paints above every plate the bar can hand it. The actions group follows the
+  //    title in the DOM, so its open and focused plates paint over a row that overflows its
+  //    column; the ring is the row's last control and was the first thing they cut. Above
+  //    the project/branch/evaluator chips (5) — an icon is painted over, never painted out.
+  const contextBase = css.slice(css.indexOf(".app-topbar-context {\n"), css.indexOf(".app-topbar-project-hit,"));
+  assert.match(contextBase, /position:\s*relative;/);
+  assert.match(contextBase, /z-index:\s*6;/, "the ring out-paints the row's chips and the actions' plates");
+  // 3. The actions' icon group never squeezes: the title is the bar's only shrinkable child
+  //    (flex: 1 1 auto down to min-width: 0), so the tight pixels come off the three names
+  //    and the More trigger, the panel toggle and the supervisor keep their full boxes.
+  const actionsBase = css.slice(css.indexOf(".app-topbar-actions {\n"), css.indexOf("/* Only the first trailing group absorbs free space."));
+  assert.match(actionsBase, /flex:\s*0 0 auto;/, "the icons keep their boxes; the names give way");
+});
+
 test("the words exist in every language", () => {
   for (const key of ["chat.contextTipTitle", "chat.contextTipWindowLabel"]) {
     const hits = plugins.match(new RegExp(`"${key}":`, "g")) ?? [];
