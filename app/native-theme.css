@@ -5119,7 +5119,12 @@ html:not(.dark) .session-item.is-selected .session-item-time {
    `padding-top: env(safe-area-inset-top)` elsewhere), and an absolute box's insets resolve
    against the **padding** box, so the row's own `padding-top` is the inset itself plus the 2px
    optical-centring pad the title block already pays (see `.app-topbar-title` above) — a notched
-   phone, a mobile tab and a desktop window all land on the band's centre line. `pointer-events:
+   phone, a mobile tab and a desktop window all land on the band's centre line. The inset is **one**
+   number: the installed app's floor (`--app-safe-area-top`) and the live `env()` inset name the
+   same band, so the row takes their **max**, never the sum — with `viewport-fit: cover` a home-screen
+   iPhone reports the inset as 59px too, and the sum (59 + 59 + 2) is taller than the whole 107px bar,
+   which pushed the page's centred label to the bar's bottom edge, clipped (the "Tasks" title cut in
+   half under the header). `pointer-events:
    none`: the row is a label, and the bar is the desktop window's drag region. */
 .app-topbar:has(.app-topbar-page-icon) .app-topbar-title-line {
   /* Half of what the bar's right end can hold: the actions group plus the panel toggle, and the
@@ -5138,7 +5143,7 @@ html:not(.dark) .session-item.is-selected .session-item-time {
   justify-content: center;
   gap: 6px;
   margin-left: 0;
-  padding-top: calc(var(--app-safe-area-top, 0px) + env(safe-area-inset-top, 0px) + 2px);
+  padding-top: calc(max(var(--app-safe-area-top, 0px), env(safe-area-inset-top, 0px)) + 2px);
   padding-bottom: 0;
   padding-inline: min(var(--topbar-page-title-inset), 22vw);
   pointer-events: none;
@@ -19805,7 +19810,10 @@ html.dark .artifacts-thumb[data-tone="data"] { --tone: #4fc1d6; }
    and the topbar's inline `padding-top: env(safe-area-inset-top)` are the whole
    inset story, and they work — which is why the same build looks right in
    mobile Safari. In the home-screen app WebKit draws the status bar over the
-   page and reports the top inset as 0, and the fork's own
+   page, and the inset can read 0 there (older builds did on every phone; a
+   current build reports the real 59px under `viewport-fit: cover`, which is
+   why every consumer of the floor takes `max(floor, env)`, never the sum),
+   and the fork's own
    `.app-topbar { height: var(--app-topbar-h) !important }` overrides the inline
    `calc(36px + env(safe-area-inset-top))`, so the bar becomes one 48px row at
    the window's top edge with the notch on its title and the file tabs behind
@@ -19856,6 +19864,27 @@ html[data-standalone-safe-area] :is(.sidebar-container, .right-panel-container) 
 
 html[data-standalone-safe-area] .app-shell {
   padding-bottom: var(--app-safe-area-bottom) !important;
+}
+
+/* The phone tab carries its bottom inset in two inline styles the shell's padding cannot
+   reach: `.chat-window` pads its column with `paddingBottom: env(safe-area-inset-bottom)` and
+   the composer's overlay band pins `bottom: env(safe-area-inset-bottom)`
+   (components/ChatWindow.tsx). In a browser tab that inset reads 0 — the browser's own chrome
+   sits under the page — so the tab is flush and the shell's floor is the whole story. In the
+   installed app the real inset is 34px (`viewport-fit: cover`), so all three stack and the
+   composer floats ~100px above the home indicator over a dead band of shell background.
+   In the installed app the shell's `--app-safe-area-bottom` padding is the **one** inset, so the
+   inline pair is zeroed; the composer lands on the shell's padding, clear of the home indicator.
+   With the keyboard open the keyboard covers the home-indicator band, so the shell's own padding
+   drops out too and the composer sits flush on the keyboard, exactly as it does in a tab. */
+html[data-standalone-safe-area] .chat-window {
+  padding-bottom: 0 !important;
+}
+html[data-standalone-safe-area] .chat-composer-overlay {
+  bottom: 0 !important;
+}
+html[data-standalone-safe-area][data-keyboard-open] .app-shell {
+  padding-bottom: 0 !important;
 }
 
 /* Fixed chrome the shell's padding cannot reach, all of it pinned to a viewport

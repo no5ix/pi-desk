@@ -1352,9 +1352,13 @@ the actions keep their `margin-left: auto`. The word is `flex: 0 1 auto` in this
 word are **one** centred label — the conversation rule's `flex: 1 1 auto` grows the text to fill the
 row, which would pin the pair to the reserve's left edge and make the centring invisible. Vertical
 centring is the band **under the notch**: an absolute box's insets resolve against the padding box,
-so the row's `padding-top` is `calc(var(--app-safe-area-top, 0px) + env(safe-area-inset-top, 0px) + 2px)`
+so the row's `padding-top` is `calc(max(var(--app-safe-area-top, 0px), env(safe-area-inset-top, 0px)) + 2px)`
 — the inset the bar's own height grew by, plus the 2px optical-centring pad `.app-topbar-title` already
-pays. The row is `pointer-events: none`: it is a label, and the bar is the desktop window's drag region.
+pays. **One** inset, not the sum: with `viewport-fit: cover` a home-screen iPhone reports the real
+`env(safe-area-inset-top)` (59px) as well as carrying the 59px floor, so the old sum (59 + 59 + 2)
+exceeded the whole 107px bar and the centred "Tasks" label landed at the bar's bottom edge, cut in
+half under the header, while the tab (both halves 0) centred it correctly. Pinned by
+`components/MobilePwaLayout.test.mjs`. The row is `pointer-events: none`: it is a label, and the bar is the desktop window's drag region.
 The conversation header keeps its left-aligned title (the dot, the name and the project row are one
 left-aligned stack), so `:has(.app-topbar-page-icon)` is the one switch between the two layouts.
 

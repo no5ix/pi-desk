@@ -104,6 +104,24 @@ test("keeps the installed web app's chrome clear of the notch", () => {
   // padding never reaches them, and the app's bottom inset must not be 0.
   assert.match(nativeThemeSource, /html\[data-standalone-safe-area\] :is\(\.sidebar-container, \.right-panel-container\) \{[\s\S]*?padding-top: var\(--app-safe-area-top\);/);
   assert.match(nativeThemeSource, /html\[data-standalone-safe-area\] \.app-shell \{[\s\S]*?padding-bottom: var\(--app-safe-area-bottom\) !important;/);
+  // A workspace page's centred title row pays the top inset **once**. The installed app's
+  // floor (59px) and the live env() inset name the same band — viewport-fit=cover makes a
+  // modern home-screen iPhone report the real inset, not 0 — and the sum (59 + 59 + 2) is
+  // taller than the whole 107px bar: the "Tasks" label landed at the bar's bottom edge,
+  // cut in half under the header, while the tab (both halves 0) centred it.
+  assert.match(nativeThemeSource, /\.app-topbar:has\(\.app-topbar-page-icon\) \.app-topbar-title-line \{[\s\S]*?padding-top: calc\(max\(var\(--app-safe-area-top, 0px\), env\(safe-area-inset-top, 0px\)\) \+ 2px\);/);
+  // The phone tab's bottom inset lives in two inline styles (ChatWindow.tsx): the chat
+  // column's `paddingBottom: env(safe-area-inset-bottom)` and the composer overlay's
+  // `bottom: env(safe-area-inset-bottom)`. In a tab that reads 0 and the shell's floor is
+  // the whole story; in the installed app it is 34px and all three stack, floating the
+  // composer ~100px above the home indicator over a dead band of shell background. In the
+  // app the shell's `--app-safe-area-bottom` padding is the one inset, so the inline pair
+  // yields to it.
+  assert.match(nativeThemeSource, /html\[data-standalone-safe-area\] \.chat-window \{[\s\S]*?padding-bottom: 0 !important;/);
+  assert.match(nativeThemeSource, /html\[data-standalone-safe-area\] \.chat-composer-overlay \{[\s\S]*?bottom: 0 !important;/);
+  // The keyboard covers the home-indicator band, so the shell's floor drops with it and
+  // the composer sits flush on the keyboard, as it does in a tab.
+  assert.match(nativeThemeSource, /html\[data-standalone-safe-area\]\[data-keyboard-open\] \.app-shell \{[\s\S]*?padding-bottom: 0 !important;/);
   // Landscape: the notch is on a side, as in settings.css's own landscape block.
   assert.match(nativeThemeSource, /@media \(orientation: landscape\) \{[\s\S]*?html\[data-standalone-safe-area\] \.app-shell \{[\s\S]*?padding-left: max\(59px, env\(safe-area-inset-left, 0px\)\) !important;[\s\S]*?padding-right: max\(59px, env\(safe-area-inset-right, 0px\)\) !important;/);
   // Fixed chrome pinned to a viewport edge: the notice shelf is pinned to the top,

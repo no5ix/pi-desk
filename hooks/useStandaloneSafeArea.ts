@@ -24,12 +24,14 @@ export function isStandaloneDisplay(): boolean {
  *
  * In a mobile browser tab the shell's inline `env(safe-area-inset-*)` padding
  * is the whole inset story and it works. In the iPhone's home-screen app WebKit
- * draws the status bar over the page and reports `env(safe-area-inset-top)` as
- * 0, so the topbar ends up under the notch (the same reason `app/settings.css`
+ * draws the status bar over the page, and the inset can read 0 there — older
+ * builds on every phone, any build where `viewport-fit=cover` is missing — so
+ * the topbar can end up under the notch (the same reason `app/settings.css`
  * floors the settings dialog's top padding at 59px). `app/native-theme.css`
  * needs a floor for the shell, and a floor must not reach a desktop browser or
  * the Tauri window, where 0 is the honest value: `navigator.maxTouchPoints`
- * separates them.
+ * separates them. A current home-screen iPhone reports the real inset, so every
+ * consumer takes `max(floor, env())` — the floor never adds to a real inset.
  */
 export function useStandaloneSafeArea(): void {
   useEffect(() => {
