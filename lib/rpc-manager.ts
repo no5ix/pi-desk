@@ -4365,6 +4365,10 @@ function registerRpcWrapper(wrapper: AgentSessionWrapper): void {
   wrapper.onDestroy(() => {
     if (registry.get(sessionId) !== wrapper) return;
     registry.delete(sessionId);
+    // A conversation that never wrote its file leaves a path-cache entry naming a file that
+    // has never existed, and every file-based reader calls that path openable. Drop the entry
+    // with the wrapper so resolveSessionPath keeps answering only real files.
+    if (wrapper.sessionFile && !existsSync(wrapper.sessionFile)) invalidateSessionPathCache(sessionId);
     // A destroyed wrapper leaves the running set (idle shutdown, branch
     // switch, fork/clone replacement); push the new set so sidebars clear
     // its spinner instead of waiting for the next broadcast.
@@ -6078,6 +6082,17 @@ export async function startRpcSession(
     });
     locks.set(sessionId, waiting);
     return waiting;
+  }
+
+  if (sessionFile && !existsSync(sessionFile)) {
+    // A named file that is not on disk is not an openable session. Pi's open() mints a
+    // brand-new session — new id, new timestamp — at an absent explicit path (the CLI
+    // --session semantics), so a stale path-cache entry (a chat that flushed nothing and
+    // whose wrapper has idled out) would come back as an anonymous conversation wearing an
+    // old filename: the Send Later run answered in a session whose id matched neither the
+    // task target nor the filename, and the sidebar hid it as run output. Callers that mean
+    // "create a session" pass an empty path and get SessionManager.create below.
+    throw new Error("Session not found");
   }
 
   let sessionManager: SessionManager;

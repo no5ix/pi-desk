@@ -16,6 +16,7 @@
  * session, and the web's client invalidates on it, so a session a task created at 03:00 is in
  * the sidebar the next time the page reads the list.
  */
+import { existsSync } from "node:fs";
 import { branchTargetedSession } from "./runner";
 import type { RunnerDeps, RunnerSession } from "./runner";
 import type { ScheduledTask } from "./types";
@@ -73,8 +74,18 @@ async function startTargetRunSession(task: ScheduledTask): Promise<{ session: Ru
   // cannot be delivered to a conversation the run cannot open, and the writer of that file is the
   // wrapper that holds the conversation. A conversation with no wrapper and no file is the
   // deleted case the sentence below is for, and it stays a plain failed run.
-  const sessionFile = (await resolveSessionPath(task.targetSessionId))
-    ?? persistRpcSessionFile(task.targetSessionId);
+  //
+  // A path-cache entry must be checked against the disk before it is opened. A fresh chat caches
+  // its assigned path at registration; if its wrapper idles out before pi's first flush, the entry
+  // outlives a file that **never existed**, and pi's open() mints a brand-new session (new id, new
+  // timestamp) at that absent path. The run then answers in an anonymous conversation wearing the
+  // old filename: the run's id matches neither the target nor the filename, and the sidebar hides
+  // the session as if a Scheduled task had produced it — the Send Later chat vanishes from the
+  // project tree while its subagents surface as orphan rows. A cached path that is not on disk is
+  // no file: the wrapper registry is the only writer that can create it.
+  let sessionFile = await resolveSessionPath(task.targetSessionId);
+  if (sessionFile && !existsSync(sessionFile)) sessionFile = null;
+  sessionFile ??= persistRpcSessionFile(task.targetSessionId);
   if (!sessionFile) {
     throw new Error(`The conversation this prompt was scheduled for no longer exists (${task.targetSessionId})`);
   }

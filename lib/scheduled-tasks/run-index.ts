@@ -56,10 +56,16 @@ export function getScheduledSessionRuns(
     // A Send Later run *prompts* a conversation the reader already has; it produced nothing.
     // Filing that session as a run's output puts the reader's own chat under the Scheduled
     // relation (and mutes its completion news), so only the sessions a run created are indexed.
-    // A targeted run whose session is some *other* id is a run that opened a session of its own:
-    // that one is genuinely the run's output, and it is indexed.
+    // A targeted run never creates one: the seam that opens the target's file is the only session
+    // it can start, and the runner refuses (before the prompt goes out) a file that names a
+    // **different** conversation. So a targeted run's session — the target's id, or an id the
+    // target's own file carries (a Send Later scheduled from a session not flushed yet, a session
+    // replaced since the schedule) — is always the reader's conversation. Hiding the drifted id
+    // was the report "my Send Later session never shows up in the sidebar, only its subagent":
+    // the row wore the Scheduled relation, and the subagent's parent no longer existed in the
+    // project tree, so the child surfaced alone.
     const task = tasks.get(run.taskId);
-    if (task?.targetSessionId && run.sessionId === task.targetSessionId) continue;
+    if (task?.targetSessionId) continue;
     bySession.set(run.sessionId, { taskId: run.taskId, runId: run.runId });
   }
   const state: IndexState = {

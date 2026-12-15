@@ -38,7 +38,9 @@ export const liveRunnerDeps: RunnerDeps = {
    * past that cache (the runtime writes a new conversation's first file, and this process's
    * listing is the one that has not seen it), then the runtime's **live** wrapper and the file it
    * reports, then — when the wrapper is alive and reports **no** file — the runtime is asked to
-   * write it. Pi delays a session's first flush until a message exists, so a chat armed with Send
+   * write it. Every cached path is checked against the disk first: an entry naming a file that
+   * never existed (a chat that flushed nothing, wrapper idled out) opens a ghost session in pi,
+   * so it counts as no file. Pi delays a session's first flush until a message exists, so a chat armed with Send
    * Later from a fresh composer is a live wrapper with no file at all; a live read that takes only
    * a path calls that conversation deleted while the reader is looking at it. Writing it is the
    * runtime's own registry's job (`session.persistFile`, the same `persistRpcSessionFile` the
@@ -57,9 +59,15 @@ export const liveRunnerDeps: RunnerDeps = {
     const { allowFileRoot } = fileAccess;
     const targetSessionId = task.targetSessionId;
     let sessionFile = await resolveSessionPath(targetSessionId);
+    // A cached path whose file is not on disk is a chat that flushed nothing and whose wrapper
+    // has idled out; pi's open() would mint a brand-new session at that absent path (see the
+    // same guard in in-process.ts). Treat it as no file so the live-wrapper lookup below finds
+    // the registry's writer instead of a ghost.
+    if (sessionFile && !existsSync(sessionFile)) sessionFile = null;
     if (!sessionFile) {
       invalidateSessionListCache();
       sessionFile = await resolveSessionPath(targetSessionId);
+      if (sessionFile && !existsSync(sessionFile)) sessionFile = null;
     }
     if (!sessionFile) {
       const live = await requestRuntime<{ alive?: unknown; sessionFile?: unknown }>(
