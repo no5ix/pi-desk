@@ -22064,8 +22064,9 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
 
 /* The commit page's head row keeps the column's edge air on **both** sides, and says so on
    itself (`--git-side-column-edge`, in `.git-commit-toolbar` below) — 2026-12, by request. Its
-   presses are seven glyph plates with nothing flexible in the row, so dragged narrow the last
-   one — the expand glyph — ran past the column's `border-right` and painted over the line,
+   presses are glyph plates with nothing flexible in the row (seven before the collapse and
+   expand presses merged into one), so dragged narrow the last one — the expand glyph — ran
+   past the column's `border-right` and painted over the line,
    under the handle's 6px reach, unreachable. Independent presses keep the column's edge air;
    a full-bleed band (the page strip, which closes its row on purpose) is the exception. */
 

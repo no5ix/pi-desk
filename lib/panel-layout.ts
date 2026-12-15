@@ -6,7 +6,10 @@ export const SIDEBAR_MIN_WIDTH = 180;
 export const SIDEBAR_MAX_WIDTH = 480;
 
 export const RIGHT_PANEL_FALLBACK_WIDTH = 560;
-export const RIGHT_PANEL_MIN_WIDTH = 300;
+// The Git view's commit tab sets the panel's floor: its toolbar is six glyph plates
+// sharing the row from a zero basis (`.git-commit-toolbar`), so with the collapse and
+// expand presses merged into one the column drags 20px narrower than the seven's floor.
+export const RIGHT_PANEL_MIN_WIDTH = 280;
 export const RIGHT_PANEL_MAX_WIDTH = 1200;
 
 const COMPACT_CHAT_MIN_WIDTH = 320;
