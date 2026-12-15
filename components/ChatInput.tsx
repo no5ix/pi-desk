@@ -1904,8 +1904,9 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
     if (blank && !canSendBlankPrompt) return;
     onAudioUnlock?.();
     const prompt = blank ? CONTINUE_PROMPT : msg;
-    // Send Later: the prompt leaves the box and shows in the chat as a normal send, and the
-    // send itself waits. It skips the streaming and slash/shell-command gates on purpose — a
+    // Send Later: the prompt leaves the box and is stored as a scheduled task; the conversation
+    // shows it as the dashed waiting card that task derives (no transcript row — the send itself
+    // waits, and the delivered prompt is what lands in the transcript at the moment). It skips the streaming and slash/shell-command gates on purpose — a
     // running conversation, a completed one, a brand new one and the editing row's card all
     // schedule; a slash command or a `!` shell line is a command to run now, never a schedule.
     // The editing row's card is the one state-dependent case: its send is a rewrite, so

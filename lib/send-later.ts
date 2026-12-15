@@ -419,9 +419,19 @@ function transcriptRowContent(message: unknown): { text: string; images: string[
  * task whose pictures are the message. The pictures are compared by bytes when the row carries
  * them and by count when the live stream deferred them to a URL (`transcriptPicturesMatch`) — the
  * image-bearing case is exactly the one the report is about, so the deferred shape must match.
+ *
+ * The row must also be a row this task **could have delivered**. A prompt that waits is in the
+ * transcript only once its run has been scheduled, so a row stamped before the task's
+ * `lastScheduledFor` (set at creation, advanced on every run) predates the delivery: it is the
+ * reader sending the same sentence by hand, not this prompt arriving. Matching the words alone
+ * swallowed the card of a prompt scheduled as a **repeat** of an earlier message — the report "I
+ * sent \`don't modify anything, just say hi to me\`, the session completed, then sent the same
+ * sentence with Send Later and it never showed up" — the card was retired by the old row the
+ * instant the task was created. A row with no stamp matches (older builds, rows handed over
+ * mid-run); a task with no dates says nothing about time, and its words stand on their own.
  */
 export function sendLaterPromptInTranscript(
-  task: Pick<ScheduledTaskView, "prompt" | "images">,
+  task: Pick<ScheduledTaskView, "prompt" | "images" | "lastScheduledFor" | "createdAt">,
   messages: readonly unknown[] | undefined,
 ): boolean {
   if (!messages?.length) return false;
@@ -431,6 +441,7 @@ export function sendLaterPromptInTranscript(
     .filter((identity) => identity !== "");
   // A task with neither words nor pictures says nothing about the transcript; never retire on it.
   if (!prompt && wanted.length === 0) return false;
+  const deliveryFloorMs = sendLaterDeliveryFloorMs(task);
   for (const message of messages) {
     if (!message || typeof message !== "object") continue;
     if ((message as { role?: unknown }).role !== "user") continue;
@@ -440,9 +451,34 @@ export function sendLaterPromptInTranscript(
     // images-only task (an empty prompt with attachments) matches a row with no words.
     if (rowText !== prompt) continue;
     if (wanted.length > 0 && !transcriptPicturesMatch(wanted, images)) continue;
+    const rowMs = transcriptRowTimestampMs(message);
+    if (deliveryFloorMs !== null && rowMs !== null && rowMs < deliveryFloorMs) continue;
     return true;
   }
   return false;
+}
+
+/** The earliest moment a row of this conversation can be this task's delivery, in epoch ms. */
+function sendLaterDeliveryFloorMs(
+  task: Pick<ScheduledTaskView, "lastScheduledFor" | "createdAt">,
+): number | null {
+  for (const value of [task.lastScheduledFor, task.createdAt]) {
+    if (typeof value !== "string") continue;
+    const ms = Date.parse(value);
+    if (Number.isFinite(ms)) return ms;
+  }
+  return null;
+}
+
+/** The row's own stamp in epoch ms, or null when the row carries none (match on its words). */
+function transcriptRowTimestampMs(message: unknown): number | null {
+  const value = (message as { timestamp?: unknown } | null)?.timestamp;
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string") {
+    const ms = Date.parse(value);
+    if (Number.isFinite(ms)) return ms;
+  }
+  return null;
 }
 
 /**

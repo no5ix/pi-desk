@@ -93,6 +93,7 @@ import {
 } from "@/lib/streaming-message";
 import { errorMessage } from "@/lib/errors";
 import { scheduledApi, ScheduledApiError, type TaskInput } from "@/lib/scheduled-tasks/client";
+import { refreshScheduledTasks } from "./useScheduledTasks";
 import type { ScheduledTaskView } from "@/lib/scheduled-tasks/types";
 import { buildSendLaterTaskInput, sendLaterTimeIsValid, uniqueSendLaterName } from "@/lib/send-later";
 
@@ -2434,6 +2435,20 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           agentRunningRef.current = true;
           setAgentRunning(true);
           setAgentPhase({ kind: "waiting_model" });
+          // A stream answers only from its subscribe point on: to a mid-run reconnect the
+          // server replays the open dialogs and the running tools, never transcript rows.
+          // Every row that landed while this view's stream was closed - a delivered
+          // steering prompt, a drained queued prompt, a supervisor notice - stays invisible
+          // until the reader reloads: the report "my steer message did not show up until I
+          // reloaded", with the model's reply to the steer streaming live above a
+          // transcript that never received it, and the steer sitting in the Steering tray
+          // because the drained queue_update was lost with it. The full snapshot from the
+          // routes is the hole-free window, exactly the repair stream_gap prescribes;
+          // includeState so the steering / follow-up tray re-reads the truth as well.
+          const connectedSid = sessionIdRef.current;
+          if (connectedSid) {
+            void Promise.resolve(loadSession(connectedSid, false, true)).catch(() => { /* the stream owns the next frames */ });
+          }
         }
         break;
       }
@@ -3144,6 +3159,18 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         // default — what a normal send of this prompt would use.
         thinkingLevel: displayThinkingLevel,
       }));
+      // Ask the Scheduled store for its list now. The shared store's tasks are the only source
+      // of the conversation's waiting card, the sidebar's scheduled clock and the Scheduled page,
+      // and the create's `task_changed` frame reaches them only through the browser's one shared
+      // app-events stream — leader-elected, debounced, and documented to sit open-but-silent
+      // (the CONNECTING-forever reconnect, a starved HTTP/1.1 socket, a frozen background tab).
+      // A silent stream left the reader no card, no sidebar mark and an empty Scheduled page for
+      // a task that exists and fires on time — the report "the send later message won't show up
+      // …, but when the timer is up, the message would be processed": the run's frame was the
+      // first news the store ever heard. Every other mutation site (the Scheduled page, the
+      // editor, the card's Send-now/×/time) already refreshes beside the frame; the create was
+      // the one site that trusted the stream alone.
+      await refreshScheduledTasks();
       // Nothing is added to the transcript: the prompt waits as a task, and the conversation
       // shows it as a waiting card derived from that task (components/ComposerSendLater.tsx
       // `SendLaterPendingCard`, `pendingSendLaterTasks`). The bubble a normal send appends is
