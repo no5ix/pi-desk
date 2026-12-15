@@ -3774,6 +3774,24 @@ function ExtensionDialog({
 
 type ExtensionCustomRequest = Extract<ExtensionUiRequest, { method: "custom" }>;
 
+/** Close an extension's custom panel the way its TUI closes in the CLI: Escape first, Ctrl-C
+ *  second (2026-02, by request: "after the panel popped out I couldn't ever close it, clicking
+ *  Close or reloading the page"). The button used to send only Ctrl-C, and the reference custom
+ *  components — the background-tasks manager, the selectors — close on Escape / `q` / `x` and
+ *  ignore Ctrl-C, so the press was answered with an identical re-render: the request stays
+ *  pending, the wrapper is kept loaded (`pending_extension_request`), and every reload replays
+ *  the panel from `pendingUiRequests`. Escape is the key the CLI user presses, so this is the
+ *  TUI's own gesture; Ctrl-C stays as the fallback for components that bind the app-level cancel
+ *  chord. The second frame is a clean no-op: `handleExtensionUiInput` in `lib/rpc-manager.ts`
+ *  returns once the closing component has removed the request. */
+function dismissExtensionCustomUi(
+  request: ExtensionCustomRequest,
+  onInput: (request: ExtensionCustomRequest, data: string) => void,
+): void {
+  onInput(request, "\x1b"); // Escape: the key pi's custom TUI components bind as cancel
+  onInput(request, "\x03"); // Ctrl-C: the fallback for components bound to the app-level cancel
+}
+
 function ExtensionCustomPanel({
   request,
   waitingCount,
@@ -3810,10 +3828,7 @@ function ExtensionCustomPanel({
       }}
     >
       {collapsed ? (
-        <button
-          type="button"
-          onClick={() => setCollapsed(false)}
-          aria-expanded={false}
+        <div
           style={{
             pointerEvents: "auto",
             display: "flex",
@@ -3827,10 +3842,30 @@ function ExtensionCustomPanel({
             background: "var(--bg)",
             boxShadow: "var(--shadow-popover)",
             color: "var(--text)",
-            cursor: "pointer",
             textAlign: "left",
           }}
         >
+          {/* The chip is a row of two buttons: the body expands, and a Close answers the request
+              itself, so a collapsed panel is dismissible on a phone and stays gone over a reload
+              (2026-02, by request). A button may not nest in a button, hence the row. */}
+          <button
+            type="button"
+            onClick={() => setCollapsed(false)}
+            aria-expanded={false}
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 10,
+              flex: 1,
+              minWidth: 0,
+              padding: 0,
+              border: 0,
+              background: "none",
+              color: "inherit",
+              cursor: "pointer",
+              textAlign: "left",
+            }}
+          >
           <span style={{ fontSize: "var(--fs-micro)", fontWeight: "var(--fw-semibold)", color: "var(--accent)", flexShrink: 0 }}>
             {t("chat.extensionPending")}
           </span>
@@ -3846,7 +3881,24 @@ function ExtensionCustomPanel({
           <span style={{ fontSize: "var(--fs-caption)", color: "var(--text-muted)", flexShrink: 0 }}>
             {t("chat.extensionExpand")}
           </span>
-        </button>
+          </button>
+          <button
+            type="button"
+            onClick={() => dismissExtensionCustomUi(request, onInput)}
+            style={{
+              padding: "5px 9px",
+              borderRadius: "var(--radius-sm)",
+              border: "var(--hairline) solid var(--border)",
+              background: "var(--bg-panel)",
+              color: "var(--text-muted)",
+              cursor: "pointer",
+              fontSize: "var(--fs-caption)",
+              flexShrink: 0,
+            }}
+          >
+            {t("chat.close")}
+          </button>
+        </div>
       ) : (
       <div
         role="dialog"
@@ -3948,7 +4000,8 @@ function ExtensionCustomPanel({
               </svg>
             </button>
             <button
-              onClick={() => onInput(request, "\x03")}
+              type="button"
+              onClick={() => dismissExtensionCustomUi(request, onInput)}
               style={{
                 padding: "5px 9px",
                 borderRadius: "var(--radius-sm)",

@@ -67,6 +67,20 @@ test("MCP OAuth input exposes the authorization URL as a one-click action", () =
   assert.match(dialogSource, /target="_blank"\s+rel="noreferrer noopener"/);
 });
 
+test("Close answers a custom panel with the keys its TUI binds, so the phone can dismiss it and a reload has nothing to replay", () => {
+  const dismiss = source.slice(source.indexOf("function dismissExtensionCustomUi"), source.indexOf("function ExtensionCustomPanel"));
+  assert.ok(dismiss.length > 0, "the dismiss helper exists");
+  assert.match(dismiss, /onInput\(request, "\\x1b"\);[\s\S]*?onInput\(request, "\\x03"\);/,
+    "Escape first (pi's custom TUI components bind it as cancel), Ctrl-C as the fallback");
+  const customCollapsed = customSource.slice(customSource.indexOf("{collapsed ? ("), customSource.indexOf('role="dialog"'));
+  const customExpanded = customSource.slice(customSource.indexOf('role="dialog"'));
+  assert.match(customCollapsed, /dismissExtensionCustomUi\(request, onInput\)/,
+    "the collapsed chip carries its own Close: a phone user can dismiss it without expanding");
+  assert.match(customExpanded, /dismissExtensionCustomUi\(request, onInput\)/);
+  assert.doesNotMatch(customSource, /onClick=\{\(\) => onInput\(request, "\\x03"\)\}/,
+    "the old Ctrl-C-only handler is gone: the bg-tasks manager ignores Ctrl-C, which is the dead Close");
+});
+
 test("shows how many extension requests wait behind the one on screen", () => {
   const expandedHeader = dialogSource.slice(dialogSource.indexOf('role="dialog"'), dialogSource.indexOf("{request.method === \"confirm\""));
   const collapsedButton = dialogSource.slice(dialogSource.indexOf("{collapsed ? ("), dialogSource.indexOf('role="dialog"'));
