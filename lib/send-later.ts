@@ -49,12 +49,12 @@ export function sendLaterPresetTime(id: SendLaterPresetId, now: Date = new Date(
   }
 }
 
-/** The pill's label: `12/06/2026, 12:30` — 24-hour, in the viewer's locale. */
+/** The pill's label: `12/06/2026, 12:30 PM` in the viewer's locale. */
 export function formatSendLaterTime(atMs: number, locale?: string): string {
   try {
-    return new Intl.DateTimeFormat(locale, { dateStyle: "short", timeStyle: "short", hourCycle: "h23" }).format(new Date(atMs));
+    return new Intl.DateTimeFormat(locale, { dateStyle: "short", timeStyle: "short" }).format(new Date(atMs));
   } catch {
-    return new Date(atMs).toLocaleString(undefined, { hourCycle: "h23" });
+    return new Date(atMs).toLocaleString();
   }
 }
 
