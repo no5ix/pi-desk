@@ -5,6 +5,8 @@
  * path keeps working as a fallback.
  */
 
+import { getDeviceIdentity } from "./device-identity";
+
 let activeSubscriptionPromise: Promise<boolean> | null = null;
 
 // Standard base64url → Uint8Array conversion for applicationServerKey.
@@ -49,7 +51,13 @@ export async function setupPushSubscription(locale: string): Promise<boolean> {
       const response = await fetch("/api/push/subscribe", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ subscription: subscription.toJSON(), locale }),
+        body: JSON.stringify({
+          subscription: subscription.toJSON(),
+          locale,
+          // One browser, one subscription: the server replaces this device's older endpoint,
+          // because a port walk, a reinstall, and a Safari token rotation each mint a new one.
+          deviceId: getDeviceIdentity().id,
+        }),
       });
       return response.ok;
     } catch {

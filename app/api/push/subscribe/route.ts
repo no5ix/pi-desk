@@ -7,6 +7,8 @@ export const dynamic = "force-dynamic";
 interface SubscribeRequestBody {
   subscription?: Partial<PushSubscriptionRecord>;
   locale?: string;
+  /** This browser's device id (lib/device-identity.ts): one browser owns one subscription. */
+  deviceId?: string;
 }
 
 function isValidSubscription(subscription: Partial<PushSubscriptionRecord> | undefined): subscription is PushSubscriptionRecord {
@@ -39,12 +41,16 @@ export async function POST(req: Request): Promise<Response> {
   // Same for a phone paired through the encrypted relay: revoking it stops its notifications.
   const relay = readRelayMark(req);
   const relayDevice = relay && relay !== "forged" ? relay.deviceId : undefined;
+  const deviceId = typeof body.deviceId === "string" && body.deviceId.trim()
+    ? body.deviceId.trim().slice(0, 64)
+    : undefined;
   await addSubscription({
     endpoint: body.subscription.endpoint,
     keys: body.subscription.keys,
     locale,
     ...(login ? { login } : {}),
     ...(relayDevice ? { relayDevice } : {}),
+    ...(deviceId ? { deviceId } : {}),
   });
   return Response.json({ ok: true });
 }

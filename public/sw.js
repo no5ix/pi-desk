@@ -132,6 +132,38 @@ self.addEventListener("push", (event) => {
   event.waitUntil(showPushNotification(title, body, url, tag, sentAt));
 });
 
+// Safari rotates the endpoint behind our back: an install it stopped talking to answers no
+// 404 / 410 — the socket itself dies — and the server's sends to the old endpoint burn the
+// batch budget that the live devices need. The rotation event is the only moment this browser
+// can say so: re-subscribe and register the new endpoint. The page's next open re-subscribes
+// with its language; this path carries the server's default.
+self.addEventListener("pushsubscriptionchange", (event) => {
+  event.waitUntil((async () => {
+    try {
+      const configResponse = await fetch("/api/push/config");
+      if (!configResponse.ok) return;
+      const { publicKey } = await configResponse.json();
+      if (typeof publicKey !== "string" || !publicKey) return;
+      const padding = "=".repeat((4 - (publicKey.length % 4)) % 4);
+      const base64 = (publicKey + padding).replace(/-/g, "+").replace(/_/g, "/");
+      const rawData = atob(base64);
+      const keyBytes = new Uint8Array(rawData.length);
+      for (let i = 0; i < rawData.length; i += 1) keyBytes[i] = rawData.charCodeAt(i);
+      const subscription = await self.registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: keyBytes,
+      });
+      await fetch("/api/push/subscribe", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ subscription: subscription.toJSON() }),
+      });
+    } catch {
+      // A rotation the service worker cannot answer here is answered by the page's next load.
+    }
+  })());
+});
+
 // An open page announces a completion itself from its event stream, and the
 // push for the same completion lands a moment later. Both carry the session's
 // tag (lib/notification-tags.ts, the tag the payload is built with); with
