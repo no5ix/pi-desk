@@ -338,6 +338,11 @@ function CommitTab({
 
   const picked = selections();
   const canCommit = Boolean(message.trim()) && !busy && (!amend || files.length >= 0);
+  // Every group that has files stands collapsed: the toolbar's one collapse/expand press
+  // reads its glyph and its tip from this, so it answers in both directions.
+  const allCollapsed = (["staged", "conflicted", "changes", "untracked"] as const)
+    .filter((key) => groups[key].length > 0)
+    .every((key) => collapsed.has(key));
 
   return (
     <div className="git-commit-tab">
@@ -346,18 +351,15 @@ function CommitTab({
           <GitRefreshIcon />
         </GitIconButton>
         <GitIconButton
-          label={t("git.stageAll")}
-          onClick={() => void act("stageAll")}
-          disabled={Boolean(busy) || files.filter((file) => !file.staged).length === 0}
+          label={t("git.rollbackSelected")}
+          onClick={() => {
+            const paths = picked.filter((entry) => !entry.staged && entry.status !== "untracked").map((entry) => entry.path);
+            if (!paths.length) return;
+            void act("rollbackFiles", { filePaths: paths });
+          }}
+          disabled={Boolean(busy) || picked.length === 0}
         >
-          <StageAllIcon />
-        </GitIconButton>
-        <GitIconButton
-          label={t("git.unstageAll")}
-          onClick={() => void act("unstageAll")}
-          disabled={Boolean(busy) || groups.staged.length === 0}
-        >
-          <UnstageAllIcon />
+          <RollbackIcon />
         </GitIconButton>
         <GitIconButton
           label={t("git.shelve")}
@@ -373,24 +375,26 @@ function CommitTab({
           <GitShelfIcon />
         </GitIconButton>
         <GitIconButton
-          label={t("git.rollbackSelected")}
-          onClick={() => {
-            const paths = picked.filter((entry) => !entry.staged && entry.status !== "untracked").map((entry) => entry.path);
-            if (!paths.length) return;
-            void act("rollbackFiles", { filePaths: paths });
-          }}
-          disabled={Boolean(busy) || picked.length === 0}
+          label={t("git.stageAll")}
+          onClick={() => void act("stageAll")}
+          disabled={Boolean(busy) || files.filter((file) => !file.staged).length === 0}
         >
-          <RollbackIcon />
+          <StageAllIcon />
         </GitIconButton>
         <GitIconButton
-          label={t("git.collapseAll")}
-          onClick={() => setCollapsed(new Set(["staged", "changes", "untracked", "conflicted"]))}
+          label={t("git.unstageAll")}
+          onClick={() => void act("unstageAll")}
+          disabled={Boolean(busy) || groups.staged.length === 0}
         >
-          <ExpandIcon collapsed />
+          <UnstageAllIcon />
         </GitIconButton>
-        <GitIconButton label={t("git.expandAll")} onClick={() => setCollapsed(new Set())}>
-          <ExpandIcon />
+        {/* One press for the groups: every group collapsed reads as expand, anything
+            standing reads as collapse, so the glyph and the tip answer the state. */}
+        <GitIconButton
+          label={t(allCollapsed ? "git.expandAll" : "git.collapseAll")}
+          onClick={() => setCollapsed(allCollapsed ? new Set() : new Set(["staged", "changes", "untracked", "conflicted"]))}
+        >
+          <ExpandIcon collapsed={allCollapsed} />
         </GitIconButton>
       </div>
 
