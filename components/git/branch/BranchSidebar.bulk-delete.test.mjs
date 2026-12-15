@@ -452,8 +452,12 @@ test("the batch is sequential, and one refresh for the whole batch", () => {
   assert.match(sidebar, /const BULK_REFUSAL_STATUS_MS = 6_000;/, "six seconds, the panel's measure for a sentence about one press");
   const statusRow = slice(panel, '<div className="git-panel-status" role="status">',
     '{dialog?.kind === "blame"', "the status row");
-  assert.match(statusRow, /\{branchWarning \? \(\n\s*<span className="git-status-warning">\n\s*<GitWarningIcon \/>\n\s*<span className="git-status-item">\{branchWarning\}<\/span>\n\s*<\/span>\n\s*\) : null\}/,
-    "the status row leads it with the warning triangle, git's words after it");
+  assert.match(statusRow, /\{branchWarning \? \([\s\S]*?<GitStatusWarningItem\n\s*text=\{branchWarning\.split\("\\n"\)\[0\]\}\n\s*title=\{t\("git\.operationErrorTitle"\)\}\n\s*fullText=\{branchWarning\}\n\s*\/>\n\s*\) : null\}/,
+    "the row prints the refusal's first line through the shared warning item — the triangle, the words, and the tip a hover **or a tap** opens with the rest (2026-02, by request: the details must open on any device)");
+  assert.match(gitUi, /<span className="git-status-warning" role="alert" \{\.\.\.anchorProps\}>\s*<GitWarningIcon \/>\s*<span className="git-status-item">\{text\}<\/span>/,
+    "the shared item leads with the warning triangle and prints git's words after it");
+  assert.match(gitUi, /const anchorProps = tipCarriesNews[\s\S]*?\.closest\("\.git-status-action"\)/,
+    "a tip-bearing warning is a tap target on any device, and the row's own action button keeps its press");
   assert.match(panel, /onStatusWarning=\{setBranchWarning\}/, "fed by the branch tree");
   assert.match(panel, /const \[branchWarning, setBranchWarning\] = useState<string \| null>\(null\);/, "kept in the panel's own state");
   assert.match(gitUi, /export function GitWarningIcon\(\) \{[\s\S]*?<path d="M8 2\.9 1\.9 13\.4h12\.2L8 2\.9Z" \/>/,
@@ -515,6 +519,22 @@ test("the words are written in all three languages, with the same holes", () => 
   assert.ok(message("git.bulkDeleteWorktreeUnmerged", "en").includes("Force"), "and points at the switch that answers it");
   assert.equal(holes(message("git.branchDeleteWorktreeTitle", "en")), "folder,name", "the menu's Delete names the branch and the folder it takes");
   assert.equal(holes(message("git.branchDeleteWorktreeDirty", "en")), "folder", "the menu's dead end names the checkout that would not move");
+});
+
+test("the foot row's warning answers a press on any device", async () => {
+  // 2026-02, by request: "on any device, I should be able to click the error or warning on the
+  // git view bottom status bar to see its details, it should pop out the same tip as its
+  // hovering over tip on the computer". A phone has no hover; `hoverProps` alone left the row's
+  // whole git answer unreachable there.
+  const topbarTip = await read("components/TopbarTip.tsx");
+  assert.match(topbarTip, /const hoverTapProps = \{[\s\S]*?\.\.\.hoverProps,[\s\S]*?onClick: \(\) => setPinned\(\(current\) => !current\),/,
+    "the hook grows a tap-pinning spread for a non-button anchor whose tap is the way in");
+  assert.match(topbarTip, /return \{ anchorRef, tipRef, tipId, open, pop, pos, copied, triggerProps, hoverProps, hoverTapProps, close \}/);
+  assert.match(gitUi, /hoverTapProps/, "the warning item spreads it on the span when the tip carries news");
+  assert.match(gitUi, /closest\("\.git-status-action"\)/, "and the row's own action button keeps its press");
+  assert.match(panel, /branchWarning\.split\("\\n"\)\[0\]/, "the tree's refusal joins the tip-bearing items: first line in the row, the rest in the tip");
+  assert.match(css, /\.git-status-warning\[tabindex\] \{\s*cursor: pointer;/, "the press target is marked in the sheet");
+  assert.match(css, /\.git-status-warning:focus-visible \{\s*outline: 2px solid var\(--focus-ring\);/);
 });
 
 test("the box is a target on a finger, like the row's other presses", () => {

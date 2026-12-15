@@ -22232,6 +22232,21 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
   min-width: 0;
 }
 
+/* A warning that carries its details in a tip is a press target on any device (2026-02, by
+   request: "on any device, I should be able to click the error or warning on the git view
+   bottom status bar to see its details, it should pop out the same tip as its hovering over
+   tip on the computer"). Only the tip-bearing span is given a `tabindex`
+   (`GitStatusWarningItem`, components/git/git-ui.tsx), so the pointer and the ring land on
+   the rows that can answer and never on a row whose tip was suppressed. */
+.git-status-warning[tabindex] {
+  cursor: pointer;
+}
+.git-status-warning:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+  border-radius: var(--radius-xs);
+}
+
 /* The move a refusal offers, in the foot row beside the words (2026-12, by request). The
    failure rows that used to print under the rows carried their own `Read again` plate; when
    the sentence moved down to the foot row the press moved with it, and a warning with no way

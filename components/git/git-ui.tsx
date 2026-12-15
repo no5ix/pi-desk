@@ -503,7 +503,7 @@ export function GitStatusWarningItem({
   actionLabel?: string;
   onAction?: () => void;
 }) {
-  const { tipId, pop, pos, tipRef, hoverProps } = useTopbarTip<HTMLSpanElement>();
+  const { tipId, pop, pos, tipRef, hoverTapProps } = useTopbarTip<HTMLSpanElement>();
   const tipBody = fullText ?? text;
   /** The tip exists for what the row cannot fit, and for nothing else. git's answer is
    *  often exactly the one line the row already prints — a refused merge whose whole
@@ -512,9 +512,24 @@ export function GitStatusWarningItem({
    *  news (2026-12, by request: "don't show the small tip"). The tip opens only when it
    *  carries more than the row does: a multi-line answer, the `hint:` lines, a recovery. */
   const tipCarriesNews = tipBody.trim() !== text.trim();
+  // A tip-bearing warning is a press target on any device (2026-02, by request: "I should be
+  // able to click the error or warning on the git view bottom status bar to see its details").
+  // A phone has no hover, so `hoverProps` alone left the row's whole answer unreachable there;
+  // `hoverTapProps` is the app's tap-pins-the-tip rule, and the row's own action button keeps
+  // its press: a tap on the button acts, a tap on the rest of the span opens the tip.
+  const anchorProps = tipCarriesNews
+    ? {
+        ...hoverTapProps,
+        tabIndex: 0,
+        onClick: (event: React.MouseEvent<HTMLSpanElement>) => {
+          if ((event.target as HTMLElement).closest(".git-status-action")) return;
+          hoverTapProps.onClick();
+        },
+      }
+    : {};
   return (
     <>
-      <span className="git-status-warning" role="alert" {...(tipCarriesNews ? hoverProps : {})}>
+      <span className="git-status-warning" role="alert" {...anchorProps}>
         <GitWarningIcon />
         <span className="git-status-item">{text}</span>
         {onAction && actionLabel ? (

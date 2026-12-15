@@ -284,7 +284,27 @@ export function useTopbarTip<T extends HTMLElement = HTMLButtonElement>(
     onBlur: () => setFocused(false),
   };
 
-  return { anchorRef, tipRef, tipId, open, pop, pos, copied, triggerProps, hoverProps, close };
+  /**
+   * Spread onto a **non-button** anchor whose tap **is** the way into the tip (2026-02, by
+   * request: "on any device, I should be able to click the error or warning on the git view
+   * bottom status bar to see its details, it should pop out the same tip as hovering on the
+   * computer"). Hover and focus open the tip and let go of it, as in `hoverProps`; a tap pins
+   * it, and it stays until a second tap, a tap away, or Escape — the same pinning rule
+   * `triggerProps` uses for a control, without the control's action: the tip is this element's
+   * whole answer, so there is nothing else for the press to do.
+   */
+  const hoverTapProps = {
+    ...hoverProps,
+    onClick: () => setPinned((current) => !current),
+    onKeyDown: (event: React.KeyboardEvent) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        setPinned((current) => !current);
+      }
+    },
+  };
+
+  return { anchorRef, tipRef, tipId, open, pop, pos, copied, triggerProps, hoverProps, hoverTapProps, close };
 }
 
 /**

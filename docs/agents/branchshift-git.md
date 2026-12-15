@@ -329,6 +329,21 @@ host, the browser does it here.
   false clears it) and when the view switches repository. `.git-operation-error` is gone
   from `app/native-theme.css` with the markup; `.git-status-warning > .git-status-item` is
   the `min-width: 0` that makes git's long words ellipsize inside the item.
+- **A tap pins a tip on a non-button anchor; the checkbox tick is drawn by the app.**
+  (2026-02, by request: "click the error, i cant see the detail", "the check mark should be
+  black in dark mode".) `TopbarTip` exports `hoverTapProps` — the hover pair plus the press
+  that pins the tip open — for a row anchor that is not itself a button; `GitStatusWarningItem`
+  wears it when the tip carries news, and the panel's `branchWarning` (the ref/watcher refusals)
+  reaches the foot row through the same item, so a finger gets the same whole answer a hover
+  does, and the warning row's own action button keeps its press (the anchor is a `span`, the
+  button is not swallowed by the tap). A phone has no hover, so a row whose detail lives only
+  in a hover tip is a row whose detail does not exist. The commit tab's selection checkboxes
+  (`git-checkbox`) are `appearance: none` boxes drawn by `app/native-theme.css`: an accent-filled
+  plate when checked or indeterminate, and a tick/dash in `var(--bg)` ink — on the dark theme's
+  near-white accent plate a native `accent-color` tick lands near-white too and reads as an
+  empty box, which is what "the check mark should be black" was. The 14px box and the coarse-
+  pointer 20px box share the one rule. Pinned by the source pins in
+  `components/git/branch/BranchSidebar.bulk-delete.test.mjs`.
 - **Every git refusal in the Git view rides that one foot row** (2026-12, by request: a
   `fatal: 'wt/simple-load-easy-top-pi' is already used by worktree at '…'` printed as a red
   block with a `Read again` box, over the branches it covered). The rule the banner started is

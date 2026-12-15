@@ -16,7 +16,7 @@ import { useGitViewStatusBridge } from "./git/git-status-bridge";
 import { describeGitOperation, gitOperationErrorSummary } from "@/lib/git/operation-labels";
 import type { WorkingTreeFile } from "@/lib/git/types";
 import { MENU_GAP } from "@/lib/menu-placement";
-import { GitBranchIcon, GitCommitIcon, GitIconButton, GitLogIcon, GitRefreshIcon, GitStatusWarningItem, GitSuccessIcon, GitTabs, GitWarningIcon, type Anchored } from "./git/git-ui";
+import { GitBranchIcon, GitCommitIcon, GitIconButton, GitLogIcon, GitRefreshIcon, GitStatusWarningItem, GitSuccessIcon, GitTabs, type Anchored } from "./git/git-ui";
 import { withRunningMark } from "@/lib/git/running-label";
 import { ProjectFolderIcon, WorktreeIcon } from "./GitIcons";
 
@@ -1288,10 +1288,15 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
             git's own words name it. The tree's summary stays up longer than this sentence —
             six seconds is the panel's measure for a sentence about one press. */}
         {branchWarning ? (
-          <span className="git-status-warning">
-            <GitWarningIcon />
-            <span className="git-status-item">{branchWarning}</span>
-          </span>
+          /* One line of the tree's refusal, and the tip a hover **or a tap** opens (2026-02,
+             by request: "on any device, I should be able to click the error or warning on the
+             git view bottom status bar to see its details"). The batch's sentence is built
+             line per refused ref; the row prints its first, the tip carries the rest. */
+          <GitStatusWarningItem
+            text={branchWarning.split("\n")[0]}
+            title={t("git.operationErrorTitle")}
+            fullText={branchWarning}
+          />
         ) : null}
         {/* An operation git refused is said the way the row says a ref it would not delete
             (2026-12, by request): the triangle, then git's news, and the whole answer — the

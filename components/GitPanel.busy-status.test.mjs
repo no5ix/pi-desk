@@ -110,7 +110,7 @@ test("**every** operation reports itself: the hook is the funnel, not the press"
 });
 
 test("the words come from one table, and the panel's own fetch uses it", () => {
-  assert.match(panel, /import \{ describeGitOperation \} from "@\/lib\/git\/operation-labels";/,
+  assert.match(panel, /import \{ describeGitOperation[^\n]*\} from "@\/lib\/git\/operation-labels";/,
     "the banner's presses (continue, abort, skip) name themselves from the table");
   assert.match(panel, /const fetchOperation = reportOperation\(t\("gitPanel\.fetchRunning"\)\);/,
     "the header's fetch reports like every other operation");
