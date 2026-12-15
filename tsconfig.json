@@ -42,7 +42,9 @@
     ".next-dev-30141/types/**/*.ts",
     ".next-dev-30141/dev/types/**/*.ts",
     ".next-desktop/types/**/*.ts",
-    ".next-desktop/dev/types/**/*.ts"
+    ".next-desktop/dev/types/**/*.ts",
+    ".next-dev-30171/types/**/*.ts",
+    ".next-dev-30171/dev/types/**/*.ts"
   ],
   "exclude": [
     "node_modules",
