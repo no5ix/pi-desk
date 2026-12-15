@@ -17226,6 +17226,21 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
   background: var(--bg);
   pointer-events: none;
 }
+/* The parent of the extension dialog and custom panel — the only two elements that read
+   --chat-composer-inset. The composer spacer effect paints that number here every frame of
+   every band animation (the Task Progress fold, an image strip, a file chip), and a custom
+   property is inherited: painted on the transcript's ancestor it restyles every message node
+   per frame — the measured fold jitter — so the number rides this two-node layer instead.
+   The layer is a positioned shell over the chat column; its children keep their own placement
+   (inset: 0, bottom: var(--chat-composer-inset)) and their own ink, exactly as when they were
+   direct children. The z-index is the higher of the two children's (the custom panel's 95),
+   which keeps the dialog above the composer overlay's 20 as before. */
+.chat-composer-inset-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 95;
+  pointer-events: none;
+}
 .chat-composer-overlay > * {
   pointer-events: auto;
 }

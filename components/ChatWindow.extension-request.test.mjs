@@ -8,9 +8,15 @@ const customSource = source.slice(source.indexOf("function ExtensionCustomPanel"
 
 test("confines extension overlays to the content region above the composer", () => {
   assert.doesNotMatch(source, /function ExtensionRequestSheet/);
+  // The content region's own ref is gone on purpose: the composer spacer effect used to paint
+  // --chat-composer-inset on that node, and a per-frame inherited-custom-property write on the
+  // transcript's ancestor restyles every message every frame (the Task Progress fold jitter,
+  // pinned in ChatWindow.composer-follow.test.mjs). The overlays are now confined to the region
+  // through the inset layer that carries the number; the containment (region first, composer
+  // overlay and dock after, dialogs above both) is the same.
   assert.match(
     source,
-    /ref={chatContentRegionRef} className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden"[\s\S]*?<ExtensionDialog[\s\S]*?<ExtensionCustomPanel[\s\S]*?ref={composerOverlayRef}[\s\S]*?{chatInputElement}/,
+    /className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden"[\s\S]*?<div ref={chatComposerInsetLayerRef} className="chat-composer-inset-layer">[\s\S]*?<ExtensionDialog[\s\S]*?<ExtensionCustomPanel[\s\S]*?<\/div>[\s\S]*?ref={composerOverlayRef}[\s\S]*?{chatInputElement}/,
   );
   assert.match(dialogSource, /position: "absolute"[\s\S]*?inset: 0/);
   assert.match(dialogSource, /pointerEvents: "none"/);

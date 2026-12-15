@@ -57,6 +57,22 @@ test("the composer band's height rides a curve, and the scrollport is left alone
   assert.match(effect, /spacer\.style\.height = `\$\{step\.height\}px`;/);
   assert.match(effect, /setProperty\("--chat-composer-inset", `\$\{step\.height\}px`\)/,
     "the extension overlay stops above the band, so it follows the same number the spacer does");
+  // The inset number is a custom property, and custom properties inherit: a per-frame write on an
+  // ancestor of the transcript invalidates the style of every message on screen, every frame of
+  // every band animation. Measured on the Task Progress fold (a 220ms grid-template-rows transition
+  // that retargets the spacer curve per ResizeObserver frame): frame gaps of 150ms and 67ms,
+  // long tasks 80-210ms; suppressing only this write, every frame of the same fold is 17ms. That
+  // is the report "the Task Progress expand/collapse animation is jittery - it looks like it is
+  // fetching something". So the number rides the inset layer (the parent of its only two
+  // consumers - the extension dialog and custom panel), never the chat content region.
+  assert.match(effect, /insetLayer\.style\.setProperty\("--chat-composer-inset"/,
+    "the per-frame inset write belongs to the inset layer, whose subtree is two overlay nodes");
+  assert.ok(!/region\.style\.(setProperty|removeProperty)\("--chat-composer-inset"/.test(effect),
+    "no custom-property write on the transcript's ancestor - that is the per-frame full-page recalc");
+  assert.match(source, /<div ref=\{chatComposerInsetLayerRef\} className="chat-composer-inset-layer">/,
+    "the two extension overlays are children of the inset layer, so var(--chat-composer-inset) reaches them");
+  assert.match(css, /\.chat-composer-inset-layer \{[^}]*position: absolute;[^}]*inset: 0;[^}]*z-index: 95;/,
+    "the layer is a positioned shell carrying the higher of its children's z-index");
   // The band moves the transcript by nothing. `scrollTop +=` the spacer's delta is, at the tail, the
   // same write as `scrollTop = scrollHeight`: the content slides up by the band's height on the
   // gesture and back down on its reversal. The clearance below is what makes the tail readable.

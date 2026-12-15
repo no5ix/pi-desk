@@ -3208,23 +3208,15 @@ export function AppShell() {
   // has no repository (visibleProjectCwd is null there), so it never sees this. Opening
   // a file from the view hands the panel back to the file's tab. The Git tab is the
   // only way in, so this is one-way: the tab closes the view, nothing else does.
-  const handleGitPanelOpen = () => {
+  // useCallback: `handleOpenGitCommits` below lists this as a dependency, and an inline arrow
+  // would re-forge that stable reference on every shell render.
+  const handleGitPanelOpen = useCallback(() => {
     if (isMobile) setSidebarOpen(false);
     topMoreCloseRef.current?.();
     setGitPanelOpen(true);
     setRightPanelOpen(true);
-  };
-  // The Task Progress card's git glyph: the same way into the view as the strip's
-  // button, plus a request that lands the view on the commits log. The view reads the
-  // **conversation's** checkout: the session's project, its worktree and the branch
-  // that worktree stands on — never the panel's last repository pick.
+  }, [isMobile]);
   const [gitLogRequest, setGitLogRequest] = useState(0);
-  const handleOpenGitCommits = () => {
-    handleGitPanelOpen();
-    const sessionCwd = selectedSession?.cwd;
-    if (sessionCwd && activeWorkspaceKind !== "chat") handleGitPanelSwitchRepository(sessionCwd);
-    setGitLogRequest((request) => request + 1);
-  };
   // The Git tab is the view's way in and out of the panel's content area. Picking
   // it takes that area from the file, terminal, artifact and side-chat tabs;
   // picking one of those hands it back. Closing the tab hides the view — the tab
@@ -4652,6 +4644,21 @@ export function AppShell() {
     setGitCwd(cwd);
     setRightPanelOpen(true);
   }, [sessionCatalog]);
+  // The Task Progress card's git glyph: the same way into the Git view as the strip's
+  // button, plus a request that lands the view on the commits log. The view reads the
+  // **conversation's** checkout: the session's project, its worktree and the branch that
+  // worktree stands on — never the panel's last repository pick. Declared here, after
+  // `handleGitPanelOpen` and `handleGitPanelSwitchRepository` (a `useCallback` dep list
+  // that names a later const is a TDZ crash), and useCallback for one reason: this rides
+  // into ChatWindow's Task Progress card, and a fresh arrow per shell render breaks the
+  // card's memo — the card then re-renders with every news beat, and on a running
+  // conversation that is the fold animating over 200ms React flushes (the jitter).
+  const handleOpenGitCommits = useCallback(() => {
+    handleGitPanelOpen();
+    const sessionCwd = selectedSession?.cwd;
+    if (sessionCwd && activeWorkspaceKind !== "chat") handleGitPanelSwitchRepository(sessionCwd);
+    setGitLogRequest((request) => request + 1);
+  }, [handleGitPanelOpen, selectedSession?.cwd, activeWorkspaceKind, handleGitPanelSwitchRepository]);
 
   /**
    * A row of the `Open Project/Folder` menu: the folder the menu named becomes

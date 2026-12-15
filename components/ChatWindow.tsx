@@ -90,6 +90,11 @@ import { SideChatIcon } from "./SideChatIcon";
 import { assignMessageKeys, createMessageKeyTracker } from "@/lib/message-keys";
 import { errorMessage } from "@/lib/errors";
 
+/** Stable empty `lines` for the Task Progress card. A fresh `[]` per render breaks the
+ *  card's memo on every streamed token, and the card then re-renders with the whole page;
+ *  measured on a running conversation, that made the fold animate over 200ms React flushes. */
+const EMPTY_TASK_TRACKER_LINES: string[] = [];
+
 interface Props {
   session: SessionInfo | null;
   workspaceKind?: SessionWorkspaceKind;
@@ -1740,7 +1745,9 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
   // lines can still scroll clear of it, and extension overlays stop above it
   // through --chat-composer-inset. Both are written straight to the DOM from
   // the ResizeObserver: upstream dropped an earlier state-driven spacer
-  // because the extra render made streaming scroll-follow jitter.
+  // because the extra render made streaming scroll-follow jitter. The inset is
+  // painted on `chatComposerInsetLayerRef` (its consumers' own parent), never on
+  // the transcript's ancestor — see the ref above.
   //
   // The band's height is the number the conversation reacts to, so it is moved on a curve
   // (`lib/chat-composer-follow.ts`) and the scrollport is **not** moved at all. The band is anchored
@@ -1759,13 +1766,21 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
   // composer and task progress").
   const composerOverlayRef = useRef<HTMLDivElement | null>(null);
   const composerOverlaySpacerRef = useRef<HTMLDivElement | null>(null);
-  const chatContentRegionRef = useRef<HTMLDivElement | null>(null);
+  // The box the `--chat-composer-inset` number is painted on, and the parent of its only two
+  // consumers (the extension dialog and custom panel, below). It is deliberately NOT the chat
+  // content region: a custom property is inherited, so a per-frame write on an ancestor of the
+  // transcript invalidates the style of **every message on screen, every frame of every band
+  // animation** — the Task Progress fold's 220ms grid animation runs while the composer band's
+  // ResizeObserver retargets the spacer curve each frame, and that per-frame whole-transcript
+  // style recalc is the measured jitter (frame gaps of 150ms over a 220ms fold; suppressed, every
+  // frame is 17ms). On this layer the recalc is two overlay nodes.
+  const chatComposerInsetLayerRef = useRef<HTMLDivElement | null>(null);
   useLayoutEffect(() => {
     const composer = composerOverlayRef.current;
     const spacer = composerOverlaySpacerRef.current;
-    const region = chatContentRegionRef.current;
+    const insetLayer = chatComposerInsetLayerRef.current;
     const container = scrollContainerRef.current;
-    if (isEmptyNew || !composer || !spacer || !region || !container) return;
+    if (isEmptyNew || !composer || !spacer || !insetLayer || !container) return;
     const follow = createComposerSpacerFollow({ reducedMotion: !prefersComposerSpacerMotion() });
     let frame: number | null = null;
     let measuredOnce = false;
@@ -1821,7 +1836,7 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
       }
       const step = follow.step(nowMs());
       spacer.style.height = `${step.height}px`;
-      region.style.setProperty("--chat-composer-inset", `${step.height}px`);
+      insetLayer.style.setProperty("--chat-composer-inset", `${step.height}px`);
       composerBandPendingDeltaRef.current = follow.target - follow.height;
       // `step.delta` is reported and never written: the band grows over the transcript and the
       // space opens below the reader's row, so the transcript keeps its pixels. The clearance keeps
@@ -1840,7 +1855,7 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
         composerRidingTailRef.current = ridingTail();
         follow.adopt(height);
         spacer.style.height = `${height}px`;
-        region.style.setProperty("--chat-composer-inset", `${height}px`);
+        insetLayer.style.setProperty("--chat-composer-inset", `${height}px`);
         if (composerRidingTailRef.current) container.scrollTop = container.scrollHeight;
         return;
       }
@@ -1907,7 +1922,7 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
       clearReleaseTimer();
       observer?.disconnect();
       container.removeEventListener("scroll", releaseDeferredShrink);
-      region.style.removeProperty("--chat-composer-inset");
+      insetLayer.style.removeProperty("--chat-composer-inset");
       composerBandPendingDeltaRef.current = 0;
     };
   }, [isEmptyNew, scrollContainerRef]);
@@ -2506,13 +2521,21 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
       </div>
 
       {/* Composer overlays the scrollport; trailing spacer clears the last lines. */}
-      <div ref={chatContentRegionRef} className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
-        {extensionDialog && (
-          <ExtensionDialog key={extensionDialog.id} request={extensionDialog} waitingCount={waitingExtensionDialogCount} onRespond={respondToExtensionUi} />
-        )}
-        {extensionCustomUi && (
-          <ExtensionCustomPanel key={extensionCustomUi.id} request={extensionCustomUi} waitingCount={waitingExtensionCustomUiCount} onInput={sendExtensionCustomInput} />
-        )}
+      <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
+        {/* The inset layer is the parent of the only two elements that read
+            --chat-composer-inset (the extension dialog and custom panel), so the
+            per-frame paint of that number recalcs these two nodes, not the
+            transcript. It carries the higher of the two children's z-index (the
+            custom panel's 95), so the dialog (var(--z-chrome)) stays above the
+            composer overlay exactly as it did when both were direct children. */}
+        <div ref={chatComposerInsetLayerRef} className="chat-composer-inset-layer">
+          {extensionDialog && (
+            <ExtensionDialog key={extensionDialog.id} request={extensionDialog} waitingCount={waitingExtensionDialogCount} onRespond={respondToExtensionUi} />
+          )}
+          {extensionCustomUi && (
+            <ExtensionCustomPanel key={extensionCustomUi.id} request={extensionCustomUi} waitingCount={waitingExtensionCustomUiCount} onInput={sendExtensionCustomInput} />
+          )}
+        </div>
         {!isEmptyNew && <>
         <div
           ref={scrollContainerRef}
@@ -3085,7 +3108,7 @@ export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTarge
                 // session B opened already in edit mode: the key is the conversation, so switching
                 // hands the next conversation a card in its own starting state.
                 key={session?.id ?? "new-session"}
-                lines={taskTrackerLines ?? []}
+                lines={taskTrackerLines ?? EMPTY_TASK_TRACKER_LINES}
                 subagents={subagentTasks}
                 stall={runStall}
                 // The card opens for a run the reader watches, never for the plan a session load

@@ -946,6 +946,26 @@ is untouched: its content is its track, as before. Pinned by
 `components/TaskProgressPanel.test.mjs` ("the fold animates the card's visible height, not the
 content stacked behind the cap").
 
+The fold's **second** jitter was not in the card at all. The fold grows the composer band, the band's
+ResizeObserver retargets the spacer curve (`lib/chat-composer-follow.ts`), and the spacer effect
+painted `--chat-composer-inset` on the **chat content region — the transcript's ancestor**. A custom
+property is inherited, so every animation frame of every band change invalidated the style of every
+message on screen: measured frame gaps of 150ms and 67ms over the 220ms fold (long tasks 80–210ms),
+and suppressing that single write made every frame of the same fold 17ms — that is the report "even
+with no plan the expand/collapse is jittery, it looks like it is fetching something". The number now
+rides `.chat-composer-inset-layer` (the `chatComposerInsetLayerRef` div in `components/ChatWindow.tsx`),
+the parent of its only two consumers, the extension dialog and custom panel, so the per-frame recalc
+is two nodes; the layer carries the higher of their z-index (95) and `pointer-events: none`. Pair of
+identity fixes from the same measurement: `lines={taskTrackerLines ?? EMPTY_TASK_TRACKER_LINES}` (a
+fresh `[]` per render broke the card's memo for every streamed token — the empty-plan card re-rendered
+with the whole page) and `handleOpenGitCommits` / `handleGitPanelOpen` as `useCallback` in
+`components/AppShell.tsx` (a fresh arrow per shell render broke the same memo; the callback must be
+declared after `handleGitPanelSwitchRepository`, the TDZ crash of listing a later const as a dep).
+Pinned by `components/ChatWindow.composer-follow.test.mjs` and `ChatWindow.extension-request.test.mjs`.
+The residue is honest: on a running conversation the page's per-event React flush (dev build, React
+DevTools amplified) lands on the fold's 220ms like on any other 220ms — the fold itself adds no
+per-frame main-thread work.
+
 The exceptions are the conversations whose session registers no `update_plan`: a locked chat and
 a side chat, because `lib/rpc-manager.ts` builds no Pi Desk builtins for them (`builtins` is
 `undefined` when `chatOnly || sideChatTools`). Those keep the content-gated card and receive
