@@ -17,7 +17,7 @@
 // .test.mjs fails until the files match package-lock.json again.
 
 import { createRequire } from "node:module";
-import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -27,6 +27,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const outDir = join(root, "public", "preview-runtime");
 const require = createRequire(join(root, "package.json"));
 const { build } = require("esbuild");
+const { rewriteGfmAutolinkEmailRegex } = require("./lib/gfm-autolink-email-loader.cjs");
 
 const version = (name) => require(`${name}/package.json`).version;
 
@@ -77,7 +78,15 @@ async function main() {
     `sucrase ${version("sucrase")}`,
   );
 
-  await copyFile(require.resolve("@tailwindcss/browser"), join(outDir, "tailwind.js"));
+  // @tailwindcss/browser ships a lookbehind regex literal (its class-name
+  // test). This file is served to the browser as written — the preview iframe
+  // gets no bundler between npm and the page — and Safari before 16.4 throws
+  // "Invalid regular expression: invalid group specifier name" parsing one
+  // (#753 class). The same loader the bundler rules use rewrites every
+  // lookbehind literal into a runtime construction; old Safari builds the
+  // stripped pattern, modern Safari the exact one.
+  const tailwindSource = await readFile(require.resolve("@tailwindcss/browser"), "utf8");
+  await writeFile(join(outDir, "tailwind.js"), rewriteGfmAutolinkEmailRegex(tailwindSource));
 
   const files = ["react.js", "sucrase.js", "tailwind.js"];
   const manifest = {

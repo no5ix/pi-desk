@@ -22,6 +22,48 @@ export type SlugifyMode = (typeof SLUGIFY_MODES)[number];
  * letter, mark, number, connector punctuation (`_`), a dash, or a space.
  */
 const NOT_A_WORD = /[^\p{L}\p{M}\p{Nd}\p{Nl}\p{Pc}\- ]/gu;
+
+/**
+ * Remove emphasis marks that delimit text: a run of `marks` goes when it opens
+ * (not preceded by a letter/number, followed by a non-space) or closes
+ * (preceded by a non-space, not followed by a letter/number) — the CommonMark
+ * flanking rule `inlineToPlainText` approximates, applied to the whole run the
+ * way markdown-it reads a delimiter run.
+ *
+ * A scanner, not a regex: the equivalent pattern needs lookbehind, and Safari
+ * before 16.4 throws "Invalid regular expression: invalid group specifier
+ * name" parsing one, which blanks every page that loads this module — the
+ * #753 class. `lib/lookbehind-regex-compat.test.mjs` keeps the client bundle
+ * free of them.
+ */
+const EMPHASIS_FLANK_LETTER = /^[\p{L}\p{N}]$/u;
+const EMPHASIS_FLANK_SPACE = /^\s$/u;
+
+function stripEmphasisRuns(text: string, marks: string): string {
+  let out = "";
+  let i = 0;
+  while (i < text.length) {
+    const ch = text[i];
+    if (!marks.includes(ch)) {
+      out += ch;
+      i += 1;
+      continue;
+    }
+    let j = i + 1;
+    while (j < text.length && marks.includes(text[j])) j += 1;
+    const prev = i > 0 ? text[i - 1] : undefined;
+    const next = j < text.length ? text[j] : undefined;
+    const opens =
+      (prev === undefined || !EMPHASIS_FLANK_LETTER.test(prev)) &&
+      next !== undefined && !EMPHASIS_FLANK_SPACE.test(next);
+    const closes =
+      prev !== undefined && !EMPHASIS_FLANK_SPACE.test(prev) &&
+      (next === undefined || !EMPHASIS_FLANK_LETTER.test(next));
+    if (!opens && !closes) out += text.slice(i, j);
+    i = j;
+  }
+  return out;
+}
 const GITLAB_PRODUCT_SUFFIX = /[ \t\r\n\f\v]*\**\((?:core|starter|premium|ultimate)(?:[ \t\r\n\f\v]+only)?\)\**/g;
 
 /**
@@ -70,10 +112,8 @@ export function inlineToPlainText(text: string, references?: ReadonlySet<string>
   out = out.replace(/(`+)([\s\S]*?)\1/g, "$2");
   // Emphasis marks. `_` only when it delimits: CommonMark keeps an intra-word
   // underscore, which is why `foo_foo_bar` keeps its own.
-  out = out.replace(/(?<![\p{L}\p{N}])[*~]+(?=\S)/gu, "");
-  out = out.replace(/(?<=\S)[*~]+(?![\p{L}\p{N}])/gu, "");
-  out = out.replace(/(?<![\p{L}\p{N}])_+(?=\S)/gu, "");
-  out = out.replace(/(?<=\S)_(?![\p{L}\p{N}])/gu, "");
+  out = stripEmphasisRuns(out, "*~");
+  out = stripEmphasisRuns(out, "_");
   // Backslash escapes stand for the character itself.
   out = out.replace(/\\([\\`*_{}[\]()#+\-.!~|$'"<>%&^])/g, "$1");
   return out;

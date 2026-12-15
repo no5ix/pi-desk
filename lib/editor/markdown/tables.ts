@@ -187,7 +187,11 @@ function delimiterCell(width: number, align: Alignment, noPadding: boolean): str
 
 /** A cell's text as it goes back into the source: a bare pipe would split it. */
 function escapePipes(text: string): string {
-  return text.replace(/(?<!\\)\|/g, "\\|");
+  // An escape pair (`\` + the next character) is kept whole so its pipe is
+  // never escaped twice — the reference's field pattern, and the reason the
+  // pattern is a scanner and not `(?<!\\)\|`: Safari before 16.4 cannot
+  // parse a lookbehind (lib/lookbehind-regex-compat.test.mjs).
+  return text.replace(/\\[\s\S]|[|]/g, (piece) => (piece === "|" ? "\\|" : piece));
 }
 
 /**
@@ -202,7 +206,21 @@ function splitRow(content: string): string[] {
   const trimmed = content.trim();
   const inner = trimmed.startsWith("|") ? trimmed.slice(1) : trimmed;
   const body = inner.endsWith("|") ? inner.slice(0, -1) : inner;
-  return body.split(/(?<!\\)\|/).map((cell) => cell.trim());
+  // Split on bare pipes only: the capture keeps every escape pair (`\` + the
+  // next character) as a piece that belongs to the cell, which is the
+  // lookbehind-free form of the reference's field pattern (#753 class).
+  const cells: string[] = [];
+  let cell = "";
+  for (const piece of body.split(/(\\[\s\S]|[|])/)) {
+    if (piece === "|") {
+      cells.push(cell);
+      cell = "";
+    } else {
+      cell += piece;
+    }
+  }
+  cells.push(cell);
+  return cells.map((value) => value.trim());
 }
 
 /** `:---` → left, `---:` → right, `:---:` → center. */

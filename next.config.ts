@@ -12,9 +12,16 @@ const devDistDir = process.env.NODE_ENV === "development"
   ? process.env.PI_WEB_DEV_DIST_DIR
   : undefined;
 
-// mdast-util-gfm-autolink-literal (remark-gfm) ships a RegExp lookbehind that
-// Safari parses only from 16.4, which blanked `/` on iOS 16.2 (#753). The loader
-// swaps it for an equivalent built at runtime; both bundlers must run it.
+// Some client-shipped modules carry RegExp lookbehind, which Safari parses
+// only from 16.4; an unparseable literal is a SyntaxError for the whole chunk,
+// which blanked `/` on iOS 16.2 (#753). The loader swaps every lookbehind
+// literal in a module for an equivalent built at runtime; both bundlers must
+// run it, over every module the browser loads:
+// - mdast-util-gfm-autolink-literal/lib/index.js (remark-gfm's email regex)
+// - @lobehub/streamdown/es/latex.mjs (the chat's markdown renderer, five
+//   literals, first load of every conversation — the iPad report of
+//   "Invalid regular expression: invalid group specifier name")
+// lib/lookbehind-regex-compat.test.mjs fails when a new one ships unrewritten.
 const gfmAutolinkEmailLoader = join(configDir, "lib/gfm-autolink-email-loader.cjs");
 
 console.log(
@@ -145,11 +152,16 @@ const nextConfig: NextConfig = {
   turbopack: {
     rules: {
       "**/mdast-util-gfm-autolink-literal/lib/index.js": { loaders: [gfmAutolinkEmailLoader] },
+      "**/@lobehub/streamdown/es/latex.mjs": { loaders: [gfmAutolinkEmailLoader] },
     },
   },
   webpack(config) {
     config.module.rules.push({
       test: /[\\/]mdast-util-gfm-autolink-literal[\\/]lib[\\/]index\.js$/,
+      loader: gfmAutolinkEmailLoader,
+    });
+    config.module.rules.push({
+      test: /[@\\/]@lobehub[\\/]streamdown[\\/]es[\\/]latex\.mjs$/,
       loader: gfmAutolinkEmailLoader,
     });
     // Two modules resolve a dependency at runtime on purpose, and webpack warns
