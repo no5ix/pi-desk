@@ -98,6 +98,16 @@ export const IDLE_RETENTION_REASONS = [
   "active_custom_ui",
   /** The composer queue holds prompt text (and base64 images) for this session. */
   "queued_composer",
+  /**
+   * The extension reports a background task of this conversation as running.
+   *
+   * A running task belongs to the conversation, and pi-background-tasks SIGTERMs every running task
+   * when its session shuts down (`Killed during Pi session shutdown (quit)`). Destroying a wrapper
+   * whose task is mid-run — a full test suite the worker ended its turn to wait for — kills the
+   * task, so a wrapper with running tasks is not idle. The running index clears on the task's
+   * settle frame and on the activation's `closed` frame, so this clause cannot stick loaded.
+   */
+  "background_tasks",
   /** Idle, but inside the grace window that keeps a just-left conversation instant. */
   "grace",
   /** No session file yet: releasing it would lose the conversation. */

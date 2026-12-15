@@ -2439,10 +2439,12 @@ export class AgentSessionWrapper {
     this.idleDeadlineAt = this.idleLastResetAt + effectiveTimeoutMs;
     this.idleTimer = setTimeout(() => {
       this.idleDeadlineAt = null;
-      if (!this.forceShutdownOnIdle && (this.isRunning() || hasActiveSessionLivenessProvider({
+      if (!this.forceShutdownOnIdle && (this.isRunning() || backgroundTasksRunningCount(this.sessionId) > 0 || hasActiveSessionLivenessProvider({
         sessionId: this.sessionId,
         sessionFile: this.sessionFile || undefined,
       }))) {
+        // A running background task renews the countdown the same way a live run does: this timer's
+        // expiry destroys the wrapper, whose shutdown SIGTERMs the tasks it runs.
         this.resetIdleTimer();
         return;
       }
@@ -2570,6 +2572,15 @@ export class AgentSessionWrapper {
     if (this.pendingUiRequests.size > 0) return reject("pending_extension_request");
     if (this.activeCustomUis.size > 0) return reject("active_custom_ui");
     if (this.composerQueue.snapshot().length > 0) return reject("queued_composer");
+    // A running background task keeps the wrapper loaded (2026-02, by request: "its full suite test
+    // background task was always killed automatically"). Destroying this wrapper fires the SDK's
+    // `session_shutdown(quit)`, and pi-background-tasks answers that by SIGTERM-ing every task it
+    // runs (`Killed during Pi session shutdown (quit)`); the worker ends its turn precisely to wait
+    // for the task's wake, and the 5s page-release grace used to destroy the wrapper in that wait.
+    // The running index is the bridge's synchronous record of what the extension itself says is
+    // running; it clears on the task's settle frame, on the activation's `closed` frame, and with
+    // the bridge, so this clause cannot keep a finished conversation loaded.
+    if (backgroundTasksRunningCount(this.sessionId) > 0) return reject("background_tasks");
     const graceMs = graceMsOverride ?? (this.everPrompted ? IDLE_SESSION_CAP_GRACE_MS : VIEWER_RELEASE_MS);
     if (now - this.lastUsedAt < graceMs) return reject("grace");
     const sessionFile = this.sessionFile;

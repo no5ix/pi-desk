@@ -286,6 +286,33 @@ without it the index cannot sum a folder, and a conversation that never learned 
 project's sum — an invented project is a wrong number on every chip in the app. The title row's chip
 is not a folder-wide control (see above); its numbers are the conversation's own.
 
+**A late lease answer never erases a newer running mark.** The bridge's `applyCounts` gets the
+full activation facts of every `subscribe` answer, and a bridge applies counts only for the
+current `activationId` at a revision it has not already seen — a `(activationId, revision)`
+watermark. The report this ends: a task starts, the change frame puts `running: 1` in the chip
+and the sidebar, and a `subscribe` that was in flight from before that change resolves late
+with `running: 0` — the stale answer erased the mark and the header showed the conversation as
+finished while the task ran. Pinned by the late-lease case in `lib/background-tasks/bridges.test.mjs`.
+
+**The extension ends a shell task at the shell's exit, and a detached build outlives it.** The
+running chip, the sidebar mark and the card are faithful mirrors of the extension's `counts`;
+when they say *completed* while an `npm test` keeps building, the extension finalized the task
+because its shell exited 0 — `pi-background-tasks` captures `ownedPosixProcessGroupId` at spawn
+but does not consult it at finalization. Reading that group at close (keep the task running
+while members remain) is the extension's fix, not pi-desk's: the app has no signal that the
+work survives its shell, and inventing one in the bridge would mark live tasks running that the
+extension has ended for real.
+
+**A conversation with running tasks is not idle.** The wrapper's idle timeout and the memory
+valve refuse eviction while `backgroundTasksRunningCount(sessionId) > 0` — the
+`background_tasks` clause of `IdleRetentionReason` (`lib/idle-session-cap.ts`, gate in
+`lib/rpc-manager.ts`). The report this ends: a full-suite task started with `bg_run` was killed
+mid-suite, and the task's own JSON named it — `"Killed during Pi session shutdown (quit)"`. The
+SDK's `dispose()` ends in `session_shutdown(quit)`, and the extension SIGTERMs its running tasks
+on that event; page switches, the 5 s release grace, the idle timeout and the byte valve all
+dispose wrappers, so a task's survival could not depend on a page staying open. Renewing the
+idle timer while tasks run is the same rule on the timer's side.
+
 ## `/bg-tasks` opens this card
 
 `pi-background-tasks` registers `/bg-tasks` (and `/tasks`, and its dock shortcuts) whose handler
