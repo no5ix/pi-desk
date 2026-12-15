@@ -27,7 +27,7 @@ import {
 import { getSupervisorTimeoutsForTestSync } from "../supervisor-settings";
 import { MAX_LIVENESS_COMMAND_CHARS } from "../agent-run-liveness";
 import { clearBackgroundTaskCompletions, noteBackgroundTaskSettlement } from "./completion-gate";
-import { BG_HOST_MAX_PAGE_SIZE, type BgTaskCounts, type BgTaskSnapshot } from "./protocol";
+import { BG_HOST_MAX_PAGE_SIZE, type BgActivationFacts, type BgTaskSnapshot } from "./protocol";
 import { clearBackgroundTasksRunning, recordBackgroundTasksRunning } from "./running-index";
 
 export interface BackgroundTasksBridge {
@@ -186,11 +186,22 @@ export function attachBackgroundTasksBridge(
   });
   const bridge: BackgroundTasksBridge = { sessionId, cwd, client, createdAt: Date.now() };
   bridges.set(sessionId, bridge);
+  // The highest change frame this bridge has applied, as (activation, revision).
+  //
+  // A late `subscribe` answer bypasses the client's own change-frame de-duplication
+  // (`isNewBgChangeFrame` gates `onChanges`, not `onCounts`): a lease answer that takes its time
+  // and lands after a `changed` frame carrying `running: 1` re-records the pre-start `running: 0`
+  // and deletes the running-index entry — the conversation loses its running mark, its sidebar
+  // row goes quiet, and (2026-02) the idle valve loses the reason that keeps the wrapper loaded
+  // while the task runs. An older fact of the same activation is stale news, not the current state.
+  const appliedWatermark = { activationId: "", revision: -1 };
   // The composer's stop control and the sidebar's running mark read the running index, and they
   // are on screen for conversations whose card is closed. So every frame this conversation's own
   // activation pushes is recorded here, listener or no listener: the extension is the source, and
   // pi-desk keeps only the count of what it said is running.
-  const applyCounts = (counts: BgTaskCounts, observedAt: number): void => {
+  const applyCounts = (facts: BgActivationFacts, observedAt: number): void => {
+    const counts = facts.counts;
+    if (facts.activationId === appliedWatermark.activationId && facts.revision < appliedWatermark.revision) return;
     recordBackgroundTasksRunning(sessionId, {
       running: counts.running,
       unseenFailed: counts.unseenFailed,
@@ -242,7 +253,7 @@ export function attachBackgroundTasksBridge(
   // The subscribe response carries the registry's counts, so the first thing the app knows about
   // this conversation is what is running in it now — not zero until the next change. Registering
   // the listener is also what takes the lease: the extension publishes only while one is live.
-  client.onCounts((facts) => applyCounts(facts.counts, facts.observedAt));
+  client.onCounts((facts) => applyCounts(facts, facts.observedAt));
   client.onChanges((frame) => {
     if (frame.kind === "closed") {
       clearBackgroundTasksRunning(sessionId);
@@ -252,7 +263,7 @@ export function attachBackgroundTasksBridge(
       clearSupervisedBackgroundTaskWatch(sessionId);
       return;
     }
-    applyCounts(frame.counts, frame.observedAt);
+    applyCounts(frame, frame.observedAt);
   });
   notify();
   return bridge;
