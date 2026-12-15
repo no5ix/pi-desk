@@ -96,6 +96,19 @@ reboot, and it is the process that runs the conversations a task starts. So a cr
    back settled with no `sessionId` (`chat.sendLaterPendingSendNowFailed`, `chat.sendLaterPendingSendNowNoSession`).
    Every one of these leaves the
   chat's waiting card standing (see below), because the prompt is the reader's and this conversation has not seen it.
+  **The invariant is creation, not fire time.** The live-wrapper seam only saves a run whose wrapper is still alive
+  when the moment arrives, and the wrapper of the chat Send Later just created is released long before a moment hours
+  out (a page's release on switch, the idle timeout, the memory valve) while pi has never flushed a message-less
+  session. Measured as the user's report: open a new session, send its first message with Send Later, and at the
+  moment the run records `Failed — The conversation this prompt was scheduled for no longer exists (<id>)` under a
+  chat the reader is looking at. So POST `/api/scheduled-tasks` resolves and **flushes** a targeted task's
+  conversation **at creation** (`flushSendLaterTarget`, via `resolveTargetSessionFile` in
+  `lib/scheduled-tasks/target-file.ts` — the same four passes the web seam uses, `session.persistFile` included,
+  now the shared module both call): the moment the task exists, the conversation exists on disk, and a run that fires
+  after the wrapper is released opens it by file. A target that can neither be found nor written is a 400 at the
+  gesture — the composer's error path puts the words back in the box — never a doomed task in a store nobody is
+  watching. Pinned by `lib/scheduled-tasks/target-file.test.mjs` (the passes) and
+  `app/api/scheduled-tasks/route.send-later-target.test.mjs` (flush-at-creation, refusal stores nothing).
 - A task's `prompt` carries the composer's `<attached_file>` blocks and its `images` array carries base64
   screenshots (`ScheduledTask.images`), so a scheduled prompt is the same message the reader would send now
   (`lib/chat-attachments.ts`, `lib/image-attachments.ts`; the size cap is checked in `task-input.ts`).
