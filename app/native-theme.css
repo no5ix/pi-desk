@@ -23873,12 +23873,57 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
   cursor: pointer;
 }
 
+/* The box draws its own tick (2026-02, by request: "if I select a file and it's dark theme,
+   the check mark itself should be black, since its background is kind of white"). The native
+   box is unfixable at that seam: `accent-color` paints the plate with the accent and leaves the
+   OS's own mark, and in the dark theme the accent is a near-white `#ececec`, so iOS paints a
+   white tick on a near-white plate — the invisible check in the commit tab. The plate is the
+   accent; the tick's ink is the page's own ink (`--bg`), so the mark reads against the fill in
+   both themes, and `appearance: none` is what makes the choice the app's. */
 .git-checkbox {
+  appearance: none;
+  -webkit-appearance: none;
   width: 14px;
   height: 14px;
   margin: 0;
-  accent-color: var(--accent);
+  flex-shrink: 0;
+  display: inline-grid;
+  place-content: center;
+  border: var(--hairline) solid var(--border);
+  border-radius: var(--radius-xs);
+  background: var(--surface);
   cursor: pointer;
+}
+.git-checkbox:hover:not(:disabled):not(:checked):not(:indeterminate) {
+  border-color: var(--text-dim);
+}
+.git-checkbox:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.git-checkbox:checked,
+.git-checkbox:indeterminate {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+.git-checkbox::before {
+  content: "";
+  display: none;
+  width: 7px;
+  height: 3.5px;
+  border: solid var(--bg);
+  border-width: 0 0 1.6px 1.6px;
+  transform: rotate(-45deg) translateY(-0.5px);
+}
+.git-checkbox:checked::before {
+  display: block;
+}
+.git-checkbox:indeterminate::before {
+  display: block;
+  width: 8px;
+  height: 0;
+  border-width: 0 0 1.6px 0;
+  transform: none;
 }
 
 /* In the commit band the box is a writing surface, not a control: the band's own rule above
