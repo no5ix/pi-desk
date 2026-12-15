@@ -1,7 +1,7 @@
 import { backgroundTasksObservedIn, runWokeByBackgroundTask } from "./background-tasks/completion-gate";
 import { COMPLETION_NOTICE_MAX_AGE_MS } from "./notification-tags";
 import { backgroundTasksRunningCount } from "./background-tasks/running-index";
-import { raiseMacNotification, readLocalNotificationSettings } from "./local-notification";
+import { raiseMacNotificationWithDetail, readLocalNotificationSettings, type MacRaiseResult } from "./local-notification";
 import { publishNtfyMessage, type NtfyPublishResult } from "./ntfy-publish";
 import { resolveSessionPath } from "./session-reader";
 import { readLastRunTimes } from "./session-last-run";
@@ -11,6 +11,7 @@ import { conversationSupervisorEnabled } from "./session-ui-state-shared";
 import {
   completionAnnouncement,
   notifySessionEvent,
+  PUSH_MAX_FAIL_STREAK,
   PUSH_SEND_BUDGET_MS,
   sessionPushPayload,
   type PushDelivery,
@@ -138,7 +139,11 @@ export interface CompletionAnnounceEnv {
    */
   notifyPush: (sessionId: string, event: SessionPushEvent, sessionName?: string | null) => Promise<PushDelivery | void>;
   publishNtfy: (message: { title: string; body: string; priority?: number }) => Promise<Pick<NtfyPublishResult, "sent" | "status"> & Partial<Pick<NtfyPublishResult, "error" | "statusCode">>>;
-  raiseLocal: (options: { title: string; body: string }) => Promise<boolean>;
+  /**
+   * The Mac's row. A plain boolean is accepted (raised / not); the structured answer carries
+   * osascript's own complaint, so the summary can say why Notification Center stayed empty.
+   */
+  raiseLocal: (options: { title: string; body: string }) => Promise<boolean | MacRaiseResult>;
   /** The installation's own notification settings: the switch and the language. */
   localSettings: () => { enabled: boolean; locale: string };
   /**
@@ -346,7 +351,7 @@ const ENV_DEFAULTS: CompletionAnnounceEnv = {
   now: () => Date.now(),
   notifyPush: (sessionId, event, sessionName) => notifySessionEvent(sessionId, event, sessionName),
   publishNtfy: (message) => publishNtfyMessage(message),
-  raiseLocal: (options) => raiseMacNotification(options),
+  raiseLocal: (options) => raiseMacNotificationWithDetail(options),
   localSettings: () => readLocalNotificationSettings(),
   lastRun: async (sessionId) => {
     const filePath = await resolveSessionPath(sessionId).catch(() => null);
@@ -569,7 +574,7 @@ async function announceFinishedRun(
   // Center read exactly the same sentence about one finished task.
   const message = sessionPushPayload(sessionId, parts.title, event, settings.locale);
 
-  const [pushResult, ntfyResult, localRaised] = await Promise.all([
+  const [pushResult, ntfyResult, localResult] = await Promise.all([
     env.notifyPush(sessionId, event, parts.title)
       .then((delivery) => ({ ok: delivery === undefined || delivery.sent > 0, delivery: delivery ?? null }),
         () => ({ ok: false, delivery: null as PushDelivery | null })),
@@ -579,14 +584,17 @@ async function announceFinishedRun(
     // The Mac's own row is the installation's switch; the push has none, because a
     // subscription is a device opting in, and ntfy has its own server-side switch.
     settings.enabled
-      ? env.raiseLocal({ title: message.title, body: message.body }).then((raised) => ({ ok: raised === true }), () => ({ ok: false }))
-      : Promise.resolve({ ok: false, }),
+      ? env.raiseLocal({ title: message.title, body: message.body }).then((result) => {
+          const raised = typeof result === "boolean" ? result : result.raised === true;
+          return { ok: raised, detail: typeof result === "boolean" ? null : (result.detail ?? null) };
+        }, () => ({ ok: false, detail: "the local raise threw" }))
+      : Promise.resolve({ ok: false, detail: null as string | null }),
   ]);
   sent.push = pushResult.ok;
   sent.ntfy = ntfyResult.ok;
-  sent.local = localRaised.ok;
+  sent.local = localResult.ok;
   if (env.backgroundTasksObserved(sessionId)) book.completed.set(sessionId, now);
-  reportAnnouncement({ sessionId, sent, push: pushResult.delivery, ntfy: ntfyResult });
+  reportAnnouncement({ sessionId, sent, push: pushResult.delivery, ntfy: ntfyResult, local: localResult });
   return { sent, key, title: message.title, body: message.body };
 }
 
@@ -604,9 +612,11 @@ function shortEndpoint(endpoint: string): string {
 const PUSH_FAILURE_DETAIL_LIMIT = 6;
 
 /** The failed endpoints, sampled; every one of them is named in its own line above this one. */
-function pushFailureWords(failures: { endpoint: string; statusCode?: number }[]): string {
+function pushFailureWords(failures: { endpoint: string; statusCode?: number; code?: string }[]): string {
   const named = failures.slice(0, PUSH_FAILURE_DETAIL_LIMIT)
-    .map((failure) => `${shortEndpoint(failure.endpoint)} ${failure.statusCode === undefined ? "no HTTP response" : `HTTP ${String(failure.statusCode)}`}`)
+    .map((failure) => failure.statusCode === undefined
+      ? `${shortEndpoint(failure.endpoint)} no HTTP response${failure.code ? ` (${failure.code})` : ""}`
+      : `${shortEndpoint(failure.endpoint)} HTTP ${String(failure.statusCode)}`)
     .join(" ");
   const rest = failures.length > PUSH_FAILURE_DETAIL_LIMIT
     ? ` … and ${String(failures.length - PUSH_FAILURE_DETAIL_LIMIT)} more, each named in its own line above`
@@ -630,6 +640,7 @@ function reportAnnouncement(facts: {
   sent: AnnounceOutcome["sent"];
   push: PushDelivery | null;
   ntfy: { status: string; error?: string; statusCode?: number };
+  local?: { ok: boolean; detail?: string | null };
 }): void {
   const { sessionId, sent, push, ntfy } = facts;
   const pushWords = push
@@ -643,9 +654,18 @@ function reportAnnouncement(facts: {
   if (push && push.skipped > 0) {
     clauses.push(`${String(push.skipped)} not asked (the ${String(Math.round(PUSH_SEND_BUDGET_MS / 1000))}s send budget ran out)`);
   }
+  if (push && push.droppedStreak > 0) {
+    clauses.push(`${String(push.droppedStreak)} subscription${push.droppedStreak === 1 ? "" : "s"} dropped after ${String(PUSH_MAX_FAIL_STREAK)} silent failures`);
+  }
+  if (push && push.droppedCap > 0) {
+    clauses.push(`${String(push.droppedCap)} evicted (the store passed its cap; Safari re-subscribes on the next page open)`);
+  }
   const detail = clauses.join(" | ");
   const ntfyDetail = ntfy.error ? ` (${ntfy.error.slice(0, 300)})` : "";
-  const line = `[pi-web] finished run in ${sessionId.slice(0, 8)}: push ${pushWords}, ntfy ${ntfy.status}${ntfy.statusCode ? ` HTTP ${String(ntfy.statusCode)}` : ""}${ntfyDetail}, mac ${sent.local ? "raised" : "not raised"}`;
+  // Notification Center dropping a banner is a macOS decision (the host process is not allowed,
+  // a Focus mode is on), and osascript's own complaint is the only news that says which.
+  const macDetail = !sent.local && facts.local?.detail ? ` (${String(facts.local.detail).slice(0, 200)})` : "";
+  const line = `[pi-web] finished run in ${sessionId.slice(0, 8)}: push ${pushWords}, ntfy ${ntfy.status}${ntfy.statusCode ? ` HTTP ${String(ntfy.statusCode)}` : ""}${ntfyDetail}, mac ${sent.local ? "raised" : "not raised"}${macDetail}`;
   if (!sent.push || !sent.ntfy) console.warn(`${line}${detail ? ` — ${detail}` : ""}`);
   else console.info(line);
 }

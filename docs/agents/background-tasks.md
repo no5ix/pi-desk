@@ -404,6 +404,27 @@ conversation the user was waiting on. The rule, all of it in the announcer:
    Settings › General › "Notify this device" has a per-device test (`POST /api/push/test`) that
    reports the answer to the person looking at the silent browser.
 
+   **Fan-out accounting (2026-12-15).** The subscription store is an install history: Safari mints a
+   new endpoint per PWA install (a dev server walking ports from 30141 is a new origin, a reinstall is
+   a new origin, a token rotation is a new endpoint), and a subscription whose send dies at the socket
+   layer is invisible to the 404 / 410 prune. Measured on one Mac: **37 subscriptions**, the
+   append-ordered head (the oldest) burning the batch budget, the live device at the tail never
+   reached, and every socket failure logged with an empty message tail. Pinned in `lib/web-push.ts`:
+   the batch asks the **freshest subscriptions first** (`lastSuccessAt` / `addedAt`); every send
+   stamps the ledger (legacy records get `addedAt` backfilled at load); a subscription whose sends
+   fail at the socket layer for `PUSH_MAX_FAIL_STREAK` consecutive batches is dropped — **only on a
+   batch that had at least one success**, because a batch that reaches no device is this machine's
+   network, not 37 dead phones; the store caps at `PUSH_MAX_SUBSCRIPTIONS` and evicts the quietest
+   unprotected rows (a login-bound or relay-paired subscription is never evicted). The subscribe API
+   carries the browser's `deviceId` — one browser owns one subscription, a new endpoint retires the
+   same browser's unbound older one — Safari's `pushsubscriptionchange` is answered in
+   `public/sw.js` (re-subscribe and register), and revoking a relay pairing
+   (`DELETE /api/relay/devices/[id]`) deletes that device's subscriptions. The per-endpoint line
+   never ends in a bare colon: `pushFailureCause` names the socket code (`socket ECONNRESET`), and
+   the summary gains the drop counts; the Mac clause carries osascript's own complaint
+   (`mac not raised (User was denied interaction)`), because the dropped banner is macOS's decision
+   and only the sender's complaint says which.
+
 6. **The conversation's supervisor switch is the first gate inside the announcer.** The dot in front
    of the session title (`components/TopbarSupervisorSwitch.tsx`, section "The supervisor dot in
    front of the title" in `docs/agents/fork-ui.md`) is the conversation's own switch, and its state

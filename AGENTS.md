@@ -773,6 +773,20 @@ Each one undid a real regression; the linked note has the reasoning.
   only its own checkout's. Verify with `npm run runtime:status` and name the outcome in the report.
   Pinned by `scripts/agent-runtime-hygiene.test.mjs`. ([runtime](docs/agents/runtime.md#who-stops-it-an-agents-teardown), §7)
 
+- **The push fan-out accounts for devices, and it never deletes subscriptions over a network outage.**
+  The subscription store is an install history (Safari mints an endpoint per install, per origin, per
+  token rotation), and the append order put the dead head first: measured 37 subscriptions, the
+  socket-layer failures burning the batch budget so the live device at the tail was never asked, and
+  every failure logged with an empty message tail. So: the batch asks **freshest-first**
+  (`lastSuccessAt`/`addedAt`), every send stamps the ledger, a socket-layer dead subscription is
+  pruned at `PUSH_MAX_FAIL_STREAK` **only on a batch that had at least one success** (a batch that
+  reached zero devices is this machine's network — pruning that deletes every device over one VPN
+  outage), the store caps at `PUSH_MAX_SUBSCRIPTIONS` and login/relay-bound rows are never evicted,
+  one browser owns one subscription (`deviceId`), and the per-device line names the socket code
+  (`pushFailureCause` — never an empty `: `). Pinned by `lib/web-push.test.mjs` and the mac clause
+  by `lib/task-completion-server.test.mjs` / `lib/local-notification.test.mjs`.
+  ([background-tasks](docs/agents/background-tasks.md), [fork-files-security](docs/agents/fork-files-security.md))
+
 - The right panel belongs to no conversation. It is never closed by anything but its own
   controls (the topbar toggle, the strip's `×`, the backdrop, `⌘\`) — not a session pick,
   not a project switch, not a chat, not a narrow viewport, not closing the last tab; every

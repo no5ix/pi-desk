@@ -67,20 +67,45 @@ export function macNotificationsSupported(): boolean {
   return process.platform === "darwin";
 }
 
-/** `notificationScript` + `runOsascript`; false when the platform cannot, or osascript failed. */
-export async function raiseMacNotification(
+export interface MacRaiseResult {
+  raised: boolean;
+  /** Why not, when it did not: osascript's stderr, its exit, the platform's "cannot". */
+  detail: string | null;
+}
+
+/**
+ * `notificationScript` + `runOsascript`, with the reason kept. A `display notification` that
+ * macOS drops is silent at the exit code's edge — the banner belongs to Notification Center,
+ * which needs the host process allowed in System Settings, and a Focus mode swallows it — so
+ * the finished-run summary carries osascript's own complaint, and "the Mac said nothing" has
+ * an answer.
+ */
+export async function raiseMacNotificationWithDetail(
   options: { title: string; body: string; silent?: boolean },
   env: {
     run: (script: string, timeoutMs?: number) => Promise<OsascriptResult>;
     supported: () => boolean;
   } = { run: runOsascript, supported: macNotificationsSupported },
-): Promise<boolean> {
-  if (!env.supported()) return false;
+): Promise<MacRaiseResult> {
+  if (!env.supported()) return { raised: false, detail: "this platform raises nothing" };
   const title = notificationText(options.title, MAX_TITLE_CHARS);
   const text = notificationText(options.body, MAX_BODY_CHARS);
-  if (!title && !text) return false;
+  if (!title && !text) return { raised: false, detail: "nothing to say" };
   const result = await env.run(notificationScript({ title, body: text, silent: options.silent }), NOTIFY_TIMEOUT_MS);
-  return result.code === 0;
+  if (result.code === 0) return { raised: true, detail: null };
+  const stderr = (result.stderr ?? "").trim();
+  return { raised: false, detail: stderr || `osascript exit ${String(result.code)}` };
+}
+
+/** `notificationScript` + `runOsascript`; false when the platform cannot, or osascript failed. */
+export async function raiseMacNotification(
+  options: { title: string; body: string; silent?: boolean },
+  env?: {
+    run: (script: string, timeoutMs?: number) => Promise<OsascriptResult>;
+    supported: () => boolean;
+  },
+): Promise<boolean> {
+  return (await raiseMacNotificationWithDetail(options, env)).raised;
 }
 
 export function readLocalNotificationSettings(settingsPath = getPiWebSettingsPath()): LocalNotificationSettings {
