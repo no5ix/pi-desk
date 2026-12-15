@@ -21,6 +21,20 @@ export interface PushSubscriptionRecord {
   login?: string;
   /** The relay device that subscribed through the encrypted relay; absent otherwise. */
   relayDevice?: string;
+  /**
+   * The browser that registered this endpoint (`lib/device-identity.ts`). One browser owns one
+   * subscription: the same device's older endpoint is replaced on subscribe, so a port walk, a
+   * reinstall, or a Safari token rotation cannot stack a second silent subscription.
+   */
+  deviceId?: string;
+  /** When the endpoint was registered. Legacy state files get it backfilled at load. */
+  addedAt?: number;
+  /** The last batch in which the push service took this subscription's message. The freshest devices are asked first. */
+  lastSuccessAt?: number;
+  /** The last batch in which this subscription's send failed. */
+  lastFailureAt?: number;
+  /** Consecutive batch failures. A socket-layer dead subscription is dropped at the cap (never a 410). */
+  failStreak?: number;
 }
 
 interface PushStateFile {
@@ -76,6 +90,8 @@ export interface WebPushNotifier {
   getVapidPublicKey: () => string;
   addSubscription: (subscription: PushSubscriptionRecord) => void;
   removeSubscription: (endpoint: string) => boolean;
+  /** Drop every subscription bound to a relay device, as when its pairing is revoked. */
+  removeSubscriptionsForRelayDevice: (deviceId: string) => number;
   hasSubscription: (endpoint: string) => boolean;
   /**
    * One session's news. `sessionName`: the caller's copy of the title (null = untitled);
@@ -145,9 +161,26 @@ export const PUSH_OPTIONS = { TTL: PUSH_TTL_SECONDS, urgency: "high" as const };
  * every subscription it never reached is counted as `skipped` — a device never asked is not a device
  * that refused, and the summary says which is which.
  */
-export const PUSH_SEND_TIMEOUT_MS = 8_000;
-export const PUSH_SEND_BUDGET_MS = 20_000;
+export const PUSH_SEND_TIMEOUT_MS = 5_000;
+export const PUSH_SEND_BUDGET_MS = 45_000;
 export const PUSH_SEND_CONCURRENCY = 4;
+
+/**
+ * A subscription whose sends die at the socket layer — a Safari install that is long gone: its
+ * endpoint answers no 404 / 410, the connection itself fails — is dropped after this many
+ * consecutive failed batches. The drop needs a batch in which at least one send **succeeded**:
+ * a batch where every device fails is this machine's network (a VPN outage fails all 37 at
+ * once), and deleting every subscription over one such outage is the worse bug.
+ */
+export const PUSH_MAX_FAIL_STREAK = 10;
+
+/**
+ * The size of the subscription store. Past it, the unprotected subscriptions that answered the
+ * push service least recently are evicted — Safari re-subscribes on the page's next open.
+ * Subscriptions bound to a login or a relay pairing are never evicted: their pairing owns them,
+ * and a store past the cap keeps those and evicts the rest.
+ */
+export const PUSH_MAX_SUBSCRIPTIONS = 64;
 
 /**
  * The options of one `sendNotification`, as data: the subject, the TTL, the urgency, the socket
@@ -204,7 +237,11 @@ export interface PushDelivery {
    * be the 42-minute version of silence.
    */
   skipped: number;
-  failures: { endpoint: string; statusCode?: number }[];
+  /** Subscriptions dropped because their sends died at the socket layer for `PUSH_MAX_FAIL_STREAK` batches running. */
+  droppedStreak: number;
+  /** Subscriptions evicted because the store passed `PUSH_MAX_SUBSCRIPTIONS` (the quietest non-protected first). */
+  droppedCap: number;
+  failures: { endpoint: string; statusCode?: number; code?: string }[];
 }
 /** An endpoint as a log line: enough to point at a device, not a whole URL on every row. */
 function shortEndpoint(endpoint: string): string {
@@ -255,6 +292,33 @@ function pushStatusCode(error: unknown): number | undefined {
   if (typeof error !== "object" || error === null || !("statusCode" in error)) return undefined;
   const statusCode = (error as { statusCode?: unknown }).statusCode;
   return typeof statusCode === "number" ? statusCode : undefined;
+}
+
+/** The socket code of a transport failure, when it carries one (ECONNRESET, ECONNREFUSED, TLS codes). */
+function pushSocketErrorCode(error: unknown): string | null {
+  return typeof error === "object" && error !== null && "code" in error
+    && typeof (error as { code: unknown }).code === "string"
+    ? (error as { code: string }).code
+    : null;
+}
+
+/**
+ * The tail of one failure's log line, never empty. `web-push` forwards the socket's `error`
+ * event unfiltered (`web-push-lib.js`: `pushRequest.on('error', reject)`), and a transport
+ * failure can carry no message at all — the bare `: ` the audit line used to end with named
+ * nothing, while the summary could only say "no HTTP response". The socket code leads when the
+ * message is missing, and the last resort names the shape so the line is always auditable.
+ */
+export function pushFailureCause(error: unknown): string {
+  const message = error instanceof Error ? error.message : (typeof error === "string" ? error : "");
+  const code = pushSocketErrorCode(error);
+  if (message && code) return `${message} (${code})`;
+  if (message) return message;
+  if (code) return `socket ${code}`;
+  const shape = error instanceof Error
+    ? (error.constructor?.name ?? "Error")
+    : (error === null ? "null" : typeof error);
+  return `${shape} with no message`;
 }
 
 /**
@@ -396,13 +460,64 @@ export function sessionPushPayload(
 }
 
 export function createWebPushNotifier(environment: WebPushEnvironment): WebPushNotifier {
+  let migrated = false;
   const state: PushStateFile = (() => {
     const loaded = environment.loadState();
-    if (loaded?.vapidKeys?.publicKey && loaded.vapidKeys.privateKey) return loaded;
+    if (loaded?.vapidKeys?.publicKey && loaded.vapidKeys.privateKey) {
+      // The ledger fields post-date the store's first shape (web-push.json written before
+      // fan-out accounting existed). Backfill the register date at load — the batch recency
+      // order and the streak prune both read it — and persist once.
+      if (loaded.subscriptions.every((s) => typeof s.addedAt === "number")) return loaded;
+      migrated = true;
+      const migrationNow = Date.now();
+      return {
+        ...loaded,
+        subscriptions: loaded.subscriptions.map((s) =>
+          typeof s.addedAt === "number" ? s : { ...s, addedAt: migrationNow }),
+      };
+    }
     return { vapidKeys: environment.generateVapidKeys(), subscriptions: [] };
   })();
   const saveState = () => {
     environment.saveState(state);
+  };
+  if (migrated) saveState();
+
+  const recencyKey = (subscription: PushSubscriptionRecord) =>
+    subscription.lastSuccessAt ?? subscription.addedAt ?? 0;
+
+  /**
+   * Drop subscriptions whose sends died at the socket layer for `PUSH_MAX_FAIL_STREAK` batches
+   * running — the endpoints of installs nobody opens any more, which the push service never
+   * answers with 404 / 410, so the status-code prune never sees them. The gate is a batch that
+   * succeeded at least once: a batch in which **nothing** reached the push service is this
+   * machine's network (one VPN outage fails all 37 at once), and deleting every subscription
+   * over one such outage is the worse bug. Login-bound and relay-bound subscriptions belong to
+   * their pairing and are never dropped here.
+   */
+  const pruneStreakDead = (delivery: PushDelivery): number => {
+    if (delivery.sent === 0) return 0;
+    const doomed = state.subscriptions.filter(
+      (s) => !s.login && !s.relayDevice && (s.failStreak ?? 0) >= PUSH_MAX_FAIL_STREAK,
+    );
+    if (doomed.length === 0) return 0;
+    const endpoints = new Set(doomed.map((s) => s.endpoint));
+    state.subscriptions = state.subscriptions.filter((s) => !endpoints.has(s.endpoint));
+    return doomed.length;
+  };
+
+  /** Past `PUSH_MAX_SUBSCRIPTIONS`, the quietest unprotected subscriptions leave; Safari re-subscribes on the next page open. */
+  const evictPastStoreCap = (): number => {
+    if (state.subscriptions.length <= PUSH_MAX_SUBSCRIPTIONS) return 0;
+    const protectedSubs = state.subscriptions.filter((s) => s.login || s.relayDevice);
+    const free = state.subscriptions
+      .filter((s) => !s.login && !s.relayDevice)
+      .sort((a, b) => recencyKey(b) - recencyKey(a));
+    const keep = Math.max(0, PUSH_MAX_SUBSCRIPTIONS - protectedSubs.length);
+    if (free.length <= keep) return 0;
+    const dropped = free.length - keep;
+    state.subscriptions = [...protectedSubs, ...free.slice(0, keep)];
+    return dropped;
   };
 
   /**
@@ -432,10 +547,17 @@ export function createWebPushNotifier(environment: WebPushEnvironment): WebPushN
     const now = environment.now ?? (() => Date.now());
     const startedAt = now();
     const delivery: PushDelivery = {
-      attempted: subscriptions.length, sent: 0, pruned: 0, skipped: 0, failures: [],
+      attempted: subscriptions.length, sent: 0, pruned: 0, skipped: 0,
+      droppedStreak: 0, droppedCap: 0, failures: [],
     };
     let pruned = false;
+    let ledgerChanged = false;
     let firstError: unknown = null;
+    // Ask the freshest subscriptions first. The batch budget is the scarce thing, and it belongs
+    // to the devices that answer, not to the endpoints of installs that died years ago — the
+    // store appends, so without this the newest device is the one the budget never reaches.
+    // The sort is over a copy; the ledger below mutates the records, not the store order.
+    const batch = [...subscriptions].sort((a, b) => recencyKey(b) - recencyKey(a));
     let stopped = false;
     let next = 0;
 
@@ -458,14 +580,25 @@ export function createWebPushNotifier(environment: WebPushEnvironment): WebPushN
       try {
         await Promise.race([send, deadline]);
         delivery.sent += 1;
+        subscription.lastSuccessAt = now();
+        subscription.failStreak = 0;
+        ledgerChanged = true;
       } catch (error) {
         const statusCode = pushStatusCode(error);
-        delivery.failures.push({ endpoint: subscription.endpoint, ...(statusCode === undefined ? {} : { statusCode }) });
+        const code = pushSocketErrorCode(error);
+        subscription.lastFailureAt = now();
+        subscription.failStreak = (subscription.failStreak ?? 0) + 1;
+        ledgerChanged = true;
+        delivery.failures.push({
+          endpoint: subscription.endpoint,
+          ...(statusCode === undefined ? {} : { statusCode }),
+          ...(code === null ? {} : { code }),
+        });
         console.warn(
           `[pi-web] a web push did not reach ${shortEndpoint(subscription.endpoint)}`
           + `${subscription.login ? ` (login ${subscription.login})` : ""}`
           + `${subscription.relayDevice ? ` (relay device ${subscription.relayDevice})` : ""}`
-          + `: ${statusCode === undefined ? (error instanceof Error ? error.message : String(error)) : `HTTP ${String(statusCode)}`}`,
+          + `: ${statusCode === undefined ? pushFailureCause(error) : `HTTP ${String(statusCode)}`}`,
         );
         if (statusCode === 404 || statusCode === 410) {
           state.subscriptions = state.subscriptions.filter((s) => s.endpoint !== subscription.endpoint);
@@ -477,29 +610,31 @@ export function createWebPushNotifier(environment: WebPushEnvironment): WebPushN
         if (rethrow && !stopped) {
           firstError = error;
           stopped = true;
-          next = subscriptions.length;
+          next = batch.length;
         }
       }
     };
 
     const worker = async (): Promise<void> => {
       for (;;) {
-        if (next >= subscriptions.length || stopped) return;
+        if (next >= batch.length || stopped) return;
         // The budget is asked before a send *starts*, never in its middle: a send that has begun is
         // worth finishing, because its own deadline bounds it. The first send of the batch is always
         // started, so a channel with one device is never silenced by arithmetic.
         if (next > 0 && now() - startedAt > budgetMs) return;
-        const subscription = subscriptions[next];
+        const subscription = batch[next];
         next += 1;
         await sendOne(subscription);
       }
     };
 
     try {
-      await Promise.all(Array.from({ length: Math.min(concurrency, subscriptions.length) }, () => worker()));
-      delivery.skipped = subscriptions.length - next;
+      await Promise.all(Array.from({ length: Math.min(concurrency, batch.length) }, () => worker()));
+      delivery.skipped = batch.length - next;
     } finally {
-      if (pruned) saveState();
+      delivery.droppedStreak = pruneStreakDead(delivery);
+      delivery.droppedCap = evictPastStoreCap();
+      if (pruned || delivery.droppedStreak > 0 || delivery.droppedCap > 0 || ledgerChanged) saveState();
     }
     if (rethrow && stopped) throw firstError;
     return delivery;
@@ -515,7 +650,7 @@ export function createWebPushNotifier(environment: WebPushEnvironment): WebPushN
     knownName?: string | null,
   ): Promise<PushDelivery> => {
     const recipients = state.subscriptions.filter(deliverable);
-    if (recipients.length === 0) return { attempted: 0, sent: 0, pruned: 0, skipped: 0, failures: [] };
+    if (recipients.length === 0) return { attempted: 0, sent: 0, pruned: 0, skipped: 0, droppedStreak: 0, droppedCap: 0, failures: [] };
     const sessionName = knownName !== undefined
       ? knownName ?? undefined
       : (await environment.listSessionNames()).get(sessionId);
@@ -528,9 +663,20 @@ export function createWebPushNotifier(environment: WebPushEnvironment): WebPushN
       return state.vapidKeys.publicKey;
     },
     addSubscription(subscription) {
+      const record: PushSubscriptionRecord =
+        typeof subscription.addedAt === "number" ? subscription : { ...subscription, addedAt: Date.now() };
       state.subscriptions = [
-        ...state.subscriptions.filter((s) => s.endpoint !== subscription.endpoint),
-        subscription,
+        // Upsert by endpoint, and one browser owns one subscription: the same device's older
+        // endpoint leaves (a port walk, a reinstall, a Safari token rotation each mint a new
+        // endpoint, and stacking the old ones is the silent tail that starves the send budget).
+        // A subscription bound to a login or a relay pairing is never replaced by an unbound
+        // one — those live and die under their own pairing.
+        ...state.subscriptions.filter((s) => s.endpoint !== record.endpoint
+          && !(record.deviceId
+            && !record.login && !record.relayDevice
+            && s.deviceId === record.deviceId
+            && !s.login && !s.relayDevice)),
+        record,
       ];
       saveState();
     },
@@ -541,17 +687,24 @@ export function createWebPushNotifier(environment: WebPushEnvironment): WebPushN
       saveState();
       return true;
     },
+    removeSubscriptionsForRelayDevice(deviceId) {
+      const before = state.subscriptions.length;
+      state.subscriptions = state.subscriptions.filter((s) => s.relayDevice !== deviceId);
+      const dropped = before - state.subscriptions.length;
+      if (dropped > 0) saveState();
+      return dropped;
+    },
     hasSubscription(endpoint) {
       return state.subscriptions.some((s) => s.endpoint === endpoint);
     },
     notifySessionEvent,
     async notifyRun(payloadFor) {
       const recipients = state.subscriptions.filter(deliverable);
-      if (recipients.length === 0) return { attempted: 0, sent: 0, pruned: 0, skipped: 0, failures: [] };
+      if (recipients.length === 0) return { attempted: 0, sent: 0, pruned: 0, skipped: 0, droppedStreak: 0, droppedCap: 0, failures: [] };
       // English is the floor the app's own translator falls back to: if it cannot say the notice,
       // there is no notice, and no subscription gets a payload assembled from a shrug.
       const floor = payloadFor("en");
-      if (floor === null) return { attempted: 0, sent: 0, pruned: 0, skipped: 0, failures: [] };
+      if (floor === null) return { attempted: 0, sent: 0, pruned: 0, skipped: 0, droppedStreak: 0, droppedCap: 0, failures: [] };
       return sendAll(recipients, (locale) => {
         const payload = payloadFor(locale) ?? floor;
         return { ...payload, sentAt: payload.sentAt ?? Date.now() };
@@ -605,6 +758,15 @@ export function notifyScheduledRun(payloadFor: (locale: string) => RunPushPayloa
 
 export function removeSubscription(endpoint: string): Promise<boolean> {
   return getNotifier().then((notifier) => notifier.removeSubscription(endpoint));
+}
+
+/**
+ * Forget every push subscription bound to a relay device. The relay's pairing is the whole
+ * reason the subscription exists: revoking the phone deletes its record, so the store cannot
+ * accumulate rows for pairings that are gone.
+ */
+export function removeSubscriptionsForRelayDevice(deviceId: string): Promise<number> {
+  return getNotifier().then((notifier) => notifier.removeSubscriptionsForRelayDevice(deviceId));
 }
 
 export function hasSubscription(endpoint: string): Promise<boolean> {
