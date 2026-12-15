@@ -2475,16 +2475,11 @@ function runSupervisorEvaluator(
         return;
       }
       if (result.kind === "continue") {
-        // CONTINUE is report-only for every trigger: it never sends, steers, queues, or stops.
-        // The notice is independent of worker communication and is always written.
-        await postCoordinatorNotice(live, env, {
-          trigger: trigger.kind,
-          reason: result.note || "The evaluator determined that no intervention is needed.",
-          instruction: null,
-          refusedStop: false,
-          delivery: "none",
-          stopped: null,
-        });
+        // CONTINUE is the veto, and the veto is silent: it never sends, steers, queues, stops — and
+        // it writes no coordinator row. The worker reads its own transcript, and a row carrying the
+        // evaluator's "this is fine" note is intervention in prose: the report "a CONTINUE decision
+        // shouldn't affect the AI agent, and the agent has no need to know the note" is answered here.
+        // The verdict lives in the runtime log and in the evaluator's own session, beside the worker.
         env.log(`[supervisor] ${shortSession(host.sessionId)}: CONTINUE — no worker message or intervention was sent${result.note ? `: ${result.note}` : "."}`);
         return;
       }

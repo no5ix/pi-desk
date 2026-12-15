@@ -1682,7 +1682,10 @@ finished inspection is the point of the whole feature.
 The decision contract is one JSON object. `{"decision":"CONTINUE"}` (with an optional one-sentence
 `note`) means the worker needs nothing, and **nothing is sent to it**: no prompt is built and nothing is
 steered, because a supervisor that talks over a healthy conversation is the bug this pins — the
-evaluator's note goes to the runtime's log, and the attempt count stays standing so a worker that keeps
+evaluator's note goes to the runtime's log, **no coordinator row is appended** (a row saying "the
+evaluator says this is fine" is intervention in prose: the worker reads its own transcript, and the
+report "a CONTINUE decision shouldn't affect the AI agent, and the agent has no need to know the
+note" is answered by writing nothing), and the attempt count stays standing so a worker that keeps
 landing on the blocked marker cannot re-open the evaluator forever. `{"decision":"BLOCKED","reason":…,
 "prompt":…}` is acted on: the coordinator writes its **own** row in the worker's conversation (the verdict,
 the evaluator's reason, its advice, and the sentence naming what it did) and gives the worker the
