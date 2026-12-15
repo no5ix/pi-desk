@@ -635,7 +635,7 @@ function QueuedMessageRow({ kind, label, text }: { kind: "steer" | "follow-up"; 
   );
 }
 
-function ModelNoticeBanner({ tone, title, body, action, onClose, dismissLabel }: { tone: "error" | "warning"; title: string; body: string; action?: ReactNode; onClose?: () => void; dismissLabel?: string }) {
+function ModelNoticeBanner({ tone, title, body, action, onClose, dismissLabel, bordered = true }: { tone: "error" | "warning"; title: string; body: string; action?: ReactNode; onClose?: () => void; dismissLabel?: string; bordered?: boolean }) {
   const color = tone === "error" ? "239,68,68" : "234,179,8";
   return (
     <div
@@ -648,7 +648,7 @@ function ModelNoticeBanner({ tone, title, body, action, onClose, dismissLabel }:
         marginBottom: 8,
         padding: "7px 10px",
         overflowY: "auto",
-        border: `1px solid rgba(${color},0.3)`,
+        border: bordered ? `1px solid rgba(${color},0.3)` : "none",
         borderRadius: "var(--radius-sm)",
         background: `rgba(${color},0.07)`,
         color: `rgb(${color})`,
@@ -2826,6 +2826,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
         {sendLaterPastNotice && sendLaterArmed && sendLaterAt !== null && (
           <ModelNoticeBanner
             tone="warning"
+            bordered={false}
             title={t("chat.sendLaterExpiredTitle")}
             body={t("chat.sendLaterExpiredBody", { time: formatSendLaterTime(sendLaterAt, sendLaterLocale) })}
             action={(
