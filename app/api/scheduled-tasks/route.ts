@@ -3,7 +3,7 @@ import { errorResponse, rejectUnsafeWrite, toTaskView } from "@/lib/scheduled-ta
 import { emitScheduledTaskEvent, getScheduler } from "@/lib/scheduled-tasks";
 import { schedulerOwnerSnapshot } from "@/lib/scheduled-tasks/runtime-bridge";
 import { buildTask } from "@/lib/scheduled-tasks/task-input";
-import { resolveTargetSessionFile } from "@/lib/scheduled-tasks/target-file";
+import { probeTargetSessionFile } from "@/lib/scheduled-tasks/target-file";
 import { ScheduledTaskValidationError } from "@/lib/scheduled-tasks/types";
 import { listTasks, mutateTasks } from "@/lib/scheduled-tasks/store";
 
@@ -66,18 +66,33 @@ export async function POST(req: Request) {
 /**
  * Write the conversation a targeted task is about to schedule into, before the task is stored.
  * Lenient by design: shape violations belong to `buildTask` (one validator, its own sentences),
- * so only a string target within the id cap is resolved here. A no-file-no-wrapper answer is
- * the honest refusal; a live-wrapper write is the flush that makes the future run open this chat.
+ * so only a string target within the id cap is resolved here. The refusal keeps the probe's own
+ * three answers — gone, alive-but-unsaved, unlearnable — because each has a different way to
+ * fix it, and the reader's words and moment come back to the box either way.
  */
 async function flushSendLaterTarget(body: unknown): Promise<void> {
   const raw = (body as { targetSessionId?: unknown } | null)?.targetSessionId;
   if (typeof raw !== "string") return;
   const targetSessionId = raw.trim();
   if (!targetSessionId || targetSessionId.length > 200) return;
-  const sessionFile = await resolveTargetSessionFile(targetSessionId);
-  if (!sessionFile) {
+  const probe = await probeTargetSessionFile(targetSessionId);
+  if (probe.sessionFile) return;
+  if (probe.wrapperAlive) {
+    // The chat is on screen and its wrapper is alive; only its file is missing, and the
+    // running Pi runtime — an older build than this app, without the flush method — refused
+    // to write it. This is the report "the first message, sent with Send Later, failed: The
+    // conversation this prompt was scheduled for no longer exists (01a27aa9…)". Naming the
+    // runtime is the whole sentence: restarting it is the repair.
     throw new ScheduledTaskValidationError(
-      `The conversation this prompt was scheduled for no longer exists (${targetSessionId})`,
+      "The conversation this prompt was scheduled for is new and unsaved, and the running Pi runtime cannot write its file (it is older than this app). Send the prompt as a normal send now, or restart the runtime (npm run dev:stop, then npm run dev) and schedule it again.",
     );
   }
+  if (probe.unlearnable) {
+    throw new ScheduledTaskValidationError(
+      "The Pi runtime is not answering, so the conversation this prompt was scheduled for cannot be saved for a scheduled send. Send the prompt as a normal send now, or restart the app (npm run dev:stop, then npm run dev) and schedule it again.",
+    );
+  }
+  throw new ScheduledTaskValidationError(
+    `The conversation this prompt was scheduled for no longer exists (${targetSessionId})`,
+  );
 }

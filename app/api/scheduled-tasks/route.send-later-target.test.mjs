@@ -153,3 +153,48 @@ test("a target whose file is already on disk is scheduled with no runtime round 
     setRuntimeRequestHandlerForTests(null);
   }
 });
+
+// The stale-runtime and dead-connection answers. The running Pi runtime is the user's daemon
+// and can be an older build than this app (no flush method), and the web process can be unable
+// to reach it at all. Both left the gate answering a chat that is on screen with "The
+// conversation this prompt was scheduled for no longer exists (01a27aa9…)" — the report.
+
+test("a live wrapper the running runtime cannot flush is refused as unsaved, not as gone", async () => {
+  const { id: targetId } = uniqueTarget();
+  const asked = [];
+  setRuntimeRequestHandlerForTests(async (method) => {
+    asked.push(method);
+    if (method === "session.exists") return { alive: true, sessionFile: null };
+    if (method === "session.persistFile") return {}; // An older runtime answers the flush with nothing.
+    throw new Error(`the creation flush asks for nothing else, got ${String(method)}`);
+  });
+  try {
+    const { status, body } = await post(taskInput({ targetSessionId: targetId }));
+    assert.equal(status, 400);
+    const message = String(body.error);
+    assert.match(message, /is new and unsaved/);
+    assert.doesNotMatch(message, /no longer exists/, "the chat is on screen: the sentence must not claim it is gone");
+    assert.match(message, /npm run dev:stop/, "the sentence names the repair");
+    assert.deepEqual(asked, ["session.exists", "session.persistFile"]);
+    assert.equal(listTasks().length, 0, "the refused send stores no task");
+  } finally {
+    setRuntimeRequestHandlerForTests(null);
+  }
+});
+
+test("a runtime that answers nothing is refused as not-answering, not as gone", async () => {
+  const { id: targetId } = uniqueTarget();
+  setRuntimeRequestHandlerForTests(async () => {
+    throw new Error("the runtime is not answering");
+  });
+  try {
+    const { status, body } = await post(taskInput({ targetSessionId: targetId }));
+    assert.equal(status, 400);
+    const message = String(body.error);
+    assert.match(message, /The Pi runtime is not answering/);
+    assert.doesNotMatch(message, /no longer exists/);
+    assert.equal(listTasks().length, 0);
+  } finally {
+    setRuntimeRequestHandlerForTests(null);
+  }
+});

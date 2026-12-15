@@ -51,56 +51,91 @@ export async function resolveTargetSessionFileWith(
   deps: TargetSessionFileDeps,
   targetSessionId: string,
 ): Promise<string | null> {
+  return (await probeTargetSessionFileWith(deps, targetSessionId)).sessionFile;
+}
+
+/**
+ * The resolution's three answers, kept apart on purpose.
+ *
+ * The web process's connection to the runtime and the runtime's own build both vary under this
+ * route, and "I could not learn the target's state" is a different fact from "the target is
+ * gone": a brand-new chat whose wrapper is alive but whose file the running (older, methodless)
+ * runtime refuses to write, and a runtime that does not answer at all, were both reported to the
+ * reader as "The conversation this prompt was scheduled for no longer exists" — a lie about a
+ * conversation that is on screen. The probe separates confirmed-gone (no file, wrapper answered
+ * not-alive) from alive-unsaved (the wrapper is there, the flush failed) and unlearnable (the
+ * runtime answered nothing), so each caller says the truth it actually has.
+ */
+export interface TargetSessionProbe {
+  /** The conversation's file — found on disk, or written by the live wrapper's process. */
+  sessionFile: string | null;
+  /** The wrapper answered alive, and its process did not write the file. */
+  wrapperAlive: boolean;
+  /** The target's state could not be learned at all (the runtime answered nothing). */
+  unlearnable: boolean;
+}
+
+export async function probeTargetSessionFileWith(
+  deps: TargetSessionFileDeps,
+  targetSessionId: string,
+): Promise<TargetSessionProbe> {
   const onDisk = (path: string | null): string | null => (path && existsSync(path) ? path : null);
   let sessionFile = onDisk(await deps.resolveSessionPath(targetSessionId));
   if (!sessionFile) {
     deps.invalidateSessionListCache();
     sessionFile = onDisk(await deps.resolveSessionPath(targetSessionId));
   }
-  if (!sessionFile) {
-    const live = await deps.requestTargetState(targetSessionId);
-    const liveFile = live?.alive === true && typeof live.sessionFile === "string" ? live.sessionFile : null;
-    if (liveFile && existsSync(liveFile)) {
-      sessionFile = liveFile;
-    } else if (live?.alive === true) {
-      // Alive, and pi has never written its file: the conversation the reader opened a moment
-      // ago and armed with Send Later. The process that owns the wrapper is the only writer of
-      // that file; a runtime of an older build has no such method, and its refusal leaves the
-      // answer below unchanged.
-      const persisted = await deps.requestPersistFile(targetSessionId);
-      if (typeof persisted?.sessionFile === "string" && existsSync(persisted.sessionFile)) {
-        sessionFile = persisted.sessionFile;
-      }
+  if (sessionFile) return { sessionFile, wrapperAlive: false, unlearnable: false };
+  const live = await deps.requestTargetState(targetSessionId);
+  if (live === null) return { sessionFile: null, wrapperAlive: false, unlearnable: true };
+  const liveFile = live.alive === true && typeof live.sessionFile === "string" ? live.sessionFile : null;
+  if (liveFile && existsSync(liveFile)) return { sessionFile: liveFile, wrapperAlive: false, unlearnable: false };
+  if (live.alive === true) {
+    // Alive, and pi has never written its file: the conversation the reader opened a moment
+    // ago and armed with Send Later. The process that owns the wrapper is the only writer of
+    // that file; a runtime of an older build has no such method, and its refusal is the
+    // alive-unsaved answer, not a vanished conversation.
+    const persisted = await deps.requestPersistFile(targetSessionId);
+    if (typeof persisted?.sessionFile === "string" && existsSync(persisted.sessionFile)) {
+      return { sessionFile: persisted.sessionFile, wrapperAlive: false, unlearnable: false };
     }
+    return { sessionFile: null, wrapperAlive: true, unlearnable: false };
   }
-  return sessionFile;
+  return { sessionFile: null, wrapperAlive: false, unlearnable: false };
 }
 
-/** The web process's binding: the path cache of this process, the wrapper of the runtime's. */
-export async function resolveTargetSessionFile(targetSessionId: string): Promise<string | null> {
+/** The web process's deps: the path cache of this process, the wrapper of the runtime's. */
+async function webTargetSessionFileDeps(): Promise<TargetSessionFileDeps> {
   const [sessionReader, runtimeClient] = await Promise.all([
     import("../session-reader"),
     import("../runtime-client"),
   ]);
   const { resolveSessionPath, invalidateSessionListCache } = sessionReader;
   const { requestRuntime } = runtimeClient;
-  return resolveTargetSessionFileWith(
-    {
-      resolveSessionPath,
-      invalidateSessionListCache,
-      requestTargetState: (sessionId) =>
-        requestRuntime<{ alive?: unknown; sessionFile?: unknown }>(
-          "session.exists",
-          { sessionId },
-          { timeoutMs: 5_000, retries: 0 },
-        ).catch(() => null),
-      requestPersistFile: (sessionId) =>
-        requestRuntime<{ sessionFile?: unknown }>(
-          "session.persistFile",
-          { sessionId },
-          { timeoutMs: 5_000, retries: 0 },
-        ).catch(() => null),
-    },
-    targetSessionId,
-  );
+  return {
+    resolveSessionPath,
+    invalidateSessionListCache,
+    requestTargetState: (sessionId) =>
+      requestRuntime<{ alive?: unknown; sessionFile?: unknown }>(
+        "session.exists",
+        { sessionId },
+        { timeoutMs: 5_000, retries: 0 },
+      ).catch(() => null),
+    requestPersistFile: (sessionId) =>
+      requestRuntime<{ sessionFile?: unknown }>(
+        "session.persistFile",
+        { sessionId },
+        { timeoutMs: 5_000, retries: 0 },
+      ).catch(() => null),
+  };
+}
+
+/** The web process's binding: the file of the target conversation, or null. */
+export async function resolveTargetSessionFile(targetSessionId: string): Promise<string | null> {
+  return resolveTargetSessionFileWith(await webTargetSessionFileDeps(), targetSessionId);
+}
+
+/** The web process's binding with the three answers kept apart (the create gate's sentence). */
+export async function probeTargetSessionFile(targetSessionId: string): Promise<TargetSessionProbe> {
+  return probeTargetSessionFileWith(await webTargetSessionFileDeps(), targetSessionId);
 }
