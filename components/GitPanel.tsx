@@ -4,6 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useI18n } from "@/hooks/useI18n";
 import { useOverlayScrollbars } from "@/hooks/useOverlayScrollbar";
 import type { AgentMergeOutcome, AgentRebaseOutcome, BranchInfo, CherryPickState, MergeState } from "@/lib/git/types";
+import type { PanelGitTab } from "@/lib/panel-workspace";
 import type { AiMergeRiskLevel } from "@/lib/ai-merge";
 import { BranchSidebar, type GitRefIdentity, type GitStatusMessage } from "./git/branch/BranchSidebar";
 import { LogPanel, type GitLocateRequest } from "./git/log/LogPanel";
@@ -126,6 +127,18 @@ interface Props {
    * and is the only one that can tell them about each other.
    */
   onRepositoryChanged?: () => void;
+  /**
+   * The page this mount opens on, from the panel's own record.
+   *
+   * The picker remounts the view (the key is the repository) to read the new one, and
+   * the page the reader was on is the panel's, not the repository's: on the branches
+   * tree, a switch lands on the branches tree; on the commit workflow, on the commit
+   * workflow. The shell hands the remembered page in; the default is the tree, the page
+   * the panel has always started on.
+   */
+  initialTab?: PanelTab;
+  /** The page changed, so the shell records it for the next mount and the next reload. */
+  onTabChange?: (tab: PanelTab) => void;
 }
 
 /* One tab strip, three pages: the branch tree, the commits log, the commit workflow.
@@ -134,7 +147,7 @@ interface Props {
  * the log, so on the wide layout the tab is the Log tab — the tree is already on screen
  * and there is nothing to switch to. The phone has no second row of tabs: the toolbar's
  * strip is the only control that moves between these three pages. */
-type PanelTab = "log" | "branches" | "commit";
+type PanelTab = PanelGitTab;
 
 const NARROW_BREAKPOINT = 560;
 const SPLIT_STORAGE_KEY = "pi-git-split";
@@ -195,12 +208,23 @@ const LOCATE_REF_MARK_MS = 3000;
  */
 const COMMIT_AUTO_REFRESH_MS = 8000;
 
-export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepository, onBusyChange, projects, fileHistoryPath, onGitFileRequestDone, gitLogRequest, active = true, workerRunning = false, onAiMerge, onAiRebase, onChangesCountChange, onRepositoryChanged }: Props) {
+export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepository, onBusyChange, projects, fileHistoryPath, onGitFileRequestDone, gitLogRequest, active = true, workerRunning = false, onAiMerge, onAiRebase, onChangesCountChange, onRepositoryChanged, initialTab, onTabChange }: Props) {
   const { t } = useI18n();
   const [activeCwd, setActiveCwd] = useState(cwd);
   // The phone opens on the branch tree (the list it shows first), and the split opens
-  // with the tree beside the log — one initial value for both.
-  const [tab, setTab] = useState<PanelTab>("branches");
+  // with the tree beside the log — one initial value for both, unless the panel's own
+  // record carries the page the reader left: the repository switch remounts this
+  // component, and the page they were on comes back with the panel, not the repository.
+  const [tab, setTabState] = useState<PanelTab>(initialTab ?? "branches");
+  // One page, two owners: the view switches to it and the shell records it. Every
+  // switch runs through here, so the record tracks the page the reader is on.
+  const setTab = useCallback(
+    (next: PanelTab) => {
+      setTabState(next);
+      onTabChange?.(next);
+    },
+    [onTabChange],
+  );
   /* The width the layout answers with, declared **above** the callbacks that read it.
    * `locateBranch` switches the phone to its log page, and a `useCallback` dependency
    * list is read during the render that creates the callback — a state declared lower
@@ -264,7 +288,7 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
     });
     // On the phone the pages are tabs: locating is the request to look at the log.
     if (isNarrow) setTab("log");
-  }, [isNarrow]);
+  }, [isNarrow, setTab]);
   /**
    * The log has taken a `Locate` request, so the request is dropped.
    *
@@ -300,7 +324,7 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
     setLocatedRef({ type: ref.section, name: ref.name, fullRef: ref.fullRef });
     setBranchRevealRequest({ ...ref, stamp: branchRevealStampRef.current });
     setTab("branches");
-  }, []);
+  }, [setTab]);
   /** The tree has taken the press, so the request is dropped: one reveal per press. */
   const handleBranchRevealHandled = useCallback((stamp: number) => {
     setBranchRevealRequest((request) => (request && request.stamp <= stamp ? null : request));
@@ -763,7 +787,7 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
   useEffect(() => {
     if (!gitLogRequest) return;
     setTab("commit");
-  }, [gitLogRequest]);
+  }, [gitLogRequest, setTab]);
   // A file's menu in the tree asked for its history: the log switches to that
   // file. The request is consumed at once — from then on the filter is the
   // panel's own state, and clearing it must not be undone by switching tabs
@@ -773,7 +797,7 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
     setTab("log");
     setFileFilter(fileHistoryPath);
     onGitFileRequestDone?.();
-  }, [fileHistoryPath, onGitFileRequestDone]);
+  }, [fileHistoryPath, onGitFileRequestDone, setTab]);
 
   const openFileAtRevision = useCallback(async (hash: string, filePath: string) => {
     if (!filePath) return;

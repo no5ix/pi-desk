@@ -170,7 +170,7 @@ import {
   SIDEBAR_MAX_WIDTH,
   SIDEBAR_MIN_WIDTH,
 } from "@/lib/panel-layout";
-import { PANEL_GIT_TAB_ID } from "@/lib/panel-workspace";
+import { PANEL_GIT_TAB_ID, type PanelGitTab } from "@/lib/panel-workspace";
 import { usePanelWorkspace } from "@/hooks/usePanelWorkspace";
 import { useOverlayScrollbarScroll } from "@/hooks/useOverlayScrollbar";
 import type { BlockingExtensionUiRequest, CacheWarmingInfo, ExtensionStatusItem, LeafChangeOptions, SessionInfo, SessionTreeNode, SessionWorkspaceKind } from "@/lib/types";
@@ -564,6 +564,7 @@ export function AppShell() {
   // (components/GitPanel.tsx). Nothing is read while it is closed — the view reads on
   // open, and its buttons are the only other way a git command runs.
   const [gitPanelOpen, setGitPanelOpen] = useState(false);
+  const [gitPanelTab, setGitPanelTab] = useState<PanelGitTab>("branches");
   const [settingsSection, setSettingsSection] = useState<SettingsSection | null>(null);
   // The dialog animates in and out. Closing therefore keeps the panel mounted for
   // SETTINGS_EXIT_MS: unmounting it on the click would drop the sheet mid-fade and
@@ -1438,6 +1439,7 @@ export function AppShell() {
     rightPanelExpanded,
     fileTreeOpen,
     gitPanelOpen,
+    gitPanelTab,
     panelTabOrder,
     fileTabs,
     terminalTabs,
@@ -1449,6 +1451,7 @@ export function AppShell() {
     setRightPanelExpanded,
     setFileTreeOpen,
     setGitPanelOpen,
+    setGitPanelTab,
     setPanelTabOrder,
     setFileTabs,
     setTerminalTabs,
@@ -6543,6 +6546,8 @@ export function AppShell() {
               <GitPanel
                 key={gitFolder}
                 cwd={gitFolder}
+                initialTab={gitPanelTab}
+                onTabChange={setGitPanelTab}
                 active={rightPanelOpen && gitPanelOpen}
                 workerRunning={gitPanelWorkerRunning}
                 projects={appProjectList.length ? appProjectList : undefined}

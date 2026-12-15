@@ -30,6 +30,15 @@ export const PANEL_WORKSPACE_KEY = "pi-web:panel-workspace-v1";
  * answers, and an active tab of `git:panel` is restorable.
  */
 export const PANEL_GIT_TAB_ID = "git:panel";
+/**
+ * The Git view's page: the branch tree, the commits log, the commit workflow.
+ *
+ * The page belongs to the panel, not to the repository. The picker remounts the view
+ * to read the new repository — that is the one automatic reload the shell pins — and a
+ * page that reset with it sent the reader who was on the commit workflow to the branch
+ * tree on every switch. The page rides this record, the same way the view's folder does.
+ */
+export type PanelGitTab = "log" | "branches" | "commit";
 
 export const MAX_PANEL_FILE_TABS = 60;
 export const MAX_PANEL_TERMINALS = 8;
@@ -150,6 +159,8 @@ export interface PanelWorkspace {
   gitCwd: string | null;
   fileTreeOpen: boolean;
   gitOpen: boolean;
+  /** Which page the Git view shows. Restored, so a repository switch lands where the reader left. */
+  gitTab: PanelGitTab;
   /** The strip's active tab. A tab the record does not carry is not restored. */
   activeTabId: string | null;
   /** The strip's drag order. */
@@ -171,6 +182,7 @@ export const EMPTY_PANEL_WORKSPACE: PanelWorkspace = {
   gitCwd: null,
   fileTreeOpen: false,
   gitOpen: false,
+  gitTab: "branches",
   activeTabId: null,
   tabOrder: [],
   fileTabs: [],
@@ -365,6 +377,10 @@ function readGroups(value: unknown): PersistedEditorGroup[] {
  * and a record that is not an object at all is no record: the caller restores
  * nothing rather than restoring a panel of holes.
  */
+/** A page the record names, or the page the panel has always started on. */
+function readGitTab(value: unknown): PanelGitTab {
+  return value === "log" || value === "branches" || value === "commit" ? value : "branches";
+}
 export function readPanelWorkspace(raw: string | null | undefined): PanelWorkspace | null {
   if (!raw) return null;
   let parsed: unknown;
@@ -385,6 +401,7 @@ export function readPanelWorkspace(raw: string | null | undefined): PanelWorkspa
     gitCwd: readPath(record.gitCwd),
     fileTreeOpen: readBool(record.fileTreeOpen, false),
     gitOpen: readBool(record.gitOpen, false),
+    gitTab: readGitTab(record.gitTab),
     activeTabId: typeof record.activeTabId === "string" && record.activeTabId.trim()
       ? record.activeTabId.trim()
       : null,

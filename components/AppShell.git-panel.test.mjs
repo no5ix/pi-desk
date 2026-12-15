@@ -16,6 +16,7 @@ import { readFileSync } from "node:fs";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 const appShell = read("./AppShell.tsx");
+const panelHook = read("../hooks/usePanelWorkspace.ts");
 const panel = read("./GitPanel.tsx");
 const fileViewer = read("./FileViewer.tsx");
 const diffView = read("./DiffView.tsx");
@@ -330,4 +331,30 @@ test("the panel names its repository, and switches between the ones the folder c
   assert.match(cssSection, /\.git-repo-menu \{[^}]*position: fixed/, "the menu is a window-level popover, so no panel clips it");
   assert.match(cssSection, /\.git-repo-menu \{[^}]*width: max-content/, "as wide as its rows, so a name is read whole");
   assert.match(cssSection, /\.git-repo-menu \{[^}]*max-width: calc\(100vw - 16px\)/, "capped by the screen");
+});
+
+test("the Git view's page survives the repository switch, and the remount stays", () => {
+  // The picker's switch remounts the view (the key is the repository, pinned above) —
+  // that is the refetch of the new repository's data, and it stays. What the remount
+  // used to take with it was the page the reader was on: the branches tree, the
+  // commits log, the commit workflow all reset to the tree. The page is the panel's,
+  // so it rides the panel's own record (Q3: panel-workspace, not a store of its own).
+  assert.match(panelHook, /gitTab: options\.gitPanelTab,/, "the record carries the Git view's page");
+  assert.match(panelHook, /setGitPanelTab\(workspace\.gitTab\);/, "and the restore hands it back to the shell");
+  assert.match(appShell, /const \[gitPanelTab, setGitPanelTab\] = useState<PanelGitTab>\("branches"\);/,
+    "the shell holds the page, defaulting to the tree the panel has always started on");
+  assert.match(appShell, /gitPanelOpen,\n    gitPanelTab,\n    panelTabOrder,/, "the shell wires the page into the panel record");
+  assert.match(appShell, /setGitPanelOpen,\n    setGitPanelTab,\n    setPanelTabOrder,/, "with its setter, so a change is written");
+  assert.match(appShell, /initialTab=\{gitPanelTab\}/, "and hands the page to every remounted view");
+  assert.match(appShell, /onTabChange=\{setGitPanelTab\}/, "so every page change is recorded");
+  assert.match(panel, /useState<PanelTab>\(initialTab \?\? "branches"\)/,
+    "the view opens on the page the record carries, not on a fixed one");
+  assert.match(panel, /setTabState\(next\);\s*onTabChange\?\.\(next\);/,
+    "every switch reports itself, so the record tracks the page the reader is on");
+  // Q2: the boundary is the tab only. The remount — the new repository's refetch — stays.
+  const body = appShell.slice(
+    appShell.indexOf('<div className="git-panel-keepalive"'),
+    appShell.indexOf("</GitPanel>", appShell.indexOf("<GitPanel")),
+  );
+  assert.match(body, /key=\{gitFolder\}/, "the repository switch still remounts the view");
 });

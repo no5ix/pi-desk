@@ -15,6 +15,7 @@ import {
   panelActiveTabId,
   panelFileTabId,
   readPanelWorkspace,
+  type PanelGitTab,
   type PanelWorkspace,
 } from "@/lib/panel-workspace";
 import {
@@ -38,6 +39,8 @@ interface UsePanelWorkspaceOptions {
   rightPanelExpanded: boolean;
   fileTreeOpen: boolean;
   gitPanelOpen: boolean;
+  /** The Git view's page, recorded beside its open state. */
+  gitPanelTab: PanelGitTab;
   panelTabOrder: string[];
   fileTabs: Tab[];
   terminalTabs: TerminalTab[];
@@ -49,6 +52,7 @@ interface UsePanelWorkspaceOptions {
   setRightPanelExpanded: Dispatch<SetStateAction<boolean>>;
   setFileTreeOpen: Dispatch<SetStateAction<boolean>>;
   setGitPanelOpen: Dispatch<SetStateAction<boolean>>;
+  setGitPanelTab: Dispatch<SetStateAction<PanelGitTab>>;
   setPanelTabOrder: Dispatch<SetStateAction<string[]>>;
   setFileTabs: Dispatch<SetStateAction<Tab[]>>;
   setTerminalTabs: Dispatch<SetStateAction<TerminalTab[]>>;
@@ -66,6 +70,7 @@ export function panelWorkspaceRecord(options: UsePanelWorkspaceOptions): PanelWo
     gitCwd: options.panelGitCwd,
     fileTreeOpen: options.fileTreeOpen,
     gitOpen: options.gitPanelOpen,
+    gitTab: options.gitPanelTab,
     activeTabId: options.activeFileTabId,
     tabOrder: [...options.panelTabOrder],
     // A document the disk does not know is recorded beside the file tabs, with its
@@ -228,9 +233,9 @@ export function usePanelWorkspace(options: UsePanelWorkspaceOptions): PanelWorks
   const [workspaceHydrated, setWorkspaceHydrated] = useState(false);
   const [hadCwd, setHadCwd] = useState(false);
   const {
-    panelCwd, panelGitCwd, rightPanelOpen, rightPanelExpanded, fileTreeOpen, gitPanelOpen,
+    panelCwd, panelGitCwd, rightPanelOpen, rightPanelExpanded, fileTreeOpen, gitPanelOpen, gitPanelTab,
     panelTabOrder, fileTabs, terminalTabs, activeFileTabId, editorLayout,
-    setPanelCwd, setPanelGitCwd, setRightPanelOpen, setRightPanelExpanded, setFileTreeOpen, setGitPanelOpen,
+    setPanelCwd, setPanelGitCwd, setRightPanelOpen, setRightPanelExpanded, setFileTreeOpen, setGitPanelOpen, setGitPanelTab,
     setPanelTabOrder, setFileTabs, setTerminalTabs, setActiveFileTabId, setEditorLayout,
   } = options;
 
@@ -262,6 +267,7 @@ export function usePanelWorkspace(options: UsePanelWorkspaceOptions): PanelWorks
       setRightPanelExpanded(workspace.open && workspace.expanded);
       setFileTreeOpen(workspace.fileTreeOpen);
       setGitPanelOpen(workspace.gitOpen && Boolean(workspace.gitCwd ?? workspace.cwd));
+      setGitPanelTab(workspace.gitTab);
     } else {
       // An older build kept the panel's shells, and whether the panel was open, in
       // this tab's sessionStorage. Adopt them so the first load of this build
@@ -302,7 +308,7 @@ export function usePanelWorkspace(options: UsePanelWorkspaceOptions): PanelWorks
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     workspaceHydrated,
-    panelCwd, panelGitCwd, rightPanelOpen, rightPanelExpanded, fileTreeOpen, gitPanelOpen,
+    panelCwd, panelGitCwd, rightPanelOpen, rightPanelExpanded, fileTreeOpen, gitPanelOpen, gitPanelTab,
     panelTabOrder, fileTabs, terminalTabs, activeFileTabId, editorLayout,
   ]);
   // A reload never runs React cleanups, so a change made in the debounce window is
