@@ -40,10 +40,13 @@ import { ProjectFolderIcon, WorktreeIcon } from "./GitIcons";
  * the repository it already read. It reads the first time it is shown, and after
  * that only on its own refresh buttons, the watcher stream (open while it is
  * shown), and the repository it was handed: a `cwd` of another project remounts
- * it. `active` is the view's eyes — hidden, it reads nothing and forgets nothing.
+ * it, and a repository reached — switcher, worktree, the shell's `key` — runs the
+ * header's press by itself: fetch the remotes, then read (2026-12, by request).
+ * `active` is the view's eyes — hidden, it reads nothing and forgets nothing.
  * The Commit page is the deliberate exception: it is mounted only while its tab is
  * open, so switching to that tab reads the working tree again (its rows are painted
- * from the panel's read while git answers), and while a worker conversation is
+ * from the panel's read while git answers, and the switch bumps the token that
+ * re-reads that paint and the shell's badge), and while a worker conversation is
  * running in this repository it re-reads on its 8-second clock (`workerRunning`).
  *
  * The repository is the project folder the panel was opened with; the switcher
@@ -218,8 +221,19 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
   const [tab, setTabState] = useState<PanelTab>(initialTab ?? "branches");
   // One page, two owners: the view switches to it and the shell records it. Every
   // switch runs through here, so the record tracks the page the reader is on.
+  //
+  // A manual switch **into** the Commit tab also bumps that page's own read token
+  // (2026-12, by request): the press asks to see the working tree, so the switch is
+  // answered like the page's `Read Again` press — the panel re-reads the working tree
+  // for the tab's first rows and the shell's badge, and the page (which mounts on its
+  // tab and reads on every mount) lands on the same fresh answer. It is the commit
+  // surface's token and nothing else: the branch snapshot, the graph and the tree keep
+  // the rule that a tab switch is not a reason to read the repository again, and the
+  // header's fetch stays the view's only remote read.
+  const [commitReadToken, setCommitReadToken] = useState(0);
   const setTab = useCallback(
     (next: PanelTab) => {
+      if (next === "commit") setCommitReadToken((value) => value + 1);
       setTabState(next);
       onTabChange?.(next);
     },
@@ -488,8 +502,11 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
   const workingChanges = useGitQuery<WorkingTreeFile[]>(target, "getWorkingTreeChanges", {}, {
     // `active` is a dep as well as the gate: `enabled: false` clears the answer, so
     // coming back on screen is a new signature and a real read, not a panel that
-    // shows nothing and never asks again.
-    deps: [refreshToken, active],
+    // shows nothing and never asks again. `commitReadToken` rides the manual switch
+    // into the Commit tab (2026-12, by request), so the rows the tab paints from this
+    // answer — and the shell's badge — are the tree as of the press, not as of the
+    // last look away.
+    deps: [refreshToken, active, commitReadToken],
     enabled: active,
   });
   useEffect(() => {
@@ -674,6 +691,33 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
     refresh();
     setFetchNotice(notice);
   }, [refresh, t, target, reportOperation, settleOperation]);
+
+  /**
+   * The repository changed: fetch the remotes, then read (2026-12, by request).
+   *
+   * A worktree picked in the switcher, a nested repository, another project, the
+   * shell handing this view a new folder (its `key` remounts the view) — each is the
+   * reader asking "what is the state of **that** repository", and the panel's own rule
+   * says a branch pushed on another machine is invisible until a fetch. So the press
+   * the header owns answers it unprompted: `git fetch` for the checkout's remotes,
+   * then the panel's refresh, which moves the branch rows, their ahead/behind
+   * numbers, the graph, and — while the page is open — the commit tab's working tree
+   * (`refresh` bumps the token the page reads on).
+   *
+   * One fetch per repository per mount, through the header's own in-flight guard, so
+   * a re-render, a language change, or the switcher's reload never queues a second
+   * `git fetch`; the shell's keyed remount gives every repository the reader reaches
+   * its own fetch. A hidden view fetches nothing — `active` gates it — and the fetch
+   * lands the moment the view is shown, because showing the repository is the look
+   * the press asked for.
+   */
+  const fetchForRepoRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!active) return;
+    if (fetchForRepoRef.current === activeCwd) return;
+    fetchForRepoRef.current = activeCwd;
+    void fetchAndReload();
+  }, [active, activeCwd, fetchAndReload]);
 
   // The event stream says "the repository moved", and the panel re-reads. The
   // batching (one read per watcher burst) lives in `useGitEvents`: this view
@@ -1005,9 +1049,12 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
     <CommitPanel
       target={target}
       refreshToken={refreshToken}
+      reloadToken={commitReadToken}
       currentBranch={current?.name ?? null}
       // The panel's read paints the tab's first rows; the page reads the working tree
-      // again on every mount, so opening the Commit tab is a read, not a stale look.
+      // again on every mount, so opening the Commit tab is a read, not a stale look
+      // (and the manual switch bumps `commitReadToken`, which re-reads the panel's
+      // rows and the badge too — the page's `Read Again` answered by the panel).
       changesSeed={workingChanges.data}
       onChanged={refresh}
       onOpenFile={(filePath) => onOpenFile(filePath, filePath.split("/").pop() ?? filePath)}

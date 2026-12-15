@@ -36,7 +36,10 @@ import {
  * The page mounts on its tab, so opening the tab reads the working tree again: the rows
  * the panel already has paint the page, and git's answer replaces them. No timer (the
  * panel owns none) — the read is the mount, the watcher's burst, and the toolbar's
- * reload.
+ * reload. The panel also hands the page a `reloadToken` (2026-12, by request): a manual
+ * switch into the Commit tab bumps it, so the switch is answered the way the page's
+ * `Read Again` press is — the working tree is read again — and the same bump re-reads
+ * the panel's rows (the page's first paint) and the shell's changed-file badge.
  *
  * The checkbox is a **selection and nothing else** — ticking a row ticks a row. It runs
  * no `git add` and no `git restore --staged`, so ticking five files to read their diffs,
@@ -59,6 +62,13 @@ function dirOf(path: string): string {
 interface Props {
   target: GitTarget;
   refreshToken: number;
+  /**
+   * The panel's commit-surface read token: bumped when the reader manually switches
+   * into the Commit tab (2026-12, by request). The page folds it into the working
+   * tree's read deps, so the switch is the toolbar's `Read Again` press answered
+   * without the press; the page's mount already reads, and the token lands with it.
+   */
+  reloadToken: number;
   currentBranch: string | null;
   /**
    * The working tree the panel has already read, as this tab's **first paint**.
@@ -81,6 +91,7 @@ interface Props {
 export function CommitPanel({
   target,
   refreshToken,
+  reloadToken,
   currentBranch,
   changesSeed,
   onChanged,
@@ -107,6 +118,7 @@ export function CommitPanel({
         <CommitTab
           target={target}
           refreshToken={refreshToken}
+          reloadToken={reloadToken}
           currentBranch={currentBranch}
           changesSeed={changesSeed}
           onChanged={onChanged}
@@ -134,6 +146,7 @@ interface Selection {
 function CommitTab({
   target,
   refreshToken,
+  reloadToken,
   currentBranch,
   changesSeed,
   onChanged,
@@ -146,8 +159,10 @@ function CommitTab({
   // request), so this page destructures no `error` and prints no failure line over its file rows.
   const { run, busy } = useGitMutation(target);
   // The panel's read paints the rows; the read runs on every mount of this page, so the
-  // tab switch that opens it is a real read of the working tree.
-  const changes = useGitQuery<WorkingTreeFile[]>(target, "getWorkingTreeChanges", {}, { deps: [refreshToken], seed: changesSeed, seedPaintOnly: true });
+  // tab switch that opens it is a real read of the working tree, and the panel's
+  // `reloadToken` bump on that switch keeps this read and the panel's paint in step
+  // (2026-12, by request: the switch answers like the `Read Again` press below).
+  const changes = useGitQuery<WorkingTreeFile[]>(target, "getWorkingTreeChanges", {}, { deps: [refreshToken, reloadToken], seed: changesSeed, seedPaintOnly: true });
   /** The working tree git would not read is said in the panel's foot row, with the warning
    *  triangle, git's whole answer in the tip, and the press that asks for the read again. */
   useGitReadStatusNotice("commit-changes", changes.error, changes.reload);
