@@ -582,9 +582,20 @@ const FORK_FEATURES = [
     markers: ["onOpenFile={onOpenFile} artifacts>{block.text}"],
   },
   {
-    name: "artifacts: ChatWindow publishes the session's artifacts",
-    file: "components/ChatWindow.tsx",
+    // f45e8c9d moved the streamed reply — and with it the artifact publisher — from
+    // ChatWindow into components/StreamingReply.tsx. The publisher must live on the
+    // streaming row; which file owns it is the fork's arrangement, not the contract.
+    name: "artifacts: the streamed reply publishes the session's artifacts",
+    file: "components/StreamingReply.tsx",
     markers: ["useArtifactPublisher("],
+  },
+  {
+    // The mount is the other half: ChatWindow keeps streaming publishing by rendering
+    // the component that owns it. A merge that re-inlines ChatWindow toward upstream
+    // drops the mount, and the artifacts stop publishing with the publisher alive.
+    name: "artifacts: ChatWindow mounts the streaming reply",
+    file: "components/ChatWindow.tsx",
+    markers: ["<StreamingReply"],
   },
   {
     name: "artifacts: the right panel hosts artifact tabs",
