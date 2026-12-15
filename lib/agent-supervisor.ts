@@ -148,6 +148,45 @@ export function lastAssistantText(entries: unknown[]): string {
   return "";
 }
 
+/**
+ * Whether the prompt the coordinator sent is now part of the conversation's transcript.
+ *
+ * The wrapper's prompt send resolves when the run is fully idle, and "resolved" is not
+ * "appended". Measured on a supervised worker: the stopped child's report notification
+ * (`triggerTurn: true`) started a run at the instant the coordinator delivered the evaluator's
+ * instruction, the prompt was admitted into a conversation being born, the send resolved with
+ * the run, and the transcript never carried the prompt — a `BLOCKED` verdict whose next step
+ * the worker was never given, with the coordinator's row forever claiming `delivery: "sent"`.
+ * So the coordinator measures the delivery by the thing it is owed — **the user entry the
+ * prompt produces** — and an accepted send that appended nothing re-arms the instruction for
+ * the next quiet checkpoint. Only `user` entries count: an assistant echoing the words is not
+ * the prompt landing.
+ */
+export function supervisorPromptInTranscript(entries: unknown[], prompt: string): boolean {
+  const needle = prompt.trim();
+  if (!needle) return true;
+  for (let index = entries.length - 1; index >= 0; index -= 1) {
+    const entry = entries[index] as {
+      type?: unknown;
+      message?: { role?: unknown; content?: unknown };
+    } | null;
+    if (entry?.type !== "message" || entry.message?.role !== "user") continue;
+    const content = entry.message.content;
+    if (typeof content === "string" && content.includes(needle)) return true;
+    if (Array.isArray(content)) {
+      for (const block of content) {
+        if (block && typeof block === "object"
+          && (block as { type?: unknown }).type === "text"
+          && typeof (block as { text?: unknown }).text === "string"
+          && (block as { text: string }).text.includes(needle)) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
 export type SupervisorDecision =
   | { kind: "complete" }
   | { kind: "blocked" }
@@ -267,6 +306,14 @@ export interface SupervisorHost {
   assistantText: () => string;
   /** Ask the conversation to continue: the supervisor's own prompt. */
   send: (prompt: string) => void | Promise<unknown>;
+  /**
+   * True when the prompt the host's `send` was asked to deliver is in the conversation's
+   * transcript as a user entry. The coordinator asks **after** the send resolves: a send that
+   * resolves with the prompt appended nowhere is not a delivery, and the armed instruction
+   * survives for the next quiet checkpoint instead of being spent. A host that does not
+   * answer keeps the old accept-as-sent contract.
+   */
+  promptAccepted?: (prompt: string) => boolean;
   /** Whether the worker is running. The follow-up check never asks it (a check reaches an idle
    *  conversation only); the coordinator's **stop** does, because a run to end is a run in flight. */
   isRunning: () => boolean;
@@ -1515,6 +1562,15 @@ async function deliverPendingContinuation(
   pending.sending = true;
   try {
     await host.send(pending.prompt);
+    if (host.promptAccepted && !host.promptAccepted(pending.prompt)) {
+      // An accepted send that appended nothing is the measured outage: the prompt went into a
+      // conversation mid-birth (a stopped child's report starting the run in the same instant)
+      // and was never appended. The armed record is kept, so the next quiet checkpoint sends
+      // it again; the log says plainly that this send delivered nothing.
+      pending.sending = false;
+      env.log(`[supervisor] ${shortSession(host.sessionId)}: the send resolved and the prompt is not in the conversation — accepted is not appended; the instruction is armed again for the next quiet checkpoint: ${pending.reason}.`);
+      return false;
+    }
     if (entry.pendingContinuation === pending) entry.pendingContinuation = null;
     if (pending.reason === "the evaluator's instruction") {
       resumeWorkWatchAfterIntervention(entry, env, pending.watchTrigger);

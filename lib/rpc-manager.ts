@@ -21,6 +21,7 @@ import {
 } from "./project-command-env";
 import {
   lastAssistantText,
+  supervisorPromptInTranscript,
   isSupervisorContinuationPrompt,
   noteSupervisedConversationQuiet,
   noteSupervisedRunEnd,
@@ -699,6 +700,17 @@ export class AgentSessionWrapper {
   private extensionWidgetGenerations = new Map<string, number>();
   private extensionWidgetsResetting = false;
   private pendingPromptCount = 0;
+  /**
+   * Prompt admissions taken and not yet settled. The running flags (`isStreaming`,
+   * `isIdle === false`) flip only once the admitted prompt reaches the SDK pipeline, and a
+   * stopped child's report notification (`triggerTurn: true`) can start a run in the same
+   * instant the coordinator delivers an armed instruction — a send admitted into a
+   * conversation being born lands nowhere (the measured lost evaluator prompt). An admission
+   * in flight reads as **running**, so `canSend` answers "cannot take a prompt" through
+   * preflight, MCP waiting and the stream handover (lib/agent-supervisor.ts,
+   * deliverPendingContinuation).
+   */
+  private promptAdmissionInFlight = 0;
   private pendingPromptPreview: { text: string; timestamp: number } | null = null;
   // Prompts waiting for the running compaction to finish (ParkedPrompt above).
   private parkedDuringCompaction: ParkedPrompt[] = [];
@@ -1045,6 +1057,7 @@ export class AgentSessionWrapper {
     const sdkIdle = this.inner.isIdle;
     return this._alive && (
       this.pendingPromptCount > 0
+      || this.promptAdmissionInFlight > 0
       || this.inner.isStreaming
       || this.inner.isCompacting
       || this.inner.isBashRunning
@@ -2780,6 +2793,18 @@ export class AgentSessionWrapper {
 
     const tracksMutation = !allowedDuringReplacement;
     if (tracksMutation) this.activeMutatingCommands += 1;
+    // The conversation is at work from the moment a prompt's admission starts, not from
+    // the moment the SDK starts streaming: the supervisor's continuation gate (`canSend`)
+    // reads isRunning() live, and a prompt admitted during a run's birth is the race the
+    // evaluator's instruction died in (lib/agent-supervisor.ts, deliverPendingContinuation).
+    const tracksAdmission = type === "prompt";
+    // The mark owns `isRunning()` only until the prompt count takes the run over: the count
+    // is incremented inside the prompt case, and from that instant it carries the coverage.
+    // Clearing the mark later — at the send's return, whose microtask can land after the
+    // run's `finishPrompt` — leaves `isRunning()` true at the final running frame and pins
+    // the sidebar spinner (lib/rpc-manager-running-state.test.mjs).
+    let admissionHandedOff = false;
+    if (tracksAdmission) this.promptAdmissionInFlight += 1;
 
     try {
       // Status reconciliation must not postpone forced cleanup after Stop.
@@ -2896,6 +2921,10 @@ export class AgentSessionWrapper {
           };
 
           this.pendingPromptCount += 1;
+          if (tracksAdmission) {
+            admissionHandedOff = true;
+            this.promptAdmissionInFlight = Math.max(0, this.promptAdmissionInFlight - 1);
+          }
           // The admission is the phase a hung extension preflight or an MCP server that
           // never connects shows up in, so its silence clock starts here, not at
           // `agent_start` — which such a prompt never reaches.
@@ -3479,6 +3508,7 @@ export class AgentSessionWrapper {
           throw new Error(`Unsupported command: ${type}`);
       }
     } finally {
+      if (tracksAdmission && !admissionHandedOff) this.promptAdmissionInFlight = Math.max(0, this.promptAdmissionInFlight - 1);
       if (tracksMutation) this.activeMutatingCommands = Math.max(0, this.activeMutatingCommands - 1);
     }
   }
@@ -6547,6 +6577,19 @@ export async function startRpcSession(
         const wrapper = supervisorWrapper;
         if (!wrapper || !wrapper.isAlive()) throw new Error("worker wrapper is not available");
         return wrapper.send({ type: "prompt", message: prompt }).then(() => undefined);
+      },
+      // A send that resolves with no user entry in the transcript is not a delivery. The
+      // coordinator re-arms on a false answer and sends again at the next quiet checkpoint,
+      // so an evaluator's BLOCKED instruction admitted at a run's birth is recovered, not
+      // lost with a row claiming "sent". An unreadable transcript answers accepted — the
+      // send already resolved, and re-arming against a reader the wiring cannot interrogate
+      // would resend the same prompt at every checkpoint.
+      promptAccepted: (prompt) => {
+        try {
+          return supervisorPromptInTranscript(inner.sessionManager.getEntries() as unknown[], prompt);
+        } catch {
+          return true;
+        }
       },
       steer: (prompt) => {
         void supervisorWrapper?.send({ type: "steer", message: prompt }).catch((error: unknown) => {
