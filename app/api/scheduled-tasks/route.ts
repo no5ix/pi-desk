@@ -75,7 +75,12 @@ async function flushSendLaterTarget(body: unknown): Promise<void> {
   if (typeof raw !== "string") return;
   const targetSessionId = raw.trim();
   if (!targetSessionId || targetSessionId.length > 200) return;
-  const probe = await probeTargetSessionFile(targetSessionId);
+  // The task's own cwd rides to the probe: when the live wrapper reports no path and its process
+  // cannot write the file, the virtual session is derived from this cwd by pi's own encoding.
+  const rawCwd = (body as { cwd?: unknown } | null)?.cwd;
+  const probe = await probeTargetSessionFile(targetSessionId, {
+    cwd: typeof rawCwd === "string" && rawCwd.trim() ? rawCwd.trim() : null,
+  });
   if (probe.sessionFile) return;
   if (probe.wrapperAlive) {
     // The chat is on screen and its wrapper is alive; only its file is missing, and the

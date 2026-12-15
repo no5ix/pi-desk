@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -159,14 +159,48 @@ test("a target whose file is already on disk is scheduled with no runtime round 
 // to reach it at all. Both left the gate answering a chat that is on screen with "The
 // conversation this prompt was scheduled for no longer exists (01a27aa9…)" — the report.
 
-test("a live wrapper the running runtime cannot flush is refused as unsaved, not as gone", async () => {
+// The stale-runtime case, the one the report is about: the user's runtime daemon is an older
+// build than the app and answers session.persistFile with nothing. The gesture must SUCCEED —
+// this web process writes the virtual session itself: the same header-only JSONL the wrapper's
+// first flush prints, under pi's own encoding of the task's cwd, so the task is stored, the
+// sidebar shows the conversation, and the timer delivers into it.
+
+test("a live wrapper the running runtime cannot flush gets a virtual session file and is scheduled", async () => {
   const { id: targetId } = uniqueTarget();
   const asked = [];
   setRuntimeRequestHandlerForTests(async (method) => {
     asked.push(method);
-    if (method === "session.exists") return { alive: true, sessionFile: null };
+    if (method === "session.exists") return { alive: true, sessionFile: null, cwd: agentDir };
     if (method === "session.persistFile") return {}; // An older runtime answers the flush with nothing.
     throw new Error(`the creation flush asks for nothing else, got ${String(method)}`);
+  });
+  try {
+    const { status, body } = await post(taskInput({ targetSessionId: targetId }));
+    assert.equal(status, 201, JSON.stringify(body));
+    assert.equal(body.task.targetSessionId, targetId);
+    const safePath = "--" + agentDir.replace(/^[/\\]/, "").replace(/[/\\:]/g, "-") + "--";
+    const sessionsProjectDir = join(agentDir, "sessions", safePath);
+    const files = existsSync(sessionsProjectDir)
+      ? readdirSync(sessionsProjectDir).filter((name) => name.endsWith("_" + targetId + ".jsonl"))
+      : [];
+    assert.equal(files.length, 1, "exactly one virtual session file carries the conversation");
+    const header = JSON.parse(readFileSync(join(sessionsProjectDir, files[0]), "utf8").trim());
+    assert.equal(header.type, "session");
+    assert.equal(header.id, targetId);
+    assert.equal(listTasks().filter((task) => task.targetSessionId === targetId).length, 1);
+  } finally {
+    setRuntimeRequestHandlerForTests(null);
+  }
+});
+
+test("a live wrapper that cannot be given a file at all is refused as unsaved, not as gone", async () => {
+  // An id pi's own grammar refuses is a conversation no writer can place a file for; the
+  // refusal says what is true (it is new and unsaved) and names the repair.
+  const targetId = "..----evil";
+  setRuntimeRequestHandlerForTests(async (method) => {
+    if (method === "session.exists") return { alive: true, sessionFile: null, cwd: agentDir };
+    if (method === "session.persistFile") return {};
+    throw new Error("got " + String(method));
   });
   try {
     const { status, body } = await post(taskInput({ targetSessionId: targetId }));
@@ -175,7 +209,6 @@ test("a live wrapper the running runtime cannot flush is refused as unsaved, not
     assert.match(message, /is new and unsaved/);
     assert.doesNotMatch(message, /no longer exists/, "the chat is on screen: the sentence must not claim it is gone");
     assert.match(message, /npm run dev:stop/, "the sentence names the repair");
-    assert.deepEqual(asked, ["session.exists", "session.persistFile"]);
     assert.equal(listTasks().length, 0, "the refused send stores no task");
   } finally {
     setRuntimeRequestHandlerForTests(null);
