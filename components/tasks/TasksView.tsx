@@ -164,14 +164,11 @@ export function TasksView({ sessions, runningSessionIds, onOpenSession, onOpenSc
 
   return (
     <main ref={rootRef} tabIndex={-1} className="scheduled-view tasks-view" aria-label={t("tasks.title")}>
+      {/* The Tasks/Calendar switch rides the calendar mode's own bar, so it sits in the
+          same place in both modes and never jumps when the tab changes. The app header
+          already names the page, so the list carries no heading and no subtitle of its own. */}
+      <div className="task-cal-bar">{modeSwitch}</div>
       <div className="scheduled-shell">
-        <header className="scheduled-header">
-          <div>
-            <h2 className="scheduled-title">{t("tasks.title")}</h2>
-            <p className="scheduled-subtitle">{t("tasks.subtitle")}</p>
-          </div>
-          {modeSwitch}
-        </header>
         {failed && (
           <p className="scheduled-error" role="alert">
             {t("tasks.loadFailed")}
