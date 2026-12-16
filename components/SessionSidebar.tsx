@@ -2235,6 +2235,15 @@ function SessionSidebarBase({ selectedSessionId, onSelectSession, onNewSession, 
         <input
           type="search"
           className="sidebar-search-input"
+          // Edge/Chromium's autofill service (Google Credential Provider) stamps
+          // __gcruniqueid on this field before React hydrates, and React reports the
+          // injected attribute as a server/client mismatch ("this won't be patched
+          // up"). The field is a controlled local filter with nothing to autofill;
+          // autocomplete: off asks the service to keep off, and the documented answer
+          // for attributes a browser adds by itself is suppressHydrationWarning on the
+          // element (attributes only — the value and handlers stay checked).
+          autoComplete="off"
+          suppressHydrationWarning
           value={sessionQuery}
           onChange={(e) => setSessionQuery(e.target.value)}
           onKeyDown={(e) => {

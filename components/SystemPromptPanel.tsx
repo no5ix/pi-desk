@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from "react";
+import { useId, useLayoutEffect, useRef } from "react";
 import type { Translate } from "@/lib/i18n/types";
 import { MarkdownBody } from "./MarkdownBody";
 
@@ -30,6 +30,11 @@ function PromptMarkdownCard({ title, hint, prompt, emptyText, autoHeight }: Prom
   // 93 by the 400th millisecond, flakily, after the one-shot reset). The top is therefore
   // re-asserted every frame for 600ms — past the measured restore and far past the 120ms
   // open animation, inside which the reader cannot have started scrolling.
+  // The restore is matched by element identity: WebKit remembers a scroll element's
+  // offset by its id/class/position and hands it back to the element a reopened card
+  // creates. A unique id per card instance (the card unmounts when it closes) makes
+  // that fingerprint unmatchable, so there is no restore to race against at all.
+  const scrollerId = useId();
   const scrollRef = useRef<HTMLDivElement | null>(null);
   useLayoutEffect(() => {
     const el = scrollRef.current;
@@ -50,7 +55,7 @@ function PromptMarkdownCard({ title, hint, prompt, emptyText, autoHeight }: Prom
         <strong className="system-prompt-title">{title}</strong>
         <span className="system-prompt-hint">{hint}</span>
       </div>
-      <div className="system-prompt-scroll app-menu-list" ref={scrollRef}>
+      <div id={`system-prompt-scroll${scrollerId}`} className="system-prompt-scroll app-menu-list" ref={scrollRef}>
         {prompt ? (
           <MarkdownBody keepLineBreaks className="system-prompt-text">{prompt}</MarkdownBody>
         ) : (
