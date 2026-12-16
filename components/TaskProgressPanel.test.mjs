@@ -221,13 +221,18 @@ test("the running dots breathe, and the card carries no live-phase stream", () =
   // One running beat for the card: the active task's dot and a live agent's dot, 1.6s, damped
   // for a reader who asks for no motion.
   assert.match(theme, /\.task-progress-mark\.is-dot::after,[^{]*\{[^}]*task-progress-dot-breathe/, "the row's dot and the strip's disc share the one breathing rule");
-  assert.match(theme, /\.task-progress-subagent-dot\.is-running,[^{]*\{[^}]*task-progress-dot-breathe/);
+  assert.match(theme, /\.task-progress-subagent-dot\.is-running::after,[^{]*\{[^}]*task-progress-dot-breathe/);
   assert.match(theme, /@keyframes task-progress-dot-breathe/);
+  // The dot column is the tick column: the disc is centred in the mark's 14px box, so a failed
+  // or running agent's title starts at the same x as a ticked row's ("`Diagnose 10s session
+  // load` should align vertically with the other rows").
+  assert.match(theme, /\.task-progress-subagent-dot \{[^}]*flex: 0 0 14px/, "the dot box keeps the mark's 14px column");
+  assert.match(theme, /\.task-progress-subagent-mark \{[^}]*flex: 0 0 14px/, "the tick's box is the same column");
   // The damped pair plus the staleness disc: every breathing thing on the card goes still
   // together in one reduced-motion block.
   assert.match(
     theme,
-    /@media \(prefers-reduced-motion: reduce\) \{\s*\.task-progress-mark\.is-dot::after,\s*\.task-progress-stale-turns,\s*\.task-progress-subagent-dot \{\s*animation: none;/,
+    /@media \(prefers-reduced-motion: reduce\) \{\s*\.task-progress-mark\.is-dot::after,\s*\.task-progress-stale-turns,\s*\.task-progress-subagent-dot::after \{\s*animation: none;/,
   );
   // The two blocks and the stream that fed them are gone from the card; the composer's status
   // line is the one place the running phase is read. The folded card's current-step strip

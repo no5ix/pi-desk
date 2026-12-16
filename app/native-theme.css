@@ -17913,26 +17913,39 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
   font-size: var(--fs-caption, 12px);
 }
 .task-progress-subagent-copy { min-width: 0; flex: 1; }
+/* The dot is a disc centred in the mark's own 14px column — the box `.task-progress-subagent-mark`
+   gives the tick and `.task-progress-mark` gives the plan's rows. Painted at its 7px diameter in a
+   7px flex box, the dot's title started a few pixels left of every ticked row above it ("the failed
+   subagents should align vertically with the other rows"); the disc goes in `::after` and the box
+   keeps the column. The row centres its items, so the disc needs no baseline nudge. */
 .task-progress-subagent-dot {
+  display: inline-flex;
+  width: 14px;
+  height: 14px;
+  flex: 0 0 14px;
+  align-items: center;
+  justify-content: center;
+}
+.task-progress-subagent-dot::after {
+  content: "";
   width: 7px;
   height: 7px;
-  flex: 0 0 7px;
   border-radius: 50%;
   background: var(--text-muted);
 }
 /* The live agents' dots — the head of a row the header counts as running — breathe on the
    card's one running beat, shared with the active task's dot above. A filled dot that never
    moves is a dot about a run that already ended. */
-.task-progress-subagent-dot.is-running,
-.task-progress-subagent-dot.is-starting,
-.task-progress-subagent-dot.is-queued {
+.task-progress-subagent-dot.is-running::after,
+.task-progress-subagent-dot.is-starting::after,
+.task-progress-subagent-dot.is-queued::after {
   background: var(--text-info, #3986bd);
   animation: task-progress-dot-breathe 1.6s var(--ease-native) infinite;
 }
-.task-progress-subagent-dot.is-completed { background: var(--text-success, #299764); }
-.task-progress-subagent-dot.is-failed,
-.task-progress-subagent-dot.is-aborted,
-.task-progress-subagent-dot.is-interrupted { background: var(--text-danger, #c55); }
+.task-progress-subagent-dot.is-completed::after { background: var(--text-success, #299764); }
+.task-progress-subagent-dot.is-failed::after,
+.task-progress-subagent-dot.is-aborted::after,
+.task-progress-subagent-dot.is-interrupted::after { background: var(--text-danger, #c55); }
 @keyframes task-progress-dot-breathe {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.45; }
@@ -17940,7 +17953,7 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
 @media (prefers-reduced-motion: reduce) {
   .task-progress-mark.is-dot::after,
   .task-progress-stale-turns,
-  .task-progress-subagent-dot {
+  .task-progress-subagent-dot::after {
     animation: none;
   }
   .task-progress-mark.task-progress-current-mark::after {
