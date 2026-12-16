@@ -239,3 +239,29 @@ export function canRenderOlderSentinel(state: {
   if (state.atWindowCeiling) return false;
   return state.hasEarlierMessages && Boolean(state.cursor);
 }
+
+/**
+ * A running session's fresh tail window, merged onto the window the reader scrolled into.
+ *
+ * The agent's end, a reconnect's resnapshot and the reconciliation net all land a fresh read
+ * whose revision moved, so the `revisionUnchanged` keep never fires. The fresh window is the
+ * file's tail; when its floor (`freshIds[0]`) sits *inside* the loaded window - strictly below
+ * the top - the loaded window's head is older history the reader paid pages for. A wholesale
+ * replace erases those pages at every run end, and the scroll-up restarts from the tail forever:
+ * "scrolling up many times loads nothing" on a session that keeps working. The merge keeps the
+ * head rows (`0..keepPrefix`) and swaps the tail for the fresh window's rows; the history pair
+ * stays the reader's, because the cursor row lives in the kept head.
+ *
+ * `null` means "replace": the fresh floor is not inside the loaded window (a leaf jump, a
+ * navigation, a branch switch - the fresh window is the truth), the loaded window is empty, or
+ * both windows start at the same row (there is nothing above to keep).
+ */
+export function planLoadedWindowMerge(
+  loadedIds: string[],
+  freshIds: string[],
+): { keepPrefix: number } | null {
+  if (loadedIds.length === 0 || freshIds.length === 0) return null;
+  const keepPrefix = loadedIds.indexOf(freshIds[0]);
+  if (keepPrefix <= 0) return null;
+  return { keepPrefix };
+}

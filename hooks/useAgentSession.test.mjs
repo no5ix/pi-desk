@@ -182,6 +182,29 @@ test("sessions the user never overrode follow pi's configured defaultTools (#700
   );
 });
 
+test("a running session's settle keeps the pages the reader scrolled in", () => {
+  // The reader's report: "scrolling up many times loads nothing" on a session that keeps
+  // running. Every background settle lands a fresh tail window whose revision moved; the
+  // wholesale replace erases the paged head, and the scroll-up restarts from the tail forever.
+  assert.match(source, /import \{ planLoadedWindowMerge \} from "@\/lib\/history-page-control"/);
+  const loadSessionSource = source.slice(
+    source.indexOf("  const loadSession = useCallback"),
+    source.indexOf("  const loadContext = useCallback"),
+  );
+  assert.match(
+    loadSessionSource,
+    /const windowMerge = planLoadedWindowMerge\(entryIdsRef\.current, d\.context\.entryIds \?\? \[\]\);/,
+  );
+  const mergeStart = loadSessionSource.indexOf("} else if (windowMerge) {");
+  const replaceStart = loadSessionSource.indexOf("setMessages(persistedMessages);\n        setEntryIds(d.context.entryIds ?? []);\n        resetLiveEntryIds();");
+  assert.ok(mergeStart > 0 && replaceStart > mergeStart, "the merge branch lands before the wholesale replace");
+  const mergeBranch = loadSessionSource.slice(mergeStart, replaceStart);
+  assert.match(mergeBranch, /messagesRef\.current\.slice\(0, windowMerge\.keepPrefix\)/);
+  assert.match(mergeBranch, /entryIdsRef\.current\.slice\(0, windowMerge\.keepPrefix\)/);
+  assert.ok(!mergeBranch.includes("resetLiveEntryIds"), "a merge keeps the live entry ids whose rows survive");
+  assert.ok(!mergeBranch.includes("setHistoryCursor"), "the reader keeps the watermark for the rows the server already gave");
+  assert.ok(!mergeBranch.includes("setHasEarlierMessages"), "the reader keeps the promise for the rows the server already gave");
+});
 test("only the session-mount load probes disk for external appends", () => {
   const loadSessionSource = source.slice(
     source.indexOf("  const loadSession = useCallback"),

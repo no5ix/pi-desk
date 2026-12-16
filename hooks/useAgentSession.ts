@@ -28,6 +28,7 @@ import {
   setSessionViewSnapshot,
 } from "@/lib/session-view-cache";
 import { createLoadSequence } from "@/lib/session-load-order";
+import { planLoadedWindowMerge } from "@/lib/history-page-control";
 import type { TaskPlan } from "@/lib/task-tracker/plan";
 import { clearDraft, getDraft, historyEditDraftKey, rekeyDraft, restoreDraftSubmission } from "@/lib/draft-store";
 import { getPreferredToolPreset, setPreferredToolPreset } from "@/lib/tool-preset-preference";
@@ -1424,6 +1425,12 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // The window on screen — the kept one or the fresh one — is this session's, so
       // this session is what its rows read deferred content from.
       setHistorySessionId(sid);
+      // A running session lands a fresh tail window at every background settle (the agent's end,
+      // a reconnect's resnapshot, the reconciliation net). When that window's floor sits inside
+      // the loaded window, the head is older history the reader scrolled in, and the wholesale
+      // replace below erases it on every run end — the reader's scroll-up restarts from the tail
+      // forever ("scrolling up many times loads nothing" on a session that keeps working).
+      const windowMerge = planLoadedWindowMerge(entryIdsRef.current, d.context.entryIds ?? []);
       if (revisionUnchanged) {
         // Refresh the cached snapshot with the newest leaf/tree/stats while
         // preserving the wider loaded window.
@@ -1442,6 +1449,14 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           taskPlan: d.taskPlan ?? null,
           loadedEntryIds: entryIdsRef.current,
         });
+      } else if (windowMerge) {
+        // Keep the head the reader paid pages for; swap the tail for the file's fresh window.
+        setMessages([...messagesRef.current.slice(0, windowMerge.keepPrefix), ...persistedMessages]);
+        setEntryIds([...entryIdsRef.current.slice(0, windowMerge.keepPrefix), ...(d.context.entryIds ?? [])]);
+        // The reader's pair survives the merge: the cursor row lives in the kept head, so the
+        // "Load earlier messages" row keeps its watermark and its promise. The live entry ids
+        // queue is left alone on purpose - the head rows keep their slots, and the swapped tail
+        // carries the same entry ids the stream named for them.
       } else {
         setMessages(persistedMessages);
         setEntryIds(d.context.entryIds ?? []);
