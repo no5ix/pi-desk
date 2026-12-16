@@ -195,9 +195,8 @@ export class Scheduler {
       started.done.catch(() => undefined);
     } catch (error) {
       if (isRunRejectedError(error) && error.code === "already_running") {
-        if (!this.hasLiveRun(claimed.id)) {
-          this.recordSkipped(claimed, decision.scheduledFor, "overlap", decision.skippedSlots);
-        }
+        // The task-level claim was won by another process/run after this tick's initial check.
+        // That owner records the run; adding a skipped row here would hide its running state.
         return;
       }
       throw error;
@@ -280,9 +279,8 @@ export class Scheduler {
 
   /** Start a run now, whatever the schedule says. */
   async runNow(taskId: string): Promise<StartedRun> {
-    // Claim the task before ticking: a tick at this boundary can consume the due one-time slot and
-    // start the scheduled run just as the reader presses Send Now. The shared task-run claim below
-    // arbitrates with every scheduler process; only one path can deliver the prompt.
+    // Do not tick before a manual run: a due slot could start its scheduled run at this boundary.
+    // The shared task-run claim arbitrates with every scheduler process; only one path can deliver.
     const task = getTask(taskId, this.agentDir);
     if (!task) throw new RunRejectedError("not_found", "Task not found");
     if (this.hasLiveRun(taskId)) throw new RunRejectedError("already_running", "This task is already running");
@@ -353,7 +351,7 @@ export class Scheduler {
       } else {
         outcome = await executeRun(claimedTask, { runId, trigger: info.trigger, scheduledFor: info.scheduledFor }, this.options.runnerDeps, (sessionId) => {
           const withSession = updateRun(task.id, runId, (run) => ({ ...run, sessionId, promptAccepted: true }), this.agentDir) ?? { ...record, sessionId, promptAccepted: true };
-          emitScheduledTaskEvent({ type: "run_started", taskId: task.id, taskName: task.name, runId, sessionId, trigger: info.trigger });
+          emitScheduledTaskEvent({ type: "run_started", taskId: claimedTask.id, taskName: claimedTask.name, runId, sessionId, trigger: info.trigger });
           announce(withSession);
         }, () => {
           // The session stays open, so the user can open it from the page and answer.
@@ -375,7 +373,7 @@ export class Scheduler {
       emitScheduledTaskEvent({
         type: "run_finished",
         taskId: task.id,
-        taskName: task.name,
+        taskName: claimedTask.name,
         runId,
         trigger: info.trigger,
         status: outcome.status,
