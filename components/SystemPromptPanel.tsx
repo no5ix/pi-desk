@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import type { Translate } from "@/lib/i18n/types";
 import { MarkdownBody } from "./MarkdownBody";
 
@@ -10,20 +11,31 @@ interface PromptCardProps {
   hint: string;
   prompt: string | null;
   emptyText: string;
-  /** Fit the content: the card takes the prompt's height up to 60dvh and scrolls past it.
-   *  The system prompt card keeps its fixed reading height; the first-prompt card, whose
-   *  prompt is one short paragraph most of the time, must not be a tall empty box. */
+  /** Fit the content: the card takes the prompt's height up to 60dvh and scrolls past it
+   *  on a wide window. On a phone it takes the whole box the header placement hands it
+   *  (`--top-panel-max-height`), so a real five-item first prompt reads whole instead of
+   *  being cut by a 60dvh window. The system prompt card keeps its fixed reading height;
+   *  the first-prompt card, whose prompt is one short paragraph most of the time, must
+   *  not be a tall empty box. */
   autoHeight?: boolean;
 }
 
 function PromptMarkdownCard({ title, hint, prompt, emptyText, autoHeight }: PromptCardProps) {
+  // The window opens at the prompt's start. The card first shows the sidebar's clipped
+  // first message and swaps in the full prompt when the detail read lands, and a phone
+  // can hand a recreated scroll element its old position — mid-list — which is how the
+  // card opened on item 2 with item 1 cut off above the card's top.
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+  }, [prompt]);
   return (
     <section className={`system-prompt-panel${autoHeight ? " system-prompt-panel--fit" : ""} app-menu`} aria-label={title}>
       <div className="system-prompt-head">
         <strong className="system-prompt-title">{title}</strong>
         <span className="system-prompt-hint">{hint}</span>
       </div>
-      <div className="system-prompt-scroll app-menu-list">
+      <div className="system-prompt-scroll app-menu-list" ref={scrollRef}>
         {prompt ? (
           <MarkdownBody keepLineBreaks className="system-prompt-text">{prompt}</MarkdownBody>
         ) : (
@@ -44,6 +56,16 @@ function PromptMarkdownCard({ title, hint, prompt, emptyText, autoHeight }: Prom
           height: auto;
           min-height: 0;
           max-height: 60dvh;
+        }
+        /* A phone's conversation column is the page: the card takes the box the header
+           placement hands it (the wrapper's --top-panel-max-height, set in AppShell),
+           not a 60dvh reading height. A five-item first prompt is taller than 60dvh on a
+           phone, and the window cut the list — the card opened on item 2 with item 1
+           above its top and the last item past its bottom. */
+        @media (max-width: 640px) {
+          .system-prompt-panel--fit {
+            max-height: var(--top-panel-max-height, 60dvh);
+          }
         }
         .system-prompt-scroll {
           min-height: 0;
