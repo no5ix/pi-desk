@@ -17340,8 +17340,13 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
      flex sibling that never shrinks, so the header and the fraction stay on screen. The fold
      reads this same number (below, on the body): the animating track is capped to what the
      card can show, so a plan taller than the card folds the visible card, not the whole
-     content stacked behind the cap. Keep the two in one place. */
-  --task-progress-card-max-height: 50dvh;
+     content stacked behind the cap. Keep the two in one place.
+     The number is viewport-stable on purpose: `dvh` tracks the iOS dynamic viewport,
+     so a `dvh` cap on this animating card re-resolves a viewport unit on every frame
+     of the fold and every scroll of the URL bar (the WebKit layout trap). The keyboard
+     variable wins while the keyboard is open (the composer's own rule), and `svh`
+     never moves under the browser chrome. */
+  --task-progress-card-max-height: calc(var(--app-viewport-height, 100svh) * 0.5);
   max-height: var(--task-progress-card-max-height);
   flex-direction: column;
   margin: 0 auto 10px;
@@ -17776,7 +17781,7 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
      220ms animates exactly the height the reader can see and the content past the cap scrolls
      in the open body, below. A plan shorter than the cap is untouched — its content is its
      track, as before. */
-  max-height: calc(var(--task-progress-card-max-height, 50dvh) - 38px);
+  max-height: calc(var(--task-progress-card-max-height, calc(var(--app-viewport-height, 100svh) * 0.5)) - 38px);
 }
 .task-progress-body.is-open .task-progress-body-inner {
   /* Past the cap the open body scrolls its own content, the way the card's padded box

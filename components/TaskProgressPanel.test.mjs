@@ -325,14 +325,18 @@ test("the fold animates the card's visible height, not the content stacked behin
   // the reader sees, and the content past it scrolls in the open body.
   const theme = readFileSync(new URL("../app/native-theme.css", import.meta.url), "utf8");
   const panelRule = theme.match(/\.task-progress-panel \{[\s\S]*?\n\}/)?.[0] ?? "";
-  assert.match(panelRule, /--task-progress-card-max-height: 50dvh;/);
+  // The cap number is viewport-stable: a `dvh` cap on the animating card re-resolves a
+  // viewport unit on every frame of the fold and every iOS URL-bar move (WebKit's
+  // viewport-unit layout trap). The keyboard variable wins when set; `svh` is the stable
+  // fallback (keyboard closed, the normal fold case).
+  assert.match(panelRule, /--task-progress-card-max-height: calc\(var\(--app-viewport-height, 100svh\) \* 0\.5\);/);
   assert.match(panelRule, /max-height: var\(--task-progress-card-max-height\);/);
   const bodyRule = theme.match(/\.task-progress-body \{[\s\S]*?\n\}/)?.[0] ?? "";
   // NOT on the grid container: its box sits at the cap the whole animation while the track
   // moves underneath, so the card pops and lags instead of following the 220ms curve.
   assert.doesNotMatch(bodyRule, /max-height/);
   const innerRule = theme.match(/\.task-progress-body-inner \{[\s\S]*?\n\}/)?.[0] ?? "";
-  assert.match(innerRule, /max-height: calc\(var\(--task-progress-card-max-height, 50dvh\) - 38px\);/);
+  assert.match(innerRule, /max-height: calc\(var\(--task-progress-card-max-height, calc\(var\(--app-viewport-height, 100svh\) \* 0\.5\)\) - 38px\);/);
   const openInnerRule = theme.match(/\.task-progress-body\.is-open \.task-progress-body-inner \{[\s\S]*?\n\}/)?.[0] ?? "";
   assert.match(openInnerRule, /overflow-y: auto;/);
   assert.match(openInnerRule, /overscroll-behavior: contain;/);

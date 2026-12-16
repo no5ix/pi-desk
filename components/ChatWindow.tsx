@@ -1,6 +1,6 @@
 "use client";
 import { registerAbortHandler } from "@/hooks/useKeyboardShortcuts";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { UnavailableWorkspaceNotice } from "@/lib/workspace-availability";
 import type { AgentMessage, AssistantContentBlock, AssistantMessage, BashExecutionMessage, BlockingExtensionUiRequest, ExtensionStatusItem, ExtensionUiRequest, LeafChangeOptions, SessionInfo, SessionTreeNode, SessionWorkspaceKind, ToolResultMessage } from "@/lib/types";
@@ -418,7 +418,8 @@ function selectStreamingToolCallFingerprint(state: StreamingState): number {
   return sum;
 }
 
-export function ChatWindow({ session, workspaceKind, searchTarget, onSearchTargetHandled, initialScrollPosition, onScrollPositionChange, sessionRunning, runningSubagentIds, evaluatorRunning = false, backgroundTasksRunning = 0, newSessionCwd, newSessionDraftKey, onAgentEnd, onAttentionNeeded, onSessionCreated, onSessionForked, modelsRefreshKey, workspaceUnavailable, onRecheckWorkspace, chatInputRef, onBranchDataChange, onSystemPromptChange, onSystemToolsChange, onSystemInfoLoaderChange, onSessionStatsChange, onSessionStatsPanelOpen, onOpenBackgroundTasks, onOpenSettings, onOpenModelsConfig, onContextUsageChange, onExtensionStatusesChange, onLastPromptChange, onOpenFile, onOpenFileDiff, onOpenSession, panel = false, onSideSession, onSelectProject, projectOptions, onProjectChange, onBranchChipCwd, composerProjectRoot, composerProjectIsWorktree, onBranchSwitched, onComposerWorktreeCreated, onComposerWorktreeSelected, onComposerWorktreeRemoved, onProjectFilesImported, quoteSelectionEnabled = true, conversationNavigatorEnabled = true, initialPrompt, onInitialPromptConsumed, soundEnabled = true, playDoneSound = () => {}, unlockAudio, onOpenGitCommits }: Props) {
+function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHandled,
+  initialScrollPosition, onScrollPositionChange, sessionRunning, runningSubagentIds, evaluatorRunning = false, backgroundTasksRunning = 0, newSessionCwd, newSessionDraftKey, onAgentEnd, onAttentionNeeded, onSessionCreated, onSessionForked, modelsRefreshKey, workspaceUnavailable, onRecheckWorkspace, chatInputRef, onBranchDataChange, onSystemPromptChange, onSystemToolsChange, onSystemInfoLoaderChange, onSessionStatsChange, onSessionStatsPanelOpen, onOpenBackgroundTasks, onOpenSettings, onOpenModelsConfig, onContextUsageChange, onExtensionStatusesChange, onLastPromptChange, onOpenFile, onOpenFileDiff, onOpenSession, panel = false, onSideSession, onSelectProject, projectOptions, onProjectChange, onBranchChipCwd, composerProjectRoot, composerProjectIsWorktree, onBranchSwitched, onComposerWorktreeCreated, onComposerWorktreeSelected, onComposerWorktreeRemoved, onProjectFilesImported, quoteSelectionEnabled = true, conversationNavigatorEnabled = true, initialPrompt, onInitialPromptConsumed, soundEnabled = true, playDoneSound = () => {}, unlockAudio, onOpenGitCommits }: Props) {
   const { t, locale } = useI18n();
   const isMobile = useIsMobile();
   const chatOnly = workspaceKind === "chat" || session?.workspaceKind === "chat";
@@ -4037,6 +4038,20 @@ function ExtensionCustomPanel({
     </div>
   );
 }
+
+/**
+ * The shell commits its own news — the running feed, the background-task counts,
+ * the scheduled changes — a few times a second, and it is the parent of the
+ * chat page. Without a memo, every shell beat re-renders the whole transcript,
+ * composer and band; on a phone (dev build, 3x-slower CPU measured) one such
+ * commit runs 400–700 ms, and a 220 ms card fold that lands inside one paints
+ * two frames and stops — the reported jitter of the Task Progress expand/collapse.
+ * The shell's own beats then cost the shell's chrome only, and the chat renders
+ * when a prop it consumes (a session, a running flag, a prompt to run) changes.
+ * Every handler prop is a `useCallback` in AppShell and the value props are
+ * primitives, memoized lists, or state objects — the shallow compare is honest.
+ */
+export const ChatWindow = memo(ChatWindowBase);
 
 function SideChatDivider() {
   const { t } = useI18n();

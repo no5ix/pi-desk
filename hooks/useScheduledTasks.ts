@@ -108,6 +108,32 @@ function recordDelivery(taskId: string, sessionId: string): boolean {
   return true;
 }
 
+function sameJson(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+function setIdsEqual(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
+  if (a === b) return true;
+  if (a.size !== b.size) return false;
+  for (const id of a) if (!b.has(id)) return false;
+  return true;
+}
+
+function deliveriesEqual(
+  a: ReadonlyMap<string, readonly string[]>,
+  b: ReadonlyMap<string, readonly string[]>,
+): boolean {
+  if (a === b) return true;
+  if (a.size !== b.size) return false;
+  for (const [taskId, sessions] of a) {
+    const other = b.get(taskId);
+    if (!other || other.length !== sessions.length) return false;
+    for (let i = 0; i < sessions.length; i++) if (other[i] !== sessions[i]) return false;
+  }
+  return true;
+}
+
 /** The store's snapshot shape: fresh map, fresh arrays, so `useSyncExternalStore` sees a real change. */
 function snapshotDeliveries(): ReadonlyMap<string, readonly string[]> {
   const copy = new Map<string, readonly string[]>();
@@ -192,6 +218,25 @@ export async function refreshScheduledTasks(): Promise<void> {
       liveRunning: state.runningTaskIds,
       serverRunning: runningTaskIdsFromList(data.tasks),
     });
+    const runDeliveries = snapshotDeliveries();
+    // The runtime's scheduler beats frames on its own cycle, and every frame refetches
+    // the list. When the answer is the same, the state must stay the same object too:
+    // a fresh identity per beat re-renders every subscriber — the chat page, the
+    // sidebar's rows, the Scheduled page — twice a second, and a 220 ms card fold
+    // collides with a whole-page commit (the measured fold jitter on a phone).
+    if (
+      state.loaded &&
+      state.error === null &&
+      sameJson(state.tasks, data.tasks) &&
+      setIdsEqual(state.runningTaskIds, runningTaskIds) &&
+      deliveriesEqual(state.runDeliveries, runDeliveries) &&
+      state.schedulerOwner === data.scheduler.owner &&
+      sameJson(state.schedulerOwnerInfo, data.scheduler.ownerInfo) &&
+      state.schedulerOwnerKind === (data.scheduler.ownerKind ?? null) &&
+      state.schedulerOwnerReason === (data.scheduler.reason ?? null)
+    ) {
+      return;
+    }
     setState({
       tasks: data.tasks,
       loaded: true,
@@ -201,7 +246,7 @@ export async function refreshScheduledTasks(): Promise<void> {
       schedulerOwnerInfo: data.scheduler.ownerInfo,
       schedulerOwnerKind: data.scheduler.ownerKind ?? null,
       schedulerOwnerReason: data.scheduler.reason ?? null,
-      runDeliveries: snapshotDeliveries(),
+      runDeliveries,
     });
   } catch (error) {
     if (id !== loadId) return;

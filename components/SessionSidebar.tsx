@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useEffect, useLayoutEffect, useMemo, useState, useCallback, useRef, useSyncExternalStore, type ReactNode } from "react";
+import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useState, useCallback, useRef, useSyncExternalStore, type ReactNode } from "react";
 import type { SessionInfo, SessionWorkspaceKind } from "@/lib/types";
 import { listSessionFamilies, sideChatTitle } from "@/lib/session-family";
 import { filterSessionsByQuery, normalizeSessionQuery } from "@/lib/session-title-search";
@@ -337,7 +337,7 @@ function readIdSetPref(key: Parameters<typeof getPrefJson>[0]): Set<string> {
     : new Set();
 }
 
-export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSession, initialSessionId, skipInitialProjectSelection, onInitialRestoreDone, refreshKey, onSessionDeleted, selectedCwd: selectedCwdProp, onCwdChange, onChatWorkspaceCwdChange, onProjectsChange, onRunningSessionIdsChange, onInsertMention, onSessionsChange, headerControls, onOpenTerminal, onOpenScheduled, onOpenScheduledTask, onOpenSendLaterRow, scheduledOpen = false, onOpenArtifacts, artifactsOpen = false, onOpenResource, resourceOpen = false, onOpenTasks, tasksOpen = false }: Props) {
+function SessionSidebarBase({ selectedSessionId, onSelectSession, onNewSession, initialSessionId, skipInitialProjectSelection, onInitialRestoreDone, refreshKey, onSessionDeleted, selectedCwd: selectedCwdProp, onCwdChange, onChatWorkspaceCwdChange, onProjectsChange, onRunningSessionIdsChange, onInsertMention, onSessionsChange, headerControls, onOpenTerminal, onOpenScheduled, onOpenScheduledTask, onOpenSendLaterRow, scheduledOpen = false, onOpenArtifacts, artifactsOpen = false, onOpenResource, resourceOpen = false, onOpenTasks, tasksOpen = false }: Props) {
   const { t } = useI18n();
   const [allSessions, setAllSessions] = useState<SessionInfo[]>([]);
   const [chatWorkspaceCwd, setChatWorkspaceCwd] = useState<string | null>(null);
@@ -2657,6 +2657,16 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onNewSessio
     </SendLaterWaitingProvider>
   );
 }
+
+/**
+ * The sidebar's list rows, project state, scheduled clocks and running marks all
+ * arrive through props, context and stores the rows subscribe to themselves. The
+ * shell (AppShell) commits on its own news; the sidebar's every-prop list is built
+ * from stable handlers and memoized values, so the memo lets a shell beat skip the
+ * whole session tree (measured: 330-400 ms per sidebar commit on a phone, dev
+ * build, 3x CPU - the commits that stuttered a 220 ms card fold).
+ */
+export const SessionSidebar = memo(SessionSidebarBase);
 
 function SessionFamilyItem({
   node,

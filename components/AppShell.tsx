@@ -296,6 +296,11 @@ const SETTINGS_EXIT_MS = 180;
  */
 const GIT_PANEL_TAB_ID = PANEL_GIT_TAB_ID;
 
+/** One empty project list for the composer's chip when a session owns the row:
+ *  a fresh `[]` per shell render defeats `memo(ChatWindow)` on every beat. */
+const NO_PROJECT_OPTIONS: string[] = [];
+
+
 /** The `+` menu's glyphs: a terminal, a file, a folder, a blank document. */
 const MENU_ICON = {
   width: 14,
@@ -359,6 +364,7 @@ function parkedNewSessionDraftKey(cwd: string): string {
 type ActiveTabSetter = (next: string | null | ((current: string | null) => string | null)) => void;
 
 export function AppShell() {
+
   const router = useRouter();
   const searchParams = useSearchParams();
   const [desktopMode] = useState(() => isTauriDesktop());
@@ -508,7 +514,21 @@ export function AppShell() {
     writeAddedProjects(addedProjectRoots);
   }, [addedProjectRoots]);
   const handleSessionsChange = useCallback((sessions: SessionInfo[]) => {
-    setSessionCatalog(sessions);
+    setSessionCatalog((previous) => {
+      if (previous === sessions) return previous;
+      // The sidebar reports its list on its own cadence; the same conversations
+      // arrive as a fresh array. A new identity here re-renders the shell (and
+      // the chat page through `selectedSession`) a couple of times a second
+      // with nothing changed — the beats that land on a 220 ms card fold and
+      // stutter it. Same content, same array, no render.
+      if (
+        previous.length === sessions.length &&
+        JSON.stringify(previous) === JSON.stringify(sessions)
+      ) {
+        return previous;
+      }
+      return sessions;
+    });
     // The sidebar hydrates metadata after the selected session has already
     // mounted. Merge that update into the active session without changing the
     // ChatWindow key or restarting its history load.
@@ -2243,6 +2263,22 @@ export function AppShell() {
     }
   }, [desktopMode, handleNewSession, isChatWorkspaceActive, projectPickerStartCwd, sessionCatalog]);
 
+  // Stable identities for the composer's project picks: the chat page is memoized
+  // (`memo(ChatWindow)`), so a fresh arrow per shell beat would re-render it every
+  // time the shell commits its own news.
+  const handleComposerProjectSelect = useCallback(() => {
+    void handleSelectProjectFromComposer();
+  }, [handleSelectProjectFromComposer]);
+
+  const openModelsSettings = useCallback(() => {
+    openSettings("models");
+  }, [openSettings]);
+
+  const consumeInitialPrompt = useCallback(() => {
+    setPendingQuotePrompt(null);
+    setPendingAutoPrompt(null);
+  }, []);
+
   const handleNativeMenuAction = useCallback((payload: string) => {
     if (payload === "new-session") {
       const cwd = isChatWorkspaceActive ? chatWorkspaceCwd : activeCwd;
@@ -2430,6 +2466,10 @@ export function AppShell() {
     }
     handleOpenScheduledTask(sendLater.taskId);
   }, [handleOpenScheduledTask, handleSelectSession, sessionCatalog]);
+  // Stable identity for the memoized sidebar's row.
+  const handleOpenSendLaterRowForSidebar = useCallback((session: SessionInfo) => {
+    void handleOpenSendLaterRow(session);
+  }, [handleOpenSendLaterRow]);
   const handleOpenArtifacts = useCallback(() => openWorkspaceView("artifacts"), [openWorkspaceView]);
   // The Resource Management Dashboard, opened from the sidebar row under Artifacts. Same page
   // mechanism as every other page of this row: `workspaceView` holds at most one page, the URL
@@ -5004,7 +5044,9 @@ export function AppShell() {
 
   // Settings + collapse controls at the sidebar's own top-right (Claude Desktop
   // style). When the sidebar is closed, the topbar shows a reopen button.
-  const sidebarHeaderControls = (
+  // Stable identity for the sidebar's header row. The sidebar is memoized; a fresh
+  // element per shell beat would re-render the whole session tree on every beat.
+  const sidebarHeaderControls = useMemo(() => (
     <>
       <button
         type="button"
@@ -5030,7 +5072,7 @@ export function AppShell() {
         </svg>
       </button>
     </>
-  );
+  ), [openSettingsAtLastSection, handleSidebarToggle, translate]);
 
   const sidebarContent = (
     <>
@@ -5056,7 +5098,7 @@ export function AppShell() {
           tasksOpen={tasksOpen}
           onOpenScheduled={handleOpenScheduled}
           onOpenScheduledTask={handleOpenScheduledTask}
-          onOpenSendLaterRow={(session) => void handleOpenSendLaterRow(session)}
+          onOpenSendLaterRow={handleOpenSendLaterRowForSidebar}
           scheduledOpen={scheduledOpen}
           onOpenArtifacts={handleOpenArtifacts}
           artifactsOpen={artifactsOpen}
@@ -6150,9 +6192,9 @@ export function AppShell() {
               onExtensionStatusesChange={handleExtensionStatusesChange}
               onLastPromptChange={handleLastPromptChange}
               onSelectProject={desktopMode && !isChatWorkspaceActive
-                ? () => void handleSelectProjectFromComposer()
+                ? handleComposerProjectSelect
                 : undefined}
-              projectOptions={selectedSession || isChatWorkspaceActive ? [] : availableProjectRoots}
+              projectOptions={selectedSession || isChatWorkspaceActive ? NO_PROJECT_OPTIONS : availableProjectRoots}
               onProjectChange={selectedSession || isChatWorkspaceActive ? undefined : handleProjectChangeFromComposer}
               onBranchChipCwd={!isChatWorkspaceActive && !selectedSession && !pageOpen ? newSessionCwd ?? activeCwd : null}
               composerProjectRoot={composerProjectIdentity.projectRoot}
@@ -6161,7 +6203,7 @@ export function AppShell() {
               onComposerWorktreeCreated={handleComposerWorktreeCreated}
               onComposerWorktreeSelected={handleComposerWorktreeSelected}
               onComposerWorktreeRemoved={handleComposerWorktreeRemoved}
-              onOpenModelsConfig={() => openSettings("models")}
+              onOpenModelsConfig={openModelsSettings}
               onOpenFile={handleOpenLinkedFile}
               onOpenFileDiff={handleOpenSessionFileDiff}
               onOpenSession={handleOpenSession}
@@ -6172,10 +6214,7 @@ export function AppShell() {
                 : selectedSession === null && pendingAutoPrompt?.cwd === effectiveNewSessionCwd
                   ? pendingAutoPrompt?.text
                   : undefined}
-              onInitialPromptConsumed={() => {
-                setPendingQuotePrompt(null);
-                setPendingAutoPrompt(null);
-              }}
+              onInitialPromptConsumed={consumeInitialPrompt}
               soundEnabled={soundEnabled}
               playDoneSound={playDoneSound}
               unlockAudio={unlockAudio}

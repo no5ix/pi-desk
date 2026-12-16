@@ -962,9 +962,37 @@ with the whole page) and `handleOpenGitCommits` / `handleGitPanelOpen` as `useCa
 `components/AppShell.tsx` (a fresh arrow per shell render broke the same memo; the callback must be
 declared after `handleGitPanelSwitchRepository`, the TDZ crash of listing a later const as a dep).
 Pinned by `components/ChatWindow.composer-follow.test.mjs` and `ChatWindow.extension-request.test.mjs`.
-The residue is honest: on a running conversation the page's per-event React flush (dev build, React
-DevTools amplified) lands on the fold's 220ms like on any other 220ms — the fold itself adds no
-per-frame main-thread work.
+
+The **third** round measured the report that the fold was "still jittery" where the reader lives: a
+phone on the dev server (measured: 390x844@3x, CPU throttle 3x, an idle six-row session — no plan,
+no run). The fold's own machinery was clean; the page around it committed **330–750 ms at ~2/sec**,
+so a 220 ms fold always collided with a commit and painted two frames. The beats, measured through
+`<Profiler>` and Long Animation Frames:
+`SessionSidebar` committed 330–400 ms per beat; `ChatWindow` re-rendered 1:1 with every AppShell
+render; the shell's beats came from the sidebar's own reports (the same conversations arriving as
+a fresh array twice a second) and from the scheduled store (every runtime-scheduler frame refetched
+the list and published a fresh state object, and a frame at 1 Hz is a page commit at 1 Hz). The
+fixes are identity fixes, all measured: `memo(ChatWindowBase)` and `memo(SessionSidebarBase)`
+exported from their modules (AppShell's 154 `useCallback` handlers made the shallow compare honest;
+the three inline arrows in the `<ChatWindow>` JSX, the `[]` literal at `projectOptions`, the
+JSX element at `headerControls` and the sidebar's Send Later arrow became module constants and
+`useCallback`s — the sidebar wrapper is declared **after** `handleOpenSendLaterRow`, the same TDZ
+trap as `handleOpenGitCommits` above); `handleSessionsChange` keeps the previous array when the
+report's content is equal (the pattern `handleRunningSessionIdsChange` already used);
+`hooks/useScheduledTasks.ts` compares the refetched list (`sameJson`/`setIdsEqual`/`deliveriesEqual`)
+and returns the same state object when nothing changed. And the animating card's cap left `50dvh` —
+a viewport unit on an element whose height animates re-resolves on every frame of the fold and every
+URL-bar move in WebKit; it is `calc(var(--app-viewport-height, 100svh) * 0.5)` (the keyboard
+variable wins while the keyboard is open, the composer's own rule, and `svh` never moves under
+browser chrome). Measured after: sidebar commits 0 ms (memo bails), fold frames 17 ms through the
+whole 220 ms at 3x throttle, clean 17 ms at 1x. Pinned by
+`components/AppShell.render-isolation.test.mjs`, the cap assertions in
+`components/TaskProgressPanel.test.mjs` and the two ChatWindow test files.
+The residue is honest: the chat page's own liveness (composer disc, stall, queue, streaming store)
+self-renders `ChatWindow` ~1/sec, ~85 ms in the dev build at 3x throttle — one frame hitch per
+second, mostly outside the fold, not a per-frame cost; the production build is where that commit
+cost shrinks. A page whose props genuinely change (a session's `modified`, a running flag) renders
+the chat page on purpose: memo compares values, it does not freeze them.
 
 The exceptions are the conversations whose session registers no `update_plan`: a locked chat and
 a side chat, because `lib/rpc-manager.ts` builds no Pi Desk builtins for them (`builtins` is
