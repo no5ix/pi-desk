@@ -1792,6 +1792,17 @@ to carry that identity. Pinned by the audit-batch tests in `lib/agent-supervisor
   only once admission resolves, so the old fire-and-forget let the owed path's synchronous `canSend`
   re-read see an idle conversation and admit a second prompt in the same frame, burning an attempt number
   for a prompt nobody read.
+- **One delivery, proved by the user entry it produces.** `host.send` resolves at prompt admission and the
+  accepted send's user entry lands in the transcript milliseconds later, so the armed continuation is
+  measured by `promptAccepted` → `supervisorPromptInTranscript` on **both** sides of the send: a send that
+  appended nothing re-arms (the 01a279d4 loss case), and a checkpoint that finds the framed text already in
+  the transcript **consumes** the record instead of sending it — the framing is the coordinator's alone to
+  write, so a user entry carrying it can only be an earlier accepted send of the same record. Measured on
+  worker 01a27b67: the append landed late, the record stayed armed, and the next quiet checkpoint — 21 ms
+  after the end of the run the first copy had just woken — delivered the identical evaluator instruction a
+  second time (11:08:10.493 / 11:08:20.699), burning a second recovery attempt. A transcript that never
+  carries the prompt is re-sent as before: nothing is lost, nothing arrives twice. Pinned by the
+  swallowed-send and late-append cases in `lib/agent-supervisor.test.mjs`.
 - **An entry's teardown takes its clocks with it.** Store eviction now calls `cancelBlockedWait` (an
   evicted entry left a blocked timer whose verdict re-landed on a fresh entry it did not own), an armed
   continuation carries its own expiry (`armContinuationExpiry`, the reader's `maxWaitMs`) so a kept

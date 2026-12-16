@@ -159,8 +159,11 @@ export function lastAssistantText(entries: unknown[]): string {
  * the worker was never given, with the coordinator's row forever claiming `delivery: "sent"`.
  * So the coordinator measures the delivery by the thing it is owed — **the user entry the
  * prompt produces** — and an accepted send that appended nothing re-arms the instruction for
- * the next quiet checkpoint. Only `user` entries count: an assistant echoing the words is not
- * the prompt landing.
+ * the next quiet checkpoint, while a checkpoint that finds the prompt already in the transcript
+ * consumes the armed record instead of sending it again: the append can land after the accepted
+ * send resolves, and the same instruction reaching the worker twice (measured on worker 01a27b67,
+ * 10.2 s apart) is the other half of that same race. Only `user` entries count: an assistant
+ * echoing the words is not the prompt landing.
  */
 export function supervisorPromptInTranscript(entries: unknown[], prompt: string): boolean {
   const needle = prompt.trim();
@@ -1559,6 +1562,24 @@ async function deliverPendingContinuation(
     if (why) env.log(`[supervisor] ${shortSession(host.sessionId)}: the continuation the coordinator's stop armed cannot be sent after ${why}; it stays armed.`);
     return false;
   }
+  // A send resolves at prompt admission, and the user entry it creates lands in the transcript
+  // milliseconds later. When that append lands late, the post-send check below answers "not in the
+  // conversation" and re-arms an instruction the conversation already carries, and the next quiet
+  // checkpoint hands the worker the same prompt twice — measured on worker 01a27b67: the evaluator's
+  // instruction landed at 11:08:10.493 and again, byte-identical, at 11:08:20.699, the second copy 21
+  // ms after the end of the run the first one woke. So a checkpoint that finds an armed instruction
+  // asks the transcript **before** sending: this framed text is the coordinator's alone to write, so
+  // a user entry carrying it can only be an earlier accepted send of this same record — the record is
+  // consumed, not sent. A conversation that has the instruction is never sent it a second time; one
+  // that has it not stays on the accepted-not-appended path and is sent it at the next checkpoint.
+  if (host.promptAccepted?.(pending.prompt)) {
+    if (entry.pendingContinuation === pending) entry.pendingContinuation = null;
+    if (pending.reason === "the evaluator's instruction") {
+      resumeWorkWatchAfterIntervention(entry, env, pending.watchTrigger);
+    }
+    env.log(`[supervisor] ${shortSession(host.sessionId)}: the instruction armed for ${pending.reason} is already in the conversation — an accepted send appended it after the transcript check, so it is not sent again.`);
+    return true;
+  }
   pending.sending = true;
   try {
     await host.send(pending.prompt);
@@ -1566,7 +1587,9 @@ async function deliverPendingContinuation(
       // An accepted send that appended nothing is the measured outage: the prompt went into a
       // conversation mid-birth (a stopped child's report starting the run in the same instant)
       // and was never appended. The armed record is kept, so the next quiet checkpoint sends
-      // it again; the log says plainly that this send delivered nothing.
+      // it again; the log says plainly that this send delivered nothing. When the transcript
+      // answers late instead — the prompt lands after this check — the next checkpoint's
+      // pre-send transcript check consumes the record, so this re-arm cannot become a duplicate.
       pending.sending = false;
       env.log(`[supervisor] ${shortSession(host.sessionId)}: the send resolved and the prompt is not in the conversation — accepted is not appended; the instruction is armed again for the next quiet checkpoint: ${pending.reason}.`);
       return false;

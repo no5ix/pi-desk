@@ -671,6 +671,19 @@ Each one undid a real regression; the linked note has the reasoning.
   prompt provided by evaluator is different from the prompt sent by coordinator". Pinned by
   `lib/supervisor-evaluator-run.test.mjs` and the stop cases in `lib/agent-supervisor.test.mjs`.
   ([fork-ui](docs/agents/fork-ui.md))
+- **The supervisor's continuation is delivered once: an accepted send is measured by the user entry it
+  produces, and a checkpoint that finds the armed instruction already in the transcript consumes it — never
+  sends it again.** `host.send` resolves at prompt admission, and the accepted send's user entry lands in the
+  transcript milliseconds later. The accepted-not-appended check re-arms an instruction the worker was owed
+  (the 01a279d4 loss fix), and the same race in the other direction — the append lands **late** — left the
+  re-armed record flushed at the next quiet checkpoint, 21 ms after the end of a run the first copy had just
+  woken: worker 01a27b67 received the byte-identical evaluator instruction twice (11:08:10.493 and
+  11:08:20.699) and the attempt ledger counted two. The framed text is the coordinator's alone to write, so
+  a user entry carrying it is an earlier accepted send of the same record: `deliverPendingContinuation` asks
+  `promptAccepted` **before** sending and consumes the record when it answers true. A transcript that never
+  carries the prompt is re-sent as before — nothing is lost, nothing arrives twice. Pinned by the
+  swallowed-send and late-append cases in `lib/agent-supervisor.test.mjs`.
+  ([fork-ui](docs/agents/fork-ui.md))
 - **A `lib/*.ts` module in a test's import chain imports its siblings with the `.ts` extension.**
   Extensionless specifiers resolve in the app (Turbopack) and in the Pi runtime (`runtime/resolve-hook.mjs`),
   and **not** under the test command `node --experimental-strip-types --test`, where the whole test file
