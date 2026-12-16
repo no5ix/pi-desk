@@ -859,6 +859,23 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   // land in the opposite order. Only the newest claim may apply what it fetched — see
   // lib/session-load-order.ts for the stale-transcript bug this closes.
   const sessionLoadSequenceRef = useRef(createLoadSequence());
+  /**
+   * The conversation that currently owns the "Loading session..." flag.
+   *
+   * The flag is a fact about the conversation, not about one call: the identity switch
+   * raises it, and only a read of that conversation may end it. A background read - the
+   * `connected` resnapshot of a stream reconnect, the `stream_gap` repair, the
+   * `agent_end` sync, the reconcile net, the model-switch sync - is issued with
+   * `showLoading = false` and takes a ticket that abandons the open read, whose
+   * `finally` was the only code clearing the flag. When that background read then
+   * fails (mobile: deadline, dead socket, 404), neither clear runs: the switch's
+   * spinner sits over an empty list, the conversation never arrives, and scrolling up
+   * has no rows to page from - the report that switching to a session on a phone left
+   * it stuck on "Loading session...". Ownership is a ref so the first settle of that
+   * conversation (rows landed, failure, 404), with nothing newer in flight, owns the
+   * release - and a released flag is released for good: the ref goes with it.
+   */
+  const loadingOwnerRef = useRef<string | null>(null);
   // Latest settled view state, readable from the unmount cleanup without
   // re-subscribing it. Assigned every render like sessionPropIdRef below.
   const dataRef = useRef<SessionData | null>(null);
@@ -1138,6 +1155,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     setData(null);
     setTaskPlanSeed(null);
     setLoading(!isNew);
+    // The conversation being left stops owning the flag the moment the switch raises
+    // it: a background read of the departed session must not clear the new one's
+    // spinner, and the new session's open read takes ownership below.
+    loadingOwnerRef.current = null;
     setError(null);
     setActiveLeafId(null);
     setMessages([]);
@@ -1334,7 +1355,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       && sessionLoadSequenceRef.current.isLatest(loadTicket)
     );
     try {
-      if (showLoading) setLoading(true);
+      if (showLoading) {
+        setLoading(true);
+        loadingOwnerRef.current = sid;
+      }
       const params = new URLSearchParams({ deferThinking: "1", deferMedia: "1", tree: "summary", wholeTurns: "1" });
       if (options?.force) params.set("force", "1");
       // A hung first attempt must not leave "loading session" on screen
@@ -1472,7 +1496,15 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       }
 
       messagesLoaded = true;
-      if (showLoading) setLoading(false);
+      if (loadingOwnerRef.current === sid) {
+        // Rows landed for the conversation that owns the flag, so the flag is over -
+        // whoever carried them. The open read is not the only path that fills the list:
+        // the `connected` resnapshot of a reconnect, the `stream_gap` repair and the
+        // reconcile net all apply full windows for the current session, and a spinner
+        // that outlives the rows it describes is a spinner no one can dismiss.
+        setLoading(false);
+        loadingOwnerRef.current = null;
+      }
       if (!includeState) return null;
 
       try {
@@ -1514,7 +1546,19 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       }
       return "error";
     } finally {
-      if (showLoading && !messagesLoaded && isCurrent()) setLoading(false);
+      // Every way out of a read for the conversation that owns the flag ends the flag -
+      // the open read's failure, a 404, a deadline, and a reconnect resnapshot that
+      // outlived the read it abandoned and then failed itself. The old guard cleared
+      // only for a caller that passed showLoading, and that caller is the one whose
+      // ticket the background read stole, so on a phone the switch's spinner had no
+      // owner left to clear it: "Loading session..." over an empty list, forever.
+      // One exception: a peer read of the same conversation still in flight is newer
+      // than this settle, and the reader's content belongs to it - it owns the release.
+      const peerInFlight = loadFlightsRef.current.has(flightKey === sid ? `force:${sid}` : sid);
+      if (!messagesLoaded && isCurrent() && !peerInFlight && loadingOwnerRef.current === sid) {
+        setLoading(false);
+        loadingOwnerRef.current = null;
+      }
     }
     })();
     if (!options?.force) loadFlightsRef.current.set(flightKey, flight);

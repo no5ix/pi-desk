@@ -25,7 +25,10 @@ test("a read applies only while its ticket is the newest", () => {
   // drop the entry ids queued for the rows it replaces, so `resetLiveEntryIds` is a dependency
   // here, not a free-floating reference (a surplus id is the shifted-address bug the live-entry-ids
   // test pins).
-  const load = source.match(/const loadSession = useCallback\(async \(sid: string[\s\S]*?\n  \}, \[cachedHistoryFlags, chatWorkspace, resetLiveEntryIds, seedStreamingSnapshot, setToolPresetState, syncLiveModel\]\);/);
+  // The list carries the widget sync as of the upstream merge (the open read chains
+  // syncExtensionWidgetState onto the agent-state apply): the assertion's rule - the dep
+  // list is part of the shape - is unchanged, only the roster moved.
+  const load = source.match(/const loadSession = useCallback\(async \(sid: string[\s\S]*?\n  \}, \[cachedHistoryFlags, chatWorkspace, resetLiveEntryIds, seedStreamingSnapshot, setToolPresetState, syncExtensionWidgetState, syncLiveModel\]\);/);
   assert.ok(load, "loadSession body found");
   const applies = load[0].match(/if \(!isCurrent\(\)\) return null;/g) ?? [];
   assert.equal(applies.length, 2, "the transcript apply and the agent-state apply both respect the guard");
