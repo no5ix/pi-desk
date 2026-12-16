@@ -5360,6 +5360,17 @@ html:not(.dark) .session-item.is-selected .session-item-time {
   padding: 2px;
 }
 
+.app-topbar-context-hit svg {
+  /* The ring's stroke runs out to exactly the box's edge: the radius is (11 - 1.75) / 2 and
+     the half box is 5.5 = 4.625 + 0.875, so the circle's outer edge is the SVG viewport's
+     edge, and the viewport's own clip shaved the anti-aliased outer hairline of the stroke
+     on every side. At a phone's device-pixel ratio that shave is visible ink, and it is the
+     ring reading as cut off a little on Safari (Chromium's raster hides it). Overflow visible
+     hands the stroke back whole: the overhang is sub-pixel, the hit box's padding absorbs it,
+     and the row's layout does not move by a pixel. */
+  overflow: visible;
+}
+
 /* The ring is gray in a row of gray glyphs: the arc's fill, not its hue, is the value,
    and a permanent accent dot at the end of the row pulls the eye off the branch. Hover,
    focus, or an open tip lights it. One state stays ungated in the component: the

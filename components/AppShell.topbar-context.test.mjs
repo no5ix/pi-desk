@@ -136,6 +136,14 @@ test("no icon in the header is ever cut off — only the three names ellipsize",
   //    and the More trigger, the panel toggle and the supervisor keep their full boxes.
   const actionsBase = css.slice(css.indexOf(".app-topbar-actions {\n"), css.indexOf("/* Only the first trailing group absorbs free space."));
   assert.match(actionsBase, /flex:\s*0 0 auto;/, "the icons keep their boxes; the names give way");
+  // 4. The ring's own stroke runs out to the SVG box's edge (radius 4.625 + half the 1.75
+  //    stroke = 5.5 = half of the 11 viewBox), so the SVG viewport's clip shaves the
+  //    anti-aliased outer hairline of the circle at the phone's device-pixel ratio — that
+  //    is the Safari reading of the icon being cut off a little. The viewport must be open.
+  const svgRuleStart = css.indexOf('.app-topbar-context-hit svg {');
+  assert.ok(svgRuleStart > 0, "the ring's svg has its own rule");
+  const svgRule = css.slice(svgRuleStart, css.indexOf('}', svgRuleStart));
+  assert.match(svgRule, /overflow:\s*visible;/, 'the stroke is not shaved by the SVG viewport');
 });
 
 test("the words exist in every language", () => {
