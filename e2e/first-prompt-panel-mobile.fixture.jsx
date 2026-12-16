@@ -13,12 +13,14 @@ import { AGENT_PANEL_EDGE_GUTTER, SYSTEM_PROMPT_PANEL_WIDTH, placeHeaderCard } f
  * 60dvh, and a real five-item first prompt is taller, so the card was a small
  * scroll window sitting in the middle of the prompt: the reader saw the middle of
  * the list and had to hunt for its ends. The card must take the box the header
- * placement hands it (`--top-panel-max-height`) on a phone, so the prompt reads
- * whole and opens at item 1.
+ * placement hands it (--top-panel-max-height) on a phone, so the prompt reads
+ * whole, and the window must open at item 1: a phone's WebKit hands a recreated
+ * scroll element the position it had before the card closed, and the card reopens
+ * in the middle of the list.
  */
 const PROMPT = [
   "1. i run the build, the code compiled, and the build process left running (the desktop app's adopted runtime is not stopped by the build script), the terminal tab shows the old output and the task monitor stays at one line",
-  "2. i use '/bg-tasks' command to see background tasks, but after the panel popped out in the pic2, i couldn't never close it even if i click the 'close' button or reload the webpage, the card covers the conversation and every tap lands on it",
+  "2. i use '/bg-tasks' command to see background tasks, but after the panel popped out in the pic2, i couldn't close it even if i click the 'close' button or reload the webpage, the card covers the conversation and every tap lands on it",
   "3. if a evaluator's decision is 'Continue', there shouldn't be a supervisor notice in the pic1, it's unnecessary, the continue decision shouldn't affect the ai agent and it's unnecessary for ai agent to know a evaluator continue decision's note or notice",
   "4. in the session, https://macb00kpr0m4.tailscale.net/?session=01a27abf-6fe3-7651-aab6-0f50bcf1c082, in the pic3, it created background tasks and it is compiling the code, but there's no background tasks icon in the conversation header, and the session just incorrectly display it as completed while the compile is still running",
   "5. in the pic4, on any device, i should be able to click the error or warning on the git view bottom status bar to see its details, it should pop out a same tip as its hovering over tip on the status line, and the tip must name the file and the line it points at",
@@ -28,6 +30,7 @@ function Workbench() {
   const { t } = useI18n();
   const topBarRef = useRef(null);
   const [pos, setPos] = useState(null);
+  const [open, setOpen] = useState(true);
 
   useLayoutEffect(() => {
     const place = () => {
@@ -53,8 +56,9 @@ function Workbench() {
           <span>Seven pi-desk Bugs Fixed and Pushed</span>
           <span className="app-topbar-subtitle-row"><span>test-merge/t…</span></span>
         </div>
+        <button id="toggle" onClick={() => setOpen((v) => !v)}>toggle</button>
       </div>
-      {pos && (
+      {open && pos && (
         <div
           id="panel-layer"
           className="top-panel-card"

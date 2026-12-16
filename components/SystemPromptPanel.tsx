@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useLayoutEffect, useRef } from "react";
 import type { Translate } from "@/lib/i18n/types";
 import { MarkdownBody } from "./MarkdownBody";
 
@@ -22,12 +22,27 @@ interface PromptCardProps {
 
 function PromptMarkdownCard({ title, hint, prompt, emptyText, autoHeight }: PromptCardProps) {
   // The window opens at the prompt's start. The card first shows the sidebar's clipped
-  // first message and swaps in the full prompt when the detail read lands, and a phone
-  // can hand a recreated scroll element its old position — mid-list — which is how the
-  // card opened on item 2 with item 1 cut off above the card's top.
+  // first message and swaps in the full prompt when the detail read lands, and iPhone
+  // Safari (WebKit) hands a recreated scroll element the position it had when the card
+  // closed — the card reopens on item 2 with item 1 cut off above its top. The restore
+  // lands in the frames after mount, after the one-shot reset (measured in WebKit at
+  // 440x956 with the phone’s device pixel ratio: scrollTop 0 at commit, an out-of-range
+  // 93 by the 400th millisecond, flakily, after the one-shot reset). The top is therefore
+  // re-asserted every frame for 600ms — past the measured restore and far past the 120ms
+  // open animation, inside which the reader cannot have started scrolling.
   const scrollRef = useRef<HTMLDivElement | null>(null);
-  useEffect(() => {
-    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    el.scrollTop = 0;
+    const start = performance.now();
+    let raf = 0;
+    const holdTop = () => {
+      el.scrollTop = 0;
+      if (performance.now() - start < 600) raf = requestAnimationFrame(holdTop);
+    };
+    raf = requestAnimationFrame(holdTop);
+    return () => cancelAnimationFrame(raf);
   }, [prompt]);
   return (
     <section className={`system-prompt-panel${autoHeight ? " system-prompt-panel--fit" : ""} app-menu`} aria-label={title}>
