@@ -9538,7 +9538,7 @@ html.dark {
   color: var(--heading-6);
 }
 .markdown-body ul, .markdown-body ol {
-  padding-left: 24px;
+  padding-left: 28px;
   margin: 6px 0 10px;
   list-style-position: outside;
 }
