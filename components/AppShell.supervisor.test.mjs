@@ -51,7 +51,8 @@ test("the dot is the header's first thing in front of the session title, for a c
   assert.ok(at > 0, "the header renders the switch");
   const titleAt = appShell.indexOf('<div className="app-topbar-title">');
   const lineAt = appShell.indexOf('<span className="app-topbar-title-line">');
-  const titleTextAt = appShell.indexOf("<span title={topBarTitle}>", lineAt);
+  const titleTextMatch = /<span\s+title=\{topBarTitle\}/.exec(appShell.slice(lineAt));
+  const titleTextAt = titleTextMatch ? lineAt + titleTextMatch.index : -1;
   assert.ok(lineAt > titleAt, "the title block opens with the title's own row");
   assert.ok(at > lineAt && at < titleTextAt, "the dot leads the name **on the name's own line**, never after it");
   assert.ok(!/<TopbarSupervisorSwitch[\s\S]*?<div className="app-topbar-title">/.test(appShell),
@@ -226,8 +227,8 @@ test("on a pointer the dot's ink stands on the project glyph's column", () => {
   const dot = fsSmall - step;
   assert.ok(step >= 1 && step <= 2, `the pointer's dot is a small step under the ${fsSmall}px title, not a size of its own (${step}px)`);
   const rowShift = Number(fine[0].match(/\.app-topbar-title-line \{[\s\S]*?margin-left: (-\d+)px;/)[1]);
-  const indent = Number(block(".app-topbar-subtitle-row").match(/padding-left: (\d+)px;/)[1]);
-  const chipRule = css.slice(css.indexOf(".app-topbar-project-hit,\n.app-topbar-branch-hit,\n.app-topbar-context-hit {"));
+  const indent = Number(block(".app-topbar-title > .app-topbar-subtitle-row").match(/padding-left: (\d+)px;/)[1]);
+  const chipRule = css.slice(css.indexOf(".app-topbar-project-hit,\n.app-topbar-branch-hit,\n.app-topbar-evaluator-hit,\n.app-topbar-context-hit {"));
   assert.ok(chipRule.length > 0, "the row's chips name their own padding");
   const chipPad = Number(chipRule.slice(0, chipRule.indexOf("\n}")).match(/padding: 1px (\d+)px;/)[1]);
   const glyphLeft = indent + chipPad;
@@ -257,7 +258,7 @@ test("the state is the server's, per conversation, one stream carries its news, 
   assert.match(hookSource, /setFailed\(!ok\)/, "a flip the server did not accept is reported, not swallowed");
   assert.match(sharedSource, /\| \{ action: "set-supervisor"; ids: string\[\]; supervisor: boolean \}/);
   // The switch reaches the thing it controls: the server's own announcer.
-  assert.match(announcer, /if \(!env\.supervisorEnabled\(sessionId\)\) \{\n\s*return \{ skipped: "supervisor-off"/);
+  assert.match(announcer, /if \(!env\.supervisorEnabled\(sessionId\)\) \{\n\s*skipAnnouncement\("supervisor-off", sessionId, [^\n]*\n\s*return \{ skipped: "supervisor-off"/);
   assert.equal(announcer.split('skipped: "supervisor-off"').length - 1, 2, "a finished run and an attention push are both gated");
   // And the write that carries the flip is bounded: a request queued behind the page's long-lived
   // streams inside the browser has no server to time it out, and an unbounded one leaves the dot green

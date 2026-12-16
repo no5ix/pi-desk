@@ -36,11 +36,12 @@ test("a Send Later row's click opens the conversation, and the task page only wh
   // for a send that names no conversation at all.
   assert.match(
     source,
-    /if \(s\.sendLater\) \ {[\s\S]*?if \(onOpenSendLaterRow\) onOpenSendLaterRow\(s\);\s*else onOpenScheduledTask\?\.\(s\.sendLater\.taskId\);\s*return;\s*\}/,
+    /if \(s\.sendLater\) \{[\s\S]*?if \(onOpenSendLaterRow\) onOpenSendLaterRow\(s\);\s*else onOpenScheduledTask\?\.\(s\.sendLater\.taskId\);\s*return;\s*\}/,
   );
   assert.match(source, /onOpenSendLaterRow\?: \(session: SessionInfo\) => void;/);
   assert.match(shellSource, /onOpenScheduledTask=\{handleOpenScheduledTask\}/);
-  assert.match(shellSource, /onOpenSendLaterRow=\{\(session\) => void handleOpenSendLaterRow\(session\)\}/);
+  assert.match(shellSource, /onOpenSendLaterRow=\{handleOpenSendLaterRowForSidebar\}/);
+  assert.match(shellSource, /const handleOpenSendLaterRowForSidebar = useCallback\(\(session: SessionInfo\) => \{\n\s*void handleOpenSendLaterRow\(session\);/);
   // The shell asks the server for the conversation when the sidebar has no record of it — a
   // conversation pi never prompted has no file, so the scanner lists nothing — and only a read with
   // an `info` opens the chat. Anything else lands on the task's page, never on a dead session id.

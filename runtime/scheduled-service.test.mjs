@@ -86,11 +86,16 @@ test("the runtime's scheduler fires the task and publishes every frame the page 
   await until(() => (published.some((event) => event.type === "run_finished") ? true : null), "the run to settle");
   assert.equal(deps.started.length, 1, "the run happened in this process");
   const types = published.map((event) => event.type);
-  assert.deepEqual(types, ["scheduler_owner", "run_started", "run_finished", "task_changed"]);
-  assert.equal(published[1].trigger, "schedule", "the frame names the trigger the page's rows read");
-  assert.equal(published[2].status, "succeeded");
-  assert.equal(published[2].sessionId, "session-1", "a frame that opened a conversation names it");
-  assert.equal(published[2].announced, undefined, "the announcement is off here, and the event says so");
+  // Claiming the slot consumes a due one-time schedule and flips the task, so the page is told
+  // the row changed the moment the run is claimed, before the frames of the run itself;
+  // the claim is the boundary that keeps a later tick from delivering the prompt twice.
+  assert.deepEqual(types, ["scheduler_owner", "task_changed", "run_started", "run_finished", "task_changed"]);
+  const startedFrame = published.find((event) => event.type === "run_started");
+  const finishedFrame = published.find((event) => event.type === "run_finished");
+  assert.equal(startedFrame.trigger, "schedule", "the frame names the trigger the page's rows read");
+  assert.equal(finishedFrame.status, "succeeded");
+  assert.equal(finishedFrame.sessionId, "session-1", "a frame that opened a conversation names it");
+  assert.equal(finishedFrame.announced, undefined, "the announcement is off here, and the event says so");
   assert.ok(published.every((event) => typeof event.type === "string"));
 });
 
