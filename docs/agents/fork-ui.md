@@ -2049,6 +2049,22 @@ is asked **before** the report-run exclusion that mutes the announcer (`takeSuba
 a report run is a real turn of this conversation — the completion of what its subagents were doing — and
 `subagentsRunning` keeps the check owed for every report before the last one.
 
+**The run a finished task woke arms its own check.** The wake branch of `notifyAgentRunComplete`
+skips the completion listeners on purpose — the card is the announcer of a machine-woken turn —
+and skipping them used to skip supervision with them: the wake run is very often the last run
+there ever is (the worker answers the finished build, starts the rebuild, ends with "I'll
+continue when the notification arrives"), and its end was only a *checkpoint* for checks older
+runs owed. When those runs' ends were swallowed by the report-run gate, nothing was owed and the
+supervisor stayed silent exactly where the switch exists to speak (session 01a27b67, 2026-12-15:
+the runtime log holds no supervision sentence for the session — armed, deferred, skipped, expired
+— because nothing was ever owed). The wake branch now arms the run's own facts — outcome, final
+text, `backgroundWorkStarted` — through `onWokenRunSettled` → `noteSupervisedRunEnd`, and only
+then asks the quiet checkpoint; the announcements stay skipped, the coordinator's work gate
+defers the check to the task's settle frame, and with no settle frame the work watch escalates.
+Pinned by `lib/rpc-manager-woken-run-supervision.test.mjs` (the arm, the plain run's non-arm,
+the note's expiry) and the deferral sentence in the `coord-bg-started` case of
+`lib/agent-supervisor.test.mjs`.
+
 **A due run-end check revives the conversation; the reader's click is not the checkpoint.** The paragraph
 above owns when a check asks; this owns who answers it. The release of a page (the five-second grace, the
 ten-minute idle timeout, the memory valve) takes the wrapper and leaves the owed check and its timer on

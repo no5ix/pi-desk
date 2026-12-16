@@ -526,6 +526,18 @@ Each one undid a real regression; the linked note has the reasoning.
   finished, and the supervisor didn't come out". And `noteSupervisedRunEnd` is asked **before**
   `takeSubagentReportRun`'s early return, because a report run is a real turn of the parent conversation
   — skipping the call for it left a subagent-driven conversation owing no check at all. ([fork-ui](docs/agents/fork-ui.md))
+- **The wake branch's skip is the announcer's, never the supervisor's.** The run a finished task woke
+  ends in the wake branch of `notifyAgentRunComplete`, skips the completion listeners (the card is
+  that turn's announcer) — and used to skip supervision with them. The wake run is very often the
+  last run there ever is (answer the finished build, start the rebuild, end with "I'll continue when
+  the notification arrives"), its end was only a checkpoint for older runs' checks, and when those
+  ends were swallowed by the report-run gate nothing was owed: the supervisor never asked (measured
+  on `01a27b67`: no supervision sentence — armed, deferred, skipped, expired — in the runtime log
+  for the session's whole life). The branch arms the run's own facts through `onWokenRunSettled` →
+  `noteSupervisedRunEnd` before the quiet checkpoint; announcements stay skipped, the work gate
+  defers the check to the task's settle frame, no settle frame means the work watch escalates.
+  Pinned by `lib/rpc-manager-woken-run-supervision.test.mjs` and the `coord-bg-started` deferral
+  sentence in `lib/agent-supervisor.test.mjs`. ([fork-ui](docs/agents/fork-ui.md))
 - **The recovery-attempt number counts the prompts the worker was sent, never the run-ends the
   coordinator judged.** The `attempts` store is written by `deliverSupervisorFollowUp` as the send is
   taken (`noteSupervisorAttemptDelivery`) and handed back when the send rejects, so the retry re-sends

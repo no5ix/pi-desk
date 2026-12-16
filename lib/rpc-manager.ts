@@ -348,6 +348,13 @@ type AgentSessionWrapperOptions = {
    * prompt set in motion. The supervisor's owed check is due at this moment (lib/agent-supervisor.ts).
    */
   onConversationQuiet?: (sessionId: string) => void;
+  /**
+   * The run a finished background task woke settled. The wake branch never reaches
+   * `onAgentRunComplete` — the card is that turn's announcer — so the supervision arm for that
+   * run's own end (its outcome, its final text, the background work it started) comes here
+   * (lib/agent-supervisor.ts).
+   */
+  onWokenRunSettled?: AgentRunCompleteListener;
   onAttentionNeeded?: AttentionNeededListener;
   suppressCompletionNotifications?: boolean;
   /** A subagent's wrapper: a run ended and nothing is left to do. */
@@ -764,6 +771,7 @@ export class AgentSessionWrapper {
   private readonly policy: SessionPolicy;
   private readonly chatFolder: boolean;
   private readonly onAgentRunComplete?: AgentRunCompleteListener;
+  private readonly onWokenRunSettled?: AgentRunCompleteListener;
   private readonly onRunStalled?: AgentSessionWrapperOptions["onRunStalled"];
   private readonly onConversationQuiet?: (sessionId: string) => void;
   private readonly onAttentionNeeded?: AttentionNeededListener;
@@ -906,6 +914,7 @@ export class AgentSessionWrapper {
     });
     this.chatFolder = options.chatFolder === true;
     this.onAgentRunComplete = options.onAgentRunComplete;
+    this.onWokenRunSettled = options.onWokenRunSettled;
     this.onRunStalled = options.onRunStalled;
     this.onConversationQuiet = options.onConversationQuiet;
     this.onAttentionNeeded = options.onAttentionNeeded;
@@ -1844,9 +1853,14 @@ export class AgentSessionWrapper {
       }).catch((error: unknown) => {
         console.error("[pi-web] failed to announce the finished conversation:", error instanceof Error ? error.message : error);
       });
-      // The supervisor is asked by the same moment. A run that ended while this conversation's
-      // background tasks worked owes a check, and this turn's end is the conversation going quiet
-      // (lib/agent-supervisor.ts).
+      // The supervisor is asked twice over by this moment: the arm below records THIS run's end
+      // (its outcome, its final text, the background work it started), and the quiet checkpoint
+      // takes what an earlier run owed. The arm is the gap the 01a27b67 report names — the wake
+      // run is very often the last run there ever is: the worker answers the finished build,
+      // starts the rebuild, ends with "I'll continue when the notification arrives", and used to
+      // owe no check at all, so the supervisor never came out. The announcements stay skipped
+      // (the card is this turn's announcer); the supervision fact is not.
+      this.notifyWokenRunSettled(runStartedAt, finishedAt, backgroundWorkStarted);
       this.noteConversationQuiet();
       return;
     }
@@ -1897,6 +1911,24 @@ export class AgentSessionWrapper {
    * session finished, and the supervisor never came out". The prompt's release, the end of a
    * compaction, and the end of the turn a finished task woke are the moments that know it.
    */
+  /**
+   * The supervision arm for the run a finished background task woke, with the same facts the
+   * completion listeners receive — outcome, span, started-background-work — and none of their
+   * announcements, titles, or report-run bookkeeping. The coordinator's work gate defers the
+   * armed check to the task's settle frame; no settle frame, the work watch escalates.
+   */
+  private notifyWokenRunSettled(runStartedAt: number | null, finishedAt: number, backgroundWorkStarted: boolean): void {
+    try {
+      this.onWokenRunSettled?.(
+        this.sessionId,
+        withRunSpan(this.lastRunOutcome, runStartedAt, finishedAt),
+        this.localRunRequestedAt,
+        backgroundWorkStarted,
+      );
+    } catch (error) {
+      console.error("[pi-web] the woken run's supervision arm failed:", error instanceof Error ? error.message : error);
+    }
+  }
   private noteConversationQuiet(): void {
     try {
       this.onConversationQuiet?.(this.sessionId);
@@ -6763,6 +6795,29 @@ export async function startRpcSession(
           console.error("[pi-web] failed to announce the finished run:", error instanceof Error ? error.message : error);
         });
       },
+      ...(canRevive
+        ? {
+            // The wake branch's early return means the run a finished task woke never reaches the
+            // completion listeners above, and used to be invisible to supervision: a worker ending
+            // its last turn with a background build running owed nothing and the supervisor never
+            // asked (the 01a27b67 report). Same facts, same gate, no announcements — the arm the
+            // wake branch owes, and the coordinator's work gate defers it to the task's settle
+            // frame (lib/agent-supervisor.ts).
+            onWokenRunSettled: (
+              _completedSessionId: string,
+              outcome: AgentRunOutcome,
+              _requestedAt: number,
+              backgroundWorkStarted: boolean,
+            ) => {
+              noteSupervisedRunEnd({
+                host: supervisorHost,
+                outcome: outcome.status,
+                backgroundWorkStarted,
+                assistantText: supervisorHost.assistantText(),
+              });
+            },
+          }
+        : {}),
       onConversationQuiet: () => {
         // The conversation reached a moment where it can take a prompt: the prompt's admission
         // released, a compaction ended, or the turn a finished task woke ended and started nothing
