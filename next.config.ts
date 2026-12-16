@@ -24,11 +24,20 @@ const devDistDir = process.env.NODE_ENV === "development"
 // lib/lookbehind-regex-compat.test.mjs fails when a new one ships unrewritten.
 const gfmAutolinkEmailLoader = join(configDir, "lib/gfm-autolink-email-loader.cjs");
 
+// The dev launcher resolves this from `tailscale status --json` for the
+// current machine. Never pin a tailnet hostname to a checkout: tailnet names
+// change when the account or tailnet changes.
+const reportedTailscaleHostname = process.env.PI_WEB_TAILSCALE_HOSTNAME?.trim().replace(/\.$/, "").toLowerCase();
+const tailscaleDevOrigin = reportedTailscaleHostname
+  && /^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\.ts\.net$/.test(reportedTailscaleHostname)
+  ? reportedTailscaleHostname
+  : undefined;
+
 console.log(
   '[next.config.ts] LOADED:',
   process.cwd(),
-  'allowedDevOrigins:',
-  ['macb00kpr0m4.taila0e40f.ts.net']
+  'tailscaleDevOrigin:',
+  tailscaleDevOrigin ?? '(not available)'
 );
 
 const nextConfig: NextConfig = {
@@ -228,10 +237,8 @@ const nextConfig: NextConfig = {
     "172.31.*.*",
     "192.168.*.*",
 
-    // Because:
-    //        ⚠ Blocked cross-origin request to Next.js dev resource /_next/hmr from "macb00kpr0m4.taila0e40f.ts.net". Cross-origin access to Next.js dev resources is blocked by default for safety.
-    // So now add this to allow this host in development, then I can access the dev server from my other machine via Tailscale.
-    'macb00kpr0m4.taila0e40f.ts.net',
+    // MagicDNS hostname discovered at launch from the local Tailscale client.
+    ...(tailscaleDevOrigin ? [tailscaleDevOrigin] : []),
   ],
   async headers() {
     return [
