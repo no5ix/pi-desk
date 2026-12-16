@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { errorResponse, rejectUnsafeWrite, toTaskView } from "@/lib/scheduled-tasks/api";
 import { emitScheduledTaskEvent } from "@/lib/scheduled-tasks";
 import { applyTaskPatch } from "@/lib/scheduled-tasks/task-input";
-import { deleteTask, getTask, mutateTasks } from "@/lib/scheduled-tasks/store";
+import { deleteTask, getTask, updateTaskIfIdle, isTaskRunActiveError } from "@/lib/scheduled-tasks/store";
 
 export const dynamic = "force-dynamic";
 
@@ -27,18 +27,17 @@ export async function PATCH(req: Request, { params }: Params) {
   try {
     const body: unknown = await req.json();
     const now = new Date();
-    const updated = mutateTasks((tasks) => {
-      const index = tasks.findIndex((task) => task.id === id);
-      if (index === -1) return { tasks, result: undefined };
-      const others = tasks.filter((_, position) => position !== index).map((task) => task.name);
-      const next = [...tasks];
-      next[index] = applyTaskPatch(tasks[index], body, { now, otherNames: others });
-      return { tasks: next, result: next[index] };
+    const updated = updateTaskIfIdle(id, (task, tasks) => {
+      const others = tasks.filter((other) => other.id !== id).map((other) => other.name);
+      return applyTaskPatch(task, body, { now, otherNames: others });
     });
     if (!updated) return NextResponse.json({ error: "Task not found" }, { status: 404 });
     emitScheduledTaskEvent({ type: "task_changed", taskId: id });
     return NextResponse.json({ task: toTaskView(updated, now) });
   } catch (error) {
+    if (isTaskRunActiveError(error)) {
+      return NextResponse.json({ error: error.message, code: "already_running" }, { status: 409 });
+    }
     return errorResponse(error);
   }
 }
@@ -58,6 +57,9 @@ export async function DELETE(req: Request, { params }: Params) {
     emitScheduledTaskEvent({ type: "task_changed", taskId: id });
     return NextResponse.json({ success: true });
   } catch (error) {
+    if (isTaskRunActiveError(error)) {
+      return NextResponse.json({ error: error.message, code: "already_running" }, { status: 409 });
+    }
     return errorResponse(error);
   }
 }

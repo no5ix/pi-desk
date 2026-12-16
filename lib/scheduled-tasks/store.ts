@@ -50,24 +50,67 @@ function withStoreLock<T>(agentDir: string, action: () => T): T {
   }
 }
 
-/** Exclusive task-level claim shared by manual and scheduled runs. */
-export function claimTaskRun(taskId: string, runId: string, agentDir = getAgentDir()): boolean {
+export class TaskRunActiveError extends Error {
+  constructor() {
+    super("This task cannot be changed while its run is starting or active");
+    this.name = "TaskRunActiveError";
+  }
+}
+
+export function isTaskRunActiveError(error: unknown): error is TaskRunActiveError {
+  return Boolean(error && typeof error === "object" && (error as { name?: unknown }).name === "TaskRunActiveError");
+}
+
+/** Called only while the store lock is held. A live claim protects the run/mutation boundary. */
+function taskRunIsActiveLocked(taskId: string, agentDir: string): boolean {
+  const path = join(scheduledTasksDir(agentDir), "active", `${taskId}.lock`);
+  try {
+    const current = JSON.parse(readFileSync(path, "utf8")) as { pid?: unknown; runId?: unknown; createdAt?: unknown };
+    const prior = typeof current.runId === "string" ? readRuns(agentDir, taskId).find((run) => run.runId === current.runId) : undefined;
+    const age = typeof current.createdAt === "number" ? Date.now() - current.createdAt : 0;
+    if (typeof current.pid === "number" && isPidAlive(current.pid) && (prior ? prior.status === "running" : age < 30_000)) return true;
+    unlinkSync(path);
+  } catch {
+    try { rmSync(path, { force: true }); } catch { /* already gone */ }
+  }
+  return false;
+}
+
+/** Atomically claim the task, append its run record and consume a one-time schedule. */
+export function claimTaskRun(
+  taskId: string,
+  runId: string,
+  agentDir = getAgentDir(),
+  runRecord?: ScheduledRun,
+): boolean {
   if (!UUID_PATTERN.test(taskId) || !UUID_PATTERN.test(runId)) return false;
+  if (runRecord && (runRecord.runId !== runId || runRecord.taskId !== taskId)) return false;
   return withStoreLock(agentDir, () => {
-    const dir = join(scheduledTasksDir(agentDir), "active"); mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const dir = join(scheduledTasksDir(agentDir), "active");
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
     const path = join(dir, `${taskId}.lock`);
-    try { writeFileSync(path, JSON.stringify({ pid: process.pid, runId, createdAt: Date.now() }), { flag: "wx", mode: 0o600 }); return true; }
-    catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      try { const current = JSON.parse(readFileSync(path, "utf8")) as { pid?: unknown; runId?: unknown; createdAt?: unknown };
-        if (typeof current.pid === "number" && isPidAlive(current.pid)) {
-          const prior = typeof current.runId === "string" ? getRun(taskId, current.runId, agentDir) : undefined;
-          const age = typeof current.createdAt === "number" ? Date.now() - current.createdAt : 0;
-          if (prior?.status === "running" || age < 30_000) return false;
-        } }
-      catch { /* malformed claim can be recovered while holding the store lock */ }
-      try { unlinkSync(path); } catch { return false; }
-      try { writeFileSync(path, JSON.stringify({ pid: process.pid, runId, createdAt: Date.now() }), { flag: "wx", mode: 0o600 }); return true; } catch { return false; }
+    if (taskRunIsActiveLocked(taskId, agentDir)) return false;
+    const taskPath = scheduledTasksFile(agentDir);
+    const stored = runRecord ? readStored(taskPath) : null;
+    const index = runRecord ? stored!.tasks.findIndex((task) => task.id === taskId) : -1;
+    if (runRecord && index < 0) return false;
+    const previousRuns = runRecord ? readRuns(agentDir, taskId) : [];
+    try {
+      writeFileSync(path, JSON.stringify({ pid: process.pid, runId, createdAt: Date.now() }), { flag: "wx", mode: 0o600 });
+      if (runRecord) {
+        const nextTasks = [...stored!.tasks];
+        if (nextTasks[index].schedule.kind === "once") nextTasks[index] = { ...nextTasks[index], enabled: false };
+        writeStored(taskPath, { ...stored!, tasks: nextTasks });
+        writeRuns(agentDir, taskId, [...previousRuns, runRecord]);
+      }
+      return true;
+    } catch (error) {
+      try { rmSync(path, { force: true }); } catch { /* best effort rollback */ }
+      if (runRecord) {
+        try { writeStored(taskPath, stored!); writeRuns(agentDir, taskId, previousRuns); }
+        catch { /* preserve the original failure */ }
+      }
+      throw error;
     }
   });
 }
@@ -197,8 +240,28 @@ export function updateTask(
   }, agentDir);
 }
 
+/** Update a task only if no run has claimed it; the check and write share the run-claim lock. */
+export function updateTaskIfIdle(
+  id: string,
+  change: (task: ScheduledTask, tasks: readonly ScheduledTask[]) => ScheduledTask,
+  agentDir = getAgentDir(),
+): ScheduledTask | undefined {
+  return withStoreLock(agentDir, () => {
+    const path = scheduledTasksFile(agentDir);
+    const stored = readStored(path);
+    const index = stored.tasks.findIndex((task) => task.id === id);
+    if (index === -1) return undefined;
+    if (taskRunIsActiveLocked(id, agentDir)) throw new TaskRunActiveError();
+    const next = [...stored.tasks];
+    next[index] = change(stored.tasks[index], stored.tasks);
+    writeStored(path, { ...stored, tasks: next });
+    return next[index];
+  });
+}
+
 export function deleteTask(id: string, options: { removeRuns?: boolean } = {}, agentDir = getAgentDir()): boolean {
   return withStoreLock(agentDir, () => {
+    if (taskRunIsActiveLocked(id, agentDir)) throw new TaskRunActiveError();
     const path = scheduledTasksFile(agentDir);
     const stored = readStored(path);
     const next = stored.tasks.filter((task) => task.id !== id);

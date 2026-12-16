@@ -404,6 +404,13 @@ export function SendLaterPendingCard({
   const setBusyAction = (action: "send" | "edit" | "cancel" | "time", running: boolean) =>
     setBusy((prev) => (prev[action] === running ? prev : { ...prev, [action]: running }));
   const [error, setError] = useState<string | null>(null);
+  const sendInFlightRef = useRef(false);
+  const [runAccepted, setRunAccepted] = useState(task.lastRun?.status === "running");
+  const actionsLocked = busy.send || runAccepted || task.lastRun?.status === "running";
+  const mutationLocked = actionsLocked || busy.edit || busy.cancel || busy.time;
+  useEffect(() => {
+    setRunAccepted(task.lastRun?.status === "running");
+  }, [task.lastRun?.runId, task.lastRun?.status]);
   // The pill is a control on this row as it is in the composer: pressing it opens the moment's own
   // `datetime-local` field, so the reader moves the wait without taking the prompt back out of the
   // conversation. The open field keeps its own clock — a moment read against the minute the row was
@@ -425,6 +432,7 @@ export function SendLaterPendingCard({
   const { text, files } = splitAttachedFiles(task.prompt);
 
   async function cancel() {
+    if (sendInFlightRef.current || mutationLocked) return;
     setBusyAction("cancel", true);
     setError(null);
     try {
@@ -451,10 +459,13 @@ export function SendLaterPendingCard({
    * happens". The run's own sentence is shown here, and the row stays: the prompt is still waiting.
    */
   async function sendNow() {
+    if (sendInFlightRef.current || mutationLocked) return;
+    sendInFlightRef.current = true;
     setBusyAction("send", true);
     setError(null);
     try {
       const { run } = await scheduledApi.run(task.id);
+      setRunAccepted(run.status === "running");
       await refreshScheduledTasks();
       const settled = run.status !== "running";
       if (!run.sessionId && settled) {
@@ -465,6 +476,7 @@ export function SendLaterPendingCard({
     } catch (caught) {
       setError(t("chat.sendLaterPendingSendNowFailed", { error: errorMessage(caught) }));
     } finally {
+      sendInFlightRef.current = false;
       setBusyAction("send", false);
     }
   }
@@ -475,7 +487,7 @@ export function SendLaterPendingCard({
    * was deleted before the box took it has no home at all.
    */
   async function edit() {
-    if (!onEdit) return;
+    if (!onEdit || sendInFlightRef.current || mutationLocked) return;
     setBusyAction("edit", true);
     setError(null);
     if (!onEdit(task)) {
@@ -506,6 +518,7 @@ export function SendLaterPendingCard({
   const queuedRef = useRef<number | null>(null);
 
   async function saveTime(atMs: number) {
+    if (sendInFlightRef.current || actionsLocked || busy.edit || busy.cancel) return;
     queuedRef.current = atMs;
     if (savingRef.current) return;
     savingRef.current = true;
@@ -531,7 +544,7 @@ export function SendLaterPendingCard({
 
   /** The pill opens the field on the moment it wears, and closes it; opening moves focus into it. */
   function togglePicker() {
-    if (!canReschedule) return;
+    if (!canReschedule || sendInFlightRef.current || actionsLocked || busy.edit || busy.cancel) return;
     if (picking) {
       setPicking(false);
       return;
@@ -574,6 +587,7 @@ export function SendLaterPendingCard({
             type="button"
             className="composer-send-later-pill send-later-pending-pill"
             onClick={togglePicker}
+            disabled={actionsLocked || busy.edit || busy.cancel}
             aria-expanded={picking}
             title={`${label} · ${formatSendLaterRelative(at!)} · ${t("chat.sendLaterChange")}`}
             aria-label={`${t("chat.sendLaterAt")} ${label}`}
@@ -592,7 +606,7 @@ export function SendLaterPendingCard({
         <SendLaterIconButton
           onClick={() => void sendNow()}
           label={t("chat.sendLaterPendingSendNow")}
-          disabled={busy.send}
+          disabled={mutationLocked}
         >
           <SendNowIcon />
         </SendLaterIconButton>
@@ -600,7 +614,7 @@ export function SendLaterPendingCard({
           <SendLaterIconButton
             onClick={() => void edit()}
             label={t("chat.sendLaterPendingEdit")}
-            disabled={busy.edit}
+            disabled={mutationLocked}
           >
             <EditPromptIcon />
           </SendLaterIconButton>
@@ -608,7 +622,7 @@ export function SendLaterPendingCard({
         <SendLaterClearButton
           onClick={() => void cancel()}
           label={t("chat.sendLaterPendingCancel")}
-          disabled={busy.cancel}
+          disabled={mutationLocked}
         />
       </div>
       {picking && canReschedule && (
@@ -641,6 +655,7 @@ export function SendLaterPendingCard({
             className="composer-send-later-input"
             type="datetime-local"
             value={field}
+            disabled={actionsLocked}
             // The platform refuses the moment the app will refuse: `min` is the earliest instant
             // the scheduler still treats as a future one, so a past value never leaves the field.
             min={toSendLaterInputValue(now + SEND_LATER_MIN_FUTURE_MS)}

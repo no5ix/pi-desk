@@ -770,6 +770,7 @@ interface SupervisionEntry {
    * queue of evaluations of the same unchanged state.
    */
   backgroundTaskWatch: SupervisorWorkWatch<SupervisorBackgroundTaskFacts> | null;
+  backgroundTaskReadSequence?: number;
   /** The reader's "No report from a Subagent" watch, in the same shape. */
   subagentWatch: SupervisorWorkWatch<SupervisorSubagentFacts> | null;
   /** Independent watchdog clocks keyed by child session id. */
@@ -819,6 +820,7 @@ function supervise(host: SupervisorHost): SupervisionEntry {
   const store = supervisionStore();
   const existing = store.sessions.get(host.sessionId);
   if (existing) {
+    existing.backgroundTaskReadSequence = (existing.backgroundTaskReadSequence ?? 0) + 1;
     existing.host = host;
     // Hot reload can carry entries created by the previous module shape.
     existing.blockedTimer ??= null;
@@ -834,6 +836,7 @@ function supervise(host: SupervisorHost): SupervisionEntry {
     existing.pendingContinuation ??= null;
     existing.closing ??= false;
     existing.backgroundTaskWatch ??= null;
+    existing.backgroundTaskReadSequence ??= 0;
     existing.subagentWatch ??= null;
     existing.subagentWatches ??= new Map();
     existing.runEnds ??= 0;
@@ -847,7 +850,7 @@ function supervise(host: SupervisorHost): SupervisionEntry {
     existing.reviveInFlight = false;
     return existing;
   }
-  const entry: SupervisionEntry = { host, owed: null, timer: null, followUpSending: false, blockedTimer: null, blockedAt: null, evaluatorRunning: false, blockedGeneration: 0, evaluationGeneration: 0, pendingEvaluations: [], evaluatorAttempts: 0, supervisorAborts: 0, workStops: 0, pendingContinuation: null, closing: false, backgroundTaskWatch: null, subagentWatch: null, subagentWatches: new Map(), runEnds: 0, continuationTimer: null };
+  const entry: SupervisionEntry = { host, owed: null, timer: null, followUpSending: false, blockedTimer: null, blockedAt: null, evaluatorRunning: false, blockedGeneration: 0, evaluationGeneration: 0, pendingEvaluations: [], evaluatorAttempts: 0, supervisorAborts: 0, workStops: 0, pendingContinuation: null, closing: false, backgroundTaskWatch: null, backgroundTaskReadSequence: 0, subagentWatch: null, subagentWatches: new Map(), runEnds: 0, continuationTimer: null };
   store.sessions.set(host.sessionId, entry);
   while (store.sessions.size > MAX_SUPERVISED_SESSIONS) {
     const oldest = store.sessions.keys().next().value as string | undefined;
@@ -1922,6 +1925,7 @@ interface SupervisorWorkWatch<Facts> {
   facts: Facts | null;
   /** True once this silence has crossed the threshold: one evaluator per silence, never one per tick. */
   escalated: boolean;
+  observationSequence?: number;
   timer: SupervisorTimer | null;
 }
 
@@ -1956,6 +1960,7 @@ export function backgroundTaskProgressSignature(facts: SupervisorBackgroundTaskF
 
 function cancelWorkWatch(entry: SupervisionEntry, key: "backgroundTaskWatch" | "subagentWatch"): void {
   const watch = key === "backgroundTaskWatch" ? entry.backgroundTaskWatch : entry.subagentWatch;
+  if (key === "backgroundTaskWatch") entry.backgroundTaskReadSequence = (entry.backgroundTaskReadSequence ?? 0) + 1;
   watch?.timer?.cancel();
   if (key === "backgroundTaskWatch") entry.backgroundTaskWatch = null;
   else entry.subagentWatch = null;
@@ -2074,8 +2079,10 @@ function noteWorkObservation<Facts>(
     signature,
     facts,
     escalated: false,
+    observationSequence: 0,
     timer: null,
   };
+  current.observationSequence = (current.observationSequence ?? 0) + 1;
   if (signature !== current.signature) {
     discardQueuedWorkEvaluation(entry, source.key);
     current.signature = signature;
@@ -2124,16 +2131,24 @@ async function recheckWorkWatch<Facts>(
 ): Promise<void> {
   const watch = source.get(entry);
   if (!watch) return;
-  const short = shortSession(entry.host.sessionId);
+  const observationSequence = watch.observationSequence ?? 0;
+  const sessionId = entry.host.sessionId;
+  const backgroundReadSequence = source.key === "backgroundTaskWatch"
+    ? (entry.backgroundTaskReadSequence = (entry.backgroundTaskReadSequence ?? 0) + 1)
+    : null;
+  const short = shortSession(sessionId);
   // The entry this tick acts on, by session id: the wrapper a watch was armed for can be released and
   // reopened while the work keeps running, and what a conversation is waiting on is its own business.
-  const live = supervisionStore().sessions.get(entry.host.sessionId) ?? entry;
   let facts: Facts | null = null;
   try {
-    facts = await Promise.resolve(source.read(live.host));
+    facts = await Promise.resolve(source.read(entry.host));
   } catch (error) {
     env.log(`[supervisor] ${short}: the ${source.key === "backgroundTaskWatch" ? "background-task" : "subagent"} watch could not read the work: ${error instanceof Error ? error.message : String(error)}`);
   }
+  const live = supervisionStore().sessions.get(sessionId) ?? entry;
+  const current = source.get(live);
+  if (current !== watch || (current.observationSequence ?? 0) !== observationSequence) return;
+  if (backgroundReadSequence !== null && live.backgroundTaskReadSequence !== backgroundReadSequence) return;
   noteWorkObservation(live, env, source, facts ?? watch.facts);
 }
 
@@ -2167,9 +2182,11 @@ function escalateWorkWatch<Facts>(
 function armWorkWatches(entry: SupervisionEntry, env: SupervisorEnv): void {
   const sessionId = entry.host.sessionId;
   if (env.backgroundTaskNoProgressMs > 0 && entry.host.backgroundTaskProgress) {
+    const readSequence = entry.backgroundTaskReadSequence = (entry.backgroundTaskReadSequence ?? 0) + 1;
     void Promise.resolve(entry.host.backgroundTaskProgress())
       .then((facts) => {
         const live = supervisionStore().sessions.get(sessionId) ?? entry;
+        if (live.backgroundTaskReadSequence !== readSequence) return;
         noteWorkObservation(live, env, BACKGROUND_TASK_WATCH, facts ?? null);
       })
       .catch((error: unknown) => env.log(`[supervisor] ${shortSession(sessionId)}: the background-task watch could not read the task manager: ${error instanceof Error ? error.message : String(error)}`));
@@ -2194,6 +2211,7 @@ export function noteSupervisedBackgroundTaskProgress(
 ): void {
   const entry = supervisionStore().sessions.get(sessionId);
   if (!entry) return;
+  entry.backgroundTaskReadSequence = (entry.backgroundTaskReadSequence ?? 0) + 1;
   noteWorkObservation(entry, resolveSupervisorEnv(overrides), BACKGROUND_TASK_WATCH, facts);
 }
 

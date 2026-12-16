@@ -195,7 +195,9 @@ export class Scheduler {
       started.done.catch(() => undefined);
     } catch (error) {
       if (isRunRejectedError(error) && error.code === "already_running") {
-        this.recordSkipped(claimed, decision.scheduledFor, "overlap", decision.skippedSlots);
+        if (!this.hasLiveRun(claimed.id)) {
+          this.recordSkipped(claimed, decision.scheduledFor, "overlap", decision.skippedSlots);
+        }
         return;
       }
       throw error;
@@ -278,17 +280,9 @@ export class Scheduler {
 
   /** Start a run now, whatever the schedule says. */
   async runNow(taskId: string): Promise<StartedRun> {
-    // Take the lease if the lease is free (`tick()`), because the process that ticks is the process
-    // that counts this run against the task's overlap and concurrency rules. Do not *require* it.
-    // The lease is one process's claim on the whole schedule; the exclusivity a manual run needs is
-    // per task, and that lives in the shared store: `claimTaskRun()` is an exclusive create with
-    // exactly one winner across processes, `hasLiveRun()` refuses a run that would overlap one a live
-    // process is mid-run on, and `deliveredTargetRun()` refuses a Send Later whose prompt already
-    // reached its conversation. Measured failure: a Send Later row's "Send it now" answered
-    // "Another live process owns the scheduler lease" whenever the lease sat with a process the page
-    // cannot reach (the desktop app's own web server, a runtime from another checkout), so the reader
-    // who pressed the arrow had no way at all to send a prompt sitting in front of them.
-    await this.tick();
+    // Claim the task before ticking: a tick at this boundary can consume the due one-time slot and
+    // start the scheduled run just as the reader presses Send Now. The shared task-run claim below
+    // arbitrates with every scheduler process; only one path can deliver the prompt.
     const task = getTask(taskId, this.agentDir);
     if (!task) throw new RunRejectedError("not_found", "Task not found");
     if (this.hasLiveRun(taskId)) throw new RunRejectedError("already_running", "This task is already running");
@@ -326,9 +320,6 @@ export class Scheduler {
   ): { done: Promise<ScheduledRun>; sessionKnown: Promise<ScheduledRun> } {
     const runId = randomUUID();
     const startedAt = this.clock().toISOString();
-    if (!claimTaskRun(task.id, runId, this.agentDir)) {
-      throw new RunRejectedError("already_running", "This task is already running in another process");
-    }
     const record: ScheduledRun = {
       runId,
       taskId: task.id,
@@ -339,31 +330,35 @@ export class Scheduler {
       ...(info.skippedSlots ? { skippedSlots: info.skippedSlots } : {}),
       pid: this.pid,
     };
-    try { appendRun(record, this.agentDir); }
-    catch (error) { releaseTaskRun(task.id, runId, this.agentDir); throw error; }
+    if (!claimTaskRun(task.id, runId, this.agentDir, record)) {
+      if (!getTask(task.id, this.agentDir)) throw new RunRejectedError("not_found", "Task not found");
+      throw new RunRejectedError("already_running", "This task is already running in another process");
+    }
+    const claimedTask = getTask(task.id, this.agentDir) ?? task;
+    emitScheduledTaskEvent({ type: "task_changed", taskId: task.id });
 
     let announce!: (run: ScheduledRun) => void;
     const sessionKnown = new Promise<ScheduledRun>((resolve) => { announce = resolve; });
 
     const done = (async (): Promise<ScheduledRun> => {
       let outcome: RunOutcome;
-      if (!existsSync(task.cwd) || !statSync(task.cwd).isDirectory()) {
+      if (!existsSync(claimedTask.cwd) || !statSync(claimedTask.cwd).isDirectory()) {
         outcome = {
           status: "failed",
-          error: `Directory does not exist: ${task.cwd}`,
+          error: `Directory does not exist: ${claimedTask.cwd}`,
           errorCode: "cwd-missing",
-          errorParams: { path: task.cwd },
+          errorParams: { path: claimedTask.cwd },
           countsAsFailure: true,
         };
       } else {
-        outcome = await executeRun(task, { runId, trigger: info.trigger, scheduledFor: info.scheduledFor }, this.options.runnerDeps, (sessionId) => {
+        outcome = await executeRun(claimedTask, { runId, trigger: info.trigger, scheduledFor: info.scheduledFor }, this.options.runnerDeps, (sessionId) => {
           const withSession = updateRun(task.id, runId, (run) => ({ ...run, sessionId, promptAccepted: true }), this.agentDir) ?? { ...record, sessionId, promptAccepted: true };
           emitScheduledTaskEvent({ type: "run_started", taskId: task.id, taskName: task.name, runId, sessionId, trigger: info.trigger });
           announce(withSession);
         }, () => {
           // The session stays open, so the user can open it from the page and answer.
           const sessionId = listRuns(task.id, this.agentDir).find((run) => run.runId === runId)?.sessionId;
-          emitScheduledTaskEvent({ type: "run_attention", taskId: task.id, taskName: task.name, runId, ...(sessionId ? { sessionId } : {}) });
+          emitScheduledTaskEvent({ type: "run_attention", taskId: claimedTask.id, taskName: claimedTask.name, runId, ...(sessionId ? { sessionId } : {}) });
         });
       }
       const finished = updateRun(task.id, runId, (run) => ({
