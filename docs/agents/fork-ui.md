@@ -734,7 +734,15 @@ menu is never wider than the box. Vertically the same rule runs the other way, i
 module (`getVisibleTopBoundary`, `getTopbarBoundary`, `getUpwardMenuMaxHeight`, #63): an upward
 menu is capped to the space between its anchor and the boundary above it — the top of every
 ancestor that clips vertically, and the app topbar's bottom edge, which is a sibling of the chat
-column and is drawn above it.
+column and is drawn above it. The side is measured, not assumed: the composer of a prompt's own
+row ("Edit from here") sits wherever that prompt is in the list, so for a prompt at the top the
+room above is a sliver and the hub opens as an unreachable strip. The composer's `+` panel
+measures both sides (`getVisibleBottomBoundary`, `getDownwardMenuMaxHeight`) and
+`chooseMenuVerticalPlacement()` hangs the panel **below** the `+` when the panel cannot fit above
+and the side below has more room (`composerMenuPanelCapPx` is the panel's own cap as a number);
+the dock and the phone have nothing under the card, so they never flip. The choice is live: the
+panel re-measures on scroll, so the same row's panel flips back up as the reader scrolls the row
+toward the middle of the list.
 All of it lives in `lib/composer-panel-placement.ts` (`composerPanelBounds`,
 `placeComposerPanel`, `composerPanelAnchoring` — null when nothing can be measured, so a
 server render keeps the plain `right: 0` / `left: 0`), and the menus pass their width

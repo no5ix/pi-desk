@@ -401,6 +401,17 @@ reboot, and it is the process that runs the conversations a task starts. So a cr
   the lease sat with a process the page cannot reach (the desktop app's own web server, a runtime from
   another checkout) — the reader had no way at all to send the prompt in front of them. The lease still
   gates a **scheduled** tick, and `takeover()` keeps its refusal with the owner's pid in it.
+- **A Send Later sent early retires its task.** The task-run claim switches a `once` task off at
+  the press (store `claimTaskRun`), so "**Send it now**" *is* the prompt's arrival and
+  `schedule.at` sends nothing later — the report "even if I send now, the timer didn't stop, the
+  message would still be sent when the timer is up". The claim switch must not eat a prompt that
+  was never sent: when the run reaches no accepted prompt (the target could not be opened, the
+  send was rejected, the session never started), `rearmUndeliveredOnceTask()` puts the moment back
+  on the clock, so the waiting card and the Scheduled row keep describing a prompt that will still
+  be sent and the page's **Run now** stays a real retry knob. A run whose prompt was accepted
+  (`promptAccepted`) is an arrival — the same test the waiting card reads
+  (`sendLaterPromptArrived`) — and keeps the task retired. Moving a finished one-time task's
+  schedule re-arms it on purpose (`task-input.ts`, the `finishedOnce` rule).
 - **The fallback clock releases the lease when it stops.** A web scheduler that stops ticking while still
   holding the lease strands the schedule for the whole takeover window (90 s) after the runtime comes
   back, which a user reads as "the task did not fire". `applyRule` stops it with `stopScheduler()`.

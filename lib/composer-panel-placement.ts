@@ -230,6 +230,81 @@ export function upwardMenuMaxHeightCss(
   if (space == null) return panelCap;
   return `min(${panelCap}, ${Math.max(0, Math.floor(space))}px)`;
 }
+/**
+ * The `maxHeight` for a panel that grows down: the same rule as `upwardMenuMaxHeightCss`
+ * (the measured room is a limit, never a floor), named for the side so callers read plainly.
+ */
+export function downwardMenuMaxHeightCss(
+  space: number | null,
+  panelCap = "min(60vh, 420px)",
+): string {
+  return upwardMenuMaxHeightCss(space, panelCap);
+}
+/**
+ * The bottom edge a composer menu can paint at: the visual viewport (the keyboard shrinks
+ * it) and the inner bottom of every ancestor that clips vertically — the chat column, and
+ * for the composer in a prompt's row the scroll viewport of the transcript, which is the
+ * box that clips a downward menu. The mirror of `getVisibleTopBoundary`, without the
+ * topbar: only chrome below the menu bounds it from below.
+ */
+export function getVisibleBottomBoundary(element: HTMLElement): number {
+  const viewport = window.visualViewport;
+  let visibleBottom = viewport
+    ? viewport.offsetTop + viewport.height
+    : window.innerHeight;
+  for (let parent = element.parentElement; parent; parent = parent.parentElement) {
+    const overflowY = window.getComputedStyle(parent).overflowY;
+    if (overflowY === "auto" || overflowY === "scroll" || overflowY === "hidden" || overflowY === "clip") {
+      const rect = parent.getBoundingClientRect();
+      // The inner box's bottom: under it sit the bottom border and a horizontal scrollbar,
+      // the same inset `clientTop` names from above.
+      const inset = rect.bottom - rect.top - parent.clientHeight - parent.clientTop;
+      visibleBottom = Math.min(visibleBottom, rect.bottom - inset);
+    }
+  }
+  return visibleBottom;
+}
+/** The space kept between a downward menu's bottom edge and whatever bounds it from below. */
+export const DOWNWARD_MENU_GAP = 8;
+/**
+ * The height a menu that grows down from `menuTop` may take: the distance down to
+ * `visibleBottom`, less the gap. A limit, never a floor, exactly as above.
+ */
+export function getDownwardMenuMaxHeight(
+  menuTop: number,
+  visibleBottom: number,
+  gap = DOWNWARD_MENU_GAP,
+): number {
+  return Math.max(0, Math.floor(visibleBottom - menuTop - gap));
+}
+/**
+ * The side an opening composer menu shows on, measured: the panel's cap and the room on
+ * each side of its anchor.
+ *
+ * Every composer menu hangs above the control that opened it, and that is right for the
+ * dock (the chat's foot is under the composer). The composer of a prompt's own row ("Edit
+ * from here") sits wherever that prompt is in the list: for a prompt at the top, the room
+ * above is a sliver, and a panel capped to a sliver is the blocked menu. When the room
+ * above cannot fit the panel and the room below is larger, the menu opens **downward**,
+ * hung from the control's bottom edge and capped by `getDownwardMenuMaxHeight`. When
+ * neither side fits, the larger side keeps the panel with its own scroll.
+ */
+export function chooseMenuVerticalPlacement(
+  roomAbove: number,
+  roomBelow: number,
+  desiredHeight: number,
+): "up" | "down" {
+  if (roomAbove >= desiredHeight) return "up";
+  return roomBelow > roomAbove ? "down" : "up";
+}
+/**
+ * The panel's own cap (`min(60vh, 420px)`) as pixels, so the side can be chosen by
+ * comparison with measured rooms. The `vh` half is asked of the visual viewport, the short
+ * one on a phone.
+ */
+export function composerMenuPanelCapPx(viewportHeight: number): number {
+  return Math.min(420, Math.floor(0.6 * viewportHeight));
+}
 
 /** A box in viewport CSS pixels, as a DOM rectangle reports it. */
 interface Rect {

@@ -297,7 +297,34 @@ export class Scheduler {
     }
     const started = this.begin(task, { trigger: "manual" });
     const run = await started.sessionKnown;
-    return { run, done: started.done };
+    const done = started.done.then((finished) => {
+      this.rearmUndeliveredOnceTask(task, finished);
+      return finished;
+    });
+    return { run, done };
+  }
+
+  /**
+   * A manual run of a one-time task switches the task off at the press (the store's
+   * `claimTaskRun` writes `enabled: false` with the claim), so "**Send it now**" *is* the
+   * prompt's arrival and `schedule.at` sends nothing later — the report "even if I send now,
+   * the timer didn't stop, the message would still be sent when the timer is up". That claim
+   * switch must not eat a prompt that was never sent: when the run reached no accepted prompt
+   * (the target could not be opened, the send was rejected, the session never started) the
+   * moment re-arms, so the waiting card and the Scheduled row keep describing a prompt that
+   * will still be sent, and the page's **Run now** stays a real retry knob. A run whose prompt
+   * was accepted (`promptAccepted`) is an arrival — the same test the waiting card reads
+   * (`sendLaterPromptArrived`) — and keeps the task retired. A task auto-paused for its five
+   * consecutive failures is not switched back on by a press.
+   */
+  private rearmUndeliveredOnceTask(task: ScheduledTask, run: ScheduledRun): void {
+    if (task.schedule.kind !== "once" || run.promptAccepted === true) return;
+    updateTask(task.id, (stored) => (
+      !stored.enabled && !stored.autoPausedReason && stored.schedule.kind === "once"
+        ? { ...stored, enabled: true, updatedAt: this.clock().toISOString() }
+        : stored
+    ), this.agentDir);
+    emitScheduledTaskEvent({ type: "task_changed", taskId: task.id });
   }
 
   /**
