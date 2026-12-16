@@ -131,12 +131,9 @@ try {
   const hostname = await resolveTailscaleDevHostname();
   if (hostname) env.PI_WEB_TAILSCALE_HOSTNAME = hostname;
   else delete env.PI_WEB_TAILSCALE_HOSTNAME;
-} catch (error) {
+} catch {
+  // Keep local development working if the optional resolver is unavailable.
   delete env.PI_WEB_TAILSCALE_HOSTNAME;
-  console.warn(
-    "[pi-web] could not resolve the Tailscale dev origin; continuing without it:",
-    error instanceof Error ? error.message : error,
-  );
 }
 
 // The server's own log on disk, opened before the child exists so a spawn failure is written
