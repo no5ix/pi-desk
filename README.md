@@ -259,7 +259,7 @@ Code in the root of this repository is under the MIT License in [`LICENSE`](./LI
 
 
 
-# nosix - how to open it
+# nosix
 
 <!-- - Create a hardlink for custom.css to `/Users/lynx/.pi/agent/desktop`: run this command on the project root path `ln ./custom.css /Users/lynx/.pi/agent/desktop/custom.css` -->
 - web version (the AI agent will keep going even if you close the webpage, as long as the server is still up):
@@ -282,3 +282,55 @@ Code in the root of this repository is under the MIT License in [`LICENSE`](./LI
 - desktop version (the AI agent will stop if you close the desktop app): 
     - dev: `npm run desktop:dev`
 
+Plugins:
+- npm:pi-web-access
+- https://github.com/trotsky1997/pi-lsp-extension
+- npm: pi-peekaboo 
+- npm:context-mode 
+- npm:@ff-labs/pi-fff 
+- npm:@vndv/pi-codegraph 
+- npm:pi-background-tasks 
+- npm: pi-permission-modes
+
+MCPs:
+- agent-device
+- playwright
+- chrome-devtools
+
+Skills:
+modern-web-guidance 
+- SKILLS.SH 
+- nestis-code-audit 
+- nestjs-feature-audit 
+- nestjs-features-performance 
+- nestjs-professional-software-... 
+- domain-modeling 
+- expo-animation 
+- expo-design-system 
+- expo-native-ui 
+- expo-overview 
+- expo-project-structure 
+- expo-router
+- expo-u 
+- find-skills 
+- grill-me 
+- grill-with-docs 
+- grilling 
+- hyperframes 
+- hyperframes-cli 
+- hyperframes-registry 
+- i-have-adhd 
+- media-use 
+- modern-web-guidance 
+- ui-styling 
+- ui-ux-pro-max
+- ul-ux-pro-max 
+- Isp-configurator 
+- banner-design 
+- brand 
+- design 
+- design-system 
+- slides 
+- ctx-doctor 
+- ctx-stats 
+- ctx-upgrade
