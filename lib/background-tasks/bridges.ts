@@ -58,6 +58,8 @@ const BG_WATCH_MAX_PAGES = 5;
 /** Reads already under way, so a burst of change frames costs one task-registry round-trip. */
 const watchReads = new Map<string, Promise<SupervisorBackgroundTaskFacts | null>>();
 
+const freshCountReads = new Map<string, Promise<number | null>>();
+
 /**
  * What this conversation's background work looks like, in the shape the supervisor's work watch reads.
  *
@@ -202,6 +204,17 @@ export function attachBackgroundTasksBridge(
   const applyCounts = (facts: BgActivationFacts, observedAt: number): void => {
     const counts = facts.counts;
     if (facts.activationId === appliedWatermark.activationId && facts.revision < appliedWatermark.revision) return;
+    // The watermark only guards what it has seen: a late `subscribe` answer carries the
+    // activation's pre-change revision and counts, and with the watermark never written the
+    // guard matched nothing, so that answer landed after a `changed` frame carrying
+    // `running: 1` and erased the running mark the frame had recorded — the conversation
+    // lost its running count at the exact instants the announcer and the idle valve read it.
+    if (facts.activationId !== appliedWatermark.activationId) {
+      appliedWatermark.activationId = facts.activationId;
+      appliedWatermark.revision = facts.revision;
+    } else if (facts.revision > appliedWatermark.revision) {
+      appliedWatermark.revision = facts.revision;
+    }
     recordBackgroundTasksRunning(sessionId, {
       running: counts.running,
       unseenFailed: counts.unseenFailed,
@@ -265,8 +278,79 @@ export function attachBackgroundTasksBridge(
     }
     applyCounts(frame, frame.observedAt);
   });
+  scheduleLeaseRetries(sessionId, client);
   notify();
   return bridge;
+}
+
+/**
+ * A bridge that attached before its session's extensions activated can ask for the lease at
+ * the worst moment: the subscribe request lands on a bus whose extension is not answering,
+ * times out, and — with no `ready` frame behind it — is never asked again. That bridge is
+ * blind for the whole life of the conversation: no counts frames, no running mark, and a
+ * completion announcer reading "nothing running" for a conversation whose tasks are running.
+ * The bridge retries the eager lease on a bounded backoff until it has one, and the chain
+ * stops with the bridge.
+ */
+const LEASE_RETRY_DELAYS_MS = [1_000, 2_000, 5_000, 15_000, 30_000];
+
+function scheduleLeaseRetries(sessionId: string, client: BackgroundTaskHostClient): void {
+  let attempt = 0;
+  const step = (): void => {
+    if (registry().bridges.get(sessionId)?.client !== client) return;
+    if (client.getState().leased) return;
+    void client.ensureLease().then(() => {
+      if (registry().bridges.get(sessionId)?.client !== client) return;
+      if (client.getState().leased) return;
+      if (attempt >= LEASE_RETRY_DELAYS_MS.length) return;
+      const timer = setTimeout(step, LEASE_RETRY_DELAYS_MS[attempt]);
+      attempt += 1;
+      timer.unref?.();
+    });
+  };
+  step();
+}
+
+/**
+ * The direct registry read at the announcer's decision moments.
+ *
+ * The running index records what the change frames said. A bridge that leased late, a frame
+ * that never arrived, a lease answer that landed late — each leaves the cache saying "nothing
+ * running" while a task runs, and the announcer must not treat a cache-only verdict as
+ * permission to speak a run finished. This read asks the extension, re-records the index as
+ * it goes (the chip and the sidebar marks recover with it), and answers the count. It is a
+ * snapshot, not a change frame: it never plants a completion and never opens a quiet window —
+ * the frames stay the announcer's news channel.
+ *
+ * null says the read is impossible: no bridge, a closed activation, a timeout. The caller
+ * falls back to the cache, and the announcement never blocks on the answer.
+ */
+export function readBackgroundTaskCountsFresh(sessionId: string): Promise<number | null> {
+  const existing = freshCountReads.get(sessionId);
+  if (existing) return existing;
+  const read = readBackgroundTaskCountsFreshOnce(sessionId).finally(() => {
+    if (freshCountReads.get(sessionId) === read) freshCountReads.delete(sessionId);
+  });
+  freshCountReads.set(sessionId, read);
+  return read;
+}
+
+async function readBackgroundTaskCountsFreshOnce(sessionId: string): Promise<number | null> {
+  const bridge = registry().bridges.get(sessionId);
+  if (!bridge) return null;
+  const observedAt = Date.now();
+  try {
+    const result = await bridge.client.list({ limit: 1 });
+    recordBackgroundTasksRunning(sessionId, {
+      ...result.counts,
+      observedAt,
+      cwd: bridge.cwd,
+    });
+    noteSupervisedBackgroundTasks(sessionId, result.counts.running);
+    return result.counts.running;
+  } catch {
+    return null;
+  }
 }
 
 export function getBackgroundTasksBridge(sessionId: string): BackgroundTasksBridge | undefined {

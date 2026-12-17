@@ -64,7 +64,7 @@ import { supervisorNoticeMessage } from "./supervisor-notice.ts";
 import { computeLiveSessionTotalActiveMs } from "./session-timing";
 import { realPathOrResolved } from "./paths";
 import { getProjectTrustStatus, projectTrustReloadOptions } from "./project-trust";
-import { announceAttention, announceRunEnd, noteConversationRunSettled, noteConversationRunStart } from "./task-completion-server";
+import { announceAttention, announceRunEnd, noteComposerWorkPending, noteConversationRunSettled, noteConversationRunStart } from "./task-completion-server";
 import type { AgentRunOutcome, AgentTaskSnapshot } from "./types";
 import { errorMessage } from "./errors.ts";
 import { PRESET_READ_ONLY } from "./tool-presets";
@@ -189,7 +189,7 @@ export interface AgentEvent {
 }
 
 type EventListener = (event: AgentEvent) => void;
-type AgentRunCompleteListener = (sessionId: string, outcome: AgentRunOutcome, requestedAt: number, backgroundWorkStarted: boolean) => void;
+type AgentRunCompleteListener = (sessionId: string, outcome: AgentRunOutcome, requestedAt: number, backgroundWorkStarted: boolean, composerWorkPending?: boolean) => void;
 /**
  * A blocking extension dialog (select / confirm / input / editor / custom) is waiting for
  * the user. `requestId` is the dialog's own id: a dialog announces once, however often its
@@ -546,6 +546,16 @@ const RUN_STARTING_COMMANDS = new Set([
  * and it is the reason such a run is never announced on its own end (lib/task-completion-server.ts).
  */
 const BACKGROUND_TASK_TOOLS = new Set(["bg_run"]);
+/**
+ * Tasks the model starts from inside a script: a `codemode` script calls the extension's
+ * bg_run tool, and a `ctx_execute` with background: true keeps a shell command running after
+ * the call returns. Neither produces a tool event naming the background work — the wrapper's
+ * events say only "codemode" / "ctx_execute", and nested calls are never replayed — so the
+ * run that started one is marked by what the script asked for. It over-approximates on
+ * purpose: a script that names bg_run without starting a task defers this run's notice to the
+ * quiet window, which is the safe direction (the notice still arrives, never early).
+ */
+const CODEMODE_BG_RUN_MARK = "bg_run";
 
 export interface RpcSessionStartOptions {
   toolNames?: string[];
@@ -1662,6 +1672,9 @@ export class AgentSessionWrapper {
         // The announcer keeps a finished run whose conversation is still at work; a run starting is
         // that work going on, so a kept notice is not due until this one ends.
         if (!this.suppressCompletionNotifications) noteConversationRunStart(this.sessionId);
+        // A run that starts by claiming a queued prompt has no composer work "waiting" for it
+        // any more; the notice's held mark moves with the queue, not with the memory of it.
+        if (!this.suppressCompletionNotifications) noteComposerWorkPending(this.sessionId, this.composerQueue.snapshot().length > 0);
         // Cross-window liveness: idle → running must reach other windows'
         // sidebars through the running-events stream, not just this one's SSE.
         notifyRunningChange();
@@ -1698,8 +1711,22 @@ export class AgentSessionWrapper {
       // The run started a background task of its own: the announcer is told, because a run that
       // starts a task and answers two seconds later must not be announced as a finished job.
       const eventToolName = (event as { toolName?: unknown }).toolName;
-      if (typeof eventToolName === "string" && BACKGROUND_TASK_TOOLS.has(eventToolName)) {
-        this.runStartsBackgroundWork = true;
+      if (typeof eventToolName === "string") {
+        if (BACKGROUND_TASK_TOOLS.has(eventToolName)) {
+          this.runStartsBackgroundWork = true;
+        } else {
+          const scriptedArgs = (event as { args?: { code?: unknown; background?: unknown } }).args;
+          if (
+            eventToolName === "codemode"
+            && typeof scriptedArgs?.code === "string"
+            && scriptedArgs.code.includes(CODEMODE_BG_RUN_MARK)
+          ) {
+            this.runStartsBackgroundWork = true;
+          }
+          if (eventToolName === "ctx_execute" && scriptedArgs?.background === true) {
+            this.runStartsBackgroundWork = true;
+          }
+        }
       }
       if (IDLE_RESET_EVENT_TYPES.has(event.type)) this.resetIdleTimer();
       if (event.type === "compaction_end") {
@@ -1810,6 +1837,10 @@ export class AgentSessionWrapper {
     // this process never saw `agent_start` for has no span to say.
     const runStartedAt = this.runStartedAt;
     const backgroundWorkStarted = this.runStartsBackgroundWork;
+    // A run that ends with prompts still in the composer tray is not the end of the job: the
+    // tray's claim starts the next run within moments. "The task ended" said at that instant
+    // is the premature notification; the queue's turn decides, like the tasks'.
+    const composerWorkPending = this.pendingPromptCount > 0 || this.composerQueue.snapshot().length > 0;
     this.runStartsBackgroundWork = false;
     this.agentRunNeedsCompletion = false;
     this.agentRunSettled = false;
@@ -1850,6 +1881,7 @@ export class AgentSessionWrapper {
         startedAt: runStartedAt ?? undefined,
         endedAt: finishedAt,
         backgroundWorkStarted,
+        composerWorkPending,
       }).catch((error: unknown) => {
         console.error("[pi-web] failed to announce the finished conversation:", error instanceof Error ? error.message : error);
       });
@@ -1890,6 +1922,7 @@ export class AgentSessionWrapper {
         withRunSpan(this.lastRunOutcome, announceStartedAt, finishedAt),
         this.localRunRequestedAt,
         backgroundWorkStarted,
+        composerWorkPending,
       );
     } catch (error) {
       console.error("[pi-web] completion listener failed:", error instanceof Error ? error.message : error);
@@ -2873,15 +2906,22 @@ export class AgentSessionWrapper {
       }
 
       switch (type) {
-      case "queue_composer":
-        return this.composerQueue.enqueue(command.message as string, command.images as PendingComposerMessage["images"]);
-      case "take_composer_message":
+      case "queue_composer": {
+        const queued = this.composerQueue.enqueue(command.message as string, command.images as PendingComposerMessage["images"]);
+        noteComposerWorkPending(this.sessionId, this.composerQueue.snapshot().length > 0);
+        return queued;
+      }
+      case "take_composer_message": {
+        const taken = this.composerQueue.take(command.id as string);
+        noteComposerWorkPending(this.sessionId, this.composerQueue.snapshot().length > 0);
         return {
-          item: this.composerQueue.take(command.id as string),
+          item: taken,
           pending: this.composerQueue.snapshot(), pendingVersion: this.composerQueue.version,
         };
+      }
       case "send_composer_message":
         await this.composerQueue.sendNow(command.id as string);
+        noteComposerWorkPending(this.sessionId, this.composerQueue.snapshot().length > 0);
         return { item: null, pending: this.composerQueue.snapshot(), pendingVersion: this.composerQueue.version };
       case "prompt": {
         this.everPrompted = true;
@@ -6755,7 +6795,7 @@ export async function startRpcSession(
       ...(isSupervisorEvaluator
         ? { liveness: { noticeMs: 0, abortMs: 0, toolNoticeMs: 0, unboundedCommandMs: 0 } }
         : {}),
-      onAgentRunComplete: (completedSessionId, outcome, requestedAt, backgroundWorkStarted) => {
+      onAgentRunComplete: (completedSessionId, outcome, requestedAt, backgroundWorkStarted, composerWorkPending) => {
         // Supervision is asked BEFORE the announcement's exclusions, because a report run is a real
         // turn of this conversation: the completion of the work its subagents were doing. Skipping
         // this call for a report run left a conversation whose job was done by subagents owing no
@@ -6791,7 +6831,7 @@ export async function startRpcSession(
         // for a run this process is only catching up on, nor for a run the user stopped
         // (lib/task-completion-server.ts). `requestedAt` lets that module be the one judge
         // of which run a finished background task woke — the same test the session applies.
-        void announceRunEnd({ sessionId: completedSessionId, sessionName, outcome, requestedAt, backgroundWorkStarted }).catch((error) => {
+        void announceRunEnd({ sessionId: completedSessionId, sessionName, outcome, requestedAt, backgroundWorkStarted, composerWorkPending }).catch((error) => {
           console.error("[pi-web] failed to announce the finished run:", error instanceof Error ? error.message : error);
         });
       },

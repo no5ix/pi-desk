@@ -96,6 +96,15 @@ export interface CompletionAnnounceRequest {
    * The tool call does, with no race: a run that started a task is never announced on its own end.
    */
   backgroundWorkStarted?: boolean;
+  /**
+   * Whether this conversation still has composer work waiting: a run that ends while a queued
+   * prompt sits in the server's tray has not finished — the queue's claim starts the next run
+   * moments later — and "the task ended" spoken at that instant is the notification the user
+   * reads as announced mid-job. The wrapper answers from its live queue and pending-prompt
+   * count, and noteComposerWorkPending moves the mark when the queue drains by deletion, so a
+   * held notice is never stranded behind a phantom.
+   */
+  composerWorkPending?: boolean;
 }
 
 export interface AttentionAnnounceRequest {
@@ -171,6 +180,13 @@ export interface CompletionAnnounceEnv {
    */
   backgroundTasksObserved: (sessionId: string) => boolean;
   /**
+   * The registry asked directly, at the moment of the decision: a number is the answer, null
+   * says the conversation has no bridge or the read failed, in which case the cached count
+   * stands. The cache records what change frames said; this is the arbiter the announcer
+   * consults before it speaks a run finished.
+   */
+  backgroundTasksFreshCount: (sessionId: string) => Promise<number | null>;
+  /**
    * Whether the run that is ending is the turn a finished task woke. `false` for a run this
    * conversation asked for, always; the extension's own frames are the evidence.
    */
@@ -218,6 +234,9 @@ export const CONVERSATION_QUIET_MS = 10_000;
 
 /** The ntfy priority of a finished task: it is the message the user is waiting for. */
 const NTFY_PRIORITY = 4;
+
+/** How long the announce paths wait for the direct registry read before the cache answers. */
+export const BACKGROUND_TASK_READ_DEADLINE_MS = 2_000;
 
 interface NoticeLedger {
   /** Announced keys, oldest first, bounded. */
@@ -368,6 +387,27 @@ const ENV_DEFAULTS: CompletionAnnounceEnv = {
     return readPromptTitle(filePath).catch(() => null);
   },
   backgroundTasksRunning: (sessionId) => backgroundTasksRunningCount(sessionId),
+  backgroundTasksFreshCount: async (sessionId) => {
+    // The running index caches what change frames said; a stale lease answer, a dropped frame
+    // or a bridge that never leased leaves it saying "nothing running" while a task runs, and
+    // the announcer must never speak a run finished on that word alone. Ask the extension's
+    // registry directly (the read repairs the index as it records). Bounded: one round-trip
+    // into the session's extension runtime; a late answer is answered by the cached count,
+    // never by a hung notification.
+    try {
+      const { readBackgroundTaskCountsFresh } = await import("./background-tasks/bridges.ts");
+      const fresh = await Promise.race([
+        readBackgroundTaskCountsFresh(sessionId),
+        new Promise<null>((resolve) => {
+          const timer = setTimeout(() => resolve(null), BACKGROUND_TASK_READ_DEADLINE_MS);
+          timer.unref?.();
+        }),
+      ]);
+      return typeof fresh === "number" ? fresh : backgroundTasksRunningCount(sessionId);
+    } catch {
+      return backgroundTasksRunningCount(sessionId);
+    }
+  },
   backgroundTasksObserved: (sessionId) => backgroundTasksObservedIn(sessionId),
   runWokeByBackgroundTask: (sessionId, requestedAt) => runWokeByBackgroundTask(sessionId, requestedAt),
   supervisorEnabled: (sessionId) => {
@@ -399,8 +439,10 @@ function resolveEnv(overrides: Partial<CompletionAnnounceEnv> = {}): Required<Co
  * finished and no notification came": every gate names its reason (`skipped: AnnounceSkip`),
  * and nothing about the conversation itself is written — no prompt, no reply, no title.
  */
-function skipAnnouncement(reason: AnnounceSkip, sessionId: string, key: string): void {
-  console.log(`[pi-web] finished run in ${sessionId.slice(0, 8)}: skipped ${reason} (${key})`);
+function skipAnnouncement(reason: AnnounceSkip, sessionId: string, key: string, signals?: string): void {
+  console.log(
+    `[pi-web] finished run in ${sessionId.slice(0, 8)}: skipped ${reason} (${key})${signals ? ` — signals: ${signals}` : ""}`,
+  );
 }
 
 /**
@@ -452,12 +494,24 @@ export async function announceRunEnd(
   //
   // A run that ends with nothing running and nothing kept is an ordinary finished task, and it
   // announces straight away: a conversation with no background work is never made to wait.
+  const cachedRunning = env.backgroundTasksRunning(sessionId);
+  const freshRunning = await env.backgroundTasksFreshCount(sessionId);
+  const runningNow = Math.max(cachedRunning, freshRunning ?? 0);
+  const observed = env.backgroundTasksObserved(sessionId);
+  const startedWork = request.backgroundWorkStarted === true;
+  const queued = request.composerWorkPending === true;
   if (
-    env.backgroundTasksRunning(sessionId) > 0
-    || env.backgroundTasksObserved(sessionId)
-    || request.backgroundWorkStarted === true
+    runningNow > 0
+    || observed
+    || startedWork
+    || queued
   ) {
-    skipAnnouncement("background-tasks", sessionId, `${sessionId}|background-tasks`);
+    skipAnnouncement(
+      "background-tasks",
+      sessionId,
+      `${sessionId}|background-tasks`,
+      `running ${runningNow} (cached ${cachedRunning}, read ${freshRunning ?? "unanswered"}), observed ${observed}, task started ${startedWork}, queued ${queued}`,
+    );
     holdRunEnd(request, env, overrides);
     return { skipped: "background-tasks", key: `${sessionId}|background-tasks`, sent };
   }
@@ -757,7 +811,11 @@ export async function quietTick(
   // process's real push, ntfy and Notification Center.
   const env = resolveEnv({ ...held.overrides, ...overrides });
   const now = env.now();
-  const working = env.backgroundTasksRunning(sessionId) > 0 || store.running.has(sessionId);
+  const freshRunning = await env.backgroundTasksFreshCount(sessionId);
+  const working =
+    Math.max(freshRunning ?? 0, env.backgroundTasksRunning(sessionId)) > 0
+    || store.running.has(sessionId)
+    || held.request.composerWorkPending === true;
   const atTheCap = now - held.heldSince >= DEFERRED_NOTICE_MAX_WAIT_MS;
   if (working && !atTheCap) {
     armQuiet(sessionId, held.overrides);
@@ -790,7 +848,7 @@ export async function quietTick(
  */
 export async function noteConversationRunSettled(
   sessionId: string,
-  end: { startedAt?: number; endedAt?: number; backgroundWorkStarted?: boolean } = {},
+  end: { startedAt?: number; endedAt?: number; backgroundWorkStarted?: boolean; composerWorkPending?: boolean } = {},
   overrides: Partial<CompletionAnnounceEnv> = {},
 ): Promise<AnnounceOutcome | null> {
   const store = heldStore();
@@ -799,9 +857,15 @@ export async function noteConversationRunSettled(
   if (!held) return null;
   const env = resolveEnv(overrides);
   const now = env.now();
-  // Something of this conversation is still running — a task, or a task this very turn started: the
-  // notice waits, as it always does.
-  if (env.backgroundTasksRunning(sessionId) > 0 || end.backgroundWorkStarted === true) {
+  const freshRunning = await env.backgroundTasksFreshCount(sessionId);
+  // Something of this conversation is still running — a task the registry says is running now,
+  // a task this very turn started, or a queued prompt that will start the next one: the notice
+  // waits, as it always does.
+  if (
+    Math.max(freshRunning ?? 0, env.backgroundTasksRunning(sessionId)) > 0
+    || end.backgroundWorkStarted === true
+    || end.composerWorkPending === true
+  ) {
     held.settledAt = now;
     armQuiet(sessionId, held.overrides);
     return null;
@@ -825,6 +889,20 @@ export function releaseConversationCompletion(sessionId: string): void {
   if (held?.quietTimer) clearTimeout(held.quietTimer);
   store.held.delete(sessionId);
   store.running.delete(sessionId);
+}
+
+/**
+ * The wrapper's composer queue moved while a finished run's notice was held: a queued prompt
+ * deleted (not claimed by a new run) clears the mark that kept the notice waiting, and the
+ * quiet window is armed from that moment. A claimed prompt starts a run, and that run's own
+ * start already cancels the quiet timer — this is the deletion path, the only way the mark
+ * can go stale.
+ */
+export function noteComposerWorkPending(sessionId: string, pending: boolean): void {
+  const held = heldStore().held.get(sessionId);
+  if (!held) return;
+  held.request.composerWorkPending = pending;
+  if (!pending && !held.quietTimer) armQuiet(sessionId, held.overrides);
 }
 
 /** An aborted or failed run has no sentence of its own, and it is the conversation going quiet. */

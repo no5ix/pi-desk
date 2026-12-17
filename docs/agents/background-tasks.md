@@ -292,7 +292,26 @@ current `activationId` at a revision it has not already seen — a `(activationI
 watermark. The report this ends: a task starts, the change frame puts `running: 1` in the chip
 and the sidebar, and a `subscribe` that was in flight from before that change resolves late
 with `running: 0` — the stale answer erased the mark and the header showed the conversation as
-finished while the task ran. Pinned by the late-lease case in `lib/background-tasks/bridges.test.mjs`.
+finished while the task ran. Pinned by the late-lease case in `lib/background-tasks/bridges.test.mjs`
+— which **awaits the lease answer** before it asserts: the response resolves its promise in a
+microtask, and an assertion on the same tick reads the state before the late answer is applied, so
+the check passed while the guard had never run. The guard existed from the start; the watermark
+**write** did not, and the completed-notice announcer read the erased index (session 01a282a4,
+2026-12-17: "the task ended" on every channel at 13:35:20 while the build ran to 13:37:16). So the
+watermark is written beside the record, in `applyCounts`, for every frame the bridge accepts.
+
+**The announcer asks the registry directly before it speaks a run finished.** The running index is
+what the frames said; a bridge that leased late, a frame that never arrived, a lease answer that
+landed late — each leaves it saying "nothing running" while a task runs, and a cache-only verdict
+is the premature notification. `readBackgroundTaskCountsFresh(sessionId)` (bridges.ts) sends
+`list` through the bridge, re-records the index as it answers (the chip and the sidebar marks
+recover with it), and answers the live count — `null` when the read is impossible (no bridge, a
+closed activation, a timeout), and the caller falls back to the cache. `task-completion-server`'s
+`backgroundTasksFreshCount` env port races that read against `BACKGROUND_TASK_READ_DEADLINE_MS`
+(2 s): the announcement never blocks on the extension, and every announce/quiet decision takes
+`max(fresh, cached)`. **The lease retries on a bounded backoff** (`LEASE_RETRY_DELAYS_MS`): a
+subscribe refused with no `ready` frame behind it is never asked again, and a bridge that never
+leases is a conversation whose notices and marks are decided from "nothing running".
 
 **The extension ends a shell task at the shell's exit, and a detached build outlives it.** The
 running chip, the sidebar mark and the card are faithful mirrors of the extension's `counts`;
@@ -372,20 +391,31 @@ conversation the user was waiting on. The rule, all of it in the announcer:
 2. **The conversation finishing is the announcement.** A run that ends while the conversation has
    background work is *kept* (`holdRunEnd`) and said when the conversation goes quiet, with the kept
    run's **start** and the ending run's **end** merged into one sentence — the whole job, once, on
-   every channel at once. Three signals say "this conversation has background work", and all three
-   are needed:
+   every channel at once. Four signals say "this conversation has background work", and the gate
+   reads all of them — the cached ones and the live read:
    - `backgroundTasksRunning(sessionId)` — the running index, the extension's own counts. News only:
      an entry exists while a task runs, or while a failure is unseen.
    - `backgroundTasksObserved(sessionId)` → `backgroundTasksObservedIn` in
      `lib/background-tasks/completion-gate.ts` — the bridge's frames reported tasks of this
      conversation, running or settled. It outlives the news, so a conversation whose tasks have all
      been read is still a conversation with background work.
-   - `request.backgroundWorkStarted` — **the run called the extension's `bg_run` tool**, which the
-     session sees in the tool events (`BACKGROUND_TASK_TOOLS` in `lib/rpc-manager.ts`). This is the
-     race-free one: a prompt that starts a task and answers two seconds later settles while the
-     bridge's first frame is a `subscribe` answer with an empty registry and the running index holds
-     no entry, so both of them say "no background work here" and the fifteen-second answer gets
-     announced. A tool call is never late.
+   - `request.backgroundWorkStarted` — **the run started background work**, which the session sees
+     in the tool events (`BACKGROUND_TASK_TOOLS` in `lib/rpc-manager.ts`). A top-level `bg_run` call
+     marks the run; so does a `codemode` script whose code names `bg_run` and a `ctx_execute` with
+     `background: true` — a task started from inside a script produces no tool event naming it (the
+     events say only "codemode", and nested calls are never replayed), and a build launched that way
+     was the run the announcer spoke finished (01a282a4). It over-approximates on purpose: a script
+     that names `bg_run` without starting a task defers the notice to the quiet window, the safe
+     direction. This is the race-free one: a prompt that starts a task and answers two seconds later
+     settles while the bridge's first frame is a `subscribe` answer with an empty registry and the
+     running index holds no entry, so both of them say "no background work here" and the
+     fifteen-second answer gets announced. A tool call is never late.
+   - `request.composerWorkPending` — **the composer tray still holds prompts** (the wrapper's live
+     queue and pending-prompt count at the run's end). A run that ends with prompts queued has not
+     finished the job: the tray's claim starts the next run within moments, and "the task ended"
+     said at that instant is read mid-job. When the queue drains by deletion (the prompt removed,
+     not claimed — a claim starts a run, and a run cancels the window on its own),
+     `noteComposerWorkPending` moves the mark and re-arms the quiet window from that moment.
 
    Then `CONVERSATION_QUIET_MS` (10 s) with no run of this conversation and no task of it, and the
    kept notice is said (`quietTick`). A wake-up turn that starts inside the window disarms it
@@ -561,13 +591,15 @@ worker's conversation gets is the coordinator's notice (`lib/supervisor-notice.t
 | `lib/background-tasks/host-client.test.mjs` | lease and sequence rules, **the lease a change listener takes at once and the `subscribe` counts it hands to `onCounts`**, the single retry, timeouts, change de-duplication, the closed activation, dispose, bounds |
 | `lib/background-tasks/integration.test.mjs` | the real extension on a real session: capabilities, an empty registry, a task the conversation started, the live feed, logs, stop, seen, `NOT_FOUND`, shutdown, no-extension; and the notification end to end — three tasks and their wake-up turns, one notice per channel, its span the whole job, silence at the settlement. Skips when no copy is installed |
 | `lib/background-tasks/extension.test.mjs` | which copy loads (the user's plugin under the agent dir, the copy the checkout ships), the manifest resource rule, source matching, the per-cwd cache, the switches, the dedupe, the loader options |
-| `lib/background-tasks/bridges.test.mjs` | the per-session registry: keying, project grouping, replacement, release, listeners |
+| `lib/background-tasks/bridges.test.mjs` | the per-session registry: keying, project grouping, replacement, release, listeners, a late lease answer that cannot roll back the running mark (the test **awaits the lease answer** — the microtask that made the old check vacuous), a fresh registry read answering the live count and repairing the index, a first lease refused and retried until the extension answers |
 | `lib/background-tasks/service.test.mjs` | the per-conversation registry, partial failures, the owner answer, the frozen `stop_all` (including `allRunning`), the ranked `mark_seen`, the log window, the unavailable states |
 | `lib/background-tasks/running-index.test.mjs` | what the index keeps and drops, the edges it pushes, a released conversation's mark, an unacknowledged failure that stays |
 | `lib/background-tasks/notification.test.mjs` | the completion notice is named exactly, and only it; the chat leaves it out and keeps every other custom message |
 | `lib/message-display.test.mjs` + `lib/session-reader.pagination.test.mjs` + `components/ChatWindow.process-details.test.mjs` | the notice **ends the turn it wakes**: the report before it is the turn's answer and never folds, a hidden notice anchors nothing, and an older page reaches back to the notice instead of opening below it |
 | `lib/background-tasks/completion-gate.test.mjs` | the baseline frame, the settlement that wakes a run, a prompt of the conversation winning, the window expiring, a frame that settles nothing, a released conversation, no news lent between conversations, `backgroundTasksObservedIn` outliving the news |
 | `lib/task-completion-server.test.mjs` | the announcer: every channel of one finished run, nothing for an aborted, failed, stale or unnameable run, **a finished background task popping nothing** (kept, quiet window, the wake-up turn's end as the announced end, the merged span), the run that started a task never announced on its own end, the quiet window as a real timer, the cap, the kept notice dropped with a released conversation, one notice per window where background work produces the runs, and `sent.push` answering for the push service (`PushDelivery`) |
+| `lib/task-completion-server.background-notice.test.mjs` | the gate for a conversation with work outstanding: the direct registry read outranks an empty running index, a run that ends with prompts queued in the composer tray is kept, the quiet window announces once the tray drains and the read answers zero, `noteComposerWorkPending` re-arms it, and the run-end checkpoint re-reads the registry before releasing a held notice |
+| `lib/rpc-manager-completion-signals.test.mjs` | the completion signals the wrapper carries to the announcer: a top-level `bg_run`, a `codemode` script that names `bg_run`, and a `ctx_execute` with `background: true` mark the run as background work (a script that names nothing does not), and a run ending with queued prompts carries `composerWorkPending` |
 | `app/api/background-tasks/route.test.mjs` | the HTTP gate: required ids, the four actions, the byte window, 409 with the extension's code |
 | `app/api/background-tasks/running/route.test.mjs` | the running snapshot is the index and nothing more; the stream's frames are the whole map, and an aborted request stops receiving |
 | `components/BackgroundTasksPanel.test.mjs` | the rendered chip and card: the row's pill and its states (a glyph, a number only above zero, no word and no warning glyph of its own; a plate only while the card is open, and no accent wash for running work; `.has-failed` names ink and never an animation), the dialog and its names, the head's Stop-all icon in front of Refresh and its confirm strip, the two pages and the back control, the pages clipping to their boxes (the list page in flow, the detail page covering), the floor the card keeps, the failed row's warning triangle, the CSS classes and the Agents-card height, the header wiring, the composer and sidebar running wiring, the notification gate, the hook's cleanup |
