@@ -6633,8 +6633,8 @@ export async function startRpcSession(
       },
       // A send that resolves with no user entry in the transcript is not a delivery. The
       // coordinator re-arms on a false answer and sends again at the next quiet checkpoint,
-      // so an evaluator's BLOCKED instruction admitted at a run's birth is recovered, not
-      // lost with a row claiming "sent". An unreadable transcript answers accepted — the
+      // so an evaluator's BLOCKED instruction admitted at a run's birth is recovered rather
+      // than lost after an accepted-but-unappended send. An unreadable transcript answers accepted — the
       // send already resolved, and re-arming against a reader the wiring cannot interrogate
       // would resend the same prompt at every checkpoint.
       promptAccepted: (prompt) => {
