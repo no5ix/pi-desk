@@ -107,9 +107,8 @@ export function standInEvaluation(
  * The brief for a **real** judge running under Test Mode, appended to the normal brief.
  *
  * It says three things and nothing else: this is a rehearsal the reader started, so a `CONTINUE` ends the
- * exercise at the row; the `reason` must come from what the judge actually read, because a rehearsal is not a
- * licence to invent a blocker; and the coordinator's rules are unchanged, so the judge knows that a `BLOCKED`
- * with a prompt is what lets a run, a task or a child be ended.
+ * exercise at the evaluator's response; the human-readable explanation must come from what the judge actually
+ * read, because a rehearsal is not a licence to invent a blocker; and the coordinator's rules are unchanged.
  */
 export function testJudgeBriefLines(mode: SupervisorTestMode, testTimeoutMs: number): string[] {
   if (mode !== "judge") return [];
@@ -151,9 +150,9 @@ export function standInTranscriptRows(input: {
     `Test Mode (stand-in judge) opened this inspection ${seconds(testTimeoutMs)}s after: ${triggerFacts(trigger)}.`,
     "The evaluator model was not asked. The app answered in its place, because the reader switched Test Mode on to watch the coordinator act on a verdict.",
   ].join("\n");
-  const reasonText = result.kind === "none" ? result.reason : result.explanation ?? "";
+  const explanationText = result.kind === "none" ? result.reason : result.explanation ?? "";
   const verdict = result.kind === "blocked"
-    ? [`Verdict: BLOCKED.`, reasonText, `Instruction for the worker: ${result.instruction ?? "(none written)"}`].join("\n\n")
+    ? [`Verdict: BLOCKED.`, explanationText, `Instruction for the worker: ${result.instruction ?? "(none written)"}`].join("\n\n")
     : `Verdict: ${result.kind}. ${reasonText}`;
   return [
     {
