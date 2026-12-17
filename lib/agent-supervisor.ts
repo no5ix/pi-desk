@@ -4,7 +4,6 @@ import {
   type SupervisorTestIntervention,
   type SupervisorTestMode,
 } from "./supervisor-settings.ts";
-import type { SupervisorNoticeDelivery, SupervisorNoticeInput } from "./supervisor-notice.ts";
 
 /**
  * Lightweight same-session task supervision.
@@ -350,20 +349,6 @@ export interface SupervisorHost {
    */
   subagentProgress?: () => SupervisorSubagentFacts | null;
   /**
-   * Write the coordinator's own row into the **worker's conversation**: a display-only custom message that
-   * names the verdict, the evaluator's reason, its advice, and what the coordinator did.
-   *
-   * This is not a prompt and it is not a steer. The host appends it with `triggerTurn: false`, which in
-   * pi's `sendCustomMessage` is the one branch that commits the entry and emits its message events without
-   * starting a run — so the reader sees the supervision happen in the conversation they are looking at.
-   * When the conversation's wrapper is gone, the host writes the same entry into the conversation's **file**:
-   * the conversation outlives the wrapper, and a row that lands on the reader's next page load is a verdict
-   * delivered, while a verdict dropped because the reader navigated away is the report "the coordinator
-   * didn't come out in the worker session". A host that omits `postNotice` is a conversation the coordinator
-   * can only describe in its own log, which is the same report.
-   */
-  postNotice?: (notice: SupervisorNoticeInput) => void | Promise<void>;
-  /**
    * Re-open this conversation in this process. The start's own host registration hands the coordinator
    * the live host (`registerSupervisedHost` reclaims the owed check); true when a live conversation was
    * re-started.
@@ -551,32 +536,11 @@ export type SupervisorEvaluationTrigger =
     };
 
 export type SupervisorEvaluationResult =
-  /** The worker or watched operation can proceed without intervention. The evaluator's note is recorded
-   *  in the worker's conversation, but CONTINUE never carries an instruction or sends a worker message. */
-  | { kind: "continue"; note: string; instruction: string | null }
-  /** A genuine blocker, confirmed by the evaluator: its reason and the instruction it proposed.
-   *
-   *  `instruction` is the evaluator's own next step, in its words, or `null` when it named none. On a blocked
-   *  trigger, a missing instruction is replaced by a clearly labeled coordinator fallback so the worker is
-   *  never left idle; otherwise the evaluator's instruction is forwarded verbatim. **On a stalled run, a
-   *  confirmed blocker with its own instruction is the stop's authority**: the coordinator ends the run and
-   *  the instruction follows it as a fresh prompt (`stopStalledRun`). A blocker that named no next step ends
-   *  nothing — the coordinator kills a run only to carry words the evaluator wrote.
-   *
-   *  `intervention` is the evaluator's **request about the run**: `"stop_run"` asks the coordinator to end it,
-   *  `"none"` declines to ask, and absent means it named no opinion. It is never what unlocks the ability —
-   *  the unlock is the verdict itself, because the evaluator is a model copying a JSON example and a missing
-   *  field must not strand a locked worker. What the evaluator decides, and **alone**, is `CONTINUE`: the
-   *  command is doing useful work, so nothing is ended and nothing is sent — that veto is what protects a
-   *  quiet build from a kill, and the app no longer needs to prove a command is boundless to act on the
-   *  judge's read. The evaluator is never handed the stop itself — a read-only judge is what makes its
-   *  verdict usable as evidence, and every gate (the one-stop budget, a run still in flight, the host's
-   *  granted stop) lives in `stopStalledRun`. */
-  | { kind: "blocked"; reason: string; instruction: string | null; intervention?: "stop_run" | "none"; /** Present only for unstructured prose; prose can guide but never authorize a stop. */ structured?: false }
-  /** **No verdict.** The evaluator wrote nothing the coordinator can read as a decision — an empty answer,
-   *  a run that never ended, a session that could not be opened, an inspection that failed. The coordinator
-   *  sends the worker nothing and ends nothing: an absence of evidence is not a blocker, and it is never
-   *  answered with advice nobody wrote. */
+  /** CONTINUE is a decision only; its human-readable explanation remains in the evaluator's own response. */
+  | { kind: "continue"; explanation?: string }
+  /** BLOCKED carries only the evaluator-authored worker instruction and the coordinator's stop request. */
+  | { kind: "blocked"; instruction: string | null; intervention?: "stop_run" | "none"; explanation?: string }
+  /** No machine-readable verdict: the coordinator sends nothing and ends nothing. */
   | { kind: "none"; reason: string };
 
 /** The run that has just ended, as the supervisor needs it. */
@@ -744,8 +708,7 @@ interface SupervisionEntry {
   /**
    * The conversation's wrapper is gone while its evaluator is still reading it, so this entry outlives the
    * wrapper for exactly the length of that evaluation (the protocol in `lib/supervisor-evaluator-run.ts` is
-   * bounded), and the verdict that lands is written into the conversation's **file** (`postNotice` on a
-   * released host). A live wrapper re-registering takes the entry back and clears this.
+   * bounded). A live wrapper re-registering takes the entry back and clears this.
    */
   closing: boolean;
   /**
@@ -1350,35 +1313,9 @@ function describeHeldCall(trigger: Extract<SupervisorEvaluationTrigger, { kind: 
  */
 export function buildStallStopContinuation(
   result: Extract<SupervisorEvaluationResult, { kind: "blocked" }>,
-  trigger: Extract<SupervisorEvaluationTrigger, { kind: "stalled" }>,
+  _trigger: Extract<SupervisorEvaluationTrigger, { kind: "stalled" }>,
 ): string {
-  const instruction = result.instruction?.trim() ?? "";
-  if (!instruction) {
-    // The evaluator confirmed the lock and named no next step. The coordinator's own rule goes out, in the
-    // coordinator's own words, because a worker whose command was ended from under it re-issues the command.
-    // What never happens is a sentence of the coordinator's dressed up as the evaluator's advice.
-    return [
-      "Pi Supervisor coordinator: your run was ended by the supervisor, not by the user. It was holding "
-        + `${describeHeldCall(trigger)}, which had said nothing for ${String(Math.max(1, Math.round(trigger.noProgressMs / 1000)))}s`
-        + `${trigger.runningTool?.bounded === false ? " and was a command with no timeout that nothing was ever going to stop" : ""}`
-        + ", so the conversation could not answer and a steering message could only park behind it.",
-      "An independent read-only evaluator inspected this conversation and confirmed the worker is blocked. It wrote no instruction of its own, so follow the coordinator's: do not re-issue that command in the foreground. If the work it was for is still needed, run it in the background (`bg_run`) or give the call an explicit `timeout`, so the conversation stays able to answer while it runs.",
-      `The evaluator's read of why the run needed ending: ${result.reason}`,
-    ].join("\n\n");
-  }
-  const coversTheEndedCall = /foreground|bg_run|\bbackground\b|timeout/i.test(instruction);
-  return [
-    "Pi Supervisor coordinator: your run was ended by the supervisor, not by the user. It was holding "
-      + `${describeHeldCall(trigger)}, which had said nothing for ${String(Math.max(1, Math.round(trigger.noProgressMs / 1000)))}s`
-      + `${trigger.runningTool?.bounded === false ? " and was a command with no timeout that nothing was ever going to stop" : ""}`
-      + ", so the conversation could not answer and a steering message could only park behind it.",
-    "An independent read-only evaluator of this conversation read its transcript and wrote the instruction below. Its run had ended, and this is what it wrote. Follow it:",
-    instruction,
-    ...(coversTheEndedCall ? [] : [
-      "The evaluator named no rule about the call that was ended, so take the coordinator's: do not re-issue that command in the foreground. If the work it was for is still needed, run it in the background (`bg_run`) or give the call an explicit `timeout`, so the conversation stays able to answer while it runs.",
-    ]),
-    `The evaluator's read of why the run needed ending: ${result.reason}`,
-  ].join("\n\n");
+  return result.instruction?.trim() ?? "";
 }
 
 /** The watched work a confirmed blocker can stop, named by the id the stop takes. */
@@ -1688,7 +1625,7 @@ async function stopStalledRun(
   const nextAbortCount = entry.supervisorAborts + 1;
   entry.pendingContinuation = {
     prompt: buildStallStopContinuation(result, trigger),
-    reason: result.reason,
+    reason: "evaluator prompt",
     at: env.now(),
     claimed: false,
   };
@@ -1704,17 +1641,6 @@ async function stopStalledRun(
     return false;
   }
   entry.supervisorAborts = nextAbortCount;
-  // The row is the conversation's only record of a run that no longer exists, and it is written **after**
-  // the abort settles, so it can never claim a stop the wrapper refused. (pi defers a custom message
-  // appended mid-run to that turn's end, which is where the killed run's own turn closes.)
-  await postCoordinatorNotice(entry, env, {
-    trigger: "stalled",
-    reason: result.reason,
-    instruction: null,
-    refusedStop: false,
-    delivery: "queued",
-    stopped: "run",
-  });
   // The wrapper's own run-end and quiet reports are the checkpoints that deliver the instruction. Tried
   // here as well because a run that was never really in flight can settle before either report arrives.
   await deliverPendingContinuation(entry, env, "the coordinator ended the run");
@@ -2379,29 +2305,6 @@ export function noteSupervisedStall(
 }
 
 /**
- * Hand the verdict to the worker's conversation through the host, and say in the log which way it went.
- *
- * The coordinator never writes the row itself: appending to a session is the wrapper's act, and the host is
- * the session that owns the wrapper. A host with no `postNotice` (a fake in a test, a wiring that has not
- * granted the capability) is a named outcome in the log, never a silent one — "the coordinator came out"
- * has to be answerable from the log alone when the card is not on screen.
- */
-async function postCoordinatorNotice(entry: SupervisionEntry, env: SupervisorEnv, notice: SupervisorNoticeInput): Promise<void> {
-  const host = entry.host;
-  if (!host.postNotice) {
-    env.log(`[supervisor] ${shortSession(host.sessionId)}: this host has no conversation notice, so the verdict stays in the log and in the evaluator's session.`);
-    return;
-  }
-  try {
-    // Test Mode stamps the row at the last moment, from the mode this intervention resolved: a row the reader's
-    // switch produced must not be read as the supervisor's own decision, by this reader or the next one.
-    await host.postNotice(env.testMode() === "off" ? notice : { ...notice, testMode: env.testMode() });
-  } catch (error) {
-    env.log(`[supervisor] ${shortSession(host.sessionId)}: the coordinator's row did not reach the conversation: ${error instanceof Error ? error.message : String(error)}`);
-  }
-}
-
-/**
  * Run one evaluator at a time for this worker. It never contacts the worker itself. On a blocked trigger,
  * both decisions produce an actionable next instruction: CONTINUE tells the stopped worker how to proceed
  * autonomously, while BLOCKED tells it what independent work remains and which concise question to ask.
@@ -2476,23 +2379,11 @@ function runSupervisorEvaluator(
   void Promise.resolve()
     .then(() => host.evaluate(trigger))
     .then(async (result) => {
-      // **The verdict belongs to the conversation, and the conversation is not this wrapper.** Between the
-      // escalation and the answer a reader leaves the worker's page (its release is a five-second grace) and
-      // comes back, and the wrapper they return to is a different object with a fresh entry, while the
-      // conversation's file is the same. Reading that as "the conversation closed" — which is what this
-      // check did — dropped the verdict of every escalation the reader navigated away from: seven evaluator
-      // rows on disk, not one coordinator row in a worker's conversation. So the entry is re-resolved by
-      // session id: a conversation that is live again is answered by the host that lives now, and one that
-      // is closed is answered in its own file (`postNotice` on a released host writes the row there).
+      // Re-resolve the current entry so a reopened conversation receives the instruction through its live host.
       const current = supervisionStore().sessions.get(host.sessionId);
-      // The entry this verdict is acted on: its host is the live wrapper when the conversation is open
-      // again, and its `postNotice` writes the conversation's file when it is not.
       const live = current ?? entry;
       if (current && current !== entry) {
         env.log(`[supervisor] ${shortSession(host.sessionId)}: its conversation was reopened during the evaluation; the verdict goes to the live conversation.`);
-      }
-      if (!current) {
-        env.log(`[supervisor] ${shortSession(host.sessionId)}: its conversation closed during the evaluation; the verdict is written into the conversation's own file.`);
       }
       target = live;
       const targetHost = live.host;
@@ -2521,7 +2412,7 @@ function runSupervisorEvaluator(
         // evaluator's "this is fine" note is intervention in prose: the report "a CONTINUE decision
         // shouldn't affect the AI agent, and the agent has no need to know the note" is answered here.
         // The verdict lives in the runtime log and in the evaluator's own session, beside the worker.
-        env.log(`[supervisor] ${shortSession(host.sessionId)}: CONTINUE — no worker message or intervention was sent${result.note ? `: ${result.note}` : "."}`);
+        env.log(`[supervisor] ${shortSession(host.sessionId)}: CONTINUE — no worker message or intervention was sent.`);
         return;
       }
       // **The judge's verdict is the stop's authority.** The coordinator records the verdict, then acts on
@@ -2542,7 +2433,7 @@ function runSupervisorEvaluator(
       // the unlock (it is a model copying a JSON shape, and a missing field must not strand a locked
       // worker). The rest of the safety is the coordinator's: the one-stop budget, a run still in flight,
       // and the conversation's own grant of the stop.
-      const judgeConfirmedBlocker = result.kind === "blocked" && result.structured !== false && Boolean(result.instruction?.trim());
+      const judgeConfirmedBlocker = result.kind === "blocked" && Boolean(result.instruction?.trim());
       const wantsStop = trigger.kind === "stalled" && judgeConfirmedBlocker;
       if (wantsStop && await stopStalledRun(live, env, trigger, result)) return;
       // `false` is a refused stop (no grant, no budget, the run ended, the wrapper rejected). The verdict is
@@ -2554,13 +2445,7 @@ function runSupervisorEvaluator(
       // the conversation the reader's threshold called silent is the task, or the child — and the same
       // authority, the same veto and the same "the verdict is never swallowed" rule decide what happens to it.
       const work = judgeConfirmedBlocker ? stoppableWork(trigger) : null;
-      const stoppedWork = work && await stopWatchedWork(live, env, work) ? work.kind : null;
-      const deliveryResult = trigger.kind === "blocked" && !result.instruction?.trim()
-        ? {
-            ...result,
-            instruction: "Coordinator fallback (the evaluator omitted its required prompt): Continue any work independent of the blocker, record the exact decision or dependency that remains, and ask the user one concise question that resolves it. Do not wait idle when useful work remains.",
-          }
-        : result;
+      if (work) await stopWatchedWork(live, env, work);
       const refusedStop = result.intervention === "stop_run";
       if (refusedStop) {
         // The evaluator asked for a stop the coordinator does not give on this trigger. Named, because the
@@ -2577,27 +2462,12 @@ function runSupervisorEvaluator(
             : `the ${trigger.kind} escalation watches work that is not the worker's run, so the worker's own run is never what it ends`;
         env.log(`[supervisor] ${shortSession(host.sessionId)}: the evaluator asked for the run to be ended and the coordinator keeps it: ${whyStopRefused} (verdict ${result.kind}).`);
       }
-      // **The coordinator comes out in the worker's conversation.** The row first, so the verdict is on the
-      // page above the prompt the worker is about to run on.
-      // The notice body is assessment-only. Delivery metadata still records whether the separate
-      // BLOCKED prompt was sent or queued, but the prompt itself is never duplicated in the notice.
-      const delivery: SupervisorNoticeDelivery = !deliveryResult.instruction?.trim()
-        ? "none"
-        : (canTakePromptNow(live.host) ? "sent" : "queued");
-      await postCoordinatorNotice(live, env, {
-        trigger: trigger.kind,
-        reason: result.reason,
-        instruction: null,
-        refusedStop,
-        delivery,
-        stopped: stoppedWork,
-      });
       if (blockedGeneration !== null && entry.blockedGeneration !== blockedGeneration) {
         env.log(`[supervisor] ${shortSession(host.sessionId)}: discarded a stale blocked-evaluator verdict because the reader responded while the notice was being written.`);
         return;
       }
-      if (trigger.kind === "blocked" || deliveryResult.instruction?.trim()) {
-        await deliverEvaluatorInstruction(live, env, deliveryResult, trigger);
+      if (trigger.kind === "blocked" || result.instruction?.trim()) {
+        await deliverEvaluatorInstruction(live, env, result, trigger);
       }
     })
     .catch((error: unknown) => {
@@ -2644,22 +2514,13 @@ function runSupervisorEvaluator(
 }
 
 /**
- * The prompt the coordinator puts to the worker for an evaluator instruction it did not write.
- *
- * The evaluator's paragraph is the payload, verbatim, and the coordinator adds only the sentence that names
- * where it came from — a worker told "an evaluator inspected this and confirmed the blocker" knows its own
- * reply was audited, and a coordinator's own advice dressed up as the evaluator's is the report "the prompt
- * provided by evaluator is different from the prompt sent by coordinator".
+ * The evaluator's prompt is the complete worker-facing continuation. Its explanation stays in
+ * the evaluator's own response and is never copied into the worker conversation.
  */
 export function buildEvaluatorContinuation(
   result: Extract<SupervisorEvaluationResult, { kind: "blocked" }>,
 ): string {
-  const instruction = result.instruction?.trim() ?? "";
-  return [
-    "Pi Supervisor: an independent read-only evaluator inspected this conversation. The coordinator is forwarding its instruction below, or a clearly labeled fallback where it supplied none.",
-    "",
-    instruction,
-  ].join("\n");
+  return result.instruction?.trim() ?? "";
 }
 
 /**
@@ -2696,7 +2557,7 @@ async function deliverEvaluatorInstruction(
   const short = shortSession(entry.host.sessionId);
   const instruction = result.instruction?.trim();
   if (!instruction) {
-    env.log(`[supervisor] ${short}: the evaluator wrote no instruction, so the worker is sent nothing: ${result.reason}`);
+    env.log(`[supervisor] ${short}: the evaluator wrote no prompt, so the worker is sent nothing.`);
     return;
   }
   entry.pendingContinuation = {
@@ -2710,9 +2571,7 @@ async function deliverEvaluatorInstruction(
   };
   armContinuationExpiry(entry, env, entry.pendingContinuation);
   const sent = await deliverPendingContinuation(entry, env, "the evaluator's instruction");
-  env.log(`[supervisor] ${short}: the coordinator came out in the conversation and ${sent
-    ? "sent the evaluator's instruction to the worker"
-    : "armed the evaluator's instruction for the conversation's next quiet moment"}: ${result.reason}`);
+  env.log(`[supervisor] ${short}: ${sent ? "sent the evaluator prompt to the worker" : "queued the evaluator prompt for the next quiet moment"}.`);
 }
 
 /**
