@@ -7,6 +7,7 @@ The sandbox core lives in `lib/sandbox/`:
 - The profile permits reads except the explicit credential/secret paths, permits writes only below the canonical project root and `/tmp/pi`, protects `.env*`, `*.pem`, `*.key` and `.git/hooks/**`, and leaves network access unrestricted.
 - Credential deny rules cover both configured paths and their resolved symlink targets. The launcher resolves the child working directory and rejects a cwd outside the two writable roots.
 - Sandboxed child environments strip common credential variables and credential-agent sockets before launch.
+- The profile does not grant broad Mach lookup / XPC access, reducing the ability to ask trusted host services to access files on the child's behalf. Commands that depend on Launch Services or Apple Events may therefore be unavailable.
 - Seatbelt is macOS-only. A missing executable, unsupported platform, invalid root or policy compilation error must fail the launch.
 
 ## Background-task child integration
@@ -38,5 +39,5 @@ Do not enable a partial wrapper as if it were the complete agent security bounda
 
 - `/tmp` is never granted as a writable subtree; only `/tmp/pi` is.
 - Path authorization is expressed with Seatbelt vnode/subpath rules, not string-prefix checks. The launcher separately checks its initial cwd after resolving symlinks.
-- Unrestricted network access means any readable data can still be exfiltrated.
+- Unrestricted network access means any readable data can still be exfiltrated. The profile intentionally does not grant broad Mach lookup, Apple Events or Launch Services access; browser/native helpers that require those services need an explicit, reviewed policy exception.
 - The policy has not been validated on macOS in this change; run the focused policy test and inspect actual Seatbelt denials before enabling it for agent execution.
