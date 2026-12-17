@@ -10,7 +10,7 @@ export interface SeatbeltSpawnOptions extends Omit<SpawnOptions, "shell"> {
   tempRoot?: string;
 }
 
-const SENSITIVE_ENV_NAME = /(?:^|_)(?:API_KEY|ACCESS_TOKEN|AUTH_TOKEN|TOKEN|SECRET|PASSWORD|CREDENTIALS?|PRIVATE_KEY)(?:_|$)/i;
+const SENSITIVE_ENV_NAME = /(?:^|_)(?:API_KEY|ACCESS_KEY|ACCESS_TOKEN|AUTH_TOKEN|TOKEN|SECRET|PASSWORD|CREDENTIALS?|PRIVATE_KEY|SIGNING_KEY)(?:_|$)/i;
 const SENSITIVE_ENV_EXACT = new Set([
   "SSH_AUTH_SOCK",
   "GPG_AGENT_INFO",
