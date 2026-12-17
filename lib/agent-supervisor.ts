@@ -1359,10 +1359,10 @@ function stoppableWork(trigger: SupervisorEvaluationTrigger): StoppableWork | nu
  * The coordinator's own gates are the per-conversation work-stop budget and the host's grant of the stop,
  * because the ability belongs to the wiring: the task's registry is the extension's, and the child's run
  * table is the subagent controller's. Every refusal is a named log sentence, and a refusal never swallows
- * the verdict — the row and the instruction go out either way.
+ * the evaluator's prompt: it is delivered or queued through the normal continuation path.
  *
- * Returns whether the work was stopped. The row says so in its last sentence, because "the coordinator
- * stopped the task" is a fact the reader cannot recover once the task's output is gone.
+ * Returns whether the work was stopped. The evaluator's own response remains available to the reader
+ * for the reason behind the decision.
  */
 async function stopWatchedWork(
   entry: SupervisionEntry,
@@ -2418,8 +2418,8 @@ function runSupervisorEvaluator(
       // blocker that wrote its own next step is therefore a stop, on every stalled run, not only on a shell
       // command the app can prove has no bound. The old gate demanded that proof and left the case the
       // supervisor exists for untouched: a hung script, a request that never returns, a tool waiting on
-      // input that will never come all look bounded to the app, so the judge said blocked, the coordinator
-      // wrote its row, and the worker sat there forever.
+      // input that will never come all look bounded to the app, so the judge said blocked but the worker
+      // remained stuck inside the run.
       //
       // What protects a quiet build is the evaluator's own veto, not the app's guess about the command:
       // `CONTINUE` — its considered verdict that the command is doing useful work — ends nothing. And the
