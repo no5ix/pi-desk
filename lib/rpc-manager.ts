@@ -5956,9 +5956,10 @@ async function runSupervisorEvaluator(
       "Inspect the worker's latest transcript and relevant current project evidence now. Earlier evaluations and their evidence are historical only; do not reuse stale conclusions.",
       "",
       "## Current response contract (authoritative; overrides any earlier response format in this evaluator session)",
-      "Return exactly one JSON object. CONTINUE: {\\\"decision\\\":\\\"CONTINUE\\\",\\\"note\\\":\\\"One concise sentence explaining why no intervention is needed.\\\"}. Do not include prompt, instruction, or advice.",
-      "BLOCKED: {\\\"decision\\\":\\\"BLOCKED\\\",\\\"prompt\\\":\\\"One complete paragraph with the worker's concrete next instruction.\\\",\\\"note\\\":\\\"Exactly two concise sentences explaining why intervention is needed.\\\"}. For a stalled run that must be ended, also include \\\"intervention\\\":\\\"stop_run\\\"; otherwise use \\\"intervention\\\":\\\"none\\\".",
-      "The prompt is delivered only for BLOCKED. The note is displayed in the supervisor notice for both decisions and is never forwarded as a worker prompt.",
+      "First write a short human-readable explanation for the user, then print exactly one JSON decision object. The explanation is visible in this evaluator response only; the coordinator parses only the JSON and never sends the explanation to the worker.",
+      "CONTINUE: {\\\"decision\\\":\\\"CONTINUE\\\"}. Do not include prompt, instruction, advice, note, reason, or explanation fields.",
+      "BLOCKED: {\\\"decision\\\":\\\"BLOCKED\\\",\\\"prompt\\\":\\\"One complete paragraph with the worker's concrete next instruction.\\\",\\\"intervention\\\":\\\"none\\\"}. For a stalled run that must be ended, use \\\"intervention\\\":\\\"stop_run\\\".",
+      "The only worker-facing content is the BLOCKED prompt, delivered verbatim. Never include the human-readable explanation in that prompt or in the JSON.",
       ...testJudgeBriefLines(test.mode, test.testTimeoutMs),
     ].join("\n");
 
