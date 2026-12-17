@@ -805,8 +805,8 @@ function supervise(host: SupervisorHost): SupervisionEntry {
     existing.runEnds ??= 0;
     existing.continuationTimer ??= null;
     existing.lastRun ??= undefined;
-    // A live wrapper asked for this id: the conversation is in this process again, and the verdict's
-    // notice goes to it, not to the released wrapper the entry was keeping itself alive for. A revive
+    // A live wrapper asked for this id: the conversation is in this process again, and any pending
+    // evaluator prompt goes to it, not to the released wrapper the entry was keeping itself alive for. A revive
     // that got here is over — the start's registration *is* the arrival — and a later owed episode may
     // ask for a new one.
     existing.closing = false;
