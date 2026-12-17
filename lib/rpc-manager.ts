@@ -2854,7 +2854,7 @@ export class AgentSessionWrapper {
       // as user input erased the armed instruction the send itself was carrying, dropped queued
       // blocked escalations and discarded in-flight verdicts — a row forever claiming a delivery
       // that had been taken back by its own sender.
-      if (!(type === "prompt" && isSupervisorContinuationPrompt(command.message))) {
+      if (!(type === "prompt" && isSupervisorContinuationPrompt(this.sessionId, command.message))) {
         noteSupervisedUserInput(this.sessionId);
       }
     }
