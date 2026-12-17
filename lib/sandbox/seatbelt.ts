@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, realpathSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 
@@ -35,7 +35,7 @@ function existingDirectory(path: string, label: string): string {
   if (!isAbsolute(path)) throw new Error(label + " must be an absolute path");
   try {
     const canonical = realpathSync(path);
-    if (!existsSync(canonical)) throw new Error("missing");
+    if (!statSync(canonical).isDirectory()) throw new Error("not a directory");
     return canonical;
   } catch {
     throw new Error(label + " does not exist: " + path);
@@ -76,8 +76,9 @@ export function compileSeatbeltPolicy(options: SeatbeltPolicyOptions): CompiledS
   const configuredAgentDir = env.PI_CODING_AGENT_DIR
     ? env.PI_CODING_AGENT_DIR.replace(/^~(?=\/|$)/, agentHomeInput)
     : join(agentHomeInput, ".pi", "agent");
+  const agentDirInput = resolve(options.agentDir ?? configuredAgentDir);
   const agentHome = canonicalPath(agentHomeInput);
-  const agentDir = canonicalPath(options.agentDir ?? configuredAgentDir);
+  const agentDir = canonicalPath(agentDirInput);
   const tempRootInput = resolve(options.tempRoot ?? "/tmp/pi");
   mkdirSync(tempRootInput, { recursive: true, mode: 0o700 });
   const tempRoot = existingDirectory(tempRootInput, "Sandbox temporary root");
@@ -88,7 +89,10 @@ export function compileSeatbeltPolicy(options: SeatbeltPolicyOptions): CompiledS
   // Deny both the configured spelling and its resolved target. This closes the
   // common symlink case where a credential directory points outside $HOME.
   const protectedReadPaths = new Set<string>();
-  for (const path of denyReadPaths(agentHome, agentDir)) {
+  for (const path of [
+    ...denyReadPaths(agentHomeInput, agentDirInput),
+    ...denyReadPaths(agentHome, agentDir),
+  ]) {
     protectedReadPaths.add(resolve(path));
     protectedReadPaths.add(canonicalPath(path));
   }
