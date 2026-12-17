@@ -8,6 +8,7 @@ import { gitCommand, useGitActive, useGitMutation, useGitQuery, useGitStatusNoti
 import { gitOperationErrorSummary } from "@/lib/git/operation-labels";
 import {
   GitIconButton,
+  GitRefreshIcon,
   GitRowMenuButton,
   GitState,
   GitTabs,
@@ -994,6 +995,21 @@ export function LogPanel({
           </span>
         ) : null}
         <span className="git-toolbar-spacer" />
+        {/* The read's own mark turns on this head, before the filter press (2026-12, by
+            request). The log used to spend a row of its own on the sentence "Reading the
+            commits…"; the arrow says the same thing and costs nothing, so the words went and
+            the arrow stayed. It is a mark, not a press — the Git view's header owns the one
+            button that re-reads, and a plate here would be a second press for the same news. */}
+        {loading ? (
+          <span
+            className="git-panel-spin"
+            role="status"
+            aria-live="polite"
+            aria-label={t("git.logLoading")}
+          >
+            <GitRefreshIcon />
+          </span>
+        ) : null}
         <GitIconButton
           label={t("git.filterToggle")}
           active={showFilters || Boolean(filters.search || filters.author || filters.since || filters.until)}
@@ -1070,7 +1086,8 @@ export function LogPanel({
       {/* A refused press and a failed read are both said in the panel's foot row now, with the
           warning glyph; the log keeps no failure line of its own (2026-12, by request). */}
       {unavailableRef ? <GitState kind="empty" text={t("git.refUnavailable", { ref: unavailableRef })} /> : null}
-      {loading ? <GitState kind="loading" text={t("git.logLoading")} /> : null}
+      {/* No loading line: the head above turns the arrow while the read runs, so a running
+          read costs the log no row (2026-12, by request). */}
       {!loading && !commits.length && !unavailableRef && !loadError ? <GitState kind="empty" text={t("git.logEmpty")} /> : null}
       {/* A `Locate` that found no row no longer prints a line here: it rides the panel's
           bottom status row with the warning triangle (`useGitStatusNotice` above, 2026-12). */}

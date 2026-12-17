@@ -22525,6 +22525,19 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
   font-size: var(--fs-micro);
 }
 
+/* A section head's own reading mark (the **Commits** head, 2026-12, by request). The arrow
+   used to turn at the head of a sentence above the list — "Reading the commits…" — and that
+   sentence cost a row of the list it introduced. The mark alone moved onto the head: the same
+   plate size as the press it sits before, the same muted ink, the glyph centred in its box, so
+   the head keeps its height and the mark reads as the head's state, not a control. */
+.git-panel-section-header .git-panel-spin {
+  align-items: center;
+  justify-content: center;
+  width: var(--panel-header-control-h);
+  height: var(--panel-header-control-h);
+  color: var(--text-muted);
+}
+
 /* The Git view's fields wear no border. The search box, the author box, the two dates
    and every `.git-input` were outlined boxes stacked in one band, and the band read as
    a form. The field is a filled plate instead — a step off the panel's surface, so the
