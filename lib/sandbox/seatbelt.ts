@@ -1,6 +1,6 @@
-import { mkdirSync, realpathSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 
 export interface SeatbeltPolicyOptions {
   projectRoot: string;
@@ -14,14 +14,32 @@ export interface CompiledSeatbeltPolicy {
   tempRoot: string;
   profile: string;
 }
+
+/** Resolve existing symlink components without requiring the final path to exist. */
+function canonicalPath(path: string): string {
+  let candidate = resolve(path);
+  const suffix: string[] = [];
+  while (!existsSync(candidate)) {
+    const parent = dirname(candidate);
+    if (parent === candidate) throw new Error("Unable to resolve sandbox path: " + path);
+    suffix.unshift(basename(candidate));
+    candidate = parent;
+  }
+  return resolve(realpathSync(candidate), ...suffix);
+}
 function quote(value: string): string {
   if (/[\u0000-\u001f\u007f]/.test(value)) throw new Error("Seatbelt paths cannot contain control characters");
   return '"' + value.replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '"';
 }
 function existingDirectory(path: string, label: string): string {
   if (!isAbsolute(path)) throw new Error(label + " must be an absolute path");
-  try { return realpathSync(path); }
-  catch { throw new Error(label + " does not exist: " + path); }
+  try {
+    const canonical = realpathSync(path);
+    if (!existsSync(canonical)) throw new Error("missing");
+    return canonical;
+  } catch {
+    throw new Error(label + " does not exist: " + path);
+  }
 }
 function subpathRule(operation: string, path: string): string {
   return "(" + operation + " (subpath " + quote(path) + "))";
@@ -30,7 +48,7 @@ function literalRule(operation: string, path: string): string {
   return "(" + operation + " (literal " + quote(path) + "))";
 }
 function escapeRegex(value: string): string {
-  return value.replace(/[.*+?^\${}()|[\]\\]/g, "\\$&");
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 function regexRule(operation: string, pattern: string): string {
   return "(" + operation + " (regex #" + JSON.stringify(pattern) + "))";
@@ -46,7 +64,7 @@ function denyReadPaths(agentHome: string, agentDir: string): string[] {
 }
 
 /**
- * Read all paths except denyRead; allow writes only in the canonical project root and
+ * Read all paths except denyRead; allow writes only below the canonical project root and
  * /tmp/pi; deny env files, private keys and Git hooks even inside the project.
  * Network access is intentionally unrestricted.
  */
@@ -54,11 +72,12 @@ export function compileSeatbeltPolicy(options: SeatbeltPolicyOptions): CompiledS
   if (process.platform !== "darwin") throw new Error("The Pi Desk Seatbelt sandbox is supported only on macOS");
   const env = options.env ?? process.env;
   const projectRoot = existingDirectory(options.projectRoot, "Project root");
-  const agentHome = resolve(options.agentHome ?? env.PI_AGENT_HOME ?? homedir());
+  const agentHomeInput = resolve(options.agentHome ?? env.PI_AGENT_HOME ?? homedir());
   const configuredAgentDir = env.PI_CODING_AGENT_DIR
-    ? env.PI_CODING_AGENT_DIR.replace(/^~(?=\/|$)/, agentHome)
-    : join(agentHome, ".pi", "agent");
-  const agentDir = resolve(options.agentDir ?? configuredAgentDir);
+    ? env.PI_CODING_AGENT_DIR.replace(/^~(?=\/|$)/, agentHomeInput)
+    : join(agentHomeInput, ".pi", "agent");
+  const agentHome = canonicalPath(agentHomeInput);
+  const agentDir = canonicalPath(options.agentDir ?? configuredAgentDir);
   const tempRootInput = resolve(options.tempRoot ?? "/tmp/pi");
   mkdirSync(tempRootInput, { recursive: true, mode: 0o700 });
   const tempRoot = existingDirectory(tempRootInput, "Sandbox temporary root");
@@ -66,6 +85,13 @@ export function compileSeatbeltPolicy(options: SeatbeltPolicyOptions): CompiledS
     throw new Error("Project root and sandbox temporary root must be disjoint");
   }
 
+  // Deny both the configured spelling and its resolved target. This closes the
+  // common symlink case where a credential directory points outside $HOME.
+  const protectedReadPaths = new Set<string>();
+  for (const path of denyReadPaths(agentHome, agentDir)) {
+    protectedReadPaths.add(resolve(path));
+    protectedReadPaths.add(canonicalPath(path));
+  }
   const root = escapeRegex(projectRoot);
   const protectedWrites = [
     "^" + root + "(/[^/]+)*/\\.env(\\..*)?$",
@@ -76,7 +102,7 @@ export function compileSeatbeltPolicy(options: SeatbeltPolicyOptions): CompiledS
     "(version 1)",
     "(deny default)",
     "(allow file-read*)",
-    ...denyReadPaths(agentHome, agentDir).map((path) => subpathRule("deny file-read*", path)),
+    ...[...protectedReadPaths].map((path) => subpathRule("deny file-read*", path)),
     ...protectedWrites.map((pattern) => regexRule("deny file-write*", pattern)),
     subpathRule("allow file-write*", projectRoot),
     subpathRule("allow file-write*", tempRoot),
