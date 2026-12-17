@@ -18,7 +18,7 @@ export interface SeatbeltSpawnOptions extends Omit<SpawnOptions, "shell"> {
  */
 export function spawnSeatbelted(
   command: string,
-  args: readonly string[] = [],
+  args: readonly string[],
   options: SeatbeltSpawnOptions,
 ): ChildProcess {
   if (!command || command.includes("\u0000") || args.some((arg) => arg.includes("\u0000"))) {
