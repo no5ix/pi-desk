@@ -229,9 +229,9 @@ function resolveSandboxPatchedBackgroundTasksEntry(): string {
   if (process.platform !== "darwin") {
     throw new Error("PI_WEB_SANDBOX_BACKGROUND_TASKS=1 requires macOS Seatbelt");
   }
-  const entryPath = resolveInstalledBackgroundTasksEntry();
-  if (!entryPath) {
-    throw new Error("The bundled pi-background-tasks package is unavailable; refusing an unsandboxed background-task extension");
+  const entryPath = resolve(process.cwd(), "node_modules", ".cache", "pi-background-tasks-sandbox", "dist", "extensions", "background-tasks.js");
+  if (!existsSync(entryPath)) {
+    throw new Error("The Pi Desk background-task fork is unavailable; reinstall Pi Desk dependencies");
   }
   const compiledExtension = resolve(dirname(entryPath), "../src/extension.js");
   let source: string;
