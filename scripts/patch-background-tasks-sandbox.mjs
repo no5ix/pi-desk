@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 
@@ -21,6 +21,8 @@ const forkDist = join(forkRoot, "dist");
 await rm(forkRoot, { recursive: true, force: true });
 await mkdir(forkRoot, { recursive: true });
 await cp(sourceDist, forkDist, { recursive: true });
+await copyFile(join(packageRoot, "LICENSE"), join(forkRoot, "LICENSE"));
+await copyFile(join(packageRoot, "THIRD_PARTY_NOTICES.md"), join(forkRoot, "THIRD_PARTY_NOTICES.md"));
 
 const extensionPath = join(forkDist, "src", "extension.js");
 let source = await readFile(extensionPath, "utf8");
