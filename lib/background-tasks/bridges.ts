@@ -16,7 +16,7 @@
  */
 
 import { BackgroundTaskHostClient, type EventBusLike } from "./host-client";
-import { noteBackgroundTasksSettled, releaseConversationCompletion } from "../task-completion-server";
+import { flushHeldCompletion, noteBackgroundTasksSettled } from "../task-completion-server";
 import {
   clearSupervisedBackgroundTaskWatch,
   isSupervisedSession,
@@ -368,8 +368,11 @@ export function releaseBackgroundTasksBridge(sessionId: string): boolean {
   clearBackgroundTasksRunning(sessionId);
   clearBackgroundTaskCompletions(sessionId);
   clearSupervisedBackgroundTaskWatch(sessionId);
-  // A notice kept for tasks that will never settle with this conversation is nobody's news.
-  releaseConversationCompletion(sessionId);
+  // The kept notice is spoken, not destroyed: this release is where a finished conversation's
+  // wrapper goes away (idle sweep, memory valve, session delete), and destroying the notice here
+  // is the report "the session completed and no notification came" (lib/task-completion-server.ts).
+  // A conversation whose tasks are genuinely still running keeps the old rule inside the flush.
+  flushHeldCompletion(sessionId);
   notify();
   return true;
 }

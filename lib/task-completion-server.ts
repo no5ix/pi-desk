@@ -892,6 +892,48 @@ export function releaseConversationCompletion(sessionId: string): void {
 }
 
 /**
+ * The conversation's bridge is being released: its wrapper — the page's, the idle sweep's, the
+ * memory valve's — is going away, and the kept notice goes with it. Destroying the notice here is
+ * the report "the session completed and no notification came": the revived conversation with no
+ * page idles out exactly when its kept notice is waiting on the quiet window, and the destroy
+ * annihilated it (the quiet window's 10 s tick re-armed on the latched `queued` mark; the 10-min
+ * cap lost the race to the 10-min idle timeout, twice over).
+ *
+ * So the bridge's release **says** the kept notice when the conversation has nothing running
+ * anymore: a wrapper this process no longer holds has no run, and a direct read answers for the
+ * tasks. A conversation whose tasks are genuinely still running keeps today's rule — the notice
+ * is nobody's news while the job goes on, and the settlement path owns that case.
+ *
+ * The clear happens synchronously, the send is fire-and-forget: this is a teardown, and the
+ * announcement ledger claims the key, so a concurrent announce cannot say it twice.
+ */
+export function flushHeldCompletion(sessionId: string): Promise<void> {
+  const store = heldStore();
+  const held = store.held.get(sessionId);
+  if (!held) {
+    releaseConversationCompletion(sessionId);
+    return Promise.resolve();
+  }
+  const env = resolveEnv(held.overrides);
+  const request: CompletionAnnounceRequest = {
+    ...held.request,
+    outcome: {
+      ...held.request.outcome,
+      startedAt: held.startedAt ?? held.request.outcome.startedAt,
+      endedAt: Math.max(held.settledAt, held.request.outcome.endedAt ?? 0),
+    },
+  };
+  releaseConversationCompletion(sessionId);
+  return (async () => {
+    const freshRunning = await env.backgroundTasksFreshCount(sessionId);
+    if (Math.max(freshRunning ?? 0, env.backgroundTasksRunning(sessionId)) > 0) return;
+    await announceFinishedRun(request, env);
+  })().catch((error: unknown) => {
+    console.error("[pi-web] the bridge-release notice failed:", error instanceof Error ? error.message : String(error));
+  });
+}
+
+/**
  * The wrapper's composer queue moved while a finished run's notice was held: a queued prompt
  * deleted (not claimed by a new run) clears the mark that kept the notice waiting, and the
  * quiet window is armed from that moment. A claimed prompt starts a run, and that run's own

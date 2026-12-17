@@ -29,6 +29,7 @@ import {
 } from "@/lib/session-view-cache";
 import { createLoadSequence } from "@/lib/session-load-order";
 import { planLoadedWindowMerge } from "@/lib/history-page-control";
+import { liveTailAheadOfRead } from "@/lib/history-page-control";
 import type { TaskPlan } from "@/lib/task-tracker/plan";
 import { clearDraft, getDraft, historyEditDraftKey, rekeyDraft, restoreDraftSubmission } from "@/lib/draft-store";
 import { getPreferredToolPreset, setPreferredToolPreset } from "@/lib/tool-preset-preference";
@@ -614,6 +615,24 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     setEntryIds((prev) => (prev.length === 0 ? prev : [...prev.slice(0, -1), entryId]));
   }, []);
   /**
+   * Name the entry of a row replaced **in the list's middle**.
+   *
+   * A delivered prompt replacing the row a claim put on screen keeps that row's position (the
+   * claim landed first, tool rows streamed above it since), so its `entryIds` slot is its index
+   * — an in-place replacement opens no new slot for the alignment effect, and the tail queue
+   * (`replaceTrailingEntryId`) would name the neighbour's row: every live row after it addressed
+   * by its neighbour's entry, the thinking card naming a user entry, the 404 ladder, "Thinking
+   * content unavailable" under a complete reply.
+   */
+  const assignEntryIdAtIndex = useCallback((index: number, entryId: string) => {
+    setEntryIds((prev) => {
+      if (index < 0 || index >= prev.length || prev[index] === entryId) return prev;
+      const next = [...prev];
+      next[index] = entryId;
+      return next;
+    });
+  }, []);
+  /**
    * Forget the ids queued for rows that are no longer on screen.
    *
    * The queue is handed to rows in order by the alignment effect, so an id left behind by a
@@ -633,6 +652,38 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     const queue = pendingEntryIdsRef.current;
     if (queue.length > 0) queue.pop();
   }, []);
+  /**
+   * Put a tray prompt claimed for delivery on the transcript at the moment of the claim.
+   *
+   * A claimed row leaves the outbox at `take()`; pi injects the prompt at the next tool
+   * boundary, and the injected copy's `message_end` is the row's only way in. Lose that frame
+   * (the stream closed mid-run) and the report is "the session took my prompt and shows nothing
+   * until I reload". The claim frame names the prompt, so the row goes on screen at once, marked
+   * with its `userMessageKey`: the stream's delivered copy **replaces that row in place** —
+   * entry id included — instead of printing the prompt twice.
+   */
+  const appendClaimedUserMessage = useCallback((
+    message: string,
+    images?: Array<{ type: "image"; data: string; mimeType: string }>,
+  ) => {
+    const imageBlocks = images?.length
+      ? images.map((img) => ({
+          type: "image" as const,
+          source: { type: "base64" as const, media_type: img.mimeType, data: img.data },
+        }))
+      : undefined;
+    const userMsg = {
+      role: "user" as const,
+      content: imageBlocks?.length
+        ? [...(message.trim() ? [{ type: "text" as const, text: message }] : []), ...imageBlocks]
+        : message,
+      timestamp: Date.now(),
+    };
+    const claimedKey = userMessageKey(userMsg);
+    setMessages((prev) => [...prev, { ...userMsg, claimedDeliveryKey: claimedKey } as unknown as AgentMessage]);
+    // The bubble's slot opens now, unfilled: the delivered copy names the entry it became.
+    queueLiveEntryId("");
+  }, [queueLiveEntryId]);
   const [historyCursor, setHistoryCursor] = useState<string | null>(null);
   const [hasEarlierMessages, setHasEarlierMessages] = useState(false);
   // The streamed reply lives outside React state: a chunk updates only the components that
@@ -1409,8 +1460,15 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         && cached.messages.length > 0
         && cached.entryIds.length >= (d.context.entryIds ?? []).length,
       );
-      const persistedMessages = revisionUnchanged ? messagesRef.current : d.context.messages;
-      setData(revisionUnchanged
+      // The page can be ahead of this read: a steered prompt claimed from the tray is on screen
+      // before the file carries it, and the stream's delivered copy names an entry the read's
+      // snapshot never saw. The tail swap and the wholesale replace below both cut to the
+      // snapshot's tail — which is how a steer "disappears until I reload". A read that is
+      // behind the live tail keeps the live rows (its leaf/stats/plan meta still apply).
+      const keepLiveTail = liveTailAheadOfRead(entryIdsRef.current, d.context.entryIds ?? []);
+      const keepLiveWindow = revisionUnchanged || keepLiveTail;
+      const persistedMessages = keepLiveWindow ? messagesRef.current : d.context.messages;
+      setData(keepLiveWindow
         ? {
             ...d,
             context: {
@@ -1449,6 +1507,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           taskPlan: d.taskPlan ?? null,
           loadedEntryIds: entryIdsRef.current,
         });
+      } else if (keepLiveTail) {
+        // `setData` above kept the live window; the history pair stays the reader's and the
+        // live entry-ids queue is untouched — the rows the page earned keep their slots. The
+        // next whole-file read (the run's `agent_end`) lands the file's truth behind them.
       } else if (windowMerge) {
         // Keep the head the reader paid pages for; swap the tail for the file's fresh window.
         setMessages([...messagesRef.current.slice(0, windowMerge.keepPrefix), ...persistedMessages]);
@@ -2097,10 +2159,17 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       }
       case "setStatus":
         setExtensionStatuses((prev) => {
+          // An answer the list cannot use changes nothing. An extension that republishes the
+          // same status (the task card's beat, a widget tick) must not buy a render per frame:
+          // a new array on every repeat is React's "Maximum update depth exceeded" at one
+          // cycle per event — the same rule `file-tab-state.ts` pins for the tab reducers.
+          const existing = prev.find((item) => item.key === request.statusKey);
+          if (request.statusText === undefined) {
+            return existing ? prev.filter((item) => item.key !== request.statusKey) : prev;
+          }
+          if (existing?.text === request.statusText) return prev;
           const rest = prev.filter((item) => item.key !== request.statusKey);
-          return request.statusText !== undefined
-            ? [...rest, { key: request.statusKey, text: request.statusText }]
-            : rest;
+          return [...rest, { key: request.statusKey, text: request.statusText }];
         });
         break;
       case "setWidget": {
@@ -2744,11 +2813,27 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           const consumesOptimistic = Boolean(
             optimisticKey && lastRendered?.role === "user" && userMessageKey(lastRendered) === optimisticKey,
           );
-          // An idle page whose last row is already this delivery has the row from the file
-          // (a reload, a reconcile): appending the frame again would print the prompt twice.
-          const tailIsTheDelivery = idleUserRow
-            && lastRendered?.role === "user" && userMessageKey(lastRendered) === deliveredKey;
+          // A page whose last row is already this delivery has the row from the file (a reload,
+          // a reconcile) or from a claim that put it up — appending the frame again would print
+          // the prompt twice. Mid-run too: a trailing user row wearing the delivered text is
+          // this delivery (a fresh read that landed first), and taking its slot is the same
+          // rule the optimistic bubble gets — never a second copy of the prompt.
+          const tailIsTheDelivery =
+            lastRendered?.role === "user" && userMessageKey(lastRendered) === deliveredKey;
+          let replacedClaimIndex = -1;
           setMessages((prev) => {
+            // The row a claim put on screen: the delivery replaces it **in place** — same
+            // position, marker dropped, count unchanged — so the prompt is printed once and
+            // the rows that streamed above it keep their slots.
+            for (let i = prev.length - 1; i >= 0; i -= 1) {
+              const row = prev[i] as AgentMessage & { claimedDeliveryKey?: string };
+              if (row?.role === "user" && row.claimedDeliveryKey === deliveredKey) {
+                replacedClaimIndex = i;
+                const next = [...prev];
+                next[i] = delivered;
+                return next;
+              }
+            }
             const last = prev[prev.length - 1];
             if (optimisticKey && last?.role === "user" && userMessageKey(last) === optimisticKey) {
               if (optimisticKey === deliveredKey) {
@@ -2767,8 +2852,11 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           });
           // One slot for one message. A delivery that *replaced* the last row is
           // addressed by the array's tail slot, because that slot exists; a delivery
-          // the page appended as a new row takes the next slot the render opens.
+          // the page appended as a new row takes the next slot the render opens; a delivery
+          // that replaced a claimed row **in the middle** is addressed at its own index —
+          // no slot opened, and the tail slot belongs to a neighbour.
           if (consumesOptimistic || tailIsTheDelivery) replaceTrailingEntryId(liveEntryId);
+          else if (replacedClaimIndex >= 0) assignEntryIdAtIndex(replacedClaimIndex, liveEntryId);
           else queueLiveEntryId(liveEntryId);
         } else if (idleSupervisorNotice && completedWithMarker) {
           // The notice's identity is its instant and its text: a page that reloaded has the row from the
@@ -2885,13 +2973,52 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         });
         break;
       }
-      case "queue_update":
-        setQueuedMessages(previous => ({
+      case "queue_update": {
+        const nextSteering = [...((event.steering as string[] | undefined) ?? [])];
+        const nextFollowUp = [...((event.followUp as string[] | undefined) ?? [])];
+        // A list that shrank lost its rows to the agent: pi consumes a steered prompt at the
+        // tool boundary, writes the user entry to the file, and announces it with a
+        // `message_end` frame this page may not be connected to hear — and unlike the outbox,
+        // the steering queue has no `composer_queue_update` claim machinery at all. The
+        // consumption is the page's only durable notice, so it re-reads the session. (`Stop`
+        // also shrinks these lists — the rows are dropped, not injected: the read answers the
+        // file as it stands, which is the truth, and a dropped row never shows as a prompt.)
+        const consumed =
+          queuedMessagesRef.current.steering.length > nextSteering.length
+          || queuedMessagesRef.current.followUp.length > nextFollowUp.length;
+        setQueuedMessages((previous) => ({
           ...previous,
-          steering: [...((event.steering as string[] | undefined) ?? [])],
-          followUp: [...((event.followUp as string[] | undefined) ?? [])],
+          steering: nextSteering,
+          followUp: nextFollowUp,
         }));
+        if (consumed) {
+          const sid = sessionIdRef.current;
+          if (sid) {
+            invalidateSessionReads(sid);
+            void Promise.resolve(loadSession(sid, false, false)).catch(() => { /* the streams own this */ });
+          }
+        }
         break;
+      }
+      case "composer_message_claimed": {
+        // The server claimed a tray prompt for delivery (`sendNow`/"Send now" steering, the
+        // idle drain): the row leaves the tray at `take()`, the transcript carries the prompt
+        // only at the next tool boundary. The claim frame names the prompt, so the user row
+        // goes on screen at once; the stream's delivered copy replaces that row in place
+        // (entry id included). The re-read retires reads taken before the claim and lands the
+        // file's truth when the injection has happened; while the claim row is unaddressed the
+        // live-tail rule keeps this read from cutting it back.
+        const claimText = typeof event.message === "string" ? event.message : "";
+        const claimImages = Array.isArray(event.images)
+          ? event.images as Array<{ type: "image"; data: string; mimeType: string }>
+          : undefined;
+        if (claimText.trim() || (claimImages?.length ?? 0) > 0) {
+          appendClaimedUserMessage(claimText, claimImages);
+          const sid = sessionIdRef.current;
+          if (sid) void Promise.resolve(loadSession(sid, false, false)).catch(() => { /* the streams own this */ });
+        }
+        break;
+      }
       case "composer_queue_update":
         {
           // A row that left the outbox left it because the server claimed it (a drained
@@ -2953,7 +3080,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         break;
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- stable store dispatch (see the snapshot site)
-  }, [addNotice, beginRunTiming, cancelEventStreamGrace, endRunTiming, handleExtensionUiRequest, handleForkAgentEvent, loadSession, notifyPromptStage, onAgentEnd, reportCompactFailure, scheduleEventStreamClose, scrollToBottom, setCompactNotice, settleUiStage, syncLiveModel, t, queueLiveEntryId, replaceTrailingEntryId]);
+  }, [addNotice, appendClaimedUserMessage, assignEntryIdAtIndex, beginRunTiming, cancelEventStreamGrace, endRunTiming, handleExtensionUiRequest, handleForkAgentEvent, loadSession, notifyPromptStage, onAgentEnd, reportCompactFailure, scheduleEventStreamClose, scrollToBottom, setCompactNotice, settleUiStage, syncLiveModel, t, queueLiveEntryId, replaceTrailingEntryId]);
   handleAgentEventRef.current = handleAgentEvent;
 
   const handleSend = useCallback(async (

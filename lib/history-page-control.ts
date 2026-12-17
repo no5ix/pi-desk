@@ -265,3 +265,41 @@ export function planLoadedWindowMerge(
   if (keepPrefix <= 0) return null;
   return { keepPrefix };
 }
+
+/**
+ * True when the window on screen is **ahead** of the freshly read one, so applying the read
+ * would erase live rows the file has not reached.
+ *
+ * A mid-run read is a snapshot of the file at request time. A steered prompt claimed from the
+ * tray puts a row on screen before the file carries it (the injection happens at the next tool
+ * boundary), and the stream's delivered copy names an entry the read's snapshot never saw. The
+ * tail swap and the wholesale replace below both cut from the page's tail down to the snapshot,
+ * which deletes exactly the rows the page earned after the read began — the report "the session
+ * took my steer and the conversation shows nothing until I reload".
+ *
+ * The page is ahead when its newest addressed row is missing from the read, and — when the
+ * read's window ends exactly at that row — when the page carries unaddressed tail slots (`""`
+ * from an optimistic send or a claim) on top of it: the file has not moved, the read predates
+ * those rows. Once the file moves past the page's addressed tail, the read applies again (its
+ * window carries the injected rows), so an unaddressed row can never poison the page's reads.
+ * A leaf jump whose live tail legitimately leaves the window goes through the leaf-scoped read,
+ * not through this rule.
+ */
+export function liveTailAheadOfRead(loadedIds: string[], freshIds: string[]): boolean {
+  if (loadedIds.length === 0 || freshIds.length === 0) return false;
+  const freshLast = freshIds[freshIds.length - 1];
+  let realTail: string | null = null;
+  for (let i = loadedIds.length - 1; i >= 0; i -= 1) {
+    const id = loadedIds[i];
+    if (id) {
+      realTail = id;
+      break;
+    }
+  }
+  if (realTail === null) return false;
+  // The page's newest addressed row is beyond this read: the read predates it.
+  if (realTail !== freshLast) return !freshIds.includes(realTail);
+  // The file has not moved past the page's tail and the page carries unaddressed
+  // rows on top of it (a claim, an optimistic send): this read predates them.
+  return loadedIds[loadedIds.length - 1] === "";
+}

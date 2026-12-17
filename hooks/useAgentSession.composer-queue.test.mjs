@@ -147,3 +147,154 @@ test('a frame that only fills the tray reads nothing, and a version-guarded stal
   await new Promise((done) => setImmediate(done));
   assert.deepEqual(loads, [], 'nothing left the tray for the session, so nothing is re-read');
 });
+
+// The steered prompt: the agent consumed it, the reply answered it on screen, and the user's own
+// row showed only after a manual reload. pi writes the user entry at the tool boundary, the live
+// `message_end` is the row's only way in, and the claim's re-read races (and tail-swaps over) it.
+// The claim frame now puts the row up at the moment of the claim; the delivered copy replaces
+// that row in place; the steering queue's shrink re-reads the session; and a read behind the
+// live tail is refused (lib/history-page-control.ts, pinned in its own test file).
+
+const { userMessageKey } = await createJiti(import.meta.url).import('../lib/prompt-recovery.ts');
+
+test('a claimed tray prompt puts the user row on the transcript at the moment of the claim', async () => {
+  const loads = [];
+  const appended = [];
+  callback('handleAgentEvent', {
+    queuedMessagesRef: { current: { steering: [], followUp: [], pending: [], pendingVersion: 1 } },
+    setQueuedMessages: () => {},
+    loadSession: async (sid) => { loads.push(sid); return null; },
+    appendClaimedUserMessage: (message, images) => appended.push({ message, images }),
+  }).run({ type: 'composer_message_claimed', id: 'x1', message: 'don\u2019t do visual test' });
+  await new Promise((done) => setImmediate(done));
+  assert.equal(appended.length, 1, 'the claim frame carries the row onto the screen at once');
+  assert.equal(appended[0].message, 'don\u2019t do visual test');
+  assert.deepEqual(loads, ['session-a'], 'and the read retires in favour of the file once pi injects');
+});
+
+test('a claim of an empty prompt appends nothing and reads nothing', () => {
+  const loads = [];
+  const appended = [];
+  callback('handleAgentEvent', {
+    queuedMessagesRef: { current: { steering: [], followUp: [], pending: [], pendingVersion: 1 } },
+    setQueuedMessages: () => {},
+    loadSession: async (sid) => { loads.push(sid); return null; },
+    appendClaimedUserMessage: () => appended.push('row'),
+  }).run({ type: 'composer_message_claimed', id: 'x1', message: '   ' });
+  assert.deepEqual(appended, []);
+  assert.deepEqual(loads, []);
+});
+
+test('a steering queue shrink re-reads the session: the consume is the only durable notice', async () => {
+  let state = { steering: ['do x'], followUp: [] };
+  const loads = [];
+  const invalidated = [];
+  callback('handleAgentEvent', {
+    queuedMessagesRef: { current: state },
+    setQueuedMessages: (update) => { state = update(state); },
+    invalidateSessionReads: (sid) => invalidated.push(sid),
+    loadSession: async (sid, showLoading, includeState) => { loads.push({ sid, showLoading, includeState }); return null; },
+  }).run({ type: 'queue_update', steering: [], followUp: [] });
+  assert.equal(state.steering.length, 0, 'the tray row is gone with the consume');
+  assert.deepEqual(loads, [{ sid: 'session-a', showLoading: false, includeState: false }],
+    'pi writes the injected user entry at the consume: the re-read is the pure-steer claim net');
+  assert.deepEqual(invalidated, ['session-a'], 'reads taken before the consume cannot land after it');
+  await new Promise((done) => setImmediate(done));
+  assert.deepEqual(loads, [{ sid: 'session-a', showLoading: false, includeState: false }],
+    'pi writes the injected user entry at the consume: the re-read is the pure-steer claim net');
+  assert.deepEqual(invalidated, ['session-a'], 'reads taken before the consume cannot land after it');
+});
+
+test('a steering queue growth reads nothing: the prompt only joined the tray', async () => {
+  const loads = [];
+  callback('handleAgentEvent', {
+    queuedMessagesRef: { current: { steering: [], followUp: [] } },
+    setQueuedMessages: (update) => update({ steering: [], followUp: [] }),
+    invalidateSessionReads: () => {},
+    loadSession: async (sid) => { loads.push(sid); return null; },
+  }).run({ type: 'queue_update', steering: ['do x'], followUp: [] });
+  await new Promise((done) => setImmediate(done));
+  assert.deepEqual(loads, []);
+});
+
+test('the delivered copy of a claimed prompt replaces the claimed row in place and addresses it', () => {
+  const delivered = { role: 'user', content: 'steer now' };
+  const key = userMessageKey(delivered);
+  let messages = [
+    { role: 'user', content: 'the job' },
+    { role: 'assistant', content: 'working' },
+    { role: 'user', content: 'steer now', timestamp: 1, claimedDeliveryKey: key },
+    { role: 'toolResult', toolCallId: 't1', content: 'done' },
+  ];
+  const queued = [];
+  const assigns = [];
+  callback('handleAgentEvent', {
+    agentRunningRef: { current: true },
+    messagesRef: { current: messages },
+    setMessages: (update) => { messages = update(messages); },
+    optimisticUserMessageKeyRef: { current: null },
+    normalizeToolCalls: (m) => m,
+    userMessageKey,
+    isSystemMessageEvent: () => false,
+    isSupervisorNotice: () => false,
+    dispatch: () => {},
+    setAgentPhase: () => {},
+    queueLiveEntryId: (id) => queued.push(id),
+    replaceTrailingEntryId: (id) => queued.push(`tail:${id}`),
+    assignEntryIdAtIndex: (index, id) => assigns.push([index, id]),
+  }).run({ type: 'message_end', entryId: 'e-steer', message: delivered });
+  assert.equal(messages.length, 4, 'one row in, one row out: the prompt is printed once');
+  assert.equal(messages[2].role, 'user');
+  assert.equal(messages[2].content, 'steer now');
+  assert.equal(messages[2].claimedDeliveryKey, undefined, 'the marker is spent with the delivery');
+  assert.deepEqual(assigns, [[2, 'e-steer']], 'the middle row is addressed at its own index');
+  assert.deepEqual(queued, [], 'no slot opened: the tail queue must stay empty');
+});
+
+test('a delivery whose claimed row is gone appends once and queues its slot', () => {
+  const delivered = { role: 'user', content: 'steer now' };
+  let messages = [{ role: 'assistant', content: 'working' }];
+  const queued = [];
+  const assigns = [];
+  callback('handleAgentEvent', {
+    agentRunningRef: { current: true },
+    messagesRef: { current: messages },
+    setMessages: (update) => { messages = update(messages); },
+    optimisticUserMessageKeyRef: { current: null },
+    normalizeToolCalls: (m) => m,
+    userMessageKey,
+    isSystemMessageEvent: () => false,
+    isSupervisorNotice: () => false,
+    dispatch: () => {},
+    setAgentPhase: () => {},
+    queueLiveEntryId: (id) => queued.push(id),
+    replaceTrailingEntryId: (id) => queued.push(`tail:${id}`),
+    assignEntryIdAtIndex: (index, id) => assigns.push([index, id]),
+  }).run({ type: 'message_end', entryId: 'e-steer', message: delivered });
+  assert.equal(messages.length, 2);
+  assert.deepEqual(queued, ['e-steer']);
+  assert.deepEqual(assigns, []);
+});
+
+test('a repeated identical extension status changes nothing', () => {
+  let statuses = [];
+  const env = {
+    isBlockingExtensionUiRequest: () => false,
+    onAttentionNeeded: () => {},
+    setExtensionStatuses: (update) => { statuses = update(statuses); },
+  };
+  const h = callback('handleExtensionUiRequest', env);
+  h.run({ method: 'setStatus', statusKey: 'task', statusText: 'running 2' });
+  const first = statuses;
+  assert.equal(first.length, 1);
+  h.run({ method: 'setStatus', statusKey: 'task', statusText: 'running 2' });
+  assert.equal(statuses, first, 'the same key and text must not buy a render — the loop the console showed');
+  h.run({ method: 'setStatus', statusKey: 'task', statusText: 'running 3' });
+  assert.equal(statuses.length, 1);
+  assert.equal(statuses[0].text, 'running 3');
+  h.run({ method: 'setStatus', statusKey: 'task' });
+  assert.equal(statuses.length, 0, 'an undefined text clears the key');
+  const cleared = statuses;
+  h.run({ method: 'setStatus', statusKey: 'task' });
+  assert.equal(statuses, cleared, 'clearing a key that is not there changes nothing');
+});

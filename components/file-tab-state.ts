@@ -1,4 +1,9 @@
-import { defaultFileDisplayModeForPath, type FileViewerState } from "@/lib/file-viewer-state";
+// The test file loads this module directly under `node --experimental-strip-types`,
+// which resolves specifiers as written and knows nothing about tsconfig path aliases:
+// an `@/lib/...` VALUE import here is an `ERR_MODULE_NOT_FOUND` that kills every test in
+// `file-tab-state.test.mjs` (the documented fork rule — sibling specifiers carry the `.ts`
+// extension; type-only imports are erased and may keep the alias).
+import { defaultFileDisplayModeForPath, type FileViewerState } from "../lib/file-viewer-state.ts";
 import type { IndentSetting } from "@/lib/editor/document-settings";
 import type { Tab } from "./TabBar";
 
@@ -220,6 +225,23 @@ export function saveFileViewerState(
 ): Tab[] {
   const index = tabs.findIndex((tab) => tab.id === tabId);
   if (index === -1 || (tabs[index].viewerRevision ?? 0) !== viewerRevision) return tabs;
+
+  // The same rule every sibling reducer states: **an answer the list already carries changes
+  // nothing**. The viewer reports its mode, wrap and scroll as the reader moves them, and its
+  // effect re-reports on every deps change; a new tab array for a state the tab already holds
+  // re-renders the shell, and the render re-fires the report — React's "Maximum update depth
+  // exceeded" at one cycle per frame (FileViewer's reset/report effect through
+  // `handleFileViewerStateChange`), measured in the console of a live session.
+  const current = tabs[index].viewerState;
+  if (current
+    && current.displayMode === viewerState.displayMode
+    && (current.displayModePicked ?? undefined) === (viewerState.displayModePicked ?? undefined)
+    && (current.wrapLines ?? undefined) === (viewerState.wrapLines ?? undefined)
+    && current.scrollTop === viewerState.scrollTop
+    && current.scrollLeft === viewerState.scrollLeft
+    && (current.tocOpen ?? undefined) === (viewerState.tocOpen ?? undefined)) {
+    return tabs;
+  }
 
   const next = [...tabs];
   next[index] = { ...next[index], viewerState };

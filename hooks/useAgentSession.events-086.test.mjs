@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { Script } from "node:vm";
 import ts from "typescript";
+import { isAgentProgressEvent } from "../lib/agent-run-states.ts";
 
 function parse(file) {
   return ts.createSourceFile(
@@ -81,6 +82,11 @@ function harness() {
     handleForkAgentEvent: forkHandler,
     dispatch() {},
     cancelEventStreamGrace() {},
+    // The stall notice's witness: the callback drops a live stall on the first
+    // progress event. The harness leaves it null, so the guard is a no-op read.
+    isAgentProgressEvent,
+    runStallRef: { current: null },
+    setRunStall() {},
     sdkAgentActiveRef: { current: false },
     bashRunningRef,
     agentRunningRef,

@@ -140,8 +140,11 @@ test("promoting a new session to its real id keeps the transcript on screen", as
   assert.match(switchBlock, /promotedIdentity\.to === sessionIdentity/);
   assert.doesNotMatch(switchBlock, /setMessages\(\[\]\)/);
   // ...and the mount load re-reads without the loading state or a stale snapshot
+  // (the shape moved with the loading-ownership rewrite: the view cache is skipped for
+  // the promoted id, and only a cache holding rows counts as "cached").
   const effect = functionSlice(source, "// Load session on mount and whenever", "useEffect(() => {\n    onSystemPromptChange");
-  assert.match(effect, /const cached = promoted \? null : getSessionViewSnapshot\(session\.id\)/);
+  assert.match(effect, /const stored = promoted \? null : getSessionViewSnapshot\(session\.id\)/);
+  assert.match(effect, /const cached = stored && stored\.messages\.length > 0 \? stored : null/);
 });
 
 test("session loads reject A-B-A responses from an older generation", async () => {
@@ -150,7 +153,11 @@ test("session loads reject A-B-A responses from an older generation", async () =
   assert.match(body, /const sessionGeneration = sessionGenerationRef\.current/);
   assert.match(body, /sessionGenerationRef\.current === sessionGeneration/);
   assert.match(body, /if \(!isCurrent\(\)\) return null/);
-  assert.match(body, /showLoading && !messagesLoaded && isCurrent\(\)/);
+  // The spinner's invariant moved to an ownership pair (loading-ownership rewrite):
+  // only a showLoading read takes the flag, and only the flight that owns the flag
+  // for this sid — the latest generation — may clear it once rows landed.
+  assert.match(body, /if \(showLoading\) \{\s*setLoading\(true\);\s*loadingOwnerRef\.current = sid;/);
+  assert.match(body, /messagesLoaded = true;\s*if \(loadingOwnerRef\.current === sid\) \{/);
 });
 
 test("the stable ChatWindow resets viewport state for the selected session", async () => {

@@ -932,10 +932,24 @@ export class AgentSessionWrapper {
     this.mcpHost = options.mcpHost;
     this.composerQueue = new ComposerQueue(inner.sessionId, {
       canDeliver: () => this.isAlive() && !this.isRunning(),
-      deliver: (item, steer) => this.send({
-        type: "prompt", message: item.message, images: item.images,
-        streamingBehavior: steer ? "steer" : "followUp",
-      }),
+      deliver: (item, steer) => {
+        // The claim is news for every open page of this conversation: the row leaves the tray at
+        // take(), the prompt enters the transcript only when pi injects it at the next tool
+        // boundary, and the page that sees only the shrink has nothing between the two moments.
+        // This frame names the delivered prompt at the instant it is claimed, so the page can put
+        // the user row on screen at once (and its later `message_end` replaces that row in place,
+        // entry id and all). `sendNow` and the idle drain both come through here.
+        this.emit({
+          type: "composer_message_claimed",
+          id: item.id,
+          message: item.message,
+          ...(item.images?.length ? { images: item.images } : {}),
+        });
+        return this.send({
+          type: "prompt", message: item.message, images: item.images,
+          streamingBehavior: steer ? "steer" : "followUp",
+        });
+      },
       changed: (items, pendingVersion) => this.emit({ type: "composer_queue_update", items, pendingVersion }),
       failed: error => this.emit({
         type: "prompt_error",
@@ -1839,7 +1853,15 @@ export class AgentSessionWrapper {
     // A run that ends with prompts still in the composer tray is not the end of the job: the
     // tray's claim starts the next run within moments. "The task ended" said at that instant
     // is the premature notification; the queue's turn decides, like the tasks'.
-    const composerWorkPending = this.pendingPromptCount > 0 || this.composerQueue.snapshot().length > 0;
+    //
+    // The tray alone is the queued work. `pendingPromptCount` is NOT: at this instant the run's
+    // own prompt admission is always still open — the SDK resolves `prompt()` only after
+    // `agent_end`/`agent_settled` were broadcast (see `finishPrompt` below) — so counting it made
+    // every run end report `queued true`, held the notice, and the mark in the held record could
+    // only be cleared by a queue op or a *next* run's start: the last run of a conversation never
+    // has one, and the notification was never spoken (measured: two run ends logged
+    // "skipped background-tasks … queued true" with an empty tray, and no notice on any channel).
+    const composerWorkPending = this.composerQueue.snapshot().length > 0;
     this.runStartsBackgroundWork = false;
     this.agentRunNeedsCompletion = false;
     this.agentRunSettled = false;

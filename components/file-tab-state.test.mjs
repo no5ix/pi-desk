@@ -202,3 +202,20 @@ test("an ordinary open keeps a previous reveal alone", () => {
   const tabs = [{ ...tabA, revealLine: 40, revealToken: 1 }];
   assert.strictEqual(openFileTab(tabs, openA), tabs);
 });
+
+test("a viewer report of the state the tab already carries changes nothing", () => {
+  // The loop the browser console measured: TextFileViewer's reset/report effect re-reports a
+  // fresh object on every deps change, `handleFileViewerStateChange` answers with a new tab
+  // array, the shell re-renders, the deps churn re-fires the report — "Maximum update depth
+  // exceeded" at one cycle per frame. `saveFileViewerState` was the one tab reducer without
+  // the equality rule its siblings (setTabDraft, setTabDirty, setTabLanguage) all state.
+  const tabs = [tabA];
+  assert.strictEqual(saveFileViewerState(tabs, tabA.id, 0, { ...tabA.viewerState }), tabs);
+  // undefined-vs-missing fields are the same news, in both directions.
+  const tocTabs = [{ ...tabA, viewerState: { ...tabA.viewerState, tocOpen: undefined } }];
+  assert.strictEqual(saveFileViewerState(tocTabs, tabA.id, 0, { ...tabA.viewerState, tocOpen: undefined }), tocTabs);
+  const saved = saveFileViewerState(tabs, tabA.id, 0, { ...tabA.viewerState, scrollTop: 999 });
+  assert.notStrictEqual(saved, tabs, "a moved scroll still lands");
+  const modeSaved = saveFileViewerState(tabs, tabA.id, 0, { ...tabA.viewerState, displayModePicked: true });
+  assert.notStrictEqual(modeSaved, tabs, "a picked mode is news");
+});

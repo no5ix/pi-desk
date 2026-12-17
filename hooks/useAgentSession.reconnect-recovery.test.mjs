@@ -78,6 +78,17 @@ function recoveryHarness({ result, runId = 5, running = true, resolve }) {
     sessionIdRef,
     agentRunningRef,
     promptRunIdRef: { current: runId },
+    // The recovery read is debounced and single-timer per session (reconnect flaps must not
+    // stack reads); the harness fires the timer at once and zeroes the cooldown so the read
+    // lands on the next tick, where the tests already await it.
+    streamResumeRecoveryTimerRef: { current: null },
+    streamResumeRecoverySessionRef: { current: null },
+    lastStreamResumeRecoveryAtRef: { current: 0 },
+    STREAM_RESUME_RECOVERY_DEBOUNCE_MS: 0,
+    STREAM_RESUME_RECOVERY_MIN_INTERVAL_MS: 0,
+    setTimeout: (fn) => setImmediate(fn),
+    clearTimeout: () => {},
+    Date,
     loadSession: (sid, showLoading, includeState) => {
       reads.push({ sid, showLoading, includeState });
       return resolve ? resolve : Promise.resolve(result);
@@ -103,12 +114,14 @@ test("a run the server still reports is left to the stream; no read is repeated"
   await new Promise((done) => setImmediate(done));
   assert.equal(streaming.settlements.length, 0, "the stream owns a run that is still going");
 
-  // Single-flight keeps a second reconnect's read from duplicating the first.
+  // Single-flight keeps a second reconnect's read from duplicating the first; the
+  // debounce timer is the second merger: a flap inside the window coalesces into
+  // one trailing read, which is what the hook now asks for.
   const twice = recoveryHarness({ result: null, resolve: new Promise(() => {}) });
   twice.recover("s");
   twice.recover("s");
-  assert.equal(twice.reads.length, 2, "the hook asks twice; loadSession's single flight merges them");
   await new Promise((done) => setImmediate(done));
+  assert.equal(twice.reads.length, 1, "flapping reconnects merge into one debounced read");
   assert.equal(twice.settlements.length, 0, "no answer, no settlement");
 });
 
