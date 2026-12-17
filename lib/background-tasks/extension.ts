@@ -219,12 +219,42 @@ export interface BackgroundTasksExtensionSource {
   reason: "disabled" | "not-installed" | null;
 }
 
+export const BACKGROUND_TASKS_SANDBOX_ENV = "PI_WEB_SANDBOX_BACKGROUND_TASKS";
+
+export function isBackgroundTasksSandboxRequired(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env[BACKGROUND_TASKS_SANDBOX_ENV] === "1";
+}
+
+function resolveSandboxPatchedBackgroundTasksEntry(): string {
+  if (process.platform !== "darwin") {
+    throw new Error("PI_WEB_SANDBOX_BACKGROUND_TASKS=1 requires macOS Seatbelt");
+  }
+  const entryPath = resolveInstalledBackgroundTasksEntry();
+  if (!entryPath) {
+    throw new Error("The bundled pi-background-tasks package is unavailable; refusing an unsandboxed background-task extension");
+  }
+  const compiledExtension = resolve(dirname(entryPath), "../src/extension.js");
+  let source: string;
+  try {
+    source = readFileSync(compiledExtension, "utf8");
+  } catch {
+    throw new Error("The bundled pi-background-tasks sandbox patch is missing; reinstall Pi Desk dependencies");
+  }
+  if (!source.includes("PI_WEB_SANDBOX_BACKGROUND_TASKS") || !source.includes("spawnSeatbelted")) {
+    throw new Error("The bundled pi-background-tasks sandbox patch is not applied; reinstall Pi Desk dependencies");
+  }
+  return entryPath;
+}
+
 export function resolveBackgroundTasksExtension(
   env: NodeJS.ProcessEnv = process.env,
   cwd: string = process.cwd(),
   source: Parameters<typeof resolveBackgroundTasksEntryForCwd>[1] = {},
 ): BackgroundTasksExtensionSource {
   if (isBackgroundTasksDisabled(env)) return { entryPath: null, reason: "disabled" };
+  if (isBackgroundTasksSandboxRequired(env)) {
+    return { entryPath: resolveSandboxPatchedBackgroundTasksEntry(), reason: null };
+  }
   const override = backgroundTasksOverridePath(env);
   if (override) return existsSync(override) ? { entryPath: override, reason: null } : { entryPath: null, reason: "not-installed" };
   const installed = resolveBackgroundTasksEntryForCwd(cwd, source);
@@ -265,10 +295,11 @@ export function dedupeBackgroundTasksExtensions(base: LoadExtensionsResult): Loa
     if (isBackgroundTasksExtension(extension)) indexes.push(index);
   });
   if (indexes.length <= 1) return base;
-  const keep = indexes
-    .map((index) => ({ index, extension: base.extensions[index] }))
-    .find((entry) => isUserInstalledBackgroundTasks(entry.extension))
-    ?? { index: indexes[0], extension: base.extensions[indexes[0]] };
+  const candidates = indexes.map((index) => ({ index, extension: base.extensions[index] }));
+  const keep = (isBackgroundTasksSandboxRequired()
+    ? candidates.find((entry) => !isUserInstalledBackgroundTasks(entry.extension))
+    : candidates.find((entry) => isUserInstalledBackgroundTasks(entry.extension)))
+    ?? candidates[0];
   const drop = new Set(indexes.filter((index) => index !== keep.index));
   return {
     ...base,
