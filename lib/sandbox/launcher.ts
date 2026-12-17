@@ -74,8 +74,7 @@ export function spawnSeatbelted(
   }
   const cwd = realpathSync(resolve(requestedCwd));
   const env = {
-    ...process.env,
-    ...(spawnOptions.env ?? {}),
+    ...sanitizeSandboxEnvironment({ ...process.env, ...(spawnOptions.env ?? {}) }),
     PI_WEB_SANDBOX_ACTIVE: "1",
     PI_WEB_SANDBOX_PROJECT_ROOT: policy.projectRoot,
     PI_WEB_SANDBOX_TEMP_ROOT: policy.tempRoot,
