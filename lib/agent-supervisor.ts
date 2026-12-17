@@ -2447,9 +2447,8 @@ function runSupervisorEvaluator(
         // The evaluator asked for a stop the coordinator does not give on this trigger. Named, because the
         // reader's next question is why a worker that looked stuck kept running.
         const whyStopRefused = trigger.kind === "stalled"
-          // A confirmed blocker that wrote no next step. The stop exists to carry the judge's instruction,
-          // and the coordinator has no instruction of its own to carry at the price of a run.
-          ? "the evaluator confirmed a blocker and wrote no next step, and the coordinator ends a stalled run only to deliver words the evaluator wrote"
+          // A stop is refused by the coordinator's own safety gates; it does not invalidate the evaluator prompt.
+          ? "the evaluator requested a stop, but the coordinator's stop gates did not authorize ending this run"
           // The blocked marker is a worker that stopped and asked: there is no run in flight to end.
           : trigger.kind === "blocked"
             ? "the worker stopped by itself and asked the reader, so there is no run in flight to end"
@@ -2459,7 +2458,7 @@ function runSupervisorEvaluator(
         env.log(`[supervisor] ${shortSession(host.sessionId)}: the evaluator asked for the run to be ended and the coordinator keeps it: ${whyStopRefused} (verdict ${result.kind}).`);
       }
       if (blockedGeneration !== null && entry.blockedGeneration !== blockedGeneration) {
-        env.log(`[supervisor] ${shortSession(host.sessionId)}: discarded a stale blocked-evaluator verdict because the reader responded while the notice was being written.`);
+        env.log(`[supervisor] ${shortSession(host.sessionId)}: discarded a stale blocked-evaluator verdict because the reader responded before the evaluator prompt was delivered.`);
         return;
       }
       if (trigger.kind === "blocked" || result.instruction?.trim()) {
