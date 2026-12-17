@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
-import { resolve } from "node:path";
+import { realpathSync } from "node:fs";
+import { isAbsolute, relative, resolve, sep } from "node:path";
 import { compileSeatbeltPolicy, type SeatbeltPolicyOptions } from "./seatbelt";
 
 export interface SeatbeltSpawnOptions extends Omit<SpawnOptions, "shell"> {
@@ -7,6 +8,11 @@ export interface SeatbeltSpawnOptions extends Omit<SpawnOptions, "shell"> {
   agentHome?: string;
   agentDir?: string;
   tempRoot?: string;
+}
+
+function isWithin(root: string, candidate: string): boolean {
+  const path = relative(root, candidate);
+  return path === "" || (!path.startsWith(".." + sep) && path !== ".." && !isAbsolute(path));
 }
 
 /**
@@ -37,6 +43,11 @@ export function spawnSeatbelted(
     env: spawnOptions.env as NodeJS.ProcessEnv | undefined,
   };
   const policy = compileSeatbeltPolicy(policyOptions);
+  const requestedCwd = spawnOptions.cwd ?? policy.projectRoot;
+  if (typeof requestedCwd !== "string") {
+    throw new Error("Seatbelt child cwd must be a filesystem path string");
+  }
+  const cwd = realpathSync(resolve(requestedCwd));
   const env = {
     ...process.env,
     ...(spawnOptions.env ?? {}),
@@ -45,12 +56,18 @@ export function spawnSeatbelted(
     PI_WEB_SANDBOX_TEMP_ROOT: policy.tempRoot,
   };
 
+  // A process must not begin outside the two roots it is allowed to mutate. Resolve
+  // symlinks before checking so a project-local symlink cannot select an external cwd.
+  if (!isWithin(policy.projectRoot, cwd) && !isWithin(policy.tempRoot, cwd)) {
+    throw new Error("Seatbelt child cwd must be inside the project root or sandbox temporary root");
+  }
+
   return spawn(
     "/usr/bin/sandbox-exec",
     ["-p", policy.profile, "--", command, ...args],
     {
       ...spawnOptions,
-      cwd: spawnOptions.cwd ? resolve(spawnOptions.cwd) : policy.projectRoot,
+      cwd,
       env,
       shell: false,
     },
