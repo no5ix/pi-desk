@@ -5,20 +5,38 @@ The sandbox core lives in `lib/sandbox/`:
 - `seatbelt.ts` compiles a deny-by-default Seatbelt profile.
 - `launcher.ts` starts a child through `/usr/bin/sandbox-exec` and never falls back to an ordinary spawn.
 - The profile permits reads except the explicit credential/secret paths, permits writes only below the canonical project root and `/tmp/pi`, protects `.env*`, `*.pem`, `*.key` and `.git/hooks/**`, and leaves network access unrestricted.
-- Credential deny rules cover both configured paths and their resolved symlink targets. The launcher also resolves the child working directory and rejects a cwd outside the two writable roots.
+- Credential deny rules cover both configured paths and their resolved symlink targets. The launcher resolves the child working directory and rejects a cwd outside the two writable roots.
+- Sandboxed child environments strip common credential variables and credential-agent sockets before launch.
 - Seatbelt is macOS-only. A missing executable, unsupported platform, invalid root or policy compilation error must fail the launch.
+
+## Background-task child integration
+
+The upstream `pi-background-tasks` registry already accepts a `spawn` injection. Pi Desk applies a narrow, version-pinned patch to the installed package's compiled extension entrypoint during `postinstall` (`scripts/patch-background-tasks-sandbox.mjs`). The patch injects `spawnSeatbelted` into the registry without replacing its task registry, EventBus, task lifecycle, telemetry, or UI implementation.
+
+Enable it by setting:
+
+```sh
+PI_WEB_SANDBOX_BACKGROUND_TASKS=1
+```
+
+When enabled:
+
+- The bundled, patched Pi Desk dependency is selected instead of a user-installed copy, and deduplication keeps that bundled activation.
+- Every child launched through the background-task registry's shared spawn seam inherits the same Seatbelt policy, including shell tasks, delegates and child Pi processes.
+- The feature fails closed on non-macOS platforms, if the bundled package is missing, if the expected patch is absent, or if a task has no explicit cwd.
+- The patch is pinned to `pi-background-tasks@2.6.10`. Review the upstream changes and update the patch script's version/anchor together when upgrading the dependency.
+
+Child Pi processes are denied access to `~/.pi/agent/auth.json` and `oauth.json`, and credential-like environment variables are stripped. Therefore background tasks that require the host's OAuth credentials are expected to fail until a credential broker is implemented. Do not weaken the deny rules or pass credentials through the environment to work around this.
 
 ## Integration boundary still required
 
-This module is the shared kernel-policy and process-launch primitive; it is not yet the active launcher for Pi Desk sessions or `pi-background-tasks`. The current runtime owns `AgentSession`, extension activation, in-process subagents, supervisor/evaluator work and the background-task EventBus in one long-lived Node process. Sandboxing only background-task children would leave extension tools and in-process subagents outside the boundary; wrapping the entire runtime would also sandbox trusted runtime services and would break Pi's default `~/.pi/agent` persistence/authentication paths.
+This change now enforces Seatbelt for background-task registry children when the opt-in flag is enabled. It does **not** yet sandbox the primary Pi SDK session, extension tools executing in-process, or the built-in in-process subagent sessions. The current runtime owns `AgentSession`, extension activation, in-process subagents, supervisor/evaluator work and the background-task EventBus in one long-lived Node process. Applying Seatbelt to that process would also sandbox trusted runtime services and would break Pi's default `~/.pi/agent` persistence/authentication paths.
 
-Do not enable a partial wrapper as if it were the complete security boundary. The remaining integration needs a dedicated SDK worker process, a narrow host-side persistence interface, and credential access that does not expose `auth.json` / `oauth.json` to the worker. The trusted runtime supervisor and Next.js process must remain outside the worker's Seatbelt profile. Once that worker boundary exists, its descendants (including `pi-background-tasks`, subagents and shell processes) inherit the same profile; the existing background-task registry and EventBus bridge should remain the task lifecycle/UI source of truth.
-
-The upstream `pi-background-tasks` registry has an injectable process-spawn seam, but the loaded extension currently constructs that registry internally without exposing the seam. A proper Pi Desk-owned fork or equivalent vendored integration is therefore still required before background-task children can inherit this policy. Do not patch this by globally monkey-patching `child_process.spawn`: that would also capture trusted runtime processes and create an unclear security boundary.
+Do not enable a partial wrapper as if it were the complete agent security boundary. The remaining integration needs a dedicated SDK worker process, a narrow host-side persistence interface, and credential access that does not expose `auth.json` / `oauth.json` to the worker. The trusted runtime supervisor and Next.js process must remain outside the worker's Seatbelt profile. The existing background-task registry and EventBus bridge remain the task lifecycle/UI source of truth.
 
 ## Security notes
 
 - `/tmp` is never granted as a writable subtree; only `/tmp/pi` is.
 - Path authorization is expressed with Seatbelt vnode/subpath rules, not string-prefix checks. The launcher separately checks its initial cwd after resolving symlinks.
 - Unrestricted network access means any readable data can still be exfiltrated.
-- This policy has not been validated on macOS in this change; run the focused policy test and inspect actual Seatbelt denials before enabling it for agent execution.
+- The policy has not been validated on macOS in this change; run the focused policy test and inspect actual Seatbelt denials before enabling it for agent execution.
