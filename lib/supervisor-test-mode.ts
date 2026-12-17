@@ -153,7 +153,7 @@ export function standInTranscriptRows(input: {
   const explanationText = result.kind === "none" ? result.reason : result.explanation ?? "";
   const verdict = result.kind === "blocked"
     ? [`Verdict: BLOCKED.`, explanationText, `Instruction for the worker: ${result.instruction ?? "(none written)"}`].join("\n\n")
-    : `Verdict: ${result.kind}. ${reasonText}`;
+    : `Verdict: ${result.kind}. ${explanationText}`;
   return [
     {
       customType: SUPERVISOR_TEST_VERDICT_CUSTOM_TYPE,
@@ -169,7 +169,7 @@ export function standInTranscriptRows(input: {
         version: 1,
         row: "verdict",
         decision: result.kind,
-        reason: reasonText,
+        reason: explanationText,
         instruction: result.kind === "blocked" ? result.instruction : null,
         intervention: result.kind === "blocked" ? result.intervention ?? null : null,
         judge: "standin",
