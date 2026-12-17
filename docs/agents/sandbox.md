@@ -12,7 +12,7 @@ The sandbox core lives in `lib/sandbox/`:
 
 ## Background-task child integration
 
-The upstream `pi-background-tasks` registry already accepts a `spawn` injection. Pi Desk applies a narrow, version-pinned patch to the installed package's compiled extension entrypoint during `postinstall` (`scripts/patch-background-tasks-sandbox.mjs`). The patch injects `spawnSeatbelted` into the registry without replacing its task registry, EventBus, task lifecycle, telemetry, or UI implementation.
+The upstream `pi-background-tasks` registry already accepts a `spawn` injection. Pi Desk builds an app-owned runtime fork from the pinned dependency into `node_modules/.cache/pi-background-tasks-sandbox` during `postinstall` (`scripts/patch-background-tasks-sandbox.mjs`). It patches only the extension's registry construction to inject `spawnSeatbelted`; the upstream task registry, EventBus, task lifecycle, telemetry, UI and runtime modules are copied intact. The installed dependency and pnpm content-addressed store are never modified.
 
 Enable it by setting:
 
@@ -25,7 +25,7 @@ When enabled:
 - The bundled, patched Pi Desk dependency is selected instead of a user-installed copy, and deduplication keeps that bundled activation.
 - Every child launched through the background-task registry's shared spawn seam inherits the same Seatbelt policy, including shell tasks, delegates and child Pi processes.
 - The feature fails closed on non-macOS platforms, if the bundled package is missing, if the expected patch is absent, or if a task has no explicit cwd.
-- The patch is pinned to `pi-background-tasks@2.6.10`. Review the upstream changes and update the patch script's version/anchor together when upgrading the dependency.
+- The fork is pinned to `pi-background-tasks@2.6.10`. Review the upstream changes and update the fork script's version/anchor together when upgrading the dependency.
 
 Child Pi processes are denied access to `~/.pi/agent/auth.json` and `oauth.json`, and credential-like environment variables are stripped. Therefore background tasks that require the host's OAuth credentials are expected to fail until a credential broker is implemented. Do not weaken the deny rules or pass credentials through the environment to work around this.
 
