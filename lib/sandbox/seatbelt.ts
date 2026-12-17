@@ -59,6 +59,10 @@ function denyReadPaths(agentHome: string, agentDir: string): string[] {
     join(agentHome, ".netrc"), join(agentHome, ".git-credentials"), join(agentHome, ".pypirc"),
     join(agentHome, ".gem", "credentials"), join(agentHome, ".vault-token"),
     join(agentHome, ".password-store"), join(agentHome, ".config", "gcloud"),
+    join(agentHome, ".config", "gh"), join(agentHome, ".docker"), join(agentHome, ".kube"),
+    join(agentHome, ".azure"), join(agentHome, ".npmrc"),
+    join(agentHome, ".terraform.d", "credentials.tfrc.json"),
+    join(agentHome, "Library", "Keychains"),
     join(agentDir, "auth.json"), join(agentDir, "oauth.json"),
   ];
 }
