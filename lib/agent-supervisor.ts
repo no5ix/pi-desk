@@ -2447,8 +2447,10 @@ function runSupervisorEvaluator(
         // The evaluator asked for a stop the coordinator does not give on this trigger. Named, because the
         // reader's next question is why a worker that looked stuck kept running.
         const whyStopRefused = trigger.kind === "stalled"
-          // A stop is refused by the coordinator's own safety gates; it does not invalidate the evaluator prompt.
-          ? "the evaluator requested a stop, but the coordinator's stop gates did not authorize ending this run"
+          // A stop without a prompt cannot deliver anything; a stop with a prompt is subject to the coordinator's safety gates.
+          ? (result.instruction?.trim()
+            ? "the evaluator requested a stop, but the coordinator's stop gates did not authorize ending this run"
+            : "the evaluator wrote no prompt, and the coordinator ends a stalled run only to deliver a prompt the evaluator wrote")
           // The blocked marker is a worker that stopped and asked: there is no run in flight to end.
           : trigger.kind === "blocked"
             ? "the worker stopped by itself and asked the reader, so there is no run in flight to end"
