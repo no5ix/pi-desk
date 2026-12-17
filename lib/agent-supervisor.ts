@@ -1507,10 +1507,9 @@ async function deliverPendingContinuation(
   // checkpoint hands the worker the same prompt twice — measured on worker 01a27b67: the evaluator's
   // instruction landed at 11:08:10.493 and again, byte-identical, at 11:08:20.699, the second copy 21
   // ms after the end of the run the first one woke. So a checkpoint that finds an armed instruction
-  // asks the transcript **before** sending: this framed text is the coordinator's alone to write, so
-  // a user entry carrying it can only be an earlier accepted send of this same record — the record is
-  // consumed, not sent. A conversation that has the instruction is never sent it a second time; one
-  // that has it not stays on the accepted-not-appended path and is sent it at the next checkpoint.
+  // asks the transcript **before** sending. The pending record contains the evaluator's exact prompt,
+  // so a matching user entry can only be an earlier accepted send of this same record — the record is
+  // consumed, not sent. A conversation that already has the prompt is never sent it a second time.
   if (host.promptAccepted?.(pending.prompt)) {
     if (entry.pendingContinuation === pending) entry.pendingContinuation = null;
     if (pending.reason === "the evaluator's instruction") {
@@ -1555,8 +1554,8 @@ async function deliverPendingContinuation(
  * to demand its own proof first — `unboundedCommand`, read out of the call's arguments by
  * `lib/command-timeout.ts` — and that proof is exactly what a hung script, a request that never returns, or a
  * tool waiting on input that will never come does not give: all of them look *bounded* to the app. So the
- * judge said blocked, the coordinator posted its row, and the worker sat there forever, which is the case
- * the supervisor exists for.
+ * judge said blocked, but the old coordinator notice path could not deliver the instruction while the run
+ * remained in flight — the case the supervisor exists for.
  *
  * What keeps the kill bounded is the coordinator's own, and none of it is the judge's vocabulary: the
  * `CONTINUE` veto (a considered "this command is working" ends nothing), the requirement that the verdict
@@ -1565,8 +1564,8 @@ async function deliverPendingContinuation(
  * lives. Every refusal is a named log sentence.
  *
  * **A refusal never swallows the verdict.** The return says whether the run was ended; on `false` the
- * caller writes its row and arms the evaluator's instruction exactly as it does for a verdict that asked
- * for no stop, because a reader whose conversation grants no stop is still owed the evaluator's read.
+ * caller arms the evaluator's prompt exactly as it does for a verdict that asked for no stop. The
+ * explanation remains visible in the evaluator's own response.
  */
 /**
  * The log's Test Mode stamp. A test's stop must never read as the supervisor's own decision: the reader who
@@ -1907,9 +1906,9 @@ function cancelWorkWatches(entry: SupervisionEntry): void {
  * keeps publishing costs nothing while a task that wrote nothing for the whole window does.
  *
  * The trigger is **never** a coordinator stop: the task is not the worker's run, and the coordinator has no
- * business ending a build the reader asked for. What the verdict can do is reach the worker — the row in its
- * conversation, and the evaluator's instruction as its next prompt — which is how a worker parked behind a
- * silent task is told to read its log, stop it, or re-run it with a bound.
+ * business ending a build the reader asked for. What the verdict can do is reach the worker through the
+ * evaluator's prompt — which tells a worker parked behind a silent task to read its log, stop it, or re-run
+ * it with a bound.
  */
 const BACKGROUND_TASK_WATCH: WorkWatchSource<SupervisorBackgroundTaskFacts> = {
   key: "backgroundTaskWatch",
