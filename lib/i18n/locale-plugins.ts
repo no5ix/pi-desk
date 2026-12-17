@@ -742,7 +742,7 @@ const FORK_MESSAGE_PATCHES: Record<Locale, {
       "files.diffLayoutSplitHint": "Show the old side beside the new one. This is the app-wide diff layout: open diffs change with it.",
       "files.diffLayoutUnifiedHint": "Show one column, the patch as it is written. This is the app-wide diff layout: open diffs change with it.",
       "editorGroup.splitTitle": "Split Editor",
-      "editorGroup.splitRight": "Split Right",
+      "editorGroup.splitRight": "Split",
       "editorGroup.splitRightHint": "Move this tab into a column beside the first. Each column keeps its own tab open, and the tab moves: two editors on one file would be two drafts of it.",
       "editorGroup.moveTo": "Move to Column {side}",
       "editorGroup.closeGroup": "Close Column",

@@ -225,6 +225,7 @@ import {
   untitledTabId,
   UNTITLED_DEFAULT_LANGUAGE,
 } from "@/lib/untitled-tab";
+import { languageForPath } from "@/lib/editor/language";
 import { chooseProjectDirectory } from "@/lib/project-directory-pick";
 import {
   isSaveableFileName,
@@ -4353,6 +4354,11 @@ export function AppShell() {
    * A cancel keeps the buffer: a document that empties itself when a dialog is
    * dismissed is a lost afternoon.
    */
+function extensionLanguage(filePath: string, current: string | null | undefined): string | null | undefined {
+  const language = languageForPath(filePath);
+  return language !== "plaintext" ? language : current;
+}
+
   /**
    * The temp tab becomes the tab of the file that now exists, with its document intact.
    *
@@ -4383,6 +4389,10 @@ export function AppShell() {
           ...tab,
           filePath,
           label: getFileName(filePath) || filePath,
+          // The saved name's extension decides the syntax now the buffer has a path:
+          // a .json save reads as JSON, not the temp file's markdown default. An
+          // extension that maps to nothing keeps what the buffer already reads in.
+          languageOverride: extensionLanguage(filePath, tab.languageOverride),
           // The buffer is a file now: the path is the document's, the server can read
           // and write it, and every later Cmd/S+S is the ordinary file save. `kind`
           // goes with the buffer's old life; so does the note that said "not saved yet".
