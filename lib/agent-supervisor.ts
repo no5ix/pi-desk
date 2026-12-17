@@ -1625,7 +1625,7 @@ async function stopStalledRun(
   const nextAbortCount = entry.supervisorAborts + 1;
   entry.pendingContinuation = {
     prompt: buildStallStopContinuation(result, trigger),
-    reason: "evaluator prompt",
+    reason: "the evaluator's instruction",
     at: env.now(),
     claimed: false,
   };
@@ -2526,10 +2526,8 @@ export function buildEvaluatorContinuation(
 /**
  * The gates `deliverPendingContinuation` obeys, asked one turn before it is asked to send.
  *
- * The coordinator's row is written before the prompt, and the row states what the coordinator did, so the
- * state is read here: a conversation that is idle and able to take a prompt is about to be sent the
- * evaluator's instruction, and one inside a run is about to have it armed. Both readings are the same facts
- * the send checks, so the row cannot claim a delivery the send will not make.
+ * A conversation that is idle and able to take a prompt is about to be sent the evaluator's instruction,
+ * and one inside a run is about to have it armed. The delivery check remains the authority for both states.
  */
 function canTakePromptNow(host: SupervisorHost): boolean {
   return !host.isRunning() && canSend(host);
@@ -2538,10 +2536,8 @@ function canTakePromptNow(host: SupervisorHost): boolean {
 /**
  * Send the evaluator's own instruction to the worker, at the moment the conversation can take it.
  *
- * This is the whole effect of a confirmed blocker: the row tells the reader what the evaluator found, and the
- * worker is given the evaluator's next step. A verdict with no instruction sends nothing — the coordinator
- * has no sentence of its own to put in the evaluator's mouth, and the worker's blocked reply already named
- * the input it is waiting on.
+ * The reader can inspect the evaluator's own response for its reasoning; the worker receives only the
+ * evaluator's next step. A verdict with no prompt sends nothing — the coordinator does not invent one.
  *
  * The send is the armed continuation, so the rules the coordinator's stop already obeys are the rules here:
  * never into a run in flight, and a conversation that cannot take a prompt is given the instruction at its
@@ -2754,11 +2750,10 @@ function deliverSupervisorFollowUp(
 }
 
 /**
- * Every prompt the coordinator sends into a worker conversation opens with "Pi Supervisor"
- * (`buildSupervisorPrompt`, `buildEvaluatorContinuation`, `buildStallStopContinuation`). The task
- * tracker reads this to tell the coordinator's continuation of the current task from a reader's
- * new request: a continuation keeps the plan the conversation is working through, a new request
- * starts a fresh starter plan.
+ * Ordinary coordinator follow-ups retain the "Pi Supervisor" prefix. Evaluator prompts are delivered
+ * verbatim, so the predicate also recognizes an exact match against the pending continuation record.
+ * The task tracker and input gate use this to distinguish a coordinator continuation from a reader's
+ * new request.
  */
 export function isSupervisorContinuationPrompt(prompt: unknown): boolean {
   if (typeof prompt !== "string") return false;
