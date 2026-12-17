@@ -117,7 +117,6 @@ export function compileSeatbeltPolicy(options: SeatbeltPolicyOptions): CompiledS
     ...["/dev/null", "/dev/zero", "/dev/random", "/dev/urandom"].map((path) => literalRule("allow file-write*", path)),
     "(allow process*)",
     "(allow sysctl-read)",
-    "(allow mach-lookup)",
     "(allow ipc-posix-shm)",
     "(allow network*)",
   ];
