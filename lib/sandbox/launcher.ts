@@ -10,6 +10,31 @@ export interface SeatbeltSpawnOptions extends Omit<SpawnOptions, "shell"> {
   tempRoot?: string;
 }
 
+const SENSITIVE_ENV_NAME = /(?:API_KEY|ACCESS_TOKEN|AUTH_TOKEN|TOKEN|SECRET|PASSWORD|CREDENTIAL|PRIVATE_KEY)/i;
+const SENSITIVE_ENV_EXACT = new Set([
+  "SSH_AUTH_SOCK",
+  "GPG_AGENT_INFO",
+  "DOCKER_HOST",
+  "KUBECONFIG",
+  "GOOGLE_APPLICATION_CREDENTIALS",
+  "AWS_SHARED_CREDENTIALS_FILE",
+  "AWS_CONFIG_FILE",
+  "AZURE_CONFIG_DIR",
+  "PI_AUTH_FILE",
+  "PI_CODING_AGENT_DIR",
+  "PI_AGENT_HOME",
+]);
+
+/** Do not pass ambient host credentials or credential-agent sockets into untrusted children. */
+export function sanitizeSandboxEnvironment(environment: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const safe: NodeJS.ProcessEnv = {};
+  for (const [name, value] of Object.entries(environment)) {
+    if (SENSITIVE_ENV_NAME.test(name) || SENSITIVE_ENV_EXACT.has(name)) continue;
+    safe[name] = value;
+  }
+  return safe;
+}
+
 function isWithin(root: string, candidate: string): boolean {
   const path = relative(root, candidate);
   return path === "" || (!path.startsWith(".." + sep) && path !== ".." && !isAbsolute(path));
