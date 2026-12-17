@@ -82,6 +82,10 @@ export function compileSeatbeltPolicy(options: SeatbeltPolicyOptions): CompiledS
   const tempRootInput = resolve(options.tempRoot ?? "/tmp/pi");
   mkdirSync(tempRootInput, { recursive: true, mode: 0o700 });
   const tempRoot = existingDirectory(tempRootInput, "Sandbox temporary root");
+  const expectedTempRoot = resolve(realpathSync(dirname(tempRootInput)), basename(tempRootInput));
+  if (tempRoot !== expectedTempRoot) {
+    throw new Error("Sandbox temporary root must not be a symlink to another location");
+  }
   if (projectRoot === tempRoot || projectRoot.startsWith(tempRoot + "/") || tempRoot.startsWith(projectRoot + "/")) {
     throw new Error("Project root and sandbox temporary root must be disjoint");
   }
