@@ -155,7 +155,7 @@ export function lastAssistantText(entries: unknown[]): string {
  * (`triggerTurn: true`) started a run at the instant the coordinator delivered the evaluator's
  * instruction, the prompt was admitted into a conversation being born, the send resolved with
  * the run, and the transcript never carried the prompt — a `BLOCKED` verdict whose next step
- * the worker was never given, with the coordinator's row forever claiming `delivery: "sent"`.
+ * the worker was never given, while the old coordinator notice incorrectly claimed `delivery: "sent"`.
  * So the coordinator measures the delivery by the thing it is owed — **the user entry the
  * prompt produces** — and an accepted send that appended nothing re-arms the instruction for
  * the next quiet checkpoint, while a checkpoint that finds the prompt already in the transcript
@@ -1166,9 +1166,8 @@ export function noteSupervisorSwitchChanged(
  * honoured, and a reader who walked away is not the user input the window waits for — that signal is
  * `noteSupervisedUserInput`, taken when they send a prompt. The evaluator is therefore opened now, and
  * every reason not to open one is named in the log. A released worker is inspectable: the evaluator reads
- * its transcript from its session file (`runSupervisorEvaluator` in `lib/rpc-manager.ts`), and the
- * coordinator's row into a closed conversation is refused by the host's own alive check, so the verdict
- * stays in the evaluator's kept session — the row the reader came looking for.
+ * its transcript from its session file (`runSupervisorEvaluator` in `lib/rpc-manager.ts`). The evaluator's
+ * own session remains the place where the reader can inspect its explanation and decision.
  */
 export function releaseSupervisedSession(sessionId: string): boolean {
   const store = supervisionStore();
@@ -2408,15 +2407,13 @@ function runSupervisorEvaluator(
       }
       if (result.kind === "continue") {
         // CONTINUE is the veto, and the veto is silent: it never sends, steers, queues, stops — and
-        // it writes no coordinator row. The worker reads its own transcript, and a row carrying the
-        // evaluator's "this is fine" note is intervention in prose: the report "a CONTINUE decision
-        // shouldn't affect the AI agent, and the agent has no need to know the note" is answered here.
+        // it writes no coordinator notice. The worker reads only its own transcript; the explanation
+        // remains in the evaluator's own response and does not become worker context.
         // The verdict lives in the runtime log and in the evaluator's own session, beside the worker.
         env.log(`[supervisor] ${shortSession(host.sessionId)}: CONTINUE — no worker message or intervention was sent.`);
         return;
       }
-      // **The judge's verdict is the stop's authority.** The coordinator records the verdict, then acts on
-      // it. On a stalled escalation the worker's own run is what is stuck and the reader cannot be reached
+      // **The judge's verdict is the stop's authority.** The coordinator acts on the verdict. On a stalled escalation the worker's own run is what is stuck and the reader cannot be reached
       // while it lasts — a steer parks behind the tool call for the call's whole life — so the only thing
       // that can carry the evaluator's instruction to that worker is the end of the run. A confirmed
       // blocker that wrote its own next step is therefore a stop, on every stalled run, not only on a shell
@@ -2437,7 +2434,7 @@ function runSupervisorEvaluator(
       const wantsStop = trigger.kind === "stalled" && judgeConfirmedBlocker;
       if (wantsStop && await stopStalledRun(live, env, trigger, result)) return;
       // `false` is a refused stop (no grant, no budget, the run ended, the wrapper rejected). The verdict is
-      // still owed to the reader, so it falls through to the row and the armed instruction below — the same
+      // still actionable, so it falls through to the armed instruction below — the same
       // path a verdict that asked for nothing takes. A refused stop that swallowed its evaluation would be
       // the report "the coordinator didn't come out", wearing the log of a stop that never happened.
       //
