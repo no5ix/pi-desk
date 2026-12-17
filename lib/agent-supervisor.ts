@@ -2761,7 +2761,15 @@ function deliverSupervisorFollowUp(
  * starts a fresh starter plan.
  */
 export function isSupervisorContinuationPrompt(prompt: unknown): boolean {
-  return typeof prompt === "string" && prompt.trimStart().startsWith("Pi Supervisor");
+  if (typeof prompt !== "string") return false;
+  const text = prompt.trim();
+  // Legacy coordinator follow-ups carry this prefix. Evaluator prompts are delivered verbatim,
+  // so identify those by matching the exact continuation currently armed for delivery.
+  if (text.startsWith("Pi Supervisor")) return true;
+  for (const entry of supervisionStore().sessions.values()) {
+    if (entry.pendingContinuation?.prompt.trim() === text) return true;
+  }
+  return false;
 }
 
 export function buildSupervisorPrompt(attempt: number, maxAttempts: number): string {
