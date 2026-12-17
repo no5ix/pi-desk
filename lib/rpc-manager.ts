@@ -60,7 +60,6 @@ import { COMMAND_CEILING_MS, COMMAND_TIMEOUT_MS, shellToolCallHasBound } from ".
 import { cacheSessionPath, getLatestModelChange, getLatestResponseModel, getSessionListVersion, invalidateSessionListCache, invalidateSessionManagerCache, invalidateSessionPathCache, readLatestSessionEntryId, readSessionHeader, resolveSessionPath } from "./session-reader";
 import { markSupervisorEvaluatorPolicyInitialized, readSupervisorEvaluatorRecord, resolveSupervisorEvaluatorFile, writeSupervisorEvaluatorRecord } from "./supervisor-evaluator-store.ts";
 import { EVALUATOR_ROW_TITLE_PREFIX, evaluatorTriggerLabel, normalizeEvaluatorRowName } from "./supervisor-evaluator-title.ts";
-import { supervisorNoticeMessage } from "./supervisor-notice.ts";
 import { computeLiveSessionTotalActiveMs } from "./session-timing";
 import { realPathOrResolved } from "./paths";
 import { getProjectTrustStatus, projectTrustReloadOptions } from "./project-trust";
@@ -5650,36 +5649,6 @@ function openParentModelRuntime(entries: readonly SessionEntry[]): ModelRuntime 
   return parent?.isAlive() ? parent.inner.modelRuntime as ModelRuntime : undefined;
 }
 
-/**
- * Write the coordinator's row into a conversation this process no longer holds.
- *
- * A released wrapper is not a closed conversation: the file stays, the sidebar row stays, and the reader
- * comes back to it. The entry appended here is the same `custom_message` pi's `sendCustomMessage` appends on
- * a live session (`appendCustomMessageEntry` is the same call), so the card renders identically; what a
- * closed conversation has no way to do is emit the message events, so the row arrives on the reader's next
- * read of the conversation rather than in a page that is not showing it.
- *
- * The file is re-opened fresh rather than the disposed wrapper's `SessionManager`: a disposed session answers
- * nothing dependable, and the file is the authority for a conversation nobody has open.
- */
-async function appendSupervisorNoticeToFile(
-  sessionId: string,
-  wrapperSessionFile: string | null,
-  notice: ReturnType<typeof supervisorNoticeMessage>,
-): Promise<void> {
-  const file = (wrapperSessionFile && existsSync(wrapperSessionFile) ? wrapperSessionFile : null)
-    ?? await resolveSessionPath(sessionId)
-    ?? null;
-  if (!file || !existsSync(file)) {
-    throw new Error("the conversation's session file could not be found");
-  }
-  const manager = SessionManager.open(file, undefined);
-  manager.appendCustomMessageEntry(notice.customType, notice.content, notice.display, notice.details);
-  invalidateSessionPathCache(sessionId);
-  invalidateSessionManagerCache(file);
-  invalidateSessionListCache();
-}
-
 const SUPERVISOR_EVALUATOR_TIMEOUT_MS = 5 * 60_000;
 /**
  * How long one phase of an evaluation may take: an inspection already in flight, the admission of the
@@ -5913,7 +5882,7 @@ async function runSupervisorEvaluator(
       "Even then, determine what work can continue independently. Never block the entire task when independent progress is possible. Ask only ONE short, specific question. Do not present a menu of ordinary engineering alternatives. Do not tell the worker to wait indefinitely for a preference that is not essential.",
       "",
       "## Decision semantics",
-      "CONTINUE means no intervention is needed: leave the worker or watched operation alone. Return only a concise note explaining why; do not include a prompt, instruction, advice, or other worker-directed text. The coordinator records the notice in the worker's conversation but sends nothing to the worker.",
+      "CONTINUE means no intervention is needed: leave the worker or watched operation alone. Return a short human-readable explanation for the user, followed by the JSON decision object. The explanation is only for the user and is never sent to the worker.",
       "BLOCKED means an intervention is needed to restore progress and the coordinator should deliver your prompt to the worker. BLOCKED does NOT mean the user must decide. You may make the technical decision yourself and return BLOCKED with concrete instructions for the worker.",
       "For a worker already stopped on a blocked trigger, use BLOCKED whenever it needs a new instruction, including when you have autonomously resolved its engineering decision. Use CONTINUE only when it genuinely needs no new instruction and can proceed without intervention.",
       "",
@@ -5926,11 +5895,11 @@ async function runSupervisorEvaluator(
       "Maximize safe, correct completion of the original request without unnecessary human intervention. Prefer a reasonable decision over asking the user, a reversible implementation choice over stopping progress, independent work over waiting, and a practical alternative over abandoning the task. Do not invent requirements or expand scope. If the worker remains stuck after an earlier evaluator instruction, inspect what happened after that instruction and make a new decision rather than repeating the same advice.",
       "",
       "## Required output",
-      "Return exactly ONE valid JSON object and no Markdown, code fences, commentary, or text outside the JSON.",
-      "For CONTINUE use exactly: {\"decision\":\"CONTINUE\",\"note\":\"One concise sentence explaining why no intervention is needed.\"}. Do not include prompt, instruction, or advice.",
-      "For BLOCKED use: {\"decision\":\"BLOCKED\",\"prompt\":\"One complete paragraph with the worker's concrete next instruction.\",\"note\":\"Exactly two concise sentences explaining why intervention is needed; keep under 1,200 characters.\",\"intervention\":\"none\"}",
-      "For a stalled run that must be ended use: {\"decision\":\"BLOCKED\",\"prompt\":\"Immediate instructions for the worker after the supervisor ends its current run.\",\"note\":\"Exactly two concise sentences explaining why the current run must be stopped.\",\"intervention\":\"stop_run\"}",
-      "Always include a nonempty prompt for BLOCKED and a nonempty note for both decisions. Never include a prompt for CONTINUE. Use intervention stop_run only when a stalled worker run must be ended; otherwise use none. Do not invent unsupported JSON properties. Escape JSON strings correctly. Keep note under 1,200 characters. The prompt is one complete paragraph delivered verbatim.",
+      "First write a short human-readable explanation for the user, then print exactly one valid JSON decision object as the final content. The explanation is user-facing only: do not put it in JSON, and never send it to the worker. The coordinator parses only the JSON object.",
+      "For CONTINUE use exactly: {\"decision\":\"CONTINUE\"}. Do not include prompt, instruction, advice, note, or explanation fields in the JSON.",
+      "For BLOCKED use: {\"decision\":\"BLOCKED\",\"prompt\":\"One complete paragraph with the worker's concrete next instruction.\",\"intervention\":\"none\"}",
+      "For a stalled run that must be ended use: {\"decision\":\"BLOCKED\",\"prompt\":\"Immediate instructions for the worker after the supervisor ends its current run.\",\"intervention\":\"stop_run\"}",
+      "Always include a nonempty human-readable explanation before the JSON and a nonempty prompt for BLOCKED. Never include a prompt for CONTINUE. The JSON must contain no note, reason, or explanation field. Use intervention stop_run only when a stalled worker run must be ended; otherwise use none. Do not invent unsupported JSON properties. Escape JSON strings correctly. The prompt is one complete paragraph delivered verbatim.",
       "",
       "## Final checklist",
       "Before answering, verify that you inspected the latest transcript and relevant evidence; identified the actual reason progress stopped; distinguished useful long-running work from a hang; considered the user's delegated authority; did not escalate an ordinary engineering choice; identified independent work; and, if BLOCKED, provided a concrete next action. If stopping a stalled run, ensure the worker can resume without repeating the stopped foreground command. If phase is report_pending, explicitly instruct the worker to retrieve the report.",
@@ -6720,33 +6689,6 @@ export async function startRpcSession(
         }
       },
       evaluate: (trigger) => runSupervisorEvaluator(supervisedSessionId, trigger),
-      // The coordinator's verdict becomes a row **in this conversation**, and the run is never touched.
-      //
-      // `triggerTurn: false` is the whole mechanism: pi's `sendCustomMessage` appends the entry to the
-      // session and emits its `message_start`/`message_end` without starting a run when the session is not
-      // streaming. A blocked worker is idle by definition, so the card appears on the open page and in the
-      // file, and the conversation stays where the reader left it. `deliverAs` is left out on purpose: a
-      // `steer`/`followUp` delivery is a message queued for the model inside a run, and this is not a
-      // message for the worker — it is the coordinator reporting to the reader.
-      postNotice: (notice) => {
-        const evaluatorId = readSupervisorEvaluatorRecord(supervisedSessionId)?.evaluatorSessionId ?? null;
-        const message = supervisorNoticeMessage({ ...notice, evaluatorSessionId: evaluatorId });
-        const short = supervisedSessionId.slice(0, 8);
-        if (supervisorWrapper?.isAlive()) {
-          return Promise.resolve(inner.sendCustomMessage(message, { triggerTurn: false })).then(
-            () => console.info(`[supervisor] ${short}: the coordinator's verdict is in the conversation.`),
-            (error: unknown) => console.error(`[supervisor] ${short}: the coordinator's row did not reach the conversation:`, error instanceof Error ? error.message : String(error)),
-          );
-        }
-        // The wrapper is gone: the reader left the worker's page and its release grace ran out while the
-        // evaluator was still reading. The conversation is not gone — it is its file, and the reader opens
-        // that file. Writing the row there is the difference between a supervision the reader can read and
-        // a verdict dropped because they navigated away.
-        return appendSupervisorNoticeToFile(supervisedSessionId, supervisorWrapper?.sessionFile ?? null, message).then(
-          () => console.info(`[supervisor] ${short}: the conversation was closed, so the coordinator wrote its verdict into the session file.`),
-          (error: unknown) => console.error(`[supervisor] ${short}: the coordinator's row did not reach the conversation's file:`, error instanceof Error ? error.message : String(error)),
-        );
-      },
       // The host's role, stated for the coordinator's own gates: an evaluator conversation is a session
       // the app opened for its own machinery, and a worker's due check must never wake it.
       ...(isSupervisorEvaluator ? { internalRole: "supervisor-evaluator" as const } : {}),
