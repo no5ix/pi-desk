@@ -5,16 +5,13 @@ import { compileSeatbeltPolicy, type SeatbeltPolicyOptions } from "./seatbelt";
 export interface SeatbeltSpawnOptions extends Omit<SpawnOptions, "shell"> {
   projectRoot: string;
   agentHome?: string;
+  agentDir?: string;
   tempRoot?: string;
 }
 
 /**
- * Start a process under the macOS Seatbelt policy shared by Pi, subagents and background
- * execution. This is the single process-launch seam: callers must use it instead of spawn()
- * for any untrusted command or agent process.
- *
- * There is intentionally no non-macOS or sandbox-exec-missing fallback. An error is surfaced
- * to the caller, and the requested process is never started outside its security boundary.
+ * Start a process under the shared macOS Seatbelt policy. There is no fallback to an
+ * unsandboxed process: policy compilation or sandbox-exec launch failures are surfaced.
  */
 export function spawnSeatbelted(
   command: string,
@@ -25,30 +22,37 @@ export function spawnSeatbelted(
     throw new Error("Sandbox command and arguments must be non-empty strings without NUL bytes");
   }
 
+  const {
+    projectRoot,
+    agentHome,
+    agentDir,
+    tempRoot,
+    ...spawnOptions
+  } = options;
   const policyOptions: SeatbeltPolicyOptions = {
-    projectRoot: options.projectRoot,
-    ...(options.agentHome ? { agentHome: options.agentHome } : {}),
-    ...(options.tempRoot ? { tempRoot: options.tempRoot } : {}),
-    env: options.env as NodeJS.ProcessEnv | undefined,
+    projectRoot,
+    ...(agentHome ? { agentHome } : {}),
+    ...(agentDir ? { agentDir } : {}),
+    ...(tempRoot ? { tempRoot } : {}),
+    env: spawnOptions.env as NodeJS.ProcessEnv | undefined,
   };
   const policy = compileSeatbeltPolicy(policyOptions);
   const env = {
     ...process.env,
-    ...(options.env ?? {}),
+    ...(spawnOptions.env ?? {}),
     PI_WEB_SANDBOX_ACTIVE: "1",
     PI_WEB_SANDBOX_PROJECT_ROOT: policy.projectRoot,
     PI_WEB_SANDBOX_TEMP_ROOT: policy.tempRoot,
   };
 
-  const spawnOptions: SpawnOptions = {
-    ...options,
-    cwd: options.cwd ? resolve(options.cwd) : policy.projectRoot,
-    env,
-    shell: false,
-  };
-  delete (spawnOptions as SeatbeltSpawnOptions).projectRoot;
-  delete (spawnOptions as SeatbeltSpawnOptions).agentHome;
-  delete (spawnOptions as SeatbeltSpawnOptions).tempRoot;
-
-  return spawn("/usr/bin/sandbox-exec", ["-p", policy.profile, "--", command, ...args], spawnOptions);
+  return spawn(
+    "/usr/bin/sandbox-exec",
+    ["-p", policy.profile, "--", command, ...args],
+    {
+      ...spawnOptions,
+      cwd: spawnOptions.cwd ? resolve(spawnOptions.cwd) : policy.projectRoot,
+      env,
+      shell: false,
+    },
+  );
 }
