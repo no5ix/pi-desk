@@ -22,7 +22,7 @@ PI_WEB_SANDBOX_BACKGROUND_TASKS=1
 
 When enabled:
 
-- The bundled, patched Pi Desk dependency is selected instead of a user-installed copy, and deduplication keeps that bundled activation.
+- The app-owned Pi Desk fork is selected instead of a user-installed copy, and deduplication keeps that forked activation.
 - Every child launched through the background-task registry's shared spawn seam inherits the same Seatbelt policy, including shell tasks, delegates and child Pi processes.
 - The feature fails closed on non-macOS platforms, if the bundled package is missing, if the expected patch is absent, or if a task has no explicit cwd.
 - The fork is pinned to `pi-background-tasks@2.6.10`. Review the upstream changes and update the fork script's version/anchor together when upgrading the dependency.
