@@ -2751,16 +2751,13 @@ function deliverSupervisorFollowUp(
  * The task tracker and input gate use this to distinguish a coordinator continuation from a reader's
  * new request.
  */
-export function isSupervisorContinuationPrompt(prompt: unknown): boolean {
+export function isSupervisorContinuationPrompt(sessionId: string, prompt: unknown): boolean {
   if (typeof prompt !== "string") return false;
   const text = prompt.trim();
   // Legacy coordinator follow-ups carry this prefix. Evaluator prompts are delivered verbatim,
-  // so identify those by matching the exact continuation currently armed for delivery.
+  // so match the exact continuation armed for this conversation only.
   if (text.startsWith("Pi Supervisor")) return true;
-  for (const entry of supervisionStore().sessions.values()) {
-    if (entry.pendingContinuation?.prompt.trim() === text) return true;
-  }
-  return false;
+  return supervisionStore().sessions.get(sessionId)?.pendingContinuation?.prompt.trim() === text;
 }
 
 export function buildSupervisorPrompt(attempt: number, maxAttempts: number): string {
