@@ -97,7 +97,7 @@ export function standInEvaluation(
   }
   return {
     kind: "blocked",
-    reason: `${preamble}\n\nWhat was watched: ${reason}`,
+    explanation: `${preamble}\n\nWhat was watched: ${reason}`,
     instruction,
     intervention: options.intervention === "stop" ? "stop_run" : "none",
   };
@@ -116,7 +116,7 @@ export function testJudgeBriefLines(mode: SupervisorTestMode, testTimeoutMs: num
   return [
     "",
     `**This inspection runs under Test Mode** (the reader's switch; every threshold is ${seconds(testTimeoutMs)}s). The reader wants to watch the whole workflow, so answer \`BLOCKED\` and write the \`prompt\` that gets the worker moving: a \`CONTINUE\` here ends the exercise at the row.`,
-    'Write the "reason" from what you actually read in the transcript. A rehearsal is not a licence to invent a blocker: name the evidence you saw, and do not soften the instruction you would write for the worker.',
+    'Write the human-readable explanation from what you actually read in the transcript. A rehearsal is not a licence to invent a blocker: name the evidence you saw, and do not soften the instruction you would write for the worker.',
     "The coordinator's rules are the normal ones. Your `BLOCKED` carrying a prompt is what lets it end a stalled run, stop a silent background task, or stop a child that will not report; `CONTINUE` ends nothing and sends nothing.",
   ];
 }
@@ -151,11 +151,7 @@ export function standInTranscriptRows(input: {
     `Test Mode (stand-in judge) opened this inspection ${seconds(testTimeoutMs)}s after: ${triggerFacts(trigger)}.`,
     "The evaluator model was not asked. The app answered in its place, because the reader switched Test Mode on to watch the coordinator act on a verdict.",
   ].join("\n");
-  const reasonText = result.kind === "blocked"
-    ? result.reason
-    : result.kind === "continue"
-      ? result.note
-      : result.reason;
+  const reasonText = result.kind === "none" ? result.reason : result.explanation ?? "";
   const verdict = result.kind === "blocked"
     ? [`Verdict: BLOCKED.`, reasonText, `Instruction for the worker: ${result.instruction ?? "(none written)"}`].join("\n\n")
     : `Verdict: ${result.kind}. ${reasonText}`;
