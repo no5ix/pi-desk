@@ -15,8 +15,9 @@ import { chmodSync, closeSync, existsSync, mkdirSync, readFileSync, realpathSync
 import { createServer } from "node:net";
 import { timingSafeEqual } from "node:crypto";
 import path from "node:path";
+import { parseGitSshArguments, buildGitHubSshArguments } from "../lib/sandbox/git-transport-policy.mjs";
 
-const [socketPath, workerPidText, rootsText, childProfileDir, childProfilePathArg] = process.argv.slice(2);
+const [socketPath, workerPidText, rootsText, childProfileDir, childProfilePathArg, gitHookDirArg] = process.argv.slice(2);
 const workerPid = Number(workerPidText);
 let roots = [];
 try { roots = JSON.parse(rootsText || "[]"); } catch {}
@@ -37,6 +38,7 @@ if (process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec")) {
 }
 let canonicalChildProfileDir;
 let canonicalProfilePath;
+let canonicalGitHookDir;
 try {
   canonicalChildProfileDir = realpathSync(childProfileDir);
   if (canonicalChildProfileDir !== path.resolve(childProfileDir)) throw new Error("profile directory path must not traverse symlinks");
@@ -48,6 +50,11 @@ try {
   if (canonicalProfilePath !== requestedProfilePath || path.dirname(canonicalProfilePath) !== canonicalChildProfileDir || !profileStat.isFile() || (profileStat.mode & 0o077) !== 0 || (typeof process.getuid === "function" && profileStat.uid !== process.getuid()) || profileStat.size > 1024 * 1024) throw new Error("profile file ownership, location, size, or permissions are invalid");
   const profileSource = readFileSync(canonicalProfilePath, "utf8");
   if (!profileSource.startsWith("(version 1)") || !profileSource.includes("(deny file-read*")) throw new Error("host-only child profile is invalid");
+  const requestedHookDir = path.resolve(gitHookDirArg);
+  canonicalGitHookDir = realpathSync(requestedHookDir);
+  const hookDirStat = statSync(canonicalGitHookDir);
+  const hookStat = statSync(path.join(canonicalGitHookDir, "pre-push"));
+  if (canonicalGitHookDir !== requestedHookDir || !hookDirStat.isDirectory() || (hookDirStat.mode & 0o077) !== 0 || (typeof process.getuid === "function" && hookDirStat.uid !== process.getuid()) || !hookStat.isFile() || (hookStat.mode & 0o222) !== 0 || (typeof process.getuid === "function" && hookStat.uid !== process.getuid())) throw new Error("Git hook directory ownership or permissions are invalid");
 } catch {
   process.stderr.write("pi-desk child launcher: host-only profile directory is unavailable\n");
   process.exit(70);
@@ -65,6 +72,7 @@ const lingeringGroups = new Set();
 function cleanupFiles() {
   try { unlinkSync(socketPath); } catch {}
   try { rmSync(canonicalChildProfileDir, { recursive: true, force: true }); } catch {}
+  try { rmSync(canonicalGitHookDir, { recursive: true, force: true }); } catch {}
 }
 process.once("exit", () => {
   for (const child of active) if (child.pid) { try { process.kill(-child.pid, "SIGKILL"); } catch {} }
@@ -78,6 +86,8 @@ const SAFE_ENV = new Set([
   "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "npm_config_cache", "NPM_CONFIG_CACHE",
   "PI_SESSION_ID", "PI_SESSION_FILE", "PI_PROVIDER", "PI_MODEL", "PI_REASONING_LEVEL",
   "PI_RUNTIME_CWD", "PI_RUNTIME_PROJECT_ROOT",
+  "PI_DESK_GIT_TRANSPORT_SOCKET", "GIT_SSH", "GIT_SSH_VARIANT", "GIT_TERMINAL_PROMPT",
+  "GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0",
 ]);
 function inside(root, candidate) {
   const relative = path.relative(root, candidate);
@@ -87,7 +97,8 @@ function safeEnvironment(input, cwd) {
   const output = {};
   if (input && typeof input === "object" && !Array.isArray(input)) {
     for (const [key, value] of Object.entries(input)) {
-      if (SAFE_ENV.has(key) && typeof value === "string" && value.length <= 16_384 && !key.includes("TOKEN")) {
+      const gitTransportToken = key === "PI_DESK_GIT_TRANSPORT_TOKEN";
+      if ((SAFE_ENV.has(key) || gitTransportToken) && typeof value === "string" && value.length <= 16_384 && (!key.includes("TOKEN") || gitTransportToken)) {
         output[key] = value;
       }
     }
@@ -216,10 +227,43 @@ function handle(socket) {
       }
       if (!started) {
         started = true;
-        if (message.type !== "start" || !authorizeToken(message.token)) {
+        if (!authorizeToken(message.token)) {
           writeFrame(socket, { type: "error", message: "unauthorized child-launch request" });
           socket.end();
           return;
+        }
+        if (message.type === "git-transport") {
+          let cwd;
+          try { cwd = realpathSync(message.cwd); } catch {
+            writeFrame(socket, { type: "error", message: "Git working directory does not exist" }); socket.end(); return;
+          }
+          if (!canonicalRoots.some((root) => inside(root, cwd))) {
+            writeFrame(socket, { type: "error", message: "Git working directory is outside approved project roots" }); socket.end(); return;
+          }
+          try {
+            if (!process.env.HOME) throw new Error("host HOME is unavailable for SSH host-key verification");
+            const request = parseGitSshArguments(message.args);
+            const sshArgs = buildGitHubSshArguments(request, process.env.HOME);
+            const sshEnv = {
+              PATH: process.env.PATH || "/usr/bin:/bin:/usr/sbin:/sbin", HOME: process.env.HOME,
+              ...(process.env.USER ? { USER: process.env.USER } : {}),
+              ...(process.env.LOGNAME ? { LOGNAME: process.env.LOGNAME } : {}),
+              ...(process.env.LANG ? { LANG: process.env.LANG } : {}),
+              ...(process.env.SSH_AUTH_SOCK ? { SSH_AUTH_SOCK: process.env.SSH_AUTH_SOCK } : {}),
+            };
+            child = spawn("/usr/bin/ssh", sshArgs, { cwd, env: sshEnv, detached: true, shell: false, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
+            active.add(child);
+            forwardOutput(child.stdout, socket, "stdout");
+            forwardOutput(child.stderr, socket, "stderr");
+            child.once("error", (error) => writeFrame(socket, { type: "error", message: error.message }));
+            child.once("close", (code, signal) => { active.delete(child); writeFrame(socket, { type: "exit", code, signal }); socket.end(); });
+          } catch (error) {
+            writeFrame(socket, { type: "error", message: error instanceof Error ? error.message : String(error) }); socket.end();
+          }
+          return;
+        }
+        if (message.type !== "start") {
+          writeFrame(socket, { type: "error", message: "unsupported child-launch request" }); socket.end(); return;
         }
         if (typeof message.command !== "string" || !message.command || message.command.includes("\0")
           || !Array.isArray(message.args) || message.args.length > 4096
