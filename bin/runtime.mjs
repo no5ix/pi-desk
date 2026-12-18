@@ -314,9 +314,21 @@ function sandboxAgentDir(env) {
  * { ok: false, reason } when strict startup must be refused - the caller MUST NOT start an
  * unsandboxed worker in that case (fail closed).
  */
+function workerSafeEnvironment(source) {
+  const safe = {};
+  for (const [key, value] of Object.entries(source)) {
+    // Provider credentials belong in the brokered agent files, not inherited environment.
+    // NODE_OPTIONS can inject arbitrary preload code before the sandbox bootstrap.
+    if (/API_KEY|ACCESS_KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|PRIVATE_KEY|CLIENT_SECRET|COOKIE/i.test(key)) continue;
+    if (key === "NODE_OPTIONS" || key === "PI_DESK_BROKER_FD") continue;
+    if (typeof value === "string") safe[key] = value;
+  }
+  return safe;
+}
+
 export function spawnRuntimeWorker({ cwd, env = process.env, stdio, detached = false, logPath }) {
   const runtimeEnv = {
-    ...env,
+    ...workerSafeEnvironment(env),
     PI_RUNTIME_CWD: cwd,
     ...(logPath ? { PI_RUNTIME_LOG: logPath } : {}),
     PI_RUNTIME_PROJECT_ROOT: REPO_ROOT,
