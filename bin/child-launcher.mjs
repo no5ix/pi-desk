@@ -220,12 +220,7 @@ function handle(socket) {
           socket.end();
         }
       } else if (message.type === "stdin" && typeof message.data === "string" && child?.stdin && !child.stdin.destroyed) {
-        try {
-          if (!child.stdin.write(Buffer.from(message.data, "base64"))) {
-            socket.pause();
-            child.stdin.once("drain", () => socket.resume());
-          }
-        } catch {}
+        try { child.stdin.write(Buffer.from(message.data, "base64")); } catch {}
       } else if (message.type === "stdin-end") {
         try { child?.stdin?.end(); } catch {}
       } else if (message.type === "signal" && ["SIGINT", "SIGTERM", "SIGHUP"].includes(message.signal)) {
