@@ -51,9 +51,11 @@ syntax-gated with `sandbox-exec -f … /usr/bin/true` before the worker spawns.
   (deny-inside-allow precedence: the deny rules are emitted after the allows).
 - **Reads**: broad by design, except the sensitive set — `~/.ssh`, `~/.aws`, `~/.gnupg`,
   `~/.netrc`, `~/.git-credentials`, `~/.pypirc`, `~/.gem/credentials`, `~/.vault-token`,
-  `~/.password-store`, `~/.config/gcloud`, and the agent dir's `auth.json`, `oauth.json`,
-  `mcp.json`, `mcp-auth.json`. The broker directory is additionally blocked by the host's
-  agent-tool guard (below). Network is **unrestricted** (documented exfiltration surface);
+  `~/.password-store`, `~/.config/gcloud`, and the agent dir's `auth.json`, `oauth.json`, `models.json`, `mcp.json`,
+  `mcp-auth.json`. `models.json` is brokered for ModelRuntime consumers. The materialized
+  broker directory is denied to shell/background-task child profiles and additionally blocked
+  by the host's agent-tool guard (below). Explicitly enabled MCP servers are trusted and inherit
+  the worker profile. Network is **unrestricted** (documented exfiltration surface);
   the read denials keep the worst paths out of reach.
 - The runtime socket moves to `<scratch>/sock` (`PI_RUNTIME_SOCKET_DIR`) because the profile
   writes are `/tmp/pi`-rooted and the default `/tmp/pi-desk` is not.
@@ -104,22 +106,29 @@ written through the same named allowances) and materializes the brokered credent
 real 0600 files, so a delegated `pi` authenticates and persists sessions without a readable
 real `auth.json`.
 
-In strict mode, shell and background-task children are spawned directly and inherit the
-worker's Seatbelt profile. They must not be wrapped in another sandbox-exec: macOS rejects
-nested profile application from an already-sandboxed parent with
-sandbox_apply: Operation not permitted (exit 71). The child environment is still sanitized
-through agentChildEnv, so broker fds, runtime tokens and gateway coordinates are not inherited.
+In strict mode, shell and background-task children are launched with a nested profile
+that repeats the complete worker policy and adds explicit read/write denials for the materialized
+broker directory (and any delegated agent directory). This is deliberately a monotonic
+restriction: the child profile must never replace the worker policy with a broader allow-default
+profile. The child environment is still sanitized through agentChildEnv, so broker fds, runtime
+tokens and gateway coordinates are not inherited. If the stricter profile cannot be created or
+applied, the shell/task launch fails closed rather than falling back to an unrestricted child.
 Outside strict mode, the optional child-profile wrapper remains available where applicable.
 
-**Broker-copy limitation:** the worker profile permits trusted host consumers to read
-the agentDir/pi-web/sandbox-broker directory so the gateway can load model and MCP configuration.
-An inherited shell/background child has the same profile and can therefore read those materialized
-copies by path; environment sanitization does not prevent filesystem access. These files are 0600
-and contain only the brokered snapshot, but they can include provider/MCP credentials. This is a
-known limitation of the shared inherited-profile design, not a claim of child-level credential
-isolation. Do not treat shell/background children as credential-isolated from the worker; a
-separate unsandboxed spawn broker or an IPC-based gateway credential design is needed to enforce
-that distinction without nested Seatbelt application.
+**MCP trust boundary:** an MCP server whose config is enabled is treated as explicitly trusted by
+the operator, just like an enabled plugin. It launches directly under the inherited worker
+profile, without a second sandbox wrapper. Its stdio environment remains constrained by
+mcp-transport.ts: only the sanitized baseline and that server's own configured environment are
+passed, with host runtime variables excluded. Disabling the MCP server prevents registration.
+
+The worker and gateway retain broker access because ModelRuntime and MCP configuration loading
+need the brokered copies. Generic shell/background-task child processes cannot read or modify
+those copies under their additional child profile. Explicitly enabled MCP servers and enabled
+in-process extensions are trusted code and may access resources available under the worker
+profile; the structured agent read tool also retains its broker-directory guard. The broker files
+remain mode 0600 as defense in depth. models-store.json is not added to the read-deny set in
+this change: the current ModelRuntime refresh path still reads it directly and does not expose a
+brokered override for that file.
 
 The background-tasks extension is **vendored** (`packages/pi-background-tasks`, a `file:`
 dependency; ISC, full TS source shipped) precisely to route its child spawn sites through that
