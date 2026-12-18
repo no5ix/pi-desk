@@ -41,7 +41,7 @@ syntax-gated with `sandbox-exec -f … /usr/bin/true` before the worker spawns.
 
 - **Writes**: the canonical project roots (the session cwd, the persisted allow-list
   `pi-web/allowed-roots.json`, the extra roots), the **scratch root `/tmp/pi`** (the literal
-  `/tmp` is not writable), named writable subpaths of the agent dir (`sessions/`, `chats/`,
+  `/tmp` is not writable), the exact Git metadata directories returned by `git rev-parse --absolute-git-dir --git-common-dir` for the active checkout (allowing worktree `FETCH_HEAD`, refs, and common objects to update while keeping Git hook directories non-writable), named writable subpaths of the agent dir (`sessions/`, `chats/`,
   `background-tasks/`, `scheduled-tasks/`, `pi-web/`, `pi-desk/runtime/`, … plus the state
   files), and one named allowance per in-process extension store under HOME that keeps a sqlite
   journal there — today `~/.context-mode` (the context-mode hooks' `journal`/`store` writes;
@@ -100,19 +100,21 @@ private coordinates (`PI_DESK_BROKER_FD`, `PI_RUNTIME_TOKEN`, `PI_WEB_GATEWAY_OW
 allows — that is what the MCP stdio servers need: chrome-devtools/agent-device keep sqlite
 **journals** under `~/.cache` and failed with `journal failed: … readonly database` /
 `EPERM … mkdir` until HOME was redirected — and points `PI_CODING_AGENT_DIR` at the
-**delegate agent dir** for Pi children. The delegate dir (`buildDelegateAgentDir`, built at
-strict boot) symlinks every real agent-dir entry (sessions, extensions, settings — read and
+**delegate agent dir** for Pi children when delegated Pi children are enabled. The delegate dir (`buildDelegateAgentDir`, not built during strict boot because nested Pi children are refused) symlinks every real agent-dir entry (sessions, extensions, settings — read and
 written through the same named allowances) and materializes the brokered credential files as
 real 0600 files, so a delegated `pi` authenticates and persists sessions without a readable
 real `auth.json`.
 
-In strict mode, shell and background-task children are launched with a nested profile
+In strict mode, shell and background-task children currently require a nested profile
 that repeats the complete worker policy and adds explicit read/write denials for the materialized
-broker directory (and any delegated agent directory). This is deliberately a monotonic
-restriction: the child profile must never replace the worker policy with a broader allow-default
-profile. The child environment is still sanitized through agentChildEnv, so broker fds, runtime
-tokens and gateway coordinates are not inherited. If the stricter profile cannot be created or
-applied, the shell/task launch fails closed rather than falling back to an unrestricted child.
+broker directory (and any delegated agent directory). On macOS deployments where Seatbelt refuses
+nested `sandbox-exec` from an already sandboxed worker (`sandbox_apply: Operation not permitted`),
+those launches fail closed. They do not fall back to unrestricted execution, but successful
+execution is unavailable in that environment. Do not remove this gate or silently switch children
+to the worker profile: the worker can read the broker directory for ModelRuntime/MCP configuration,
+so inheriting its profile would expose those brokered files to shell/task children. A separate
+trusted host-side child launcher is the remaining architectural option; it must apply the stricter
+profile before the child starts and must not inherit the worker's broker fd or runtime credentials.
 Outside strict mode, the optional child-profile wrapper remains available where applicable.
 
 **MCP trust boundary:** an MCP server whose config is enabled is treated as explicitly trusted by
@@ -122,7 +124,9 @@ mcp-transport.ts: only the sanitized baseline and that server's own configured e
 passed, with host runtime variables excluded. Disabling the MCP server prevents registration. Project-scoped MCP entries still require the existing project-trust approval; enabling an entry does not bypass that separate trust gate.
 
 The worker and gateway retain broker access because ModelRuntime and MCP configuration loading
-need the brokered copies. Generic shell/background-task child processes cannot read or modify
+need the brokered copies. The nested child profile is therefore a necessary separate boundary, not
+an optional hardening layer: the worker profile alone cannot distinguish the worker from its
+children. Generic shell/background-task child processes cannot read or modify
 those copies under their additional child profile. Explicitly enabled MCP servers and enabled
 in-process extensions are trusted code and may access resources available under the worker
 profile; the structured agent read tool also retains its broker-directory guard. The broker files
