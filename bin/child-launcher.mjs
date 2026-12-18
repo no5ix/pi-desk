@@ -21,18 +21,18 @@ const workerPid = Number(workerPidText);
 let roots = [];
 try { roots = JSON.parse(rootsText || "[]"); } catch {}
 if (!socketPath || !token || !profilePath || !Number.isSafeInteger(workerPid) || workerPid <= 0 || !Array.isArray(roots)) {
-  process.stderr.write("pi-desk child launcher: invalid startup configuration\\n");
+  process.stderr.write("pi-desk child launcher: invalid startup configuration\n");
   process.exit(64);
 }
 if (process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec") || !existsSync(profilePath)) {
-  process.stderr.write("pi-desk child launcher: restrictive Seatbelt profile is unavailable\\n");
+  process.stderr.write("pi-desk child launcher: restrictive Seatbelt profile is unavailable\n");
   process.exit(70);
 }
 const canonicalRoots = roots.map((root) => {
   try { return realpathSync(root); } catch { return null; }
 }).filter(Boolean);
 if (canonicalRoots.length === 0) {
-  process.stderr.write("pi-desk child launcher: no approved project roots\\n");
+  process.stderr.write("pi-desk child launcher: no approved project roots\n");
   process.exit(70);
 }
 try { if (existsSync(socketPath)) unlinkSync(socketPath); } catch {}
@@ -68,7 +68,7 @@ function safeEnvironment(input, cwd) {
   return output;
 }
 function writeFrame(socket, value) {
-  if (!socket.destroyed) socket.write(JSON.stringify(value) + "\\n");
+  if (!socket.destroyed) socket.write(JSON.stringify(value) + "\n");
 }
 function terminate(child, signal = "SIGTERM") {
   if (!child || child.exitCode !== null || child.signalCode !== null || !child.pid) return;
@@ -106,7 +106,7 @@ function handle(socket) {
       return;
     }
     let newline;
-    while ((newline = buffer.indexOf("\\n")) >= 0) {
+    while ((newline = buffer.indexOf("\n")) >= 0) {
       const line = buffer.slice(0, newline);
       buffer = buffer.slice(newline + 1);
       if (!line) continue;
@@ -123,9 +123,9 @@ function handle(socket) {
           socket.end();
           return;
         }
-        if (typeof message.command !== "string" || !message.command || message.command.includes("\\0")
+        if (typeof message.command !== "string" || !message.command || message.command.includes("\0")
           || !Array.isArray(message.args) || message.args.length > 4096
-          || message.args.some((arg) => typeof arg !== "string" || arg.includes("\\0") || arg.length > 1_000_000)) {
+          || message.args.some((arg) => typeof arg !== "string" || arg.includes("\0") || arg.length > 1_000_000)) {
           writeFrame(socket, { type: "error", message: "invalid command request" });
           socket.end();
           return;
@@ -176,12 +176,12 @@ function handle(socket) {
 }
 const server = createServer(handle);
 server.on("error", (error) => {
-  process.stderr.write("pi-desk child launcher: " + error.message + "\\n");
+  process.stderr.write("pi-desk child launcher: " + error.message + "\n");
   process.exitCode = 1;
 });
 server.listen(socketPath, () => {
   try { chmodSync(socketPath, 0o600); } catch {}
-  process.stdout.write("pi-desk child launcher ready\\n");
+  process.stdout.write("pi-desk child launcher ready\n");
 });
 function workerAlive() {
   try { process.kill(workerPid, 0); return true; } catch (error) { return error?.code === "EPERM"; }
