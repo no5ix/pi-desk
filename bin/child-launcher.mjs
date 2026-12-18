@@ -11,21 +11,28 @@
  * shell mode, executable environment, or alternate working-directory root.
  */
 import { spawn } from "node:child_process";
+import { closeSync, mkdtempSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { timingSafeEqual } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, realpathSync, rmdirSync, unlinkSync } from "node:fs";
 import path from "node:path";
 
-const [socketPath, token, profilePath, workerPidText, rootsText] = process.argv.slice(2);
+const [socketPath, token, workerPidText, rootsText] = process.argv.slice(2);
 const workerPid = Number(workerPidText);
 let roots = [];
 try { roots = JSON.parse(rootsText || "[]"); } catch {}
-if (!socketPath || !token || !profilePath || !Number.isSafeInteger(workerPid) || workerPid <= 0 || !Array.isArray(roots)) {
-  process.stderr.write("pi-desk child launcher: invalid startup configuration\n");
+if (!socketPath || !token || !Number.isSafeInteger(workerPid) || workerPid <= 0 || !Array.isArray(roots)) {
+  process.stderr.write("pi-desk child launcher: invalid startup configuration\\n");
   process.exit(64);
 }
-if (process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec") || !existsSync(profilePath)) {
-  process.stderr.write("pi-desk child launcher: restrictive Seatbelt profile is unavailable\n");
+if (process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec")) {
+  process.stderr.write("pi-desk child launcher: restrictive Seatbelt backend is unavailable\\n");
+  process.exit(70);
+}
+let childProfileSource = "";
+try { childProfileSource = readFileSync(3, "utf8"); } catch {}
+if (!childProfileSource.startsWith("(version 1)") || !childProfileSource.includes("(deny file-read*")) {
+  process.stderr.write("pi-desk child launcher: host-only child profile fd is unavailable or invalid\\n");
   process.exit(70);
 }
 const canonicalRoots = roots.map((root) => {
@@ -40,12 +47,10 @@ const active = new Set();
 function cleanupFiles() {
   for (const file of [
     socketPath,
-    profilePath,
     path.join(path.dirname(socketPath), "sandboxed-shell-" + token.slice(0, 12) + ".sh"),
   ]) {
     try { unlinkSync(file); } catch {}
   }
-  try { rmdirSync(path.dirname(profilePath)); } catch {}
 }
 process.once("exit", cleanupFiles);
 const MAX_FRAME = 2 * 1024 * 1024;
@@ -172,14 +177,24 @@ function handle(socket) {
         }
         try {
           const childEnv = safeEnvironment(message.env, cwd);
-          child = spawn("/usr/bin/sandbox-exec", ["-f", profilePath, message.command, ...message.args], {
-            cwd,
-            env: childEnv,
-            detached: true,
-            shell: false,
-            windowsHide: true,
-            stdio: ["pipe", "pipe", "pipe"],
-          });
+          const profileDir = mkdtempSync(path.join(path.dirname(socketPath), "profile-"));
+          const profileFile = path.join(profileDir, "child.sb");
+          writeFileSync(profileFile, childProfileSource, { mode: 0o400, flag: "wx" });
+          const profileFd = openSync(profileFile, "r");
+          unlinkSync(profileFile);
+          rmdirSync(profileDir);
+          try {
+            child = spawn("/usr/bin/sandbox-exec", ["-f", "/dev/fd/3", message.command, ...message.args], {
+              cwd,
+              env: childEnv,
+              detached: true,
+              shell: false,
+              windowsHide: true,
+              stdio: ["pipe", "pipe", "pipe", profileFd],
+            });
+          } finally {
+            closeSync(profileFd);
+          }
           active.add(child);
           forwardOutput(child.stdout, socket, "stdout");
           forwardOutput(child.stderr, socket, "stderr");
