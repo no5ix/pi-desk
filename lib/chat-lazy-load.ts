@@ -1,5 +1,3 @@
-import { estimateValueBytes } from "./byte-estimate";
-
 export const VISIBLE_PAGE_SIZE = 50;
 export const CHAT_SCROLL_TAIL_TOLERANCE = 8;
 export const CHAT_SCROLL_REATTACH_TOLERANCE = 96;
@@ -249,6 +247,74 @@ export const LOADED_WINDOW_NAVIGATED_MAX_BYTES = 12 * 1024 * 1024;
  */
 export const PAYLOAD_ESTIMATE_NODE_BUDGET = 400;
 
+/**
+ * How much of a string is read to decide how wide it is, in characters.
+ *
+ * One character over U+00FF makes the whole string two-byte, so the answer only has to be
+ * found, not counted, and the scan stays bounded: a 40 MB tool result is not walked
+ * character by character on every streamed event.
+ */
+const PAYLOAD_STRING_WIDE_WINDOW = 4_096;
+
+/**
+ * The bytes one string of a loaded row costs, in this budget's own unit.
+ *
+ * `LOADED_WINDOW_MAX_BYTES` was measured over session files (164,986 messages, 831 MB of
+ * payload; the newest-600 window 1.5 MB at the median, 4.7 MB at p90), so its unit is the
+ * message's text: one byte per character for a string the engine keeps one byte wide, two
+ * for a string carrying a character over U+00FF.
+ *
+ * It is deliberately **not** `lib/byte-estimate.ts`, which answers a different question.
+ * That estimator bounds the runtime's heap and charges every string longer than its 4096
+ * character sample window the wide representation, whatever the sample found
+ * (`v8StringBytes`, byte-estimate.ts:94-101 — "over-counting a 40 MB ASCII string by two
+ * is bounded and cheap"). For a frame ceiling that is the right direction; used as this
+ * budget's unit it doubles every text-heavy window, so the 6 MB cap holds half the history
+ * the measurement sized it for. Measured on `01a28610-673b-729c-9e31-7cade8f2bed4`
+ * (1,200 entries, 5 MB): a 5,000 character reply estimated as 10,000 bytes, and the loaded
+ * window hit its byte ceiling around row 750 of 1,200 — the reader's scroll stopped at a
+ * compaction with 204 rows of real history behind it.
+ */
+function payloadStringBytes(value: string): number {
+  const limit = Math.min(value.length, PAYLOAD_STRING_WIDE_WINDOW);
+  for (let index = 0; index < limit; index += 1) {
+    if (value.charCodeAt(index) > 0xff) return value.length * 2;
+  }
+  return value.length;
+}
+
+interface WalkBudget {
+  nodes: number;
+}
+
+/**
+ * The walk behind `estimateMessageBytes`: linear in the value, bounded in the nodes.
+ *
+ * A leaf is a fixed cost, a string costs `payloadStringBytes`, and a structure spends one
+ * node of `PAYLOAD_ESTIMATE_NODE_BUDGET` and walks its entries. Past the budget the walk
+ * answers 0 for what it did not read: it under-counts the rare deep object and never
+ * blocks a frame, which is the point of a bound on a per-event measurement.
+ */
+function walkPayload(value: unknown, budget: WalkBudget): number {
+  if (value === null || value === undefined) return 8;
+  if (typeof value === "string") return payloadStringBytes(value);
+  if (typeof value === "number" || typeof value === "boolean") return 8;
+  if (budget.nodes <= 0) return 0;
+  budget.nodes -= 1;
+  if (Array.isArray(value)) {
+    let total = 0;
+    for (const item of value) total += walkPayload(item, budget);
+    return total;
+  }
+  if (typeof value === "object") {
+    let total = 0;
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      total += payloadStringBytes(key) + walkPayload(item, budget);
+    }
+    return total;
+  }
+  return 8;
+}
 
 /**
  * A message's payload, estimated by walking the shapes the app renders.
@@ -259,7 +325,7 @@ export const PAYLOAD_ESTIMATE_NODE_BUDGET = 400;
  * is noise next to a screenshot.
  */
 export function estimateMessageBytes(message: unknown): number {
-  return estimateValueBytes(message, { nodeBudget: PAYLOAD_ESTIMATE_NODE_BUDGET });
+  return walkPayload(message, { nodes: PAYLOAD_ESTIMATE_NODE_BUDGET });
 }
 
 /**
