@@ -178,8 +178,12 @@ export function isUserInstalledBackgroundTasks(extension: Pick<Extension, "path"
 
 /** True only for the package bundled in this Pi Desk installation. */
 export function isPiDeskBundledBackgroundTasks(extension: Pick<Extension, "path" | "resolvedPath">): boolean {
+  const bundledEntry = resolveInstalledBackgroundTasksEntry();
   const bundledRoot = resolve(process.cwd(), "node_modules", BACKGROUND_TASKS_PACKAGE_NAME) + "/";
-  return [extension.resolvedPath, extension.path].some((candidate) => candidate.startsWith(bundledRoot));
+  return [extension.resolvedPath, extension.path].some((candidate) =>
+    (bundledEntry !== null && resolve(candidate) === resolve(bundledEntry))
+    || candidate.startsWith(bundledRoot),
+  );
 }
 
 /**
