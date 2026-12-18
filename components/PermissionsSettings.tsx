@@ -7,10 +7,9 @@ interface PermissionSettings {
   mode: "off" | "strict";
   writableRoots: string[];
   denyRead: string[];
-  trustedExtensions: string[];
 }
 
-const DEFAULT_SETTINGS: PermissionSettings = { mode: "off", writableRoots: [], denyRead: [], trustedExtensions: [] };
+const DEFAULT_SETTINGS: PermissionSettings = { mode: "off", writableRoots: [], denyRead: [] };
 
 function pathsFromText(value: string): string[] {
   return [...new Set(value.split("\n").map((item) => item.trim()).filter(Boolean))];
@@ -20,7 +19,6 @@ export function PermissionsSettings() {
   const [settings, setSettings] = useState<PermissionSettings>(DEFAULT_SETTINGS);
   const [writableText, setWritableText] = useState("");
   const [denyReadText, setDenyReadText] = useState("");
-  const [trustedExtensionsText, setTrustedExtensionsText] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -35,7 +33,6 @@ export function PermissionsSettings() {
         setSettings(value);
         setWritableText(value.writableRoots.join("\n"));
         setDenyReadText(value.denyRead.join("\n"));
-        setTrustedExtensionsText((value.trustedExtensions ?? []).join("\n"));
       })
       .catch((cause) => { if (!cancelled) setError(cause instanceof Error ? cause.message : String(cause)); })
       .finally(() => { if (!cancelled) setLoading(false); });
@@ -51,7 +48,6 @@ export function PermissionsSettings() {
         mode: settings.mode,
         writableRoots: pathsFromText(writableText),
         denyRead: pathsFromText(denyReadText),
-        trustedExtensions: pathsFromText(trustedExtensionsText),
       };
       const response = await fetch("/api/sandbox/permissions", {
         method: "PUT",
@@ -62,7 +58,6 @@ export function PermissionsSettings() {
       setSettings(value);
       setWritableText(value.writableRoots.join("\n"));
       setDenyReadText(value.denyRead.join("\n"));
-      setTrustedExtensionsText((value.trustedExtensions ?? []).join("\n"));
       setSaved(true);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
@@ -117,19 +112,7 @@ export function PermissionsSettings() {
           placeholder="~/.config/example\n~/private"
         />
         <p className="settings-permissions-description">Built-in credential protections (SSH, cloud credentials, keychains, Git credentials, and other secret stores) cannot be removed here.</p>
-        <p className="settings-permissions-description">Strict mode blocks third-party in-process Pi extensions unless their exact package source is listed below. Nested Pi-agent tasks remain disabled because they share access to provider credentials.</p>
-        <label className="settings-permissions-field-label" htmlFor="permissions-trusted-extensions">Trusted in-process extension package sources</label>
-        <textarea
-          id="permissions-trusted-extensions"
-          className="settings-permissions-textarea"
-          rows={5}
-          spellCheck={false}
-          value={trustedExtensionsText}
-          disabled={loading || saving}
-          onChange={(event) => setTrustedExtensionsText(event.target.value)}
-          placeholder={["npm:pi-web-access", "https://github.com/trotsky1997/pi-lsp-extension", "npm:pi-peekaboo", "npm:context-mode", "npm:@ff-labs/pi-fff", "npm:@vndv/pi-codegraph"].join("\n")}
-        />
-        <p className="settings-permissions-description">Exact package source matches only. Trusted extensions execute inside the main Pi process and may access provider credentials; this is an explicit trust decision, not process isolation. Project-local extensions and extensions loaded from extension directories remain blocked until individually identifiable.</p>
+        <p className="settings-permissions-description">Enabled third-party extensions in the Plugins tab are trusted and load inside the main Pi process, where they may access provider credentials. Disable an extension in Plugins to prevent it from loading. Nested Pi-agent tasks remain disabled in Strict mode because they share access to provider credentials.</p>
       </section>
 
       <section className="settings-general-section">
