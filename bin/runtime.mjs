@@ -1105,7 +1105,9 @@ async function startForeground(cwd, env = process.env) {
   if (readyRecord) {
     await ensureHostGateway({ cwd, env, logPath });
   }
-  const exit = await new Promise((resolveExit) => child.on("exit", resolveExit));
+  const exit = child.exitCode !== null || child.signalCode !== null
+    ? child.exitCode ?? child.signalCode
+    : await new Promise((resolveExit) => child.once("exit", (code, signal) => resolveExit(code ?? signal)));
   return { started: true, foreground: true, code: exit };
 }
 
