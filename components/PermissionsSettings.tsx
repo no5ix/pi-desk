@@ -71,10 +71,10 @@ export function PermissionsSettings() {
       <h2 className="settings-general-title">Permissions</h2>
       <section className="settings-general-section">
         <h3 className="settings-general-heading">Sandbox</h3>
-        <label className="settings-setting-row">
+        <label className="settings-permissions-row">
           <span>
             <strong>Enforce macOS Seatbelt sandbox</strong>
-            <span className="settings-setting-description">When enabled, the agent and its child processes run under the configured filesystem restrictions. Changes apply when the runtime next starts.</span>
+            <span className="settings-permissions-description">When enabled, the agent and its child processes run under the configured filesystem restrictions. Changes apply when the runtime next starts.</span>
           </span>
           <input
             type="checkbox"
@@ -87,11 +87,11 @@ export function PermissionsSettings() {
 
       <section className="settings-general-section">
         <h3 className="settings-general-heading">Filesystem access</h3>
-        <p className="settings-setting-description">The open project and Pi Desk's required agent-data locations remain available. Add any additional writable directories below. The scratch directory is restricted to /tmp/pi.</p>
-        <label className="settings-field-label" htmlFor="permissions-writable-roots">Additional writable paths</label>
+        <p className="settings-permissions-description">The open project and Pi Desk's required agent-data locations remain available. Add any additional writable directories below. The scratch directory is restricted to /tmp/pi.</p>
+        <label className="settings-permissions-field-label" htmlFor="permissions-writable-roots">Additional writable paths</label>
         <textarea
           id="permissions-writable-roots"
-          className="settings-textarea"
+          className="settings-permissions-textarea"
           rows={5}
           spellCheck={false}
           value={writableText}
@@ -99,10 +99,10 @@ export function PermissionsSettings() {
           onChange={(event) => setWritableText(event.target.value)}
           placeholder="/path/to/another/workspace"
         />
-        <label className="settings-field-label" htmlFor="permissions-deny-read">Additional denied read paths</label>
+        <label className="settings-permissions-field-label" htmlFor="permissions-deny-read">Additional denied read paths</label>
         <textarea
           id="permissions-deny-read"
-          className="settings-textarea"
+          className="settings-permissions-textarea"
           rows={5}
           spellCheck={false}
           value={denyReadText}
@@ -110,25 +110,25 @@ export function PermissionsSettings() {
           onChange={(event) => setDenyReadText(event.target.value)}
           placeholder="~/.config/example\n~/private"
         />
-        <p className="settings-setting-description">Built-in credential protections (SSH, cloud credentials, keychains, Git credentials, and other secret stores) cannot be removed here.</p>
+        <p className="settings-permissions-description">Built-in credential protections (SSH, cloud credentials, keychains, Git credentials, and other secret stores) cannot be removed here.</p>
       </section>
 
       <section className="settings-general-section">
         <h3 className="settings-general-heading">Execution and network</h3>
-        <div className="settings-setting-row">
-          <span><strong>Network access</strong><span className="settings-setting-description">Unrestricted. Network access is not restricted by the Seatbelt profile.</span></span>
+        <div className="settings-permissions-row">
+          <span><strong>Network access</strong><span className="settings-permissions-description">Unrestricted. Network access is not restricted by the Seatbelt profile.</span></span>
           <span className="settings-setting-value">Allowed</span>
         </div>
-        <div className="settings-setting-row">
-          <span><strong>Shell and child processes</strong><span className="settings-setting-description">Allowed, with the same inherited Seatbelt restrictions.</span></span>
+        <div className="settings-permissions-row">
+          <span><strong>Shell and child processes</strong><span className="settings-permissions-description">Allowed, with the same inherited Seatbelt restrictions.</span></span>
           <span className="settings-setting-value">Allowed</span>
         </div>
       </section>
 
-      {error && <p role="alert" className="settings-error">{error}</p>}
-      {saved && <p role="status" className="settings-setting-description">Permissions saved. Restart the Pi Desk runtime to apply the new policy.</p>}
-      <div className="settings-actions">
-        <button type="button" className="settings-button-primary" onClick={() => void save()} disabled={loading || saving}>
+      {error && <p role="alert" className="settings-permissions-error">{error}</p>}
+      {saved && <p role="status" className="settings-permissions-description">Permissions saved. Restart the Pi Desk runtime to apply the new policy.</p>}
+      <div className="settings-permissions-actions">
+        <button type="button" className="settings-permissions-save" onClick={() => void save()} disabled={loading || saving}>
           {saving ? "Saving…" : "Save permissions"}
         </button>
       </div>
