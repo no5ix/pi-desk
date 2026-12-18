@@ -42,11 +42,13 @@ syntax-gated with `sandbox-exec -f … /usr/bin/true` before the worker spawns.
 - **Writes**: the single canonical project root (the session cwd only; `pi-web/allowed-roots.json`,
   `PI_DESK_SANDBOX_PROJECTS`, and `permissionSettings.writableRoots` do not expand strict mode), the **scratch root `/tmp/pi`** (the literal
   `/tmp` is not writable), named writable subpaths of the agent dir (`sessions/`, `chats/`,
-  `background-tasks/`, `scheduled-tasks/`, `pi-web/`, `pi-desk/runtime/`, … plus the state
-  files), and one named allowance per in-process extension store under HOME that keeps a sqlite
-  journal there — today `~/.context-mode` (the context-mode hooks' `journal`/`store` writes;
-  the HOME **root** stays non-writable, so a new store surfaces as a visible denial and a
-  deliberate allowance, never as a widened rule).
+  `background-tasks/`, `scheduled-tasks/`, `pi-web/`, `pi-desk/runtime/`, and the
+  `trust.json.lock/` lock directory), plus the explicitly listed state files. Atomic replacement
+  also gets a path-anchored, UUID-shaped temporary-file allowance for each listed state file
+  (for example `.web-push.json-<uuid>.tmp`); this does not make the agent-dir root writable.
+  In-process extension stores under HOME get one named allowance when they need a sqlite journal
+  — today `~/.context-mode` (the HOME **root** stays non-writable, so a new store surfaces as a
+  visible denial and a deliberate allowance, never as a widened rule).
 - **Write denials inside the project**: `.env`, `.env.*`, `*.pem`, `*.key`, `.git/hooks/**`
   (deny-inside-allow precedence: the deny rules are emitted after the allows).
 - **Reads**: broad by design, except the sensitive set — `~/.ssh`, `~/.aws`, `~/.gnupg`,
