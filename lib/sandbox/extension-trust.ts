@@ -19,9 +19,15 @@ function directoryContainsExtensionCode(directory: string): boolean {
   });
 }
 
-export function assertStrictExtensionTrust(\n  cwd: string,\n  agentDir: string,\n  settingsManager: SettingsManager,\n  trustedExtensions: readonly string[] = [],\n): void {
+export function assertStrictExtensionTrust(
+  cwd: string,
+  agentDir: string,
+  settingsManager: SettingsManager,
+  trustedExtensions: readonly string[] = [],
+): void {
   const configured = new DefaultPackageManager({ cwd, agentDir, settingsManager }).listConfiguredPackages();
-  const trustedSources = new Set(trustedExtensions.map((source) => source.trim()).filter(Boolean));\n  const untrusted = configured.flatMap((pkg) => {
+  const trustedSources = new Set(trustedExtensions.map((source) => source.trim()).filter(Boolean));
+  const untrusted = configured.flatMap((pkg) => {
     if (!pkg.installedPath || pkg.filtered) return [];
     let manifest: { pi?: { extensions?: unknown } };
     try {
@@ -30,6 +36,7 @@ export function assertStrictExtensionTrust(\n  cwd: string,\n  agentDir: string,
       throw new Error("Strict sandbox cannot verify configured package: " + pkg.source);
     }
     return Array.isArray(manifest.pi?.extensions) && manifest.pi.extensions.length > 0
+      && !trustedSources.has(pkg.source)
       ? [pkg.source]
       : [];
   });
@@ -42,7 +49,7 @@ export function assertStrictExtensionTrust(\n  cwd: string,\n  agentDir: string,
   if (untrusted.length > 0) {
     throw new Error(
       "Strict sandbox blocks third-party in-process Pi extensions because they share memory with provider credentials. "
-      + "Remove or disable these extension sources, or turn off the strict sandbox: "
+      + "Trust the exact package source in Permissions, remove or disable it, or turn off the strict sandbox: "
       + untrusted.join(", "),
     );
   }
