@@ -974,6 +974,9 @@ export function PluginsConfig({
     <ConfigPanelShell embedded={embedded} title={t("common.plugins")} subtitle={shortenPath(cwd)} closeLabel={t("i18n.close")} onClose={onClose}>
 
         {!projectResourcesLoaded && <ConfigTrustNotice message={t("trust.pluginsNotLoaded")} />}
+        <div className="config-sidebar-message" style={{ marginBottom: 8 }}>
+          Check a package to allow its in-process extensions in Strict sandbox mode. Trusted code runs inside Pi's main process and may access provider credentials; only trust packages you recognize.
+        </div>
         {trustError && <div role="alert" className="config-sidebar-message is-error">{trustError}</div>}
 
         <ConfigSplitView>
