@@ -352,6 +352,11 @@ export function spawnRuntimeWorker({ cwd, env = process.env, stdio, detached = f
   }
   let childProfileFd;
   try {
+    const childProfileSource = readFileSync(plan.plan.childProfilePath, "utf8");
+    writeFileSync(plan.plan.childProfilePath, JSON.stringify({
+      token: plan.plan.childLaunchToken,
+      profile: childProfileSource,
+    }), { mode: 0o600 });
     childProfileFd = openSync(plan.plan.childProfilePath, "r");
     unlinkSync(plan.plan.childProfilePath);
   } catch (error) {
@@ -414,10 +419,9 @@ export function spawnRuntimeWorker({ cwd, env = process.env, stdio, detached = f
       cwd,
       env: workerSafeEnvironment(env),
       detached: true,
-      stdio: ["ignore", "ignore", "ignore", childProfileFd, "pipe"],
+      stdio: ["ignore", "ignore", "ignore", childProfileFd],
     });
     closeSync(childProfileFd);
-    childLauncher.stdio[4].end(plan.plan.childLaunchToken + "\n");
     childLauncher.on("error", (error) => {
       try { rmSync(plan.plan.childProfileDir, { recursive: true, force: true }); } catch {}
       try { appendFileSync(logPath, "\n--- trusted child launcher failed: " + String(error?.message || error) + " ---\n", "utf8"); } catch {}
