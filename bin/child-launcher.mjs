@@ -294,8 +294,8 @@ const monitor = setInterval(() => {
     return;
   }
   clearInterval(monitor);
-  for (const child of active) terminate(child);
-  for (const pid of lingeringGroups) terminateGroup(pid);
+  for (const child of active) terminate(child, "SIGKILL");
+  for (const pid of lingeringGroups) terminateGroup(pid, "SIGKILL");
   server.close(() => {
     cleanupFiles();
     process.exit(0);
@@ -305,8 +305,8 @@ monitor.unref?.();
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
   process.on(signal, () => {
     clearInterval(monitor);
-    for (const child of active) terminate(child);
-    for (const pid of lingeringGroups) terminateGroup(pid);
+    for (const child of active) terminate(child, "SIGKILL");
+    for (const pid of lingeringGroups) terminateGroup(pid, "SIGKILL");
     server.close(() => {
       try { unlinkSync(socketPath); } catch {}
       process.exit(0);
