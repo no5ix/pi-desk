@@ -116,7 +116,7 @@ export function fusionPiChildEnv(env = process.env, provider) {
     if (provider === 'anthropic' && out[FUSION_CLAUDE_CACHE_RETENTION_ENV] === undefined) {
         out[FUSION_CLAUDE_CACHE_RETENTION_ENV] = 'long';
     }
-    return hostChildEnv(out);
+    return hostPiChildEnv(out);
 }
 export function resolveFusionChildExtensionPath(moduleUrl = import.meta.url, pathExists = existsSync) {
     const modulePath = fileURLToPath(moduleUrl);
