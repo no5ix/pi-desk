@@ -133,3 +133,35 @@ the same seam) · `lib/model-runtime.ts`, `lib/model-discovery-auth.ts`, `lib/pr
 (brokered MCP config, MCP child env) · `lib/rpc-manager.ts` (pi-desk-built ModelRuntime per
 session) · `packages/pi-background-tasks/src/core/host-env.ts` + the four patched spawn sites
 (vendored extension).
+
+
+## Pi Desk Permissions settings
+
+The runtime reads the Pi Desk-owned permission configuration from
+`~/.pi/agent/pi-desk-permissions.json`. The Settings panel's **Permissions**
+category is the supported editor for this file. It stores:
+
+- `mode`: `off` or `strict`.
+- `writableRoots`: additional writable directories; the active project and Pi Desk's
+  required agent-data locations are managed by the host.
+- `denyRead`: additional paths denied by the Seatbelt profile.
+
+The `/tmp/pi` scratch boundary and built-in credential read protections are not
+removed by ordinary writable-path settings. Network access and shell execution
+remain allowed; child processes inherit the OS sandbox. Changes to the permission
+policy take effect after restarting the Pi Desk runtime.
+
+In strict mode, Pi Desk refuses to start a session that would load third-party
+in-process Pi extensions. Extensions share the worker's address space with the
+provider credential store, so filesystem sandboxing alone cannot isolate those
+secrets from extension code. Pi Desk's own built-ins and the Pi Desk-shipped
+background-task integration remain available. Use MCP servers for separately
+process-isolated integrations, or turn off strict mode if you intentionally
+accept the in-process extension trust boundary.
+
+## Built-in background tasks
+
+Background tasks are shipped and versioned with Pi Desk. A separate
+`pi install pi-background-tasks` is not required and a user-installed copy is
+never selected over the Pi Desk-bundled implementation. The bundled child
+environment hook applies Pi Desk's sandbox environment policy to task children.
