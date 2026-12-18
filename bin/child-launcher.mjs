@@ -11,7 +11,7 @@
  * shell mode, executable environment, or alternate working-directory root.
  */
 import { spawn } from "node:child_process";
-import { chmodSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, unlinkSync } from "node:fs";
 import { createServer } from "node:net";
 import { timingSafeEqual } from "node:crypto";
 import path from "node:path";
@@ -37,6 +37,7 @@ let canonicalChildProfileDir;
 let canonicalProfilePath;
 try {
   canonicalChildProfileDir = realpathSync(childProfileDir);
+  if (canonicalChildProfileDir !== path.resolve(childProfileDir)) throw new Error("profile directory path must not traverse symlinks");
   const profileDirStat = statSync(canonicalChildProfileDir);
   const requestedProfilePath = path.resolve(childProfilePathArg);
   canonicalProfilePath = realpathSync(requestedProfilePath);
