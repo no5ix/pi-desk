@@ -55,6 +55,13 @@ import { errorMessage } from "@/lib/errors";
 
 type PluginScope = PluginPackageInfo["scope"];
 type PluginAction = "install" | "remove" | "update" | "disable" | "enable";
+
+interface SandboxPermissionSettings {
+  mode: "off" | "strict";
+  writableRoots: string[];
+  denyRead: string[];
+  trustedExtensions: string[];
+}
 const PLUGIN_SOURCE_EXAMPLES = ["npm:@scope/pi-plugin", "git:https://github.com/user/repo", "/absolute/path/to/plugin"];
 
 function normalizePluginSourceInput(value: string): string {
@@ -603,6 +610,9 @@ export function PluginsConfig({
   const [checkingAll, setCheckingAll] = useState(false);
   const [updateError, setUpdateError] = useState<string | null>(null);
   const [updatingAll, setUpdatingAll] = useState(false);
+  const [permissionSettings, setPermissionSettings] = useState<SandboxPermissionSettings | null>(null);
+  const [trustSavingSource, setTrustSavingSource] = useState<string | null>(null);
+  const [trustError, setTrustError] = useState<string | null>(null);
 
   const packages = useMemo(() => data?.packages ?? [], [data?.packages]);
   const standaloneExtensions = useMemo(() => data?.standaloneExtensions ?? [], [data?.standaloneExtensions]);
@@ -654,6 +664,17 @@ export function PluginsConfig({
     void loadPlugins();
   }, [cwd]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // The same exact-source allowlist is used by the Strict sandbox gate and
+  // the Permissions page. Load it independently of project plugin discovery.
+  useEffect(() => {
+    let cancelled = false;
+    void fetch("/api/sandbox/permissions")
+      .then(readJsonOrThrow<SandboxPermissionSettings>)
+      .then((value) => { if (!cancelled) setPermissionSettings(value); })
+      .catch((cause) => { if (!cancelled) setTrustError(errorMessage(cause)); });
+    return () => { cancelled = true; };
+  }, []);
+
   // Whether project packages load, and the Project scope can be chosen, follows
   // the folder's trust, which can change while this section stays mounted
   // (hidden) in Settings: trusting from Settings › MCP. A new decision loads the
@@ -670,6 +691,33 @@ export function PluginsConfig({
   useEffect(() => {
     if (selected) setLastSettingsSelection("plugins", selected, cwd);
   }, [cwd, selected]);
+
+  const setPackageTrusted = useCallback(async (pkg: PluginPackageInfo, trusted: boolean) => {
+    if (!permissionSettings || trustSavingSource !== null) return;
+    const source = pkg.source;
+    const trustedSources = new Set(permissionSettings.trustedExtensions);
+    if (trusted) trustedSources.add(source);
+    else trustedSources.delete(source);
+    const nextSettings = {
+      ...permissionSettings,
+      trustedExtensions: [...trustedSources],
+    };
+    setTrustSavingSource(source);
+    setTrustError(null);
+    try {
+      const response = await fetch("/api/sandbox/permissions", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(nextSettings),
+      });
+      const saved = await readJsonOrThrow<SandboxPermissionSettings>(response);
+      setPermissionSettings(saved);
+    } catch (cause) {
+      setTrustError(errorMessage(cause));
+    } finally {
+      setTrustSavingSource(null);
+    }
+  }, [permissionSettings, trustSavingSource]);
 
   const checkForUpdates = useCallback(async (pkg?: PluginPackageInfo) => {
     const targets = pkg ? [pkg] : packages.filter((item) => item.canCheckForUpdates);
@@ -926,6 +974,7 @@ export function PluginsConfig({
     <ConfigPanelShell embedded={embedded} title={t("common.plugins")} subtitle={shortenPath(cwd)} closeLabel={t("i18n.close")} onClose={onClose}>
 
         {!projectResourcesLoaded && <ConfigTrustNotice message={t("trust.pluginsNotLoaded")} />}
+        {trustError && <div role="alert" className="config-sidebar-message is-error">{trustError}</div>}
 
         <ConfigSplitView>
           <ConfigSidebar>
@@ -1004,28 +1053,44 @@ export function PluginsConfig({
                           const key = packageKey(pkg);
                           const isSelected = !discovering && !addMode && selected === key;
                           return (
-                            <ConfigSidebarItem
-                              key={key}
-                              active={isSelected}
-                              title={pkg.description ?? pkg.source}
-                              onClick={() => {
-                                setSelected(key);
-                                setDiscovering(false);
-                                setAddMode(false);
-                                setActionError(null);
-                                setActionMessage(null);
-                              }}
-                            >
-                              <ConfigStatusDot active={!pkg.disabled} color={statusColor(pkg.status)} />
-                              <ConfigSidebarText className={`is-grow${pkg.disabled ? " is-muted" : ""}`}>
-                                {pkg.source}
-                              </ConfigSidebarText>
-                              {updateStatuses[packageKey(pkg)]?.state === "update-available" && (
-                                <span title={t("i18n.updateAvailable")} className="skill-update-indicator">
-                                  ↑
-                                </span>
-                              )}
-                            </ConfigSidebarItem>
+                            <div key={key} style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+                              <ConfigSidebarItem
+                                active={isSelected}
+                                title={pkg.description ?? pkg.source}
+                                style={{ flex: 1, minWidth: 0 }}
+                                onClick={() => {
+                                  setSelected(key);
+                                  setDiscovering(false);
+                                  setAddMode(false);
+                                  setActionError(null);
+                                  setActionMessage(null);
+                                }}
+                              >
+                                <ConfigStatusDot active={!pkg.disabled} color={statusColor(pkg.status)} />
+                                <ConfigSidebarText className={`is-grow${pkg.disabled ? " is-muted" : ""}`}>
+                                  {pkg.source}
+                                </ConfigSidebarText>
+                                {updateStatuses[packageKey(pkg)]?.state === "update-available" && (
+                                  <span title={t("i18n.updateAvailable")} className="skill-update-indicator">
+                                    ↑
+                                  </span>
+                                )}
+                              </ConfigSidebarItem>
+                              <label
+                                title={pkg.resources.some((resource) => resource.kind === "extension")
+                                  ? "Allow this package's in-process extensions in Strict sandbox mode"
+                                  : "This package has no in-process extensions to trust"}
+                                style={{ display: "flex", alignItems: "center", flex: "none", padding: "0 5px" }}
+                              >
+                                <input
+                                  type="checkbox"
+                                  aria-label={`Trust ${pkg.source} in Strict sandbox mode`}
+                                  checked={permissionSettings?.trustedExtensions.includes(pkg.source) ?? false}
+                                  disabled={!permissionSettings || trustSavingSource !== null || !pkg.resources.some((resource) => resource.kind === "extension")}
+                                  onChange={(event) => void setPackageTrusted(pkg, event.target.checked)}
+                                />
+                              </label>
+                            </div>
                           );
                         })}
                       </div>
