@@ -62,7 +62,7 @@ export function sanitizeProjectCommandEnvironment(
   baseEnvironment: NodeJS.ProcessEnv,
   platform: NodeJS.Platform = process.platform,
 ): NodeJS.ProcessEnv {
-  const environment = process.env.PI_DESK_SANDBOX === "strict"
+  const environment = baseEnvironment.PI_DESK_SANDBOX === "strict"
     ? agentChildEnv(baseEnvironment, { includeChildLauncher: true })
     : { ...baseEnvironment };
   for (const name of Object.keys(environment)) {
@@ -101,7 +101,7 @@ export function createProjectCommandBashOperations(
     ceilingMs = COMMAND_CEILING_MS,
   } = options;
   const localOperations = suppliedLocalOperations ?? (
-    process.env.PI_DESK_SANDBOX === "strict"
+    baseEnvironment.PI_DESK_SANDBOX === "strict"
       ? createSandboxedBashOperations(options.shellPath)
       : createLocalBashOperations({ shellPath: options.shellPath })
   );
