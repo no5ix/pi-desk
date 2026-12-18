@@ -52,7 +52,7 @@ export async function PUT(req: Request) {
   if (input.mode !== SANDBOX_MODE_OFF && input.mode !== SANDBOX_MODE_STRICT) {
     return mcpRefusalResponse(400, "invalid-request", "mode must be off or strict");
   }
-  for (const key of ["writableRoots", "denyRead", "trustedExtensions"] as const) {
+  for (const key of ["writableRoots", "denyRead"] as const) {
     if (!Array.isArray(input[key]) || input[key].some((item) => typeof item !== "string" || !item.trim() || item.length > 4096 || item.includes(String.fromCharCode(0)))) {
       return mcpRefusalResponse(400, "invalid-request", key + " must be an array of non-empty strings");
     }
