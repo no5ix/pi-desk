@@ -97,8 +97,8 @@ Enabled third-party in-process extensions are trusted by the operator through th
 `agentChildEnv` (`lib/sandbox/launch.mjs`) strips the worker's private credential and runtime
 coordinates (`PI_DESK_BROKER_FD`, `PI_RUNTIME_TOKEN`, `PI_WEB_GATEWAY_OWNED`) and moves
 `HOME` (and the XDG dirs) into `<scratch>/home`. The scoped child-launch socket and token are
-retained only so the protocol client can ask the trusted host launcher to start a child; the
-launcher removes both before constructing the actual child environment. Generic shell/MCP/task
+retained only by the Bash/background-task protocol clients (ordinary MCP children do not receive
+them); the launcher removes both before constructing the actual command environment. Generic shell/MCP/task
 children do not receive `PI_CODING_AGENT_DIR`.
 
 The trusted launcher (`bin/child-launcher.mjs`) is started by the unsandboxed runtime launcher
