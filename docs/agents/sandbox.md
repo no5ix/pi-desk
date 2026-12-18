@@ -155,7 +155,7 @@ In strict mode, Pi Desk refuses to start a session that would load third-party
 in-process Pi extensions. Extensions share the worker's address space with the
 provider credential store, so filesystem sandboxing alone cannot isolate those
 secrets from extension code. Pi Desk's own built-ins and shell-based background
-tasks remain available. Nested Pi-agent delegation and attested Pi children are
+tasks remain available. Nested Pi-agent delegation, Fusion Pi children, and attested Pi children are
 disabled in strict mode until their credential access can be isolated from their
 shell tools. Use MCP servers for separately process-isolated integrations, or
 turn off strict mode if you intentionally accept the in-process extension trust
