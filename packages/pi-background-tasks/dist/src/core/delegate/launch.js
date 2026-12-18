@@ -254,7 +254,7 @@ export function delegateChildEnv(input, env = process.env) {
     out['PI_BG_DELEGATE_SEED_SHA256'] = input.seedSha256;
     out['PI_BG_DELEGATE_TASK_ID'] = input.taskId;
     out['PI_BG_DELEGATE_LAUNCH_NONCE'] = input.launchNonce;
-    return hostChildEnv(out);
+    return hostPiChildEnv(out);
 }
 /**
  * Child system prompt.
