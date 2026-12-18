@@ -6,7 +6,7 @@ import { readEndpointRecord, requestRuntime } from "./runtime.mjs";
 
 const cwd = process.env.PI_RUNTIME_CWD ?? process.cwd();
 const log = (message) => console.log("[gateway-host] " + message);
-const pollMs = 5_000;
+const pollMs = 1_000;
 let currentHealth = null;
 let gateway = null;
 let closing = false;
