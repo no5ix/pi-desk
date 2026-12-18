@@ -39,8 +39,8 @@ accepted by the profile grammar, and the double-escaped `\\.sqlite` (regex `\\.`
 stops matching. The generated profile at `<agentDir>/pi-desk/runtime/sandbox-profile.sb` is
 syntax-gated with `sandbox-exec -f … /usr/bin/true` before the worker spawns.
 
-- **Writes**: the canonical project roots (the session cwd, the persisted allow-list
-  `pi-web/allowed-roots.json`, the extra roots), the **scratch root `/tmp/pi`** (the literal
+- **Writes**: the single canonical project root (the session cwd only; `pi-web/allowed-roots.json`,
+  `PI_DESK_SANDBOX_PROJECTS`, and `permissionSettings.writableRoots` do not expand strict mode), the **scratch root `/tmp/pi`** (the literal
   `/tmp` is not writable), named writable subpaths of the agent dir (`sessions/`, `chats/`,
   `background-tasks/`, `scheduled-tasks/`, `pi-web/`, `pi-desk/runtime/`, … plus the state
   files), and one named allowance per in-process extension store under HOME that keeps a sqlite
