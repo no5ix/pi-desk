@@ -78,7 +78,11 @@ allowance) while **reads** of the real paths stay denied — the broker fd is th
 read path.
 
 The brokered configuration is materialized for trusted ModelRuntime/MCP consumers under
-`<agentDir>/pi-web/sandbox-broker`. In strict mode, Pi Desk also loads
+`<agentDir>/pi-web/sandbox-broker` during runtime bootstrap, before the gateway starts.
+The gateway-owned Next.js server inherits the same Seatbelt profile but does not receive the
+worker's private broker fd, so its model/config routes read these pre-materialized copies;
+strict-mode model loading fails closed if either brokered model file is missing. In strict
+mode, Pi Desk also loads
 `createBrokerReadGuardExtension` (`lib/sandbox/broker-read-guard.ts`): its host-managed
 `tool_call` hook rejects agent tool requests whose file paths overlap that directory,
 including requests targeting a parent directory that could recursively enumerate it. Paths
