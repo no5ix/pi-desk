@@ -41,7 +41,7 @@ syntax-gated with `sandbox-exec -f … /usr/bin/true` before the worker spawns.
 
 - **Writes**: the canonical project roots (the session cwd, the persisted allow-list
   `pi-web/allowed-roots.json`, the extra roots), the **scratch root `/tmp/pi`** (the literal
-  `/tmp` is not writable), the exact Git metadata directories returned by `git rev-parse` for the active checkout, after verifying that its worktree is registered in the common repository (allowing worktree `FETCH_HEAD`, refs, and common objects to update while keeping Git hook directories non-writable), named writable subpaths of the agent dir (`sessions/`, `chats/`,
+  `/tmp` is not writable), named writable subpaths of the agent dir (`sessions/`, `chats/`,
   `background-tasks/`, `scheduled-tasks/`, `pi-web/`, `pi-desk/runtime/`, … plus the state
   files), and one named allowance per in-process extension store under HOME that keeps a sqlite
   journal there — today `~/.context-mode` (the context-mode hooks' `journal`/`store` writes;
@@ -207,3 +207,6 @@ Background tasks are shipped and versioned with Pi Desk. A separate
 never selected over the Pi Desk-bundled implementation. The bundled child environment hook applies Pi Desk's sandbox policy to shell/task
 children. Nested Pi-agent children are intentionally refused in strict mode because
 their own shell tools would otherwise share access to their credential directory.
+
+
+Git panel and editor actions initiated by the user must execute through a trusted host-side service outside the agent worker's Seatbelt profile. Do not grant the agent worker broad `.git` metadata access to work around Git UI failures.
