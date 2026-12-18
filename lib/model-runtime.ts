@@ -4,6 +4,9 @@ import {
   ModelRuntime,
   SettingsManager,
 } from "@earendil-works/pi-coding-agent";
+import type { Credential, CredentialStore } from "@earendil-works/pi-ai";
+import { InMemoryCredentialStore } from "@earendil-works/pi-ai";
+import { existingBrokeredFile, getBrokeredAgentFiles, materializeBrokeredFile } from "./sandbox/agent-files";
 import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -31,8 +34,7 @@ export async function createModelRuntimeWithExtensions(
 ): Promise<ModelRuntime> {
   const agentDir = getAgentDir();
   const runtime = modelRuntime ?? await ModelRuntime.create({
-    authPath: join(agentDir, "auth.json"),
-    modelsPath: join(agentDir, "models.json"),
+    ...brokeredRuntimeOverrides(agentDir),
     allowModelNetwork: false,
     refreshOnCreate: false,
   });
@@ -61,7 +63,60 @@ export async function createModelRuntimeWithExtensions(
  * `createEnabledModelsSettingsManager()`). Enumerating models must never load
  * a repository's extensions merely to read its settings (#236).
  */
-export function createSettingsManagerForCwd(cwd: string, agentDir = getAgentDir()): SettingsManager {
+/** 
+ * A CredentialStore seeded from the launcher-brokered auth.json snapshot. The 
+ * sandbox denies this process the real auth.json, so the brokered copy is the 
+ * only credential source; refreshes and logins mutate the memory store (persisting 
+ * goes through the web login routes, which run outside the sandbox). 
+ */ 
+ export function brokeredCredentialStore(authJson: Record<string, unknown>): CredentialStore { 
+   const store = new InMemoryCredentialStore(); 
+   for (const [providerId, credential] of Object.entries(authJson)) { 
+     void store.modify(providerId, async () => credential as Credential); 
+   } 
+   return store; 
+ } 
+ 
+ /** 
+  * ModelRuntime.create() overrides for a sandboxed worker: credentials from the 
+ * brokered snapshot, and file reads aimed at the materialized broker copies. An 
+ * unsandboxed process gets an empty object and keeps reading the real files. 
+ */ 
+ export function brokeredRuntimeOverrides(agentDir: string): { 
+   credentials?: CredentialStore; 
+   authPath?: string; 
+   modelsPath?: string; 
+ } { 
+   const brokered = getBrokeredAgentFiles();
+   if (brokered) {
+     // The runtime worker materializes the host snapshot before starting its
+     // gateway. Next.js is a descendant under the same Seatbelt profile, but it
+     // has no broker fd of its own, so it consumes those shared safe copies.
+     const authPath = materializeBrokeredFile(agentDir, "auth_json");
+     const modelsPath = materializeBrokeredFile(agentDir, "models_json");
+     if (!authPath || !modelsPath) throw new Error("brokered model configuration is unavailable");
+     return {
+       credentials: brokeredCredentialStore(brokered.auth_json ?? {}),
+       authPath,
+       modelsPath,
+     };
+   }
+
+   if (process.env.PI_DESK_SANDBOX === "strict") {
+     // Next.js has no in-memory snapshot: it must use the copies materialized
+     // by runtime/start.mjs. Never let the SDK probe the protected real files.
+     const authPath = existingBrokeredFile(agentDir, "auth_json");
+     const modelsPath = existingBrokeredFile(agentDir, "models_json");
+     if (!authPath || !modelsPath) {
+       throw new Error("strict sandbox model runtime is missing the gateway's brokered configuration");
+     }
+     return { authPath, modelsPath };
+   }
+
+   // An unsandboxed process keeps the SDK's normal agent-dir file resolution.
+   return {}; 
+ } 
+ export function createSettingsManagerForCwd(cwd: string, agentDir = getAgentDir()): SettingsManager {
   return SettingsManager.create(cwd, agentDir, { projectTrusted: getProjectTrustStatus(cwd, agentDir).trusted });
 }
 

@@ -1,4 +1,5 @@
-import { ModelRuntime } from "@earendil-works/pi-coding-agent";
+import { ModelRuntime, getAgentDir } from "@earendil-works/pi-coding-agent"; 
+ import { brokeredRuntimeOverrides } from "./model-runtime.ts";
 import type { ProviderUsageId } from "./provider-usage-ids";
 import { isRecord } from "./is-record.ts";
 
@@ -78,7 +79,7 @@ const CURRENCY: Record<"moonshotai" | "moonshotai-cn" | "minimax" | "minimax-cn"
 };
 
 export async function queryProviderUsage(providerId: ProviderUsageId): Promise<ProviderUsageResult> {
-  const runtime = await ModelRuntime.create({ refreshOnCreate: false });
+  const runtime = await ModelRuntime.create({ refreshOnCreate: false, ...brokeredRuntimeOverrides(getAgentDir()) });
   const provider = runtime.getProvider(providerId);
   // Catalog providers such as opencode-go carry their base URL per model rather than on the
   // provider, so fall back to the first model before rejecting a non-official origin.

@@ -21,8 +21,83 @@
 // property, and `strip-only` mode does not transform it). `bin/runtime-launch.js` keeps the flag
 // in one place for every launcher and test.
 import { register } from "node:module";
+import fs from "node:fs";
 
 register(new URL("./resolve-hook.mjs", import.meta.url).href);
+
+// Sandbox bootstrap (strict mode): read the brokered credential snapshot from the private fd,
+// close the fd (no descendant may inherit it), verify the OS really enforces the profile, and
+// record the verified status. Fail closed: a strict worker whose sandbox is not enforced exits
+// before it initializes any extension, any agent session, or the scheduler.
+{const sandboxCore = await import(new URL("../lib/sandbox/core.mjs", import.meta.url).href);
+const sandboxLaunch = await import(new URL("../lib/sandbox/launch.mjs", import.meta.url).href);
+const strict = process.env[sandboxCore.SANDBOX_ENV] === sandboxCore.SANDBOX_MODE_STRICT;
+const brokerFdRaw = process.env.PI_DESK_BROKER_FD;
+const brokerFd = brokerFdRaw ? Number(brokerFdRaw) : 0;
+if (Number.isInteger(brokerFd) && brokerFd > 0) {
+  try {
+    // Read to EOF rather than truncating at a fixed buffer size. The launcher applies
+    // an explicit 8 MiB cap and treats malformed credential files as a startup error.
+    const text = fs.readFileSync(brokerFd, { encoding: "utf8" });
+    globalThis.__piDeskBrokeredAgentFiles = text.length > 0 ? JSON.parse(text) : {};
+  } catch (error) {
+    process.stderr.write("pi-desk-runtime: credential snapshot read failed: " + String(error && error.message) + String.fromCharCode(10));
+    if (strict) process.exit(5);
+    globalThis.__piDeskBrokeredAgentFiles = {};
+  } finally {
+    try { fs.closeSync(brokerFd); } catch {}
+    delete process.env.PI_DESK_BROKER_FD;
+  }
+} else if (strict) {
+  process.stderr.write("pi-desk-runtime: strict sandbox requires a credential broker snapshot; refusing startup." + String.fromCharCode(10));
+  process.exit(5);
+}
+// Host seam for the background-tasks extension (vendored): generic task children
+// receive a sanitized environment and a stricter child profile that denies broker
+// files. Explicitly enabled MCP servers are a separate trust decision and inherit
+// the worker profile through the sanitized MCP transport. Nested Pi-agent launches
+// remain refused until their credential access is isolated.
+globalThis.__piDeskAgentChildEnv = (env) => sandboxLaunch.agentChildEnv(env, { includeChildLauncher: true });
+globalThis.__piDeskAgentPiChildEnv = sandboxLaunch.agentPiChildEnv;
+globalThis.__piDeskTaskChildSpawn = sandboxLaunch.sandboxTaskChildSpawn;
+if (strict) {
+  const agentDir = process.env.PI_DESK_SANDBOX_AGENT_DIR
+    || sandboxCore.expandHome(process.env.PI_CODING_AGENT_DIR || "")
+    || sandboxCore.defaultHome() + "/.pi/agent";
+  const verdict = sandboxLaunch.verifySandboxSelf(agentDir);
+  const childLauncherReady = verdict.applied
+    ? await sandboxLaunch.waitForChildLauncher(8000)
+    : false;
+  sandboxLaunch.recordWorkerSandboxStatus(process.env, {
+    applied: verdict.applied,
+    checks: verdict.checks,
+    broker: brokerFd > 0 ? "fd" : "none",
+    childLauncher: childLauncherReady ? "ready" : "unavailable",
+    reason: !verdict.applied
+      ? "worker probes failed"
+      : childLauncherReady ? "seatbelt enforced; host child launcher ready" : "host child launcher did not become ready",
+  });
+  if (verdict.applied && childLauncherReady) {
+    process.stdout.write("pi-desk-runtime: sandbox strict enforced (" + String(verdict.checks.length) + " probes passed, credentials brokered: " + (brokerFd > 0 ? "fd" : "none") + ", host child launcher ready)" + String.fromCharCode(10));
+    // The trusted parent launched the child broker as a sibling, outside this
+    // worker's Seatbelt profile. Bash and background tasks use its fixed child
+    // profile; nested Pi-agent delegation remains refused.
+  }
+  if (!verdict.applied || !childLauncherReady) {
+    const failed = verdict.checks.filter((c) => !c.enforced).map((c) => c.label).join(", ");
+    const reason = !verdict.applied
+      ? "enforcement probes failed (" + failed + ")"
+      : "trusted host child launcher unavailable";
+    process.stderr.write("pi-desk-runtime: strict sandbox refused startup: " + reason + "." + String.fromCharCode(10));
+    process.exit(4);
+  }
+} else {
+  sandboxLaunch.recordWorkerSandboxStatus(process.env, {
+    applied: false,
+    reason: process.env[sandboxCore.SANDBOX_ENV] ? "mode " + process.env[sandboxCore.SANDBOX_ENV] : "not requested",
+  });
+}
+}
 
 // The runtime is a service, not a script: `ps` and the supervisor's logs should say what it is.
 process.title = "pi-desk-runtime";

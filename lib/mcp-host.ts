@@ -27,6 +27,7 @@ import {
   type McpStatusEntry,
 } from "./mcp-status";
 import { aborted, createTestRedactor, maskStatusError, maskStatusStderr } from "./mcp-test";
+import { brokeredMcpConfigDir } from "./sandbox/agent-files.ts";
 import { hasParentDirectorySegment, isPathWithinRoots, resolveRealRoots } from "./path-security";
 import type { McpTransport, PiSdkInternals } from "./pi-sdk-internals";
 import { mayReadProjectConfigNow } from "./project-trust";
@@ -885,7 +886,11 @@ class HostInstance {
     let loaded: ReturnType<McpHostOptions["internals"]["loadMcpConfig"]> | undefined;
     try {
       loaded = this.options.internals.loadMcpConfig({
-        agentDir: this.options.agentDir,
+        // A sandboxed worker cannot read the real agent-dir mcp.json (its reads are
+        // OS-denied); the launcher brokers it, and the SDK loader reads `<agentDir>/mcp.json`,
+        // so the loader is aimed at the broker copy's directory. An unsandboxed process
+        // (the web server in the normal flow) keeps reading the real file.
+        agentDir: brokeredMcpConfigDir(this.options.agentDir),
         cwd: ctx.cwd,
         projectTrusted: projectReadable,
       });
@@ -952,6 +957,11 @@ class HostInstance {
     const attempt = new ConnectAttempt(canonicalJson(config), scope, target, config);
     this.attempts.set(name, attempt);
     try {
+      // Enabling an MCP server is the operator's explicit trust decision. Its
+      // stdio transport still receives only its configured environment plus the
+      // sanitized child baseline (mcp-transport.ts), and inherits this worker's
+      // Seatbelt profile without an incompatible nested sandbox-exec.
+      // Disabled servers are filtered in desiredServers() before registration.
       this.pi.registerMcpServer(name, config);
     } catch (error) {
       this.attempts.delete(name);

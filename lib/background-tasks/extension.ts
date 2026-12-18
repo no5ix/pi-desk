@@ -1,40 +1,19 @@
 /**
- * Getting `pi-background-tasks` into a pi-desk session, exactly once.
+ * Pi Desk's built-in background-task integration.
  *
- * The extension is the single source of truth for background tasks; pi-desk adds no task
- * registry of its own. For the panel to have anything to read, the extension has to be
- * *loaded in the session's extension runtime* — the same runtime whose EventBus the host
- * client talks to (lib/background-tasks/host-client.ts). Two ways that happens:
+ * The task registry is vendored and shipped with Pi Desk, then registered through
+ * the SDK's documented additionalExtensionPaths hook. No separate `pi install`
+ * or user-managed package selection is required. If a user-installed copy is also
+ * configured, Pi Desk keeps its own bundled activation and drops the duplicate.
  *
- * 1. the user installed it for Pi (`pi install npm:pi-background-tasks`, i.e. an entry in
- *    `settings.json`'s `packages`), and the SDK's package manager loads it;
- * 2. pi-desk ships it as a dependency and registers its entrypoint through the loader's
- *    documented `additionalExtensionPaths`, so a plain `npm run dev` gets the panel with no
- *    setup in pi's own settings.
- *
- * When both are true the loader would create **two activations** in one session: two
- * registries, and a panel that shows the tasks of whichever one answered. `extensionsOverride`
- * is the documented hook for the app's opinion about the loaded set, and
- * `dedupeBackgroundTasksExtensions` is that opinion: one background-task activation per
- * session, preferring the copy the user installed (it follows `pi install` updates, and it is
- * the one the user's own `/bg`, `/tasks` and dock are attached to).
- *
- * The entrypoint is taken from the package's `pi.extensions` manifest, never hard-coded to a
- * `dist/src/**` chunk — those are private compiled modules the extension's own docs forbid
- * importing as roots.
+ * The entrypoint is taken from the bundled package's `pi.extensions` manifest,
+ * never hard-coded to a private compiled module.
  */
 
 import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { basename, dirname, extname, isAbsolute, join, resolve } from "node:path";
-import {
-  DefaultPackageManager,
-  getAgentDir,
-  getPackageDir,
-  SettingsManager,
-} from "@earendil-works/pi-coding-agent";
 import type { Extension, LoadExtensionsResult } from "@earendil-works/pi-coding-agent";
-import { getProjectTrustStatus } from "../project-trust";
 
 export const BACKGROUND_TASKS_PACKAGE_NAME = "pi-background-tasks";
 /** The manifest entry that registers the task registry, the tools, the dock and the host interface. */
@@ -111,36 +90,10 @@ export function backgroundTasksPackageSourceMatches(source: string, packageName 
 }
 
 /**
- * The plugin packages the user configured for pi that are this package, in priority order: the
- * user/global install (`pi install npm:pi-background-tasks` → `~/.pi/agent/npm/node_modules/…`,
- * what Settings › Plugins shows) first, then a project-scoped one. An entry with resource
- * filters, or switched off in Settings, is skipped: that is the user's own decision about this
- * package's resources, and forcing it on would override it. A project-scoped package is project
- * code, so an untrusted project does not get it.
+ * Background tasks are shipped and versioned with Pi Desk. A user's separately installed
+ * pi-background-tasks package is deliberately never selected: it can bypass Pi Desk's
+ * hostChildEnv integration and create a second task registry.
  */
-export function configuredBackgroundTasksPackages(
-  cwd: string,
-  deps: { agentDir?: string; isProjectTrusted?: (cwd: string) => boolean } = {},
-): InstalledBackgroundTasksPackage[] {
-  const agentDir = deps.agentDir ?? getAgentDir();
-  const isProjectTrusted = deps.isProjectTrusted ?? ((target: string) => getProjectTrustStatus(target, agentDir).trusted);
-  try {
-    const settingsManager = SettingsManager.create(cwd, agentDir, { projectTrusted: isProjectTrusted(cwd) });
-    const packageManager = new DefaultPackageManager({ cwd, agentDir, settingsManager });
-    const found: InstalledBackgroundTasksPackage[] = [];
-    for (const pkg of packageManager.listConfiguredPackages()) {
-      if (!pkg.installedPath || pkg.filtered) continue;
-      if (pkg.scope !== "user" && pkg.scope !== "project") continue;
-      if (!backgroundTasksPackageSourceMatches(pkg.source)) continue;
-      if (pkg.scope === "project" && !isProjectTrusted(cwd)) continue;
-      found.push({ root: pkg.installedPath, scope: pkg.scope });
-    }
-    return found.sort((a, b) => (a.scope === b.scope ? 0 : a.scope === "user" ? -1 : 1));
-  } catch {
-    return [];
-  }
-}
-
 /** How long a cwd's resolved entrypoint is reused, so a plugin installed while the app runs appears. */
 export const BACKGROUND_TASKS_ENTRY_TTL_MS = 30_000;
 const entryPathCache = new Map<string, { at: number; entryPath: string | null }>();
@@ -152,42 +105,17 @@ export function invalidateBackgroundTasksEntryCache(cwd?: string): void {
 }
 
 /**
- * The extension path for one conversation's working directory: the copy the user installed for
- * pi wins, then the copy this checkout ships (`node_modules/pi-background-tasks`, so a plain
- * `npm run dev` from the app's own directory works with no setup in pi's settings).
- *
- * Only the app's `node_modules` is not enough: the app runs from any checkout — a linked
- * worktree has no dependency of its own — while `pi install npm:pi-background-tasks` lands under
- * the agent dir for every pi process on the machine. That is the copy the Plugins page shows as
- * Loaded, the one `/bg` runs, and the one the panel must talk to.
+ * Resolve only the Pi Desk-shipped package. The compatibility source parameter remains a
+ * narrow test seam; user/project package discovery is intentionally not consulted.
  */
 export function resolveBackgroundTasksEntryForCwd(
   cwd: string,
-  source: {
-    resolveInstalledPackages?: (cwd: string) => InstalledBackgroundTasksPackage[],
-    /**
-     * The shipped-copy probe. Overridable so a caller (a test, a caller that knows this checkout
-     * ships nothing) can say "there is no copy in this checkout's own `node_modules`" — the real
-     * probe reads `process.cwd()`, so a fully installed tree answers for every checkout.
-     */
-    resolveShippedPackage?: () => string | null,
-  } = {},
+  source: { resolveShippedPackage?: () => string | null; resolveInstalledPackages?: (cwd: string) => InstalledBackgroundTasksPackage[] } = {},
 ): string | null {
   const cached = entryPathCache.get(cwd);
   if (cached && Date.now() - cached.at < BACKGROUND_TASKS_ENTRY_TTL_MS) return cached.entryPath;
-  const installed = source.resolveInstalledPackages ?? ((target: string) => configuredBackgroundTasksPackages(target));
-  let entryPath: string | null = null;
-  for (const pkg of installed(cwd)) {
-    const file = pickBackgroundTasksExtensionFile(readPackageManifest(pkg.root), pkg.root);
-    if (file && existsSync(file)) {
-      entryPath = file;
-      break;
-    }
-  }
-  if (!entryPath) {
-    const shipped = (source.resolveShippedPackage ?? resolveInstalledBackgroundTasksEntry)();
-    entryPath = shipped && existsSync(shipped) ? shipped : null;
-  }
+  const shipped = (source.resolveShippedPackage ?? resolveInstalledBackgroundTasksEntry)();
+  const entryPath = shipped && existsSync(shipped) ? shipped : null;
   entryPathCache.set(cwd, { at: Date.now(), entryPath });
   return entryPath;
 }
@@ -225,7 +153,9 @@ export function resolveBackgroundTasksExtension(
   source: Parameters<typeof resolveBackgroundTasksEntryForCwd>[1] = {},
 ): BackgroundTasksExtensionSource {
   if (isBackgroundTasksDisabled(env)) return { entryPath: null, reason: "disabled" };
-  const override = backgroundTasksOverridePath(env);
+  // Strict mode admits only the Pi Desk-owned entrypoint; an environment override is
+  // arbitrary in-process extension code and would bypass the extension trust gate.
+  const override = env.PI_DESK_SANDBOX === "strict" ? undefined : backgroundTasksOverridePath(env);
   if (override) return existsSync(override) ? { entryPath: override, reason: null } : { entryPath: null, reason: "not-installed" };
   const installed = resolveBackgroundTasksEntryForCwd(cwd, source);
   return installed ? { entryPath: installed, reason: null } : { entryPath: null, reason: "not-installed" };
@@ -240,17 +170,19 @@ export function isBackgroundTasksExtension(
   return haystack.includes(packageName) || haystack.includes(BACKGROUND_TASKS_ENTRY_RELATIVE_PATH);
 }
 
-/**
- * True for the copies the user installed for Pi — under pi's own package dir, or under the
- * agent dir's `node_modules` — as opposed to the copy pi-desk ships. The user's copy wins the
- * dedupe: it is what `pi update`, `/bg` and the extension's own update notice refer to.
- */
+/** Compatibility diagnostic retained for older callers; never used for resolution or deduplication. */
 export function isUserInstalledBackgroundTasks(extension: Pick<Extension, "path" | "resolvedPath">): boolean {
-  const packageDir = getPackageDir();
-  const agentDir = getAgentDir();
-  const candidates = [extension.resolvedPath, extension.path];
-  return candidates.some(
-    (candidate) => candidate.startsWith(packageDir) || candidate.startsWith(agentDir),
+  const agentDir = resolve(process.env.PI_CODING_AGENT_DIR || join(process.env.HOME || "/", ".pi", "agent"));
+  return [extension.resolvedPath, extension.path].some((candidate) => candidate.startsWith(agentDir + "/"));
+}
+
+/** True only for the package bundled in this Pi Desk installation. */
+export function isPiDeskBundledBackgroundTasks(extension: Pick<Extension, "path" | "resolvedPath">): boolean {
+  const bundledEntry = resolveInstalledBackgroundTasksEntry();
+  const bundledRoot = resolve(process.cwd(), "node_modules", BACKGROUND_TASKS_PACKAGE_NAME) + "/";
+  return [extension.resolvedPath, extension.path].some((candidate) =>
+    (bundledEntry !== null && resolve(candidate) === resolve(bundledEntry))
+    || candidate.startsWith(bundledRoot),
   );
 }
 
@@ -267,7 +199,7 @@ export function dedupeBackgroundTasksExtensions(base: LoadExtensionsResult): Loa
   if (indexes.length <= 1) return base;
   const keep = indexes
     .map((index) => ({ index, extension: base.extensions[index] }))
-    .find((entry) => isUserInstalledBackgroundTasks(entry.extension))
+    .find((entry) => isPiDeskBundledBackgroundTasks(entry.extension))
     ?? { index: indexes[0], extension: base.extensions[indexes[0]] };
   const drop = new Set(indexes.filter((index) => index !== keep.index));
   return {

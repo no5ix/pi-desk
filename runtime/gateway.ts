@@ -1,7 +1,7 @@
 /**
- * A tiny always-on gateway owned by the Pi runtime, not Next.js.
+ * A tiny always-on host-side gateway, separate from the sandboxed Pi runtime and Next.js.
  *
- * Tailscale Serve points at this process. The UI server is started on first authenticated
+ * Tailscale Serve points at this process. The UI server is started on first authorized
  * request and stopped after its last request/stream has been idle for a short grace period.
  * The Pi SDK runtime is a separate process and is never stopped here.
  *

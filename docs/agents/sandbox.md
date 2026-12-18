@@ -1,0 +1,224 @@
+# Sandbox — one macOS Seatbelt boundary around the worker and everything under it
+
+The Pi SDK runtime process **is** the worker: the model's tools, the extensions, the in-process
+subagents, the background-task extension and every child it spawns run inside it. Under
+`PI_DESK_SANDBOX=strict` the trusted launcher (`bin/runtime.mjs` →
+`lib/sandbox/launch.mjs:buildWorkerPlan`) spawns it through `/usr/bin/sandbox-exec` with a
+generated Seatbelt profile, and **Seatbelt inheritance is the security boundary for the whole
+tree**: shell tools, `bg_run` commands, delegated Pi children (`bg_delegate`, Fusion, attested
+runs), MCP stdio servers, git, AppleScript helpers — every descendant of the worker carries the
+profile. The checks in TypeScript are diagnostics that name a denial early; the OS is the only
+enforcement. There is no second sandbox system and no per-tool permission layer.
+
+## Modes and fail-closed rules
+
+- `PI_DESK_SANDBOX` unset/`off` → spawn exactly as before (`plan: null`).
+- `PI_DESK_SANDBOX=strict` → the plan **must** succeed. Every start path (`bin/runtime.mjs
+  start`/`--foreground`, the login service `scripts/runtime-service-entry.mjs`) goes through
+  `spawnRuntimeWorker`; a refused plan (`!started.ok`) ends the start with the reason. A strict
+  worker that cannot enforce is never started unsandboxed.
+- macOS only: strict on another platform is a refusal with a reason, never a silent no-op.
+- The worker **self-verifies** (`verifySandboxSelf` in `runtime/start.mjs`): it probes that a
+  write outside the roots fails, a write inside the project succeeds, and `auth.json` under the
+  agent dir is unreadable. Failed probes → the worker exits `4` before it boots any extension,
+  session, scheduler or socket. `recordWorkerSandboxStatus` writes
+  `<agentDir>/pi-desk/runtime/sandbox-status.json`; `node bin/runtime.mjs status` prints the
+  line (`sandbox      strict · enforced (…, 3 probes passed)`) and `runtimeLaunchLine()` carries
+  the sandbox suffix, so the launcher banner says what it started.
+
+## The policy (one profile, generated, never hand-written)
+
+`normalizePolicy` (`lib/sandbox/core.mjs`) canonicalizes every path (macOS `/tmp` **is**
+`/private/tmp`; `isPathInside` is boundary-aware, `/tmp/pi-sibling` is not inside `/tmp/pi`)
+and refuses a project root inside a sensitive-read denial. `buildSeatbeltProfile`
+(`lib/sandbox/seatbelt.mjs`) emits `(version 1)`, `deny file-write*` with a named
+`allow file-write*` list, `deny file-read-data` over sensitive files, the pty allowances
+(`/dev/ptmx`, `/dev/ttys…`) for terminal children, and path-anchored regex allowances for
+same-directory sidecars. SBPL regexes are plain quoted strings — `#"…"` raw strings are not
+accepted by the profile grammar, and the double-escaped `\\.sqlite` (regex `\\.`) silently
+stops matching. The generated profile at `<agentDir>/pi-desk/runtime/sandbox-profile.sb` is
+syntax-gated with `sandbox-exec -f … /usr/bin/true` before the worker spawns.
+
+- **Writes**: the single canonical project root (the session cwd only; `pi-web/allowed-roots.json`,
+  `PI_DESK_SANDBOX_PROJECTS`, and `permissionSettings.writableRoots` do not expand strict mode), the **scratch root `/tmp/pi`** (the literal
+  `/tmp` is not writable), named writable subpaths of the agent dir (`sessions/`, `chats/`,
+  `background-tasks/`, `scheduled-tasks/`, `pi-web/`, `pi-desk/runtime/`, and the
+  `trust.json.lock/` lock directory), plus the explicitly listed state files. Atomic replacement
+  also gets a path-anchored, UUID-shaped temporary-file allowance for each listed state file
+  (for example `.web-push.json-<uuid>.tmp`); this does not make the agent-dir root writable.
+  In-process extension stores under HOME get one named allowance when they need a sqlite journal
+  — today `~/.context-mode` (the HOME **root** stays non-writable, so a new store surfaces as a
+  visible denial and a deliberate allowance, never as a widened rule).
+- **Write denials inside the project**: `.env`, `.env.*`, `*.pem`, `*.key`, `.git/hooks/**`
+  (deny-inside-allow precedence: the deny rules are emitted after the allows).
+- **Reads**: broad by design, except the sensitive set — `~/.ssh`, `~/.aws`, `~/.gnupg`,
+  `~/.netrc`, `~/.git-credentials`, `~/.pypirc`, `~/.gem/credentials`, `~/.vault-token`,
+  `~/.password-store`, `~/.config/gcloud`, and the agent dir's `auth.json`, `oauth.json`, `models.json`, `mcp.json`,
+  `mcp-auth.json`. `models.json` is brokered for ModelRuntime consumers. The materialized
+  broker directory is denied to shell/background-task child profiles and additionally blocked
+  by the host's agent-tool guard (below). Explicitly enabled MCP servers are trusted and inherit
+  the worker profile. Network is **unrestricted** (documented exfiltration surface);
+  the read denials keep the worst paths out of reach.
+- The runtime socket moves to `<scratch>/sock` (`PI_RUNTIME_SOCKET_DIR`) because the profile
+  writes are `/tmp/pi`-rooted and the default `/tmp/pi-desk` is not.
+
+## Credentials never cross the boundary by file
+
+The sandboxed worker cannot read the contents of the real `auth.json`/`mcp.json`. Metadata lookups (`lstat`/`stat`) remain allowed because the Pi SDK checks credential-file metadata during model discovery; denying metadata as well would break model loading without improving credential confidentiality. The trusted launcher writes a
+0600 snapshot of the brokered files (`openCredentialSnapshot`: `auth_json`, `models_json`,
+`mcp_json`, `mcp_auth_json`), opens it, **unlinks the path**, and passes the fd in stdio slot
+5 (`PI_DESK_BROKER_FD`); the parent closes its copy immediately after spawn. The worker reads
+the fd in `runtime/start.mjs`, parses it into `globalThis.__piDeskBrokeredAgentFiles` (declared
+by `lib/sandbox/agent-files.ts`), closes the fd and deletes the env var — so no descendant inherits the fd, and no
+secret ever sits at a readable path. Consumers are aimed at brokered material:
+`ModelRuntime` gets `brokeredCredentialStore`/`brokeredRuntimeOverrides`
+(`lib/model-runtime.ts`, `lib/model-discovery-auth.ts`, `lib/provider-usage.ts`); MCP config
+reads go through `globalMcpConfigPath()`/`brokeredMcpConfigDir()`
+(`lib/mcp-config-read.ts`, `lib/mcp-host.ts`); `lib/rpc-manager.ts` always builds the session
+on a **pi-desk-built** `ModelRuntime` (the SDK default runtime reads the real stores and dies
+under the profile). Real credential files stay **writable** (login and MCP-editor flows write
+them from the web process; a sandboxed worker that writes them writes through the same named
+allowance) while **reads** of the real paths stay denied — the broker fd is the only credential
+read path.
+
+The brokered configuration is materialized for trusted ModelRuntime/MCP consumers under
+`<agentDir>/pi-web/sandbox-broker` during runtime bootstrap, before the gateway starts.
+The gateway-owned Next.js server inherits the same Seatbelt profile but does not receive the
+worker's private broker fd, so its model/config routes read these pre-materialized copies;
+strict-mode model loading fails closed if either brokered model file is missing. In strict
+mode, Pi Desk also loads
+`createBrokerReadGuardExtension` (`lib/sandbox/broker-read-guard.ts`): its host-managed
+`tool_call` hook rejects agent tool requests whose file paths overlap that directory,
+including requests targeting a parent directory that could recursively enumerate it. Paths
+are resolved through existing symlinks before comparison. This applies to normal sessions,
+chat workspaces, and subagent sessions. It does not block ModelRuntime/MCP's direct host reads.
+Enabled third-party in-process extensions are trusted by the operator through their enabled state in the Plugins tab. They execute in the worker address space and may access provider credentials; Seatbelt still restricts filesystem access for the process tree, but it cannot isolate in-process extension code.
+
+## Children: trusted host launch, restrictive child profile
+
+`agentChildEnv` (`lib/sandbox/launch.mjs`) strips the worker's private credential and runtime
+coordinates (`PI_DESK_BROKER_FD`, `PI_RUNTIME_TOKEN`, `PI_WEB_GATEWAY_OWNED`) and moves
+`HOME` (and the XDG dirs) into `<scratch>/home`. The scoped child-launch socket and token are
+retained only by the Bash/background-task protocol clients (ordinary MCP children do not receive
+them); the launcher removes both before constructing the actual command environment. Generic shell/MCP/task
+children do not receive `PI_CODING_AGENT_DIR`.
+
+The trusted launcher (`bin/child-launcher.mjs`) is started by the unsandboxed runtime launcher
+as a sibling of the Seatbelt worker. It accepts a narrow request over a mode-0600 Unix socket and
+always launches with the immutable child profile created by `buildWorkerPlan`. The
+profile remains at a real filesystem path inside a host-owned mode-0700 temporary directory;
+the profile file is mode 0400. The worker profile explicitly denies reads and writes to that
+directory. The launcher validates the canonical, non-symlink path, ownership, permissions, file
+type, and size, then invokes `sandbox-exec -f <real-path>`. Only the launch token is passed to
+the sibling through a private inherited descriptor, and its bootstrap path is unlinked before
+startup. This avoids relying on macOS `sandbox-exec` opening a profile through `/dev/fd/N`.
+The worker cannot read, replace, or select the profile. It repeats the worker's filesystem policy
+and adds explicit read/write denials for the materialized broker directory. The broker validates
+the canonical working directory against approved project roots, constructs a host-controlled
+scratch environment, and kills the child process group when its client disconnects, the worker
+exits, or the host launcher shuts down.
+The in-worker client source (`lib/sandbox/child-launch-client.mjs`) is loaded into the worker at
+startup and passed to Node as inline code, rather than executed from a worker-writable file. It
+only proxies stdin/stdout/stderr and signals; it has no host filesystem or process-launch authority.
+
+Strict-mode Bash and background-task shell/delegate launches use this host service instead of
+calling nested `sandbox-exec`. If the host launcher is unavailable, the client fails closed; it
+never runs the command directly. The worker's brokered ModelRuntime/MCP reads remain available
+only to the worker and explicitly trusted in-process extensions/MCP servers. Generic child
+processes receive the more restrictive profile and cannot read or modify those brokered copies.
+Nested Pi-agent delegation remains refused in strict mode until its credential access can be
+isolated from its shell tools.
+
+**MCP trust boundary:** an MCP server whose config is enabled is treated as explicitly trusted by
+the operator, just like an enabled plugin. It launches directly under the inherited worker
+profile, without a second sandbox wrapper. Its stdio environment remains constrained by
+mcp-transport.ts: only the sanitized baseline and that server's own configured environment are
+passed, with host runtime variables excluded. Disabling the MCP server prevents registration. Project-scoped MCP entries still require the existing project-trust approval; enabling an entry does not bypass that separate trust gate.
+
+The worker and gateway retain broker access because ModelRuntime and MCP configuration loading
+need the brokered copies. The nested child profile is therefore a necessary separate boundary, not
+an optional hardening layer: the worker profile alone cannot distinguish the worker from its
+children. Generic shell/background-task child processes cannot read or modify
+those copies under their additional child profile. Explicitly enabled MCP servers and enabled
+in-process extensions are trusted code and may access resources available under the worker
+profile; the structured agent read tool also retains its broker-directory guard. The broker files
+remain mode 0600 as defense in depth. models-store.json is not added to the read-deny set in
+this change: the current ModelRuntime refresh path still reads it directly and does not expose a
+brokered override for that file.
+
+The background-tasks extension is **vendored** (`packages/pi-background-tasks`, a `file:`
+dependency; ISC, full TS source shipped) precisely to route its child spawn sites through that
+seam: `src/core/host-env.ts` (+ compiled `dist`) exposes `hostChildEnv`, and `registry.ts`
+(both the `bg_run` shell and `bg_delegate` spawns), `fusion/pi-child.ts`, `delegate/launch.ts`
+and `attested-pi-run.ts` build every child env through it. Patch both `src` and `dist` when
+touching the seam — the runtime loads `dist`. **Loading path, pinned:** the SDK resolves the
+`npm:pi-background-tasks` settings entry in the agent-dir npm store
+(`~/.pi/agent/npm/node_modules/pi-background-tasks`), not in the repository's `node_modules` —
+the store entry must be a symlink to `packages/pi-background-tasks` (the pre-symlink store copy
+is kept as `pi-background-tasks.pre-vendor-2026-12-18`), and a plugin update through the app
+replaces the symlink, after which the seams silently stop running (the children stay inside the
+inherited OS profile, but lose the env hygiene and the brokered delegate agent dir).
+
+**In-process subagents** (`create_subagent`/`Agent`) run inside the worker and simply inherit
+the profile and the brokered ModelRuntime; only the separate `pi` CLI children need the
+delegate dir. The gateway-owned Next.js web child, started by the worker, inherits the profile
+too (its PTY needs are the profile's pty allowances); in the dev flow the web process is the
+launcher's child, outside the sandbox, and the runtime is the sandboxed side.
+
+## Gate tests — never weaken these
+
+- `lib/sandbox/seatbelt-proof.test.mjs` is the worker **OS-enforcement gate**: it spawns
+  real `sandbox-exec` processes and asserts write-inside / write-outside / child-inherit /
+  sensitive-read-denial / broker-fd behavior.
+- `lib/sandbox/child-launcher.test.mjs` is the **host-launched child OS-enforcement gate**. It
+  must run from an unsandboxed macOS test process and proves that the sibling launcher can start
+  a child with the broker-denying profile even when nested `sandbox-exec` is unavailable.
+- `lib/sandbox/sandbox.test.mjs` pins the pure logic: canonicalization and boundary math, the
+  root cap, sensitive reads, profile shape, child-launch client routing, child-env hygiene, and
+  the snapshot fd lifecycle (0600, unlinked, parsed keys).
+
+## Files
+
+`lib/sandbox/core.mjs` (policy, paths, sensitive sets) · `lib/sandbox/seatbelt.mjs` (SBPL) ·
+`lib/sandbox/launch.mjs` (plan, snapshot fd, status, self-verify, `agentChildEnv`,
+delegate dir) · `lib/sandbox/child-launch-client.mjs` · `lib/sandbox/agent-files.ts` (brokered reads for TS consumers) ·
+`lib/sandbox/seatbelt-proof.test.mjs`, `lib/sandbox/child-launcher.test.mjs`, `lib/sandbox/sandbox.test.mjs` ·
+`bin/runtime.mjs` (`spawnRuntimeWorker`, host child launcher, status/launch line) · `bin/child-launcher.mjs` · `runtime/start.mjs` (bootstrap,
+self-verify, delegate dir) · `scripts/runtime-service-entry.mjs` (service start goes through
+the same seam) · `lib/model-runtime.ts`, `lib/model-discovery-auth.ts`, `lib/provider-usage.ts`
+(brokered credentials) · `lib/mcp-config-read.ts`, `lib/mcp-host.ts`, `lib/mcp-transport.ts`
+(brokered MCP config, MCP child env) · `lib/rpc-manager.ts` (pi-desk-built ModelRuntime per
+session) · `packages/pi-background-tasks/src/core/host-env.ts` + the four patched spawn sites
+(vendored extension).
+
+
+## Pi Desk Permissions settings
+
+The runtime reads the Pi Desk-owned permission configuration from
+`~/.pi/agent/pi-desk-permissions.json`. The Settings panel's **Permissions**
+category is the supported editor for this file. It stores:
+
+- `mode`: `off` or `strict`.
+- `writableRoots`: additional writable directories; the active project and Pi Desk's
+  required agent-data locations are managed by the host.
+- `denyRead`: additional paths denied by the Seatbelt profile.
+
+The `/tmp/pi` scratch boundary and built-in credential read protections are not
+removed by ordinary writable-path settings. Network access and shell execution
+remain allowed; child processes inherit the OS sandbox. Changes to the permission
+policy take effect after restarting the Pi Desk runtime.
+
+The Plugins tab is the single source of truth for third-party extension trust. Enabling a package enables its configured resources, including its extensions, and explicitly trusts that code to run in the worker process. Disabling the package prevents its extensions from loading. Standalone extensions follow their enabled state in Pi settings. This is code trust, not process isolation: enabled extension code runs in the worker address space and may access provider credentials and other data available to that process. Seatbelt continues to enforce filesystem restrictions for the worker and its child processes.
+
+Pi Desk's own built-ins and shell-based background tasks remain available. Nested Pi-agent delegation, Fusion Pi children, and attested Pi children remain disabled in strict mode until their credential access can be isolated from their shell tools. Use MCP servers for separately process-isolated integrations, or turn off strict mode if you intentionally accept the broader in-process extension trust boundary.
+
+## Built-in background tasks
+
+Background tasks are shipped and versioned with Pi Desk. A separate
+`pi install pi-background-tasks` is not required and a user-installed copy is
+never selected over the Pi Desk-bundled implementation. The bundled child environment hook applies Pi Desk's sandbox policy to shell/task
+children. Nested Pi-agent children are intentionally refused in strict mode because
+their own shell tools would otherwise share access to their credential directory.
+
+
+Git panel and editor actions initiated by the user must execute through a trusted host-side service outside the agent worker's Seatbelt profile. Do not grant the agent worker broad `.git` metadata access to work around Git UI failures.

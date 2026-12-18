@@ -16,7 +16,8 @@ const FORK_MESSAGE_PATCHES: Record<Locale, {
 }> = {
   "en": {
     "set": {
-      "chat.conversationNavigatorHint": "Turn {current} of {total} · hover to preview, click or use ↑↓ to jump",
+            "settings.permissions": "Permissions",
+            "chat.conversationNavigatorHint": "Turn {current} of {total} · hover to preview, click or use ↑↓ to jump",
       "chat.turnDurationHint": "The task lasted {duration}",
       "chat.elapsedSincePrompt": "The task has been running for {duration} since the last prompt",
       "topbar.supervisor": "Supervisor",
@@ -1833,7 +1834,8 @@ const FORK_MESSAGE_PATCHES: Record<Locale, {
   },
   "zh-CN": {
     "set": {
-      "chat.conversationNavigatorHint": "第 {current} / {total} 轮 · 悬停预览，点击或按 ↑↓ 跳转",
+            "settings.permissions": "权限",
+            "chat.conversationNavigatorHint": "第 {current} / {total} 轮 · 悬停预览，点击或按 ↑↓ 跳转",
       "chat.turnDurationHint": "任务历时 {duration}",
       "chat.elapsedSincePrompt": "自上次提示词起，任务已运行 {duration}",
       "topbar.supervisor": "会话主管",
@@ -3638,7 +3640,8 @@ const FORK_MESSAGE_PATCHES: Record<Locale, {
   },
   "zh-TW": {
     "set": {
-      "chat.conversationNavigatorHint": "第 {current} / {total} 輪 · 懸停預覽，點擊或按 ↑↓ 跳轉",
+            "settings.permissions": "權限",
+            "chat.conversationNavigatorHint": "第 {current} / {total} 輪 · 懸停預覽，點擊或按 ↑↓ 跳轉",
       "chat.turnDurationHint": "工作歷時 {duration}",
       "chat.elapsedSincePrompt": "自上次提示詞起，工作已運行 {duration}",
       "topbar.supervisor": "會話主管",

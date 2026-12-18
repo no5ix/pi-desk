@@ -55,6 +55,7 @@ import { errorMessage } from "@/lib/errors";
 
 type PluginScope = PluginPackageInfo["scope"];
 type PluginAction = "install" | "remove" | "update" | "disable" | "enable";
+
 const PLUGIN_SOURCE_EXAMPLES = ["npm:@scope/pi-plugin", "git:https://github.com/user/repo", "/absolute/path/to/plugin"];
 
 function normalizePluginSourceInput(value: string): string {
@@ -1004,28 +1005,30 @@ export function PluginsConfig({
                           const key = packageKey(pkg);
                           const isSelected = !discovering && !addMode && selected === key;
                           return (
-                            <ConfigSidebarItem
-                              key={key}
-                              active={isSelected}
-                              title={pkg.description ?? pkg.source}
-                              onClick={() => {
-                                setSelected(key);
-                                setDiscovering(false);
-                                setAddMode(false);
-                                setActionError(null);
-                                setActionMessage(null);
-                              }}
-                            >
-                              <ConfigStatusDot active={!pkg.disabled} color={statusColor(pkg.status)} />
-                              <ConfigSidebarText className={`is-grow${pkg.disabled ? " is-muted" : ""}`}>
-                                {pkg.source}
-                              </ConfigSidebarText>
-                              {updateStatuses[packageKey(pkg)]?.state === "update-available" && (
-                                <span title={t("i18n.updateAvailable")} className="skill-update-indicator">
-                                  ↑
-                                </span>
-                              )}
-                            </ConfigSidebarItem>
+                            <div key={key} style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+                              <ConfigSidebarItem
+                                active={isSelected}
+                                title={pkg.description ?? pkg.source}
+                                style={{ flex: 1, minWidth: 0 }}
+                                onClick={() => {
+                                  setSelected(key);
+                                  setDiscovering(false);
+                                  setAddMode(false);
+                                  setActionError(null);
+                                  setActionMessage(null);
+                                }}
+                              >
+                                <ConfigStatusDot active={!pkg.disabled} color={statusColor(pkg.status)} />
+                                <ConfigSidebarText className={`is-grow${pkg.disabled ? " is-muted" : ""}`}>
+                                  {pkg.source}
+                                </ConfigSidebarText>
+                                {updateStatuses[packageKey(pkg)]?.state === "update-available" && (
+                                  <span title={t("i18n.updateAvailable")} className="skill-update-indicator">
+                                    ↑
+                                  </span>
+                                )}
+                              </ConfigSidebarItem>
+                            </div>
                           );
                         })}
                       </div>

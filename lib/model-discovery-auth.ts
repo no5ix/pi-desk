@@ -1,7 +1,8 @@
 import { mkdtempSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { ModelRuntime } from "@earendil-works/pi-coding-agent";
+import { ModelRuntime, getAgentDir } from "@earendil-works/pi-coding-agent"; 
+ import { brokeredRuntimeOverrides } from "./model-runtime.ts";
 import { isRecord } from "./is-record.ts";
 
 export interface ModelDiscoveryAuth {
@@ -41,7 +42,7 @@ export async function resolveModelDiscoveryAuth(
       },
     }, null, 2), "utf8");
 
-    const modelRuntime = await ModelRuntime.create({ modelsPath });
+    const modelRuntime = await ModelRuntime.create({ modelsPath, ...brokeredRuntimeOverrides(getAgentDir()) });
     const loadError = modelRuntime.getError();
     if (loadError) throw new Error(loadError);
     const model = modelRuntime.getModel(providerName, discoveryModelId);

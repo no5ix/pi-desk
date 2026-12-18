@@ -3,13 +3,14 @@ import { createAgentSessionFromServices, createAgentSessionServices, getAgentDir
 import { KeybindingsManager as TuiKeybindingsManager, TUI_KEYBINDINGS } from "@earendil-works/pi-tui";
 import { randomUUID } from "crypto";
 import { existsSync, statSync, writeFileSync } from "fs";
+import { join } from "path";
 import { isDeepStrictEqual } from "util";
 import { validateAgentImages } from "./image-attachments";
 import { userImageDisplayText, userMessageImageCount } from "./user-image-display";
 import { cwdMissingError } from "./missing-cwd";
 import { cwdIsRemovedWorktree } from "./worktree";
 import { invalidateModelsCache } from "./models-cache";
-import { invalidateModelRuntimeWithExtensions } from "./model-runtime";
+import { getModelRuntimeForCwd, invalidateModelRuntimeWithExtensions } from "./model-runtime";
 import { llamaCppExtension } from "./pi-sdk-internals";
 import { resolveVisibleModels, selectInitialModelScope } from "./model-scope";
 import { findDeferredModel, findDeferredStartupModel, rememberProviderModels } from "./deferred-provider-models";
@@ -177,6 +178,8 @@ import {
 } from "./background-tasks/extension";
 import { attachBackgroundTasksBridge, getBackgroundTasksBridge, readBackgroundTaskWatchFacts, releaseBackgroundTasksBridge } from "./background-tasks/bridges";
 import { runWokeByBackgroundTask } from "./background-tasks/completion-gate";
+import { readPermissionSettings, SANDBOX_MODE_STRICT } from "./sandbox/core.mjs";
+import { createBrokerReadGuardExtension } from "./sandbox/broker-read-guard";
 
 // ============================================================================
 // Types
@@ -6308,6 +6311,14 @@ export async function startRpcSession(
       current?: { resourceLoader: { getSkills(): { skills: { filePath: string; baseDir: string }[] } } };
     } = {};
     const settingsManager = SettingsManager.create(sessionCwd, agentDir);
+    const sandboxPermissions = readPermissionSettings(agentDir);
+    const strictSandboxEnabled = process.env.PI_DESK_SANDBOX === SANDBOX_MODE_STRICT
+      || sandboxPermissions.mode === SANDBOX_MODE_STRICT;
+    // The tool-call guard blocks agent-initiated reads while leaving trusted
+    // ModelRuntime and MCP host reads of the brokered configuration untouched.
+    const brokerReadGuard = strictSandboxEnabled
+      ? createBrokerReadGuardExtension(agentDir)
+      : undefined;
     // Here the allow-list is the point: extensions stay loaded, their tools and what
     // the parent did not have stay out of the registry.
     if (sideChatTools) toolsOption = resolveShellTools(selectedToolNames ?? [], settingsManager.getDefaultTools());
@@ -6351,6 +6362,7 @@ export async function startRpcSession(
       exactSystemPrompt: subagentExactPrompt,
     }) : undefined;
     const subagentExtensionFactories = [
+      ...(brokerReadGuard ? [brokerReadGuard] : []),
       // A shared runtime already carries the provider, from the parent's own load.
       ...(parentModelRuntime ? [] : [llamaCppExtension]),
       // A background run that stops on a printed tool call is invisible, so the
@@ -6379,7 +6391,15 @@ export async function startRpcSession(
     const services = await createAgentSessionServices({
       cwd: sessionCwd,
       agentDir,
-      ...(parentModelRuntime ? { modelRuntime: parentModelRuntime } : {}),
+      // The session always runs on a pi-desk-built ModelRuntime: the parent's when a
+      // subagent shares one, else the per-cwd runtime (project extensions or the
+      // process-shared one). This is also what keeps a sandboxed worker working: the
+      // SDK's own default runtime would read auth.json and models.json directly,
+      // and the sandbox OS-denies those reads - the pi-desk runtime carries the
+      // launcher-brokered credentials and the brokered model catalog instead.
+      modelRuntime: parentModelRuntime
+        ? parentModelRuntime
+        : await getModelRuntimeForCwd(sessionCwd, settingsManager, agentDir),
       settingsManager,
       resourceLoaderOptions: subagentResources
         ? {
@@ -6401,6 +6421,7 @@ export async function startRpcSession(
               noContextFiles: true,
               systemPrompt: chatWorkspacePrompt(chatFilesEnabled, { folder: chatFolder, unlocked: chatUnlocked, backgroundTasks: Boolean(backgroundTasksSource.entryPath) }),
               extensionFactories: [
+                ...(brokerReadGuard ? [brokerReadGuard] : []),
                 ...(builtins?.extensions ?? []),
                 // pi-desk owns shell execution: an unlocked chat's `bash` is this tool, with
                 // the installation's default and ceiling; a locked chat's policy withholds it.
@@ -6436,6 +6457,7 @@ export async function startRpcSession(
             }
         : {
             extensionFactories: [
+              ...(brokerReadGuard ? [brokerReadGuard] : []),
               llamaCppExtension,
               ...(builtins?.extensions ?? sideBuiltins),
               createReadOnlyMcpPolicyExtension(),

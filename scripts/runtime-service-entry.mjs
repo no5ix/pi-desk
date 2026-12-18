@@ -15,15 +15,14 @@
 //     through this process: if the runtime crashes, this process exits with it and launchd /
 //     systemd starts a new pair.
 //
-// It never kills, never unlinks a socket, never deletes an endpoint record, and never starts a web
-// server. Those are the user's commands (`npm run runtime:stop`) and the app's process.
-import { spawn } from "node:child_process";
+// It never kills, never unlinks a socket, or deletes an endpoint record. It may start the
+// lightweight host-side gateway; Next.js itself remains on-demand.
 import {
-  REPO_ROOT,
-  RUNTIME_START_ARGS,
+  spawnRuntimeWorker,
   probeEndpoint,
   readEndpointRecord,
   runtimeLogPath,
+  ensureHostGateway,
 } from "../bin/runtime.mjs";
 
 function log(line) {
@@ -39,23 +38,25 @@ const logPath = env.PI_RUNTIME_LOG || runtimeLogPath(cwd, env);
 const record = readEndpointRecord(cwd, env);
 const probe = await probeEndpoint(record);
 if (probe.live) {
-  log(`a runtime for ${cwd} is already running${record?.pid ? ` (pid ${record.pid})` : ""}: adopted, nothing to supervise. Exiting.`);
+  log(`a runtime for ${cwd} is already running${record?.pid ? ` (pid ${record.pid})` : ""}: adopted, nothing to supervise.`);
+  try {
+    await ensureHostGateway({ cwd, env, logPath });
+    log("host-side gateway is ready; Next.js remains on-demand.");
+  } catch (error) {
+    log("host-side gateway could not start: " + (error instanceof Error ? error.message : String(error)));
+  }
   process.exit(0);
 }
 
 log(`no runtime answers for ${cwd} (${probe.reason}); starting one as this process's child. Log: ${logPath}`);
-const child = spawn(process.execPath, RUNTIME_START_ARGS, {
-  cwd,
-  env: {
-    ...env,
-    PI_RUNTIME_CWD: cwd,
-    PI_RUNTIME_PROJECT_ROOT: REPO_ROOT,
-    PI_RUNTIME_LOG: logPath,
-  },
-  // Inherit: the service manager owns the streams, and a detached stdio would drop the runtime's
-  // own startup lines - the only record of why a boot refused.
-  stdio: "inherit",
-});
+// The shared sandbox plan: in strict mode the worker starts under /usr/bin/sandbox-exec
+// (fail closed); otherwise this is the plain spawn it has always been.
+const started = spawnRuntimeWorker({ cwd, env, logPath, stdio: "inherit" });
+if (!started.ok) {
+  log("strict sandbox refused the runtime start: " + started.reason);
+  process.exit(4);
+}
+const child = started.child;
 
 child.on("error", (error) => {
   log(`the runtime could not start: ${error instanceof Error ? error.message : String(error)}`);
@@ -69,9 +70,7 @@ child.on("exit", (code, signal) => {
     log("the runtime reported a live runtime already owning its address: nothing to supervise. Exiting cleanly.");
     process.exit(0);
   }
-  log(`the runtime exited (code ${String(code)}${signal ? `, signal ${signal}` : ""}); the service manager decides what happens next.`);
-  process.exit(signal ? 1 : (typeof code === "number" ? code : 1));
-});
+  log(`the runtime exited (code ${String(code)}${signal ? `, signal ${signal}` : ""});
 
 for (const signal of ["SIGINT", "SIGTERM"]) {
   process.on(signal, () => {
@@ -81,3 +80,34 @@ for (const signal of ["SIGINT", "SIGTERM"]) {
     child.kill(signal);
   });
 }
+ the service manager decides what happens next.`);
+  process.exit(signal ? 1 : (typeof code === "number" ? code : 1));
+});
+
+// The service owns the worker, while the gateway is a detached host-side sibling.
+// Wait for the worker's authenticated endpoint before bringing up Tailscale Serve.
+const readyDeadline = Date.now() + 45_000;
+let runtimeReady = false;
+while (Date.now() < readyDeadline) {
+  if (child.exitCode !== null || child.signalCode !== null) break;
+  const readyRecord = readEndpointRecord(cwd, env);
+  if (readyRecord) {
+    const ready = await probeEndpoint(readyRecord, 1_500);
+    if (ready.live) { runtimeReady = true; break; }
+  }
+  await new Promise((resolve) => setTimeout(resolve, 150));
+}
+if (runtimeReady) {
+  try {
+    await ensureHostGateway({ cwd, env, logPath });
+    log("host-side gateway is ready; Next.js remains on-demand.");
+  } catch (error) {
+    log("host-side gateway could not start: " + (error instanceof Error ? error.message : String(error)));
+  }
+} else {
+  log("runtime did not become ready in time; the host-side gateway was not started.");
+}
+
+
+
+

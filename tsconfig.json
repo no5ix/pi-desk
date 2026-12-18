@@ -50,6 +50,7 @@
     "node_modules",
     "node_modules.staging-*",
     "node_modules.trash-*",
+    "packages",
     "demo",
     "test-results",
     ".next-desktop"

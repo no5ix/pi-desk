@@ -289,8 +289,7 @@ Plugins:
 - npm:context-mode 
 - npm:@ff-labs/pi-fff 
 - npm:@vndv/pi-codegraph 
-- npm:pi-background-tasks 
-- npm: pi-permission-modes
+- npm:pi-better-harness (off on Pi-Desk, only on for Pi CLI)
 
 MCPs:
 - agent-device

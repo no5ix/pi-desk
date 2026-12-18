@@ -7,6 +7,7 @@ import {
   type LoadExtensionsResult,
 } from "@earendil-works/pi-coding-agent";
 import { join } from "node:path";
+import { agentChildEnv, createSandboxedBashOperations } from "./sandbox/launch.mjs";
 import {
   COMMAND_CEILING_MS,
   COMMAND_TIMEOUT_MS,
@@ -61,7 +62,9 @@ export function sanitizeProjectCommandEnvironment(
   baseEnvironment: NodeJS.ProcessEnv,
   platform: NodeJS.Platform = process.platform,
 ): NodeJS.ProcessEnv {
-  const environment = { ...baseEnvironment };
+  const environment = baseEnvironment.PI_DESK_SANDBOX === "strict"
+    ? agentChildEnv(baseEnvironment, { includeChildLauncher: true })
+    : { ...baseEnvironment };
   for (const name of Object.keys(environment)) {
     if (isHostRuntimeVariable(name, platform)) delete environment[name];
   }
@@ -92,11 +95,16 @@ export function createProjectCommandBashOperations(
     abortSettleGraceMs = ABORT_SETTLE_GRACE_MS,
     agentBinDir = join(getAgentDir(), "bin"),
     baseEnvironment = process.env,
-    localOperations = createLocalBashOperations({ shellPath: options.shellPath }),
+    localOperations: suppliedLocalOperations,
     platform = process.platform,
     defaultTimeoutMs = COMMAND_TIMEOUT_MS,
     ceilingMs = COMMAND_CEILING_MS,
   } = options;
+  const localOperations = suppliedLocalOperations ?? (
+    baseEnvironment.PI_DESK_SANDBOX === "strict"
+      ? createSandboxedBashOperations(options.shellPath)
+      : createLocalBashOperations({ shellPath: options.shellPath })
+  );
 
   return {
     exec(command, cwd, executionOptions) {
@@ -116,6 +124,10 @@ export function createProjectCommandBashOperations(
       let released = false;
       const execution = localOperations.exec(command, cwd, {
         ...executionOptions,
+        // Keep the complete BashOperations options shape explicit. The SDK's
+        // inferred local-operation overload requires the signal key even when
+        // its value is undefined; spreading an optional property does not satisfy it.
+        signal,
         timeout: effectiveTimeoutSeconds,
         env: environment,
         // Callers finalize their output once the command is released; a

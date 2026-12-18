@@ -1180,6 +1180,20 @@
 
 /* ---- from settings.css --------------------------------------------------- */
 
+/* The permissions tab's Save button ships on `--primary`, a token this theme
+   never defines, so it renders as bare text with no surface. Give it the same
+   plate the Scheduled page's primary button wears — the accent fill and its
+   contrast ink, no border — with the theme's hover step. */
+.settings-permissions-save {
+  background: var(--accent);
+  color: var(--accent-contrast);
+}
+.settings-permissions-save:hover:not(:disabled) { background: var(--accent-hover); }
+.settings-permissions-save:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
 .skill-version-value {
   color: var(--text);
 }
