@@ -74,7 +74,7 @@ export function PermissionsSettings() {
         <p className="settings-permissions-description">Saved to ~/.pi/agent/pi-desk-permissions.json by default, or the configured Pi agent directory.</p>
         <label className="settings-permissions-row">
           <span>
-            <strong>Enforce macOS Seatbelt sandbox</strong>
+            <strong>Strict Mode: Enforce macOS Seatbelt sandbox</strong>
             <span className="settings-permissions-description">When enabled, the agent and its child processes run under the configured filesystem restrictions. Changes apply when the runtime next starts.</span>
           </span>
           <input
