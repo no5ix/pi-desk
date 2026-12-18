@@ -1,5 +1,5 @@
 import { spawn as nodeSpawn, type SpawnOptions } from 'node:child_process';
-import { hostChildEnv } from './host-env.js';
+import { hostPiChildEnv } from './host-env.js';
 import { randomBytes } from 'node:crypto';
 import { readFile, realpath, stat } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
@@ -264,7 +264,7 @@ export function attestedPiChildEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   }
   const out: NodeJS.ProcessEnv = { ...env };
   for (const key of ATTESTED_PI_REMOVED_ENV_KEYS) Reflect.deleteProperty(out, key);
-  return hostChildEnv(out);
+  return hostPiChildEnv(out);
 }
 
 export function buildAttestedPiArgv(
