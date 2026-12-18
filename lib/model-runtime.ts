@@ -200,6 +200,10 @@ export async function getModelRuntimeForCwd(
   settingsManager: SettingsManager,
   agentDir = getAgentDir(),
 ): Promise<ModelRuntime> {
+  const permissions = readPermissionSettings(agentDir);
+  if (process.env.PI_DESK_SANDBOX === SANDBOX_MODE_STRICT || permissions.mode === SANDBOX_MODE_STRICT) {
+    assertStrictExtensionTrust(cwd, agentDir, settingsManager);
+  }
   if (!hasProjectExtensionOverrides(cwd, settingsManager)) {
     return getModelRuntimeWithExtensions();
   }
