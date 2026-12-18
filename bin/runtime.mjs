@@ -387,7 +387,7 @@ export function spawnRuntimeWorker({ cwd, env = process.env, stdio, detached = f
       stdio: "ignore",
     });
     childLauncher.on("error", (error) => {
-      try { appendFileSync(logPath, "\\n--- trusted child launcher failed: " + String(error?.message || error) + " ---\\n", "utf8"); } catch {}
+      try { appendFileSync(logPath, "\n--- trusted child launcher failed: " + String(error?.message || error) + " ---\n", "utf8"); } catch {}
     });
     childLauncher.unref();
   } catch (error) {
