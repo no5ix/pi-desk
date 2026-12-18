@@ -111,6 +111,7 @@ export function PermissionsSettings() {
           placeholder="~/.config/example\n~/private"
         />
         <p className="settings-permissions-description">Built-in credential protections (SSH, cloud credentials, keychains, Git credentials, and other secret stores) cannot be removed here.</p>
+        <p className="settings-permissions-description">Strict mode blocks third-party in-process Pi extensions because they share memory with provider credentials. Pi Desk built-ins and the bundled background-task integration remain available.</p>
       </section>
 
       <section className="settings-general-section">
