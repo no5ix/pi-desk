@@ -11,7 +11,7 @@
  * shell mode, executable environment, or alternate working-directory root.
  */
 import { spawn } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, unlinkSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, unlinkSync } from "node:fs";
 import { createServer } from "node:net";
 import { timingSafeEqual } from "node:crypto";
 import path from "node:path";
@@ -24,7 +24,9 @@ let token = "";
 try {
   const bootstrap = JSON.parse(readFileSync(3, "utf8"));
   token = typeof bootstrap.token === "string" ? bootstrap.token : "";
-} catch {}
+} catch {} finally {
+  try { closeSync(3); } catch {}
+}
 if (!socketPath || !token || !childProfileDir || !childProfilePathArg || !Number.isSafeInteger(workerPid) || workerPid <= 0 || !Array.isArray(roots)) {
   process.stderr.write("pi-desk child launcher: invalid startup configuration\n");
   process.exit(64);
