@@ -6,7 +6,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import type { Credential, CredentialStore } from "@earendil-works/pi-ai";
 import { InMemoryCredentialStore } from "@earendil-works/pi-ai";
-import { getBrokeredAgentFiles, materializeBrokeredFile } from "./sandbox/agent-files";
+import { existingBrokeredFile, getBrokeredAgentFiles, materializeBrokeredFile } from "./sandbox/agent-files";
 import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -87,21 +87,34 @@ export async function createModelRuntimeWithExtensions(
    authPath?: string; 
    modelsPath?: string; 
  } { 
-   const brokered = getBrokeredAgentFiles(); 
-   if (!brokered) return {}; 
-   // Always redirect both SDK paths in a brokered worker, including when the
-   // host snapshot did not contain either file. Otherwise the SDK probes the
-   // real ~/.pi/agent/auth.json with lstat and Seatbelt rejects that access.
-   // materializeBrokeredFile writes an empty JSON object for absent entries and
-   // throws on failure, so a brokered process can never silently fall back.
-   const authPath = materializeBrokeredFile(agentDir, "auth_json");
-   const modelsPath = materializeBrokeredFile(agentDir, "models_json");
-   if (!authPath || !modelsPath) throw new Error("brokered model configuration is unavailable");
-   return {
-     credentials: brokeredCredentialStore(brokered.auth_json ?? {}),
-     authPath,
-     modelsPath,
-   }; 
+   const brokered = getBrokeredAgentFiles();
+   if (brokered) {
+     // The runtime worker materializes the host snapshot before starting its
+     // gateway. Next.js is a descendant under the same Seatbelt profile, but it
+     // has no broker fd of its own, so it consumes those shared safe copies.
+     const authPath = materializeBrokeredFile(agentDir, "auth_json");
+     const modelsPath = materializeBrokeredFile(agentDir, "models_json");
+     if (!authPath || !modelsPath) throw new Error("brokered model configuration is unavailable");
+     return {
+       credentials: brokeredCredentialStore(brokered.auth_json ?? {}),
+       authPath,
+       modelsPath,
+     };
+   }
+
+   if (process.env.PI_DESK_SANDBOX === "strict") {
+     // Next.js has no in-memory snapshot: it must use the copies materialized
+     // by runtime/start.mjs. Never let the SDK probe the protected real files.
+     const authPath = existingBrokeredFile(agentDir, "auth_json");
+     const modelsPath = existingBrokeredFile(agentDir, "models_json");
+     if (!authPath || !modelsPath) {
+       throw new Error("strict sandbox model runtime is missing the gateway's brokered configuration");
+     }
+     return { authPath, modelsPath };
+   }
+
+   // An unsandboxed process keeps the SDK's normal agent-dir file resolution.
+   return {}; 
  } 
  export function createSettingsManagerForCwd(cwd: string, agentDir = getAgentDir()): SettingsManager {
   return SettingsManager.create(cwd, agentDir, { projectTrusted: getProjectTrustStatus(cwd, agentDir).trusted });
