@@ -15,8 +15,8 @@
 //     through this process: if the runtime crashes, this process exits with it and launchd /
 //     systemd starts a new pair.
 //
-// It never kills, never unlinks a socket, never deletes an endpoint record, and never starts a web
-// server. Those are the user's commands (`npm run runtime:stop`) and the app's process.
+// It never kills, never unlinks a socket, or deletes an endpoint record. It may start the
+// lightweight host-side gateway; Next.js itself remains on-demand.
 import { spawn } from "node:child_process";
 import {
   REPO_ROOT,
