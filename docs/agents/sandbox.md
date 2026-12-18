@@ -103,13 +103,18 @@ children do not receive `PI_CODING_AGENT_DIR`.
 
 The trusted launcher (`bin/child-launcher.mjs`) is started by the unsandboxed runtime launcher
 as a sibling of the Seatbelt worker. It accepts a narrow request over a mode-0600 Unix socket and
-always launches with the immutable child profile created by `buildWorkerPlan`. The profile is
-passed to the sibling through a private inherited descriptor and unlinked before the worker starts;
-each child launch gets a fresh unlinked profile descriptor. The worker cannot read, replace, or
-select that profile. It repeats the worker's filesystem policy and adds explicit read/write denials
-for the materialized broker directory. The broker validates the canonical working directory
-against approved project roots, constructs a host-controlled scratch environment, and kills the
-child process group when its client disconnects or the worker exits.
+always launches with the immutable child profile created by `buildWorkerPlan`. The
+profile remains at a real filesystem path inside a host-owned mode-0700 temporary directory;
+the profile file is mode 0400. The worker profile explicitly denies reads and writes to that
+directory. The launcher validates the canonical, non-symlink path, ownership, permissions, file
+type, and size, then invokes `sandbox-exec -f <real-path>`. Only the launch token is passed to
+the sibling through a private inherited descriptor, and its bootstrap path is unlinked before
+startup. This avoids relying on macOS `sandbox-exec` opening a profile through `/dev/fd/N`.
+The worker cannot read, replace, or select the profile. It repeats the worker's filesystem policy
+and adds explicit read/write denials for the materialized broker directory. The broker validates
+the canonical working directory against approved project roots, constructs a host-controlled
+scratch environment, and kills the child process group when its client disconnects, the worker
+exits, or the host launcher shuts down.
 The in-worker client source (`lib/sandbox/child-launch-client.mjs`) is loaded into the worker at
 startup and passed to Node as inline code, rather than executed from a worker-writable file. It
 only proxies stdin/stdout/stderr and signals; it has no host filesystem or process-launch authority.
