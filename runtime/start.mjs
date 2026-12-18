@@ -52,9 +52,10 @@ if (Number.isInteger(brokerFd) && brokerFd > 0) {
   process.stderr.write("pi-desk-runtime: strict sandbox requires a credential broker snapshot; refusing startup." + String.fromCharCode(10));
   process.exit(5);
 }
-// Host seam for the background-tasks extension (vendored): every child it spawns
-// (bg_run shells, MCP servers and other generic children) run through the sandbox seam;
-// nested Pi-agent launches are refused in strict mode because they need a credential store.
+// Host seam for the background-tasks extension (vendored): every child gets a
+// credential-free environment and inherits this worker's Seatbelt profile. Strict
+// mode must not apply a second profile from inside the sandboxed process tree.
+// Nested Pi-agent launches remain refused until their credential access is isolated.
 globalThis.__piDeskAgentChildEnv = sandboxLaunch.agentChildEnv;
 globalThis.__piDeskAgentPiChildEnv = sandboxLaunch.agentPiChildEnv;
 globalThis.__piDeskTaskChildSpawn = sandboxLaunch.sandboxTaskChildSpawn;
