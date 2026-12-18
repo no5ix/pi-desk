@@ -43,7 +43,7 @@ try {
   const profileDirStat = statSync(canonicalChildProfileDir);
   if (!profileDirStat.isDirectory() || (profileDirStat.mode & 0o077) !== 0) throw new Error("profile directory permissions are not private");
 } catch {
-  process.stderr.write("pi-desk child launcher: host-only profile directory is unavailable\\n");
+  process.stderr.write("pi-desk child launcher: host-only profile directory is unavailable\n");
   process.exit(70);
 }
 const canonicalRoots = roots.map((root) => {
