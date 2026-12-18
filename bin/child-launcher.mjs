@@ -117,7 +117,10 @@ function forwardOutput(stream, socket, type, onChunk = () => {}) {
     onChunk();
     if (!writeFrame(socket, { type, data: Buffer.from(data).toString("base64") })) {
       stream.pause();
-      socket.once("drain", () => stream.resume());
+      socket.once("drain", () => {
+        stream.resume();
+        onChunk();
+      });
     }
   });
 }
