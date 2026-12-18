@@ -154,14 +154,17 @@ policy take effect after restarting the Pi Desk runtime.
 In strict mode, Pi Desk refuses to start a session that would load third-party
 in-process Pi extensions. Extensions share the worker's address space with the
 provider credential store, so filesystem sandboxing alone cannot isolate those
-secrets from extension code. Pi Desk's own built-ins and the Pi Desk-shipped
-background-task integration remain available. Use MCP servers for separately
-process-isolated integrations, or turn off strict mode if you intentionally
-accept the in-process extension trust boundary.
+secrets from extension code. Pi Desk's own built-ins and shell-based background
+tasks remain available. Nested Pi-agent delegation and attested Pi children are
+disabled in strict mode until their credential access can be isolated from their
+shell tools. Use MCP servers for separately process-isolated integrations, or
+turn off strict mode if you intentionally accept the in-process extension trust
+boundary.
 
 ## Built-in background tasks
 
 Background tasks are shipped and versioned with Pi Desk. A separate
 `pi install pi-background-tasks` is not required and a user-installed copy is
-never selected over the Pi Desk-bundled implementation. The bundled child
-environment hook applies Pi Desk's sandbox environment policy to task children.
+never selected over the Pi Desk-bundled implementation. The bundled child environment hook applies Pi Desk's sandbox policy to shell/task
+children. Nested Pi-agent children are intentionally refused in strict mode because
+their own shell tools would otherwise share access to their credential directory.
