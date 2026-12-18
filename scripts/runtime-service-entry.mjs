@@ -70,7 +70,17 @@ child.on("exit", (code, signal) => {
     log("the runtime reported a live runtime already owning its address: nothing to supervise. Exiting cleanly.");
     process.exit(0);
   }
-  log(`the runtime exited (code ${String(code)}${signal ? `, signal ${signal}` : ""}); the service manager decides what happens next.`);
+  log(`the runtime exited (code ${String(code)}${signal ? `, signal ${signal}` : ""});
+
+for (const signal of ["SIGINT", "SIGTERM"]) {
+  process.on(signal, () => {
+    // Pass the signal to the runtime, which stops its own way (flush sessions, stop MCP children,
+    // release the scheduler lease). This process then exits with the child.
+    log(`received ${signal}; forwarding it to the runtime (pid ${String(child.pid)}).`);
+    child.kill(signal);
+  });
+}
+ the service manager decides what happens next.`);
   process.exit(signal ? 1 : (typeof code === "number" ? code : 1));
 });
 
@@ -100,11 +110,4 @@ if (runtimeReady) {
 
 
 
-for (const signal of ["SIGINT", "SIGTERM"]) {
-  process.on(signal, () => {
-    // Pass the signal to the runtime, which stops its own way (flush sessions, stop MCP children,
-    // release the scheduler lease). This process then exits with the child.
-    log(`received ${signal}; forwarding it to the runtime (pid ${String(child.pid)}).`);
-    child.kill(signal);
-  });
-}
+
