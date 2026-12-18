@@ -1091,6 +1091,20 @@ async function startForeground(cwd, env = process.env) {
     process.exit(4);
   }
   const child = started.child;
+  const deadline = Date.now() + 45_000;
+  let readyRecord = null;
+  while (Date.now() < deadline) {
+    if (child.exitCode !== null || child.signalCode !== null) break;
+    const record = readEndpointRecord(cwd);
+    if (record) {
+      const ready = await probeEndpoint(record, 1_500);
+      if (ready.live) { readyRecord = record; break; }
+    }
+    await sleep(150);
+  }
+  if (readyRecord) {
+    await ensureHostGateway({ cwd, env, logPath });
+  }
   const exit = await new Promise((resolveExit) => child.on("exit", resolveExit));
   return { started: true, foreground: true, code: exit };
 }
