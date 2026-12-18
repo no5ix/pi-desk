@@ -18,7 +18,9 @@ import { chmodSync, existsSync, mkdirSync, realpathSync, rmdirSync, unlinkSync }
 import path from "node:path";
 import os from "node:os";
 
-const [socketPath, token, workerPidText, rootsText] = process.argv.slice(2);
+const [socketPath, workerPidText, rootsText] = process.argv.slice(2);
+let token = "";
+try { token = readFileSync(4, "utf8").trim(); } catch {}
 const workerPid = Number(workerPidText);
 let roots = [];
 try { roots = JSON.parse(rootsText || "[]"); } catch {}
