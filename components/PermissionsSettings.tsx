@@ -111,14 +111,14 @@ export function PermissionsSettings() {
           placeholder="~/.config/example\n~/private"
         />
         <p className="settings-permissions-description">Built-in credential protections (SSH, cloud credentials, keychains, Git credentials, and other secret stores) cannot be removed here.</p>
-        <p className="settings-permissions-description">Strict mode blocks third-party in-process Pi extensions because they share memory with provider credentials. Pi Desk built-ins and the bundled background-task integration remain available.</p>
+        <p className="settings-permissions-description">Strict mode blocks third-party in-process Pi extensions and nested Pi-agent tasks because they share access to provider credentials. Pi Desk built-ins and shell-based background tasks remain available; nested Pi-agent delegation is disabled until it has a separate credential boundary.</p>
       </section>
 
       <section className="settings-general-section">
         <h3 className="settings-general-heading">Execution and network</h3>
         <div className="settings-permissions-row">
           <span><strong>Network access</strong><span className="settings-permissions-description">Unrestricted. Network access is not restricted by the Seatbelt profile.</span></span>
-          <span className="settings-setting-value">Allowed</span>
+          <span className="settings-permissions-value">Allowed</span>
         </div>
         <div className="settings-permissions-row">
           <span><strong>Shell and child processes</strong><span className="settings-permissions-description">Allowed, with the same inherited Seatbelt restrictions.</span></span>
