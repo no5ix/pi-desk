@@ -319,7 +319,7 @@ function workerSafeEnvironment(source) {
   for (const [key, value] of Object.entries(source)) {
     // Provider credentials belong in the brokered agent files, not inherited environment.
     // NODE_OPTIONS can inject arbitrary preload code before the sandbox bootstrap.
-    if (/API_KEY|ACCESS_KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|PRIVATE_KEY|CLIENT_SECRET|COOKIE|SSH_AUTH_SOCK|GPG_AGENT_INFO|AWS_PROFILE|KUBECONFIG|DOCKER_CONFIG|AZURE_CONFIG_DIR|CLOUDSDK_CONFIG|GOOGLE_APPLICATION_CREDENTIALS|GIT_ASKPASS|SSH_ASKPASS/i.test(key)) continue;
+    if (/API_KEY|ACCESS_KEY|TOKEN|SECRET|PASSWORD|PASSWD|AUTH|CREDENTIAL|PRIVATE_KEY|CLIENT_SECRET|COOKIE|PAT|PI_AGENT_HOME|SSH_AUTH_SOCK|GPG_AGENT_INFO|AWS_PROFILE|KUBECONFIG|DOCKER_CONFIG|AZURE_CONFIG_DIR|CLOUDSDK_CONFIG|GOOGLE_APPLICATION_CREDENTIALS|GIT_ASKPASS|SSH_ASKPASS/i.test(key)) continue;
     if (key === "NODE_OPTIONS" || key === "PI_DESK_BROKER_FD") continue;
     if (typeof value === "string") safe[key] = value;
   }
