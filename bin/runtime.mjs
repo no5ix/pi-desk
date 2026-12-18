@@ -375,14 +375,29 @@ export function spawnRuntimeWorker({ cwd, env = process.env, stdio, detached = f
   const spawnStdio = [...plan.plan.stdio];
   while (spawnStdio.length < BROKER_FD_SLOT) spawnStdio.push("ignore");
   if (snap) spawnStdio[BROKER_FD_SLOT] = snap.fd;
-  const child = spawn(plan.plan.command, plan.plan.args, {
-    cwd,
-    env: { ...plan.plan.env, PI_DESK_BROKER_FD: snap ? String(BROKER_FD_SLOT) : "" },
-    stdio: spawnStdio,
-    detached,
-  });
+  let child;
+  try {
+    child = spawn(plan.plan.command, plan.plan.args, {
+      cwd,
+      env: { ...plan.plan.env, PI_DESK_BROKER_FD: snap ? String(BROKER_FD_SLOT) : "" },
+      stdio: spawnStdio,
+      detached,
+    });
+  } catch (error) {
+    if (snap) {
+      try { closeSync(snap.fd); } catch {}
+    }
+    try { closeSync(childProfileFd); } catch {}
+    try { rmdirSync(plan.plan.childProfileDir); } catch {}
+    return { ok: false, reason: "could not spawn the strict worker: " + (error instanceof Error ? error.message : String(error)), status: plan.status };
+  }
   if (snap) {
     try { closeSync(snap.fd); } catch {}
+  }
+  if (!child.pid) {
+    try { closeSync(childProfileFd); } catch {}
+    try { rmdirSync(plan.plan.childProfileDir); } catch {}
+    return { ok: false, reason: "strict worker process did not start", status: plan.status };
   }
   // This launcher process is still outside Seatbelt. Start the child broker as
   // its sibling (never from the sandboxed worker), using the fixed profile built
