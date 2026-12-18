@@ -41,7 +41,13 @@ const logPath = env.PI_RUNTIME_LOG || runtimeLogPath(cwd, env);
 const record = readEndpointRecord(cwd, env);
 const probe = await probeEndpoint(record);
 if (probe.live) {
-  log(`a runtime for ${cwd} is already running${record?.pid ? ` (pid ${record.pid})` : ""}: adopted, nothing to supervise. Exiting.`);
+  log(`a runtime for ${cwd} is already running${record?.pid ? ` (pid ${record.pid})` : ""}: adopted, nothing to supervise.`);
+  try {
+    await ensureHostGateway({ cwd, env, logPath });
+    log("host-side gateway is ready; Next.js remains on-demand.");
+  } catch (error) {
+    log("host-side gateway could not start: " + (error instanceof Error ? error.message : String(error)));
+  }
   process.exit(0);
 }
 
