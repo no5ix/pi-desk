@@ -1,5 +1,5 @@
 import { spawn as nodeSpawn, type SpawnOptions } from 'node:child_process';
-import { hostChildEnv } from '../host-env.js';
+import { hostPiChildEnv } from '../host-env.js';
 import { createHash } from 'node:crypto';
 import { constants, existsSync } from 'node:fs';
 import { open } from 'node:fs/promises';
@@ -277,7 +277,7 @@ export function fusionPiChildEnv(
   if (provider === 'anthropic' && out[FUSION_CLAUDE_CACHE_RETENTION_ENV] === undefined) {
     out[FUSION_CLAUDE_CACHE_RETENTION_ENV] = 'long';
   }
-  return hostChildEnv(out);
+  return hostPiChildEnv(out);
 }
 
 export function resolveFusionChildExtensionPath(
