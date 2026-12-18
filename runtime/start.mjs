@@ -56,6 +56,8 @@ if (Number.isInteger(brokerFd) && brokerFd > 0) {
 // (bg_run shells, delegate/Fusion/attested Pi children) runs its env through
 // agentChildEnv, so no task child inherits the worker's broker fd coordinates.
 globalThis.__piDeskAgentChildEnv = sandboxLaunch.agentChildEnv;
+globalThis.__piDeskAgentPiChildEnv = sandboxLaunch.agentPiChildEnv;
+globalThis.__piDeskTaskChildSpawn = sandboxLaunch.sandboxTaskChildSpawn;
 if (strict) {
   const agentDir = process.env.PI_DESK_SANDBOX_AGENT_DIR
     || sandboxCore.expandHome(process.env.PI_CODING_AGENT_DIR || "")
