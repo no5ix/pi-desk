@@ -1,8 +1,8 @@
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
-import { createAgentSessionFromServices, createAgentSessionServices, getAgentDir, initTheme, SessionManager, SettingsManager, DefaultPackageManager, Theme, createEventBus, type EventBus, type ModelRuntime } from "@earendil-works/pi-coding-agent";
+import { createAgentSessionFromServices, createAgentSessionServices, getAgentDir, initTheme, SessionManager, SettingsManager, Theme, createEventBus, type EventBus, type ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { KeybindingsManager as TuiKeybindingsManager, TUI_KEYBINDINGS } from "@earendil-works/pi-tui";
 import { randomUUID } from "crypto";
-import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "fs";
+import { existsSync, statSync, writeFileSync } from "fs";
 import { join } from "path";
 import { isDeepStrictEqual } from "util";
 import { validateAgentImages } from "./image-attachments";
@@ -179,6 +179,7 @@ import {
 import { attachBackgroundTasksBridge, getBackgroundTasksBridge, readBackgroundTaskWatchFacts, releaseBackgroundTasksBridge } from "./background-tasks/bridges";
 import { runWokeByBackgroundTask } from "./background-tasks/completion-gate";
 import { readPermissionSettings, SANDBOX_MODE_STRICT } from "./sandbox/core.mjs";
+import { assertStrictExtensionTrust } from "./sandbox/extension-trust";
 
 // ============================================================================
 // Types
@@ -221,57 +222,6 @@ function recordRecentRunOutcome(sessionId: string, run: RecentRunOutcome): void 
 
 export function resetRecentRunOutcomesForTests(): void {
   recentRunOutcomes().clear();
-}
-
-/**
- * In-process Pi extensions share the worker's memory and therefore cannot be isolated from
- * brokered provider credentials by Seatbelt. Strict mode fails closed when user/project
- * packages register extension code. Pi Desk's own trusted built-ins and its bundled
- * background-task entrypoint are loaded separately by the host.
- */
-function directoryContainsExtensionCode(directory: string): boolean {
-  if (!existsSync(directory)) return false;
-  let entries;
-  try {
-    entries = readdirSync(directory, { withFileTypes: true });
-  } catch {
-    throw new Error("Strict sandbox cannot verify extension directory: " + directory);
-  }
-  return entries.some((entry) => {
-    const path = join(directory, entry.name);
-    if (entry.isSymbolicLink()) return true;
-    if (entry.isFile()) return /\\.(?:c|m)?(?:js|ts)$/i.test(entry.name);
-    return entry.isDirectory() && directoryContainsExtensionCode(path);
-  });
-}
-
-function assertStrictExtensionTrust(cwd: string, agentDir: string, settingsManager: SettingsManager): void {
-  const configured = new DefaultPackageManager({ cwd, agentDir, settingsManager }).listConfiguredPackages();
-  const untrusted = configured.flatMap((pkg) => {
-    if (!pkg.installedPath || pkg.filtered) return [];
-    let manifest: { pi?: { extensions?: unknown } };
-    try {
-      manifest = JSON.parse(readFileSync(join(pkg.installedPath, "package.json"), "utf8"));
-    } catch {
-      throw new Error("Strict sandbox cannot verify configured package: " + pkg.source);
-    }
-    return Array.isArray(manifest.pi?.extensions) && manifest.pi.extensions.length > 0
-      ? [pkg.source]
-      : [];
-  });
-  const projectSettings = settingsManager.getProjectSettings();
-  if (Array.isArray(projectSettings.extensions) && projectSettings.extensions.length > 0) {
-    untrusted.push("project extensions setting");
-  }
-  if (directoryContainsExtensionCode(join(agentDir, "extensions"))) untrusted.push("global extensions directory");
-  if (directoryContainsExtensionCode(join(cwd, ".pi", "extensions"))) untrusted.push("project .pi/extensions directory");
-  if (untrusted.length > 0) {
-    throw new Error(
-      "Strict sandbox blocks third-party in-process Pi extensions because they share memory with provider credentials. "
-      + "Remove or disable these extension sources, or turn off the strict sandbox: "
-      + untrusted.join(", "),
-    );
-  }
 }
 
 const BLOCKING_UI_METHODS = new Set<string>(["select", "confirm", "input", "editor", "custom"]);
