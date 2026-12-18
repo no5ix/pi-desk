@@ -98,7 +98,7 @@ export function attestedPiChildEnv(env) {
     const out = { ...env };
     for (const key of ATTESTED_PI_REMOVED_ENV_KEYS)
         Reflect.deleteProperty(out, key);
-    return hostChildEnv(out);
+    return hostPiChildEnv(out);
 }
 export function buildAttestedPiArgv(input, attributionExtensionPath) {
     validateStructuredPiLaunchRequest(input);
