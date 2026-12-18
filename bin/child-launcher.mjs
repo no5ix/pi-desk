@@ -17,11 +17,16 @@ import { timingSafeEqual } from "node:crypto";
 import path from "node:path";
 
 const [socketPath, workerPidText, rootsText, childProfileDir] = process.argv.slice(2);
-let token = "";
-try { token = readFileSync(4, "utf8").trim(); } catch {}
 const workerPid = Number(workerPidText);
 let roots = [];
 try { roots = JSON.parse(rootsText || "[]"); } catch {}
+let token = "";
+let childProfileSource = "";
+try {
+  const bootstrap = JSON.parse(readFileSync(3, "utf8"));
+  token = typeof bootstrap.token === "string" ? bootstrap.token : "";
+  childProfileSource = typeof bootstrap.profile === "string" ? bootstrap.profile : "";
+} catch {}
 if (!socketPath || !token || !childProfileDir || !Number.isSafeInteger(workerPid) || workerPid <= 0 || !Array.isArray(roots)) {
   process.stderr.write("pi-desk child launcher: invalid startup configuration\n");
   process.exit(64);
@@ -30,8 +35,6 @@ if (process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec")) {
   process.stderr.write("pi-desk child launcher: restrictive Seatbelt backend is unavailable\n");
   process.exit(70);
 }
-let childProfileSource = "";
-try { childProfileSource = readFileSync(3, "utf8"); } catch {}
 if (!childProfileSource.startsWith("(version 1)") || !childProfileSource.includes("(deny file-read*")) {
   process.stderr.write("pi-desk child launcher: host-only child profile fd is unavailable or invalid\n");
   process.exit(70);
