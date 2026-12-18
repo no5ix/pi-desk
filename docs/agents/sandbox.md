@@ -110,8 +110,9 @@ select that profile. It repeats the worker's filesystem policy and adds explicit
 for the materialized broker directory. The broker validates the canonical working directory
 against approved project roots, constructs a host-controlled scratch environment, and kills the
 child process group when its client disconnects or the worker exits.
-The in-worker client (`lib/sandbox/child-launch-client.mjs`) only proxies stdin/stdout/stderr and
-signals; it does not have host filesystem or process-launch authority.
+The in-worker client source (`lib/sandbox/child-launch-client.mjs`) is loaded into the worker at
+startup and passed to Node as inline code, rather than executed from a worker-writable file. It
+only proxies stdin/stdout/stderr and signals; it has no host filesystem or process-launch authority.
 
 Strict-mode Bash and background-task shell/delegate launches use this host service instead of
 calling nested `sandbox-exec`. If the host launcher is unavailable, the client fails closed; it
