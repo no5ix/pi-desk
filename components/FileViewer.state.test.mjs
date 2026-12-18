@@ -147,6 +147,29 @@ test("TextFileViewer moves to the file's next view while the preview is unavaila
   assert.match(block, /displayMode === "preview" && !hasPreview\s*\?\s*fallbackDisplayMode/);
 });
 
+test("a Markdown buffer previews its own words, and offers Preview beside Edit", () => {
+  const block = functionBlock("TextFileViewer", null);
+  // A pathless buffer has no read to render: its preview is the draft it is being
+  // written in, gated by the same `isMarkdown` answer the view list and the render
+  // branch read — the read answers plaintext for a document with no extension, so
+  // the reader's language pick is the only answer there is.
+  assert.match(block, /const previewWords = untitled \? \(draft \?\? ""\) : \(data\?\.content \?\? ""\);/);
+  assert.match(block, /isMarkdown \? normalizeDisplayMath\(previewWords\) : ""/);
+  assert.match(block, /isMarkdown \? parseFrontmatter\(previewWords\) : null/);
+  // The view list: a buffer with a rendered form offers Preview beside Edit; one
+  // without it stays the editor it opens as. No source, no diff — there is no
+  // record of either for a document the repository has never seen.
+  assert.match(block, /\? \(hasPreview \? \["preview" as const, "edit" as const\] : \["edit" as const\]/);
+  // The menu's open-time re-check asks the repository for nothing a buffer has no
+  // record of: the ask would be the working tree's word on a file it never saw.
+  const refresh = block.slice(block.indexOf("const refreshDiff = useCallback("));
+  assert.ok(
+    refresh.indexOf("if (untitled) return;") >= 0
+      && refresh.indexOf("if (untitled) return;") < refresh.indexOf("fetchCompareDiff(filePath"),
+    "a buffer asks the repository for no diff",
+  );
+});
+
 test("markdown table tokens stay inline despite Tailwind's table utility", () => {
   const html = renderToStaticMarkup(
     React.createElement(

@@ -1426,11 +1426,13 @@ function TextFileViewer({
   // The path default is resolved here, before the first fetch, so a markdown or
   // HTML file renders its preview as the first thing painted. Deciding it after
   // the contents load painted the source view for a frame first.
-  const requestedInitialDisplayMode: DisplayMode = untitled
-    // A buffer with no path has no source, preview, or diff to read: it is a
-    // document being written, so the editor is the view it opens in.
-    ? "edit"
-    : resolveInitialFileDisplayMode(initialState, initialDisplayMode, filePath, host);
+  // A buffer with no path has no source or diff to read, and opens in the editor —
+  // a document being written — but the resolver's rule still stands over it: the
+  // reader's own picked view is theirs, so a Preview picked on this buffer is what
+  // it opens in until they choose again. The tab names `edit` as the opening view,
+  // so the answer with no record is `edit`, exactly as before.
+  const requestedInitialDisplayMode: DisplayMode =
+    resolveInitialFileDisplayMode(initialState, initialDisplayMode, filePath, host);
   /**
    * Whether the view this viewer opens in is a **choice**, not the shell's default. The
    * reader's own pick (the record's `displayModePicked`) and a caller that named the view
@@ -2633,10 +2635,13 @@ function TextFileViewer({
    * list as before — no `Diff` row on a file the repository calls modified.
    */
   const refreshDiff = useCallback(() => {
+    // A buffer with no path has no record to diff against: the ask would be the
+    // working tree's word on a file the repository has never seen.
+    if (untitled) return;
     if (compareWith) void fetchCompareDiff(filePath, compareWith);
     else void fetchGitDiff(filePath);
     if (diffSessionId) void fetchSessionDiff(filePath, diffSessionId);
-  }, [compareWith, fetchCompareDiff, fetchGitDiff, filePath, diffSessionId, fetchSessionDiff]);
+  }, [untitled, compareWith, fetchCompareDiff, fetchGitDiff, filePath, diffSessionId, fetchSessionDiff]);
   refreshDiffRef.current = refreshDiff;
 
   const synchronize = () => {
@@ -2802,16 +2807,6 @@ function TextFileViewer({
   // off (`SOURCE_VIEW_ENABLED`, 2026-12 by request), so a tab that loses its diff — the
   // reader staged the file, the agent committed it — answers a view the app shows, never
   // the read view.
-
-  const markdownPreview = useMemo(
-    () => (data?.language === "markdown" ? normalizeDisplayMath(data.content) : ""),
-    [data],
-  );
-
-  const frontmatter = useMemo(
-    () => (data?.language === "markdown" ? parseFrontmatter(data.content) : null),
-    [data],
-  );
 
   const viewerContent = data?.content ?? "";
   const sourceLines = useMemo(() => viewerContent.split("\n"), [viewerContent]);
@@ -2987,6 +2982,23 @@ function TextFileViewer({
   // A CSV/TSV table renders from its first chunk too (DelimitedTable marks it incomplete).
   const hasPreview = isDelimitedTable || (!data?.truncated && (isHtml || isMarkdown));
   /**
+   * The words the preview renders, and the Markdown they parse. A file's preview
+   * renders the read; a buffer with no path has no read — its document is the
+   * draft the editor holds — so its preview renders the words being written, and
+   * re-renders as they are typed. The gate is `isMarkdown`, the same answer the
+   * view list and the render branch read: a pathless buffer's language is always
+   * the reader's pick, where the read answers plaintext.
+   */
+  const previewWords = untitled ? (draft ?? "") : (data?.content ?? "");
+  const markdownPreview = useMemo(
+    () => (isMarkdown ? normalizeDisplayMath(previewWords) : ""),
+    [isMarkdown, previewWords],
+  );
+  const frontmatter = useMemo(
+    () => (isMarkdown ? parseFrontmatter(previewWords) : null),
+    [isMarkdown, previewWords],
+  );
+  /**
    * What the editor can hold, read **here** because the mode below is decided from
    * it: the desktop app opens a file in `Edit`, and a file the editor cannot hold
    * (bytes, a deleted file) must not open in a tab with no editor. Above the
@@ -3018,8 +3030,11 @@ function TextFileViewer({
    * bytes have not all arrived, the buffer a binary file cannot open.
    */
   const fileViewModes: DisplayMode[] = untitled
-    // A buffer with no path: nothing to read as source, preview, or diff.
-    ? ["edit"]
+    // A buffer with no path: nothing to read as source, and no record to diff
+    // against. A Markdown buffer still has a rendered form — its words are the
+    // document — so Preview sits beside Edit, as it does for the .md file the
+    // buffer becomes when it is saved.
+    ? (hasPreview ? ["preview" as const, "edit" as const] : ["edit" as const])
     : isDeletedDiff
       ? ["diff"]
       : [
