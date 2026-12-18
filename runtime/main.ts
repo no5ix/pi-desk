@@ -56,7 +56,6 @@ import {
 import { RuntimeHost, type RuntimeCallError } from "./host.ts";
 import { installRuntimeCrashGuards } from "./crash-policy.ts";
 import { startRuntimeSchedulerService, type RuntimeSchedulerService } from "../lib/scheduled-tasks/service-runtime.ts";
-import { startRemoteGateway } from "./gateway.ts";
 
 const require = createRequire(import.meta.url);
 const { version: APP_VERSION } = require("../package.json") as { version: string };
@@ -200,12 +199,6 @@ export async function main(): Promise<void> {
   });
   host.boot();
 
-  let closeGateway: (() => Promise<void>) | null = null;
-  let resolveGatewayReady: () => void = () => undefined;
-  const gatewayReady = new Promise<void>((resolveReady) => {
-    resolveGatewayReady = resolveReady;
-  });
-
   let server: Awaited<ReturnType<typeof startRuntimeServer>>;
   try {
     server = await startRuntimeServer({
@@ -218,7 +211,6 @@ export async function main(): Promise<void> {
     handlers: {
       log,
       async onHealth() {
-        await gatewayReady;
         host.heartbeat();
         return host.health();
       },
@@ -314,19 +306,6 @@ export async function main(): Promise<void> {
   }
   host.setScheduler(scheduler);
 
-  // Bind the gateway before reporting runtime readiness. The launchers allocate Next's port
-  // immediately after ensureRuntime resolves, so health must not answer until 30141 is claimed.
-  try {
-    if (process.env.PI_WEB_DISABLE_GATEWAY !== "1") {
-      const gateway = await startRemoteGateway({ cwd, runtimeStatus: () => host.health(), log });
-      closeGateway = gateway.close;
-    }
-  } catch (error) {
-    log("remote gateway could not start: " + (error instanceof Error ? error.message : String(error)));
-  } finally {
-    resolveGatewayReady();
-  }
-
   const heartbeat = setInterval(() => {
     host.heartbeat();
     host.refreshState();
@@ -372,11 +351,6 @@ export async function main(): Promise<void> {
       process.exit(code);
     }, 20_000);
     deadline.unref?.();
-    try {
-      await closeGateway?.();
-    } catch (error) {
-      log("gateway shutdown reported: " + (error instanceof Error ? error.message : String(error)));
-    }
     try {
       await host.shutdown(reason);
     } catch (error) {
