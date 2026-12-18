@@ -30,3 +30,19 @@ export function hostChildEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   }
   return env;
 }
+
+
+/** Child environment for trusted Pi subprocesses that need the brokered agent directory. */
+export function hostPiChildEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const seam = (globalThis as { __piDeskAgentPiChildEnv?: unknown }).__piDeskAgentPiChildEnv;
+  if (typeof seam === "function") {
+    try {
+      const out = (seam as ChildEnvSanitizer)(env);
+      if (out && typeof out === "object") return out;
+    } catch {
+      // Fail closed: a Pi child without its brokered agent directory cannot authenticate.
+      return {};
+    }
+  }
+  return hostChildEnv(env);
+}
