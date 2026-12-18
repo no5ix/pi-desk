@@ -55,6 +55,22 @@ if (!started.ok) {
 }
 const child = started.child;
 
+child.on("error", (error) => {
+  log(`the runtime could not start: ${error instanceof Error ? error.message : String(error)}`);
+  process.exit(1);
+});
+
+child.on("exit", (code, signal) => {
+  // 3 is `EXIT_ALREADY_RUNNING`: this process lost the address race to a runtime that is running
+  // and healthy. There is nothing for the service to supervise, and a restart loop is not an answer.
+  if (code === 3) {
+    log("the runtime reported a live runtime already owning its address: nothing to supervise. Exiting cleanly.");
+    process.exit(0);
+  }
+  log(`the runtime exited (code ${String(code)}${signal ? `, signal ${signal}` : ""}); the service manager decides what happens next.`);
+  process.exit(signal ? 1 : (typeof code === "number" ? code : 1));
+});
+
 // The service owns the worker, while the gateway is a detached host-side sibling.
 // Wait for the worker's authenticated endpoint before bringing up Tailscale Serve.
 const readyDeadline = Date.now() + 45_000;
@@ -79,21 +95,7 @@ if (runtimeReady) {
   log("runtime did not become ready in time; the host-side gateway was not started.");
 }
 
-child.on("error", (error) => {
-  log(`the runtime could not start: ${error instanceof Error ? error.message : String(error)}`);
-  process.exit(1);
-});
 
-child.on("exit", (code, signal) => {
-  // 3 is `EXIT_ALREADY_RUNNING`: this process lost the address race to a runtime that is running
-  // and healthy. There is nothing for the service to supervise, and a restart loop is not an answer.
-  if (code === 3) {
-    log("the runtime reported a live runtime already owning its address: nothing to supervise. Exiting cleanly.");
-    process.exit(0);
-  }
-  log(`the runtime exited (code ${String(code)}${signal ? `, signal ${signal}` : ""}); the service manager decides what happens next.`);
-  process.exit(signal ? 1 : (typeof code === "number" ? code : 1));
-});
 
 for (const signal of ["SIGINT", "SIGTERM"]) {
   process.on(signal, () => {
