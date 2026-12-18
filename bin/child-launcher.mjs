@@ -260,7 +260,7 @@ function handle(socket) {
           } catch (error) {
             writeFrame(socket, { type: "error", message: error instanceof Error ? error.message : String(error) }); socket.end();
           }
-          return;
+          continue;
         }
         if (message.type !== "start") {
           writeFrame(socket, { type: "error", message: "unsupported child-launch request" }); socket.end(); return;
