@@ -32,7 +32,7 @@ enforcement. There is no second sandbox system and no per-tool permission layer.
 `/private/tmp`; `isPathInside` is boundary-aware, `/tmp/pi-sibling` is not inside `/tmp/pi`)
 and refuses a project root inside a sensitive-read denial. `buildSeatbeltProfile`
 (`lib/sandbox/seatbelt.mjs`) emits `(version 1)`, `deny file-write*` with a named
-`allow file-write*` list, `deny file-read*` over the sensitive set, the pty allowances
+`allow file-write*` list, `deny file-read-data` over sensitive files, the pty allowances
 (`/dev/ptmx`, `/dev/ttys…`) for terminal children, and path-anchored regex allowances for
 same-directory sidecars. SBPL regexes are plain quoted strings — `#"…"` raw strings are not
 accepted by the profile grammar, and the double-escaped `\\.sqlite` (regex `\\.`) silently
@@ -60,7 +60,7 @@ syntax-gated with `sandbox-exec -f … /usr/bin/true` before the worker spawns.
 
 ## Credentials never cross the boundary by file
 
-The sandboxed worker cannot read the real `auth.json`/`mcp.json`. The trusted launcher writes a
+The sandboxed worker cannot read the contents of the real `auth.json`/`mcp.json`. Metadata lookups (`lstat`/`stat`) remain allowed because the Pi SDK checks credential-file metadata during model discovery; denying metadata as well would break model loading without improving credential confidentiality. The trusted launcher writes a
 0600 snapshot of the brokered files (`openCredentialSnapshot`: `auth_json`, `models_json`,
 `mcp_json`, `mcp_auth_json`), opens it, **unlinks the path**, and passes the fd in stdio slot
 5 (`PI_DESK_BROKER_FD`); the parent closes its copy immediately after spawn. The worker reads
