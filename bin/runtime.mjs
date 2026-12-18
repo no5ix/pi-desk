@@ -350,21 +350,18 @@ export function spawnRuntimeWorker({ cwd, env = process.env, stdio, detached = f
     const child = spawn(process.execPath, START_ARGS, { cwd, env: runtimeEnv, stdio, detached });
     return { ok: true, child, sandboxed: false };
   }
-  let childProfileFd;
+  let childProfileBootstrapFd;
+  const childProfileBootstrapPath = join(plan.plan.childProfileDir, "launcher-bootstrap.json");
   try {
-    const childProfileSource = readFileSync(plan.plan.childProfilePath, "utf8");
-    writeFileSync(plan.plan.childProfilePath, JSON.stringify({
-      token: plan.plan.childLaunchToken,
-      profile: childProfileSource,
-    }), { mode: 0o600 });
-    childProfileFd = openSync(plan.plan.childProfilePath, "r");
-    unlinkSync(plan.plan.childProfilePath);
+    writeFileSync(childProfileBootstrapPath, JSON.stringify({ token: plan.plan.childLaunchToken }), { mode: 0o600, flag: "wx" });
+    childProfileBootstrapFd = openSync(childProfileBootstrapPath, "r");
+    unlinkSync(childProfileBootstrapPath);
   } catch (error) {
-    if (childProfileFd !== undefined) {
-      try { closeSync(childProfileFd); } catch {}
+    if (childProfileBootstrapFd !== undefined) {
+      try { closeSync(childProfileBootstrapFd); } catch {}
     }
-    try { unlinkSync(plan.plan.childProfilePath); } catch {}
-    try { rmdirSync(dirname(plan.plan.childProfilePath)); } catch {}
+    try { unlinkSync(childProfileBootstrapPath); } catch {}
+    try { rmSync(plan.plan.childProfileDir, { recursive: true, force: true }); } catch {}
     return {
       ok: false,
       reason: "could not secure the host child profile: " + (error instanceof Error ? error.message : String(error)),
@@ -392,16 +389,16 @@ export function spawnRuntimeWorker({ cwd, env = process.env, stdio, detached = f
     if (snap) {
       try { closeSync(snap.fd); } catch {}
     }
-    try { closeSync(childProfileFd); } catch {}
-    try { rmdirSync(plan.plan.childProfileDir); } catch {}
+    try { closeSync(childProfileBootstrapFd); } catch {}
+    try { rmSync(plan.plan.childProfileDir, { recursive: true, force: true }); } catch {}
     return { ok: false, reason: "could not spawn the strict worker: " + (error instanceof Error ? error.message : String(error)), status: plan.status };
   }
   if (snap) {
     try { closeSync(snap.fd); } catch {}
   }
   if (!child.pid) {
-    try { closeSync(childProfileFd); } catch {}
-    try { rmdirSync(plan.plan.childProfileDir); } catch {}
+    try { closeSync(childProfileBootstrapFd); } catch {}
+    try { rmSync(plan.plan.childProfileDir, { recursive: true, force: true }); } catch {}
     return { ok: false, reason: "strict worker process did not start", status: plan.status };
   }
   // This launcher process is still outside Seatbelt. Start the child broker as
@@ -415,13 +412,14 @@ export function spawnRuntimeWorker({ cwd, env = process.env, stdio, detached = f
       String(child.pid),
       JSON.stringify(plan.plan.policy.projectRoots),
       plan.plan.childProfileDir,
+      plan.plan.childProfilePath,
     ], {
       cwd,
       env: workerSafeEnvironment(env),
       detached: true,
-      stdio: ["ignore", "ignore", "ignore", childProfileFd],
+      stdio: ["ignore", "ignore", "ignore", childProfileBootstrapFd],
     });
-    closeSync(childProfileFd);
+    closeSync(childProfileBootstrapFd);
     childLauncher.on("error", (error) => {
       try { rmSync(plan.plan.childProfileDir, { recursive: true, force: true }); } catch {}
       try { appendFileSync(logPath, "\n--- trusted child launcher failed: " + String(error?.message || error) + " ---\n", "utf8"); } catch {}
@@ -433,8 +431,8 @@ export function spawnRuntimeWorker({ cwd, env = process.env, stdio, detached = f
     });
     childLauncher.unref();
   } catch (error) {
-    try { closeSync(childProfileFd); } catch {}
-    try { rmdirSync(plan.plan.childProfileDir); } catch {}
+    try { closeSync(childProfileBootstrapFd); } catch {}
+    try { rmSync(plan.plan.childProfileDir, { recursive: true, force: true }); } catch {}
     try { child.kill("SIGTERM"); } catch {}
     return { ok: false, reason: "could not start the trusted child launcher: " + (error instanceof Error ? error.message : String(error)), status: plan.status };
   }
