@@ -11,20 +11,19 @@
  * shell mode, executable environment, or alternate working-directory root.
  */
 import { spawn } from "node:child_process";
-import { closeSync, mkdtempSync, openSync, readFileSync, writeFileSync } from "node:fs";
+import { closeSync, mkdtempSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { timingSafeEqual } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, realpathSync, rmdirSync, unlinkSync } from "node:fs";
 import path from "node:path";
-import os from "node:os";
 
-const [socketPath, workerPidText, rootsText] = process.argv.slice(2);
+const [socketPath, workerPidText, rootsText, childProfileDir] = process.argv.slice(2);
 let token = "";
 try { token = readFileSync(4, "utf8").trim(); } catch {}
 const workerPid = Number(workerPidText);
 let roots = [];
 try { roots = JSON.parse(rootsText || "[]"); } catch {}
-if (!socketPath || !token || !Number.isSafeInteger(workerPid) || workerPid <= 0 || !Array.isArray(roots)) {
+if (!socketPath || !token || !childProfileDir || !Number.isSafeInteger(workerPid) || workerPid <= 0 || !Array.isArray(roots)) {
   process.stderr.write("pi-desk child launcher: invalid startup configuration\n");
   process.exit(64);
 }
@@ -36,6 +35,15 @@ let childProfileSource = "";
 try { childProfileSource = readFileSync(3, "utf8"); } catch {}
 if (!childProfileSource.startsWith("(version 1)") || !childProfileSource.includes("(deny file-read*")) {
   process.stderr.write("pi-desk child launcher: host-only child profile fd is unavailable or invalid\n");
+  process.exit(70);
+}
+let canonicalChildProfileDir;
+try {
+  canonicalChildProfileDir = realpathSync(childProfileDir);
+  const profileDirStat = statSync(canonicalChildProfileDir);
+  if (!profileDirStat.isDirectory() || (profileDirStat.mode & 0o077) !== 0) throw new Error("profile directory permissions are not private");
+} catch {
+  process.stderr.write("pi-desk child launcher: host-only profile directory is unavailable\\n");
   process.exit(70);
 }
 const canonicalRoots = roots.map((root) => {
@@ -54,6 +62,7 @@ function cleanupFiles() {
   ]) {
     try { unlinkSync(file); } catch {}
   }
+  try { rmSync(canonicalChildProfileDir, { recursive: true, force: true }); } catch {}
 }
 process.once("exit", cleanupFiles);
 const MAX_FRAME = 2 * 1024 * 1024;
@@ -180,7 +189,7 @@ function handle(socket) {
         }
         try {
           const childEnv = safeEnvironment(message.env, cwd);
-          const profileDir = mkdtempSync(path.join(os.tmpdir(), "pi-desk-child-profile-"));
+          const profileDir = mkdtempSync(path.join(canonicalChildProfileDir, "launch-"));
           const profileFile = path.join(profileDir, "child.sb");
           writeFileSync(profileFile, childProfileSource, { mode: 0o400, flag: "wx" });
           const profileFd = openSync(profileFile, "r");
