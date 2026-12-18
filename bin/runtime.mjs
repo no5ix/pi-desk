@@ -359,7 +359,8 @@ export function spawnRuntimeWorker({ cwd, env = process.env, stdio, detached = f
     if (childProfileFd !== undefined) {
       try { closeSync(childProfileFd); } catch {}
     }
-    try { child.kill("SIGTERM"); } catch {}
+    try { unlinkSync(plan.plan.childProfilePath); } catch {}
+    try { rmdirSync(dirname(plan.plan.childProfilePath)); } catch {}
     return {
       ok: false,
       reason: "could not secure the host child profile: " + (error instanceof Error ? error.message : String(error)),
@@ -417,7 +418,6 @@ export function spawnRuntimeWorker({ cwd, env = process.env, stdio, detached = f
     childLauncher,
     sandboxed: true,
     profilePath: plan.plan.profilePath,
-    childProfilePath: plan.plan.childProfilePath,
     status: plan.status,
   };
 }
