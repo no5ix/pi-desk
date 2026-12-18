@@ -405,7 +405,14 @@ export function spawnRuntimeWorker({ cwd, env = process.env, stdio, detached = f
   // its sibling (never from the sandboxed worker), using the fixed profile built
   // from the same policy plus explicit broker-directory denials.
   let childLauncher = null;
+  let childLauncherLogFd;
   try {
+    // Keep the trusted launcher's startup diagnostics in the runtime log. Its
+    // readiness handshake happens in the sandboxed worker, so discarded stderr
+    // made bootstrap, profile-validation, and socket-bind failures indistinguishable.
+    if (logPath) childLauncherLogFd = openSync(logPath, "a");
+    appendFileSync(logPath, "\\n[runtime] starting trusted child launcher pid-parent=" + String(child.pid)
+      + " socket=" + plan.plan.childLaunchSocket + "\\n", "utf8");
     childLauncher = spawn(process.execPath, [
       join(REPO_ROOT, "bin", "child-launcher.mjs"),
       plan.plan.childLaunchSocket,
@@ -417,21 +424,32 @@ export function spawnRuntimeWorker({ cwd, env = process.env, stdio, detached = f
       cwd,
       env: workerSafeEnvironment(env),
       detached: true,
-      stdio: ["ignore", "ignore", "ignore", childProfileBootstrapFd],
+      stdio: ["ignore", childLauncherLogFd ?? "ignore", childLauncherLogFd ?? "ignore", childProfileBootstrapFd],
     });
     closeSync(childProfileBootstrapFd);
+    if (childLauncherLogFd !== undefined) {
+      closeSync(childLauncherLogFd);
+      childLauncherLogFd = undefined;
+    }
     childLauncher.on("error", (error) => {
+      try { appendFileSync(logPath, "\\n[runtime] trusted child launcher spawn error: " + String(error?.stack || error?.message || error) + "\\n", "utf8"); } catch {}
       try { rmSync(plan.plan.childProfileDir, { recursive: true, force: true }); } catch {}
-      try { appendFileSync(logPath, "\n--- trusted child launcher failed: " + String(error?.message || error) + " ---\n", "utf8"); } catch {}
     });
-    childLauncher.once("exit", (code) => {
-      if (code !== 0) {
+    childLauncher.once("exit", (code, signal) => {
+      try {
+        appendFileSync(logPath, "\\n[runtime] trusted child launcher exited code=" + String(code) + " signal=" + String(signal) + "\\n", "utf8");
+      } catch {}
+      if (code !== 0 || signal) {
         try { rmSync(plan.plan.childProfileDir, { recursive: true, force: true }); } catch {}
       }
     });
     childLauncher.unref();
   } catch (error) {
+    if (childLauncherLogFd !== undefined) {
+      try { closeSync(childLauncherLogFd); } catch {}
+    }
     try { closeSync(childProfileBootstrapFd); } catch {}
+    try { appendFileSync(logPath, "\\n[runtime] could not start trusted child launcher: " + String(error?.stack || error?.message || error) + "\\n", "utf8"); } catch {}
     try { rmSync(plan.plan.childProfileDir, { recursive: true, force: true }); } catch {}
     try { child.kill("SIGTERM"); } catch {}
     return { ok: false, reason: "could not start the trusted child launcher: " + (error instanceof Error ? error.message : String(error)), status: plan.status };
