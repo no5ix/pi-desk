@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { randomUUID } from "node:crypto";
 import {
   PERMISSIONS_FILE_NAME,
   normalizePermissionSettings,
@@ -19,7 +20,10 @@ function settingsPath() {
   return join(getAgentDir(), PERMISSIONS_FILE_NAME);
 }
 
-export async function GET() {
+export async function GET(req: Request) {
+  if (!isApiRequestAllowed(req)) {
+    return mcpRefusalResponse(403, "request-denied", "Untrusted API request");
+  }
   try {
     return NextResponse.json(readPermissionSettings(getAgentDir()));
   } catch (error) {
@@ -49,7 +53,7 @@ export async function PUT(req: Request) {
     return mcpRefusalResponse(400, "invalid-request", "mode must be off or strict");
   }
   for (const key of ["writableRoots", "denyRead"] as const) {
-    if (!Array.isArray(input[key]) || input[key].some((item) => typeof item !== "string" || !item.trim())) {
+    if (!Array.isArray(input[key]) || input[key].some((item) => typeof item !== "string" || !item.trim() || item.length > 4096 || item.includes(String.fromCharCode(0)))) {
       return mcpRefusalResponse(400, "invalid-request", key + " must be an array of non-empty paths");
     }
     if (input[key].length > 128) {
@@ -62,7 +66,7 @@ export async function PUT(req: Request) {
     const settings = normalizePermissionSettings(input);
     mkdirSync(agentDir, { recursive: true, mode: 0o700 });
     const destination = settingsPath();
-    const temporary = destination + "." + process.pid + ".tmp";
+    const temporary = destination + "." + process.pid + "." + randomUUID() + ".tmp";
     writeFileSync(temporary, JSON.stringify(settings, null, 2) + "\n", { encoding: "utf8", mode: 0o600 });
     renameSync(temporary, destination);
     return NextResponse.json(settings);
