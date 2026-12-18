@@ -7,6 +7,7 @@ import {
   type LoadExtensionsResult,
 } from "@earendil-works/pi-coding-agent";
 import { join } from "node:path";
+import { agentChildEnv, sandboxShellPath } from "./sandbox/launch.mjs";
 import {
   COMMAND_CEILING_MS,
   COMMAND_TIMEOUT_MS,
@@ -61,7 +62,9 @@ export function sanitizeProjectCommandEnvironment(
   baseEnvironment: NodeJS.ProcessEnv,
   platform: NodeJS.Platform = process.platform,
 ): NodeJS.ProcessEnv {
-  const environment = { ...baseEnvironment };
+  const environment = process.env.PI_DESK_SANDBOX === "strict"
+    ? agentChildEnv(baseEnvironment)
+    : { ...baseEnvironment };
   for (const name of Object.keys(environment)) {
     if (isHostRuntimeVariable(name, platform)) delete environment[name];
   }
@@ -92,7 +95,7 @@ export function createProjectCommandBashOperations(
     abortSettleGraceMs = ABORT_SETTLE_GRACE_MS,
     agentBinDir = join(getAgentDir(), "bin"),
     baseEnvironment = process.env,
-    localOperations = createLocalBashOperations({ shellPath: options.shellPath }),
+    localOperations = createLocalBashOperations({ shellPath: sandboxShellPath(options.shellPath) }),
     platform = process.platform,
     defaultTimeoutMs = COMMAND_TIMEOUT_MS,
     ceilingMs = COMMAND_CEILING_MS,
