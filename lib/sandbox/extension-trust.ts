@@ -19,9 +19,9 @@ function directoryContainsExtensionCode(directory: string): boolean {
   });
 }
 
-export function assertStrictExtensionTrust(cwd: string, agentDir: string, settingsManager: SettingsManager): void {
+export function assertStrictExtensionTrust(\n  cwd: string,\n  agentDir: string,\n  settingsManager: SettingsManager,\n  trustedExtensions: readonly string[] = [],\n): void {
   const configured = new DefaultPackageManager({ cwd, agentDir, settingsManager }).listConfiguredPackages();
-  const untrusted = configured.flatMap((pkg) => {
+  const trustedSources = new Set(trustedExtensions.map((source) => source.trim()).filter(Boolean));\n  const untrusted = configured.flatMap((pkg) => {
     if (!pkg.installedPath || pkg.filtered) return [];
     let manifest: { pi?: { extensions?: unknown } };
     try {
