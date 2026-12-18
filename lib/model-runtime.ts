@@ -89,17 +89,19 @@ export async function createModelRuntimeWithExtensions(
  } { 
    const brokered = getBrokeredAgentFiles(); 
    if (!brokered) return {}; 
-   const overrides: { credentials?: CredentialStore; authPath?: string; modelsPath?: string } = {}; 
-   if (brokered.auth_json) { 
-     overrides.credentials = brokeredCredentialStore(brokered.auth_json); 
-     const authPath = materializeBrokeredFile(agentDir, "auth_json"); 
-     if (authPath) overrides.authPath = authPath; 
-   } 
-   if (brokered.models_json) { 
-     const modelsPath = materializeBrokeredFile(agentDir, "models_json"); 
-     if (modelsPath) overrides.modelsPath = modelsPath; 
-   } 
-   return overrides; 
+   // Always redirect both SDK paths in a brokered worker, including when the
+   // host snapshot did not contain either file. Otherwise the SDK probes the
+   // real ~/.pi/agent/auth.json with lstat and Seatbelt rejects that access.
+   // materializeBrokeredFile writes an empty JSON object for absent entries and
+   // throws on failure, so a brokered process can never silently fall back.
+   const authPath = materializeBrokeredFile(agentDir, "auth_json");
+   const modelsPath = materializeBrokeredFile(agentDir, "models_json");
+   if (!authPath || !modelsPath) throw new Error("brokered model configuration is unavailable");
+   return {
+     credentials: brokeredCredentialStore(brokered.auth_json ?? {}),
+     authPath,
+     modelsPath,
+   }; 
  } 
  export function createSettingsManagerForCwd(cwd: string, agentDir = getAgentDir()): SettingsManager {
   return SettingsManager.create(cwd, agentDir, { projectTrusted: getProjectTrustStatus(cwd, agentDir).trusted });
