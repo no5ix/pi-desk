@@ -37,7 +37,7 @@ export async function createModelRuntimeWithExtensions(
   const agentDir = getAgentDir();
   const permissions = readPermissionSettings(agentDir);
   if (process.env.PI_DESK_SANDBOX === SANDBOX_MODE_STRICT || permissions.mode === SANDBOX_MODE_STRICT) {
-    assertStrictExtensionTrust(agentDir, agentDir, SettingsManager.create(agentDir, agentDir));
+    assertStrictExtensionTrust(agentDir, agentDir, SettingsManager.create(agentDir, agentDir), permissions.trustedExtensions);
   }
   const runtime = modelRuntime ?? await ModelRuntime.create({
     ...brokeredRuntimeOverrides(agentDir),
@@ -202,7 +202,7 @@ export async function getModelRuntimeForCwd(
 ): Promise<ModelRuntime> {
   const permissions = readPermissionSettings(agentDir);
   if (process.env.PI_DESK_SANDBOX === SANDBOX_MODE_STRICT || permissions.mode === SANDBOX_MODE_STRICT) {
-    assertStrictExtensionTrust(cwd, agentDir, settingsManager);
+    assertStrictExtensionTrust(cwd, agentDir, settingsManager, permissions.trustedExtensions);
   }
   if (!hasProjectExtensionOverrides(cwd, settingsManager)) {
     return getModelRuntimeWithExtensions();
