@@ -151,10 +151,10 @@ function InlineArtifact({
       type="button"
       className="markdown-code-action artifact-inline-open"
       title={block.title}
+      aria-label={t("artifacts.open")}
       onClick={onOpen}
     >
       <ArtifactTypeIcon type={block.type} size={12} />
-      {t("artifacts.open")}
     </button>
   ) : undefined;
   if (block.type === "html" || block.type === "svg" || block.type === "react") {
