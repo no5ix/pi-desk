@@ -53,8 +53,8 @@ if (Number.isInteger(brokerFd) && brokerFd > 0) {
   process.exit(5);
 }
 // Host seam for the background-tasks extension (vendored): every child it spawns
-// (bg_run shells, delegate/Fusion/attested Pi children) runs its env through
-// agentChildEnv, so no task child inherits the worker's broker fd coordinates.
+// (bg_run shells, MCP servers and other generic children) run through the sandbox seam;
+// nested Pi-agent launches are refused in strict mode because they need a credential store.
 globalThis.__piDeskAgentChildEnv = sandboxLaunch.agentChildEnv;
 globalThis.__piDeskAgentPiChildEnv = sandboxLaunch.agentPiChildEnv;
 globalThis.__piDeskTaskChildSpawn = sandboxLaunch.sandboxTaskChildSpawn;
@@ -71,21 +71,9 @@ if (strict) {
   });
   if (verdict.applied) {
     process.stdout.write("pi-desk-runtime: sandbox strict enforced (" + String(verdict.checks.length) + " probes passed, credentials brokered: " + (brokerFd > 0 ? "fd" : "none") + ")" + String.fromCharCode(10));
-    // Delegated Pi children (bg_delegate, Fusion, attested runs) run under the same
-    // inherited profile, so they must read credentials from a brokered agent dir, not
-    // the real auth.json their profile denies. The host builds it from the snapshot
-    // fd the launcher brokered; children get it through agentChildEnv.
-    try {
-      const delegateDir = sandboxLaunch.buildDelegateAgentDir(
-        agentDir,
-        globalThis.__piDeskBrokeredAgentFiles || {},
-        process.env.PI_DESK_SANDBOX_SCRATCH,
-      );
-      process.env[sandboxLaunch.DELEGATE_AGENT_DIR_ENV] = delegateDir;
-      process.stdout.write("pi-desk-runtime: delegate agent dir ready (" + delegateDir + ")" + String.fromCharCode(10));
-    } catch (error) {
-      process.stderr.write("pi-desk-runtime: delegate agent dir build failed: " + String(error && error.message) + String.fromCharCode(10));
-    }
+    // Strict mode intentionally does not materialize a credential-bearing child agent
+    // directory. Nested Pi agents are refused because their shell tools would share it;
+    // ordinary shell/task and MCP children receive nested profiles denying broker files.
   }
   if (!verdict.applied) {
     const failed = verdict.checks.filter((c) => !c.enforced).map((c) => c.label).join(", ");
