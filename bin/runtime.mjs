@@ -464,6 +464,66 @@ export function spawnRuntimeWorker({ cwd, env = process.env, stdio, detached = f
   };
 }
 
+/** Check whether a loopback TCP port already has a listener. */
+function gatewayPortOpen(port, timeoutMs = 300) {
+  return new Promise((resolvePromise) => {
+    const socket = net.createConnection({ host: "127.0.0.1", port });
+    let settled = false;
+    const finish = (open) => {
+      if (settled) return;
+      settled = true;
+      socket.destroy();
+      resolvePromise(open);
+    };
+    socket.setTimeout(timeoutMs);
+    socket.once("connect", () => finish(true));
+    socket.once("timeout", () => finish(false));
+    socket.once("error", () => finish(false));
+  });
+}
+
+/**
+ * Start the gateway as a detached host-side sibling of the sandboxed worker.
+ * The gateway owns Next.js and therefore must never inherit the worker's Seatbelt profile.
+ */
+async function ensureHostGateway({ cwd, env = process.env, logPath }) {
+  if (env.PI_WEB_DISABLE_GATEWAY === "1") return { started: false, disabled: true };
+  const rawPort = Number(env.PI_WEB_GATEWAY_PORT);
+  const port = Number.isInteger(rawPort) && rawPort > 0 && rawPort <= 65_535 ? rawPort : 30141;
+  if (await gatewayPortOpen(port)) return { started: false, adopted: true, port };
+
+  const logFd = openSync(logPath, "a");
+  let child;
+  try {
+    child = spawn(process.execPath, [
+      "--experimental-transform-types",
+      "--import",
+      join(REPO_ROOT, "runtime", "register-hook.mjs"),
+      join(REPO_ROOT, "bin", "gateway.mjs"),
+    ], {
+      cwd,
+      env: { ...env, PI_RUNTIME_CWD: cwd, PI_RUNTIME_LOG: logPath },
+      detached: true,
+      stdio: ["ignore", logFd, logFd],
+    });
+  } finally {
+    closeSync(logFd);
+  }
+  child.unref();
+  child.once("error", (error) => {
+    try { appendFileSync(logPath, "\n[gateway-host] spawn error: " + String(error?.stack || error?.message || error) + "\n", "utf8"); } catch {}
+  });
+
+  const deadline = Date.now() + 10_000;
+  while (Date.now() < deadline) {
+    if (await gatewayPortOpen(port)) return { started: true, pid: child.pid, port };
+    if (child.exitCode !== null || child.signalCode !== null) break;
+    await sleep(150);
+  }
+  throw new Error("the host-side gateway did not claim 127.0.0.1:" + String(port)
+    + " within 10000ms; see " + logPath);
+}
+
 /**
  * Ensure a runtime is running for `cwd`, starting one detached when none answers.
  *
@@ -487,15 +547,24 @@ export async function ensureRuntime(options = {}) {
   mkdirSync(dirname(logPath), { recursive: true, mode: 0o700 });
   const record = readEndpointRecord(cwd, env);
   const probe = await probeEndpoint(record);
+  let runtime;
   if (probe.live) {
     const installDrift = installDriftReason(record, probe.info, cwd);
     if (installDrift) {
       appendFileSync(logPath, `\n--- runtime adopted with a moved install tree ${new Date().toISOString()} `
         + `(pid ${String(record?.pid)}, ${String(record?.runtimeId)}): ${installDrift} ---\n`, "utf8");
     }
-    return { started: false, adopted: true, record, info: probe.info, ...(installDrift ? { installDrift } : {}) };
+    runtime = { started: false, adopted: true, record, info: probe.info, ...(installDrift ? { installDrift } : {}) };
+  } else {
+    runtime = await startDetachedRuntime({ cwd, env, logPath, timeoutMs, probe, detached: options.detached !== false });
   }
-  return startDetachedRuntime({ cwd, env, logPath, timeoutMs, probe, detached: options.detached !== false });
+  if (runtime?.record && !runtime.sandboxFailed) {
+    const gateway = await ensureHostGateway({ cwd, env, logPath });
+    if (gateway.started) {
+      appendFileSync(logPath, `\n[gateway-host] started pid=${String(gateway.pid)} port=${String(gateway.port)} outside the worker sandbox\n`, "utf8");
+    }
+  }
+  return runtime;
 }
 
 /**
