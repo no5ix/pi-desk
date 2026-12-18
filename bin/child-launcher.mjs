@@ -16,18 +16,16 @@ import { createServer } from "node:net";
 import { timingSafeEqual } from "node:crypto";
 import path from "node:path";
 
-const [socketPath, workerPidText, rootsText, childProfileDir] = process.argv.slice(2);
+const [socketPath, workerPidText, rootsText, childProfileDir, childProfilePathArg] = process.argv.slice(2);
 const workerPid = Number(workerPidText);
 let roots = [];
 try { roots = JSON.parse(rootsText || "[]"); } catch {}
 let token = "";
-let childProfileSource = "";
 try {
   const bootstrap = JSON.parse(readFileSync(3, "utf8"));
   token = typeof bootstrap.token === "string" ? bootstrap.token : "";
-  childProfileSource = typeof bootstrap.profile === "string" ? bootstrap.profile : "";
 } catch {}
-if (!socketPath || !token || !childProfileDir || !Number.isSafeInteger(workerPid) || workerPid <= 0 || !Array.isArray(roots)) {
+if (!socketPath || !token || !childProfileDir || !childProfilePathArg || !Number.isSafeInteger(workerPid) || workerPid <= 0 || !Array.isArray(roots)) {
   process.stderr.write("pi-desk child launcher: invalid startup configuration\n");
   process.exit(64);
 }
@@ -35,15 +33,17 @@ if (process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec")) {
   process.stderr.write("pi-desk child launcher: restrictive Seatbelt backend is unavailable\n");
   process.exit(70);
 }
-if (!childProfileSource.startsWith("(version 1)") || !childProfileSource.includes("(deny file-read*")) {
-  process.stderr.write("pi-desk child launcher: host-only child profile fd is unavailable or invalid\n");
-  process.exit(70);
-}
 let canonicalChildProfileDir;
 try {
   canonicalChildProfileDir = realpathSync(childProfileDir);
   const profileDirStat = statSync(canonicalChildProfileDir);
+  const requestedProfilePath = path.resolve(childProfilePathArg);
+  const canonicalProfilePath = realpathSync(requestedProfilePath);
+  const profileStat = statSync(canonicalProfilePath);
   if (!profileDirStat.isDirectory() || (profileDirStat.mode & 0o077) !== 0 || (typeof process.getuid === "function" && profileDirStat.uid !== process.getuid())) throw new Error("profile directory ownership or permissions are not private");
+  if (canonicalProfilePath !== requestedProfilePath || path.dirname(canonicalProfilePath) !== canonicalChildProfileDir || !profileStat.isFile() || (profileStat.mode & 0o077) !== 0 || (typeof process.getuid === "function" && profileStat.uid !== process.getuid()) || profileStat.size > 1024 * 1024) throw new Error("profile file ownership, location, size, or permissions are invalid");
+  const childProfileSource = readFileSync(canonicalProfilePath, "utf8");
+  if (!childProfileSource.startsWith("(version 1)") || !childProfileSource.includes("(deny file-read*")) throw new Error("host-only child profile is invalid");
 } catch {
   process.stderr.write("pi-desk child launcher: host-only profile directory is unavailable\n");
   process.exit(70);
@@ -62,7 +62,11 @@ function cleanupFiles() {
   try { unlinkSync(socketPath); } catch {}
   try { rmSync(canonicalChildProfileDir, { recursive: true, force: true }); } catch {}
 }
-process.once("exit", cleanupFiles);
+process.once("exit", () => {
+  for (const child of active) if (child.pid) { try { process.kill(-child.pid, "SIGKILL"); } catch {} }
+  for (const pid of lingeringGroups) { try { process.kill(-pid, "SIGKILL"); } catch {} }
+  cleanupFiles();
+});
 const MAX_FRAME = 2 * 1024 * 1024;
 const SAFE_ENV = new Set([
   "PATH", "HOME", "USER", "LOGNAME", "SHELL", "PWD", "TMPDIR", "TMP", "TEMP",
@@ -173,7 +177,10 @@ function handle(socket) {
     normalCompletion = true;
     if (exitIdleTimer) clearTimeout(exitIdleTimer);
     active.delete(child);
-    if (child.pid && processGroupAlive(child.pid)) lingeringGroups.add(child.pid);
+    if (child.pid && processGroupAlive(child.pid)) {
+      lingeringGroups.add(child.pid);
+      terminateGroup(child.pid, "SIGTERM");
+    }
     writeFrame(socket, { type: "exit", code: childExitCode, signal: childExitSignal });
     socket.end();
   };
@@ -233,20 +240,17 @@ function handle(socket) {
           const profileDir = mkdtempSync(path.join(canonicalChildProfileDir, "launch-"));
           const profileFile = path.join(profileDir, "child.sb");
           writeFileSync(profileFile, childProfileSource, { mode: 0o400, flag: "wx" });
-          const profileFd = openSync(profileFile, "r");
-          unlinkSync(profileFile);
-          rmdirSync(profileDir);
           try {
-            child = spawn("/usr/bin/sandbox-exec", ["-f", "/dev/fd/3", message.command, ...message.args], {
+            child = spawn("/usr/bin/sandbox-exec", ["-f", canonicalProfilePath, message.command, ...message.args], {
               cwd,
               env: childEnv,
               detached: true,
               shell: false,
               windowsHide: true,
-              stdio: ["pipe", "pipe", "pipe", profileFd],
+              stdio: ["pipe", "pipe", "pipe"],
             });
           } finally {
-            closeSync(profileFd);
+            try { rmSync(profileDir, { recursive: true, force: true }); } catch {}
           }
           active.add(child);
           forwardOutput(child.stdout, socket, "stdout", onChildOutput);
