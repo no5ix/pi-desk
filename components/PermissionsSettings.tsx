@@ -18,7 +18,8 @@ function pathsFromText(value: string): string[] {
 export function PermissionsSettings() {
   const [settings, setSettings] = useState<PermissionSettings>(DEFAULT_SETTINGS);
   const [writableText, setWritableText] = useState("");
-  const [denyReadText, setDenyReadText] = useState("");\n  const [trustedExtensionsText, setTrustedExtensionsText] = useState("");
+  const [denyReadText, setDenyReadText] = useState("");
+  const [trustedExtensionsText, setTrustedExtensionsText] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -47,7 +48,8 @@ export function PermissionsSettings() {
       const next = {
         mode: settings.mode,
         writableRoots: pathsFromText(writableText),
-        denyRead: pathsFromText(denyReadText),\n        trustedExtensions: pathsFromText(trustedExtensionsText),
+        denyRead: pathsFromText(denyReadText),
+        trustedExtensions: pathsFromText(trustedExtensionsText),
       };
       const response = await fetch("/api/sandbox/permissions", {
         method: "PUT",
@@ -112,7 +114,19 @@ export function PermissionsSettings() {
           placeholder="~/.config/example\n~/private"
         />
         <p className="settings-permissions-description">Built-in credential protections (SSH, cloud credentials, keychains, Git credentials, and other secret stores) cannot be removed here.</p>
-        <p className="settings-permissions-description">Strict mode blocks third-party in-process Pi extensions and nested Pi-agent tasks because they share access to provider credentials. Pi Desk built-ins and shell-based background tasks remain available; nested Pi-agent delegation is disabled until it has a separate credential boundary.</p>\n        <label className="settings-permissions-field-label" htmlFor="permissions-trusted-extensions">Trusted in-process extension package sources</label>\n        <textarea\n          id="permissions-trusted-extensions"\n          className="settings-permissions-textarea"\n          rows={5}\n          spellCheck={false}\n          value={trustedExtensionsText}\n          disabled={loading || saving}\n          onChange={(event) => setTrustedExtensionsText(event.target.value)}\n          placeholder={"npm:pi-web-access\\nhttps://github.com/trotsky1997/pi-lsp-extension\\nnpm:pi-peekaboo\\nnpm:context-mode\\nnpm:@ff-labs/pi-fff\\nnpm:@vndv/pi-codegraph"}\n        />\n        <p className="settings-permissions-description">Exact package source matches only. Trusted extensions execute inside the main Pi process and may access provider credentials; this is an explicit trust decision, not process isolation. Project-local extensions and extensions loaded from extension directories remain blocked until individually identifiable.</p>
+        <p className="settings-permissions-description">Strict mode blocks third-party in-process Pi extensions and nested Pi-agent tasks because they share access to provider credentials. Pi Desk built-ins and shell-based background tasks remain available; nested Pi-agent delegation is disabled until it has a separate credential boundary.</p>
+        <label className="settings-permissions-field-label" htmlFor="permissions-trusted-extensions">Trusted in-process extension package sources</label>
+        <textarea
+          id="permissions-trusted-extensions"
+          className="settings-permissions-textarea"
+          rows={5}
+          spellCheck={false}
+          value={trustedExtensionsText}
+          disabled={loading || saving}
+          onChange={(event) => setTrustedExtensionsText(event.target.value)}
+          placeholder={["npm:pi-web-access", "https://github.com/trotsky1997/pi-lsp-extension", "npm:pi-peekaboo", "npm:context-mode", "npm:@ff-labs/pi-fff", "npm:@vndv/pi-codegraph"].join("\n")}
+        />
+        <p className="settings-permissions-description">Exact package source matches only. Trusted extensions execute inside the main Pi process and may access provider credentials; this is an explicit trust decision, not process isolation. Project-local extensions and extensions loaded from extension directories remain blocked until individually identifiable.</p>
       </section>
 
       <section className="settings-general-section">
