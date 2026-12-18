@@ -12,7 +12,7 @@
  */
 import { spawn } from "node:child_process";
 import { createServer } from "node:net";
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { timingSafeEqual } from "node:crypto";
 import { chmodSync, existsSync, realpathSync, unlinkSync } from "node:fs";
 import path from "node:path";
 
@@ -100,9 +100,7 @@ function handle(socket) {
   let buffer = "";
   let child = null;
   let started = false;
-  let disconnected = false;
   const cleanup = () => {
-    disconnected = true;
     if (child) terminate(child);
   };
   socket.once("close", cleanup);
