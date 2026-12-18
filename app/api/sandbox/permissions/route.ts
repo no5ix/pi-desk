@@ -13,6 +13,7 @@ import { hasJsonContentType, isApiRequestAllowed } from "@/lib/request-security"
 import { mcpRefusalResponse } from "@/lib/mcp-entry-request";
 
 export const dynamic = "force-dynamic";
+export const runtime = "nodejs";
 
 function settingsPath() {
   return join(getAgentDir(), PERMISSIONS_FILE_NAME);
