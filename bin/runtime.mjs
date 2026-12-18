@@ -354,7 +354,6 @@ export function spawnRuntimeWorker({ cwd, env = process.env, stdio, detached = f
   try {
     childProfileFd = openSync(plan.plan.childProfilePath, "r");
     unlinkSync(plan.plan.childProfilePath);
-    rmdirSync(dirname(plan.plan.childProfilePath));
   } catch (error) {
     if (childProfileFd !== undefined) {
       try { closeSync(childProfileFd); } catch {}
@@ -395,6 +394,7 @@ export function spawnRuntimeWorker({ cwd, env = process.env, stdio, detached = f
       plan.plan.childLaunchSocket,
       String(child.pid),
       JSON.stringify(plan.plan.policy.projectRoots),
+      plan.plan.childProfileDir,
     ], {
       cwd,
       env: workerSafeEnvironment(env),
@@ -409,6 +409,7 @@ export function spawnRuntimeWorker({ cwd, env = process.env, stdio, detached = f
     childLauncher.unref();
   } catch (error) {
     try { closeSync(childProfileFd); } catch {}
+    try { rmdirSync(plan.plan.childProfileDir); } catch {}
     try { child.kill("SIGTERM"); } catch {}
     return { ok: false, reason: "could not start the trusted child launcher: " + (error instanceof Error ? error.message : String(error)), status: plan.status };
   }
