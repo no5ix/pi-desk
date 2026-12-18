@@ -156,21 +156,18 @@ category is the supported editor for this file. It stores:
 - `writableRoots`: additional writable directories; the active project and Pi Desk's
   required agent-data locations are managed by the host.
 - `denyRead`: additional paths denied by the Seatbelt profile.
+- `trustedExtensions`: exact configured package-source strings whose in-process extension code the user explicitly accepts in strict mode.
 
 The `/tmp/pi` scratch boundary and built-in credential read protections are not
 removed by ordinary writable-path settings. Network access and shell execution
 remain allowed; child processes inherit the OS sandbox. Changes to the permission
 policy take effect after restarting the Pi Desk runtime.
 
-In strict mode, Pi Desk refuses to start a session that would load third-party
-in-process Pi extensions. Extensions share the worker's address space with the
-provider credential store, so filesystem sandboxing alone cannot isolate those
-secrets from extension code. Pi Desk's own built-ins and shell-based background
-tasks remain available. Nested Pi-agent delegation, Fusion Pi children, and attested Pi children are
-disabled in strict mode until their credential access can be isolated from their
-shell tools. Use MCP servers for separately process-isolated integrations, or
-turn off strict mode if you intentionally accept the in-process extension trust
-boundary.
+In strict mode, Pi Desk refuses to load configured third-party in-process Pi extensions unless their exact package source appears in `trustedExtensions`. The Settings panel exposes this as a newline-separated list; copy the exact source identifier from the blocked-extension error (for example, `npm:pi-web-access` or a full GitHub URL). Matching is exact — no wildcards or partial names.
+
+Trusting a source is an explicit code-trust decision, not isolation: trusted extension code runs in the worker address space and may access provider credentials and other data available to that process. Seatbelt still restricts filesystem access for the process tree, but it cannot prevent an in-process extension from using capabilities already available to the worker. Project-local extension settings and extension code discovered in the global/project extension directories remain blocked as a group because they do not currently have individually attributable package-source identifiers.
+
+Pi Desk's own built-ins and shell-based background tasks remain available. Nested Pi-agent delegation, Fusion Pi children, and attested Pi children remain disabled in strict mode until their credential access can be isolated from their shell tools. Use MCP servers for separately process-isolated integrations, or turn off strict mode if you intentionally accept the broader in-process extension trust boundary.
 
 ## Built-in background tasks
 
