@@ -52,7 +52,8 @@ syntax-gated with `sandbox-exec -f … /usr/bin/true` before the worker spawns.
 - **Reads**: broad by design, except the sensitive set — `~/.ssh`, `~/.aws`, `~/.gnupg`,
   `~/.netrc`, `~/.git-credentials`, `~/.pypirc`, `~/.gem/credentials`, `~/.vault-token`,
   `~/.password-store`, `~/.config/gcloud`, and the agent dir's `auth.json`, `oauth.json`,
-  `mcp.json`, `mcp-auth.json`. Network is **unrestricted** (documented exfiltration surface);
+  `mcp.json`, `mcp-auth.json`. The broker directory is additionally blocked by the host's
+  agent-tool guard (below). Network is **unrestricted** (documented exfiltration surface);
   the read denials keep the worst paths out of reach.
 - The runtime socket moves to `<scratch>/sock` (`PI_RUNTIME_SOCKET_DIR`) because the profile
   writes are `/tmp/pi`-rooted and the default `/tmp/pi-desk` is not.
@@ -75,6 +76,16 @@ under the profile). Real credential files stay **writable** (login and MCP-edito
 them from the web process; a sandboxed worker that writes them writes through the same named
 allowance) while **reads** of the real paths stay denied — the broker fd is the only credential
 read path.
+
+The brokered configuration is materialized for trusted ModelRuntime/MCP consumers under
+`<agentDir>/pi-web/sandbox-broker`. In strict mode, Pi Desk also loads
+`createBrokerReadGuardExtension` (`lib/sandbox/broker-read-guard.ts`): its host-managed
+`tool_call` hook rejects agent tool requests whose file paths overlap that directory,
+including requests targeting a parent directory that could recursively enumerate it. Paths
+are resolved through existing symlinks before comparison. This applies to normal sessions,
+chat workspaces, and subagent sessions. It does not block ModelRuntime/MCP's direct host reads.
+Third-party in-process extensions remain blocked in strict mode, so they cannot bypass the
+agent-tool boundary by reading the broker files directly.
 
 ## Children: env hygiene, then the same inherited profile
 
