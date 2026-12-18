@@ -54,10 +54,10 @@ export async function PUT(req: Request) {
   }
   for (const key of ["writableRoots", "denyRead", "trustedExtensions"] as const) {
     if (!Array.isArray(input[key]) || input[key].some((item) => typeof item !== "string" || !item.trim() || item.length > 4096 || item.includes(String.fromCharCode(0)))) {
-      return mcpRefusalResponse(400, "invalid-request", key + " must be an array of non-empty paths");
+      return mcpRefusalResponse(400, "invalid-request", key + " must be an array of non-empty strings");
     }
     if (input[key].length > 128) {
-      return mcpRefusalResponse(400, "invalid-request", key + " may contain at most 128 paths");
+      return mcpRefusalResponse(400, "invalid-request", key + " may contain at most 128 entries");
     }
   }
 
