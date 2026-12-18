@@ -11,10 +11,9 @@
  * shell mode, executable environment, or alternate working-directory root.
  */
 import { spawn } from "node:child_process";
-import { closeSync, mkdtempSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { timingSafeEqual } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, realpathSync, rmdirSync, unlinkSync } from "node:fs";
 import path from "node:path";
 
 const [socketPath, workerPidText, rootsText, childProfileDir] = process.argv.slice(2);
