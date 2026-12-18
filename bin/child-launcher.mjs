@@ -69,6 +69,7 @@ const SAFE_ENV = new Set([
   "LANG", "TERM", "COLORTERM", "NO_COLOR", "FORCE_COLOR", "CI", "NODE_ENV",
   "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "npm_config_cache", "NPM_CONFIG_CACHE",
   "PI_SESSION_ID", "PI_SESSION_FILE", "PI_PROVIDER", "PI_MODEL", "PI_REASONING_LEVEL",
+  "PI_RUNTIME_CWD", "PI_RUNTIME_PROJECT_ROOT",
 ]);
 function inside(root, candidate) {
   const relative = path.relative(root, candidate);
@@ -98,6 +99,8 @@ function safeEnvironment(input, cwd) {
   output.XDG_CONFIG_HOME = path.join(childHome, ".config");
   output.XDG_DATA_HOME = path.join(childHome, ".local", "share");
   output.PWD = cwd;
+  output.PI_RUNTIME_CWD = cwd;
+  output.PI_DESK_SANDBOX_SCRATCH = scratch;
   output.PI_DESK_SANDBOX = "strict";
   delete output.PI_DESK_CHILD_LAUNCH_SOCKET;
   delete output.PI_DESK_CHILD_LAUNCH_TOKEN;
