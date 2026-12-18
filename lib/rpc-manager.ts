@@ -6316,7 +6316,7 @@ export async function startRpcSession(
     const strictSandboxEnabled = process.env.PI_DESK_SANDBOX === SANDBOX_MODE_STRICT
       || sandboxPermissions.mode === SANDBOX_MODE_STRICT;
     if (strictSandboxEnabled) {
-      assertStrictExtensionTrust(sessionCwd, agentDir, settingsManager);
+      assertStrictExtensionTrust(sessionCwd, agentDir, settingsManager, sandboxPermissions.trustedExtensions);
     }
     // The tool-call guard blocks agent-initiated reads while leaving trusted
     // ModelRuntime and MCP host reads of the brokered configuration untouched.
