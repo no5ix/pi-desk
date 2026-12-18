@@ -27,7 +27,7 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import http from "node:http";
 import net from "node:net";
-import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -419,8 +419,13 @@ export function spawnRuntimeWorker({ cwd, env = process.env, stdio, detached = f
     closeSync(childProfileFd);
     childLauncher.stdio[4].end(plan.plan.childLaunchToken + "\n");
     childLauncher.on("error", (error) => {
-      try { rmdirSync(plan.plan.childProfileDir); } catch {}
+      try { rmSync(plan.plan.childProfileDir, { recursive: true, force: true }); } catch {}
       try { appendFileSync(logPath, "\n--- trusted child launcher failed: " + String(error?.message || error) + " ---\n", "utf8"); } catch {}
+    });
+    childLauncher.once("exit", (code) => {
+      if (code !== 0) {
+        try { rmSync(plan.plan.childProfileDir, { recursive: true, force: true }); } catch {}
+      }
     });
     childLauncher.unref();
   } catch (error) {
