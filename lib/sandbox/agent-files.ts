@@ -50,17 +50,17 @@ const BROKER_FILE_NAMES: Record<string, string> = {
  * process: callers fall back to the real agent-dir file).
  */
 export function materializeBrokeredFile(agentDir: string, key: keyof BrokeredAgentFiles): string | null {
-  const content = getBrokeredAgentFiles()?.[key];
-  if (!content) return null;
+  const brokered = getBrokeredAgentFiles();
+  if (!brokered) return null;
+  // An absent file in the host snapshot is still an explicit empty file for the
+  // sandboxed SDK. Returning null here would make the SDK fall back to the real
+  // ~/.pi/agent path, which Seatbelt correctly denies.
+  const content = brokered[key] ?? {};
   const dir = join(agentDir, BROKER_SUBDIR);
-  try {
-    mkdirSync(dir, { recursive: true, mode: 0o700 });
-    const path = join(dir, BROKER_FILE_NAMES[key]);
-    writeFileSync(path, JSON.stringify(content), { mode: 0o600 });
-    return path;
-  } catch {
-    return null;
-  }
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const filePath = join(dir, BROKER_FILE_NAMES[key]);
+  writeFileSync(filePath, JSON.stringify(content), { mode: 0o600 });
+  return filePath;
 }
 
 /** The broker copy path already on disk (written by the worker), else null. */
