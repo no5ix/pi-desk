@@ -1,27 +1,13 @@
 /**
- * Getting `pi-background-tasks` into a pi-desk session, exactly once.
+ * Pi Desk's built-in background-task integration.
  *
- * The extension is the single source of truth for background tasks; pi-desk adds no task
- * registry of its own. For the panel to have anything to read, the extension has to be
- * *loaded in the session's extension runtime* — the same runtime whose EventBus the host
- * client talks to (lib/background-tasks/host-client.ts). Two ways that happens:
+ * The task registry is vendored and shipped with Pi Desk, then registered through
+ * the SDK's documented additionalExtensionPaths hook. No separate `pi install`
+ * or user-managed package selection is required. If a user-installed copy is also
+ * configured, Pi Desk keeps its own bundled activation and drops the duplicate.
  *
- * 1. the user installed it for Pi (`pi install npm:pi-background-tasks`, i.e. an entry in
- *    `settings.json`'s `packages`), and the SDK's package manager loads it;
- * 2. pi-desk ships it as a dependency and registers its entrypoint through the loader's
- *    documented `additionalExtensionPaths`, so a plain `npm run dev` gets the panel with no
- *    setup in pi's own settings.
- *
- * When both are true the loader would create **two activations** in one session: two
- * registries, and a panel that shows the tasks of whichever one answered. `extensionsOverride`
- * is the documented hook for the app's opinion about the loaded set, and
- * `dedupeBackgroundTasksExtensions` is that opinion: one background-task activation per
- * session, preferring the copy the user installed (it follows `pi install` updates, and it is
- * the one the user's own `/bg`, `/tasks` and dock are attached to).
- *
- * The entrypoint is taken from the package's `pi.extensions` manifest, never hard-coded to a
- * `dist/src/**` chunk — those are private compiled modules the extension's own docs forbid
- * importing as roots.
+ * The entrypoint is taken from the bundled package's `pi.extensions` manifest,
+ * never hard-coded to a private compiled module.
  */
 
 import { existsSync, readFileSync } from "node:fs";
@@ -124,7 +110,7 @@ export function invalidateBackgroundTasksEntryCache(cwd?: string): void {
  */
 export function resolveBackgroundTasksEntryForCwd(
   cwd: string,
-  source: { resolveShippedPackage?: () => string | null } = {},
+  source: { resolveShippedPackage?: () => string | null; resolveInstalledPackages?: (cwd: string) => InstalledBackgroundTasksPackage[] } = {},
 ): string | null {
   const cached = entryPathCache.get(cwd);
   if (cached && Date.now() - cached.at < BACKGROUND_TASKS_ENTRY_TTL_MS) return cached.entryPath;
@@ -180,6 +166,12 @@ export function isBackgroundTasksExtension(
 ): boolean {
   const haystack = `${extension.path}\n${extension.resolvedPath}`;
   return haystack.includes(packageName) || haystack.includes(BACKGROUND_TASKS_ENTRY_RELATIVE_PATH);
+}
+
+/** Compatibility diagnostic retained for older callers; never used for resolution or deduplication. */
+export function isUserInstalledBackgroundTasks(extension: Pick<Extension, "path" | "resolvedPath">): boolean {
+  const agentDir = resolve(process.env.PI_CODING_AGENT_DIR || join(process.env.HOME || "/", ".pi", "agent"));
+  return [extension.resolvedPath, extension.path].some((candidate) => candidate.startsWith(agentDir + "/"));
 }
 
 /** True only for the package bundled in this Pi Desk installation. */
