@@ -119,7 +119,7 @@ Outside strict mode, the optional child-profile wrapper remains available where 
 the operator, just like an enabled plugin. It launches directly under the inherited worker
 profile, without a second sandbox wrapper. Its stdio environment remains constrained by
 mcp-transport.ts: only the sanitized baseline and that server's own configured environment are
-passed, with host runtime variables excluded. Disabling the MCP server prevents registration.
+passed, with host runtime variables excluded. Disabling the MCP server prevents registration. Project-scoped MCP entries still require the existing project-trust approval; enabling an entry does not bypass that separate trust gate.
 
 The worker and gateway retain broker access because ModelRuntime and MCP configuration loading
 need the brokered copies. Generic shell/background-task child processes cannot read or modify
