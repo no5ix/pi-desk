@@ -17,10 +17,7 @@
 //
 // It never kills, never unlinks a socket, or deletes an endpoint record. It may start the
 // lightweight host-side gateway; Next.js itself remains on-demand.
-import { spawn } from "node:child_process";
 import {
-  REPO_ROOT,
-  RUNTIME_START_ARGS,
   spawnRuntimeWorker,
   probeEndpoint,
   readEndpointRecord,
