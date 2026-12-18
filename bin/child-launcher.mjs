@@ -34,16 +34,17 @@ if (process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec")) {
   process.exit(70);
 }
 let canonicalChildProfileDir;
+let canonicalProfilePath;
 try {
   canonicalChildProfileDir = realpathSync(childProfileDir);
   const profileDirStat = statSync(canonicalChildProfileDir);
   const requestedProfilePath = path.resolve(childProfilePathArg);
-  const canonicalProfilePath = realpathSync(requestedProfilePath);
+  canonicalProfilePath = realpathSync(requestedProfilePath);
   const profileStat = statSync(canonicalProfilePath);
   if (!profileDirStat.isDirectory() || (profileDirStat.mode & 0o077) !== 0 || (typeof process.getuid === "function" && profileDirStat.uid !== process.getuid())) throw new Error("profile directory ownership or permissions are not private");
   if (canonicalProfilePath !== requestedProfilePath || path.dirname(canonicalProfilePath) !== canonicalChildProfileDir || !profileStat.isFile() || (profileStat.mode & 0o077) !== 0 || (typeof process.getuid === "function" && profileStat.uid !== process.getuid()) || profileStat.size > 1024 * 1024) throw new Error("profile file ownership, location, size, or permissions are invalid");
-  const childProfileSource = readFileSync(canonicalProfilePath, "utf8");
-  if (!childProfileSource.startsWith("(version 1)") || !childProfileSource.includes("(deny file-read*")) throw new Error("host-only child profile is invalid");
+  const profileSource = readFileSync(canonicalProfilePath, "utf8");
+  if (!profileSource.startsWith("(version 1)") || !profileSource.includes("(deny file-read*")) throw new Error("host-only child profile is invalid");
 } catch {
   process.stderr.write("pi-desk child launcher: host-only profile directory is unavailable\n");
   process.exit(70);
@@ -237,21 +238,14 @@ function handle(socket) {
         }
         try {
           const childEnv = safeEnvironment(message.env, cwd);
-          const profileDir = mkdtempSync(path.join(canonicalChildProfileDir, "launch-"));
-          const profileFile = path.join(profileDir, "child.sb");
-          writeFileSync(profileFile, childProfileSource, { mode: 0o400, flag: "wx" });
-          try {
-            child = spawn("/usr/bin/sandbox-exec", ["-f", canonicalProfilePath, message.command, ...message.args], {
-              cwd,
-              env: childEnv,
-              detached: true,
-              shell: false,
-              windowsHide: true,
-              stdio: ["pipe", "pipe", "pipe"],
-            });
-          } finally {
-            try { rmSync(profileDir, { recursive: true, force: true }); } catch {}
-          }
+          child = spawn("/usr/bin/sandbox-exec", ["-f", canonicalProfilePath, message.command, ...message.args], {
+            cwd,
+            env: childEnv,
+            detached: true,
+            shell: false,
+            windowsHide: true,
+            stdio: ["pipe", "pipe", "pipe"],
+          });
           active.add(child);
           forwardOutput(child.stdout, socket, "stdout", onChildOutput);
           forwardOutput(child.stderr, socket, "stderr", onChildOutput);
