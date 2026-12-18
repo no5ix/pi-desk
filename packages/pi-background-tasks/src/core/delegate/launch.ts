@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { hostChildEnv } from '../host-env.js';
+import { hostPiChildEnv } from '../host-env.js';
 import { existsSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
@@ -356,7 +356,7 @@ export function delegateChildEnv(
   out['PI_BG_DELEGATE_SEED_SHA256'] = input.seedSha256;
   out['PI_BG_DELEGATE_TASK_ID'] = input.taskId;
   out['PI_BG_DELEGATE_LAUNCH_NONCE'] = input.launchNonce;
-  return hostChildEnv(out);
+  return hostPiChildEnv(out);
 }
 
 /**
