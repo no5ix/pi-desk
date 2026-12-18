@@ -1,0 +1,32 @@
+/**
+ * Pi Desk host seam: sanitize the environment of every child process this
+ * extension spawns (bg_run shells, delegate Pi children, Fusion children,
+ * attested runs, the telemetry wrapper).
+ *
+ * Under the Pi Desk sandbox the worker receives its credential snapshot on a
+ * private fd named by PI_DESK_BROKER_FD. Node's spawn passes fds through when
+ * the child env is inherited wholesale, so a task child could inherit the
+ * broker fd and read the user's credentials. The trusted host (the Pi Desk
+ * runtime) publishes a sanitizer on globalThis (`__piDeskAgentChildEnv`) that
+ * strips the worker's private coordinates. Children remain under the inherited
+ * Seatbelt profile - the OS boundary - with or without this seam; the seam
+ * closes the fd/env leak on top of it.
+ *
+ * Outside Pi Desk (plain `pi` with this extension) the seam is absent and the
+ * base env is returned untouched.
+ */
+export type ChildEnvSanitizer = (env: NodeJS.ProcessEnv) => NodeJS.ProcessEnv;
+
+export function hostChildEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const seam = (globalThis as { __piDeskAgentChildEnv?: unknown }).__piDeskAgentChildEnv;
+  if (typeof seam === "function") {
+    try {
+      const out = (seam as ChildEnvSanitizer)(env);
+      if (out && typeof out === "object") return out;
+    } catch {
+      // A sanitizer that throws must not break the spawn; the inherited OS
+      // sandbox stays the boundary, and the base env is the honest fallback.
+    }
+  }
+  return env;
+}

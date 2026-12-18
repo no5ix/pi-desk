@@ -87,3 +87,5 @@ e2e/tmp-*.mjs
 e2e/*.tmp.mjs
 /Untitled-*.txt
 *.drx
+# vendored workspace package: its tree is committed, nested installs are not
+packages/pi-background-tasks/node_modules/
