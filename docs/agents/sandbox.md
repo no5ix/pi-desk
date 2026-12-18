@@ -157,22 +157,23 @@ launcher's child, outside the sandbox, and the runtime is the sandboxed side.
 
 ## Gate tests — never weaken these
 
-- `lib/sandbox/seatbelt-proof.test.mjs` is the **mandatory OS-enforcement gate**: it spawns
-  real `sandbox-exec` processes and asserts the write-inside / write-outside / child-inherit /
-  sensitive-read-denial / broker-fd behavior. It runs under the focused-test command and must
-  stay green as the profile grows; a profile change that breaks it is a policy bug, not a test
-  to relax.
+- `lib/sandbox/seatbelt-proof.test.mjs` is the worker **OS-enforcement gate**: it spawns
+  real `sandbox-exec` processes and asserts write-inside / write-outside / child-inherit /
+  sensitive-read-denial / broker-fd behavior.
+- `lib/sandbox/child-launcher.test.mjs` is the **host-launched child OS-enforcement gate**. It
+  must run from an unsandboxed macOS test process and proves that the sibling launcher can start
+  a child with the broker-denying profile even when nested `sandbox-exec` is unavailable.
 - `lib/sandbox/sandbox.test.mjs` pins the pure logic: canonicalization and boundary math, the
-  root cap, sensitive reads, profile shape (version header, no raw-string regexes, pty line,
-  syntax gate), the child-env strips, the snapshot fd lifecycle (0600, unlinked, parsed keys).
+  root cap, sensitive reads, profile shape, child-launch client routing, child-env hygiene, and
+  the snapshot fd lifecycle (0600, unlinked, parsed keys).
 
 ## Files
 
 `lib/sandbox/core.mjs` (policy, paths, sensitive sets) · `lib/sandbox/seatbelt.mjs` (SBPL) ·
 `lib/sandbox/launch.mjs` (plan, snapshot fd, status, self-verify, `agentChildEnv`,
 delegate dir) · `lib/sandbox/agent-files.ts` (brokered reads for TS consumers) ·
-`lib/sandbox/seatbelt-proof.test.mjs`, `lib/sandbox/sandbox.test.mjs` ·
-`bin/runtime.mjs` (`spawnRuntimeWorker`, status/launch line) · `runtime/start.mjs` (bootstrap,
+`lib/sandbox/seatbelt-proof.test.mjs`, `lib/sandbox/child-launcher.test.mjs`, `lib/sandbox/sandbox.test.mjs` ·
+`bin/runtime.mjs` (`spawnRuntimeWorker`, host child launcher, status/launch line) · `bin/child-launcher.mjs` · `runtime/start.mjs` (bootstrap,
 self-verify, delegate dir) · `scripts/runtime-service-entry.mjs` (service start goes through
 the same seam) · `lib/model-runtime.ts`, `lib/model-discovery-auth.ts`, `lib/provider-usage.ts`
 (brokered credentials) · `lib/mcp-config-read.ts`, `lib/mcp-host.ts`, `lib/mcp-transport.ts`
