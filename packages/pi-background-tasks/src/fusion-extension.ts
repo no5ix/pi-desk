@@ -915,6 +915,11 @@ export function registerFusionExtension(pi: ExtensionAPI, deps: FusionExtensionD
   }
 
   async function launchFusionTask(request: FusionRunRequest): Promise<BgTask> {
+    // Fusion launches a nested Pi child. Strict Seatbelt mode refuses nested
+    // Pi agents, so fail before the orchestrator creates artifact directories.
+    if (process.env.PI_DESK_SANDBOX === 'strict') {
+      throw new Error('Fusion child execution is unavailable in strict sandbox mode because nested Pi agents are not supported.');
+    }
     const controller = new AbortController();
     const unlink = linkSignal(request.signal, controller);
     let task: BgTask | undefined;
