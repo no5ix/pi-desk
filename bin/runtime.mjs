@@ -27,7 +27,7 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import http from "node:http";
 import net from "node:net";
-import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -350,6 +350,22 @@ export function spawnRuntimeWorker({ cwd, env = process.env, stdio, detached = f
     const child = spawn(process.execPath, START_ARGS, { cwd, env: runtimeEnv, stdio, detached });
     return { ok: true, child, sandboxed: false };
   }
+  let childProfileFd;
+  try {
+    childProfileFd = openSync(plan.plan.childProfilePath, "r");
+    unlinkSync(plan.plan.childProfilePath);
+    rmdirSync(dirname(plan.plan.childProfilePath));
+  } catch (error) {
+    if (childProfileFd !== undefined) {
+      try { closeSync(childProfileFd); } catch {}
+    }
+    try { child.kill("SIGTERM"); } catch {}
+    return {
+      ok: false,
+      reason: "could not secure the host child profile: " + (error instanceof Error ? error.message : String(error)),
+      status: plan.status,
+    };
+  }
   let snap = null;
   try {
     snap = openCredentialSnapshot(sandboxAgentDir(env));
@@ -377,20 +393,21 @@ export function spawnRuntimeWorker({ cwd, env = process.env, stdio, detached = f
       join(REPO_ROOT, "bin", "child-launcher.mjs"),
       plan.plan.childLaunchSocket,
       plan.plan.childLaunchToken,
-      plan.plan.childProfilePath,
       String(child.pid),
       JSON.stringify(plan.plan.policy.projectRoots),
     ], {
       cwd,
       env: workerSafeEnvironment(env),
       detached: true,
-      stdio: "ignore",
+      stdio: ["ignore", "ignore", "ignore", childProfileFd],
     });
+    closeSync(childProfileFd);
     childLauncher.on("error", (error) => {
       try { appendFileSync(logPath, "\n--- trusted child launcher failed: " + String(error?.message || error) + " ---\n", "utf8"); } catch {}
     });
     childLauncher.unref();
   } catch (error) {
+    try { closeSync(childProfileFd); } catch {}
     try { child.kill("SIGTERM"); } catch {}
     return { ok: false, reason: "could not start the trusted child launcher: " + (error instanceof Error ? error.message : String(error)), status: plan.status };
   }
