@@ -4,6 +4,8 @@ import test from "node:test";
 import React from "react";
 import ts from "typescript";
 import { SOURCE_HIGHLIGHT_MAX_LINES, sourceHighlightWindow } from "../lib/source-highlight-window.ts";
+import { fallbackFileDisplayMode, offeredFileDisplayModes, SOURCE_VIEW_ENABLED } from "../lib/file-viewer-state.ts";
+import { isEditableExtension } from "../lib/editor/language.ts";
 
 const source = await readFile(new URL("./FileViewer.tsx", import.meta.url), "utf8");
 
@@ -52,21 +54,38 @@ test("the plain rows are the tail of a capped source view, and nothing else", ()
   const viewer = file.statements.find((node) => ts.isFunctionDeclaration(node) && node.name?.text === "TextFileViewer");
   const calculations = viewer.body.statements.filter((node) =>
     ts.isVariableStatement(node) && node.declarationList.declarations.some((declaration) =>
-      ["viewerContent", "sourceLines", "language", "isBinary", "isDelimitedTable", "isHtml", "isMarkdown", "hasPreview", "effectiveDisplayMode", "sourceWindow", "sourceHighlightCapped", "sourceHighlightContent", "lightweightSourceLines"].includes(declaration.name.getText(file)),
+      // The names the windowing calculation reads. The view chain is part of it: which view a
+      // file lands in decides whether source rows are drawn at all, so `canEdit`, the offered
+      // modes, their fallback and the demote predicate are inputs of this test, not extras.
+      ["viewerContent", "sourceLines", "language", "documentLanguage", "isBinary", "isDelimitedTable", "isHtml", "isMarkdown", "hasPreview", "canEdit", "fileViewModes", "displayModes", "fallbackDisplayMode", "diffDemoted", "effectiveDisplayMode", "sourceWindow", "sourceHighlightCapped", "sourceHighlightContent", "lightweightSourceLines"].includes(declaration.name.getText(file)),
     ),
   ).map((node) => node.getText(file)).join("\n");
   const { outputText } = ts.transpileModule(`
     return (data, displayMode, hasDiff = false, isDeletedDiff = false, wrapLines = false) => {
       const FILE_LINE_NUMBER_STYLE = {};
-      const filePath = "notes.txt";
+      // A file the editor cannot hold. With the read view switched off (SOURCE_VIEW_ENABLED), the
+      // numbered plain rows measured here are drawn for the file that has no other view — the read
+      // view as the last resort of fallbackFileDisplayMode — the case its renderer is kept for.
+      const filePath = "notes.bin";
       const isDelimitedTablePath = (path) => /\\.(csv|tsv)$/i.test(path);
+      const languageOverride = null;
+      const compareWith = null;
+      const untitled = false;
+      const isCompareTab = false;
+      const diffResolved = true;
+      const diffLoading = false;
+      const gitDiffDenial = false;
+      const compareFailed = false;
       ${calculations}
       return { rows: lightweightSourceLines, content: sourceHighlightContent };
     };
   `, { compilerOptions: { jsx: ts.JsxEmit.React } });
   const render = new Function(
-    "React", "useMemo", "sourceHighlightWindow", "SOURCE_HIGHLIGHT_MAX_LINES", outputText,
-  )(React, (calculate) => calculate(), sourceHighlightWindow, SOURCE_HIGHLIGHT_MAX_LINES);
+    "React", "useMemo", "sourceHighlightWindow", "SOURCE_HIGHLIGHT_MAX_LINES",
+    "isEditableExtension", "offeredFileDisplayModes", "fallbackFileDisplayMode", "SOURCE_VIEW_ENABLED",
+    outputText,
+  )(React, (calculate) => calculate(), sourceHighlightWindow, SOURCE_HIGHLIGHT_MAX_LINES,
+    isEditableExtension, offeredFileDisplayModes, fallbackFileDisplayMode, SOURCE_VIEW_ENABLED);
   const lines = (count) => Array.from({ length: count }, () => "line").join("\n");
   const under = { content: lines(SOURCE_HIGHLIGHT_MAX_LINES - 1), language: "text" };
   const over = { content: lines(SOURCE_HIGHLIGHT_MAX_LINES + 200), language: "text" };

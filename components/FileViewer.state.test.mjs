@@ -7,6 +7,7 @@ import reactSyntaxHighlighter from "react-syntax-highlighter";
 
 const source = await readFile(new URL("./FileViewer.tsx", import.meta.url), "utf8");
 const cssSource = await readFile(new URL("../app/globals.css", import.meta.url), "utf8");
+const appShellText = await readFile(new URL("./AppShell.tsx", import.meta.url), "utf8");
 const { Prism: SyntaxHighlighter } = reactSyntaxHighlighter;
 
 function functionBlock(name, nextName) {
@@ -110,8 +111,18 @@ test("the shell decides the mode a file opens in", () => {
   assert.match(block, /if \(options\?\.picked\) viewerStateRef\.current\.displayModePicked = true;/);
   assert.match(block, /onSelect=\{\(mode\) => updateDisplayMode\(mode, \{ picked: true \}\)\}/);
   // The effects that move the view ask for no pick, so they cannot make a default look like
-  // a reader's choice.
-  assert.equal(block.match(/updateDisplayMode\("source"\)/g)?.length, 2, "the two fallbacks move the view without claiming a choice");
+  // a reader's choice. The target is this file's own next view — `fallbackDisplayMode`, asked
+  // of the modes the file offers — because the read view is switched off (`SOURCE_VIEW_ENABLED`
+  // in lib/file-viewer-state.ts), so a demote that named "source" would open a view the app
+  // no longer shows.
+  const moves = block.match(/updateDisplayMode\([^;]*\)/g) ?? [];
+  assert.equal(
+    (block.match(/\{\s*picked: true\s*\}/g) ?? []).length,
+    1,
+    "the header's menu row is the only call that claims a reader's choice",
+  );
+  assert.ok(moves.some((call) => /updateDisplayMode\(fallbackDisplayMode\)/.test(call)), "a diff that resolved to no change demotes to the file's next view");
+  assert.ok(moves.some((call) => /updateDisplayMode\(canEdit \? "edit" : fallbackDisplayMode\)/.test(call)), "a line jump leaves a preview with no lines for a view that has them");
   assert.match(block, /updateDisplayMode\("diff"\);/);
   // An editor default never opens a tab with no editor: the mode falls back to source
   // for a file the editor cannot hold, exactly as a preview default does for a file
@@ -119,16 +130,21 @@ test("the shell decides the mode a file opens in", () => {
   // A comparison is a reading view: a tab labelled "a ↔ b" that offered Edit
   // opened a second live draft of the left file, each on its own auto-save.
   assert.match(block, /const canEdit = !compareWith\n?\s*&& \(untitled \|\| \(!isBinary && !isDeletedDiff && isEditableExtension\(filePath\)\)\);/);
-  assert.match(block, /displayMode === "edit" && !canEdit\s*\? "source"/);
+  assert.match(block, /displayMode === "edit" && !canEdit\s*\?\s*fallbackDisplayMode/);
+  // A record written while the read view was on is not a reason to show it: an asked view that
+  // is switched off answers the shell's default for this file, the same rule that lets a moved
+  // default reach an old tab (lib/file-viewer-state.ts:177).
+  assert.match(block, /displayMode === "source" && !SOURCE_VIEW_ENABLED\s*\?\s*fallbackDisplayMode/);
 });
 
-test("TextFileViewer falls back to source while the preview is unavailable", () => {
+test("TextFileViewer moves to the file's next view while the preview is unavailable", () => {
   const block = functionBlock("TextFileViewer", null);
   // A truncated (not fully loaded) file has no preview, so a preview default
   // must not paint a partial document or leave both switch buttons inactive.
   // A CSV/TSV table previews from its first chunk; DelimitedTable marks it incomplete.
+  // The target is the file's own next view, not the read view, which is switched off.
   assert.match(block, /const hasPreview = isDelimitedTable \|\| \(!data\?\.truncated && \(isHtml \|\| isMarkdown\)\);/);
-  assert.match(block, /displayMode === "preview" && !hasPreview\s*\? "source"/);
+  assert.match(block, /displayMode === "preview" && !hasPreview\s*\?\s*fallbackDisplayMode/);
 });
 
 test("markdown table tokens stay inline despite Tailwind's table utility", () => {
@@ -142,6 +158,37 @@ test("markdown table tokens stay inline despite Tailwind's table utility", () =>
 
   assert.match(html, /class="token table[ "]/);
   assert.match(cssSource, /span\.token\.table\s*\{[^}]*display:\s*inline;/);
+});
+
+test("the viewer's state reset answers to the document, not to its own report", () => {
+  // The report cycle: the viewer writes its mode / word wrap / outline / scroll into the tab's
+  // record (`saveFileViewerState` in components/file-tab-state.ts), and a reset effect that
+  // answers to those record values re-runs on its own report — its cleanup reports the live
+  // values again, the shell writes the record again, the record moves the dependency again. The
+  // console report this pins is React's "Maximum update depth exceeded", with the setState named
+  // at `handleFileViewerStateChange` and the effect named at this effect's cleanup.
+  const block = functionBlock("TextFileViewer", null);
+  const reset = block.indexOf("const nextState: FileViewerState = {");
+  assert.notEqual(reset, -1, "the view-state reset effect is present");
+  const open = block.indexOf("}, [", reset);
+  const close = block.indexOf("]);", open);
+  assert.notEqual(open, -1, "the reset effect closes with a dependency list");
+  assert.notEqual(close, -1, "the dependency list closes");
+  const deps = block.slice(open, close);
+  for (const name of ["filePath", "sourceSessionId", "untitled", "initialDisplayMode"]) {
+    assert.ok(new RegExp(`\\b${name}\\b`).test(deps), `the reset answers to ${name}`);
+  }
+  for (const reported of [
+    "initialScrollTop", "initialScrollLeft", "initialWrapLines",
+    "initialTocOpen", "initialDisplayModePicked", "requestedInitialDisplayMode",
+  ]) {
+    assert.ok(!deps.includes(reported), `the reset must not answer to the self-reported ${reported}`);
+  }
+  // The narrow list is enough because every view the shell asks for remounts this viewer: the
+  // shell keys it by the tab and the revision that a view request bumps, so the mount path
+  // re-applies the record (scroll, outline, wrap, view) for the reader's own gestures.
+  const appShellSource = appShellText.replace(/\r\n/g, "\n");
+  assert.match(appShellSource, /key=\{`\$\{editorTab\.id\}:\$\{editorTab\.viewerRevision \?\? 0\}`\}/);
 });
 
 test("a CSV/TSV preview is its table and a binary file offers only its download (F1, F3)", async () => {

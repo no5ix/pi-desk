@@ -1857,6 +1857,25 @@ function TextFileViewer({
     reportViewerState();
   }, [reportViewerState]);
 
+  // The list at the end of this effect answers to **which document this viewer is showing** and
+  // the shell's default for it, and to nothing the viewer reports itself.
+  //
+  // Every value the list used to carry is written back into the tab's record by this component's
+  // own state report: the header's view menu (`updateDisplayMode`), the wrap and outline switches,
+  // the scroll handler, and this effect's own cleanup. Reading the reported values as dependencies
+  // makes a report re-run the report — the shell writes the record, the record moves the values
+  // the effect answers to, the effect re-runs, its cleanup answers the live values again, the
+  // shell writes the record again — React's "Maximum update depth exceeded" at one cycle per
+  // frame, with the setState named at `handleFileViewerStateChange` and the effect named at this
+  // effect's cleanup (the console report this component was filed with, on `npm run runtime:prod`).
+  //
+  // Nothing is lost by answering only to the document. Every shell-driven change of the view
+  // record — a mode hint, a diff source, a source change, a page — bumps `viewerRevision`, and the
+  // shell keys this viewer by `${tab.id}:${viewerRevision}` (components/AppShell.tsx:3933), so the
+  // tab remounts and the mount path above re-applies the record. A report is not a new document,
+  // and a report must never move the reader's scroll, outline or view out from under them, which
+  // is what a re-run of this effect does. A per-tab key also means an in-place re-init here could
+  // carry the previous tab's scroll, wrap and outline into the file the reader just opened.
   useEffect(() => {
     const nextState: FileViewerState = {
       displayMode: requestedInitialDisplayMode,
@@ -1882,16 +1901,7 @@ function TextFileViewer({
       }
       onStateChangeRef.current?.({ ...viewerStateRef.current });
     };
-  }, [
-    filePath,
-    sourceSessionId,
-    requestedInitialDisplayMode,
-    initialWrapLines,
-    initialTocOpen,
-    initialScrollTop,
-    initialScrollLeft,
-    initialDisplayModePicked,
-  ]);
+  }, [filePath, sourceSessionId, untitled, initialDisplayMode]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /**
    * Read the file.
