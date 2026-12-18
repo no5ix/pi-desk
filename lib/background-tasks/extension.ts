@@ -153,7 +153,9 @@ export function resolveBackgroundTasksExtension(
   source: Parameters<typeof resolveBackgroundTasksEntryForCwd>[1] = {},
 ): BackgroundTasksExtensionSource {
   if (isBackgroundTasksDisabled(env)) return { entryPath: null, reason: "disabled" };
-  const override = backgroundTasksOverridePath(env);
+  // Strict mode admits only the Pi Desk-owned entrypoint; an environment override is
+  // arbitrary in-process extension code and would bypass the extension trust gate.
+  const override = env.PI_DESK_SANDBOX === "strict" ? undefined : backgroundTasksOverridePath(env);
   if (override) return existsSync(override) ? { entryPath: override, reason: null } : { entryPath: null, reason: "not-installed" };
   const installed = resolveBackgroundTasksEntryForCwd(cwd, source);
   return installed ? { entryPath: installed, reason: null } : { entryPath: null, reason: "not-installed" };
