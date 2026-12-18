@@ -173,7 +173,7 @@ launcher's child, outside the sandbox, and the runtime is the sandboxed side.
 
 `lib/sandbox/core.mjs` (policy, paths, sensitive sets) · `lib/sandbox/seatbelt.mjs` (SBPL) ·
 `lib/sandbox/launch.mjs` (plan, snapshot fd, status, self-verify, `agentChildEnv`,
-delegate dir) · `lib/sandbox/agent-files.ts` (brokered reads for TS consumers) ·
+delegate dir) · `lib/sandbox/child-launch-client.mjs` · `lib/sandbox/agent-files.ts` (brokered reads for TS consumers) ·
 `lib/sandbox/seatbelt-proof.test.mjs`, `lib/sandbox/child-launcher.test.mjs`, `lib/sandbox/sandbox.test.mjs` ·
 `bin/runtime.mjs` (`spawnRuntimeWorker`, host child launcher, status/launch line) · `bin/child-launcher.mjs` · `runtime/start.mjs` (bootstrap,
 self-verify, delegate dir) · `scripts/runtime-service-entry.mjs` (service start goes through
