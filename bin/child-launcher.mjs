@@ -37,6 +37,16 @@ if (canonicalRoots.length === 0) {
 }
 try { if (existsSync(socketPath)) unlinkSync(socketPath); } catch {}
 const active = new Set();
+function cleanupFiles() {
+  for (const file of [
+    socketPath,
+    profilePath,
+    path.join(path.dirname(socketPath), "sandboxed-shell-" + token.slice(0, 12) + ".sh"),
+  ]) {
+    try { unlinkSync(file); } catch {}
+  }
+}
+process.once("exit", cleanupFiles);
 const MAX_FRAME = 2 * 1024 * 1024;
 const SAFE_ENV = new Set([
   "PATH", "HOME", "USER", "LOGNAME", "SHELL", "PWD", "TMPDIR", "TMP", "TEMP",
@@ -203,7 +213,7 @@ const monitor = setInterval(() => {
   clearInterval(monitor);
   for (const child of active) terminate(child);
   server.close(() => {
-    try { unlinkSync(socketPath); } catch {}
+    cleanupFiles();
     process.exit(0);
   });
 }, 2000);
