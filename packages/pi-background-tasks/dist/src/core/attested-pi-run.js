@@ -92,6 +92,9 @@ const ATTESTED_PI_REMOVED_ENV_KEYS = [
     'PI_AUTH_FILE',
 ];
 export function attestedPiChildEnv(env) {
+    if (env.PI_DESK_SANDBOX === 'strict') {
+        throw new Error('Pi Desk strict sandbox does not launch attested Pi children until their credential access can be isolated from their shell tools.');
+    }
     const out = { ...env };
     for (const key of ATTESTED_PI_REMOVED_ENV_KEYS)
         Reflect.deleteProperty(out, key);
