@@ -103,11 +103,13 @@ children do not receive `PI_CODING_AGENT_DIR`.
 
 The trusted launcher (`bin/child-launcher.mjs`) is started by the unsandboxed runtime launcher
 as a sibling of the Seatbelt worker. It accepts a narrow request over a mode-0600 Unix socket and
-always launches with the immutable child profile created by `buildWorkerPlan`. That profile
-repeats the worker's complete filesystem policy and adds explicit read/write denials for the
-materialized broker directory. Requests cannot select a profile or change its policy. The broker
-validates the canonical working directory against the approved project roots, filters the
-environment, and kills the child process group when its client disconnects or the worker exits.
+always launches with the immutable child profile created by `buildWorkerPlan`. The profile is
+passed to the sibling through a private inherited descriptor and unlinked before the worker starts;
+each child launch gets a fresh unlinked profile descriptor. The worker cannot read, replace, or
+select that profile. It repeats the worker's filesystem policy and adds explicit read/write denials
+for the materialized broker directory. The broker validates the canonical working directory
+against approved project roots, constructs a host-controlled scratch environment, and kills the
+child process group when its client disconnects or the worker exits.
 The in-worker client (`lib/sandbox/child-launch-client.mjs`) only proxies stdin/stdout/stderr and
 signals; it does not have host filesystem or process-launch authority.
 
