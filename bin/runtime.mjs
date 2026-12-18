@@ -27,13 +27,15 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import http from "node:http";
 import net from "node:net";
-import { appendFileSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { formatInstallStamp, installStampDrift, isInstallDriftActionable, readInstallStamp } from "../lib/runtime-install-stamp.mjs";
 import { formatBytes, formatDuration, memoryEnvSummary } from "../lib/runtime-memory-settings.mjs";
+import { buildWorkerPlan, openCredentialSnapshot, readWorkerSandboxStatus } from "../lib/sandbox/launch.mjs";
+import { BROKERED_AGENT_FILES, SANDBOX_ENV, SANDBOX_MODE_STRICT, expandHome } from "../lib/sandbox/core.mjs";
 
 export const RUNTIME_SUBDIR = "pi-desk";
 export const RUNTIME_DIR_NAME = "runtime";
@@ -296,6 +298,63 @@ const START_ARGS = [
  */
 export const RUNTIME_START_ARGS = START_ARGS;
 
+/** The brokered credential snapshot travels on this fd slot; the worker reads it once and closes it. */
+export const BROKER_FD_SLOT = 5;
+
+function sandboxAgentDir(env) {
+  const raw = env.PI_CODING_AGENT_DIR;
+  return raw ? expandHome(raw) : join(homedir(), ".pi", "agent");
+}
+
+/**
+ * Spawn the Pi SDK worker. When strict sandbox is requested the child is launched under
+ * /usr/bin/sandbox-exec with the generated Seatbelt profile, and the credential snapshot is
+ * passed on a dedicated fd that is closed here immediately after spawn - no descendant process
+ * inherits it, and the snapshot path is unlinked before the child execs. Returns
+ * { ok: false, reason } when strict startup must be refused - the caller MUST NOT start an
+ * unsandboxed worker in that case (fail closed).
+ */
+export function spawnRuntimeWorker({ cwd, env = process.env, stdio, detached = false, logPath }) {
+  const runtimeEnv = {
+    ...env,
+    PI_RUNTIME_CWD: cwd,
+    ...(logPath ? { PI_RUNTIME_LOG: logPath } : {}),
+    PI_RUNTIME_PROJECT_ROOT: REPO_ROOT,
+  };
+  const stdioBase = Array.isArray(stdio)
+    ? [...stdio]
+    : stdio === "inherit"
+      ? ["inherit", "inherit", "inherit"]
+      : ["ignore", "pipe", "pipe"];
+  const plan = buildWorkerPlan({ cwd, env: runtimeEnv, baseArgs: START_ARGS, baseStdio: stdioBase });
+  if (!plan.ok) {
+    return { ok: false, reason: plan.reason, status: plan.status };
+  }
+  if (!plan.plan) {
+    const child = spawn(process.execPath, START_ARGS, { cwd, env: runtimeEnv, stdio, detached });
+    return { ok: true, child, sandboxed: false };
+  }
+  let snap = null;
+  try {
+    snap = openCredentialSnapshot(sandboxAgentDir(env));
+  } catch {
+    snap = null;
+  }
+  const spawnStdio = [...plan.plan.stdio];
+  while (spawnStdio.length < BROKER_FD_SLOT) spawnStdio.push("ignore");
+  if (snap) spawnStdio[BROKER_FD_SLOT] = snap.fd;
+  const child = spawn(plan.plan.command, plan.plan.args, {
+    cwd,
+    env: { ...plan.plan.env, PI_DESK_BROKER_FD: snap ? String(BROKER_FD_SLOT) : "" },
+    stdio: spawnStdio,
+    detached,
+  });
+  if (snap) {
+    try { closeSync(snap.fd); } catch {}
+  }
+  return { ok: true, child, sandboxed: true, profilePath: plan.plan.profilePath, status: plan.status };
+}
+
 /**
  * Ensure a runtime is running for `cwd`, starting one detached when none answers.
  *
@@ -350,8 +409,14 @@ export function runtimeLaunchLine(runtime, options = {}) {
   const tail = options.tail ?? "";
   const line = `[pi-web] Pi SDK runtime: ${verb} (pid ${String(runtime?.record?.pid)}, ${String(runtime?.record?.transport)}${scope})`
     + ` · log ${runtimeLogPath(cwd)}${tail}`;
-  if (!runtime?.installDrift) return line;
-  return `${line}\n[pi-web] Pi SDK runtime: an install changed this checkout's tree under the running runtime.`
+  const sandboxStatus = readWorkerSandboxStatus(sandboxAgentDir(process.env), process.env);
+  const withSandbox = sandboxStatus.mode === "strict"
+    ? (sandboxStatus.applied
+      ? line + ` · sandbox: strict (seatbelt enforced, credentials brokered)`
+      : line + ` · sandbox: strict NOT ENFORCED (${String(sandboxStatus.reason ?? "see status")})`)
+    : line;
+  if (!runtime?.installDrift) return withSandbox;
+  return `${withSandbox}\n[pi-web] Pi SDK runtime: an install changed this checkout's tree under the running runtime.`
     + ` It keeps serving the tree it booted from - restart it when you want the new tree: \`npm run runtime:stop\`.`;
 }
 
@@ -376,21 +441,24 @@ async function startDetachedRuntime({ cwd, env, logPath, timeoutMs, probe, detac
   appendFileSync(logPath, `\n--- runtime start requested ${new Date().toISOString()} (previous: ${probe.reason}) ---\n`, "utf8");
   rotateLogFile(logPath);
 
-  const child = spawn(process.execPath, START_ARGS, {
+  // The app's own provider/auth environment travels with it: the runtime signs into models
+  // and starts MCP servers exactly as the integrated process did.
+  // Detached: no terminal, no process group shared with the web process. stdio goes to the log
+  // file, because a detached process whose pipe closes dies on its next write.
+  const started = spawnRuntimeWorker({
     cwd,
-    env: {
-      ...env,
-      // The app's own provider/auth environment travels with it: the runtime signs into models
-      // and starts MCP servers exactly as the integrated process did.
-      PI_RUNTIME_CWD: cwd,
-      PI_RUNTIME_LOG: logPath,
-      PI_RUNTIME_PROJECT_ROOT: REPO_ROOT,
-    },
-    // Detached: no terminal, no process group shared with the web process. stdio goes to the log
-    // file, because a detached process whose pipe closes dies on its next write.
+    env,
+    logPath,
     detached,
     stdio: detached ? ["ignore", openSync(logPath, "a"), openSync(logPath, "a")] : "inherit",
   });
+  if (!started.ok) {
+    const reason = "strict sandbox refused this runtime start: " + started.reason;
+    appendFileSync(logPath, String.fromCharCode(10) + "--- runtime start refused (sandbox) " + new Date().toISOString() + " (" + reason + ") ---" + String.fromCharCode(10), "utf8");
+    process.stderr.write(reason + String.fromCharCode(10));
+    return { started: false, adopted: false, sandboxFailed: started.reason };
+  }
+  const child = started.child;
   child.unref();
 
   const deadline = Date.now() + timeoutMs;
@@ -413,7 +481,7 @@ async function startDetachedRuntime({ cwd, env, logPath, timeoutMs, probe, detac
           updatedAt: Date.now(),
         };
         writeSupervisorState(state, env);
-        return { started: true, adopted: false, record: fresh, pid: child.pid };
+        return { started: true, adopted: false, record: fresh, pid: child.pid, ...(started.sandboxed ? { sandboxed: true } : {}) };
       }
       lastReason = ready.reason;
     }
@@ -550,6 +618,7 @@ export async function runtimeStatus(options = {}) {
     info: status,
     ...(memory ? { memory } : {}),
     supervisor: entry,
+    sandbox: readWorkerSandboxStatus(sandboxAgentDir(env), env),
     logPath: runtimeLogPath(cwd, env),
     nextLogPath: nextServerLogPath(cwd, env),
     endpointPath: runtimeEndpointPath(cwd, env),
@@ -838,13 +907,22 @@ async function startForeground(cwd, env = process.env) {
     process.exit(3);
   }
   const logPath = runtimeLogPath(cwd);
-  const child = spawn(process.execPath, START_ARGS, {
-    cwd,
-    stdio: "inherit",
-    env: { ...env, PI_RUNTIME_CWD: cwd, PI_RUNTIME_LOG: logPath, PI_RUNTIME_PROJECT_ROOT: REPO_ROOT },
-  });
+  const started = spawnRuntimeWorker({ cwd, env, logPath, stdio: "inherit" });
+  if (!started.ok) {
+    process.stderr.write("strict sandbox refused this runtime start: " + started.reason + String.fromCharCode(10));
+    process.exit(4);
+  }
+  const child = started.child;
   const exit = await new Promise((resolveExit) => child.on("exit", resolveExit));
   return { started: true, foreground: true, code: exit };
+}
+
+/** One line naming the worker's sandbox state, from the worker-verified status record. */
+function sandboxLine(sandbox) {
+  if (!sandbox || sandbox.mode !== "strict") return "off (PI_DESK_SANDBOX unset)";
+  if (!sandbox.applied) return "strict NOT ENFORCED (" + String(sandbox.reason ?? "see profile") + ")";
+  const checks = Array.isArray(sandbox.checks) ? sandbox.checks.length : 0;
+  return "strict · enforced (" + String(sandbox.verifiedAt ?? "") + ", " + String(checks) + " probes passed)";
 }
 
 function report(args, value) {
@@ -866,6 +944,7 @@ function report(args, value) {
       `  endpoint     ${value.endpointPath}`,
       `  log          ${value.logPath}`,
       `  next log     ${value.nextLogPath ?? "off (PI_WEB_NEXT_LOG=off)"}`,
+      `  sandbox      ${sandboxLine(value.sandbox)}`,
       `  sessions     ${String(info.sessions ?? 0)} running, ${String(info.agentSessions ?? 0)} loaded`,
       `  mcp children ${String(info.mcpProcesses ?? 0)}, tool calls ${String(info.activeToolCalls ?? 0)}`,
       ...(value.installDrift

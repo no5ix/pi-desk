@@ -21,6 +21,7 @@ import { spawn } from "node:child_process";
 import {
   REPO_ROOT,
   RUNTIME_START_ARGS,
+  spawnRuntimeWorker,
   probeEndpoint,
   readEndpointRecord,
   runtimeLogPath,
@@ -44,18 +45,14 @@ if (probe.live) {
 }
 
 log(`no runtime answers for ${cwd} (${probe.reason}); starting one as this process's child. Log: ${logPath}`);
-const child = spawn(process.execPath, RUNTIME_START_ARGS, {
-  cwd,
-  env: {
-    ...env,
-    PI_RUNTIME_CWD: cwd,
-    PI_RUNTIME_PROJECT_ROOT: REPO_ROOT,
-    PI_RUNTIME_LOG: logPath,
-  },
-  // Inherit: the service manager owns the streams, and a detached stdio would drop the runtime's
-  // own startup lines - the only record of why a boot refused.
-  stdio: "inherit",
-});
+// The shared sandbox plan: in strict mode the worker starts under /usr/bin/sandbox-exec
+// (fail closed); otherwise this is the plain spawn it has always been.
+const started = spawnRuntimeWorker({ cwd, env, logPath, stdio: "inherit" });
+if (!started.ok) {
+  log("strict sandbox refused the runtime start: " + started.reason);
+  process.exit(4);
+}
+const child = started.child;
 
 child.on("error", (error) => {
   log(`the runtime could not start: ${error instanceof Error ? error.message : String(error)}`);

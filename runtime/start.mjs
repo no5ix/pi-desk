@@ -21,8 +21,88 @@
 // property, and `strip-only` mode does not transform it). `bin/runtime-launch.js` keeps the flag
 // in one place for every launcher and test.
 import { register } from "node:module";
+import fs from "node:fs";
 
 register(new URL("./resolve-hook.mjs", import.meta.url).href);
+
+// Sandbox bootstrap (strict mode): read the brokered credential snapshot from the private fd,
+// close the fd (no descendant may inherit it), verify the OS really enforces the profile, and
+// record the verified status. Fail closed: a strict worker whose sandbox is not enforced exits
+// before it initializes any extension, any agent session, or the scheduler.
+{const sandboxCore = await import(new URL("../lib/sandbox/core.mjs", import.meta.url).href);
+const sandboxLaunch = await import(new URL("../lib/sandbox/launch.mjs", import.meta.url).href);
+const strict = process.env[sandboxCore.SANDBOX_ENV] === sandboxCore.SANDBOX_MODE_STRICT;
+const brokerFdRaw = process.env.PI_DESK_BROKER_FD;
+const brokerFd = brokerFdRaw ? Number(brokerFdRaw) : 0;
+if (Number.isInteger(brokerFd) && brokerFd > 0) {
+  try {
+    const chunks = [];
+    const buf = Buffer.alloc(256 * 1024);
+    let pos = 0;
+    for (;;) {
+      let n = 0;
+      try {
+        n = fs.readSync(brokerFd, buf, pos, buf.length - pos, pos);
+      } catch { n = 0; }
+      if (n === 0) break;
+      chunks.push(Buffer.from(buf.subarray(pos, pos + n)));
+      pos += n;
+      if (pos >= buf.length) break;
+    }
+    const text = Buffer.concat(chunks).toString("utf8");
+    globalThis.__piDeskBrokeredAgentFiles = text.length > 0 ? JSON.parse(text) : {};
+  } catch (error) {
+    globalThis.__piDeskBrokeredAgentFiles = {};
+    process.stderr.write("pi-desk-runtime: credential snapshot read failed: " + String(error && error.message) + String.fromCharCode(10));
+  }
+  try { fs.closeSync(brokerFd); } catch {}
+  delete process.env.PI_DESK_BROKER_FD;
+}
+// Host seam for the background-tasks extension (vendored): every child it spawns
+// (bg_run shells, delegate/Fusion/attested Pi children) runs its env through
+// agentChildEnv, so no task child inherits the worker's broker fd coordinates.
+globalThis.__piDeskAgentChildEnv = sandboxLaunch.agentChildEnv;
+if (strict) {
+  const agentDir = process.env.PI_DESK_SANDBOX_AGENT_DIR
+    || sandboxCore.expandHome(process.env.PI_CODING_AGENT_DIR || "")
+    || sandboxCore.defaultHome() + "/.pi/agent";
+  const verdict = sandboxLaunch.verifySandboxSelf(agentDir);
+  sandboxLaunch.recordWorkerSandboxStatus(process.env, {
+    applied: verdict.applied,
+    checks: verdict.checks,
+    broker: brokerFd > 0 ? "fd" : "none",
+    reason: verdict.applied ? "seatbelt enforced (verified by worker probes)" : "worker probes failed",
+  });
+  if (verdict.applied) {
+    process.stdout.write("pi-desk-runtime: sandbox strict enforced (" + String(verdict.checks.length) + " probes passed, credentials brokered: " + (brokerFd > 0 ? "fd" : "none") + ")" + String.fromCharCode(10));
+    // Delegated Pi children (bg_delegate, Fusion, attested runs) run under the same
+    // inherited profile, so they must read credentials from a brokered agent dir, not
+    // the real auth.json their profile denies. The host builds it from the snapshot
+    // fd the launcher brokered; children get it through agentChildEnv.
+    try {
+      const delegateDir = sandboxLaunch.buildDelegateAgentDir(
+        agentDir,
+        globalThis.__piDeskBrokeredAgentFiles || {},
+        process.env.PI_DESK_SANDBOX_SCRATCH,
+      );
+      process.env[sandboxLaunch.DELEGATE_AGENT_DIR_ENV] = delegateDir;
+      process.stdout.write("pi-desk-runtime: delegate agent dir ready (" + delegateDir + ")" + String.fromCharCode(10));
+    } catch (error) {
+      process.stderr.write("pi-desk-runtime: delegate agent dir build failed: " + String(error && error.message) + String.fromCharCode(10));
+    }
+  }
+  if (!verdict.applied) {
+    const failed = verdict.checks.filter((c) => !c.enforced).map((c) => c.label).join(", ");
+    process.stderr.write("pi-desk-runtime: strict sandbox refused startup: enforcement probes failed (" + failed + ")." + String.fromCharCode(10));
+    process.exit(4);
+  }
+} else {
+  sandboxLaunch.recordWorkerSandboxStatus(process.env, {
+    applied: false,
+    reason: process.env[sandboxCore.SANDBOX_ENV] ? "mode " + process.env[sandboxCore.SANDBOX_ENV] : "not requested",
+  });
+}
+}
 
 // The runtime is a service, not a script: `ps` and the supervisor's logs should say what it is.
 process.title = "pi-desk-runtime";
