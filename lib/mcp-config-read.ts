@@ -1,4 +1,5 @@
 import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readFileSync, readSync, realpathSync } from "node:fs";
+import { existingBrokeredFile, materializeBrokeredFile } from "./sandbox/agent-files.ts";
 import { join } from "node:path";
 import { CONFIG_DIR_NAME, type McpServerConfig } from "@earendil-works/pi-coding-agent";
 import type {
@@ -66,8 +67,20 @@ export type McpConfigReadInternals = Pick<
   "validateMcpServerConfig" | "isCommandConfigValue" | "getConfigValueEnvVarNames"
 >;
 
+/**
+ * The global mcp.json path this process may read.
+ *
+ * A sandboxed worker is denied the real file (it can carry secrets); the launcher
+ * brokers its content over the private fd, and the worker materializes it under
+ * <agentDir>/pi-web/sandbox-broker/mcp.json - the profile allows that path to be
+ * read. An unsandboxed process (the web server in the normal flow) keeps reading
+ * the real file; the web process in the gateway-owns-web flow reads the broker
+ * copy too, so the MCP pages keep working under strict mode.
+ */
 export function globalMcpConfigPath(agentDir: string): string {
-  return join(agentDir, "mcp.json");
+  const brokered = materializeBrokeredFile(agentDir, "mcp_json")
+    ?? existingBrokeredFile(agentDir, "mcp_json");
+  return brokered ?? join(agentDir, "mcp.json");
 }
 
 export function projectMcpConfigPath(cwd: string): string {

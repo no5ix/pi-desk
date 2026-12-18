@@ -3,6 +3,8 @@ import type { McpConfigFieldRef } from "./api-types";
 import { findWebPasswordField, resolvedConfigValues, WEB_PASSWORD_VARIABLE, type McpResolvedConfigValue } from "./mcp-config-values";
 import type { PiSdkInternals } from "./pi-sdk-internals";
 import { sanitizeProjectCommandEnvironment } from "./project-command-env";
+import { agentChildEnv } from "./sandbox/launch.mjs";
+import { SANDBOX_ENV, SANDBOX_MODE_STRICT } from "./sandbox/core.mjs";
 
 // The resolved-value walk and the PI_WEB_PASSWORD rule are client-safe (`lib/mcp-config-values.ts`).
 export { findWebPasswordField, resolvedConfigValues, WEB_PASSWORD_VARIABLE, type McpResolvedConfigValue };
@@ -47,7 +49,14 @@ function serverEnvironment(
   platform: NodeJS.Platform,
 ): Record<string, string> {
   const environment: Record<string, string> = {};
-  for (const [name, value] of Object.entries(sanitizeProjectCommandEnvironment(baseEnvironment, platform))) {
+  // Under strict sandbox, MCP children get the host's child env hygiene: the
+  // worker's private coordinates stripped and HOME moved into the scratch root,
+  // so a server's own journal/profile/cache writes land in a directory the
+  // Seatbelt profile allows. The OS profile is inherited by the child process;
+  // this only aims the paths at places it permits.
+  const baseEnvironment2 =
+    baseEnvironment[SANDBOX_ENV] === SANDBOX_MODE_STRICT ? agentChildEnv(baseEnvironment) : baseEnvironment;
+  for (const [name, value] of Object.entries(sanitizeProjectCommandEnvironment(baseEnvironment2, platform))) {
     if (value !== undefined) environment[name] = value;
   }
   for (const [name, value] of Object.entries(configured)) {

@@ -9,7 +9,7 @@ import { userImageDisplayText, userMessageImageCount } from "./user-image-displa
 import { cwdMissingError } from "./missing-cwd";
 import { cwdIsRemovedWorktree } from "./worktree";
 import { invalidateModelsCache } from "./models-cache";
-import { invalidateModelRuntimeWithExtensions } from "./model-runtime";
+import { getModelRuntimeForCwd, invalidateModelRuntimeWithExtensions } from "./model-runtime";
 import { llamaCppExtension } from "./pi-sdk-internals";
 import { resolveVisibleModels, selectInitialModelScope } from "./model-scope";
 import { findDeferredModel, findDeferredStartupModel, rememberProviderModels } from "./deferred-provider-models";
@@ -6379,7 +6379,15 @@ export async function startRpcSession(
     const services = await createAgentSessionServices({
       cwd: sessionCwd,
       agentDir,
-      ...(parentModelRuntime ? { modelRuntime: parentModelRuntime } : {}),
+      // The session always runs on a pi-desk-built ModelRuntime: the parent's when a
+      // subagent shares one, else the per-cwd runtime (project extensions or the
+      // process-shared one). This is also what keeps a sandboxed worker working: the
+      // SDK's own default runtime would read auth.json and models.json directly,
+      // and the sandbox OS-denies those reads - the pi-desk runtime carries the
+      // launcher-brokered credentials and the brokered model catalog instead.
+      modelRuntime: parentModelRuntime
+        ? parentModelRuntime
+        : await getModelRuntimeForCwd(sessionCwd, settingsManager, agentDir),
       settingsManager,
       resourceLoaderOptions: subagentResources
         ? {
