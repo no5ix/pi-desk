@@ -362,6 +362,7 @@ export function spawnRuntimeWorker({ cwd, env = process.env, stdio, detached = f
     }
     try { unlinkSync(childProfileBootstrapPath); } catch {}
     try { rmSync(plan.plan.childProfileDir, { recursive: true, force: true }); } catch {}
+    try { rmSync(plan.plan.gitHookDir, { recursive: true, force: true }); } catch {}
     return {
       ok: false,
       reason: "could not secure the host child profile: " + (error instanceof Error ? error.message : String(error)),
@@ -391,6 +392,7 @@ export function spawnRuntimeWorker({ cwd, env = process.env, stdio, detached = f
     }
     try { closeSync(childProfileBootstrapFd); } catch {}
     try { rmSync(plan.plan.childProfileDir, { recursive: true, force: true }); } catch {}
+    try { rmSync(plan.plan.gitHookDir, { recursive: true, force: true }); } catch {}
     return { ok: false, reason: "could not spawn the strict worker: " + (error instanceof Error ? error.message : String(error)), status: plan.status };
   }
   if (snap) {
@@ -399,6 +401,7 @@ export function spawnRuntimeWorker({ cwd, env = process.env, stdio, detached = f
   if (!child.pid) {
     try { closeSync(childProfileBootstrapFd); } catch {}
     try { rmSync(plan.plan.childProfileDir, { recursive: true, force: true }); } catch {}
+    try { rmSync(plan.plan.gitHookDir, { recursive: true, force: true }); } catch {}
     return { ok: false, reason: "strict worker process did not start", status: plan.status };
   }
   // This launcher process is still outside Seatbelt. Start the child broker as
@@ -420,9 +423,13 @@ export function spawnRuntimeWorker({ cwd, env = process.env, stdio, detached = f
       JSON.stringify(plan.plan.policy.projectRoots),
       plan.plan.childProfileDir,
       plan.plan.childProfilePath,
+      plan.plan.gitHookDir,
     ], {
       cwd,
-      env: workerSafeEnvironment(env),
+      env: {
+        ...workerSafeEnvironment(env),
+        ...(typeof env.SSH_AUTH_SOCK === "string" && env.SSH_AUTH_SOCK ? { SSH_AUTH_SOCK: env.SSH_AUTH_SOCK } : {}),
+      },
       detached: true,
       stdio: ["ignore", childLauncherLogFd ?? "ignore", childLauncherLogFd ?? "ignore", childProfileBootstrapFd],
     });
@@ -434,6 +441,7 @@ export function spawnRuntimeWorker({ cwd, env = process.env, stdio, detached = f
     childLauncher.on("error", (error) => {
       try { appendFileSync(logPath, "\n[runtime] trusted child launcher spawn error: " + String(error?.stack || error?.message || error) + "\n", "utf8"); } catch {}
       try { rmSync(plan.plan.childProfileDir, { recursive: true, force: true }); } catch {}
+    try { rmSync(plan.plan.gitHookDir, { recursive: true, force: true }); } catch {}
     });
     childLauncher.once("exit", (code, signal) => {
       try {
@@ -441,6 +449,7 @@ export function spawnRuntimeWorker({ cwd, env = process.env, stdio, detached = f
       } catch {}
       if (code !== 0 || signal) {
         try { rmSync(plan.plan.childProfileDir, { recursive: true, force: true }); } catch {}
+    try { rmSync(plan.plan.gitHookDir, { recursive: true, force: true }); } catch {}
       }
     });
     childLauncher.unref();
@@ -451,6 +460,7 @@ export function spawnRuntimeWorker({ cwd, env = process.env, stdio, detached = f
     try { closeSync(childProfileBootstrapFd); } catch {}
     try { appendFileSync(logPath, "\n[runtime] could not start trusted child launcher: " + String(error?.stack || error?.message || error) + "\n", "utf8"); } catch {}
     try { rmSync(plan.plan.childProfileDir, { recursive: true, force: true }); } catch {}
+    try { rmSync(plan.plan.gitHookDir, { recursive: true, force: true }); } catch {}
     try { child.kill("SIGTERM"); } catch {}
     return { ok: false, reason: "could not start the trusted child launcher: " + (error instanceof Error ? error.message : String(error)), status: plan.status };
   }
