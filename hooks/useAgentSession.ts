@@ -1519,6 +1519,14 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         // "Load earlier messages" row keeps its watermark and its promise. The live entry ids
         // queue is left alone on purpose - the head rows keep their slots, and the swapped tail
         // carries the same entry ids the stream named for them.
+      } else if (d.context.messages.length === 0 && messagesRef.current.length > 0) {
+        // A whole-file read that carries **no rows** is not the file's word about a session that
+        // has them — measured: the runtime's context view answered a live 1,200-entry session
+        // with `{ messages: [], oldestEntryId: null, hasMore: false }` because the route's
+        // `leafId: null` asked for the leaf of nothing. Replacing the rows here blanks the
+        // conversation and erases the paging pair, which is the report "the chat shows nothing
+        // until I reload" and "scrolling up loads nothing": the window, the entry ids and the
+        // cursor stay the reader's, and the next read that carries rows is the file's word.
       } else {
         setMessages(persistedMessages);
         setEntryIds(d.context.entryIds ?? []);
@@ -1703,7 +1711,28 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // Keep the message-length layout effect from pulling the reader back to
       // the bottom before the browser delivers its pending scroll event.
       if (before) isNearBottomRef.current = false;
-      setHistoryCursor(d.context.oldestEntryId);
+      // A replacement read (no `before`) that carries **no rows** is not the file's word about a
+      // session that has them, and it must not be written as if it were. Measured: the runtime's
+      // context view answered a live 1,200-entry session with
+      // `{ messages: [], oldestEntryId: null, hasMore: false }` (its `leafId: null` asked for the
+      // leaf of nothing), and this call replaced the window with nothing, set the paging cursor
+      // to null and claimed there was no older history — the conversation blanked, the
+      // "Load earlier messages" row disappeared for the rest of the visit, and 204 real rows sat
+      // behind the top of the screen. An empty answer writes nothing here: the window, the cursor
+      // and the older-exists claim keep what the reader had, and the settle is answered as no
+      // progress (`false`), which is what re-arms the reader's next ask (a settle is an arm,
+      // `olderSettleSeq` in components/ChatWindow.tsx).
+      if (!before && d.context.messages.length === 0 && messagesRef.current.length > 0) {
+        return false;
+      }
+      // A page that answers no rows leaves the cursor where it was: it proved nothing about where
+      // the window's floor is, and a null cursor under the "older exists" claim is the dead row
+      // `canRenderOlderSentinel` refuses to draw (`lib/history-page-control.ts:228`). The
+      // eviction effect republishes the cursor from the retained window; this write keeps the same
+      // rule as the settle it reports.
+      setHistoryCursor(before && d.context.messages.length === 0
+        ? (historyCursorRef.current ?? d.context.oldestEntryId)
+        : d.context.oldestEntryId);
       // The page's own bound on history (lib/chat-lazy-load.ts): the rendered window
       // follows the loaded count, so a loaded row is a kept row, and rows past the cap
       // are rows the reader reaches by search, not by scrolling forever. The sentinel

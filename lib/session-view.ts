@@ -190,7 +190,13 @@ export function buildSessionViewPayload(
       leafId: params.leafId ?? leafId,
       models,
     });
-    payload.noticesContext = attachTranscriptNotices(buildSessionContext(entries as never, params.before ?? params.leafId, {
+    // A request that names no leaf asks for the session's **current** leaf, exactly as the
+    // notices call above reads it. `buildSessionContext` answers an explicitly null leaf with
+    // an empty context (a leaf switch to nothing), and the wire's `leafId: null` is "absent":
+    // measured on a live 1,200-entry session, this call answered 0 messages with
+    // `oldestEntryId: null, hasMore: false`, and the chat's page erased its loaded window
+    // and its paging cursor with that empty answer.
+    payload.noticesContext = attachTranscriptNotices(buildSessionContext(entries as never, params.before ?? params.leafId ?? leafId, {
       deferThinking: params.deferThinking,
       deferToolResultImages: params.deferMedia,
       tail: params.tail,
