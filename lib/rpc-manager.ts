@@ -180,6 +180,7 @@ import { attachBackgroundTasksBridge, getBackgroundTasksBridge, readBackgroundTa
 import { runWokeByBackgroundTask } from "./background-tasks/completion-gate";
 import { readPermissionSettings, SANDBOX_MODE_STRICT } from "./sandbox/core.mjs";
 import { assertStrictExtensionTrust } from "./sandbox/extension-trust";
+import { createBrokerReadGuardExtension } from "./sandbox/broker-read-guard";
 
 // ============================================================================
 // Types
@@ -6312,9 +6313,16 @@ export async function startRpcSession(
     } = {};
     const settingsManager = SettingsManager.create(sessionCwd, agentDir);
     const sandboxPermissions = readPermissionSettings(agentDir);
-    if (process.env.PI_DESK_SANDBOX === SANDBOX_MODE_STRICT || sandboxPermissions.mode === SANDBOX_MODE_STRICT) {
+    const strictSandboxEnabled = process.env.PI_DESK_SANDBOX === SANDBOX_MODE_STRICT
+      || sandboxPermissions.mode === SANDBOX_MODE_STRICT;
+    if (strictSandboxEnabled) {
       assertStrictExtensionTrust(sessionCwd, agentDir, settingsManager);
     }
+    // The tool-call guard blocks agent-initiated reads while leaving trusted
+    // ModelRuntime and MCP host reads of the brokered configuration untouched.
+    const brokerReadGuard = strictSandboxEnabled
+      ? createBrokerReadGuardExtension(agentDir)
+      : undefined;
     // Here the allow-list is the point: extensions stay loaded, their tools and what
     // the parent did not have stay out of the registry.
     if (sideChatTools) toolsOption = resolveShellTools(selectedToolNames ?? [], settingsManager.getDefaultTools());
@@ -6358,6 +6366,7 @@ export async function startRpcSession(
       exactSystemPrompt: subagentExactPrompt,
     }) : undefined;
     const subagentExtensionFactories = [
+      ...(brokerReadGuard ? [brokerReadGuard] : []),
       // A shared runtime already carries the provider, from the parent's own load.
       ...(parentModelRuntime ? [] : [llamaCppExtension]),
       // A background run that stops on a printed tool call is invisible, so the
@@ -6416,6 +6425,7 @@ export async function startRpcSession(
               noContextFiles: true,
               systemPrompt: chatWorkspacePrompt(chatFilesEnabled, { folder: chatFolder, unlocked: chatUnlocked, backgroundTasks: Boolean(backgroundTasksSource.entryPath) }),
               extensionFactories: [
+                ...(brokerReadGuard ? [brokerReadGuard] : []),
                 ...(builtins?.extensions ?? []),
                 // pi-desk owns shell execution: an unlocked chat's `bash` is this tool, with
                 // the installation's default and ceiling; a locked chat's policy withholds it.
@@ -6451,6 +6461,7 @@ export async function startRpcSession(
             }
         : {
             extensionFactories: [
+              ...(brokerReadGuard ? [brokerReadGuard] : []),
               llamaCppExtension,
               ...(builtins?.extensions ?? sideBuiltins),
               createReadOnlyMcpPolicyExtension(),
