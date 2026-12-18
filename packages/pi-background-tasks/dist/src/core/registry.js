@@ -338,7 +338,7 @@ let buffer = "";
 try {
   const childArgs = [...launch.argvPrefix, ...parsed.args];
   assertWindowsLimit("telemetry-wrapper-pi", parsed.args);
-  child = spawn(launch.executable, childArgs, { stdio: ["ignore", "pipe", "pipe"], env: (globalThis.__piDeskAgentChildEnv ? globalThis.__piDeskAgentChildEnv(process.env) : process.env), shell: false, windowsHide: true });
+  child = spawn(launch.executable, childArgs, { stdio: ["ignore", "pipe", "pipe"], env: (globalThis.__piDeskAgentPiChildEnv ? globalThis.__piDeskAgentPiChildEnv(process.env) : process.env), shell: false, windowsHide: true });
 } catch (error) {
   const message = error && typeof error.message === "string" ? error.message : String(error);
   process.stderr.write("[pi-bg telemetry wrapper error: " + message + "]\\n");
@@ -563,7 +563,12 @@ export class BackgroundTaskRegistry {
             this.resolveTerminalPublicationClosedSignal = resolve;
         });
         this.spawn =
-            options.spawn ?? ((command, args, spawnOptions) => nodeSpawn(command, args, spawnOptions));
+            options.spawn ?? ((command, args, spawnOptions) => {
+                const seam = globalThis.__piDeskTaskChildSpawn;
+                if (typeof seam === "function")
+                    return seam(command, args, spawnOptions);
+                return nodeSpawn(command, args, spawnOptions);
+            });
         this.killProcess = options.killProcess ?? process.kill.bind(process);
         this.platform = options.platform ?? process.platform;
         this.env = hostChildEnv(options.env ?? process.env);
