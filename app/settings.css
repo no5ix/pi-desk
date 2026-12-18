@@ -2862,3 +2862,9 @@ select.mcp-add-input {
 }
 .settings-permissions-save:disabled { opacity: .5; cursor: not-allowed; }
 .settings-permissions-error { color: var(--destructive); }
+
+.settings-permissions-value {
+  color: var(--muted-foreground);
+  font-size: 12px;
+  white-space: nowrap;
+}
