@@ -393,16 +393,16 @@ export function spawnRuntimeWorker({ cwd, env = process.env, stdio, detached = f
     childLauncher = spawn(process.execPath, [
       join(REPO_ROOT, "bin", "child-launcher.mjs"),
       plan.plan.childLaunchSocket,
-      plan.plan.childLaunchToken,
       String(child.pid),
       JSON.stringify(plan.plan.policy.projectRoots),
     ], {
       cwd,
       env: workerSafeEnvironment(env),
       detached: true,
-      stdio: ["ignore", "ignore", "ignore", childProfileFd],
+      stdio: ["ignore", "ignore", "ignore", childProfileFd, "pipe"],
     });
     closeSync(childProfileFd);
+    childLauncher.stdio[4].end(plan.plan.childLaunchToken + "\n");
     childLauncher.on("error", (error) => {
       try { appendFileSync(logPath, "\n--- trusted child launcher failed: " + String(error?.message || error) + " ---\n", "utf8"); } catch {}
     });
