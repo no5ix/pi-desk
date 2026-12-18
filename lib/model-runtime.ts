@@ -15,8 +15,6 @@ import { serializeByKey } from "./key-serializer";
 import { llamaCppExtension } from "./pi-sdk-internals";
 import { getProjectTrustStatus, projectTrustReloadOptions } from "./project-trust";
 import { realPathOrResolved } from "./paths";
-import { readPermissionSettings, SANDBOX_MODE_STRICT } from "./sandbox/core.mjs";
-import { assertStrictExtensionTrust } from "./sandbox/extension-trust";
 
 /**
  * ModelRuntime that also includes providers registered by extensions (an
@@ -35,10 +33,6 @@ export async function createModelRuntimeWithExtensions(
   modelRuntime?: ModelRuntime,
 ): Promise<ModelRuntime> {
   const agentDir = getAgentDir();
-  const permissions = readPermissionSettings(agentDir);
-  if (process.env.PI_DESK_SANDBOX === SANDBOX_MODE_STRICT || permissions.mode === SANDBOX_MODE_STRICT) {
-    assertStrictExtensionTrust(agentDir, agentDir, SettingsManager.create(agentDir, agentDir), permissions.trustedExtensions);
-  }
   const runtime = modelRuntime ?? await ModelRuntime.create({
     ...brokeredRuntimeOverrides(agentDir),
     allowModelNetwork: false,
@@ -200,10 +194,6 @@ export async function getModelRuntimeForCwd(
   settingsManager: SettingsManager,
   agentDir = getAgentDir(),
 ): Promise<ModelRuntime> {
-  const permissions = readPermissionSettings(agentDir);
-  if (process.env.PI_DESK_SANDBOX === SANDBOX_MODE_STRICT || permissions.mode === SANDBOX_MODE_STRICT) {
-    assertStrictExtensionTrust(cwd, agentDir, settingsManager, permissions.trustedExtensions);
-  }
   if (!hasProjectExtensionOverrides(cwd, settingsManager)) {
     return getModelRuntimeWithExtensions();
   }
