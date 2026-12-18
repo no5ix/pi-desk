@@ -28,6 +28,7 @@ import {
 } from "./mcp-status";
 import { aborted, createTestRedactor, maskStatusError, maskStatusStderr } from "./mcp-test";
 import { brokeredMcpConfigDir } from "./sandbox/agent-files.ts";
+import { sandboxChildProfilePath, SANDBOX_EXEC_PATH } from "./sandbox/launch.mjs";
 import { hasParentDirectorySegment, isPathWithinRoots, resolveRealRoots } from "./path-security";
 import type { McpTransport, PiSdkInternals } from "./pi-sdk-internals";
 import { mayReadProjectConfigNow } from "./project-trust";
@@ -957,7 +958,17 @@ class HostInstance {
     const attempt = new ConnectAttempt(canonicalJson(config), scope, target, config);
     this.attempts.set(name, attempt);
     try {
-      this.pi.registerMcpServer(name, config);
+      let launchConfig = config;
+      if (process.env.PI_DESK_SANDBOX === "strict" && "command" in config && typeof config.command === "string") {
+        const profilePath = sandboxChildProfilePath("mcp-child-restricted.sb");
+        if (!profilePath) throw new Error("Strict sandbox could not create the MCP child restriction profile");
+        launchConfig = {
+          ...config,
+          command: SANDBOX_EXEC_PATH,
+          args: ["-f", profilePath, config.command, ...(Array.isArray(config.args) ? config.args : [])],
+        } as McpServerConfig;
+      }
+      this.pi.registerMcpServer(name, launchConfig);
     } catch (error) {
       this.attempts.delete(name);
       const message = errorMessage(error);
