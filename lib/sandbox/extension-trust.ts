@@ -14,7 +14,7 @@ function directoryContainsExtensionCode(directory: string): boolean {
   return entries.some((entry) => {
     const path = join(directory, entry.name);
     if (entry.isSymbolicLink()) return true;
-    if (entry.isFile()) return /\\.(?:c|m)?(?:js|ts)$/i.test(entry.name);
+    if (entry.isFile()) return /\.(?:c|m)?(?:js|ts)$/i.test(entry.name);
     return entry.isDirectory() && directoryContainsExtensionCode(path);
   });
 }
