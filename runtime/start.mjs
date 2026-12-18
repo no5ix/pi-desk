@@ -74,22 +74,30 @@ if (strict) {
     agentFiles.materializeBrokeredFile(agentDir, key);
   }
   const verdict = sandboxLaunch.verifySandboxSelf(agentDir);
+  const childLauncherReady = verdict.applied
+    ? await sandboxLaunch.waitForChildLauncher(8000)
+    : false;
   sandboxLaunch.recordWorkerSandboxStatus(process.env, {
     applied: verdict.applied,
     checks: verdict.checks,
     broker: brokerFd > 0 ? "fd" : "none",
-    reason: verdict.applied ? "seatbelt enforced (verified by worker probes)" : "worker probes failed",
+    childLauncher: childLauncherReady ? "ready" : "unavailable",
+    reason: !verdict.applied
+      ? "worker probes failed"
+      : childLauncherReady ? "seatbelt enforced; host child launcher ready" : "host child launcher did not become ready",
   });
-  if (verdict.applied) {
-    process.stdout.write("pi-desk-runtime: sandbox strict enforced (" + String(verdict.checks.length) + " probes passed, credentials brokered: " + (brokerFd > 0 ? "fd" : "none") + ")" + String.fromCharCode(10));
-    // Strict mode intentionally does not materialize a credential-bearing child agent
-    // directory. Nested Pi-agent delegation remains refused. Shell and background-task
-    // children add broker-directory denies; explicitly enabled MCP servers are trusted
-    // and inherit the worker profile through their per-server sanitized transport.
+  if (verdict.applied && childLauncherReady) {
+    process.stdout.write("pi-desk-runtime: sandbox strict enforced (" + String(verdict.checks.length) + " probes passed, credentials brokered: " + (brokerFd > 0 ? "fd" : "none") + ", host child launcher ready)" + String.fromCharCode(10));
+    // The trusted parent launched the child broker as a sibling, outside this
+    // worker's Seatbelt profile. Bash and background tasks use its fixed child
+    // profile; nested Pi-agent delegation remains refused.
   }
-  if (!verdict.applied) {
+  if (!verdict.applied || !childLauncherReady) {
     const failed = verdict.checks.filter((c) => !c.enforced).map((c) => c.label).join(", ");
-    process.stderr.write("pi-desk-runtime: strict sandbox refused startup: enforcement probes failed (" + failed + ")." + String.fromCharCode(10));
+    const reason = !verdict.applied
+      ? "enforcement probes failed (" + failed + ")"
+      : "trusted host child launcher unavailable";
+    process.stderr.write("pi-desk-runtime: strict sandbox refused startup: " + reason + "." + String.fromCharCode(10));
     process.exit(4);
   }
 } else {
