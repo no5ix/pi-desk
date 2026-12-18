@@ -34,6 +34,7 @@ export function PermissionsSettings() {
         setSettings(value);
         setWritableText(value.writableRoots.join("\n"));
         setDenyReadText(value.denyRead.join("\n"));
+        setTrustedExtensionsText((value.trustedExtensions ?? []).join("\n"));
       })
       .catch((cause) => { if (!cancelled) setError(cause instanceof Error ? cause.message : String(cause)); })
       .finally(() => { if (!cancelled) setLoading(false); });
@@ -60,6 +61,7 @@ export function PermissionsSettings() {
       setSettings(value);
       setWritableText(value.writableRoots.join("\n"));
       setDenyReadText(value.denyRead.join("\n"));
+        setTrustedExtensionsText((value.trustedExtensions ?? []).join("\n"));
       setSaved(true);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
