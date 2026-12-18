@@ -28,7 +28,6 @@ import {
 } from "./mcp-status";
 import { aborted, createTestRedactor, maskStatusError, maskStatusStderr } from "./mcp-test";
 import { brokeredMcpConfigDir } from "./sandbox/agent-files.ts";
-
 import { hasParentDirectorySegment, isPathWithinRoots, resolveRealRoots } from "./path-security";
 import type { McpTransport, PiSdkInternals } from "./pi-sdk-internals";
 import { mayReadProjectConfigNow } from "./project-trust";
