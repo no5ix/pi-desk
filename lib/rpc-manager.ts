@@ -179,7 +179,6 @@ import {
 import { attachBackgroundTasksBridge, getBackgroundTasksBridge, readBackgroundTaskWatchFacts, releaseBackgroundTasksBridge } from "./background-tasks/bridges";
 import { runWokeByBackgroundTask } from "./background-tasks/completion-gate";
 import { readPermissionSettings, SANDBOX_MODE_STRICT } from "./sandbox/core.mjs";
-import { assertStrictExtensionTrust } from "./sandbox/extension-trust";
 import { createBrokerReadGuardExtension } from "./sandbox/broker-read-guard";
 
 // ============================================================================
@@ -6315,9 +6314,6 @@ export async function startRpcSession(
     const sandboxPermissions = readPermissionSettings(agentDir);
     const strictSandboxEnabled = process.env.PI_DESK_SANDBOX === SANDBOX_MODE_STRICT
       || sandboxPermissions.mode === SANDBOX_MODE_STRICT;
-    if (strictSandboxEnabled) {
-      assertStrictExtensionTrust(sessionCwd, agentDir, settingsManager, sandboxPermissions.trustedExtensions);
-    }
     // The tool-call guard blocks agent-initiated reads while leaving trusted
     // ModelRuntime and MCP host reads of the brokered configuration untouched.
     const brokerReadGuard = strictSandboxEnabled
