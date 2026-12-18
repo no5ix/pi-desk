@@ -9,7 +9,8 @@ import {
   SANDBOX_MODE_OFF,
   SANDBOX_MODE_STRICT,
 } from "@/lib/sandbox/core.mjs";
-import { hasJsonContentType, isApiRequestAllowed, mcpRefusalResponse } from "@/lib/request-security";
+import { hasJsonContentType, isApiRequestAllowed } from "@/lib/request-security";
+import { mcpRefusalResponse } from "@/lib/mcp-entry-request";
 
 export const dynamic = "force-dynamic";
 
