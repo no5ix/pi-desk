@@ -66,8 +66,8 @@ The sandboxed worker cannot read the contents of the real `auth.json`/`mcp.json`
 0600 snapshot of the brokered files (`openCredentialSnapshot`: `auth_json`, `models_json`,
 `mcp_json`, `mcp_auth_json`), opens it, **unlinks the path**, and passes the fd in stdio slot
 5 (`PI_DESK_BROKER_FD`); the parent closes its copy immediately after spawn. The worker reads
-the fd, parses it into `globalThis.__piDeskBrokeredAgentFiles` (`lib/sandbox/agent-files.ts`
-reads it), closes the fd and deletes the env var — so no descendant inherits the fd, and no
+the fd in `runtime/start.mjs`, parses it into `globalThis.__piDeskBrokeredAgentFiles` (declared
+by `lib/sandbox/agent-files.ts`), closes the fd and deletes the env var — so no descendant inherits the fd, and no
 secret ever sits at a readable path. Consumers are aimed at brokered material:
 `ModelRuntime` gets `brokeredCredentialStore`/`brokeredRuntimeOverrides`
 (`lib/model-runtime.ts`, `lib/model-discovery-auth.ts`, `lib/provider-usage.ts`); MCP config
@@ -99,8 +99,9 @@ private coordinates (`PI_DESK_BROKER_FD`, `PI_RUNTIME_TOKEN`, `PI_WEB_GATEWAY_OW
 `HOME` (and the XDG dirs) into `<scratch>/home` so per-user state lands where the profile
 allows — that is what the MCP stdio servers need: chrome-devtools/agent-device keep sqlite
 **journals** under `~/.cache` and failed with `journal failed: … readonly database` /
-`EPERM … mkdir` until HOME was redirected — and points `PI_CODING_AGENT_DIR` at the
-**delegate agent dir** for Pi children when delegated Pi children are enabled. The delegate dir (`buildDelegateAgentDir`, not built during strict boot because nested Pi children are refused) symlinks every real agent-dir entry (sessions, extensions, settings — read and
+`EPERM … mkdir` until HOME was redirected — and deliberately does not expose `PI_CODING_AGENT_DIR` to generic shell/MCP/task children.
+Only the separate `agentPiChildEnv` helper supplies the **delegate agent dir** to Pi children
+outside strict mode; strict mode refuses nested Pi CLI launches. The delegate dir (`buildDelegateAgentDir`, not built during strict boot because nested Pi children are refused) symlinks every real agent-dir entry (sessions, extensions, settings — read and
 written through the same named allowances) and materializes the brokered credential files as
 real 0600 files, so a delegated `pi` authenticates and persists sessions without a readable
 real `auth.json`.
