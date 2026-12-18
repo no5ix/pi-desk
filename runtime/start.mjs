@@ -52,10 +52,11 @@ if (Number.isInteger(brokerFd) && brokerFd > 0) {
   process.stderr.write("pi-desk-runtime: strict sandbox requires a credential broker snapshot; refusing startup." + String.fromCharCode(10));
   process.exit(5);
 }
-// Host seam for the background-tasks extension (vendored): every child gets a
-// credential-free environment and inherits this worker's Seatbelt profile. Strict
-// mode must not apply a second profile from inside the sandboxed process tree.
-// Nested Pi-agent launches remain refused until their credential access is isolated.
+// Host seam for the background-tasks extension (vendored): generic task children
+// receive a sanitized environment and a stricter child profile that denies broker
+// files. Explicitly enabled MCP servers are a separate trust decision and inherit
+// the worker profile through the sanitized MCP transport. Nested Pi-agent launches
+// remain refused until their credential access is isolated.
 globalThis.__piDeskAgentChildEnv = sandboxLaunch.agentChildEnv;
 globalThis.__piDeskAgentPiChildEnv = sandboxLaunch.agentPiChildEnv;
 globalThis.__piDeskTaskChildSpawn = sandboxLaunch.sandboxTaskChildSpawn;
@@ -82,8 +83,9 @@ if (strict) {
   if (verdict.applied) {
     process.stdout.write("pi-desk-runtime: sandbox strict enforced (" + String(verdict.checks.length) + " probes passed, credentials brokered: " + (brokerFd > 0 ? "fd" : "none") + ")" + String.fromCharCode(10));
     // Strict mode intentionally does not materialize a credential-bearing child agent
-    // directory. Nested Pi agents are refused because their shell tools would share it;
-    // ordinary shell/task and MCP children receive nested profiles denying broker files.
+    // directory. Nested Pi-agent delegation remains refused. Shell and background-task
+    // children add broker-directory denies; explicitly enabled MCP servers are trusted
+    // and inherit the worker profile through their per-server sanitized transport.
   }
   if (!verdict.applied) {
     const failed = verdict.checks.filter((c) => !c.enforced).map((c) => c.label).join(", ");
