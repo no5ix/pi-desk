@@ -486,7 +486,7 @@ function gatewayPortOpen(port, timeoutMs = 300) {
  * Start the gateway as a detached host-side sibling of the sandboxed worker.
  * The gateway owns Next.js and therefore must never inherit the worker's Seatbelt profile.
  */
-async function ensureHostGateway({ cwd, env = process.env, logPath }) {
+export async function ensureHostGateway({ cwd, env = process.env, logPath }) {
   if (env.PI_WEB_DISABLE_GATEWAY === "1") return { started: false, disabled: true };
   const rawPort = Number(env.PI_WEB_GATEWAY_PORT);
   const port = Number.isInteger(rawPort) && rawPort > 0 && rawPort <= 65_535 ? rawPort : 30141;
