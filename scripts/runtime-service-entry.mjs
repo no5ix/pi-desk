@@ -25,6 +25,7 @@ import {
   probeEndpoint,
   readEndpointRecord,
   runtimeLogPath,
+  ensureHostGateway,
 } from "../bin/runtime.mjs";
 
 function log(line) {
@@ -53,6 +54,30 @@ if (!started.ok) {
   process.exit(4);
 }
 const child = started.child;
+
+// The service owns the worker, while the gateway is a detached host-side sibling.
+// Wait for the worker's authenticated endpoint before bringing up Tailscale Serve.
+const readyDeadline = Date.now() + 45_000;
+let runtimeReady = false;
+while (Date.now() < readyDeadline) {
+  if (child.exitCode !== null || child.signalCode !== null) break;
+  const readyRecord = readEndpointRecord(cwd, env);
+  if (readyRecord) {
+    const ready = await probeEndpoint(readyRecord, 1_500);
+    if (ready.live) { runtimeReady = true; break; }
+  }
+  await new Promise((resolve) => setTimeout(resolve, 150));
+}
+if (runtimeReady) {
+  try {
+    await ensureHostGateway({ cwd, env, logPath });
+    log("host-side gateway is ready; Next.js remains on-demand.");
+  } catch (error) {
+    log("host-side gateway could not start: " + (error instanceof Error ? error.message : String(error)));
+  }
+} else {
+  log("runtime did not become ready in time; the host-side gateway was not started.");
+}
 
 child.on("error", (error) => {
   log(`the runtime could not start: ${error instanceof Error ? error.message : String(error)}`);
