@@ -43,7 +43,7 @@ let canonicalChildProfileDir;
 try {
   canonicalChildProfileDir = realpathSync(childProfileDir);
   const profileDirStat = statSync(canonicalChildProfileDir);
-  if (!profileDirStat.isDirectory() || (profileDirStat.mode & 0o077) !== 0) throw new Error("profile directory permissions are not private");
+  if (!profileDirStat.isDirectory() || (profileDirStat.mode & 0o077) !== 0 || (typeof process.getuid === "function" && profileDirStat.uid !== process.getuid())) throw new Error("profile directory ownership or permissions are not private");
 } catch {
   process.stderr.write("pi-desk child launcher: host-only profile directory is unavailable\n");
   process.exit(70);
