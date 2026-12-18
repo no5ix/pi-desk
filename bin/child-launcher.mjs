@@ -13,7 +13,7 @@
 import { spawn } from "node:child_process";
 import { createServer } from "node:net";
 import { timingSafeEqual } from "node:crypto";
-import { chmodSync, existsSync, realpathSync, rmdirSync, unlinkSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, realpathSync, rmdirSync, unlinkSync } from "node:fs";
 import path from "node:path";
 
 const [socketPath, token, profilePath, workerPidText, rootsText] = process.argv.slice(2);
@@ -68,8 +68,19 @@ function safeEnvironment(input, cwd) {
     }
   }
   // These values are host-selected and cannot be overridden by a request.
+  const scratch = path.dirname(socketPath);
+  const childHome = path.join(scratch, "home");
+  const childTmp = path.join(scratch, "tmp");
+  mkdirSync(childHome, { recursive: true, mode: 0o700 });
+  mkdirSync(childTmp, { recursive: true, mode: 0o700 });
   output.PATH = output.PATH || "/usr/bin:/bin:/usr/sbin:/sbin";
-  output.HOME = output.HOME || "/tmp";
+  output.HOME = childHome;
+  output.TMPDIR = childTmp;
+  output.TMP = childTmp;
+  output.TEMP = childTmp;
+  output.XDG_CACHE_HOME = path.join(childHome, ".cache");
+  output.XDG_CONFIG_HOME = path.join(childHome, ".config");
+  output.XDG_DATA_HOME = path.join(childHome, ".local", "share");
   output.PWD = cwd;
   output.PI_DESK_SANDBOX = "strict";
   delete output.PI_DESK_CHILD_LAUNCH_SOCKET;
