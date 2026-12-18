@@ -71,6 +71,7 @@ export function PermissionsSettings() {
       <h2 className="settings-general-title">Permissions</h2>
       <section className="settings-general-section">
         <h3 className="settings-general-heading">Sandbox</h3>
+        <p className="settings-permissions-description">Saved to ~/.pi/agent/pi-desk-permissions.json by default, or the configured Pi agent directory.</p>
         <label className="settings-permissions-row">
           <span>
             <strong>Enforce macOS Seatbelt sandbox</strong>
