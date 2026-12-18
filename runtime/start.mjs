@@ -64,15 +64,6 @@ if (strict) {
   const agentDir = process.env.PI_DESK_SANDBOX_AGENT_DIR
     || sandboxCore.expandHome(process.env.PI_CODING_AGENT_DIR || "")
     || sandboxCore.defaultHome() + "/.pi/agent";
-  // The gateway launches Next.js as a descendant of this worker, so Next.js
-  // inherits the same Seatbelt profile. It needs the same brokered config files
-  // for its /api/models handlers; otherwise ModelRuntime falls back to lstat'ing
-  // the protected real auth.json. Materialize every broker entry before gateway
-  // startup, including empty files for credentials/configs that do not exist.
-  const agentFiles = await import(new URL("../lib/sandbox/agent-files.ts", import.meta.url).href);
-  for (const key of ["auth_json", "models_json", "mcp_json", "mcp_auth_json"]) {
-    agentFiles.materializeBrokeredFile(agentDir, key);
-  }
   const verdict = sandboxLaunch.verifySandboxSelf(agentDir);
   const childLauncherReady = verdict.applied
     ? await sandboxLaunch.waitForChildLauncher(8000)
