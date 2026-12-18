@@ -1,8 +1,9 @@
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
-import { createAgentSessionFromServices, createAgentSessionServices, getAgentDir, initTheme, SessionManager, SettingsManager, Theme, createEventBus, type EventBus, type ModelRuntime } from "@earendil-works/pi-coding-agent";
+import { createAgentSessionFromServices, createAgentSessionServices, getAgentDir, initTheme, SessionManager, SettingsManager, DefaultPackageManager, Theme, createEventBus, type EventBus, type ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { KeybindingsManager as TuiKeybindingsManager, TUI_KEYBINDINGS } from "@earendil-works/pi-tui";
 import { randomUUID } from "crypto";
-import { existsSync, statSync, writeFileSync } from "fs";
+import { existsSync, readFileSync, statSync, writeFileSync } from "fs";
+import { join } from "path";
 import { isDeepStrictEqual } from "util";
 import { validateAgentImages } from "./image-attachments";
 import { userImageDisplayText, userMessageImageCount } from "./user-image-display";
@@ -177,6 +178,7 @@ import {
 } from "./background-tasks/extension";
 import { attachBackgroundTasksBridge, getBackgroundTasksBridge, readBackgroundTaskWatchFacts, releaseBackgroundTasksBridge } from "./background-tasks/bridges";
 import { runWokeByBackgroundTask } from "./background-tasks/completion-gate";
+import { readPermissionSettings, SANDBOX_MODE_STRICT } from "./sandbox/core.mjs";
 
 // ============================================================================
 // Types
@@ -219,6 +221,35 @@ function recordRecentRunOutcome(sessionId: string, run: RecentRunOutcome): void 
 
 export function resetRecentRunOutcomesForTests(): void {
   recentRunOutcomes().clear();
+}
+
+/**
+ * In-process Pi extensions share the worker's memory and therefore cannot be isolated from
+ * brokered provider credentials by Seatbelt. Strict mode fails closed when user/project
+ * packages register extension code. Pi Desk's own trusted built-ins and its bundled
+ * background-task entrypoint are loaded separately by the host.
+ */
+function assertStrictExtensionTrust(cwd: string, agentDir: string, settingsManager: SettingsManager): void {
+  const configured = new DefaultPackageManager({ cwd, agentDir, settingsManager }).listConfiguredPackages();
+  const untrusted = configured.flatMap((pkg) => {
+    if (!pkg.installedPath || pkg.filtered) return [];
+    let manifest: { pi?: { extensions?: unknown } };
+    try {
+      manifest = JSON.parse(readFileSync(join(pkg.installedPath, "package.json"), "utf8"));
+    } catch {
+      throw new Error("Strict sandbox cannot verify configured package: " + pkg.source);
+    }
+    return Array.isArray(manifest.pi?.extensions) && manifest.pi.extensions.length > 0
+      ? [pkg.source]
+      : [];
+  });
+  if (untrusted.length > 0) {
+    throw new Error(
+      "Strict sandbox blocks third-party in-process Pi extensions because they share memory with provider credentials. "
+      + "Remove or disable these extension packages, or turn off the strict sandbox: "
+      + untrusted.join(", "),
+    );
+  }
 }
 
 const BLOCKING_UI_METHODS = new Set<string>(["select", "confirm", "input", "editor", "custom"]);
@@ -6308,6 +6339,10 @@ export async function startRpcSession(
       current?: { resourceLoader: { getSkills(): { skills: { filePath: string; baseDir: string }[] } } };
     } = {};
     const settingsManager = SettingsManager.create(sessionCwd, agentDir);
+    const sandboxPermissions = readPermissionSettings(agentDir);
+    if (process.env.PI_DESK_SANDBOX === SANDBOX_MODE_STRICT || sandboxPermissions.mode === SANDBOX_MODE_STRICT) {
+      assertStrictExtensionTrust(sessionCwd, agentDir, settingsManager);
+    }
     // Here the allow-list is the point: extensions stay loaded, their tools and what
     // the parent did not have stay out of the registry.
     if (sideChatTools) toolsOption = resolveShellTools(selectedToolNames ?? [], settingsManager.getDefaultTools());
