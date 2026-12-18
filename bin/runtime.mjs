@@ -559,9 +559,13 @@ export async function ensureRuntime(options = {}) {
     runtime = await startDetachedRuntime({ cwd, env, logPath, timeoutMs, probe, detached: options.detached !== false });
   }
   if (runtime?.record && !runtime.sandboxFailed) {
-    const gateway = await ensureHostGateway({ cwd, env, logPath });
-    if (gateway.started) {
-      appendFileSync(logPath, `\n[gateway-host] started pid=${String(gateway.pid)} port=${String(gateway.port)} outside the worker sandbox\n`, "utf8");
+    try {
+      const gateway = await ensureHostGateway({ cwd, env, logPath });
+      if (gateway.started) {
+        appendFileSync(logPath, `\n[gateway-host] started pid=${String(gateway.pid)} port=${String(gateway.port)} outside the worker sandbox\n`, "utf8");
+      }
+    } catch (error) {
+      appendFileSync(logPath, `\n[gateway-host] could not start: ${error instanceof Error ? error.message : String(error)}\n`, "utf8");
     }
   }
   return runtime;
@@ -1103,7 +1107,11 @@ async function startForeground(cwd, env = process.env) {
     await sleep(150);
   }
   if (readyRecord) {
-    await ensureHostGateway({ cwd, env, logPath });
+    try {
+      await ensureHostGateway({ cwd, env, logPath });
+    } catch (error) {
+      process.stderr.write(`[pi-web] host-side gateway could not start: ${error instanceof Error ? error.message : String(error)}\n`);
+    }
   }
   const exit = child.exitCode !== null || child.signalCode !== null
     ? child.exitCode ?? child.signalCode
