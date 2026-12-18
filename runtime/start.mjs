@@ -36,27 +36,21 @@ const brokerFdRaw = process.env.PI_DESK_BROKER_FD;
 const brokerFd = brokerFdRaw ? Number(brokerFdRaw) : 0;
 if (Number.isInteger(brokerFd) && brokerFd > 0) {
   try {
-    const chunks = [];
-    const buf = Buffer.alloc(256 * 1024);
-    let pos = 0;
-    for (;;) {
-      let n = 0;
-      try {
-        n = fs.readSync(brokerFd, buf, pos, buf.length - pos, pos);
-      } catch { n = 0; }
-      if (n === 0) break;
-      chunks.push(Buffer.from(buf.subarray(pos, pos + n)));
-      pos += n;
-      if (pos >= buf.length) break;
-    }
-    const text = Buffer.concat(chunks).toString("utf8");
+    // Read to EOF rather than truncating at a fixed buffer size. The launcher applies
+    // an explicit 8 MiB cap and treats malformed credential files as a startup error.
+    const text = fs.readFileSync(brokerFd, { encoding: "utf8" });
     globalThis.__piDeskBrokeredAgentFiles = text.length > 0 ? JSON.parse(text) : {};
   } catch (error) {
-    globalThis.__piDeskBrokeredAgentFiles = {};
     process.stderr.write("pi-desk-runtime: credential snapshot read failed: " + String(error && error.message) + String.fromCharCode(10));
+    if (strict) process.exit(5);
+    globalThis.__piDeskBrokeredAgentFiles = {};
+  } finally {
+    try { fs.closeSync(brokerFd); } catch {}
+    delete process.env.PI_DESK_BROKER_FD;
   }
-  try { fs.closeSync(brokerFd); } catch {}
-  delete process.env.PI_DESK_BROKER_FD;
+} else if (strict) {
+  process.stderr.write("pi-desk-runtime: strict sandbox requires a credential broker snapshot; refusing startup." + String.fromCharCode(10));
+  process.exit(5);
 }
 // Host seam for the background-tasks extension (vendored): every child it spawns
 // (bg_run shells, delegate/Fusion/attested Pi children) runs its env through
