@@ -404,6 +404,7 @@ export function spawnRuntimeWorker({ cwd, env = process.env, stdio, detached = f
     closeSync(childProfileFd);
     childLauncher.stdio[4].end(plan.plan.childLaunchToken + "\n");
     childLauncher.on("error", (error) => {
+      try { rmdirSync(plan.plan.childProfileDir); } catch {}
       try { appendFileSync(logPath, "\n--- trusted child launcher failed: " + String(error?.message || error) + " ---\n", "utf8"); } catch {}
     });
     childLauncher.unref();
