@@ -19,3 +19,19 @@ export function hostChildEnv(env) {
     return env;
 }
 //# sourceMappingURL=host-env.js.map
+
+/** Child environment for trusted Pi subprocesses that need the brokered agent directory. */
+export function hostPiChildEnv(env) {
+    const seam = globalThis.__piDeskAgentPiChildEnv;
+    if (typeof seam === "function") {
+        try {
+            const out = seam(env);
+            if (out && typeof out === "object")
+                return out;
+        }
+        catch {
+            return {};
+        }
+    }
+    return hostChildEnv(env);
+}
