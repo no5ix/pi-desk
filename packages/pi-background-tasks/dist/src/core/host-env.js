@@ -12,11 +12,10 @@ export function hostChildEnv(env) {
                 return out;
         }
         catch {
-            // A sanitizer that throws must not break the spawn; the inherited
-            // OS sandbox stays the boundary, and the base env is the fallback.
+            return process.env.PI_DESK_SANDBOX === "strict" ? {} : env;
         }
     }
-    return env;
+    return process.env.PI_DESK_SANDBOX === "strict" ? {} : env;
 }
 //# sourceMappingURL=host-env.js.map
 
