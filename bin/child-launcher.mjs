@@ -68,7 +68,16 @@ function safeEnvironment(input, cwd) {
   return output;
 }
 function writeFrame(socket, value) {
-  if (!socket.destroyed) socket.write(JSON.stringify(value) + "\n");
+  if (socket.destroyed) return false;
+  return socket.write(JSON.stringify(value) + "\n");
+}
+function forwardOutput(stream, socket, type) {
+  stream.on("data", (data) => {
+    if (!writeFrame(socket, { type, data: Buffer.from(data).toString("base64") })) {
+      stream.pause();
+      socket.once("drain", () => stream.resume());
+    }
+  });
 }
 function terminate(child, signal = "SIGTERM") {
   if (!child || child.exitCode !== null || child.signalCode !== null || !child.pid) return;
@@ -152,8 +161,8 @@ function handle(socket) {
             stdio: ["pipe", "pipe", "pipe"],
           });
           active.add(child);
-          child.stdout.on("data", (data) => writeFrame(socket, { type: "stdout", data: Buffer.from(data).toString("base64") }));
-          child.stderr.on("data", (data) => writeFrame(socket, { type: "stderr", data: Buffer.from(data).toString("base64") }));
+          forwardOutput(child.stdout, socket, "stdout");
+          forwardOutput(child.stderr, socket, "stderr");
           child.once("error", (error) => writeFrame(socket, { type: "error", message: error.message }));
           child.once("close", (code, signal) => {
             active.delete(child);
