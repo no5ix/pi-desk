@@ -23,17 +23,17 @@ const workerPid = Number(workerPidText);
 let roots = [];
 try { roots = JSON.parse(rootsText || "[]"); } catch {}
 if (!socketPath || !token || !Number.isSafeInteger(workerPid) || workerPid <= 0 || !Array.isArray(roots)) {
-  process.stderr.write("pi-desk child launcher: invalid startup configuration\\n");
+  process.stderr.write("pi-desk child launcher: invalid startup configuration\n");
   process.exit(64);
 }
 if (process.platform !== "darwin" || !existsSync("/usr/bin/sandbox-exec")) {
-  process.stderr.write("pi-desk child launcher: restrictive Seatbelt backend is unavailable\\n");
+  process.stderr.write("pi-desk child launcher: restrictive Seatbelt backend is unavailable\n");
   process.exit(70);
 }
 let childProfileSource = "";
 try { childProfileSource = readFileSync(3, "utf8"); } catch {}
 if (!childProfileSource.startsWith("(version 1)") || !childProfileSource.includes("(deny file-read*")) {
-  process.stderr.write("pi-desk child launcher: host-only child profile fd is unavailable or invalid\\n");
+  process.stderr.write("pi-desk child launcher: host-only child profile fd is unavailable or invalid\n");
   process.exit(70);
 }
 const canonicalRoots = roots.map((root) => {
