@@ -13,7 +13,7 @@
 import { spawn } from "node:child_process";
 import { createServer } from "node:net";
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import { existsSync, realpathSync, statSync, unlinkSync } from "node:fs";
+import { chmodSync, existsSync, realpathSync, unlinkSync } from "node:fs";
 import path from "node:path";
 
 const [socketPath, token, profilePath, workerPidText, rootsText] = process.argv.slice(2);
@@ -180,7 +180,7 @@ server.on("error", (error) => {
   process.exitCode = 1;
 });
 server.listen(socketPath, () => {
-  try { require("node:fs").chmodSync(socketPath, 0o600); } catch {}
+  try { chmodSync(socketPath, 0o600); } catch {}
   process.stdout.write("pi-desk child launcher ready\\n");
 });
 function workerAlive() {
