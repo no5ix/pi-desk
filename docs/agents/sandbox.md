@@ -92,31 +92,32 @@ are resolved through existing symlinks before comparison. This applies to normal
 chat workspaces, and subagent sessions. It does not block ModelRuntime/MCP's direct host reads.
 Enabled third-party in-process extensions are trusted by the operator through their enabled state in the Plugins tab. They execute in the worker address space and may access provider credentials; Seatbelt still restricts filesystem access for the process tree, but it cannot isolate in-process extension code.
 
-## Children: env hygiene, then the same inherited profile
+## Children: trusted host launch, restrictive child profile
 
-`agentChildEnv` (`lib/sandbox/launch.mjs`) is the one child-env seam. It strips the worker's
-private coordinates (`PI_DESK_BROKER_FD`, `PI_RUNTIME_TOKEN`, `PI_WEB_GATEWAY_OWNED`), moves
-`HOME` (and the XDG dirs) into `<scratch>/home` so per-user state lands where the profile
-allows — that is what the MCP stdio servers need: chrome-devtools/agent-device keep sqlite
-**journals** under `~/.cache` and failed with `journal failed: … readonly database` /
-`EPERM … mkdir` until HOME was redirected — and deliberately does not expose `PI_CODING_AGENT_DIR` to generic shell/MCP/task children.
-Only the separate `agentPiChildEnv` helper supplies the **delegate agent dir** to Pi children
-outside strict mode; strict mode refuses nested Pi CLI launches. The delegate dir (`buildDelegateAgentDir`, not built during strict boot because nested Pi children are refused) symlinks every real agent-dir entry (sessions, extensions, settings — read and
-written through the same named allowances) and materializes the brokered credential files as
-real 0600 files, so a delegated `pi` authenticates and persists sessions without a readable
-real `auth.json`.
+`agentChildEnv` (`lib/sandbox/launch.mjs`) strips the worker's private credential and runtime
+coordinates (`PI_DESK_BROKER_FD`, `PI_RUNTIME_TOKEN`, `PI_WEB_GATEWAY_OWNED`) and moves
+`HOME` (and the XDG dirs) into `<scratch>/home`. The scoped child-launch socket and token are
+retained only so the protocol client can ask the trusted host launcher to start a child; the
+launcher removes both before constructing the actual child environment. Generic shell/MCP/task
+children do not receive `PI_CODING_AGENT_DIR`.
 
-In strict mode, shell and background-task children currently require a nested profile
-that repeats the complete worker policy and adds explicit read/write denials for the materialized
-broker directory (and any delegated agent directory). On macOS deployments where Seatbelt refuses
-nested `sandbox-exec` from an already sandboxed worker (`sandbox_apply: Operation not permitted`),
-those launches fail closed. They do not fall back to unrestricted execution, but successful
-execution is unavailable in that environment. Do not remove this gate or silently switch children
-to the worker profile: the worker can read the broker directory for ModelRuntime/MCP configuration,
-so inheriting its profile would expose those brokered files to shell/task children. A separate
-trusted host-side child launcher is the remaining architectural option; it must apply the stricter
-profile before the child starts and must not inherit the worker's broker fd or runtime credentials.
-Outside strict mode, the optional child-profile wrapper remains available where applicable.
+The trusted launcher (`bin/child-launcher.mjs`) is started by the unsandboxed runtime launcher
+as a sibling of the Seatbelt worker. It accepts a narrow request over a mode-0600 Unix socket and
+always launches with the immutable child profile created by `buildWorkerPlan`. That profile
+repeats the worker's complete filesystem policy and adds explicit read/write denials for the
+materialized broker directory. Requests cannot select a profile or change its policy. The broker
+validates the canonical working directory against the approved project roots, filters the
+environment, and kills the child process group when its client disconnects or the worker exits.
+The in-worker client (`lib/sandbox/child-launch-client.mjs`) only proxies stdin/stdout/stderr and
+signals; it does not have host filesystem or process-launch authority.
+
+Strict-mode Bash and background-task shell/delegate launches use this host service instead of
+calling nested `sandbox-exec`. If the host launcher is unavailable, the client fails closed; it
+never runs the command directly. The worker's brokered ModelRuntime/MCP reads remain available
+only to the worker and explicitly trusted in-process extensions/MCP servers. Generic child
+processes receive the more restrictive profile and cannot read or modify those brokered copies.
+Nested Pi-agent delegation remains refused in strict mode until its credential access can be
+isolated from its shell tools.
 
 **MCP trust boundary:** an MCP server whose config is enabled is treated as explicitly trusted by
 the operator, just like an enabled plugin. It launches directly under the inherited worker
