@@ -368,7 +368,38 @@ export function spawnRuntimeWorker({ cwd, env = process.env, stdio, detached = f
   if (snap) {
     try { closeSync(snap.fd); } catch {}
   }
-  return { ok: true, child, sandboxed: true, profilePath: plan.plan.profilePath, status: plan.status };
+  // This launcher process is still outside Seatbelt. Start the child broker as
+  // its sibling (never from the sandboxed worker), using the fixed profile built
+  // from the same policy plus explicit broker-directory denials.
+  let childLauncher = null;
+  try {
+    childLauncher = spawn(process.execPath, [
+      join(REPO_ROOT, "bin", "child-launcher.mjs"),
+      plan.plan.childLaunchSocket,
+      plan.plan.childLaunchToken,
+      plan.plan.childProfilePath,
+      String(child.pid),
+      JSON.stringify(plan.plan.policy.projectRoots),
+    ], {
+      cwd,
+      env: workerSafeEnvironment(env),
+      detached: true,
+      stdio: "ignore",
+    });
+    childLauncher.unref();
+  } catch (error) {
+    try { child.kill("SIGTERM"); } catch {}
+    return { ok: false, reason: "could not start the trusted child launcher: " + (error instanceof Error ? error.message : String(error)), status: plan.status };
+  }
+  return {
+    ok: true,
+    child,
+    childLauncher,
+    sandboxed: true,
+    profilePath: plan.plan.profilePath,
+    childProfilePath: plan.plan.childProfilePath,
+    status: plan.status,
+  };
 }
 
 /**
