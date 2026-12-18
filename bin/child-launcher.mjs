@@ -16,6 +16,7 @@ import { createServer } from "node:net";
 import { timingSafeEqual } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, realpathSync, rmdirSync, unlinkSync } from "node:fs";
 import path from "node:path";
+import os from "node:os";
 
 const [socketPath, token, workerPidText, rootsText] = process.argv.slice(2);
 const workerPid = Number(workerPidText);
@@ -177,7 +178,7 @@ function handle(socket) {
         }
         try {
           const childEnv = safeEnvironment(message.env, cwd);
-          const profileDir = mkdtempSync(path.join(path.dirname(socketPath), "profile-"));
+          const profileDir = mkdtempSync(path.join(os.tmpdir(), "pi-desk-child-profile-"));
           const profileFile = path.join(profileDir, "child.sb");
           writeFileSync(profileFile, childProfileSource, { mode: 0o400, flag: "wx" });
           const profileFd = openSync(profileFile, "r");
