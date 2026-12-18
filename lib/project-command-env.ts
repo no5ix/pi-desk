@@ -63,7 +63,7 @@ export function sanitizeProjectCommandEnvironment(
   platform: NodeJS.Platform = process.platform,
 ): NodeJS.ProcessEnv {
   const environment = process.env.PI_DESK_SANDBOX === "strict"
-    ? agentChildEnv(baseEnvironment)
+    ? agentChildEnv(baseEnvironment, { includeChildLauncher: true })
     : { ...baseEnvironment };
   for (const name of Object.keys(environment)) {
     if (isHostRuntimeVariable(name, platform)) delete environment[name];
