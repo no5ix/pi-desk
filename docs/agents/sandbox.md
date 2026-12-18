@@ -104,8 +104,25 @@ written through the same named allowances) and materializes the brokered credent
 real 0600 files, so a delegated `pi` authenticates and persists sessions without a readable
 real `auth.json`.
 
+In strict mode, shell and background-task children are spawned directly and inherit the
+worker's Seatbelt profile. They must not be wrapped in another sandbox-exec: macOS rejects
+nested profile application from an already-sandboxed parent with
+sandbox_apply: Operation not permitted (exit 71). The child environment is still sanitized
+through agentChildEnv, so broker fds, runtime tokens and gateway coordinates are not inherited.
+Outside strict mode, the optional child-profile wrapper remains available where applicable.
+
+**Broker-copy limitation:** the worker profile permits trusted host consumers to read
+the agentDir/pi-web/sandbox-broker directory so the gateway can load model and MCP configuration.
+An inherited shell/background child has the same profile and can therefore read those materialized
+copies by path; environment sanitization does not prevent filesystem access. These files are 0600
+and contain only the brokered snapshot, but they can include provider/MCP credentials. This is a
+known limitation of the shared inherited-profile design, not a claim of child-level credential
+isolation. Do not treat shell/background children as credential-isolated from the worker; a
+separate unsandboxed spawn broker or an IPC-based gateway credential design is needed to enforce
+that distinction without nested Seatbelt application.
+
 The background-tasks extension is **vendored** (`packages/pi-background-tasks`, a `file:`
-dependency; ISC, full TS source shipped) precisely to route its five spawn sites through that
+dependency; ISC, full TS source shipped) precisely to route its child spawn sites through that
 seam: `src/core/host-env.ts` (+ compiled `dist`) exposes `hostChildEnv`, and `registry.ts`
 (both the `bg_run` shell and `bg_delegate` spawns), `fusion/pi-child.ts`, `delegate/launch.ts`
 and `attested-pi-run.ts` build every child env through it. Patch both `src` and `dist` when
