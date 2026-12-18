@@ -3215,3 +3215,100 @@ pure layer already carries the direction, and `bridge.ts` must not import Monaco
   `Open File`" described the *device* picker's limit; a server-browsing picker
   sidesteps it, and the row was already enabled (the note predates
   `wt/hp2-open-file-header`'s bytes-and-a-name flow, which this replaces).
+
+---
+
+# (Inherited) DECISIONS — one macOS Seatbelt sandbox over the worker and everything it spawns
+
+Branch `wt/fn-sandbox-bg`, base `test-merge/test-merge-pi-desk-main` @ `6781416f`.
+
+## Seatbelt inheritance is the single boundary; there is no per-tool permission layer
+
+The Pi SDK runtime process is the worker: the model's tools, extensions, in-process subagents
+and the background-task extension all run inside it, so the launch decision is made once — the
+trusted launcher (`bin/runtime.mjs` → `lib/sandbox/launch.mjs:buildWorkerPlan`) spawns the
+worker through `/usr/bin/sandbox-exec` with a generated profile, and every descendant (shell
+tools, `bg_run` commands, delegated `pi` children, MCP stdio servers, git, AppleScript)
+inherits it. A per-tool TS permission layer was rejected: it can only check what a syscall
+lets you bypass, and two boundaries drift. The TS helpers in `lib/sandbox/core.mjs`
+(`writePermissionReason`) are diagnostics that name a denial early; the OS is the enforcement,
+and `lib/sandbox/seatbelt-proof.test.mjs` spawns real `sandbox-exec` processes to prove it —
+that test is the gate, never a test to relax.
+
+## Strict mode fails closed, at three points
+
+Spawn refusal (`!started.ok`) ends every start path (`start`, `--foreground`, the login
+service) before a child exists; the worker's own probes (`verifySandboxSelf`: write-outside
+fails, write-inside succeeds, `auth.json` unreadable) run before any extension, session,
+scheduler or socket boots and exit the worker with `4` on failure; the status
+(`sandbox-status.json`, `runtime:status`, the launch banner) records what was verified, so a
+worker that lied about its sandbox is visible. An unenforced strict worker is an outage; an
+unenforced strict worker that keeps running is the security bug.
+
+## Credentials cross the boundary through one unlinked fd, never a readable path
+
+The sandbox denies reading the real `auth.json`/`mcp.json` (they are the crown jewels and an
+injected prompt should not read them), but the worker must authenticate. The launcher writes a
+0600 snapshot, opens it, **unlinks the path**, and hands the fd to the child in stdio slot 5;
+the parent closes its copy after spawn, the worker reads/parses/closes and deletes
+`PI_DESK_BROKER_FD`, so no descendant inherits the fd and no snapshot lingers on disk.
+Consumers are aimed at brokered material: `ModelRuntime` credential overrides, MCP config
+copies, and the **delegate agent dir** (symlinked entries + materialized brokered credentials)
+for the `pi` children of `bg_delegate`/Fusion/attested runs. Real credential files stay
+*writable* — login and MCP-editor flows write them — while their *reads* stay denied; the
+write allowance exists so the web-side flows keep working, not as a read path.
+
+## Writes are a named allow-list, reads are broad with a sensitive denial set
+
+`deny file-write*` with allows for the canonical project roots, the `/tmp/pi` scratch (macOS
+`/tmp` is `/private/tmp`; the profile uses the canonical path and `isPathInside` is
+boundary-aware), named agent-dir subpaths, and one named allowance per in-process extension
+store that keeps a sqlite journal under HOME (today `~/.context-mode` — the context-mode hooks
+failed `journal failed: … readonly database` until named). The HOME root stays non-writable:
+a new store surfaces as a visible denial and forces a deliberate, reviewable rule. Inside the
+project, `.env`, `.env.*`, `*.pem`, `*.key`, `.git/hooks/**` are deny-inside-allow. Reads are
+broad (the model reads the codebase) with explicit denials (`~/.ssh`, `~/.aws`, `~/.gnupg`,
+`~/.netrc`, `~/.git-credentials`, `~/.pypirc`, `~/.gem/credentials`, `~/.vault-token`,
+`~/.password-store`, `~/.config/gcloud`, the agent credential files). Network is unrestricted
+— a documented exfiltration surface: the boundary is about what the worker can *reach and
+change on disk*, not about data flow.
+
+## The background-tasks extension is vendored, not patched at runtime
+
+`pi-background-tasks@2.6.10` (ISC, ships full TS) is vendored as
+`packages/pi-background-tasks` (a `file:` dependency) so its five spawn sites (`bg_run` shell,
+`bg_delegate`, Fusion `runPiChild`, attested `spawnAndCapturePi`, the shared launch-env
+builder) route their child env through `hostChildEnv` → `globalThis.__piDeskAgentChildEnv`
+(the worker's `agentChildEnv`): children inherit the Seatbelt profile from the OS and lose
+nothing of the worker's private coordinates (broker fd, runtime token, gateway ownership).
+Runtime monkey-patching of an installed extension is the rejected alternative: it races
+loading and disappears on update. **Patch `src` and `dist` together** — the runtime loads
+`dist`. `agentChildEnv` also moves `HOME` into the scratch for children (the MCP stdio
+servers' sqlite journals under `~/.cache` are EPERM-denied against the real HOME) and points
+`PI_CODING_AGENT_DIR` at the delegate agent dir for Pi children.
+
+## Two SBPL facts the profile encodes
+
+SBPL regexes are plain quoted strings — `#"…"` raw strings do not parse, and a double-escaped
+`\\.sqlite` silently stops matching the sqlite sidecars (journal/wal/shm) beside an allowed
+database: sidecar regexes must be path-anchored to the canonical file (`^<agent>/operation-
+coordinator\.sqlite`), never a bare pattern. And SBPL needs `(version 1)` first. Both are
+pinned by the proof suite.
+
+## In-process subagents need no separate work; the gateway-owned web child inherits
+
+`create_subagent`/`Agent` run inside the worker — they inherit the profile and the brokered
+`ModelRuntime` for free. Only separate `pi` CLI children need the delegate dir. A gateway-owned
+Next.js web child inherits the sandbox (its PTYs ride the profile's `/dev/ptmx`, `/dev/ttys…`
+allowances); in the dev flow the web process is the launcher's child and stays outside, and
+that asymmetry is the launcher's design (the web process is the trusted supervisor: it spawns,
+verifies, and reports the sandboxed runtime).
+- **Store symlink, pinned.** The SDK resolves the `npm:pi-background-tasks` settings entry in
+  the agent-dir npm store (`~/.pi/agent/npm/node_modules/pi-background-tasks`), **not** in the
+  repository's `node_modules`: the first integration runs spawned task children from the
+  November store copy, which has no seams (the `hostChildEnv` calls simply did not exist in
+  the loaded file). The store entry is now a symlink to `packages/pi-background-tasks` (the
+  old copy is kept as `pi-background-tasks.pre-vendor-2026-12-18`). A plugin update through
+  the app replaces the symlink and silently stops the seams — the children stay inside the
+  inherited OS profile, but lose the env hygiene and the brokered delegate agent dir; after
+  any plugin-store change, re-point the symlink and re-run the background-task probes.
