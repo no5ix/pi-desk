@@ -54,13 +54,9 @@ if (canonicalRoots.length === 0) {
 }
 try { if (existsSync(socketPath)) unlinkSync(socketPath); } catch {}
 const active = new Set();
+const lingeringGroups = new Set();
 function cleanupFiles() {
-  for (const file of [
-    socketPath,
-    path.join(path.dirname(socketPath), "sandboxed-shell-" + token.slice(0, 12) + ".sh"),
-  ]) {
-    try { unlinkSync(file); } catch {}
-  }
+  try { unlinkSync(socketPath); } catch {}
   try { rmSync(canonicalChildProfileDir, { recursive: true, force: true }); } catch {}
 }
 process.once("exit", cleanupFiles);
@@ -109,21 +105,35 @@ function writeFrame(socket, value) {
   if (socket.destroyed) return false;
   return socket.write(JSON.stringify(value) + "\n");
 }
-function forwardOutput(stream, socket, type) {
+function forwardOutput(stream, socket, type, onChunk = () => {}) {
   stream.on("data", (data) => {
+    onChunk();
     if (!writeFrame(socket, { type, data: Buffer.from(data).toString("base64") })) {
       stream.pause();
       socket.once("drain", () => stream.resume());
     }
   });
 }
+function processGroupAlive(pid) {
+  try { process.kill(-pid, 0); return true; } catch (error) { return error?.code === "EPERM"; }
+}
+function terminateGroup(pid, signal = "SIGTERM") {
+  if (!pid) return;
+  try { process.kill(-pid, signal); } catch {}
+  if (signal !== "SIGKILL") {
+    const timer = setTimeout(() => terminateGroup(pid, "SIGKILL"), 1500);
+    timer.unref?.();
+  }
+}
 function terminate(child, signal = "SIGTERM") {
-  if (!child || child.exitCode !== null || child.signalCode !== null || !child.pid) return;
+  if (!child?.pid) return;
   try { process.kill(-child.pid, signal); } catch {
-    try { child.kill(signal); } catch {}
+    if (child.exitCode === null && child.signalCode === null) {
+      try { child.kill(signal); } catch {}
+    }
   }
   if (signal !== "SIGKILL") {
-    const timer = setTimeout(() => terminate(child, "SIGKILL"), 1500);
+    const timer = setTimeout(() => terminateGroup(child.pid, "SIGKILL"), 1500);
     timer.unref?.();
   }
 }
@@ -138,11 +148,33 @@ function handle(socket) {
   let buffer = "";
   let child = null;
   let started = false;
+  let normalCompletion = false;
+  let childExited = false;
+  let childExitCode = null;
+  let childExitSignal = null;
+  let exitIdleTimer = null;
   const cleanup = () => {
-    if (child) terminate(child);
+    if (child && !normalCompletion) terminate(child);
   };
   socket.once("close", cleanup);
   socket.on("error", cleanup);
+  const finalizeChild = () => {
+    if (normalCompletion || !child) return;
+    normalCompletion = true;
+    if (exitIdleTimer) clearTimeout(exitIdleTimer);
+    active.delete(child);
+    if (child.pid && processGroupAlive(child.pid)) lingeringGroups.add(child.pid);
+    writeFrame(socket, { type: "exit", code: childExitCode, signal: childExitSignal });
+    socket.end();
+  };
+  const armExitIdleTimer = () => {
+    if (exitIdleTimer) clearTimeout(exitIdleTimer);
+    exitIdleTimer = setTimeout(finalizeChild, 100);
+    exitIdleTimer.unref?.();
+  };
+  const onChildOutput = () => {
+    if (childExited) armExitIdleTimer();
+  };
   socket.on("data", (chunk) => {
     buffer += chunk;
     if (buffer.length > MAX_FRAME) {
@@ -207,13 +239,26 @@ function handle(socket) {
             closeSync(profileFd);
           }
           active.add(child);
-          forwardOutput(child.stdout, socket, "stdout");
-          forwardOutput(child.stderr, socket, "stderr");
+          forwardOutput(child.stdout, socket, "stdout", onChildOutput);
+          forwardOutput(child.stderr, socket, "stderr", onChildOutput);
+          child.stdout.once("end", () => {
+            if (childExited && child.stderr.readableEnded) finalizeChild();
+          });
+          child.stderr.once("end", () => {
+            if (childExited && child.stdout.readableEnded) finalizeChild();
+          });
           child.once("error", (error) => writeFrame(socket, { type: "error", message: error.message }));
+          child.once("exit", (code, signal) => {
+            childExited = true;
+            childExitCode = code;
+            childExitSignal = signal;
+            if (child.stdout.readableEnded && child.stderr.readableEnded) finalizeChild();
+            else armExitIdleTimer();
+          });
           child.once("close", (code, signal) => {
-            active.delete(child);
-            writeFrame(socket, { type: "exit", code, signal });
-            socket.end();
+            if (code !== null) childExitCode = code;
+            if (signal) childExitSignal = signal;
+            finalizeChild();
           });
         } catch (error) {
           writeFrame(socket, { type: "error", message: error instanceof Error ? error.message : String(error) });
@@ -242,9 +287,15 @@ function workerAlive() {
   try { process.kill(workerPid, 0); return true; } catch (error) { return error?.code === "EPERM"; }
 }
 const monitor = setInterval(() => {
-  if (workerAlive()) return;
+  if (workerAlive()) {
+    for (const pid of lingeringGroups) {
+      if (!processGroupAlive(pid)) lingeringGroups.delete(pid);
+    }
+    return;
+  }
   clearInterval(monitor);
   for (const child of active) terminate(child);
+  for (const pid of lingeringGroups) terminateGroup(pid);
   server.close(() => {
     cleanupFiles();
     process.exit(0);
@@ -255,6 +306,7 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
   process.on(signal, () => {
     clearInterval(monitor);
     for (const child of active) terminate(child);
+    for (const pid of lingeringGroups) terminateGroup(pid);
     server.close(() => {
       try { unlinkSync(socketPath); } catch {}
       process.exit(0);
