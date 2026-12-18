@@ -140,7 +140,7 @@ function terminate(child, signal = "SIGTERM") {
     }
   }
   if (signal !== "SIGKILL") {
-    const timer = setTimeout(() => terminateGroup(child.pid, "SIGKILL"), 1500);
+    const timer = setTimeout(() => terminateGroup(child.pid, "SIGKILL"), 500);
     timer.unref?.();
   }
 }
