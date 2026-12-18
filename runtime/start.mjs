@@ -57,7 +57,7 @@ if (Number.isInteger(brokerFd) && brokerFd > 0) {
 // files. Explicitly enabled MCP servers are a separate trust decision and inherit
 // the worker profile through the sanitized MCP transport. Nested Pi-agent launches
 // remain refused until their credential access is isolated.
-globalThis.__piDeskAgentChildEnv = sandboxLaunch.agentChildEnv;
+globalThis.__piDeskAgentChildEnv = (env) => sandboxLaunch.agentChildEnv(env, { includeChildLauncher: true });
 globalThis.__piDeskAgentPiChildEnv = sandboxLaunch.agentPiChildEnv;
 globalThis.__piDeskTaskChildSpawn = sandboxLaunch.sandboxTaskChildSpawn;
 if (strict) {
