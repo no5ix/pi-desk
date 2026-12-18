@@ -7,7 +7,7 @@ import {
   type LoadExtensionsResult,
 } from "@earendil-works/pi-coding-agent";
 import { join } from "node:path";
-import { agentChildEnv, sandboxShellPath } from "./sandbox/launch.mjs";
+import { agentChildEnv, createSandboxedBashOperations } from "./sandbox/launch.mjs";
 import {
   COMMAND_CEILING_MS,
   COMMAND_TIMEOUT_MS,
@@ -95,11 +95,16 @@ export function createProjectCommandBashOperations(
     abortSettleGraceMs = ABORT_SETTLE_GRACE_MS,
     agentBinDir = join(getAgentDir(), "bin"),
     baseEnvironment = process.env,
-    localOperations = createLocalBashOperations({ shellPath: sandboxShellPath(options.shellPath) }),
+    localOperations: suppliedLocalOperations,
     platform = process.platform,
     defaultTimeoutMs = COMMAND_TIMEOUT_MS,
     ceilingMs = COMMAND_CEILING_MS,
   } = options;
+  const localOperations = suppliedLocalOperations ?? (
+    process.env.PI_DESK_SANDBOX === "strict"
+      ? createSandboxedBashOperations(options.shellPath)
+      : createLocalBashOperations({ shellPath: options.shellPath })
+  );
 
   return {
     exec(command, cwd, executionOptions) {
