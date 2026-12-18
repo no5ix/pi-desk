@@ -7,6 +7,7 @@ interface PermissionSettings {
   mode: "off" | "strict";
   writableRoots: string[];
   denyRead: string[];
+  trustedExtensions: string[];
 }
 
 const DEFAULT_SETTINGS: PermissionSettings = { mode: "off", writableRoots: [], denyRead: [], trustedExtensions: [] };
@@ -61,7 +62,7 @@ export function PermissionsSettings() {
       setSettings(value);
       setWritableText(value.writableRoots.join("\n"));
       setDenyReadText(value.denyRead.join("\n"));
-        setTrustedExtensionsText((value.trustedExtensions ?? []).join("\n"));
+      setTrustedExtensionsText((value.trustedExtensions ?? []).join("\n"));
       setSaved(true);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
