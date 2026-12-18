@@ -265,6 +265,9 @@ export function fusionPiChildEnv(
   env: NodeJS.ProcessEnv = process.env,
   provider?: string | undefined,
 ): NodeJS.ProcessEnv {
+  if (env.PI_DESK_SANDBOX === 'strict') {
+    throw new Error('Pi Desk strict sandbox does not launch Fusion Pi children until their credential access can be isolated from their shell tools.');
+  }
   const out: NodeJS.ProcessEnv = { ...env };
   const removed = new Set<string>(FUSION_CHILD_REMOVED_ENV_KEYS);
   for (const inheritedKey of Object.keys(out)) {
