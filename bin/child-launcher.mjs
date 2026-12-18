@@ -13,7 +13,7 @@
 import { spawn } from "node:child_process";
 import { createServer } from "node:net";
 import { timingSafeEqual } from "node:crypto";
-import { chmodSync, existsSync, realpathSync, unlinkSync } from "node:fs";
+import { chmodSync, existsSync, realpathSync, rmdirSync, unlinkSync } from "node:fs";
 import path from "node:path";
 
 const [socketPath, token, profilePath, workerPidText, rootsText] = process.argv.slice(2);
@@ -45,6 +45,7 @@ function cleanupFiles() {
   ]) {
     try { unlinkSync(file); } catch {}
   }
+  try { rmdirSync(path.dirname(profilePath)); } catch {}
 }
 process.once("exit", cleanupFiles);
 const MAX_FRAME = 2 * 1024 * 1024;
