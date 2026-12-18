@@ -124,6 +124,10 @@ export function createProjectCommandBashOperations(
       let released = false;
       const execution = localOperations.exec(command, cwd, {
         ...executionOptions,
+        // Keep the complete BashOperations options shape explicit. The SDK's
+        // inferred local-operation overload requires the signal key even when
+        // its value is undefined; spreading an optional property does not satisfy it.
+        signal,
         timeout: effectiveTimeoutSeconds,
         env: environment,
         // Callers finalize their output once the command is released; a
