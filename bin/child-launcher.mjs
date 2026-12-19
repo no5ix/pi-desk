@@ -11,7 +11,7 @@
  * shell mode, executable environment, or alternate working-directory root.
  */
 import { spawn, execFileSync } from "node:child_process";
-import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import path from "node:path";
@@ -267,14 +267,22 @@ function launchSessionWorktreeOperation(socket, message, connection) {
     }
     const target = path.join(baseDir, branch);
     try {
-      if (existsSync(target)) throw new Error("worktree destination already exists");
+      try {
+        const baseStat = lstatSync(baseDir);
+        if (baseStat.isSymbolicLink() || !baseStat.isDirectory()) throw new Error("managed worktree base is not a real directory");
+      } catch (error) {
+        if (error?.code !== "ENOENT") throw error;
+        mkdirSync(baseDir, { recursive: true, mode: 0o700 });
+      }
+      try { lstatSync(target); throw new Error("worktree destination already exists"); } catch (error) {
+        if (error?.code !== "ENOENT") throw error;
+      }
       try {
         execFileSync("git", ["-C", repoRoot, "show-ref", "--verify", "--quiet", "refs/heads/" + branch], { stdio: "ignore", timeout: 5000 });
         throw new Error("subagent worktree branch already exists");
       } catch (error) {
         if (error?.message === "subagent worktree branch already exists" || error?.status === 0) throw error;
       }
-      mkdirSync(baseDir, { recursive: true, mode: 0o700 });
     } catch (error) {
       writeFrame(socket, { type: "error", message: error instanceof Error ? error.message : String(error) }); socket.end(); return;
     }
@@ -292,9 +300,21 @@ function launchSessionWorktreeOperation(socket, message, connection) {
     }
     let registered = false;
     try {
+      const targetStat = lstatSync(target);
+      if (targetStat.isSymbolicLink() || !targetStat.isDirectory()) throw new Error("worktree target is not a real directory");
+      const realBase = realpathSync(baseDir);
+      const realTarget = realpathSync(target);
+      const realRelative = path.relative(realBase, realTarget);
+      if (!realRelative || realRelative.startsWith("..") || path.isAbsolute(realRelative) || path.dirname(realRelative) !== ".") {
+        throw new Error("worktree target resolves outside managed worktree directory");
+      }
       const listing = execFileSync("git", ["-C", repoRoot, "worktree", "list", "--porcelain"], { encoding: "utf8", stdio: "pipe", timeout: 5000 });
-      registered = [...listing.matchAll(/^worktree (.+)$/gm)].some((m) => { try { return realpathSync(m[1].trim()) === realpathSync(target); } catch { return false; } });
-    } catch {}
+      registered = [...listing.matchAll(/^worktree (.+)$/gm)].some((m) => { try { return realpathSync(m[1].trim()) === realTarget; } catch { return false; } });
+    } catch (error) {
+      if (error instanceof Error && /worktree target/.test(error.message)) {
+        writeFrame(socket, { type: "error", message: error.message }); socket.end(); return;
+      }
+    }
     if (!registered) { writeFrame(socket, { type: "error", message: "target is not a registered subagent worktree" }); socket.end(); return; }
     args = ["-C", repoRoot, "worktree", "remove", "--", target];
     result = () => ({ removed: true, path: target });
