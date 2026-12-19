@@ -331,7 +331,7 @@ the effective executor policy.
 Gate tests: `lib/sandbox/session-executor.test.mjs` (real `sandbox-exec` isolation, live
 executor RPC), `lib/sandbox/session-executor-registry.test.mjs` (routing, lazy launch, foreign
 roots, fail-closed, retirement, release), `lib/sandbox/session-context.test.mjs`,
-`lib/sandbox/session-tools.test.mjs`.
+`lib/sandbox/session-tools.test.mjs`, `lib/sandbox/git-command-policy.test.mjs`, and the Git broker integration in `lib/sandbox/child-launcher.test.mjs`.
 
 ## Pi Desk Permissions settings
 
