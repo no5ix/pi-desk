@@ -91,10 +91,24 @@ them from the web process; a sandboxed worker that writes them writes through th
 allowance) while **reads** of the real paths stay denied — the broker fd is the only credential
 read path.
 
-The brokered configuration is materialized for trusted ModelRuntime/MCP consumers under
-`<agentDir>/pi-web/sandbox-broker` during runtime bootstrap, before the gateway starts.
+The brokered copies live under `<agentDir>/pi-web/sandbox-broker` and are minted by the
+**trusted launcher at spawn, outside the sandbox** (`materializeBrokerSnapshotFiles` in
+`lib/sandbox/launch.mjs`, called by `spawnRuntimeWorker` in `bin/runtime.mjs`, from the same
+snapshot that crosses on the fd). All four keys are written every spawn — an absent snapshot key
+becomes an explicit empty file, so a consumer never falls back to the OS-denied real file — the
+directory is 0700 and the copies 0600. The worker profile allows **reads** of that directory and
+denies every write: `(deny file-write*)` plus op-specific `(deny file-write-create)` and
+`(deny file-write-unlink)`. The op-specific denials are load-bearing: SBPL resolves create/unlink
+checks against the directory a path enters, and the scratch's op-specific
+`file-write-create`/`file-write-unlink` allowance on the agent dir outranks a wildcard denial for
+those operations — without them a sandboxed process can mint and delete names **inside** the broker
+directory (measured under `sandbox-exec`; pinned by the broker suite in
+`lib/sandbox/seatbelt-proof.test.mjs`). Consumers only read the copies:
+`materializeBrokeredFile` returns an existing copy and never rewrites it, and under strict mode a
+missing copy is `null` — fail closed, the worker never attempts a write there (rewriting an
+existing broker copy from inside the sandbox is the EPERM that killed new-session initialization).
 The gateway-owned Next.js server inherits the same Seatbelt profile but does not receive the
-worker's private broker fd, so its model/config routes read these pre-materialized copies;
+worker's private broker fd, so its model/config routes read these host-written copies;
 strict-mode model loading fails closed if either brokered model file is missing. In strict
 mode, Pi Desk also loads
 `createBrokerReadGuardExtension` (`lib/sandbox/broker-read-guard.ts`): its host-managed
@@ -123,7 +137,8 @@ type, and size, then invokes `sandbox-exec -f <real-path>`. Only the launch toke
 the sibling through a private inherited descriptor, and its bootstrap path is unlinked before
 startup. This avoids relying on macOS `sandbox-exec` opening a profile through `/dev/fd/N`.
 The worker cannot read, replace, or select the profile. It repeats the worker's filesystem policy
-and adds explicit read/write denials for the materialized broker directory. The broker validates
+and adds explicit read, write, create, and unlink denials for the materialized broker directory and
+the delegate agent directory (the op-specific denials, same reason as the worker profile above). The broker validates
 the canonical working directory against approved project roots, constructs a host-controlled
 scratch environment, and kills the child process group when its client disconnects, the worker
 exits, or the host launcher shuts down.

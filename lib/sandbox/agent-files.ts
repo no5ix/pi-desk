@@ -6,10 +6,13 @@
 // the open fd, and unlinks the path; the worker (runtime/start.mjs) parses the payload into
 // globalThis.__piDeskBrokeredAgentFiles and closes the fd, so no child process can inherit it.
 //
-// A consumer that needs the bytes as a FILE (ModelRuntime modelsPath, the MCP config reader)
-// materializes the brokered content under <agentDir>/pi-web/sandbox-broker/ - a path the
-// profile allows to be written and read. The real credential files stay OS-denied; this copy
-// carries exactly the brokered content and nothing else.
+// The brokered copies live under <agentDir>/pi-web/sandbox-broker/: the TRUSTED LAUNCHER
+// writes them at spawn, outside the sandbox, from the same snapshot it brokers over the fd
+// (lib/sandbox/launch.mjs materializeBrokerSnapshotFiles). The worker profile allows READING
+// that directory and denies every write (create/data/unlink), so a sandboxed process can load
+// the credentials it was given but can never create, modify, truncate, replace, delete, or
+// add broker state. The real credential files stay OS-denied; the copies carry exactly the
+// brokered content and nothing else.
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -45,25 +48,33 @@ const BROKER_FILE_NAMES: Record<string, string> = {
 };
 
 /**
- * Write the brokered content for the key into the sandbox-readable broker copy and return its
- * path, or null when this process holds no brokered content for that key (an unsandboxed
- * process: callers fall back to the real agent-dir file).
+ * The path of the broker copy for the key, or null when this process has no brokered
+ * content for it (an unsandboxed process: callers fall back to the real agent-dir file).
+ *
+ * Under the strict sandbox the broker directory is write-denied to the worker, and the
+ * host launcher has already written the copy at spawn: an existing copy is returned as
+ * is, never rewritten (rewriting an existing file is the EPERM that killed new-session
+ * initialization), and a missing copy is null - fail closed, never a write attempt.
+ * Only an unsandboxed process that holds an in-memory snapshot (development, tests)
+ * writes a copy itself, and only when none exists.
  */
 export function materializeBrokeredFile(agentDir: string, key: keyof BrokeredAgentFiles): string | null {
   const brokered = getBrokeredAgentFiles();
   if (!brokered) return null;
+  const dir = join(agentDir, BROKER_SUBDIR);
+  const filePath = join(dir, BROKER_FILE_NAMES[key]);
+  if (existsSync(filePath)) return filePath;
+  if (process.env.PI_DESK_SANDBOX === "strict") return null;
   // An absent file in the host snapshot is still an explicit empty file for the
   // sandboxed SDK. Returning null here would make the SDK fall back to the real
   // ~/.pi/agent path, which Seatbelt correctly denies.
   const content = brokered[key] ?? {};
-  const dir = join(agentDir, BROKER_SUBDIR);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const filePath = join(dir, BROKER_FILE_NAMES[key]);
   writeFileSync(filePath, JSON.stringify(content), { mode: 0o600 });
   return filePath;
 }
 
-/** The broker copy path already on disk (written by the worker), else null. */
+/** The broker copy path already on disk (written by the trusted launcher), else null. */
 export function existingBrokeredFile(agentDir: string, key: keyof BrokeredAgentFiles): string | null {
   const path = join(agentDir, BROKER_SUBDIR, BROKER_FILE_NAMES[key]);
   return existsSync(path) ? path : null;

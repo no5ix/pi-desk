@@ -89,9 +89,11 @@ export async function createModelRuntimeWithExtensions(
  } { 
    const brokered = getBrokeredAgentFiles();
    if (brokered) {
-     // The runtime worker materializes the host snapshot before starting its
-     // gateway. Next.js is a descendant under the same Seatbelt profile, but it
-     // has no broker fd of its own, so it consumes those shared safe copies.
+     // The trusted launcher wrote the broker copies at spawn
+     // (materializeBrokerSnapshotFiles); this worker only reads them - the broker
+     // directory is write-denied to every sandboxed process. Next.js is a descendant
+     // under the same Seatbelt profile, and it has no broker fd of its own, so it
+     // consumes those same host-written copies.
      const authPath = materializeBrokeredFile(agentDir, "auth_json");
      const modelsPath = materializeBrokeredFile(agentDir, "models_json");
      if (!authPath || !modelsPath) throw new Error("brokered model configuration is unavailable");

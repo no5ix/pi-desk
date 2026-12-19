@@ -34,7 +34,7 @@ import { fileURLToPath } from "node:url";
 
 import { formatInstallStamp, installStampDrift, isInstallDriftActionable, readInstallStamp } from "../lib/runtime-install-stamp.mjs";
 import { formatBytes, formatDuration, memoryEnvSummary } from "../lib/runtime-memory-settings.mjs";
-import { buildWorkerPlan, openCredentialSnapshot, readWorkerSandboxStatus } from "../lib/sandbox/launch.mjs";
+import { buildWorkerPlan, materializeBrokerSnapshotFiles, openCredentialSnapshot, readWorkerSandboxStatus } from "../lib/sandbox/launch.mjs";
 import { BROKERED_AGENT_FILES, SANDBOX_ENV, SANDBOX_MODE_STRICT, expandHome } from "../lib/sandbox/core.mjs";
 
 export const RUNTIME_SUBDIR = "pi-desk";
@@ -381,6 +381,29 @@ export function spawnRuntimeWorker({ cwd, env = process.env, stdio, detached = f
     snap = openCredentialSnapshot(sandboxAgentDir(env));
   } catch {
     snap = null;
+  }
+  if (snap) {
+    // The brokered copies under <agentDir>/pi-web/sandbox-broker/ are minted HERE,
+    // by the trusted host outside the sandbox, from the same snapshot that travels
+    // on the fd. Inside the sandbox the broker directory is write-denied by design
+    // (the worker only reads its copies), so any code path that needs the bytes as
+    // a file - ModelRuntime authPath/modelsPath, the MCP config reader - must find
+    // host-written files, and a strict worker must never write there itself. A copy
+    // that cannot be written is a strict worker that can never initialize a model
+    // runtime: fail closed, never spawn one.
+    try {
+      materializeBrokerSnapshotFiles(sandboxAgentDir(env), snap.parts);
+    } catch (error) {
+      try { closeSync(snap.fd); } catch {}
+      try { closeSync(childProfileBootstrapFd); } catch {}
+      try { rmSync(plan.plan.childProfileDir, { recursive: true, force: true }); } catch {}
+      try { rmSync(plan.plan.gitHookDir, { recursive: true, force: true }); } catch {}
+      return {
+        ok: false,
+        reason: "cannot materialize the brokered configuration: " + (error instanceof Error ? error.message : String(error)),
+        status: plan.status,
+      };
+    }
   }
   const spawnStdio = [...plan.plan.stdio];
   while (spawnStdio.length < BROKER_FD_SLOT) spawnStdio.push("ignore");
