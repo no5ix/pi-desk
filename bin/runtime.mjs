@@ -350,6 +350,13 @@ export function spawnRuntimeWorker({ cwd, env = process.env, stdio, detached = f
     const child = spawn(process.execPath, START_ARGS, { cwd, env: runtimeEnv, stdio, detached });
     return { ok: true, child, sandboxed: false };
   }
+  if (plan.status && plan.status.inheritedContainer) {
+    const probe = plan.status.inheritedContainerProbe ?? {};
+    console.warn("[pi-web] sandbox: the launcher itself cannot write atomic temps in the agent dir ("
+      + String(probe.code ?? "unknown")
+      + "): this launcher runs inside a sandbox container, and the strict worker inherits it — the worker's own profile cannot widen what the parent denies."
+      + " Restart the app from a normal terminal after `npm run dev:stop`.");
+  }
   let childProfileBootstrapFd;
   const childProfileBootstrapPath = join(plan.plan.childProfileDir, "launcher-bootstrap.json");
   try {
