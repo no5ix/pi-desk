@@ -318,8 +318,9 @@ the effective executor policy.
   per-worktree gitdir but share objects, refs, and config in the common gitdir.
 - **Git command policy**: ordinary built-in Git commands are available through the broker.
   Repository redirection options, aliases/external subcommands, unsafe executable Git config,
-  low-level ref/object maintenance, force pushes, forced refspecs, remote deletion, and
-  `--no-verify` are rejected. The host forces the existing read-only `pre-push` hook path;
+  low-level ref/object maintenance, direct `send-pack`/ `fast-import`, force pushes and
+  refspecs, remote deletion, force branch/tag rewrites, reflog destruction, host-owned worktree
+  mutations, command-executing modes, and `--no-verify` are rejected. The host forces the existing read-only `pre-push` hook path;
   that hook permits branch/tag creation and fast-forward branch updates, but rejects remote
   ref deletion, tag replacement, and non-fast-forward updates. Worktree add/remove/move/prune
   remain host-owned operations. Git's system/global config and credential helpers are not
