@@ -316,11 +316,25 @@ the effective executor policy.
     `git-command` frame was answered by a *foreign* session's own broker with that session's
     cwd-check error, which means a cwd inside the victim's workspace would have run Git there
     under the victim's metadata allowance. The barrier is therefore a per-generation bearer token
-    (`gitToken`, `lib/sandbox/git-broker-auth.mjs`), minted by the launcher, held only in the
-    owning session's executor environment and forwarded to its Bash children, compared in constant
-    time, and required on every command; a missing or mismatched token is refused before any Git
-    process starts. The token never enters a worker-readable path — the host registry record and
-    the launcher integration test are its only other holders. The worker/executor profile denies writes
+    (`gitToken`, `lib/sandbox/git-broker-auth.mjs`), minted by the launcher and required on every
+    command; a missing, mismatched, stale-generation, or foreign session's token is refused before
+    any Git process starts, and the launcher integration test proves — by a child census of the
+    launcher process — that a refused frame spawns nothing at all.
+  - **The bearer's visibility, stated exactly.** The token exists in the launcher's session record
+    (the broker's comparison point) and in the executor process environment, and the executor
+    **forwards `PI_DESK_GIT_COMMAND_TOKEN` into every Bash child** so the PATH shim can present it:
+    the token is readable to any command running inside the owning session (plain shell expansion;
+    the integration test reads live bearers this way on purpose). It is not a secret from the
+    owning session, and it is deliberately kept out of everything else — the `executor-launched`
+    response carries no `gitToken`, the runtime registry never holds it, and it is written to no
+    file. What keeps a *foreign* session from taking it is OS process-env privacy, not Seatbelt:
+    measured on macOS 27.3 from inside a real session sandbox, sysctl `KERN_PROCARGS2` (the
+    interface `ps eww` uses) returns argc and the execfile with argv and env **redacted for every
+    pid, same-uid included**. The harness asserts exactly that: a sandboxed session-A process runs
+    the raw `KERN_PROCARGS2` probe and `ps eww` against a live Bash child of session B and must
+    not see B's bearer. If a future macOS starts exposing cross-process env again, that test fails
+    and the fix is OS peer credentials on the broker (`getpeereid` plus the launcher's registered
+    session-pid ancestry) — never a relaxation of this sentence. The worker/executor profile denies writes
   to the entire `.git` directory (and to a linked worktree's `.git` pointer file) and denies
   direct execution of Git binaries/helpers; only the trusted PATH shim is executable. Only the brokered Git process receives a
   write allowance for the host-verified common Git directory; it remains confined to the

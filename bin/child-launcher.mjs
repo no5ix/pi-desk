@@ -195,8 +195,22 @@ function launchSessionExecutor(socket, message, connection) {
   // socket path is not by itself proof of ownership: measured, a process in one
   // strict session connected to two other live sessions' broker sockets after
   // listing /tmp/pi/sessions (whose directories and socket names are readable by
-  // design). The token is the only thing a foreign session cannot obtain, so the
-  // broker requires it on every command and compares it in constant time.
+  // design). The broker therefore requires this bearer on every command and
+  // compares it in constant time.
+  //
+  // Visibility, stated exactly (the launcher integration test asserts each half):
+  //  - The owning session sees it: it is in the executor's environment and every
+  //    Bash child inherits it, so a command in the owning session can print it.
+  //  - A foreign strict session must not be able to read it out of the owning
+  //    session's process environment. Measured on macOS 27.3, KERN_PROCARGS2
+  //    (what `ps eww` reads) returns argc + execfile with argv and env redacted
+  //    for every pid, same-uid included; the session profile is allow-default,
+  //    so this redaction is the kernel's own privacy policy, not Seatbelt's.
+  //    The token is written to no file and is carried in no launch response.
+  //  - Consequence: the bearer's strength is bounded by the OS's process-env
+  //    privacy. If a macOS version ever returns real env strings cross-process,
+  //    the harness's env-inspection test fails loudly and the broker must add
+  //    OS peer credentials (getpeereid + registered session pid ancestry).
   const gitToken = randomBytes(32).toString("hex");
   let tokenFd;
   let child;
@@ -280,7 +294,12 @@ function launchSessionExecutor(socket, message, connection) {
   const announceReady = () => {
     if (announced || !executorReady || !gitServerReady) return;
     announced = true;
-    writeFrame(socket, { type: "executor-launched", sessionId, execSocket, token: execToken, sessionCapability, profilePath, tempDir, gitSocketPath, gitToken });
+    // The gitToken is deliberately NOT part of this frame: the runtime registry
+    // has no use for it (it authenticates the executor with `token` only), and
+    // the bearer belongs in exactly two places - the launcher's session record
+    // (the broker's comparison point) and the executor's environment (the shim's
+    // source). Every extra holder is extra copy that can leak.
+    writeFrame(socket, { type: "executor-launched", sessionId, execSocket, token: execToken, sessionCapability, profilePath, tempDir, gitSocketPath });
   };
   gitServer.once("error", (error) => {
     if (!announced) {
