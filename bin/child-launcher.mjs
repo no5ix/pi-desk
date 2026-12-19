@@ -70,12 +70,12 @@ if (canonicalRoots.length === 0) {
   process.stderr.write("pi-desk child launcher: no approved project roots\n");
   process.exit(70);
 }
-// Roots a per-session executor may be granted: the worker's approved project
-// roots plus the Settings -> Permissions writable roots baked into the worker
-// plan at startup. A session context whose roots fall outside this set is
-// REFUSED: the session layer may only narrow the worker's own reach, never
-// widen it. (Newly configured writable roots take effect at the next worker
-// start, the same moment the worker profile itself changes.)
+// Roots a per-session executor may be granted: the active project's discovered
+// worktrees, explicitly approved session-workspace ceilings, and Settings ->
+// Permissions writable roots baked into the worker plan at startup. Approved
+// session roots are only a ceiling: buildSessionSecurityContext still grants
+// the executor its own workspace plus its own writableRoots. A session context
+// outside this set is REFUSED, never dynamically widened from worker input.
 const extraAllowedRoots = (() => {
   try { return JSON.parse(extraRootsText || "[]"); } catch { return []; }
 })().map((root) => {
