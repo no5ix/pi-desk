@@ -376,7 +376,10 @@ function resolveGitExecutablePath() {
   try {
     const selected = execFileSync("/usr/bin/xcrun", ["--find", "git"], {
       encoding: "utf8", stdio: "pipe", timeout: 5000,
-      env: { PATH: "/usr/bin:/bin:/usr/sbin:/sbin", DEVELOPER_DIR: process.env.DEVELOPER_DIR || "" },
+      env: {
+        PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
+        ...(process.env.DEVELOPER_DIR ? { DEVELOPER_DIR: process.env.DEVELOPER_DIR } : {}),
+      },
     }).trim();
     if (selected && path.isAbsolute(selected) && existsSync(selected)) return realpathSync(selected);
   } catch {}
