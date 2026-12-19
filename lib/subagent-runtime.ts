@@ -41,6 +41,7 @@ import { appendSubagentInputFiles, loadSubagentInputFiles, subagentInputLimits }
 import { projectTrustReloadOptions } from "./project-trust";
 import { createSubagentCodemodeExtension, createSubagentMcpExtensions } from "./builtin-extensions";
 import { createProjectCommandBashExtension } from "./project-command-env";
+import { createSessionSandboxToolDefinitions } from "./sandbox/session-tools";
 import type { McpHost } from "./mcp-host";
 import { createSubagentMcpPolicyExtension, isReadOnlySelection, isWriteCapableTool } from "./mcp-read-only-policy";
 import { readSessionToolSelection } from "./session-tool-selection";
@@ -968,12 +969,27 @@ export function createSubagentController(
         throw new Error(`Invalid subagent thinking level: ${thinking}`);
       }
       const parentModel = parent.inner.model as ReturnType<ModelRuntime["getModel"]>;
+      // Subagents share the owning worker's OS permissions (Option A). Replace
+      // their SDK-local filesystem and Bash tools with the same executor relay
+      // used by the parent session; otherwise direct SDK fs calls are denied by
+      // the shared runtime profile, even for the parent's own workspace.
+      const sandboxCustomTools = process.env.PI_DESK_SANDBOX === "strict"
+        ? createSessionSandboxToolDefinitions({
+            ownerSessionId: parentSessionId,
+            cwd: childCwd,
+            bashOptions: {
+              commandPrefix: settingsManager.getShellCommandPrefix(),
+              shellPath: settingsManager.getShellPath(),
+            },
+          })
+        : undefined;
       const { session: inner } = await createAgentSessionFromServices({
         services,
         sessionManager,
         model: (callModel ?? profileModel)?.model ?? parentModel,
         ...(thinking ? { thinkingLevel: thinking as ThinkingLevel } : {}),
         ...subagentToolOptions({ tools: activeTools, allExtensionTools, mcp: mcpEnabled }),
+        ...(sandboxCustomTools && sandboxCustomTools.length > 0 ? { customTools: sandboxCustomTools } : {}),
       });
       persistChildSession(sessionManager);
       skillsBinding.setActiveToolsGetter(() => inner.getActiveToolNames());

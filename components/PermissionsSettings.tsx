@@ -6,10 +6,11 @@ import { readJsonOrThrow } from "@/lib/fetch-json";
 interface PermissionSettings {
   mode: "off" | "strict";
   writableRoots: string[];
+  approvedSessionRoots: string[];
   denyRead: string[];
 }
 
-const DEFAULT_SETTINGS: PermissionSettings = { mode: "off", writableRoots: [], denyRead: [] };
+const DEFAULT_SETTINGS: PermissionSettings = { mode: "off", writableRoots: [], approvedSessionRoots: [], denyRead: [] };
 
 function pathsFromText(value: string): string[] {
   return [...new Set(value.split("\n").map((item) => item.trim()).filter(Boolean))];
@@ -18,6 +19,7 @@ function pathsFromText(value: string): string[] {
 export function PermissionsSettings() {
   const [settings, setSettings] = useState<PermissionSettings>(DEFAULT_SETTINGS);
   const [writableText, setWritableText] = useState("");
+  const [approvedSessionRootsText, setApprovedSessionRootsText] = useState("");
   const [denyReadText, setDenyReadText] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -32,6 +34,7 @@ export function PermissionsSettings() {
         if (cancelled) return;
         setSettings(value);
         setWritableText(value.writableRoots.join("\n"));
+        setApprovedSessionRootsText((value.approvedSessionRoots ?? []).join("\n"));
         setDenyReadText(value.denyRead.join("\n"));
       })
       .catch((cause) => { if (!cancelled) setError(cause instanceof Error ? cause.message : String(cause)); })
@@ -47,6 +50,7 @@ export function PermissionsSettings() {
       const next = {
         mode: settings.mode,
         writableRoots: pathsFromText(writableText),
+        approvedSessionRoots: pathsFromText(approvedSessionRootsText),
         denyRead: pathsFromText(denyReadText),
       };
       const response = await fetch("/api/sandbox/permissions", {
@@ -57,6 +61,7 @@ export function PermissionsSettings() {
       const value = await readJsonOrThrow<PermissionSettings>(response);
       setSettings(value);
       setWritableText(value.writableRoots.join("\n"));
+      setApprovedSessionRootsText((value.approvedSessionRoots ?? []).join("\n"));
       setDenyReadText(value.denyRead.join("\n"));
       setSaved(true);
     } catch (cause) {
@@ -100,6 +105,18 @@ export function PermissionsSettings() {
           onChange={(event) => setWritableText(event.target.value)}
           placeholder="/path/to/another/workspace"
         />
+        <label className="settings-permissions-field-label" htmlFor="permissions-approved-session-roots">Approved session workspace roots</label>
+        <textarea
+          id="permissions-approved-session-roots"
+          className="settings-permissions-textarea"
+          rows={5}
+          spellCheck={false}
+          value={approvedSessionRootsText}
+          disabled={loading || saving}
+          onChange={(event) => setApprovedSessionRootsText(event.target.value)}
+          placeholder="/Users/you/Documents/github"
+        />
+        <p className="settings-permissions-description">These paths only authorize a session to use a workspace beneath them. They do not grant other sessions write access. Each session still receives only its own workspace. Changes require a runtime restart.</p>
         <label className="settings-permissions-field-label" htmlFor="permissions-deny-read">Additional denied read paths</label>
         <textarea
           id="permissions-deny-read"
