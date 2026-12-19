@@ -307,8 +307,7 @@ the effective executor policy.
   Bash's PATH. The shim sends the argv vector and current directory over a private, generation-specific Unix
   socket inside that session's 0700 scratch directory; other sessions cannot connect under
   their Seatbelt profiles, and no Git broker bearer token is exposed to the worker. The socket
-  is host-owned and cannot be unlinked or replaced by the worker. The host validates the request
-  in `bin/child-launcher.mjs`; the host validates the request and runs the real Git binary
+  is host-owned and cannot be unlinked or replaced by the worker. The host validates the request in `bin/child-launcher.mjs` and runs the real Git binary
   under a separate per-session Seatbelt profile. The worker/executor profile denies writes
   to the entire `.git` directory (and to a linked worktree's `.git` pointer file) and denies
   direct execution of Git binaries/helpers; only the trusted PATH shim is executable. Only the brokered Git process receives a
@@ -318,7 +317,7 @@ the effective executor policy.
   per-worktree gitdir but share objects, refs, and config in the common gitdir.
 - **Git command policy**: ordinary built-in Git commands are available through the broker.
   Repository redirection options, aliases/external subcommands, unsafe executable Git config,
-  low-level ref/object maintenance, direct `send-pack`/ `fast-import`, force pushes and
+  low-level ref/object maintenance, direct `send-pack`/`fast-import`, force pushes and
   refspecs, remote deletion, force branch/tag rewrites, reflog destruction, host-owned worktree
   mutations, command-executing modes, and `--no-verify` are rejected. The host forces the existing read-only `pre-push` hook path;
   that hook permits branch/tag creation and fast-forward branch updates, but rejects remote
