@@ -454,11 +454,6 @@ export function spawnRuntimeWorker({ cwd, env = process.env, stdio, detached = f
       plan.plan.childProfileDir,
       plan.plan.childProfilePath,
       plan.plan.gitHookDir,
-      // Per-session executors may only be granted roots the worker plan already
-      // knows: the project roots (argv 3) plus the Settings -> Permissions
-      // writable roots (argv 7). Neither list appears in the runtime's own
-      // profile: project writes belong to per-session executors only.
-      JSON.stringify(plan.plan.sessionExtraRoots ?? []),
       plan.plan.scratch,
     ], {
       cwd,
