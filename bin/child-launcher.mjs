@@ -223,18 +223,34 @@ function launchSessionExecutor(socket, message, connection) {
   // worker death via the monitor, launcher signal shutdown) terminates the
   // executor process group - which owns every shell process of that session.
   const launchChild = child;
+  let executorReady = false;
+  let startupStderr = "";
   launchChild.stdout?.on("data", (chunk) => {
     const text = String(chunk);
-    if (text.includes("pi-desk session executor ready")) {
+    if (!executorReady && text.includes("pi-desk session executor ready")) {
+      executorReady = true;
       writeFrame(socket, { type: "executor-launched", sessionId, execSocket, token: execToken, sessionCapability, profilePath, tempDir });
     }
     process.stdout.write("[session-executor " + sessionId + "] " + text);
   });
   launchChild.stderr?.on("data", (chunk) => {
-    process.stderr.write("[session-executor " + sessionId + "] " + String(chunk));
+    const text = String(chunk);
+    if (!executorReady) startupStderr = (startupStderr + text).slice(-8192);
+    process.stderr.write("[session-executor " + sessionId + "] " + text);
   });
   launchChild.once("error", (error) => {
-    writeFrame(socket, { type: "error", message: "session executor: " + error.message });
+    if (!executorReady) writeFrame(socket, { type: "error", message: "session executor: " + error.message });
+  });
+  launchChild.once("exit", (code, signal) => {
+    if (!executorReady) {
+      const detail = startupStderr.trim();
+      writeFrame(socket, {
+        type: "error",
+        message: "session executor exited before becoming ready ("
+          + (signal ? "signal " + signal : "exit " + String(code)) + ")"
+          + (detail ? ": " + detail : ""),
+      });
+    }
   });
   // Hand the executor to the connection's own child lifecycle: lease close,
   // the worker-death monitor, and exit finalization all apply to it.
