@@ -43,7 +43,7 @@ import { projectTrustReloadOptions } from "./project-trust";
 import { createSubagentCodemodeExtension, createSubagentMcpExtensions } from "./builtin-extensions";
 import { createProjectCommandBashExtension } from "./project-command-env";
 import { createSessionSandboxToolDefinitions } from "./sandbox/session-tools";
-import { getSessionExecutorRegistry } from "./sandbox/session-executor-registry.mjs";
+import { getSessionExecutorRegistry, performSessionWorktreeOperation } from "./sandbox/session-executor-registry.mjs";
 import { readPermissionSettings } from "./sandbox/core.mjs";
 import type { McpHost } from "./mcp-host";
 import { createSubagentMcpPolicyExtension, isReadOnlySelection, isWriteCapableTool } from "./mcp-read-only-policy";
@@ -52,7 +52,6 @@ import { resolveShellTools } from "./powershell-settings";
 import { isBuiltInSubagentsEnabled, readSubagentSettings } from "./subagent-settings";
 import { markSubagentReportRun } from "./subagent-report-runs";
 import { SubagentQueue } from "./subagent-queue";
-import { performSessionWorktreeOperation } from "./sandbox/session-executor-registry.mjs";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
@@ -1162,7 +1161,7 @@ export function createSubagentController(
         if (stored.run.status !== "queued") return;
         try {
           const result: SubagentRunInfo = { ...initialRun, status: "aborted", completedAt: new Date().toISOString() };
-          const cleanupError = await cleanupWorktree(parent.cwd, isolatedWorktree);
+          const cleanupError = await cleanupWorktree(parentSessionId, isolatedWorktree);
           const finalResult = recordResult(sessionManager, cleanupError ? { ...result, worktreeCleanupError: cleanupError } : result);
           stored.run = finalResult;
           request.onUpdate?.(finalResult);
