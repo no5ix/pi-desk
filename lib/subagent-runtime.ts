@@ -746,7 +746,6 @@ function persistChildSession(sessionManager: SessionManager): void {
 
 async function cleanupWorktree(
   sessionId: string,
-  parentCwd: string,
   worktree: { path: string; branch: string } | undefined,
 ): Promise<string | undefined> {
   if (!worktree) return undefined;
@@ -1090,7 +1089,7 @@ export function createSubagentController(
         // Reached only when the abort fires while the run is being queued, before `cancelQueued`
         // is set; a run aborted later in the queue ends in `finishQueuedAbort`.
         if (stored.abortRequested) {
-          const cleanupError = await cleanupWorktree(parentSessionId, parent.cwd, isolatedWorktree);
+          const cleanupError = await cleanupWorktree(parentSessionId, isolatedWorktree);
           const result = recordResult(sessionManager, {
             ...initialRun,
             status: "aborted",
@@ -1142,7 +1141,7 @@ export function createSubagentController(
           request.signal?.removeEventListener("abort", handleParentAbort);
         }
 
-        const cleanupError = await cleanupWorktree(parent.cwd, isolatedWorktree);
+        const cleanupError = await cleanupWorktree(parentSessionId, isolatedWorktree);
         if (cleanupError) result = { ...result, worktreeCleanupError: cleanupError };
         result = recordResult(sessionManager, result);
         stored.run = result;
