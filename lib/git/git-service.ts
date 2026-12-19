@@ -1479,10 +1479,9 @@ export class GitService {
       this.invalidateCache();
       const headCommit = await target.service.headShortHash().catch(() => null);
       const upstream = await target.service.getUpstreamBranch().catch(() => null);
-      // The clean pair leaves the branch's upstream in sync: the rebase rewrote it,
-      // so the push that fits is --force-with-lease over the remote's lease, run in
-      // the checkout that owns the branch. A rejected push is the operation's news,
-      // carried back on the outcome — the rebase itself did finish.
+      // The rebase rewrote history, so publishing it would require a force push.
+      // The Git safety policy blocks that follow-up; carry the reason back while
+      // preserving the successful local rebase outcome.
       const push = await target.service.pushAfterCleanOperation(branchToCheckout, true);
       return {
         status: "rebased",
