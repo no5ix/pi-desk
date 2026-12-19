@@ -232,9 +232,11 @@ immutable session context host-side and refuses any root outside the approved wo
 
 - **Immutable context** (`lib/sandbox/session-context.mjs`): the canonicalized workspace,
   Settings `writableRoots` / `denyRead`, a private temp dir `/tmp/pi/sessions/<id>` (0700,
-  owner-checked, the process `TMPDIR`), the read/write denials for every **foreign** session
-  root (the base worker profile allows all discovered project roots; the session layer revokes
-  writes to the other sessions' roots and denies their reads), and the project deny set.
+  owner-checked, the process `TMPDIR`), write denials for every **foreign** session root
+  (the base worker profile allows all discovered project roots; the session layer revokes writes
+  to the other sessions' roots while reads remain open by design), a write-only denial for the
+  shared `~/.pi/agent/sessions` tree (SDK persistence stays readable but executor writes are
+  blocked), and the project deny set.
   SBPL is deny-priority for file operations, so allowances never override these denials.
 - **Tool relay** (`lib/sandbox/session-tools.ts`): `read`, `write`, `edit`, `grep`, `find`,
   `ls` are pi's own tool definitions whose execution moves whole-call to the owning session's
