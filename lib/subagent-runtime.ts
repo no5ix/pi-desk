@@ -743,13 +743,32 @@ function persistChildSession(sessionManager: SessionManager): void {
   sessionManager.setSessionFile(sessionFile);
 }
 
+async function createSubagentWorktree(
+  sessionId: string,
+  parentCwd: string,
+  branch: string,
+): Promise<{ path: string; branch: string }> {
+  return process.env.PI_DESK_SANDBOX === "strict"
+    ? performSessionWorktreeOperation(sessionId, "create", { branch })
+    : addWorktree(parentCwd, branch);
+}
+
+async function removeSubagentWorktree(sessionId: string, parentCwd: string, worktreePath: string): Promise<void> {
+  if (process.env.PI_DESK_SANDBOX === "strict") {
+    await performSessionWorktreeOperation(sessionId, "remove", { path: worktreePath });
+  } else {
+    await removeWorktree(parentCwd, worktreePath);
+  }
+}
+
 async function cleanupWorktree(
   sessionId: string,
+  parentCwd: string,
   worktree: { path: string; branch: string } | undefined,
 ): Promise<string | undefined> {
   if (!worktree) return undefined;
   try {
-    await performSessionWorktreeOperation(sessionId, "remove", { path: worktree.path });
+    await removeSubagentWorktree(sessionId, parentCwd, worktree.path);
     return undefined;
   } catch (error) {
     return `Worktree retained at ${worktree.path}: ${errorMessage(error)}`;
@@ -848,7 +867,7 @@ export function createSubagentController(
         expectedSubagentModel(parentModelRuntime, request.model, profile.model, parent.inner.model),
       ));
       if (isolation === "worktree") {
-        isolatedWorktree = await performSessionWorktreeOperation(parentSessionId, "create", { branch: `pi-web-agent-${randomUUID()}` });
+        isolatedWorktree = await createSubagentWorktree(parentSessionId, parent.cwd, `pi-web-agent-${randomUUID()}`);
       }
       const childCwd = isolatedWorktree?.path ?? parent.cwd;
       const inheritContext = profile.inheritContext;
@@ -1088,7 +1107,7 @@ export function createSubagentController(
         // Reached only when the abort fires while the run is being queued, before `cancelQueued`
         // is set; a run aborted later in the queue ends in `finishQueuedAbort`.
         if (stored.abortRequested) {
-          const cleanupError = await cleanupWorktree(parentSessionId, isolatedWorktree);
+          const cleanupError = await cleanupWorktree(parentSessionId, parent.cwd, isolatedWorktree);
           const result = recordResult(sessionManager, {
             ...initialRun,
             status: "aborted",
@@ -1203,7 +1222,7 @@ export function createSubagentController(
       return { run: stored.run, completion: stored.completion };
     } catch (error) {
       if (isolatedWorktree) {
-        try { await performSessionWorktreeOperation(parentSessionId, "remove", { path: isolatedWorktree.path }); } catch { /* preserve setup failure and avoid force deletion */ }
+        try { await removeSubagentWorktree(parentSessionId, parent.cwd, isolatedWorktree.path); } catch { /* preserve setup failure and avoid force deletion */ }
       }
       throw error;
     }
