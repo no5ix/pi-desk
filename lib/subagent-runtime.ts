@@ -1009,7 +1009,12 @@ export function createSubagentController(
       // different session's executor.
       const parentEntries = parent.inner.sessionManager.getEntries() as unknown as SessionEntry[];
       const sandboxOwnerSessionId = readSubagentParentSessionId(parentEntries) ?? parentSessionId;
-      const sandboxOwner = dependencies.getSession(sandboxOwnerSessionId) ?? parent;
+      const sandboxOwner = sandboxOwnerSessionId === parentSessionId
+        ? parent
+        : dependencies.getSession(sandboxOwnerSessionId);
+      if (!sandboxOwner?.isAlive()) {
+        throw new Error("The owning worker session is no longer available for the subagent sandbox");
+      }
       // Replace SDK-local fs/Bash tools with relays to the owning worker's
       // executor. If this child has an isolated worktree, register that path as
       // an additional root on the same owner executor (the launcher independently
