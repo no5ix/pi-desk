@@ -85,6 +85,7 @@ export type McpTestInternals = Pick<
   | "McpOAuthCredentialStore"
   | "createDefaultTransport"
   | "StdioTransport"
+  | "JsonRpcLineReader"
   | "getConfigValueEnvVarNames"
   | "isCommandConfigValue"
   | "getMcpToolExposure"
