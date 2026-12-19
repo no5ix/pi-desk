@@ -173,6 +173,7 @@ import type { PendingComposerMessage } from "./composer-queue-types";
 import { isThinkingLevel } from "./thinking-levels.ts";
 import {
   backgroundTasksLoaderOptions,
+  createSessionScopedBackgroundTasksExtension,
   resolveBackgroundTasksExtension,
   withBackgroundTasksDedupe,
 } from "./background-tasks/extension";
@@ -6430,6 +6431,15 @@ export async function startRpcSession(
       : resolveBackgroundTasksExtension(process.env, sessionCwd);
     const backgroundTasksEventBus = backgroundTasksSource.entryPath ? createEventBus() : undefined;
     const backgroundTasksOptions = backgroundTasksLoaderOptions(backgroundTasksSource);
+    // Starting the owning session's persistent executor also registers its opaque
+    // child capability with the trusted launcher. Background-task children then use
+    // that exact immutable session profile rather than the broad shared runtime one.
+    const sessionCapability = sessionSandbox && backgroundTasksSource.entryPath
+      ? await sessionSandbox.registry.getSessionCapability(sessionSandbox.ownerSessionId)
+      : undefined;
+    const sessionBackgroundTasksExtension = sessionCapability && backgroundTasksSource.entryPath
+      ? createSessionScopedBackgroundTasksExtension(backgroundTasksSource.entryPath, sessionCapability)
+      : undefined;
     const services = await createAgentSessionServices({
       cwd: sessionCwd,
       agentDir,
@@ -6505,6 +6515,7 @@ export async function startRpcSession(
               createReadOnlyMcpPolicyExtension(),
               createArtifactGuideExtension(),
               createUnparsedToolCallExtension(),
+              ...(sessionBackgroundTasksExtension ? [sessionBackgroundTasksExtension] : []),
               ...(!isSupervisorEvaluator
                 ? [
                     createProjectCommandBashExtension({
@@ -6522,7 +6533,7 @@ export async function startRpcSession(
             extensionsOverride: withBackgroundTasksDedupe((base) => isSupervisorEvaluator
               ? withoutAgentDelegation(base, CHAT_DELEGATION_TOOL_NAMES)
               : preferUserBashExtension(preferPiWebSubagentExtension(base))),
-            ...(backgroundTasksOptions.additionalExtensionPaths
+            ...(!sessionBackgroundTasksExtension && backgroundTasksOptions.additionalExtensionPaths
               ? { additionalExtensionPaths: backgroundTasksOptions.additionalExtensionPaths }
               : {}),
             ...(backgroundTasksEventBus ? { eventBus: backgroundTasksEventBus } : {}),

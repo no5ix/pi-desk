@@ -13,13 +13,17 @@
 import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { basename, dirname, extname, isAbsolute, join, resolve } from "node:path";
-import type { Extension, LoadExtensionsResult } from "@earendil-works/pi-coding-agent";
+import { pathToFileURL } from "node:url";
+import type { Extension, ExtensionAPI, InlineExtension, LoadExtensionsResult } from "@earendil-works/pi-coding-agent";
+import type { BackgroundTaskRegistryOptions } from "../../packages/pi-background-tasks/src/core/registry.js";
+import { sandboxTaskChildSpawn } from "../sandbox/launch.mjs";
 
 export const BACKGROUND_TASKS_PACKAGE_NAME = "pi-background-tasks";
 /** The manifest entry that registers the task registry, the tools, the dock and the host interface. */
 export const BACKGROUND_TASKS_ENTRY_RELATIVE_PATH = "dist/extensions/background-tasks.js";
 /** The package's own name for that resource (`pi.extensions[].name` in its package.json). */
 export const BACKGROUND_TASKS_EXTENSION_RESOURCE_NAME = "background-tasks";
+export const SESSION_SCOPED_BACKGROUND_TASKS_EXTENSION_PATH = "<inline:pi-desk-session-background-tasks>";
 
 /** Set to `1`/`true` to keep the extension out of every session — the panel then says so. */
 export function isBackgroundTasksDisabled(env: NodeJS.ProcessEnv = process.env): boolean {
@@ -194,17 +198,44 @@ export function isPiDeskBundledBackgroundTasks(extension: Pick<Extension, "path"
 export function dedupeBackgroundTasksExtensions(base: LoadExtensionsResult): LoadExtensionsResult {
   const indexes: number[] = [];
   base.extensions.forEach((extension, index) => {
-    if (isBackgroundTasksExtension(extension)) indexes.push(index);
+    if (isBackgroundTasksExtension(extension) || extension.path === SESSION_SCOPED_BACKGROUND_TASKS_EXTENSION_PATH) indexes.push(index);
   });
   if (indexes.length <= 1) return base;
-  const keep = indexes
-    .map((index) => ({ index, extension: base.extensions[index] }))
-    .find((entry) => isPiDeskBundledBackgroundTasks(entry.extension))
-    ?? { index: indexes[0], extension: base.extensions[indexes[0]] };
+  const candidates = indexes.map((index) => ({ index, extension: base.extensions[index] }));
+  const keep = candidates.find((entry) => entry.extension.path === SESSION_SCOPED_BACKGROUND_TASKS_EXTENSION_PATH)
+    ?? candidates.find((entry) => isPiDeskBundledBackgroundTasks(entry.extension))
+    ?? candidates[0];
   const drop = new Set(indexes.filter((index) => index !== keep.index));
   return {
     ...base,
     extensions: base.extensions.filter((_, index) => !drop.has(index)),
+  };
+}
+
+/**
+ * Load Pi Desk's bundled task extension with child spawning bound to the owning
+ * worker session. The capability is delivered only to the trusted host launcher
+ * over a private fd by sandboxTaskChildSpawn; it is never placed in env or argv.
+ */
+export function createSessionScopedBackgroundTasksExtension(
+  entryPath: string,
+  sessionCapability: string,
+): InlineExtension {
+  type SessionSpawn = NonNullable<BackgroundTaskRegistryOptions["spawn"]>;
+  return {
+    name: "pi-desk-session-background-tasks",
+    hidden: true,
+    factory: async (pi) => {
+      const loaded = await import(pathToFileURL(entryPath).href) as {
+        default?: (api: ExtensionAPI, options?: { spawn?: SessionSpawn }) => Promise<void> | void;
+      };
+      if (typeof loaded.default !== "function") {
+        throw new Error("The bundled background-task extension has no callable default export.");
+      }
+      const spawn: SessionSpawn = (command, args, options) =>
+        sandboxTaskChildSpawn(command, args, { ...(options ?? {}), sessionCapability });
+      await loaded.default(pi, { spawn });
+    },
   };
 }
 

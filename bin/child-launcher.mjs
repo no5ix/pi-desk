@@ -154,6 +154,7 @@ function launchSessionExecutor(socket, message) {
     return;
   }
   const execToken = randomBytes(32).toString("hex");
+  const sessionCapability = randomBytes(32).toString("hex");
   let tokenFd;
   let child;
   try {
@@ -197,10 +198,11 @@ function launchSessionExecutor(socket, message) {
   // worker death via the monitor, launcher signal shutdown) terminates the
   // executor process group - which owns every shell process of that session.
   const launchChild = child;
+  sessionsByCapability.set(sessionCapability, { profilePath, roots: [...context.projectRoots], tempDir });
   launchChild.stdout?.on("data", (chunk) => {
     const text = String(chunk);
     if (text.includes("pi-desk session executor ready")) {
-      writeFrame(socket, { type: "executor-launched", sessionId, execSocket, token: execToken, profilePath, tempDir });
+      writeFrame(socket, { type: "executor-launched", sessionId, execSocket, token: execToken, profilePath, tempDir, sessionCapability });
     }
     process.stdout.write("[session-executor " + sessionId + "] " + text);
   });
@@ -215,6 +217,7 @@ function launchSessionExecutor(socket, message) {
   connection.adopt(launchChild);
   active.add(launchChild);
   connection.onExit(() => {
+    sessionsByCapability.delete(sessionCapability);
     try { unlinkSync(profilePath); } catch {}
     if (existsSync(execSocket)) { try { unlinkSync(execSocket); } catch {} }
   });
@@ -240,6 +243,7 @@ function cleanSessionTemp(socket, message) {
 try { if (existsSync(socketPath)) unlinkSync(socketPath); } catch {}
 const active = new Set();
 const lingeringGroups = new Set();
+const sessionsByCapability = new Map();
 function cleanupFiles() {
   try { unlinkSync(socketPath); } catch {}
   try { rmSync(canonicalChildProfileDir, { recursive: true, force: true }); } catch {}
@@ -478,14 +482,26 @@ function handle(socket) {
           socket.end();
           return;
         }
-        if (!canonicalRoots.some((root) => inside(root, cwd))) {
-          writeFrame(socket, { type: "error", message: "working directory is outside approved project roots" });
+        const session = typeof message.sessionCapability === "string" ? sessionsByCapability.get(message.sessionCapability) : null;
+        if (typeof message.sessionCapability === "string" && !session) {
+          writeFrame(socket, { type: "error", message: "unauthorized session execution capability" });
+          socket.end();
+          return;
+        }
+        const approvedRoots = session ? session.roots : canonicalRoots;
+        if (!approvedRoots.some((root) => inside(root, cwd))) {
+          writeFrame(socket, { type: "error", message: "working directory is outside approved session roots" });
           socket.end();
           return;
         }
         try {
           const childEnv = safeEnvironment(message.env, cwd);
-          child = spawn("/usr/bin/sandbox-exec", ["-f", canonicalProfilePath, message.command, ...message.args], {
+          if (session) {
+            childEnv.TMPDIR = session.tempDir;
+            childEnv.TMP = session.tempDir;
+            childEnv.TEMP = session.tempDir;
+          }
+          child = spawn("/usr/bin/sandbox-exec", ["-f", session ? session.profilePath : canonicalProfilePath, message.command, ...message.args], {
             cwd,
             env: childEnv,
             detached: true,
