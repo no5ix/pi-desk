@@ -1,4 +1,5 @@
 import net from "node:net";
+import { constants as fsConstants } from "node:fs";
 import { randomUUID } from "node:crypto";
 import {
   createEditToolDefinition,
@@ -157,11 +158,13 @@ export function createSessionFilesystemExtension(
       };
       const editOperations = {
         ...readOperations,
-        access: async (absolutePath: string) => { await bridge.request("access", { path: absolutePath, mode: "readwrite" }); },
+        access: async (absolutePath: string) => { await bridge.request("access", { path: absolutePath, mode: fsConstants.R_OK | fsConstants.W_OK }); },
         writeFile: writeOperations.writeFile,
       };
       const register = (definition: Parameters<typeof defineTool>[0]) => {
-        pi.registerTool(defineTool({ ...definition, defaultActive: false }));
+        // Preserve each built-in tool's normal activation behavior while replacing
+        // only its filesystem operations.
+        pi.registerTool(defineTool(definition));
       };
 
       register(createReadToolDefinition(bridge.cwd, { operations: readOperations }));
