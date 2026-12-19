@@ -35,7 +35,7 @@ import { fileURLToPath } from "node:url";
 import { formatInstallStamp, installStampDrift, isInstallDriftActionable, readInstallStamp } from "../lib/runtime-install-stamp.mjs";
 import { formatBytes, formatDuration, memoryEnvSummary } from "../lib/runtime-memory-settings.mjs";
 import { buildWorkerPlan, materializeBrokerSnapshotFiles, openCredentialSnapshot, readWorkerSandboxStatus } from "../lib/sandbox/launch.mjs";
-import { BROKERED_AGENT_FILES, SANDBOX_ENV, SANDBOX_MODE_STRICT, expandHome } from "../lib/sandbox/core.mjs";
+import { BROKERED_AGENT_FILES, SANDBOX_ENV, SANDBOX_MODE_STRICT, defaultHome, expandHome } from "../lib/sandbox/core.mjs";
 
 export const RUNTIME_SUBDIR = "pi-desk";
 export const RUNTIME_DIR_NAME = "runtime";
@@ -330,6 +330,27 @@ function workerSafeEnvironment(source) {
   return safe;
 }
 
+/**
+ * Environment for the trusted child launcher. The launcher builds every session
+ * executor's Seatbelt layer from process.env.PI_DESK_SANDBOX_AGENT_DIR
+ * (shared-session-storage denials, the agent-dir overlap check, broker delegate
+ * denials — bin/child-launcher.mjs reads that variable). workerSafeEnvironment
+ * alone never carries it: the variable is minted only in buildWorkerPlan's
+ * worker env, and the launcher is spawned from this process, not the worker.
+ * Without it the session layer silently lost every agent-dir protection
+ * (measured: an executor wrote into ~/.pi/agent/sessions).
+ */
+export function launcherEnvironment(env = process.env) {
+  return {
+    ...workerSafeEnvironment(env),
+    ...(typeof env.SSH_AUTH_SOCK === "string" && env.SSH_AUTH_SOCK ? { SSH_AUTH_SOCK: env.SSH_AUTH_SOCK } : {}),
+    ...(typeof env.PI_WEB_WORKTREE_BASE_SUFFIX === "string" ? { PI_WEB_WORKTREE_BASE_SUFFIX: env.PI_WEB_WORKTREE_BASE_SUFFIX } : {}),
+    PI_DESK_SANDBOX_AGENT_DIR: env.PI_DESK_SANDBOX_AGENT_DIR
+      || expandHome(env.PI_CODING_AGENT_DIR || "")
+      || join(defaultHome(), ".pi", "agent"),
+  };
+}
+
 export function spawnRuntimeWorker({ cwd, env = process.env, stdio, detached = false, logPath }) {
   const runtimeEnv = {
     ...workerSafeEnvironment(env),
@@ -457,11 +478,7 @@ export function spawnRuntimeWorker({ cwd, env = process.env, stdio, detached = f
       plan.plan.scratch,
     ], {
       cwd,
-      env: {
-        ...workerSafeEnvironment(env),
-        ...(typeof env.SSH_AUTH_SOCK === "string" && env.SSH_AUTH_SOCK ? { SSH_AUTH_SOCK: env.SSH_AUTH_SOCK } : {}),
-        ...(typeof env.PI_WEB_WORKTREE_BASE_SUFFIX === "string" ? { PI_WEB_WORKTREE_BASE_SUFFIX: env.PI_WEB_WORKTREE_BASE_SUFFIX } : {}),
-      },
+      env: launcherEnvironment(env),
       detached: true,
       stdio: ["ignore", childLauncherLogFd ?? "ignore", childLauncherLogFd ?? "ignore", childProfileBootstrapFd],
     });
