@@ -42,6 +42,8 @@ import { projectTrustReloadOptions } from "./project-trust";
 import { createSubagentCodemodeExtension, createSubagentMcpExtensions } from "./builtin-extensions";
 import { createProjectCommandBashExtension } from "./project-command-env";
 import { createSessionSandboxToolDefinitions } from "./sandbox/session-tools";
+import { getSessionExecutorRegistry } from "./sandbox/session-executor-registry.mjs";
+import { readPermissionSettings } from "./sandbox/core.mjs";
 import type { McpHost } from "./mcp-host";
 import { createSubagentMcpPolicyExtension, isReadOnlySelection, isWriteCapableTool } from "./mcp-read-only-policy";
 import { readSessionToolSelection } from "./session-tool-selection";
@@ -786,6 +788,35 @@ function childModelRuntime(parent: HostSession): ModelRuntime {
   return (parent.inner as unknown as { modelRuntime: ModelRuntime }).modelRuntime;
 }
 
+/**
+ * Subagent filesystem and shell operations share the owning worker's executor.
+ * An isolated subagent worktree is added as a session-scoped writable root on
+ * that same executor; the host launcher still checks it against the separately
+ * approved session-root ceiling before creating the executor.
+ */
+export function createSubagentSandboxToolDefinitions(options: {
+  ownerSessionId: string;
+  ownerWorkspace: string;
+  cwd: string;
+  agentDir: string;
+  bashOptions?: { commandPrefix?: string | undefined; shellPath?: string | undefined };
+}) {
+  if (process.env.PI_DESK_SANDBOX !== "strict") return undefined;
+  const permissionSettings = readPermissionSettings(options.agentDir);
+  if (options.cwd !== options.ownerWorkspace) {
+    const writableRoots = [...new Set([...(permissionSettings.writableRoots ?? []), options.cwd])];
+    getSessionExecutorRegistry().registerSession(options.ownerSessionId, {
+      workspace: options.ownerWorkspace,
+      permissionSettings: { ...permissionSettings, writableRoots },
+    });
+  }
+  return createSessionSandboxToolDefinitions({
+    ownerSessionId: options.ownerSessionId,
+    cwd: options.cwd,
+    bashOptions: options.bashOptions,
+  });
+}
+
 export function createSubagentController(
   dependencies: SubagentRuntimeDependencies,
 ): SubagentController {
@@ -969,20 +1000,20 @@ export function createSubagentController(
         throw new Error(`Invalid subagent thinking level: ${thinking}`);
       }
       const parentModel = parent.inner.model as ReturnType<ModelRuntime["getModel"]>;
-      // Subagents share the owning worker's OS permissions (Option A). Replace
-      // their SDK-local filesystem and Bash tools with the same executor relay
-      // used by the parent session; otherwise direct SDK fs calls are denied by
-      // the shared runtime profile, even for the parent's own workspace.
-      const sandboxCustomTools = process.env.PI_DESK_SANDBOX === "strict"
-        ? createSessionSandboxToolDefinitions({
-            ownerSessionId: parentSessionId,
-            cwd: childCwd,
-            bashOptions: {
-              commandPrefix: settingsManager.getShellCommandPrefix(),
-              shellPath: settingsManager.getShellPath(),
-            },
-          })
-        : undefined;
+      // Replace SDK-local fs/Bash tools with relays to the owning worker's
+      // executor. If this child has an isolated worktree, register that path as
+      // an additional root on the same owner executor (the launcher independently
+      // checks it against the approved session-root ceiling).
+      const sandboxCustomTools = createSubagentSandboxToolDefinitions({
+        ownerSessionId: parentSessionId,
+        ownerWorkspace: parent.cwd,
+        cwd: childCwd,
+        agentDir,
+        bashOptions: {
+          commandPrefix: settingsManager.getShellCommandPrefix(),
+          shellPath: settingsManager.getShellPath(),
+        },
+      });
       const { session: inner } = await createAgentSessionFromServices({
         services,
         sessionManager,
