@@ -200,8 +200,7 @@ function launchSessionExecutor(socket, message, connection) {
         PATH: process.env.PATH || "/usr/bin:/bin:/usr/sbin:/sbin",
         HOME: scratchHome,
         PI_DESK_SANDBOX: "strict",
-        PI_DESK_GIT_COMMAND_SOCKET: socketPath,
-        PI_DESK_GIT_COMMAND_CAPABILITY: sessionCapability,
+        PI_DESK_GIT_COMMAND_SOCKET: path.join(tempDir, "git.sock"),
         PI_DESK_GIT_COMMAND_SCRIPT: GIT_COMMAND_SCRIPT,
         PI_DESK_GIT_COMMAND_SHIM_DIR: BIN_DIR,
         PI_DESK_GIT_COMMAND_NODE: process.execPath,
@@ -234,17 +233,23 @@ function launchSessionExecutor(socket, message, connection) {
     ownedWorktrees = new Set();
     worktreesBySessionId.set(sessionId, ownedWorktrees);
   }
-  sessionsByCapability.set(sessionCapability, {
+  const gitSocketPath = path.join(tempDir, "git.sock");
+  const sessionRecord = {
     id: sessionId,
     capability: sessionCapability,
     profilePath,
     gitProfilePath,
     gitBinaryPaths,
     tempDir,
+    gitSocketPath,
+    gitServer: null,
     roots: [...context.projectRoots],
     workspace: context.workspace,
     worktrees: ownedWorktrees,
-  });
+  };
+  const gitServer = createServer((gitSocket) => handle(gitSocket, sessionRecord));
+  sessionRecord.gitServer = gitServer;
+  sessionsByCapability.set(sessionCapability, sessionRecord);
   sessionsById.set(sessionId, sessionCapability);
   // The launcher supervises the executor exactly like a task child: the runtime
   // keeps this connection open as the executor's lease, and closing it (release,
@@ -252,12 +257,31 @@ function launchSessionExecutor(socket, message, connection) {
   // executor process group - which owns every shell process of that session.
   const launchChild = child;
   let executorReady = false;
+  let gitServerReady = false;
+  let announced = false;
   let startupStderr = "";
+  const announceReady = () => {
+    if (announced || !executorReady || !gitServerReady) return;
+    announced = true;
+    writeFrame(socket, { type: "executor-launched", sessionId, execSocket, token: execToken, sessionCapability, profilePath, tempDir, gitSocketPath });
+  };
+  gitServer.once("error", (error) => {
+    if (!announced) {
+      writeFrame(socket, { type: "error", message: "session Git broker socket failed: " + error.message });
+      socket.end();
+      terminate(launchChild);
+    }
+  });
+  gitServer.listen(gitSocketPath, () => {
+    try { chmodSync(gitSocketPath, 0o600); } catch {}
+    gitServerReady = true;
+    announceReady();
+  });
   launchChild.stdout?.on("data", (chunk) => {
     const text = String(chunk);
     if (!executorReady && text.includes("pi-desk session executor ready")) {
       executorReady = true;
-      writeFrame(socket, { type: "executor-launched", sessionId, execSocket, token: execToken, sessionCapability, profilePath, tempDir });
+      announceReady();
     }
     process.stdout.write("[session-executor " + sessionId + "] " + text);
   });
@@ -287,6 +311,8 @@ function launchSessionExecutor(socket, message, connection) {
   const retireRecord = () => {
     sessionsByCapability.delete(sessionCapability);
     if (sessionsById.get(sessionId) === sessionCapability) sessionsById.delete(sessionId);
+    try { gitServer.close(); } catch {}
+    try { unlinkSync(gitSocketPath); } catch {}
   };
   connection.onExit(() => {
     retireRecord();
