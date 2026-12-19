@@ -147,6 +147,7 @@ function launchSessionExecutor(socket, message, connection) {
   // the resulting profile grants only this session's workspace and explicit
   // Settings -> Permissions writableRoots.
   let tempDir;
+  let gitSocketPath;
   let sockDir;
   const execSocket = path.join(canonicalScratchRoot, "sock", "sess-" + sessionId + ".sock");
   // Each executor generation gets a distinct profile file. A logical session can
@@ -161,6 +162,7 @@ function launchSessionExecutor(socket, message, connection) {
   try {
     tempDir = ensureSessionTempDir(context.privateTempDir);
     context.privateTempDir = tempDir;
+    gitSocketPath = path.join(tempDir, "git-" + generation + ".sock");
     sockDir = path.join(canonicalScratchRoot, "sock");
     mkdirSync(sockDir, { recursive: true, mode: 0o700 });
     const baseProfile = readFileSync(canonicalProfilePath, "utf8");
@@ -168,6 +170,7 @@ function launchSessionExecutor(socket, message, connection) {
       sessionSocketPath: execSocket,
       gitShimPath: path.join(BIN_DIR, "git"),
       gitBinaryPaths,
+      gitSocketPath,
     });
     writeFileSync(profilePath, profileText, { encoding: "utf8", mode: 0o400, flag: "wx" });
     checkProfileSyntax(profilePath);
@@ -200,7 +203,7 @@ function launchSessionExecutor(socket, message, connection) {
         PATH: process.env.PATH || "/usr/bin:/bin:/usr/sbin:/sbin",
         HOME: scratchHome,
         PI_DESK_SANDBOX: "strict",
-        PI_DESK_GIT_COMMAND_SOCKET: path.join(tempDir, "git-" + generation + ".sock"),
+        PI_DESK_GIT_COMMAND_SOCKET: gitSocketPath,
         PI_DESK_GIT_COMMAND_SCRIPT: GIT_COMMAND_SCRIPT,
         PI_DESK_GIT_COMMAND_SHIM_DIR: BIN_DIR,
         PI_DESK_GIT_COMMAND_NODE: process.execPath,
@@ -233,7 +236,6 @@ function launchSessionExecutor(socket, message, connection) {
     ownedWorktrees = new Set();
     worktreesBySessionId.set(sessionId, ownedWorktrees);
   }
-  const gitSocketPath = path.join(tempDir, "git-" + generation + ".sock");
   const sessionRecord = {
     id: sessionId,
     capability: sessionCapability,
