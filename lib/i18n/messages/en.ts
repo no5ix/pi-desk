@@ -986,6 +986,10 @@ export const enLocale: LocalePlugin = {
     "chat.sendLaterClear": "Send now (no schedule)",
     "chat.sendLaterChange": "Change the time",
     "chat.sendLaterPast": "Pick a moment in the future",
+    /* The 12-hour field carries a twelve-hour silence: the reader types the wall clock they see,
+     * the field's AM/PM segment keeps its old value, and the moment arms on the far side of noon.
+     * The distance is said out loud, in the reader's numbers, and the moment is never refused. */
+    "chat.sendLaterSlip": "That is {time} — {distance} away. Check the field's AM/PM if you meant sooner.",
     "chat.sendLaterUnavailable": "This conversation has no folder to schedule a prompt into yet",
     /* A rewrite ("Edit from here") moves the conversation's branch, and pi refuses that while a
      * run is live, so the schedule is refused and the words stay in the prompt's own box. */

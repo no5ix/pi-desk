@@ -986,6 +986,8 @@ export const zhCNLocale: LocalePlugin = {
     "chat.sendLaterClear": "立即发送（取消计划）",
     "chat.sendLaterChange": "更改时间",
     "chat.sendLaterPast": "请选择将来的时间",
+    /* 12 小时字段会带十二小时的沉默：按当前时钟输入、AM/PM 段保留旧值，时刻就落在十二小时之外。距离会被大声说出，时刻本身从不被拒绝。 */
+    "chat.sendLaterSlip": "这将是 {time}（{distance} 之后）。如想更早发送，请检查时间字段的上午/下午。",
     "chat.sendLaterUnavailable": "此对话还没有可安排提示的项目文件夹",
     /* “从这里编辑”会移动对话的分支，而会话空闲时才能进行，所以安排被拒绝，文字留在该提示自己的输入框。 */
     "chat.sendLaterEditBusy": "改写提示会移动对话分支，需要会话空闲后才能进行——请等本次运行结束后再安排",

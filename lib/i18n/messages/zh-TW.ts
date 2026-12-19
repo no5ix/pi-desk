@@ -986,6 +986,8 @@ export const zhTWLocale: LocalePlugin = {
     "chat.sendLaterClear": "立即傳送（取消排程）",
     "chat.sendLaterChange": "變更時間",
     "chat.sendLaterPast": "請選擇將來的時間",
+    /* 12 小時欄位會帶著十二小時的沉默：按時鐘輸入、AM/PM 段保留舊值，時刻就落在十二小時之外。距離會被大聲說出，時刻本身從不被拒絕。 */
+    "chat.sendLaterSlip": "這將是 {time}（{distance} 之後）。如想更早傳送，請檢查時間欄位的上午/下午。",
     "chat.sendLaterUnavailable": "此對話還沒有可安排提示的專案資料夾",
     /* “從這裡編輯”會移動對話的分支，而工作階段閒置時才能進行，所以排定被拒絕，文字留在該提示自己的輸入框。 */
     "chat.sendLaterEditBusy": "改寫提示會移動對話分支，需要工作階段閒置後才能進行——請等本次執行結束後再排定",

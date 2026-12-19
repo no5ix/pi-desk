@@ -31,7 +31,7 @@ import {
 } from "@/lib/scheduled-tasks/schedule-presets";
 import { DEFAULT_MAX_DURATION_MINUTES, MAX_DURATION_MINUTES, type ScheduledTaskView } from "@/lib/scheduled-tasks/types";
 import { TOOL_PRESET_KEYS, canWrite, formatDateTime, fromLocalInputValue, toLocalInputValue } from "./scheduled-helpers";
-import { isSendLaterTask, sendLaterTaskName } from "@/lib/send-later";
+import { formatSendLaterRelative, formatSendLaterTime, isSendLaterTask, sendLaterIsProbableAmPmSlip, sendLaterTaskName } from "@/lib/send-later";
 import { suppressCalendarOnTimeSegment } from "@/lib/datetime-input";
 import { sendLaterRowTitle } from "@/lib/sidebar-send-later";
 
@@ -269,6 +269,12 @@ export function ScheduledTaskEditor({ task, projectRoots, defaultCwd, onBrowseFo
   // belongs to the task this form was opened for.
   const [initialPrompt] = useState(() => (task ? splitMessageForComposer(task.prompt) : null));
   const [form, setForm] = useState(() => initialState(task, defaultCwd, initialPrompt?.text ?? ""));
+  // The `once` field is the same native `datetime-local` as the composer's moment row, and it
+  // carries the same AM/PM trap: at 11:56 typing `11` `57` with the field's AM/PM segment left on
+  // PM arms 11:57 PM, twelve hours out. The editor says the distance out loud under the field
+  // (lib/send-later.ts names the shape) and never refuses the save: the far moment is legitimate.
+  const onceAtMs = form.kind === "once" ? Date.parse(fromLocalInputValue(form.onceAt) ?? "") : Number.NaN;
+  const onceSlip = Number.isFinite(onceAtMs) && sendLaterIsProbableAmPmSlip(onceAtMs);
   // The composer's own attachment half: the same picker, the same image pipeline, the same
   // previews above the box, and a pasted image landing in that strip (pic: the chat composer).
   const attachments = useComposerImageAttachments({ initialImages: task?.images });
@@ -500,6 +506,14 @@ export function ScheduledTaskEditor({ task, projectRoots, defaultCwd, onBrowseFo
         </div>
         {sendLater && <p className="scheduled-hint">{t("scheduled.sendLater.scheduleLocked")}</p>}
         {form.kind === "custom" && <p className="scheduled-hint">{t("scheduled.schedule.cronHint")}</p>}
+        {onceSlip && (
+          <p className="scheduled-hint" role="status">
+            {t("chat.sendLaterSlip", {
+              time: formatSendLaterTime(onceAtMs, locale),
+              distance: formatSendLaterRelative(onceAtMs),
+            })}
+          </p>
+        )}
 
         {expr && (
           <div className="scheduled-preview" aria-live="polite">

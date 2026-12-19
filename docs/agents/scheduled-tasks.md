@@ -295,6 +295,18 @@ reboot, and it is the process that runs the conversations a task starts. So a cr
   `showPicker()` for `datetime-local` is Safari **17.4+** (iOS Safari has none), the Safari calendar is a native macOS
   panel rather than Chromium's popup, and where `showPicker` is absent the app leaves the click to the platform untouched.
   `lib/datetime-input.test.mjs` pins the suppression and states the limitation, so the next pass starts from the facts.
+  The field also follows the **browser locale's clock**, and on a 12-hour locale that means an AM/PM segment, and the
+  segment keeps its value when the reader types the hour and minute: the report "the send later feature is totally
+  broken" is exactly this — at 11:56 typing `11` `57` into a field whose segment is PM arms 11:57 **PM**, twelve hours
+  out, silent, enabled, honoured exactly by the scheduler. Two rules make that silence impossible. Every moment the app
+  prints reads **24-hour** (`formatSendLaterTime` passes `hourCycle: "h23"` — the pill, the preset rows, the tooltips,
+  the sidebar rows and the task's own name; `lib/send-later.time.test.mjs` pins it), and the slip's shape — the armed
+  moment lies 11.5–12.5 hours ahead and its wall-clock time sits within 45 minutes of the current one — is named by
+  `sendLaterIsProbableAmPmSlip` as a sentence while the moment is chosen: the `chat.sendLaterSlip` line on the `+` page,
+  in the waiting card's field and in the Scheduled editor's `once` row, in neutral ink (`.composer-send-later-slip-note`,
+  never the past refusal's `--warning`), and the composer pill carries the distance (`in 12 h`) on its **face**
+  (`.composer-send-later-pill-relative`), not only in its tooltip. The hint is never a refusal: 11:57 PM tonight is a
+  legitimate thing to mean. `components/ComposerSendLater.ampm.test.mjs` pins the faces.
   The field's **arrow keys belong to the field.** `hooks/useMenuNavigation.ts` roves the menu's focus on ArrowUp/Down
   from a `keydown` listener on the panel, and a key pressed inside a field inside that panel bubbles there: stealing it
   is the report "in Send Later's time picker the up/down keys sometimes move the focus to the row above", where the

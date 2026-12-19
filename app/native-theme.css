@@ -14799,6 +14799,31 @@ html.native-desktop :is(
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* The wait's distance on the pill's face, not only in its tooltip: the reader sees "12/19/26,
+ * 23:57 · in 12 h" at a glance, and a twelve-hour AM/PM slip can never read as a one-minute
+ * wait. Secondary ink on the pill's own plate, joined by a middot, clipped like the time. */
+.composer-send-later-pill-relative {
+  min-width: 0;
+  color: var(--text-muted);
+  font-size: var(--fs-micro);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.composer-send-later-pill-relative::before {
+  content: "·";
+  margin: 0 3px;
+  opacity: 0.7;
+}
+/* The twelve-hour suspect said in words (lib/send-later.ts names the shape): the pick-note line's
+ * neutral voice — the moment is sendable, so no warning ink, only the distance the field hid. */
+.composer-send-later-slip-note {
+  min-width: 0;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--fs-micro);
+  overflow-wrap: anywhere;
+}
 /* The moment row's icon actions: one round target of the pill's height, a glyph and no words. The
  * composer's × and the waiting prompt's send-now, edit and × are all this one shape, so three
  * actions on a phone's row read as one set. They are solid plates on the app's own hover/selected

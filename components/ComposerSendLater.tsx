@@ -29,6 +29,7 @@ import {
   formatSendLaterRelative,
   formatSendLaterTime,
   fromSendLaterInputValue,
+  sendLaterIsProbableAmPmSlip,
   sendLaterMomentMs,
   sendLaterPresetTime,
   sendLaterTimeIsValid,
@@ -127,6 +128,12 @@ export function SendLaterRows({ at, onChange, onClose, locale }: SendLaterContro
   // or one already armed when the page opened (it may have gone past on the page's own clock).
   // A page that opens with the moment it chose for the reader says nothing.
   const showPast = !valid && (adjusted || at !== null);
+  // The AM/PM trap: the native field follows the browser locale's clock, so at 11:56 typing
+  // `11` `57` with the field's AM/PM segment left on PM arms 11:57 PM — twelve hours out, in the
+  // reader's own wall-clock numbers, and perfectly valid to the scheduler. The page says the
+  // distance out loud before the send, in the reader's own locale, and never refuses it: 11:57 PM
+  // tonight is a legitimate moment; the hint only makes the silent twelve-hour jump visible.
+  const slip = Number.isFinite(draft) && sendLaterIsProbableAmPmSlip(draft, now);
 
   const pickPreset = (preset: SendLaterPresetId) => {
     const time = sendLaterPresetTime(preset);
@@ -206,6 +213,18 @@ export function SendLaterRows({ at, onChange, onClose, locale }: SendLaterContro
               <path d="M12 9.5v4" /><path d="M12 17h.01" />
             </svg>
             <span>{t("chat.sendLaterPast")}</span>
+          </span>
+        </div>
+      )}
+      {/* The twelve-hour suspect rides the same note line as the past refusal, in neutral ink: the
+       * moment is sendable, the page only makes the distance legible before it is. */}
+      {slip && (
+        <div className="composer-send-later-field-head composer-send-later-pick-note">
+          <span className="composer-send-later-slip-note" role="status">
+            {t("chat.sendLaterSlip", {
+              time: formatSendLaterTime(draft, locale),
+              distance: formatSendLaterRelative(draft, now),
+            })}
           </span>
         </div>
       )}
@@ -355,6 +374,10 @@ export function SendLaterPill({
       >
         <ClockIcon size={12} strokeWidth={1.9} />
         <span className="composer-send-later-pill-time">{label}</span>
+        {/* The distance on the pill's face, not only in its tooltip: "in 12 h" is the news the
+         * reader needs at a glance, and the one that makes an AM/PM slip impossible to read as a
+         * one-minute wait. */}
+        {!past && <span className="composer-send-later-pill-relative">{formatSendLaterRelative(at)}</span>}
       </button>
       <SendLaterClearButton onClick={() => onChange(null)} label={t("chat.sendLaterClear")} />
       {/* The pill only marks the moment it wears (warning ink, and the refusal in its tooltip):
@@ -594,6 +617,7 @@ export function SendLaterPendingCard({
           >
             <ClockIcon size={12} strokeWidth={1.9} />
             <span className="composer-send-later-pill-time">{label}</span>
+            <span className="composer-send-later-pill-relative">{formatSendLaterRelative(at!)}</span>
           </button>
         ) : (
           // A task with no moment (a `manual` one, which the composer never makes) has nothing to
@@ -675,6 +699,17 @@ export function SendLaterPendingCard({
             aria-invalid={showPast ? true : undefined}
             aria-describedby={showPast ? `${fieldId}-past` : undefined}
           />
+          {/* The same twelve-hour suspect the `+` page speaks: this field writes the task as it is
+           * typed, so the distance is said the moment the AM/PM segment moves the wait by half a
+           * day. A sentence, never a refusal. */}
+          {Number.isFinite(draft) && sendLaterIsProbableAmPmSlip(draft, now) && (
+            <span className="composer-send-later-slip-note" role="status">
+              {t("chat.sendLaterSlip", {
+                time: formatSendLaterTime(draft, locale),
+                distance: formatSendLaterRelative(draft, now),
+              })}
+            </span>
+          )}
         </div>
       )}
       <div className="send-later-pending-bubble">

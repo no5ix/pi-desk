@@ -49,12 +49,24 @@ export function sendLaterPresetTime(id: SendLaterPresetId, now: Date = new Date(
   }
 }
 
-/** The pill's label: `12/06/2026, 12:30 PM` in the viewer's locale. */
+/**
+ * The pill's label: `12/06/2026, 23:30` — 24-hour, in the viewer's locale.
+ *
+ * `hourCycle: "h23"` is deliberate, not locale default. The custom moment is a native
+ * `datetime-local`, which follows the browser locale's clock — a 12-hour en-US field carries an
+ * AM/PM segment, and a reader who types the time they see on the wall clock into a field whose
+ * AM/PM segment kept its previous value arms a moment **12 hours off** (the reported "Send Later
+ * totally didn't work": a prompt armed at 11:56 for 11:57 fires at 11:57 PM, not 11:57). Every
+ * label the app prints — the pill, the preset rows, the tooltips, the sidebar's waiting rows and
+ * the scheduled task's own name — must therefore read in the same 24-hour ink as the field's
+ * Hour/Minute segments, so the AM/PM segment is the only 12-hour thing on the screen and the
+ * {@link sendLaterIsProbableAmPmSlip} hint can call it out by name.
+ */
 export function formatSendLaterTime(atMs: number, locale?: string): string {
   try {
-    return new Intl.DateTimeFormat(locale, { dateStyle: "short", timeStyle: "short" }).format(new Date(atMs));
+    return new Intl.DateTimeFormat(locale, { dateStyle: "short", timeStyle: "short", hourCycle: "h23" }).format(new Date(atMs));
   } catch {
-    return new Date(atMs).toLocaleString();
+    return new Date(atMs).toLocaleString(undefined, { hourCycle: "h23" });
   }
 }
 
@@ -115,6 +127,40 @@ export function formatSendLaterCompactTime(
 /** A moment the app will accept: it has to lie ahead of now. */
 export function sendLaterTimeIsValid(atMs: number, nowMs: number = Date.now()): boolean {
   return Number.isFinite(atMs) && atMs - nowMs >= SEND_LATER_MIN_FUTURE_MS;
+}
+
+/** How far ahead a moment must lie before the AM/PM slip hint can call it a suspect. */
+const SLIP_MIN_AHEAD_MS = 11.5 * 3_600_000;
+/** How far ahead is the ceiling: a real "tomorrow morning" is never an AM/PM slip. */
+const SLIP_MAX_AHEAD_MS = 12.5 * 3_600_000;
+/** How close the moment's wall-clock time must sit to the current wall clock to be a slip. */
+const SLIP_WALL_CLOCK_TOLERANCE_MIN = 45;
+
+/**
+ * Whether the armed moment is almost certainly the reader's wall-clock time on the **wrong
+ * half of the day**.
+ *
+ * The trap is the 12-hour AM/PM segment of a native `datetime-local`: the reader at 11:56 types
+ * `11` `57` meaning "one minute from now", the field keeps its previous AM/PM segment, and the
+ * moment arms at 11:57 **PM** — 12 hours ahead, silent, enabled. The scheduler honours it exactly;
+ * the reader sees "nothing happened". The shape that says it: the moment lies 11.5–12.5 hours
+ * ahead, and its hour and minute sit within 45 minutes of the wall clock right now — a moment the
+ * reader meant to be sooner, landed on the far side of noon. A real "tonight 21:00" (9 h away)
+ * and a real "tomorrow 09:00" (21 h away) are never flagged; the hint is a sentence, never a
+ * refusal, because 11:57 PM tonight is a legitimate thing to mean.
+ */
+export function sendLaterIsProbableAmPmSlip(atMs: number, nowMs: number = Date.now()): boolean {
+  if (!Number.isFinite(atMs) || !Number.isFinite(nowMs)) return false;
+  const ahead = atMs - nowMs;
+  if (ahead < SLIP_MIN_AHEAD_MS || ahead > SLIP_MAX_AHEAD_MS) return false;
+  const at = new Date(atMs);
+  const now = new Date(nowMs);
+  const atMinutes = at.getHours() * 60 + at.getMinutes();
+  const nowMinutes = now.getHours() * 60 + now.getMinutes();
+  // Compare on the 12-hour face: 23:57 is 1 minute from 11:56, and a genuine slip sits within the
+  // tolerance of the current wall clock on that face.
+  const faceDelta = Math.abs(atMinutes - nowMinutes) % 720;
+  return Math.min(faceDelta, 720 - faceDelta) <= SLIP_WALL_CLOCK_TOLERANCE_MIN;
 }
 
 /** `datetime-local` value for a moment, in the viewer's own time zone. */
