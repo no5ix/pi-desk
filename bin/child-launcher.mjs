@@ -146,7 +146,10 @@ function launchSessionExecutor(socket, message, connection) {
   let tempDir;
   let sockDir;
   const execSocket = path.join(canonicalScratchRoot, "sock", "sess-" + sessionId + ".sock");
-  const profilePath = path.join(canonicalChildProfileDir, "session-" + sessionId + ".sb");
+  // Each executor generation gets a distinct profile file. A logical session can
+  // rotate its executor while the previous child is still exiting; reusing a
+  // session-id path lets the old generation unlink the new generation's profile.
+  const profilePath = path.join(canonicalChildProfileDir, "session-" + sessionId + "-" + randomBytes(8).toString("hex") + ".sb");
   const tokenPath = path.join(canonicalChildProfileDir, "session-token-" + sessionId + ".json");
   try {
     tempDir = ensureSessionTempDir(context.privateTempDir);
