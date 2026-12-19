@@ -252,7 +252,19 @@ function launchSessionWorktreeOperation(socket, message, connection) {
   let repoRoot, baseDir;
   try {
     const workspace = realpathSync(session.workspace);
-    repoRoot = realpathSync(execFileSync("git", ["-C", workspace, "rev-parse", "--show-toplevel"], { encoding: "utf8", stdio: "pipe", timeout: 5000 }).trim());
+    const commonDir = realpathSync(execFileSync("git", ["-C", workspace, "rev-parse", "--path-format=absolute", "--git-common-dir"], {
+      encoding: "utf8", stdio: "pipe", timeout: 5000,
+    }).trim());
+    // Match lib/worktree.ts:getRepoRoot(): linked checkouts share the main
+    // repository's common git dir, while a bare clone is its own repo root.
+    const commonParent = path.dirname(commonDir);
+    repoRoot = path.basename(commonDir) === ".git" ? commonParent : commonDir;
+    try {
+      const gitFile = readFileSync(path.join(commonParent, ".git"), "utf8");
+      const match = /^gitdir:\\s*(.+?)\\s*$/m.exec(gitFile);
+      if (match && realpathSync(path.resolve(commonParent, match[1])) === commonDir) repoRoot = commonParent;
+    } catch {}
+    repoRoot = realpathSync(repoRoot);
     const suffix = process.env.PI_WEB_WORKTREE_BASE_SUFFIX?.trim() || "-worktrees";
     if (!suffix || path.basename(suffix) !== suffix || suffix.includes("..")) throw new Error("invalid managed worktree base suffix");
     baseDir = path.resolve(repoRoot + suffix);
