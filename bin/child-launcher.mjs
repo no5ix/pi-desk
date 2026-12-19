@@ -322,8 +322,9 @@ function resolveSessionGitCommonDir(workspace) {
 function assertSafeGitConfiguration(cwd) {
   let names = "";
   try {
-    names = execFileSync("/usr/bin/git", ["-C", cwd, "config", "--local", "--name-only", "--list"], {
+    names = execFileSync("/usr/bin/git", ["-C", cwd, "config", "--local", "--no-includes", "--name-only", "--list"], {
       encoding: "utf8", stdio: "pipe", timeout: 5000, maxBuffer: 1024 * 1024,
+      env: { PATH: process.env.PATH || "/usr/bin:/bin:/usr/sbin:/sbin", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" },
     });
   } catch (error) {
     if (error?.status === 128) return; // git init in a not-yet-repository workspace
