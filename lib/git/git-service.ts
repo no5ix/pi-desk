@@ -1612,6 +1612,11 @@ export class GitService {
     setUpstream = false,
   ): Promise<string> {
     if (force) throw new Error("pi-desk Git policy: force pushes are blocked");
+    const isAllowedPushRef = (ref: string) =>
+      !ref.startsWith("refs/") || ref.startsWith("refs/heads/") || ref.startsWith("refs/tags/");
+    if (!isAllowedPushRef(branchName) || (targetBranch && !isAllowedPushRef(targetBranch))) {
+      throw new Error("pi-desk Git policy: pushes are limited to branches and tags");
+    }
     const args = ["push"];
     // A branch the remote has never seen is pushed **with its tracking ref**. Plain
     // `git push origin new-branch` moves the remote's ref and leaves the local branch with no
