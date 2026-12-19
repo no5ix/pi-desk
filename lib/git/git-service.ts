@@ -1613,9 +1613,14 @@ export class GitService {
   ): Promise<string> {
     if (force) throw new Error("pi-desk Git policy: force pushes are blocked");
     const isAllowedPushRef = (ref: string) =>
-      !ref.startsWith("refs/") || ref.startsWith("refs/heads/") || ref.startsWith("refs/tags/");
-    if (!isAllowedPushRef(branchName) || (targetBranch && !isAllowedPushRef(targetBranch))) {
-      throw new Error("pi-desk Git policy: pushes are limited to branches and tags");
+      !ref.startsWith("-")
+      && !ref.startsWith("+")
+      && !ref.startsWith(":")
+      && !ref.includes(":")
+      && !/[?*\\[]/.test(ref)
+      && (!ref.startsWith("refs/") || ref.startsWith("refs/heads/") || ref.startsWith("refs/tags/"));
+    if (remote.startsWith("-") || !isAllowedPushRef(branchName) || (targetBranch && !isAllowedPushRef(targetBranch))) {
+      throw new Error("pi-desk Git policy: pushes are limited to branch and tag refs");
     }
     const args = ["push"];
     // A branch the remote has never seen is pushed **with its tracking ref**. Plain
