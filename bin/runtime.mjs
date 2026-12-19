@@ -460,6 +460,7 @@ export function spawnRuntimeWorker({ cwd, env = process.env, stdio, detached = f
       env: {
         ...workerSafeEnvironment(env),
         ...(typeof env.SSH_AUTH_SOCK === "string" && env.SSH_AUTH_SOCK ? { SSH_AUTH_SOCK: env.SSH_AUTH_SOCK } : {}),
+        ...(typeof env.PI_WEB_WORKTREE_BASE_SUFFIX === "string" ? { PI_WEB_WORKTREE_BASE_SUFFIX: env.PI_WEB_WORKTREE_BASE_SUFFIX } : {}),
       },
       detached: true,
       stdio: ["ignore", childLauncherLogFd ?? "ignore", childLauncherLogFd ?? "ignore", childProfileBootstrapFd],
