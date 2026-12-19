@@ -272,7 +272,7 @@ function launchSessionWorktreeOperation(socket, message, connection) {
   } catch (error) {
     writeFrame(socket, { type: "error", message: "cannot resolve session repository: " + (error instanceof Error ? error.message : String(error)) }); socket.end(); return;
   }
-  let args, result;
+  let args, result, realTarget;
   if (message.type === "worktree-create") {
     const branch = message.branch;
     if (typeof branch !== "string" || !/^pi-web-agent-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(branch)) {
@@ -312,7 +312,6 @@ function launchSessionWorktreeOperation(socket, message, connection) {
       writeFrame(socket, { type: "error", message: "refusing path outside managed subagent worktrees" }); socket.end(); return;
     }
     let registered = false;
-    let realTarget;
     try {
       const targetStat = lstatSync(target);
       if (targetStat.isSymbolicLink() || !targetStat.isDirectory()) throw new Error("worktree target is not a real directory");
