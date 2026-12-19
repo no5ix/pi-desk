@@ -207,6 +207,7 @@ function launchSessionExecutor(socket, message, connection) {
     tempDir,
     roots: [...context.projectRoots],
     workspace: context.workspace,
+    worktrees: new Set(),
   });
   sessionsById.set(sessionId, sessionCapability);
   // The launcher supervises the executor exactly like a task child: the runtime
@@ -311,14 +312,18 @@ function launchSessionWorktreeOperation(socket, message, connection) {
       writeFrame(socket, { type: "error", message: "refusing path outside managed subagent worktrees" }); socket.end(); return;
     }
     let registered = false;
+    let realTarget;
     try {
       const targetStat = lstatSync(target);
       if (targetStat.isSymbolicLink() || !targetStat.isDirectory()) throw new Error("worktree target is not a real directory");
       const realBase = realpathSync(baseDir);
-      const realTarget = realpathSync(target);
+      realTarget = realpathSync(target);
       const realRelative = path.relative(realBase, realTarget);
       if (!realRelative || realRelative.startsWith("..") || path.isAbsolute(realRelative) || path.dirname(realRelative) !== ".") {
         throw new Error("worktree target resolves outside managed worktree directory");
+      }
+      if (!session.worktrees.has(realTarget)) {
+        throw new Error("worktree is not owned by this session capability");
       }
       const listing = execFileSync("git", ["-C", repoRoot, "worktree", "list", "--porcelain"], { encoding: "utf8", stdio: "pipe", timeout: 5000 });
       registered = [...listing.matchAll(/^worktree (.+)$/gm)].some((m) => { try { return realpathSync(m[1].trim()) === realTarget; } catch { return false; } });
@@ -340,8 +345,14 @@ function launchSessionWorktreeOperation(socket, message, connection) {
   connection.onExit((code, signal) => {
     active.delete(child);
     if (code === 0) {
-      try { writeFrame(socket, { type: "worktree-result", result: result() }); }
-      catch (error) { writeFrame(socket, { type: "error", message: "worktree verification failed: " + (error instanceof Error ? error.message : String(error)) }); }
+      try {
+        const value = result();
+        if (message.type === "worktree-create") session.worktrees.add(realpathSync(value.path));
+        else if (message.type === "worktree-remove" && realTarget) session.worktrees.delete(realTarget);
+        writeFrame(socket, { type: "worktree-result", result: value });
+      } catch (error) {
+        writeFrame(socket, { type: "error", message: "worktree verification failed: " + (error instanceof Error ? error.message : String(error)) });
+      }
     } else writeFrame(socket, { type: "error", message: stderr.trim() || ("Git worktree operation failed" + (signal ? " (" + signal + ")" : "")) });
   });
   child.once("error", (error) => writeFrame(socket, { type: "error", message: "cannot start Git worktree operation: " + error.message }));
