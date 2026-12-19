@@ -1181,7 +1181,7 @@ export function createSubagentController(
         if (stored.run.status !== "queued") return;
         try {
           const result: SubagentRunInfo = { ...initialRun, status: "aborted", completedAt: new Date().toISOString() };
-          const cleanupError = await cleanupWorktree(parentSessionId, isolatedWorktree);
+          const cleanupError = await cleanupWorktree(parentSessionId, parent.cwd, isolatedWorktree);
           const finalResult = recordResult(sessionManager, cleanupError ? { ...result, worktreeCleanupError: cleanupError } : result);
           stored.run = finalResult;
           request.onUpdate?.(finalResult);
