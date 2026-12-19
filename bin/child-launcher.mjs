@@ -313,7 +313,7 @@ function resolveSessionGitCommonDir(workspace) {
     encoding: "utf8", stdio: "pipe", timeout: 5000,
   });
   const registered = [...listing.matchAll(/^worktree (.+)$/gm)].some((match) => {
-    try { return realpathSync(match[1].trim()) === workspace; } catch { return false; }
+    try { return realpathSync(match[1].trim()) === topLevel; } catch { return false; }
   });
   if (!registered) throw new Error("session workspace is not a registered Git worktree");
   return commonDir;
