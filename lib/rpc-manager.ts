@@ -103,6 +103,7 @@ import {
   listSubagentProfiles,
   hasSubagentResourceSnapshot,
   readSubagentParentSessionId,
+  readSubagentSandboxOwnership,
   readSubagentRun,
   readSubagentSessionResources,
   settleOrphanedSubagentStatus,
@@ -6254,15 +6255,21 @@ export async function startRpcSession(
   // The registry record is host-owned: the id, the workspace, and the configured
   // writable roots come from THIS trusted code path, never from tool arguments.
   // A worker registers its own executor material; subagent children and the
-  // supervisor's evaluator resolve to their owning worker's executor (Option A:
-  // they share the worker's OS-level permissions; their read-only surface is
-  // application-level tool selection, not a separate OS profile).
+  // supervisor's evaluator resolve to their owning ROOT worker's executor
+  // (Option A: they share the worker's OS-level permissions; their read-only
+  // surface is application-level tool selection, not a separate OS profile).
+  // A nested child (A -> C -> D) resolves to A, not to its intermediate parent:
+  // the spawn records the root in the metadata's rootSessionId, and a resume
+  // reads the same field, so spawn and resume land on one executor. A child
+  // whose metadata entry exists but fails validation relays to NO executor and
+  // registers no record (fail closed: its in-process tools meet the worker's
+  // no-project-write profile, not some other session's roots).
   const sessionSandbox = sessionSandboxActive() && !chatWorkspace
     ? (() => {
         const ownSessionId = sessionManager.getSessionId();
-        const ownerSessionId = options.sandboxOwnerSessionId
-          ?? readSubagentParentSessionId(sessionEntries)
-          ?? ownSessionId;
+        const ownership = readSubagentSandboxOwnership(sessionEntries, options.sandboxOwnerSessionId);
+        if (ownership.state === "invalid") return null;
+        const ownerSessionId = ownership.state === "owned" ? ownership.ownerSessionId : ownSessionId;
         const registry = getSessionExecutorRegistry();
         const permissionSettings = readPermissionSettings(getAgentDir());
         if (ownerSessionId === ownSessionId) {

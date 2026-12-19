@@ -24,7 +24,7 @@ import {
   SUBAGENT_STATUS_TYPE,
   SUBAGENT_RESULT_TYPE,
   selectSubagentExtensionTools,
-  readSubagentParentSessionId,
+  readSubagentSandboxOwnership,
   settleOrphanedSubagentStatus,
   configuredPackageRoots,
   subagentExtensionLoaderOptions,
@@ -981,10 +981,31 @@ export function createSubagentController(
       const sessionManager = isolatedWorktree
         ? SessionManager.create(childCwd, undefined, { parentSession: parent.sessionFile })
         : SessionManager.create(parent.cwd, undefined, { parentSession: parent.sessionFile });
+      // Resolve the root worker owner before the metadata entry is written, so the
+      // record carries the exact executor this child's tools will relay to and a
+      // resume finds it without walking the parent chain. The immediate parent may
+      // itself be a child whose tools already relay to a different session's
+      // executor; its `rootSessionId` (legacy: `parentSessionId`) is the owner. A
+      // parent whose metadata is invalid yields no owner, and the spawn fails
+      // closed below instead of adopting the child into some other session.
+      const parentEntries = parent.inner.sessionManager.getEntries() as unknown as SessionEntry[];
+      const parentOwnership = readSubagentSandboxOwnership(parentEntries);
+      const sandboxOwnerSessionId = parentOwnership.state === "owned"
+        ? parentOwnership.ownerSessionId
+        : parentOwnership.state === "not-subagent"
+          ? parentSessionId
+          : "";
+      const sandboxOwner = sandboxOwnerSessionId
+        ? (sandboxOwnerSessionId === parentSessionId ? parent : dependencies.getSession(sandboxOwnerSessionId))
+        : undefined;
+      if (!sandboxOwner?.isAlive()) {
+        throw new Error("The owning worker session is no longer available for the subagent sandbox");
+      }
       const createdAt = new Date().toISOString();
       const metadata: SubagentMetadata = {
         version: 1,
         parentSessionId,
+        rootSessionId: sandboxOwnerSessionId,
         parentSessionPath: parent.sessionFile,
         parentToolCallId: request.parentToolCallId,
         profile: profile.name,
@@ -1023,17 +1044,9 @@ export function createSubagentController(
         throw new Error(`Invalid subagent thinking level: ${thinking}`);
       }
       const parentModel = parent.inner.model as ReturnType<ModelRuntime["getModel"]>;
-      // Resolve the root worker owner even when this is a nested subagent. The
-      // immediate parent may itself be a child whose tools already relay to a
-      // different session's executor.
-      const parentEntries = parent.inner.sessionManager.getEntries() as unknown as SessionEntry[];
-      const sandboxOwnerSessionId = readSubagentParentSessionId(parentEntries) ?? parentSessionId;
-      const sandboxOwner = sandboxOwnerSessionId === parentSessionId
-        ? parent
-        : dependencies.getSession(sandboxOwnerSessionId);
-      if (!sandboxOwner?.isAlive()) {
-        throw new Error("The owning worker session is no longer available for the subagent sandbox");
-      }
+      // The root owner was resolved and checked alive above (before the metadata
+      // entry); the child's tools relay to that worker's executor, and a resume
+      // reads the same id from the metadata's rootSessionId.
       // Replace SDK-local fs/Bash tools with relays to the owning worker's
       // executor. If this child has an isolated worktree, register that path as
       // an additional root on the same owner executor (the launcher independently

@@ -61,6 +61,15 @@ export interface SubagentProfile {
 export interface SubagentMetadata {
   version: 1;
   parentSessionId: string;
+  /**
+   * The ROOT worker session whose sandbox executor performs this child's filesystem
+   * and shell operations, written by the host at spawn. A direct child's root is its
+   * parent; a nested child carries the root resolved transitively, so a resume in
+   * `startRpcSession` routes to the same executor the spawn used. Legacy entries
+   * (written before this field existed) fall back to `parentSessionId`, which is the
+   * same value for the direct children produced by the older spawn path.
+   */
+  rootSessionId?: string;
   parentSessionPath: string;
   parentToolCallId: string;
   profile: string;
@@ -662,19 +671,70 @@ type ValidSubagentMetadataData = Record<string, unknown> & {
   version: 1;
   parentSessionId: string;
   parentSessionPath: string;
+  rootSessionId?: string;
 };
+
+/** A session id is a path/name token (temp dirs, socket names): reject anything path-shaped. */
+function isSessionIdToken(value: unknown): value is string {
+  return typeof value === "string"
+    && value.length > 0
+    && value.length <= 128
+    && !value.includes("/")
+    && !value.includes("\\")
+    && !value.includes("\0")
+    && !value.includes("..");
+}
 
 function subagentMetadataData(entries: readonly SessionEntry[]): ValidSubagentMetadataData | null {
   const metaEntry = entries.find((entry) => entry.type === "custom" && entry.customType === SUBAGENT_META_TYPE);
   if (!metaEntry || metaEntry.type !== "custom" || !isRecord(metaEntry.data)) return null;
   const data = metaEntry.data;
   if (data.version !== 1 || typeof data.parentSessionId !== "string" || typeof data.parentSessionPath !== "string") return null;
+  // An explicit root is host-written; a present-but-malformed one invalidates the whole
+  // entry (fail closed) rather than silently falling back to an unvalidated value.
+  if ("rootSessionId" in data && !isSessionIdToken(data.rootSessionId)) return null;
   return data as ValidSubagentMetadataData;
 }
 
 /** The session that spawned this child, from its metadata entry. */
 export function readSubagentParentSessionId(entries: readonly SessionEntry[]): string | null {
   return subagentMetadataData(entries)?.parentSessionId ?? null;
+}
+
+export type SubagentSandboxOwnership =
+  | { state: "not-subagent" }
+  | { state: "invalid" }
+  | { state: "owned"; ownerSessionId: string };
+
+/**
+ * The sandbox executor owner for one session's fs/shell operations, from host-written
+ * metadata only - a model can name no session through this path.
+ *
+ *  - "not-subagent": no SUBAGENT_META entry (an independent worker session, a fork,
+ *    a side chat, a chat). The caller owns its own executor.
+ *  - "invalid": a SUBAGENT_META entry exists but fails validation. The caller must
+ *    relay nothing and register nothing: fail closed.
+ *  - "owned": the root worker session whose executor performs the operations. The
+ *    entry's `rootSessionId` (host-written at spawn, transitively resolved) wins;
+ *    legacy entries fall back to their direct `parentSessionId`, matching the owner
+ *    the older spawn path gave the child. A spawn is never model-ownable: an owner
+ *    with no registry record fails closed at the first operation.
+ */
+export function readSubagentSandboxOwnership(
+  entries: readonly SessionEntry[],
+  explicitOwnerSessionId?: string,
+): SubagentSandboxOwnership {
+  // Host-supplied explicit ownership (the supervisor evaluator's worker) wins: it is
+  // chosen by trusted wiring, never by session-file content.
+  if (typeof explicitOwnerSessionId === "string" && explicitOwnerSessionId) {
+    return { state: "owned", ownerSessionId: explicitOwnerSessionId };
+  }
+  const metaEntry = entries.find((entry) => entry.type === "custom" && entry.customType === SUBAGENT_META_TYPE);
+  if (!metaEntry) return { state: "not-subagent" };
+  const data = subagentMetadataData(entries);
+  if (!data) return { state: "invalid" };
+  const root = isSessionIdToken(data.rootSessionId) ? data.rootSessionId : null;
+  return { state: "owned", ownerSessionId: root ?? data.parentSessionId };
 }
 
 export function hasSubagentResourceSnapshot(entries: readonly SessionEntry[]): boolean {

@@ -41,15 +41,19 @@ accepted by the profile grammar, and the double-escaped `\\.sqlite` (regex `\\.`
 stops matching. The generated profile at `<agentDir>/pi-desk/runtime/sandbox-profile.sb` is
 syntax-gated with `sandbox-exec -f … /usr/bin/true` before the worker spawns.
 
-- **Writes**: the single canonical project root (the session cwd only; `pi-web/allowed-roots.json`
-  and `PI_DESK_SANDBOX_PROJECTS` do not expand strict mode), named writable subpaths of the agent
+- **Writes**: the worker profile carries **no project-root write allowance at all**
+  (`buildWorkerPlan` passes `projectRoots: []`): every project/worktree write is
+  performed by a per-session executor (see below), and `pi-web/allowed-roots.json`
+  and `PI_DESK_SANDBOX_PROJECTS` do not expand strict mode. The worker's writable set is
+  the named writable subpaths of the agent
   dir (`sessions/`, `chats/`, `background-tasks/`, `scheduled-tasks/`, `pi-web/`,
   `pi-desk/runtime/`, and the `trust.json.lock/` lock directory), the explicitly listed state
   files, and the named host-owned scratch subtrees under `/tmp/pi` (`tmp/`, `sock/`, `home/`,
   `npm-cache/`, `delegate-agent/`) — **the shared scratch root `/tmp/pi` itself is not a writable
   root** (the `narrowTmp` block in `lib/sandbox/seatbelt.mjs`). `permissionSettings.writableRoots`
-  from Settings → Permissions is a user grant: it joins the worker's writable set (the task-child
-  base profile inherits the allowances) and every per-session executor layer (see below). Atomic
+  from Settings → Permissions is a user grant: it joins **only** the per-session executor layer
+  (a session's own workspace is granted to its own executor separately), never the shared worker
+  or the task-child base profile. Atomic
   replacement gets a path-anchored, UUID-shaped temporary-file allowance for each listed state
   file (for example `.web-push.json-<uuid>.tmp`), plus `file-write-create` and `file-write-unlink`
   allowances on the agent dir: the kernel checks a **create against the parent directory** and a
@@ -246,11 +250,20 @@ the trusted child launcher (`bin/child-launcher.mjs`, `type: "executor"`), which
 immutable session context host-side from the host-registered session workspace and permission
 snapshot. Model-supplied roots, profile paths, and temp paths are never accepted.
 
+The **effective executor policy** is assembled host-side by `bin/child-launcher.mjs`: the base
+task-child profile (`task-child-restricted.sb` — the worker policy plus the broker/delegate
+denials, which grants **no project-root writes**) plus the session's Seatbelt layer from
+`buildSessionSeatbeltLayer`, written as a per-generation file inside a host-owned 0700 directory
+the worker profile denies reading, and applied with `sandbox-exec -f`. The `sandbox-profile.sb`
+visible to a session is the **worker** profile — it intentionally lists no workspace and is not
+the effective executor policy.
+
 - **Immutable context** (`lib/sandbox/session-context.mjs`): the canonicalized workspace,
   Settings `writableRoots` / `denyRead`, a private temp dir `/tmp/pi/sessions/<id>` (0700,
   owner-checked, the process `TMPDIR`), write denials for every **foreign** session root
-  (the base worker profile allows all discovered project roots; the session layer revokes writes
-  to the other sessions' roots while reads remain open by design), a write-only denial for the
+  (the base child profile allows no project roots; the session layer grants only the owning
+  session's roots and re-denies foreign roots last — defense in depth for a foreign workspace
+  nested inside an allowed root — while reads remain open by design), a write-only denial for the
   shared `~/.pi/agent/sessions` tree (SDK persistence stays readable but executor writes are
   blocked), and the project deny set. Reads across workspaces and session temp directories remain
   open; only built-in credential protections and explicit Settings `denyRead` entries block reads.
@@ -265,9 +278,23 @@ snapshot. Model-supplied roots, profile paths, and temp paths are never accepted
 - **Fail closed**: a missing, dead, or unregistered executor fails the tool call; there is
   never an unsandboxed local fallback, and no model-supplied session id, root, profile or
   temp path is trusted.
-- **Ownership**: a worker session owns its executor; subagents and the supervisor evaluator
-  resolve to their owning worker session and share its OS permissions (the evaluator's
-  read-only surface is application-level tool selection, not a separate OS profile). Chat
+- **Ownership**: a worker session owns its executor; subagents — **including nested
+  subagents** — and the supervisor evaluator resolve to their **root worker** session and share
+  its OS permissions. The host writes the resolved root into the subagent metadata's
+  `rootSessionId` at spawn (`lib/subagent-runtime.ts`), so a resumed nested child
+  (`startRpcSession` → `readSubagentSandboxOwnership` in `lib/subagents.ts`) lands on the same
+  executor the spawn used; legacy entries without the field fall back to the direct
+  `parentSessionId` (the direct parent, which the older spawn also gave the child). A metadata
+  entry that exists but fails validation relays to no executor and registers no record (fail
+  closed). The owner id is host-chosen: no model/tool argument can select an executor, and an
+  owner with no registry record fails at the first operation. Forks and independent sessions
+  carry no subagent metadata and own their own executors. The evaluator's
+  read-only surface is application-level tool selection, not a separate OS profile. Subagents
+  share the root worker's scratch HOME/TMPDIR (`/tmp/pi/sessions/<root>`) on purpose: the scratch
+  is the worker session's shared writable workspace, **not an identity or confidentiality
+  boundary** (cross-workspace and cross-session-temp reads are open by design). `PI_SESSION_ID`
+  identifies the logical Pi session; executor ownership identifies the root worker. Integration
+  tests must identify a session by its Pi session id, never by a HOME/TMPDIR marker. Chat
   workspace sessions are outside the relay.
 - **Subagent worktrees**: `git worktree add/remove` mutates the repository's common `.git`
   directory and therefore does not run inside the session executor. The worker requests only
