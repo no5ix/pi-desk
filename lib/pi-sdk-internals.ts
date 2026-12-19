@@ -350,7 +350,7 @@ async function importSdkModules(packageDir: string): Promise<LoadedModules | str
   ) as Record<SdkModuleName, string>;
   try {
     paths.mcpClient = resolveMcpClientEntry(packageDir);
-  paths.mcpLines = join(dirname(paths.mcpClient), "transports", "lines.js");
+    paths.mcpLines = join(dirname(paths.mcpClient), "transports", "lines.js");
   } catch (error) {
     return `${MCP_PACKAGE}: ${errorMessage(error)}`;
   }
