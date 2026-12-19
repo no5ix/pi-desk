@@ -2,7 +2,7 @@
 # PATH shim: ordinary "git ..." commands in strict sessions use the authenticated
 # host broker. Direct /usr/bin/git remains inside Seatbelt and cannot mutate
 # linked-worktree metadata outside the session's workspace.
-if [ -z "$PI_DESK_GIT_COMMAND_NODE" ] || [ -z "$PI_DESK_GIT_COMMAND_SCRIPT" ]; then
+if [ -z "$PI_DESK_GIT_COMMAND_NODE" ] || [ -z "$PI_DESK_GIT_COMMAND_SCRIPT" ] || [ -z "$PI_DESK_GIT_COMMAND_SOCKET" ]; then
   echo "pi-desk Git broker is unavailable in this session" >&2
   exit 70
 fi
