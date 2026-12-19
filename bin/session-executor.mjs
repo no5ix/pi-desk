@@ -230,7 +230,6 @@ async function dispatch(socket, message) {
       env.PATH = gitShimDir + ":" + (env.PATH || process.env.PATH || "/usr/bin:/bin:/usr/sbin:/sbin");
       for (const key of [
         "PI_DESK_GIT_COMMAND_SOCKET",
-        "PI_DESK_GIT_COMMAND_CAPABILITY",
         "PI_DESK_GIT_COMMAND_SCRIPT",
         "PI_DESK_GIT_COMMAND_NODE",
       ]) {
