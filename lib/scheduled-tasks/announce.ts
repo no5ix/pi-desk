@@ -56,6 +56,20 @@ export interface AnnounceEnv {
 const NTFY_PRIORITY = 4;
 const DELIVERY_RETRY_DELAYS_MS = [250, 1_000] as const;
 
+const TERMINAL_STORE_WRITE_CODES = new Set(["EPERM", "EACCES", "EROFS"]);
+
+/**
+ * True when the push store itself cannot be written. The field case is the strict sandbox
+ * refusing the atomic temp sibling of `web-push.json` from a container the process inherited:
+ * the same write fails on every replay, so the 60-second notice retry would re-announce one
+ * finished run forever. A blocked channel is settled and named, once; transient sends (a
+ * network refusal, a timeout) stay retryable.
+ */
+export function isTerminalStoreWrite(error: unknown): boolean {
+  const code = (error as (Partial<NodeJS.ErrnoException> | null | undefined))?.code;
+  return typeof code === "string" && TERMINAL_STORE_WRITE_CODES.has(code);
+}
+
 async function retryDelivery<T>(channel: string, send: () => Promise<T>, log: (line: string) => void): Promise<T> {
   for (let attempt = 0; ; attempt += 1) {
     try { return await send(); }
@@ -146,6 +160,7 @@ export async function deliverScheduledNotice(
   }
 
   let deliveryFailed = false;
+  let pushBlocked: string | null = null;
   const outcome: AnnounceOutcome = { claimed: true, push: null, ntfy: null, local: false };
   const silent = !("status" in event) || event.status !== "succeeded";
   const priorChannels = getRun(taskId, runId, env.agentDir)?.notifiedChannels ?? {};
@@ -163,8 +178,16 @@ export async function deliverScheduledNotice(
       outcome.push = await retryDelivery("push", () => push(pushPayloadFor(event)), log);
       markChannel("push");
     } catch (error) {
-      deliveryFailed = true;
-      log(`[pi-web] the scheduled push failed: ${error instanceof Error ? error.message : String(error)}`);
+      if (isTerminalStoreWrite(error)) {
+        pushBlocked = error instanceof Error ? error.message : String(error);
+        // Settle the channel so the 60-second replay does not re-announce one run forever;
+        // the audit line below is what says the push never went out.
+        try { markChannel("push"); } catch { /* an unwritable store settles by the log line only */ }
+        log(`[pi-web] the scheduled push is blocked (the push store cannot be written): ${pushBlocked}; not retried`);
+      } else {
+        deliveryFailed = true;
+        log(`[pi-web] the scheduled push failed: ${error instanceof Error ? error.message : String(error)}`);
+      }
     }
   }
 
@@ -198,7 +221,9 @@ export async function deliverScheduledNotice(
     ? `push ${String(outcome.push.sent)}/${String(outcome.push.attempted)}`
       + (outcome.push.pruned ? ` pruned ${String(outcome.push.pruned)}` : "")
       + (outcome.push.skipped ? ` · ${String(outcome.push.skipped)} not asked (send budget)` : "")
-    : priorChannels.push ? "push already delivered" : "push not attempted";
+    : pushBlocked
+      ? `push blocked · ${pushBlocked}`
+      : priorChannels.push ? "push already delivered" : "push not attempted";
   const ntfyLine = outcome.ntfy ? `ntfy ${outcome.ntfy.status}` : priorChannels.ntfy ? "ntfy already delivered" : "ntfy not attempted";
   const macLine = outcome.local ? "mac raised" : priorChannels.local ? "mac already delivered" : settings.enabled ? "mac not raised" : "mac off";
   log(`[pi-web] scheduled notice · ${notification.title} · ${notification.body} · ${pushLine} · ${ntfyLine} · ${macLine}`);
