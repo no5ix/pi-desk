@@ -244,6 +244,7 @@ function launchSessionExecutor(socket, message, connection) {
     gitBinaryPaths,
     tempDir,
     gitSocketPath,
+    gitIdentity: readSafeGlobalGitIdentity(),
     gitServer: null,
     roots: [...context.projectRoots],
     workspace: context.workspace,
@@ -406,6 +407,24 @@ function resolveSessionGitCommonDir(workspace) {
   return commonDir;
 }
 
+function readSafeGlobalGitIdentity() {
+  const read = (key) => {
+    try {
+      const value = execFileSync("/usr/bin/git", ["config", "--global", "--no-includes", "--get", key], {
+        encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 3000,
+        env: {
+          HOME: process.env.HOME || "",
+          XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME || "",
+          PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
+          GIT_CONFIG_NOSYSTEM: "1",
+        },
+      }).trim();
+      return value || null;
+    } catch { return null; }
+  };
+  return { name: read("user.name"), email: read("user.email") };
+}
+
 function assertSafeGitConfiguration(cwd) {
   let names = "";
   try {
@@ -414,12 +433,13 @@ function assertSafeGitConfiguration(cwd) {
       env: { PATH: process.env.PATH || "/usr/bin:/bin:/usr/sbin:/sbin", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" },
     });
   } catch (error) {
-    if (error?.status === 128) return; // git init in a not-yet-repository workspace
+    if (error?.status === 128) return new Set(); // git init in a not-yet-repository workspace
     throw new Error("cannot inspect repository Git configuration: " + (error instanceof Error ? error.message : String(error)));
   }
   const unsafe = /^(?:alias\.|filter\.|include\.|includeif\.|core\.(?:hookspath|sshcommand|fsmonitor|attributesfile|pager|editor|askpass|worktree|bare)|extensions\.worktreeconfig|diff\..*\.(?:command|external|textconv)|difftool\..*\.cmd|merge\..*\.driver|merge\.default|pull\.(?:twohead|octopus)|mergetool\..*\.cmd|credential\.helper|protocol\.ext\.allow|remote\..*\.vcs|submodule\..*\.update|gpg\.(?:program|format))$/i;
   const key = names.split(/\r?\n/).map((value) => value.trim()).find((value) => unsafe.test(value));
   if (key) throw new Error("pi-desk Git policy: repository config contains a blocked executable setting: " + key);
+  return new Set(names.split(/\\r?\\n/).map((value) => value.trim().toLowerCase()).filter(Boolean));
 }
 
 function launchSessionGitCommand(socket, message, connection, session) {
@@ -440,8 +460,9 @@ function launchSessionGitCommand(socket, message, connection, session) {
     socket.end();
     return;
   }
+  let localConfigKeys;
   try {
-    assertSafeGitConfiguration(cwd);
+    localConfigKeys = assertSafeGitConfiguration(cwd);
   } catch (error) {
     writeFrame(socket, { type: "error", message: error instanceof Error ? error.message : String(error) });
     socket.end();
@@ -476,6 +497,14 @@ function launchSessionGitCommand(socket, message, connection, session) {
     PI_DESK_GIT_TRANSPORT_SOCKET: socketPath,
     PI_DESK_GIT_TRANSPORT_TOKEN: token,
   };
+  if (!localConfigKeys.has("user.name") && session.gitIdentity?.name) {
+    env.GIT_AUTHOR_NAME = session.gitIdentity.name;
+    env.GIT_COMMITTER_NAME = session.gitIdentity.name;
+  }
+  if (!localConfigKeys.has("user.email") && session.gitIdentity?.email) {
+    env.GIT_AUTHOR_EMAIL = session.gitIdentity.email;
+    env.GIT_COMMITTER_EMAIL = session.gitIdentity.email;
+  }
   const child = spawn("/usr/bin/sandbox-exec", [
     "-f", session.gitProfilePath || session.profilePath,
     "/usr/bin/git", ...message.args,
