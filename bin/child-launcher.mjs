@@ -153,6 +153,7 @@ function launchSessionExecutor(socket, message, connection) {
   // rotate its executor while the previous child is still exiting; reusing a
   // session-id path lets the old generation unlink the new generation's profile.
   const generation = randomBytes(8).toString("hex");
+  const gitBinaryPaths = resolveGitBinaryPaths();
   const profilePath = path.join(canonicalChildProfileDir, "session-" + sessionId + "-" + generation + ".sb");
   const gitProfilePath = path.join(canonicalChildProfileDir, "session-git-" + sessionId + "-" + generation + ".sb");
   const tokenPath = path.join(canonicalChildProfileDir, "session-token-" + sessionId + ".json");
@@ -163,12 +164,16 @@ function launchSessionExecutor(socket, message, connection) {
     sockDir = path.join(canonicalScratchRoot, "sock");
     mkdirSync(sockDir, { recursive: true, mode: 0o700 });
     const baseProfile = readFileSync(canonicalProfilePath, "utf8");
-    const profileText = baseProfile + buildSessionSeatbeltLayer(context, { sessionSocketPath: execSocket });
+    const profileText = baseProfile + buildSessionSeatbeltLayer(context, {
+      sessionSocketPath: execSocket,
+      gitShimPath: path.join(BIN_DIR, "git"),
+      gitBinaryPaths,
+    });
     writeFileSync(profilePath, profileText, { encoding: "utf8", mode: 0o400, flag: "wx" });
     checkProfileSyntax(profilePath);
     let gitProfileText = profileText;
     const gitCommonDir = resolveSessionGitCommonDir(context.workspace) ?? path.join(context.workspace, ".git");
-    gitProfileText += buildSessionGitSeatbeltLayer(context, gitCommonDir);
+    gitProfileText += buildSessionGitSeatbeltLayer(context, gitCommonDir, { gitBinaryPaths });
     writeFileSync(gitProfilePath, gitProfileText, { encoding: "utf8", mode: 0o400, flag: "wx" });
     checkProfileSyntax(gitProfilePath);
   } catch (error) {
@@ -234,6 +239,7 @@ function launchSessionExecutor(socket, message, connection) {
     capability: sessionCapability,
     profilePath,
     gitProfilePath,
+    gitBinaryPaths,
     tempDir,
     roots: [...context.projectRoots],
     workspace: context.workspace,
@@ -295,6 +301,18 @@ function launchSessionExecutor(socket, message, connection) {
     if (existsSync(execSocket)) { try { unlinkSync(execSocket); } catch {} }
   });
 }
+function resolveGitBinaryPaths() {
+  const paths = new Set(["/usr/bin/git", canonicalPath("/usr/bin/git")]);
+  for (const entry of (process.env.PATH || "").split(path.delimiter)) {
+    if (!entry) continue;
+    const candidate = path.resolve(entry, "git");
+    if (candidate === path.join(BIN_DIR, "git") || !existsSync(candidate)) continue;
+    paths.add(candidate);
+    try { paths.add(realpathSync(candidate)); } catch {}
+  }
+  return [...paths];
+}
+
 function resolveSessionGitCommonDir(workspace) {
   let topLevel;
   try {
@@ -364,7 +382,7 @@ function launchSessionGitCommand(socket, message, connection, session) {
     return;
   }
   const env = {
-    PATH: process.env.PATH || "/usr/bin:/bin:/usr/sbin:/sbin",
+    PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
     HOME: session.tempDir,
     TMPDIR: session.tempDir,
     TMP: session.tempDir,
