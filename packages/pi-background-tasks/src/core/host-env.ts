@@ -17,6 +17,13 @@
  */
 export type ChildEnvSanitizer = (env: NodeJS.ProcessEnv) => NodeJS.ProcessEnv;
 
+// This package's ProcessEnv declaration requires NODE_ENV. Keep the strict-mode
+// fallback otherwise empty while satisfying that contract; NODE_ENV is not a
+// credential or sandbox capability.
+function emptyChildEnv(): NodeJS.ProcessEnv {
+  return { NODE_ENV: process.env.NODE_ENV ?? "production" };
+}
+
 export function hostChildEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const seam = (globalThis as { __piDeskAgentChildEnv?: unknown }).__piDeskAgentChildEnv;
   if (typeof seam === "function") {
@@ -25,10 +32,10 @@ export function hostChildEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
       if (out && typeof out === "object") return out;
     } catch {
       // A failed sanitizer must never fall back to a credential-bearing environment.
-      return process.env.PI_DESK_SANDBOX === "strict" ? {} : env;
+      return process.env.PI_DESK_SANDBOX === "strict" ? emptyChildEnv() : env;
     }
   }
-  return process.env.PI_DESK_SANDBOX === "strict" ? {} : env;
+  return process.env.PI_DESK_SANDBOX === "strict" ? emptyChildEnv() : env;
 }
 
 
@@ -41,7 +48,7 @@ export function hostPiChildEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
       if (out && typeof out === "object") return out;
     } catch {
       // Fail closed: a Pi child without its brokered agent directory cannot authenticate.
-      return {};
+      return emptyChildEnv();
     }
   }
   return hostChildEnv(env);
