@@ -306,7 +306,7 @@ function resolveSessionGitCommonDir(workspace) {
     if (error?.status === 128) return null; // A non-Git workspace may still run git init.
     throw error;
   }
-  if (!insideRoot(topLevel, workspace)) throw new Error("session Git workspace is outside its repository worktree");
+  if (topLevel !== workspace) throw new Error("session Git workspace must be the repository worktree root");
   const commonDir = realpathSync(execFileSync("/usr/bin/git", ["-C", workspace, "rev-parse", "--path-format=absolute", "--git-common-dir"], {
     encoding: "utf8", stdio: "pipe", timeout: 5000,
     env: { PATH: process.env.PATH || "/usr/bin:/bin:/usr/sbin:/sbin", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" },
@@ -316,7 +316,7 @@ function resolveSessionGitCommonDir(workspace) {
     env: { PATH: process.env.PATH || "/usr/bin:/bin:/usr/sbin:/sbin", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" },
   });
   const registered = [...listing.matchAll(/^worktree (.+)$/gm)].some((match) => {
-    try { return realpathSync(match[1].trim()) === topLevel; } catch { return false; }
+    try { return realpathSync(match[1].trim()) === workspace; } catch { return false; }
   });
   if (!registered) throw new Error("session workspace is not a registered Git worktree");
   return commonDir;
