@@ -488,8 +488,12 @@ function launchSessionGitCommand(socket, message, connection, session) {
     socket.end();
     return;
   }
+  const gitExecutablePath = session.gitExecutablePath || "/usr/bin/git";
   const env = {
-    PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
+    // The host pre-push hook invokes Git itself (merge-base). Resolve that
+    // nested invocation to the same real binary that the broker profile
+    // explicitly authorizes; /usr/bin/git is an xcrun dispatch stub on macOS.
+    PATH: path.dirname(gitExecutablePath) + ":/usr/bin:/bin:/usr/sbin:/sbin",
     HOME: session.tempDir,
     TMPDIR: session.tempDir,
     TMP: session.tempDir,
@@ -530,7 +534,10 @@ function launchSessionGitCommand(socket, message, connection, session) {
   env.TEMP = session.tempDir;
   const child = spawn("/usr/bin/sandbox-exec", [
     "-f", session.gitProfilePath || session.profilePath,
-    session.gitExecutablePath || "/usr/bin/git", ...message.args,
+    gitExecutablePath,
+    // Keep the hook directory host-selected and above repository-local config.
+    "-c", "core.hooksPath=" + canonicalGitHookDir,
+    ...message.args,
   ], {
     cwd,
     env,
