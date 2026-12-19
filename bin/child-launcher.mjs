@@ -321,6 +321,21 @@ function resolveSessionGitCommonDir(workspace) {
   return commonDir;
 }
 
+function assertSafeGitConfiguration(cwd) {
+  let names = "";
+  try {
+    names = execFileSync("/usr/bin/git", ["-C", cwd, "config", "--local", "--name-only", "--list"], {
+      encoding: "utf8", stdio: "pipe", timeout: 5000, maxBuffer: 1024 * 1024,
+    });
+  } catch (error) {
+    if (error?.status === 128) return; // git init in a not-yet-repository workspace
+    throw new Error("cannot inspect repository Git configuration: " + (error instanceof Error ? error.message : String(error)));
+  }
+  const unsafe = /^(?:alias\.|filter\.|include\.|includeif\.|core\.(?:hookspath|sshcommand|fsmonitor|attributesfile|pager|editor|askpass)|diff\..*\.(?:command|external)|difftool\..*\.cmd|merge\..*\.driver|mergetool\..*\.cmd|credential\.helper|gpg\.(?:program|format))$/i;
+  const key = names.split(/\r?\n/).map((value) => value.trim()).find((value) => unsafe.test(value));
+  if (key) throw new Error("pi-desk Git policy: repository config contains a blocked executable setting: " + key);
+}
+
 function launchSessionGitCommand(socket, message, connection, session) {
   const policy = validateGitCommand(message.args);
   if (!policy.ok) {
@@ -336,6 +351,13 @@ function launchSessionGitCommand(socket, message, connection, session) {
   }
   if (!insideRoot(session.workspace, cwd)) {
     writeFrame(socket, { type: "error", message: "Git working directory is outside this session's workspace" });
+    socket.end();
+    return;
+  }
+  try {
+    assertSafeGitConfiguration(cwd);
+  } catch (error) {
+    writeFrame(socket, { type: "error", message: error instanceof Error ? error.message : String(error) });
     socket.end();
     return;
   }
