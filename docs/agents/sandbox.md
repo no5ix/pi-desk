@@ -228,7 +228,8 @@ With `PI_DESK_SANDBOX=strict` every model-controlled filesystem operation runs i
 runtime. The runtime-side registry (`lib/sandbox/session-executor-registry.mjs`) maps a
 host-owned session id to exactly one executor, launched lazily on the first operation through
 the trusted child launcher (`bin/child-launcher.mjs`, `type: "executor"`), which rebuilds the
-immutable session context host-side and refuses any root outside the approved worker plan.
+immutable session context host-side from the host-registered session workspace and permission
+snapshot. Model-supplied roots, profile paths, and temp paths are never accepted.
 
 - **Immutable context** (`lib/sandbox/session-context.mjs`): the canonicalized workspace,
   Settings `writableRoots` / `denyRead`, a private temp dir `/tmp/pi/sessions/<id>` (0700,
@@ -252,6 +253,13 @@ immutable session context host-side and refuses any root outside the approved wo
   resolve to their owning worker session and share its OS permissions (the evaluator's
   read-only surface is application-level tool selection, not a separate OS profile). Chat
   workspace sessions are outside the relay.
+- **Subagent worktrees**: `git worktree add/remove` mutates the repository's common `.git`
+  directory and therefore does not run inside the session executor. The worker requests only
+  the fixed create/remove operations over its authenticated session capability; the host
+  launcher derives the repository from that session's registered workspace, restricts generated
+  names and removal paths to the managed `<repo>-worktrees` directory, and runs Git outside
+  Seatbelt. The resulting checkout is then added to the owning session's writable-root snapshot
+  for its executor. No worker or executor receives general `.git` write permission.
 - **Lifecycle**: policy material is a snapshot taken at registration; a workspace/settings
   change retires the running executor (with temp cleanup) and the next operation launches a
   new one under the new immutable policy. Wrapper destroy releases its executor; runtime
