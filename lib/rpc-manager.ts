@@ -6389,7 +6389,10 @@ export async function startRpcSession(
     // which MCP servers the session connects (ADR 0006).
     const builtins = subagentResources || chatOnly || sideChatTools || isSupervisorEvaluator
       ? undefined
-      : await createPiWebBuiltinExtensions({ agentDir });
+      : await createPiWebBuiltinExtensions({
+          agentDir,
+          sessionCapabilityProvider: sessionExecution?.getCapability,
+        });
     // A side chat loads only `codemode`, where a normal session loads all three (ADR 0007).
     const sideBuiltins = sideChatTools ? await createSideChatBuiltinExtensions() : [];
     const subagentCodemode = subagentResources?.codemode
@@ -6405,6 +6408,7 @@ export async function startRpcSession(
           cwd: sessionCwd,
           projectTrusted: () => settingsManager.isProjectTrusted(),
           codemode: subagentResources.codemode === true,
+          sessionCapabilityProvider: sessionExecution?.getCapability,
         })
       : undefined;
     // Read once: the skills binding and the loader must agree on whether this child has an exact

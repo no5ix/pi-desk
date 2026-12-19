@@ -14,7 +14,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { readFileSync, realpathSync } from "node:fs";
 import { findPackageJSON } from "node:module";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 // MCP support the SDK ships but its package does not export (ADR 0006): the
@@ -36,13 +36,14 @@ const SDK_MODULES = {
   configValues: "dist/core/resolve-config-value.js",
 } as const;
 
-type SdkModuleName = keyof typeof SDK_MODULES | "mcpClient";
+type SdkModuleName = keyof typeof SDK_MODULES | "mcpClient" | "mcpLines";
 type MemberKind = "class" | "function";
 
 const MEMBERS = {
   McpServerConnection: { module: "mcpRuntime", kind: "class" },
   createDefaultTransport: { module: "mcpRuntime", kind: "function" },
   StdioTransport: { module: "mcpClient", kind: "class" },
+  JsonRpcLineReader: { module: "mcpLines", kind: "class" },
   loadMcpConfig: { module: "mcpConfig", kind: "function" },
   addMcpServerConfig: { module: "mcpConfig", kind: "function" },
   updateMcpServerConfig: { module: "mcpConfig", kind: "function" },
@@ -214,6 +215,21 @@ export interface McpServerConfigPatch {
   exposure?: McpExposure;
 }
 
+export interface JsonRpcLineReaderOptions {
+  maxMessageBytes?: number;
+  maxStderrBytes?: number;
+  onStderr?: (chunk: string) => void;
+  onMessage: (message: unknown) => void;
+  onError: (error: unknown) => void;
+}
+
+export interface JsonRpcLineReader {
+  readonly stderr: string;
+  readStdout(chunk: Uint8Array): void;
+  readStderr(chunk: Uint8Array): void;
+  end(): void;
+}
+
 export interface PiSdkInternals {
   /** Real path of the SDK package the members were loaded from. */
   packageDir: string;
@@ -221,6 +237,7 @@ export interface PiSdkInternals {
   createDefaultTransport: McpTransportFactory;
   /** The class the SDK's `McpServerConnection` recognizes as a stdio transport. */
   StdioTransport: new (options: StdioTransportOptions) => StdioTransport;
+  JsonRpcLineReader: new (options: JsonRpcLineReaderOptions) => JsonRpcLineReader;
   loadMcpConfig: (options: { agentDir: string; cwd: string; projectTrusted: boolean }) => LoadedMcpConfig;
   /** Returns true when an entry with the same name was replaced. */
   addMcpServerConfig: (path: string, name: string, config: McpServerConfig) => boolean;
@@ -333,6 +350,7 @@ async function importSdkModules(packageDir: string): Promise<LoadedModules | str
   ) as Record<SdkModuleName, string>;
   try {
     paths.mcpClient = resolveMcpClientEntry(packageDir);
+  paths.mcpLines = join(dirname(paths.mcpClient), "transports", "lines.js");
   } catch (error) {
     return `${MCP_PACKAGE}: ${errorMessage(error)}`;
   }
@@ -352,7 +370,7 @@ function sdkMembers(modules: LoadedModules): Record<string, unknown> | string {
   for (const [name, { module, kind }] of Object.entries(MEMBERS)) {
     const value = modules[module][name];
     if (kind === "class" ? !isClass(value) : typeof value !== "function") {
-      const path = module === "mcpClient" ? MCP_PACKAGE : SDK_MODULES[module];
+      const path = module === "mcpClient" || module === "mcpLines" ? MCP_PACKAGE : SDK_MODULES[module];
       return `${path} does not export ${name} as a ${kind}`;
     }
     members[name] = value;

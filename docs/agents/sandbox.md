@@ -6,9 +6,11 @@ subagents, the background-task extension and every child it spawns run inside it
 `lib/sandbox/launch.mjs:buildWorkerPlan`) spawns it through `/usr/bin/sandbox-exec` with a
 generated Seatbelt profile, and **Seatbelt inheritance is the security boundary for the whole
 tree**: shell tools, `bg_run` commands, delegated Pi children (`bg_delegate`, Fusion, attested
-runs), MCP stdio servers, git, AppleScript helpers — every descendant of the worker carries the
-profile. The checks in TypeScript are diagnostics that name a denial early; the OS is the only
-enforcement. There is no second sandbox system and no per-tool permission layer.
+runs), git, AppleScript helpers — every ordinary descendant of the worker carries the profile.
+Strict-mode MCP stdio servers are the deliberate exception: the trusted launcher starts them under
+the owning session's immutable profile and capability. HTTP MCP connections remain in the worker.
+The checks in TypeScript are diagnostics that name a denial early; the OS is the only enforcement.
+There is no second sandbox system and no per-tool permission layer.
 
 ## Modes and fail-closed rules
 
@@ -66,8 +68,9 @@ syntax-gated with `sandbox-exec -f … /usr/bin/true` before the worker spawns.
   `~/.password-store`, `~/.config/gcloud`, and the agent dir's `auth.json`, `oauth.json`, `models.json`, `mcp.json`,
   `mcp-auth.json`. `models.json` is brokered for ModelRuntime consumers. The materialized
   broker directory is denied to shell/background-task child profiles and additionally blocked
-  by the host's agent-tool guard (below). Explicitly enabled MCP servers are trusted and inherit
-  the worker profile. Network is **unrestricted** (documented exfiltration surface);
+  by the host's agent-tool guard (below). Enabled in-process extensions remain trusted in the
+  worker address space; strict-mode MCP stdio processes instead receive only their owning
+  session's immutable profile through the trusted launcher. Network is **unrestricted** (documented exfiltration surface);
   the read denials keep the worst paths out of reach.
 - The runtime socket moves to `<scratch>/sock` (`PI_RUNTIME_SOCKET_DIR`) because the profile
   writes are `/tmp/pi`-rooted and the default `/tmp/pi-desk` is not.
@@ -122,51 +125,63 @@ Enabled third-party in-process extensions are trusted by the operator through th
 
 `agentChildEnv` (`lib/sandbox/launch.mjs`) strips the worker's private credential and runtime
 coordinates (`PI_DESK_BROKER_FD`, `PI_RUNTIME_TOKEN`, `PI_WEB_GATEWAY_OWNED`) and moves
-`HOME` (and the XDG dirs) into `<scratch>/home`. The scoped child-launch socket and token are
-retained only by the Bash/background-task protocol clients (ordinary MCP children do not receive
-them); the launcher removes both before constructing the actual command environment. Generic shell/MCP/task
-children do not receive `PI_CODING_AGENT_DIR`.
+`HOME` (and the XDG dirs) into `<scratch>/home`. The scoped child-launch socket is retained only
+by trusted protocol clients. Strict-mode Bash, background-task, and MCP stdio clients use it; the
+launcher token and session capability travel over a private one-shot descriptor, never in the
+child environment. The launcher removes the socket before constructing the actual command
+environment. Generic children do not receive `PI_CODING_AGENT_DIR`.
 
 The trusted launcher (`bin/child-launcher.mjs`) is started by the unsandboxed runtime launcher
 as a sibling of the Seatbelt worker. It accepts a narrow request over a mode-0600 Unix socket and
-always launches with the immutable child profile created by `buildWorkerPlan`. The
-profile remains at a real filesystem path inside a host-owned mode-0700 temporary directory;
-the profile file is mode 0400. The worker profile explicitly denies reads and writes to that
-directory. The launcher validates the canonical, non-symlink path, ownership, permissions, file
-type, and size, then invokes `sandbox-exec -f <real-path>`. Only the launch token is passed to
-the sibling through a private inherited descriptor, and its bootstrap path is unlinked before
-startup. This avoids relying on macOS `sandbox-exec` opening a profile through `/dev/fd/N`.
-The worker cannot read, replace, or select the profile. It repeats the worker's filesystem policy
-and adds explicit read, write, create, and unlink denials for the materialized broker directory and
-the delegate agent directory (the op-specific denials, same reason as the worker profile above). The broker validates
-the canonical working directory against approved project roots, constructs a host-controlled
-scratch environment, and kills the child process group when its client disconnects, the worker
-exits, or the host launcher shuts down.
+selects a host-owned immutable profile: the generic runtime-child profile for ordinary task
+children, or the registered session profile when a valid session capability is supplied. The
+generic profile remains at a real filesystem path inside a host-owned mode-0700 temporary
+directory; the profile file is mode 0400 and the worker profile explicitly denies reads and writes
+to that directory. Session profiles are built separately from the host-registered workspace and
+permission snapshot. The launcher validates the canonical, non-symlink profile path, ownership,
+permissions, file type, and size, then invokes `sandbox-exec -f <real-path>`. The launch token,
+optional session capability, and optional configured MCP environment travel through a private
+one-shot descriptor, never in the child environment; the bootstrap path is unlinked before startup.
+This avoids relying on macOS `sandbox-exec` opening a profile through `/dev/fd/N`. The worker
+cannot read or replace profiles, and cannot choose a session profile without a valid registered
+capability. The session profile repeats the worker's filesystem policy and adds explicit read,
+write, create, and unlink denials for the materialized broker directory and the delegate agent
+directory. The broker validates the canonical working directory against the registered session
+roots, constructs a host-controlled private temp environment, and kills the child process group
+when its client disconnects, the worker exits, or the host launcher shuts down.
 The in-worker client source (`lib/sandbox/child-launch-client.mjs`) is loaded into the worker at
 startup and passed to Node as inline code, rather than executed from a worker-writable file. It
-only proxies stdin/stdout/stderr and signals; it has no host filesystem or process-launch authority.
+sends the bounded launch request and proxies stdin/stdout/stderr and signals; it has no host
+filesystem or process-launch authority.
 
-Strict-mode Bash and background-task shell/delegate launches use this host service instead of
-calling nested `sandbox-exec`. If the host launcher is unavailable, the client fails closed; it
-never runs the command directly. The worker's brokered ModelRuntime/MCP reads remain available
-only to the worker and explicitly trusted in-process extensions/MCP servers. Generic child
-processes receive the more restrictive profile and cannot read or modify those brokered copies.
+Strict-mode Bash, background-task, and MCP stdio launches use this host service instead of
+calling nested `sandbox-exec`. If the host launcher or the owning session capability is unavailable,
+the client fails closed; it never runs the command directly. Brokered ModelRuntime and MCP
+configuration reads remain in the worker address space; strict-mode MCP stdio children receive
+only their session profile and configured environment. Generic child processes receive the more
+restrictive profile and cannot read or modify the brokered copies.
 Nested Pi-agent delegation remains refused in strict mode until its credential access can be
 isolated from its shell tools.
 
 **MCP trust boundary:** an MCP server whose config is enabled is treated as explicitly trusted by
-the operator, just like an enabled plugin. It launches directly under the inherited worker
-profile, without a second sandbox wrapper. Its stdio environment remains constrained by
-mcp-transport.ts: only the sanitized baseline and that server's own configured environment are
-passed, with host runtime variables excluded. Disabling the MCP server prevents registration. Project-scoped MCP entries still require the existing project-trust approval; enabling an entry does not bypass that separate trust gate.
+the operator, just like an enabled plugin. In strict mode, stdio servers are launched through the
+trusted host launcher with the capability of their owning session, so their process trees receive
+that session's immutable Seatbelt profile (workspace and explicitly authorized writable roots;
+foreign-session writes remain denied). The worker cannot choose a profile or forge a capability.
+The server's configured environment travels in a separate host-validated channel; host-managed
+sandbox, session, credential, and temporary-directory variables cannot be overridden. If the
+launcher or capability is unavailable, MCP startup fails closed. Outside strict mode, the SDK
+stdio transport remains unchanged. Disabling the MCP server prevents registration. Project-scoped
+MCP entries still require the existing project-trust approval; enabling an entry does not bypass
+that separate trust gate.
 
 The worker and gateway retain broker access because ModelRuntime and MCP configuration loading
 need the brokered copies. The nested child profile is therefore a necessary separate boundary, not
 an optional hardening layer: the worker profile alone cannot distinguish the worker from its
 children. Generic shell/background-task child processes cannot read or modify
-those copies under their additional child profile. Explicitly enabled MCP servers and enabled
-in-process extensions are trusted code and may access resources available under the worker
-profile; the structured agent read tool also retains its broker-directory guard. The broker files
+those copies under their additional child profile. The MCP host and enabled in-process extensions
+are trusted code in the worker address space; strict-mode MCP stdio children instead use their
+owning session profile. The structured agent read tool also retains its broker-directory guard. The broker files
 remain mode 0600 as defense in depth. models-store.json is not added to the read-deny set in
 this change: the current ModelRuntime refresh path still reads it directly and does not expose a
 brokered override for that file.

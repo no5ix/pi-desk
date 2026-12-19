@@ -430,8 +430,36 @@ function inside(root, candidate) {
   const relative = path.relative(root, candidate);
   return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
 }
-function safeEnvironment(input, cwd) {
-  const output = {};
+function configuredEnvironment(input) {
+  if (input === undefined) return Object.create(null);
+  if (!input || typeof input !== "object" || Array.isArray(input)) {
+    throw new Error("invalid MCP configured environment");
+  }
+  const entries = Object.entries(input);
+  if (entries.length > 256) throw new Error("MCP configured environment has too many entries");
+  const output = Object.create(null);
+  let totalBytes = 0;
+  for (const [key, value] of entries) {
+    if (!/^[A-Za-z_][A-Za-z0-9_]{0,255}$/.test(key) || typeof value !== "string" || value.includes("\0") || value.length > 16_384) {
+      throw new Error("invalid MCP configured environment entry");
+    }
+    const upper = key.toUpperCase();
+    const protectedName = upper === "HOME" || upper === "USER" || upper === "LOGNAME"
+      || upper === "TMPDIR" || upper === "TMP" || upper === "TEMP" || upper === "PWD"
+      || upper === "PI_CODING_AGENT_DIR" || upper.startsWith("PI_AGENT_")
+      || upper === "PI_WEB_PASSWORD" || upper === "PI_WEB_GATEWAY_OWNED" || upper === "NPM_CONFIG_CACHE"
+      || upper.startsWith("PI_DESK_") || upper.startsWith("PI_RUNTIME_") || upper.startsWith("PI_SESSION_")
+      || upper.startsWith("XDG_") || upper.startsWith("GIT_CONFIG_")
+      || upper === "GIT_SSH_COMMAND" || upper === "GIT_SSH_VARIANT" || upper === "GIT_TERMINAL_PROMPT";
+    if (protectedName) throw new Error("MCP configured environment cannot override host-managed variable " + key);
+    totalBytes += Buffer.byteLength(key) + Buffer.byteLength(value);
+    if (totalBytes > 262_144) throw new Error("MCP configured environment exceeds the size limit");
+    output[key] = value;
+  }
+  return output;
+}
+function safeEnvironment(input, cwd, configuredInput) {
+  const output = Object.create(null);
   if (input && typeof input === "object" && !Array.isArray(input)) {
     for (const [key, value] of Object.entries(input)) {
       const gitTransportToken = key === "PI_DESK_GIT_TRANSPORT_TOKEN";
@@ -440,6 +468,7 @@ function safeEnvironment(input, cwd) {
       }
     }
   }
+  Object.assign(output, configuredEnvironment(configuredInput));
   // These values are host-selected and cannot be overridden by a request.
   const scratch = path.dirname(socketPath);
   const childHome = path.join(scratch, "home");
@@ -654,6 +683,11 @@ function handle(socket) {
           socket.end();
           return;
         }
+        if (message.configuredEnv !== undefined && !session) {
+          writeFrame(socket, { type: "error", message: "configured MCP environment requires a registered session execution capability" });
+          socket.end();
+          return;
+        }
         const approvedRoots = session ? session.roots : canonicalRoots;
         if (!approvedRoots.some((root) => inside(root, cwd))) {
           writeFrame(socket, { type: "error", message: "working directory is outside the approved roots for this request" });
@@ -661,7 +695,7 @@ function handle(socket) {
           return;
         }
         try {
-          const childEnv = safeEnvironment(message.env, cwd);
+          const childEnv = safeEnvironment(message.env, cwd, message.configuredEnv);
           if (session) {
             // The session profile denies the shared scratch home/tmp; a task of
             // this session gets its private temp dir as HOME and TMPDIR, and
