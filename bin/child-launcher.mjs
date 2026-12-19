@@ -19,7 +19,7 @@ import { fileURLToPath } from "node:url";
 import { parseGitSshArguments, buildGitHubSshArguments } from "../lib/sandbox/git-transport-policy.mjs";
 import { buildSessionSecurityContext, buildSessionSeatbeltLayer, buildSessionGitSeatbeltLayer, ensureSessionTempDir, cleanupSessionTempDir, SESSION_TEMP_ROOT } from "../lib/sandbox/session-context.mjs";
 import { validateGitCommand } from "../lib/sandbox/git-command-policy.mjs";
-import { gitBrokerAuthorized } from "../lib/sandbox/git-broker-auth.mjs";
+import { gitBrokerRefusal } from "../lib/sandbox/git-broker-auth.mjs";
 import { pushPreflightBlockMessage } from "../lib/sandbox/git-push-preflight.mjs";
 import { isSafeSessionId } from "../lib/sandbox/session-protocol.mjs";
 import { checkProfileSyntax } from "../lib/sandbox/launch.mjs";
@@ -932,8 +932,9 @@ function handle(socket, gitSession = null) {
           // Ownership, not reachability: only the owning session's executor holds
           // this generation's token. A foreign session that finds the socket path
           // has no way to present it, and its command never reaches Git.
-          if (!gitBrokerAuthorized(message.token, gitSession.gitToken)) {
-            writeFrame(socket, { type: "error", message: "unauthorized Git broker request" });
+          const refusal = gitBrokerRefusal(message, gitSession);
+          if (refusal) {
+            writeFrame(socket, { type: "error", message: refusal });
             socket.end();
             return;
           }
