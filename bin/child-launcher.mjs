@@ -17,7 +17,8 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseGitSshArguments, buildGitHubSshArguments } from "../lib/sandbox/git-transport-policy.mjs";
-import { buildSessionSecurityContext, buildSessionSeatbeltLayer, ensureSessionTempDir, cleanupSessionTempDir, SESSION_TEMP_ROOT } from "../lib/sandbox/session-context.mjs";
+import { buildSessionSecurityContext, buildSessionSeatbeltLayer, buildSessionGitSeatbeltLayer, ensureSessionTempDir, cleanupSessionTempDir, SESSION_TEMP_ROOT } from "../lib/sandbox/session-context.mjs";
+import { validateGitCommand } from "../lib/sandbox/git-command-policy.mjs";
 import { isSafeSessionId } from "../lib/sandbox/session-protocol.mjs";
 import { checkProfileSyntax } from "../lib/sandbox/launch.mjs";
 import { canonicalPath } from "../lib/sandbox/core.mjs";
@@ -78,7 +79,9 @@ if (canonicalRoots.length === 0) {
 const canonicalScratchRoot = (() => {
   try { return realpathSync(scratchRootArg); } catch { return null; }
 })();
-const SESSION_EXECUTOR_PATH = path.join(path.dirname(fileURLToPath(import.meta.url)), "session-executor.mjs");
+const BIN_DIR = path.dirname(fileURLToPath(import.meta.url));
+const SESSION_EXECUTOR_PATH = path.join(BIN_DIR, "session-executor.mjs");
+const GIT_COMMAND_SCRIPT = path.join(BIN_DIR, "git-command.mjs");
 // Live per-session executors by launcher capability: a `start` request can run
 // under a session's own profile only with the capability the launcher handed
 // to that session's registry lease. Capabilities are 256-bit random, never
@@ -149,8 +152,11 @@ function launchSessionExecutor(socket, message, connection) {
   // Each executor generation gets a distinct profile file. A logical session can
   // rotate its executor while the previous child is still exiting; reusing a
   // session-id path lets the old generation unlink the new generation's profile.
-  const profilePath = path.join(canonicalChildProfileDir, "session-" + sessionId + "-" + randomBytes(8).toString("hex") + ".sb");
+  const generation = randomBytes(8).toString("hex");
+  const profilePath = path.join(canonicalChildProfileDir, "session-" + sessionId + "-" + generation + ".sb");
+  const gitProfilePath = path.join(canonicalChildProfileDir, "session-git-" + sessionId + "-" + generation + ".sb");
   const tokenPath = path.join(canonicalChildProfileDir, "session-token-" + sessionId + ".json");
+  const sessionCapability = randomBytes(32).toString("hex");
   try {
     tempDir = ensureSessionTempDir(context.privateTempDir);
     context.privateTempDir = tempDir;
@@ -160,8 +166,16 @@ function launchSessionExecutor(socket, message, connection) {
     const profileText = baseProfile + buildSessionSeatbeltLayer(context, { sessionSocketPath: execSocket });
     writeFileSync(profilePath, profileText, { encoding: "utf8", mode: 0o400, flag: "wx" });
     checkProfileSyntax(profilePath);
+    let gitProfileText = profileText;
+    const gitCommonDir = resolveSessionGitCommonDir(context.workspace);
+    if (gitCommonDir && !context.projectRoots.some((root) => insideRoot(root, gitCommonDir))) {
+      gitProfileText += buildSessionGitSeatbeltLayer(context, gitCommonDir);
+    }
+    writeFileSync(gitProfilePath, gitProfileText, { encoding: "utf8", mode: 0o400, flag: "wx" });
+    checkProfileSyntax(gitProfilePath);
   } catch (error) {
     try { unlinkSync(profilePath); } catch {}
+    try { unlinkSync(gitProfilePath); } catch {}
     writeFrame(socket, { type: "error", message: "session profile refused: " + (error instanceof Error ? error.message : String(error)) });
     socket.end();
     return;
@@ -183,6 +197,11 @@ function launchSessionExecutor(socket, message, connection) {
         PATH: process.env.PATH || "/usr/bin:/bin:/usr/sbin:/sbin",
         HOME: scratchHome,
         PI_DESK_SANDBOX: "strict",
+        PI_DESK_GIT_COMMAND_SOCKET: socketPath,
+        PI_DESK_GIT_COMMAND_CAPABILITY: sessionCapability,
+        PI_DESK_GIT_COMMAND_SCRIPT: GIT_COMMAND_SCRIPT,
+        PI_DESK_GIT_COMMAND_SHIM_DIR: BIN_DIR,
+        PI_DESK_GIT_COMMAND_NODE: process.execPath,
       },
       detached: true,
       shell: false,
@@ -193,6 +212,7 @@ function launchSessionExecutor(socket, message, connection) {
     if (tokenFd !== undefined) { try { closeSync(tokenFd); } catch {} }
     try { unlinkSync(tokenPath); } catch {}
     try { unlinkSync(profilePath); } catch {}
+    try { unlinkSync(gitProfilePath); } catch {}
     writeFrame(socket, { type: "error", message: "session executor spawn failed: " + (error instanceof Error ? error.message : String(error)) });
     socket.end();
     return;
@@ -205,7 +225,6 @@ function launchSessionExecutor(socket, message, connection) {
     socket.end();
     return;
   }
-  const sessionCapability = randomBytes(32).toString("hex");
   let ownedWorktrees = worktreesBySessionId.get(sessionId);
   if (!ownedWorktrees) {
     ownedWorktrees = new Set();
@@ -215,6 +234,7 @@ function launchSessionExecutor(socket, message, connection) {
     id: sessionId,
     capability: sessionCapability,
     profilePath,
+    gitProfilePath,
     tempDir,
     roots: [...context.projectRoots],
     workspace: context.workspace,
@@ -266,14 +286,115 @@ function launchSessionExecutor(socket, message, connection) {
   connection.onExit(() => {
     retireRecord();
     try { unlinkSync(profilePath); } catch {}
+    try { unlinkSync(gitProfilePath); } catch {}
     if (existsSync(execSocket)) { try { unlinkSync(execSocket); } catch {} }
   });
   socket.once('close', () => {
     retireRecord();
     try { unlinkSync(profilePath); } catch {}
+    try { unlinkSync(gitProfilePath); } catch {}
     if (existsSync(execSocket)) { try { unlinkSync(execSocket); } catch {} }
   });
 }
+function resolveSessionGitCommonDir(workspace) {
+  let topLevel;
+  try {
+    topLevel = realpathSync(execFileSync("git", ["-C", workspace, "rev-parse", "--show-toplevel"], {
+      encoding: "utf8", stdio: "pipe", timeout: 5000,
+    }).trim());
+  } catch (error) {
+    if (error?.status === 128) return null; // A non-Git workspace may still run git init.
+    throw error;
+  }
+  if (topLevel !== workspace) throw new Error("session Git workspace must be the repository worktree root");
+  const commonDir = realpathSync(execFileSync("git", ["-C", workspace, "rev-parse", "--path-format=absolute", "--git-common-dir"], {
+    encoding: "utf8", stdio: "pipe", timeout: 5000,
+  }).trim());
+  const listing = execFileSync("git", ["-C", workspace, "worktree", "list", "--porcelain"], {
+    encoding: "utf8", stdio: "pipe", timeout: 5000,
+  });
+  const registered = [...listing.matchAll(/^worktree (.+)$/gm)].some((match) => {
+    try { return realpathSync(match[1].trim()) === workspace; } catch { return false; }
+  });
+  if (!registered) throw new Error("session workspace is not a registered Git worktree");
+  return commonDir;
+}
+
+function launchSessionGitCommand(socket, message, connection, session) {
+  const policy = validateGitCommand(message.args);
+  if (!policy.ok) {
+    writeFrame(socket, { type: "error", message: policy.error });
+    socket.end();
+    return;
+  }
+  let cwd;
+  try { cwd = realpathSync(message.cwd); } catch {
+    writeFrame(socket, { type: "error", message: "Git working directory does not exist" });
+    socket.end();
+    return;
+  }
+  if (!insideRoot(session.workspace, cwd)) {
+    writeFrame(socket, { type: "error", message: "Git working directory is outside this session's workspace" });
+    socket.end();
+    return;
+  }
+  const env = {
+    PATH: process.env.PATH || "/usr/bin:/bin:/usr/sbin:/sbin",
+    HOME: session.tempDir,
+    TMPDIR: session.tempDir,
+    TMP: session.tempDir,
+    TEMP: session.tempDir,
+    LANG: process.env.LANG || "C",
+    GIT_TERMINAL_PROMPT: "0",
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_CONFIG_COUNT: "3",
+    GIT_CONFIG_KEY_0: "core.hooksPath",
+    GIT_CONFIG_VALUE_0: canonicalGitHookDir,
+    GIT_CONFIG_KEY_1: "core.fsmonitor",
+    GIT_CONFIG_VALUE_1: "false",
+    GIT_CONFIG_KEY_2: "commit.gpgsign",
+    GIT_CONFIG_VALUE_2: "false",
+    GIT_PAGER: "cat",
+    PAGER: "cat",
+    GIT_EDITOR: "true",
+    GIT_SEQUENCE_EDITOR: "true",
+    GIT_MERGE_AUTOEDIT: "no",
+    GIT_SSH_COMMAND: "'" + process.execPath.replace(/'/g, "'\\''") + "' '" + path.join(BIN_DIR, "git-transport.mjs").replace(/'/g, "'\\''") + "'",
+    GIT_SSH_VARIANT: "ssh",
+    PI_DESK_GIT_TRANSPORT_SOCKET: socketPath,
+    PI_DESK_GIT_TRANSPORT_TOKEN: token,
+  };
+  const child = spawn("/usr/bin/sandbox-exec", [
+    "-f", session.gitProfilePath || session.profilePath,
+    "/usr/bin/git", ...message.args,
+  ], {
+    cwd,
+    env,
+    detached: true,
+    shell: false,
+    windowsHide: true,
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  connection.adopt(child);
+  connection.onExit(() => active.delete(child));
+  active.add(child);
+  const onOutput = () => {};
+  forwardOutput(child.stdout, socket, "stdout", onOutput);
+  forwardOutput(child.stderr, socket, "stderr", onOutput);
+  child.stdout.once("end", () => {
+    if (childExitedForGit(child) && child.stderr.readableEnded) socket.end();
+  });
+  child.stderr.once("end", () => {
+    if (childExitedForGit(child) && child.stdout.readableEnded) socket.end();
+  });
+  child.once("error", (error) => writeFrame(socket, { type: "error", message: "cannot start Git: " + error.message }));
+}
+
+function childExitedForGit(child) {
+  return child.exitCode !== null || child.signalCode !== null;
+}
+
 function launchSessionWorktreeOperation(socket, message, connection) {
   const session = sessionsByCapability.get(typeof message.sessionCapability === "string" ? message.sessionCapability : "");
   if (!session) { writeFrame(socket, { type: "error", message: "unauthorized session worktree capability" }); socket.end(); return; }
@@ -613,6 +734,12 @@ function handle(socket) {
           writeFrame(socket, { type: "error", message: "unauthorized child-launch request" });
           socket.end();
           return;
+        }
+        if (message.type === "git-command") {
+          const session = sessionsByCapability.get(typeof message.sessionCapability === "string" ? message.sessionCapability : "");
+          if (!session) { writeFrame(socket, { type: "error", message: "unauthorized session Git capability" }); socket.end(); return; }
+          launchSessionGitCommand(socket, message, connection, session);
+          continue;
         }
         if (message.type === "git-transport") {
           let cwd;
