@@ -1626,12 +1626,10 @@ export class GitService {
   }
 
   /**
-   * The push an operation that finished cleanly leaves behind: the branch's own
-   * upstream, when it has one — a branch with no remote stays local and nothing is
-   * pushed. A rebase rewrote history, so `force` pushes it `--force-with-lease`,
-   * the only form that fits over history the remote still holds. A refused push
-   * comes back as text, never as a throw: the operation itself succeeded, and the
-   * caller decides how the push's news is said.
+   * Publish a clean operation to its own upstream, when one exists. Ordinary
+   * fast-forward pushes are allowed. Rebase rewrites history, so publishing it
+   * would require a force push; the Git safety policy intentionally blocks that
+   * follow-up and returns the policy reason without changing the remote.
    */
   async pushAfterCleanOperation(
     branch: string | null,
@@ -1640,9 +1638,12 @@ export class GitService {
     if (!branch) return { pushed: false, error: null };
     const upstream = await this.getUpstreamBranch().catch(() => null);
     if (!upstream) return { pushed: false, error: null };
+    if (force) {
+      return { pushed: false, error: "pi-desk Git policy: force pushes are blocked" };
+    }
     try {
       const remote = await this.getDefaultRemote(branch);
-      await this.push(branch, force, remote);
+      await this.push(branch, false, remote);
       return { pushed: true, error: null };
     } catch (error) {
       return { pushed: false, error: gitErrorText(error).trim() || String(error) };
