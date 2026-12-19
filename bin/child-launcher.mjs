@@ -320,7 +320,7 @@ function launchSessionWorktreeOperation(socket, message, connection) {
     result = () => ({ removed: true, path: target });
   } else { writeFrame(socket, { type: "error", message: "unsupported worktree operation" }); socket.end(); return; }
 
-  const child = spawn("/usr/bin/git", args, { cwd: repoRoot, env: process.env, detached: true, shell: false, windowsHide: true, stdio: ["ignore", "ignore", "pipe"] });
+  const child = spawn("git", args, { cwd: repoRoot, env: process.env, detached: true, shell: false, windowsHide: true, stdio: ["ignore", "ignore", "pipe"] });
   let stderr = "";
   child.stderr?.on("data", (chunk) => { stderr = (stderr + String(chunk)).slice(-16384); });
   connection.adopt(child);
