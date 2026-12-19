@@ -228,6 +228,8 @@ export interface BackgroundTaskRegistryOptions {
   killTree?: KillTreeFn;
   platform?: NodeJS.Platform;
   env?: NodeJS.ProcessEnv;
+  /** Trusted host-selected writable location for per-session task artifacts. */
+  runtimeDirRoot?: string;
   shellPolicy?: ResolvedShellPolicy;
   makeTaskId?: () => string;
   now?: () => number;
@@ -810,6 +812,7 @@ export class BackgroundTaskRegistry {
   private readonly killTree: KillTreeFn;
   private readonly platform: NodeJS.Platform;
   private readonly env: NodeJS.ProcessEnv;
+  private readonly runtimeDirRoot: string | undefined;
   private shellPolicy: ResolvedShellPolicy | undefined;
   private readonly shellPolicyEnv: NodeJS.ProcessEnv | undefined;
   private readonly makeTaskIdFn: () => string;
@@ -854,6 +857,7 @@ export class BackgroundTaskRegistry {
     // Pi Desk host seam: strip the worker's private broker coordinates before a
     // task child inherits the environment (see core/host-env.ts).
     this.env = hostChildEnv(options.env ?? process.env);
+    this.runtimeDirRoot = options.runtimeDirRoot;
     this.shellPolicy = options.shellPolicy;
     this.shellPolicyEnv = options.shellPolicy === undefined ? { ...this.env } : undefined;
     const taskkillEnv = this.env;
@@ -1272,9 +1276,14 @@ export class BackgroundTaskRegistry {
     if (this.runtimeDir) return this.runtimeDir;
     const sessionId = sanitizePathSegment(ctx.sessionId ?? `session-${String(process.pid)}`);
     const runId = `${sessionId}-${String(process.pid)}`;
-    const runtimeDirAbs = join(ctx.cwd, '.pi', 'tasks', runId);
-    const runtimeDirDisplay = join('.pi', 'tasks', runId);
-    await mkdir(runtimeDirAbs, { recursive: true });
+    // Pi Desk strict mode stores task artifacts in the explicitly writable agent-dir
+    // background-tasks area. The session id is a path segment, so sessions never
+    // collide; the worker must not create runtime state inside its read-only worktree.
+    const runtimeDirAbs = this.runtimeDirRoot
+      ? join(this.runtimeDirRoot, sessionId, runId)
+      : join(ctx.cwd, '.pi', 'tasks', runId);
+    const runtimeDirDisplay = this.runtimeDirRoot ? runtimeDirAbs : join('.pi', 'tasks', runId);
+    await mkdir(runtimeDirAbs, { recursive: true, mode: 0o700 });
     this.runtimeDir = { abs: runtimeDirAbs, display: runtimeDirDisplay };
     return this.runtimeDir;
   }

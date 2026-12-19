@@ -572,6 +572,7 @@ export class BackgroundTaskRegistry {
         this.killProcess = options.killProcess ?? process.kill.bind(process);
         this.platform = options.platform ?? process.platform;
         this.env = hostChildEnv(options.env ?? process.env);
+        this.runtimeDirRoot = options.runtimeDirRoot;
         this.shellPolicy = options.shellPolicy;
         this.shellPolicyEnv = options.shellPolicy === undefined ? { ...this.env } : undefined;
         const taskkillEnv = this.env;
@@ -920,9 +921,14 @@ export class BackgroundTaskRegistry {
             return this.runtimeDir;
         const sessionId = sanitizePathSegment(ctx.sessionId ?? `session-${String(process.pid)}`);
         const runId = `${sessionId}-${String(process.pid)}`;
-        const runtimeDirAbs = join(ctx.cwd, '.pi', 'tasks', runId);
-        const runtimeDirDisplay = join('.pi', 'tasks', runId);
-        await mkdir(runtimeDirAbs, { recursive: true });
+        // Pi Desk strict mode stores task artifacts in the explicitly writable agent-dir
+        // background-tasks area. The session id is a path segment, so sessions never
+        // collide; the worker must not create runtime state inside its read-only worktree.
+        const runtimeDirAbs = this.runtimeDirRoot
+            ? join(this.runtimeDirRoot, sessionId, runId)
+            : join(ctx.cwd, '.pi', 'tasks', runId);
+        const runtimeDirDisplay = this.runtimeDirRoot ? runtimeDirAbs : join('.pi', 'tasks', runId);
+        await mkdir(runtimeDirAbs, { recursive: true, mode: 0o700 });
         this.runtimeDir = { abs: runtimeDirAbs, display: runtimeDirDisplay };
         return this.runtimeDir;
     }
