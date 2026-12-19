@@ -173,7 +173,7 @@ function launchSessionExecutor(socket, message, connection) {
     checkProfileSyntax(profilePath);
     let gitProfileText = profileText;
     const gitCommonDir = resolveSessionGitCommonDir(context.workspace) ?? path.join(context.workspace, ".git");
-    gitProfileText += buildSessionGitSeatbeltLayer(context, gitCommonDir, { gitBinaryPaths });
+    gitProfileText += buildSessionGitSeatbeltLayer(context, gitCommonDir, { gitBinaryPaths: ["/usr/bin/git", canonicalPath("/usr/bin/git")] });
     writeFileSync(gitProfilePath, gitProfileText, { encoding: "utf8", mode: 0o400, flag: "wx" });
     checkProfileSyntax(gitProfilePath);
   } catch (error) {
