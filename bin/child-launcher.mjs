@@ -722,7 +722,7 @@ function authorizeToken(candidate) {
   const right = Buffer.from(token);
   return left.length === right.length && timingSafeEqual(left, right);
 }
-function handle(socket) {
+function handle(socket, gitSession = null) {
   socket.setEncoding("utf8");
   let buffer = "";
   let child = null;
@@ -795,9 +795,12 @@ function handle(socket) {
       if (!started) {
         started = true;
         if (message.type === "git-command") {
-          const session = sessionsByCapability.get(typeof message.sessionCapability === "string" ? message.sessionCapability : "");
-          if (!session) { writeFrame(socket, { type: "error", message: "unauthorized session Git capability" }); socket.end(); return; }
-          launchSessionGitCommand(socket, message, connection, session);
+          if (!gitSession) {
+            writeFrame(socket, { type: "error", message: "Git commands require the private session broker socket" });
+            socket.end();
+            return;
+          }
+          launchSessionGitCommand(socket, message, connection, gitSession);
           continue;
         }
         if (!authorizeToken(message.token)) {
