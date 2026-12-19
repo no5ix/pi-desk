@@ -6,15 +6,18 @@
  * only process allowed to invoke sandbox-exec for worker-owned Bash and task
  * children, avoiding macOS's rejection of nested sandbox-exec calls.
  *
- * The socket API is deliberately narrow: every request is launched with one
- * immutable child profile chosen by the host. Requests cannot supply a profile,
- * shell mode, executable environment, or alternate working-directory root.
+ * The socket API is deliberately narrow: requests can select only a profile
+ * previously registered by this host, using its private capability. Requests
+ * cannot supply a profile, writable roots, executable wrapper, or host environment.
  */
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, closeSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, unlinkSync } from "node:fs";
 import { createServer } from "node:net";
-import { timingSafeEqual } from "node:crypto";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { normalizePolicy, canonicalPath } from "../lib/sandbox/core.mjs";
+import { buildSeatbeltProfile } from "../lib/sandbox/seatbelt.mjs";
 import { parseGitSshArguments, buildGitHubSshArguments } from "../lib/sandbox/git-transport-policy.mjs";
 
 const [socketPath, workerPidText, rootsText, childProfileDir, childProfilePathArg, gitHookDirArg] = process.argv.slice(2);
@@ -22,9 +25,17 @@ const workerPid = Number(workerPidText);
 let roots = [];
 try { roots = JSON.parse(rootsText || "[]"); } catch {}
 let token = "";
+let configuredWritableRoots = [];
+let configuredDenyRead = [];
+let configuredHome = process.env.HOME || "";
+let configuredAgentDir = "";
 try {
   const bootstrap = JSON.parse(readFileSync(3, "utf8"));
   token = typeof bootstrap.token === "string" ? bootstrap.token : "";
+  configuredWritableRoots = Array.isArray(bootstrap.writableRoots) ? bootstrap.writableRoots.filter((value) => typeof value === "string") : [];
+  configuredDenyRead = Array.isArray(bootstrap.denyRead) ? bootstrap.denyRead.filter((value) => typeof value === "string") : [];
+  configuredHome = typeof bootstrap.home === "string" && bootstrap.home ? bootstrap.home : configuredHome;
+  configuredAgentDir = typeof bootstrap.agentDir === "string" ? bootstrap.agentDir : "";
 } catch {} finally {
   try { closeSync(3); } catch {}
 }
@@ -69,7 +80,24 @@ if (canonicalRoots.length === 0) {
 try { if (existsSync(socketPath)) unlinkSync(socketPath); } catch {}
 const active = new Set();
 const lingeringGroups = new Set();
+const sessionsByCapability = new Map();
+const sessionsById = new Map();
+const SESSION_EXECUTOR_SCRIPT = fileURLToPath(new URL("../lib/sandbox/session-executor-worker.mjs", import.meta.url));
+function cleanupSession(session) {
+  if (!session) return;
+  for (const pending of session.pending?.values?.() ?? []) writeSessionResult(pending, { type: "filesystem-result", error: "session executor closed" });
+  session.pending?.clear?.();
+  sessionsByCapability.delete(session.capability);
+  sessionsById.delete(session.id);
+  if (session.worker?.pid) {
+    try { process.kill(-session.worker.pid, "SIGKILL"); } catch { try { session.worker.kill("SIGKILL"); } catch {} }
+    active.delete(session.worker);
+  }
+  try { unlinkSync(session.profilePath); } catch {}
+  try { rmSync(session.scratch, { recursive: true, force: true }); } catch {}
+}
 function cleanupFiles() {
+  for (const session of [...sessionsByCapability.values()]) cleanupSession(session);
   try { unlinkSync(socketPath); } catch {}
   try { rmSync(canonicalChildProfileDir, { recursive: true, force: true }); } catch {}
   try { rmSync(canonicalGitHookDir, { recursive: true, force: true }); } catch {}
@@ -79,7 +107,7 @@ process.once("exit", () => {
   for (const pid of lingeringGroups) { try { process.kill(-pid, "SIGKILL"); } catch {} }
   cleanupFiles();
 });
-const MAX_FRAME = 2 * 1024 * 1024;
+const MAX_FRAME = 16 * 1024 * 1024;
 const SAFE_ENV = new Set([
   "PATH", "HOME", "USER", "LOGNAME", "SHELL", "PWD", "TMPDIR", "TMP", "TEMP",
   "LANG", "TERM", "COLORTERM", "NO_COLOR", "FORCE_COLOR", "CI", "NODE_ENV",
@@ -172,6 +200,139 @@ function authorizeToken(candidate) {
   const right = Buffer.from(token);
   return left.length === right.length && timingSafeEqual(left, right);
 }
+function writeSessionResult(socket, value) {
+  if (!socket.destroyed) {
+    writeFrame(socket, value);
+    socket.end();
+  }
+}
+function registerSession(message, socket) {
+  if (typeof message.sessionId !== "string" || !/^[0-9a-f-]{36}$/i.test(message.sessionId) || typeof message.cwd !== "string") {
+    return writeSessionResult(socket, { type: "error", message: "invalid session registration" });
+  }
+  if (sessionsById.has(message.sessionId)) {
+    return writeSessionResult(socket, { type: "error", message: "session executor is already registered" });
+  }
+  let cwd;
+  try { cwd = realpathSync(message.cwd); } catch {
+    return writeSessionResult(socket, { type: "error", message: "session working directory does not exist" });
+  }
+  const agentChatsRoot = configuredAgentDir
+    ? canonicalPath(path.join(configuredAgentDir, "chats"))
+    : null;
+  const approvedProject = canonicalRoots.some((root) => inside(root, cwd));
+  const approvedChat = Boolean(agentChatsRoot && inside(agentChatsRoot, cwd));
+  if (!approvedProject && !approvedChat) {
+    return writeSessionResult(socket, { type: "error", message: "session working directory is outside approved project and chat roots" });
+  }
+  const normalized = normalizePolicy({
+    mode: "strict",
+    home: configuredHome || process.env.HOME,
+    workspace: cwd,
+    writableRoots: [cwd, ...configuredWritableRoots],
+    extraSensitiveReads: [
+      ...configuredDenyRead,
+      ...(configuredAgentDir
+        ? ["auth.json", "oauth.json", "models.json", "mcp.json", "mcp-auth.json"].map((name) => path.join(configuredAgentDir, name))
+        : []),
+    ],
+  });
+  if (!normalized.ok) {
+    return writeSessionResult(socket, { type: "error", message: "session sandbox policy refused: " + normalized.errors.join("; ") });
+  }
+  const capability = randomBytes(32).toString("hex");
+  const scratch = path.join(path.dirname(socketPath), "sessions", message.sessionId);
+  const tmp = path.join(scratch, "tmp");
+  const home = path.join(scratch, "home");
+  const profilePath = path.join(canonicalChildProfileDir, "session-" + message.sessionId + ".sb");
+  let worker;
+  try {
+    mkdirSync(tmp, { recursive: true, mode: 0o700 });
+    mkdirSync(home, { recursive: true, mode: 0o700 });
+    const policy = normalized.policy;
+    policy.tmpRoot = canonicalPath(tmp);
+    const brokerDir = configuredAgentDir
+      ? canonicalPath(path.join(configuredAgentDir, "pi-web", "sandbox-broker"))
+      : null;
+    const delegateAgentDir = path.join(path.dirname(socketPath), "delegate-agent");
+    const profile = buildSeatbeltProfile(policy, {
+      deniedWritePaths: [canonicalChildProfileDir, canonicalGitHookDir, ...(brokerDir ? [brokerDir] : []), delegateAgentDir],
+      deniedReadPaths: [canonicalChildProfileDir, ...(brokerDir ? [brokerDir] : []), delegateAgentDir],
+    });
+    writeFileSync(profilePath, profile, { encoding: "utf8", mode: 0o400, flag: "wx" });
+    chmodSync(profilePath, 0o400);
+    const syntax = spawnSync("/usr/bin/sandbox-exec", ["-f", profilePath, "/usr/bin/true"], {
+      encoding: "utf8",
+      stdio: "pipe",
+      timeout: 5000,
+    });
+    if (syntax.error || syntax.status !== 0) {
+      throw new Error("session Seatbelt profile failed validation: " + String(syntax.error?.message || syntax.stderr || syntax.status));
+    }
+    const executorEnv = {
+      PATH: process.env.PATH || "/usr/bin:/bin:/usr/sbin:/sbin",
+      HOME: home,
+      TMPDIR: tmp,
+      TMP: tmp,
+      TEMP: tmp,
+      LANG: process.env.LANG || "en_US.UTF-8",
+      PI_DESK_SESSION_CWD: cwd,
+    };
+    worker = spawn("/usr/bin/sandbox-exec", ["-f", profilePath, process.execPath, SESSION_EXECUTOR_SCRIPT], {
+      cwd,
+      env: executorEnv,
+      detached: true,
+      shell: false,
+      windowsHide: true,
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    const session = {
+      id: message.sessionId,
+      capability,
+      cwd,
+      roots: [...policy.projectRoots],
+      profilePath,
+      scratch,
+      worker,
+      pending: new Map(),
+      outputBuffer: "",
+      lastUsedAt: Date.now(),
+    };
+    sessionsByCapability.set(capability, session);
+    sessionsById.set(session.id, session);
+    active.add(worker);
+    worker.stdout.setEncoding("utf8");
+    worker.stdout.on("data", (chunk) => {
+      session.outputBuffer += chunk;
+      if (session.outputBuffer.length > MAX_FRAME * 2) return cleanupSession(session);
+      let newline;
+      while ((newline = session.outputBuffer.indexOf("\n")) >= 0) {
+        const line = session.outputBuffer.slice(0, newline);
+        session.outputBuffer = session.outputBuffer.slice(newline + 1);
+        if (!line) continue;
+        let response;
+        try { response = JSON.parse(line); } catch { cleanupSession(session); return; }
+        const pending = session.pending.get(response.id);
+        if (!pending) continue;
+        session.pending.delete(response.id);
+        writeSessionResult(pending, {
+          type: "filesystem-result",
+          id: response.id,
+          ...(typeof response.error === "string" ? { error: response.error } : { result: response.result }),
+        });
+      }
+    });
+    worker.stderr.on("data", (chunk) => process.stderr.write("[pi-desk session executor] " + String(chunk)));
+    worker.once("error", () => cleanupSession(session));
+    worker.once("exit", () => cleanupSession(session));
+    writeSessionResult(socket, { type: "session-registered", capability });
+  } catch (error) {
+    if (worker?.pid) { try { process.kill(-worker.pid, "SIGKILL"); } catch {} }
+    try { unlinkSync(profilePath); } catch {}
+    try { rmSync(scratch, { recursive: true, force: true }); } catch {}
+    writeSessionResult(socket, { type: "error", message: "could not start session executor: " + (error instanceof Error ? error.message : String(error)) });
+  }
+}
 function handle(socket) {
   socket.setEncoding("utf8");
   let buffer = "";
@@ -232,6 +393,36 @@ function handle(socket) {
           socket.end();
           return;
         }
+        if (message.type === "register-session") {
+          registerSession(message, socket);
+          return;
+        }
+        if (message.type === "close-session") {
+          const session = sessionsByCapability.get(message.capability);
+          if (session) cleanupSession(session);
+          return writeSessionResult(socket, { type: "session-closed" });
+        }
+        if (message.type === "filesystem") {
+          const session = sessionsByCapability.get(message.capability);
+          if (!session || typeof message.requestId !== "string" || !/^[0-9a-f-]{36}$/i.test(message.requestId)
+            || !["read", "write", "edit", "grep", "find", "ls"].includes(message.operation)
+            || !message.params || typeof message.params !== "object" || Array.isArray(message.params)) {
+            return writeSessionResult(socket, { type: "error", message: "invalid or unauthorized filesystem request" });
+          }
+          if (session.pending.has(message.requestId)) {
+            return writeSessionResult(socket, { type: "error", message: "duplicate filesystem request id" });
+          }
+          session.lastUsedAt = Date.now();
+          session.pending.set(message.requestId, socket);
+          socket.once("close", () => session.pending.delete(message.requestId));
+          session.worker.stdin.write(JSON.stringify({
+            id: message.requestId,
+            operation: message.operation,
+            params: message.params,
+            cwd: session.cwd,
+          }) + "\n");
+          return;
+        }
         if (message.type === "git-transport") {
           let cwd;
           try { cwd = realpathSync(message.cwd); } catch {
@@ -278,14 +469,29 @@ function handle(socket) {
           socket.end();
           return;
         }
-        if (!canonicalRoots.some((root) => inside(root, cwd))) {
-          writeFrame(socket, { type: "error", message: "working directory is outside approved project roots" });
+        const session = typeof message.sessionCapability === "string" ? sessionsByCapability.get(message.sessionCapability) : null;
+        if (typeof message.sessionCapability === "string" && !session) {
+          writeFrame(socket, { type: "error", message: "unauthorized session execution capability" });
+          socket.end();
+          return;
+        }
+        const approvedRoots = session ? session.roots : canonicalRoots;
+        if (!approvedRoots.some((root) => inside(root, cwd))) {
+          writeFrame(socket, { type: "error", message: "working directory is outside approved session roots" });
           socket.end();
           return;
         }
         try {
           const childEnv = safeEnvironment(message.env, cwd);
-          child = spawn("/usr/bin/sandbox-exec", ["-f", canonicalProfilePath, message.command, ...message.args], {
+          if (session) {
+            childEnv.HOME = path.join(session.scratch, "home");
+            childEnv.TMPDIR = path.join(session.scratch, "tmp");
+            childEnv.TMP = childEnv.TMPDIR;
+            childEnv.TEMP = childEnv.TMPDIR;
+            childEnv.PI_DESK_SANDBOX_SCRATCH = session.scratch;
+            session.lastUsedAt = Date.now();
+          }
+          child = spawn("/usr/bin/sandbox-exec", ["-f", session ? session.profilePath : canonicalProfilePath, message.command, ...message.args], {
             cwd,
             env: childEnv,
             detached: true,

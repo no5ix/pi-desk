@@ -360,7 +360,13 @@ export function spawnRuntimeWorker({ cwd, env = process.env, stdio, detached = f
   let childProfileBootstrapFd;
   const childProfileBootstrapPath = join(plan.plan.childProfileDir, "launcher-bootstrap.json");
   try {
-    writeFileSync(childProfileBootstrapPath, JSON.stringify({ token: plan.plan.childLaunchToken }), { mode: 0o600, flag: "wx" });
+    writeFileSync(childProfileBootstrapPath, JSON.stringify({
+      token: plan.plan.childLaunchToken,
+      writableRoots: plan.plan.permissionSettings?.writableRoots ?? [],
+      denyRead: plan.plan.permissionSettings?.denyRead ?? [],
+      home: env.HOME || process.env.HOME || "",
+      agentDir: plan.plan.policy?.agentDir ?? "",
+    }), { mode: 0o600, flag: "wx" });
     childProfileBootstrapFd = openSync(childProfileBootstrapPath, "r");
     unlinkSync(childProfileBootstrapPath);
   } catch (error) {

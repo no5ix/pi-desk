@@ -180,6 +180,7 @@ import { attachBackgroundTasksBridge, getBackgroundTasksBridge, readBackgroundTa
 import { runWokeByBackgroundTask } from "./background-tasks/completion-gate";
 import { readPermissionSettings, SANDBOX_MODE_STRICT } from "./sandbox/core.mjs";
 import { createBrokerReadGuardExtension } from "./sandbox/broker-read-guard";
+import { createSessionExecutorBridge, createSessionFilesystemExtension } from "./sandbox/session-executor";
 
 // ============================================================================
 // Types
@@ -6314,6 +6315,12 @@ export async function startRpcSession(
     const sandboxPermissions = readPermissionSettings(agentDir);
     const strictSandboxEnabled = process.env.PI_DESK_SANDBOX === SANDBOX_MODE_STRICT
       || sandboxPermissions.mode === SANDBOX_MODE_STRICT;
+    // In strict mode, every session's filesystem tools are RPC clients for a
+    // host-launched executor with its own Seatbelt profile. No built-in file
+    // operation is allowed to fall back to the shared SDK runtime process.
+    const sessionExecution = strictSandboxEnabled && !chatOnly
+      ? createSessionExecutorBridge({ cwd: sessionCwd })
+      : undefined;
     // The tool-call guard blocks agent-initiated reads while leaving trusted
     // ModelRuntime and MCP host reads of the brokered configuration untouched.
     const brokerReadGuard = strictSandboxEnabled
@@ -6371,7 +6378,8 @@ export async function startRpcSession(
       // pi-desk owns shell execution: the host bash tool is the implementation behind the
       // `bash` name, so a command in this session carries the installation's default and
       // ceiling. A user extension that owns the name stays in front (preferUserBashExtension).
-      createProjectCommandBashExtension({ cwd: sessionCwd, settings: settingsManager }),
+      ...(sessionExecution ? [createSessionFilesystemExtension(sessionExecution, { readOnly: isSupervisorEvaluator })] : []),
+      createProjectCommandBashExtension({ cwd: sessionCwd, settings: settingsManager, sessionExecution }),
       ...(subagentCodemode ? [subagentCodemode] : []),
       ...(subagentMcp && subagentResources
         ? [...subagentMcp.extensions, createSubagentMcpPolicyExtension(() => subagentResources)]
@@ -6423,9 +6431,10 @@ export async function startRpcSession(
               extensionFactories: [
                 ...(brokerReadGuard ? [brokerReadGuard] : []),
                 ...(builtins?.extensions ?? []),
+                ...(sessionExecution ? [createSessionFilesystemExtension(sessionExecution, { readOnly: chatWorkspace && !chatUnlocked })] : []),
                 // pi-desk owns shell execution: an unlocked chat's `bash` is this tool, with
                 // the installation's default and ceiling; a locked chat's policy withholds it.
-                createProjectCommandBashExtension({ cwd: sessionCwd, settings: settingsManager }),
+                createProjectCommandBashExtension({ cwd: sessionCwd, settings: settingsManager, sessionExecution }),
                 createArtifactGuideExtension(),
                 // A chat with a folder saves into it; only a legacy chat still saves to Downloads.
                 ...(chatGrants && !chatFolder
@@ -6463,11 +6472,13 @@ export async function startRpcSession(
               createReadOnlyMcpPolicyExtension(),
               createArtifactGuideExtension(),
               createUnparsedToolCallExtension(),
+              ...(sessionExecution ? [createSessionFilesystemExtension(sessionExecution, { readOnly: isSupervisorEvaluator })] : []),
               ...(!isSupervisorEvaluator
                 ? [
                     createProjectCommandBashExtension({
                       cwd: sessionCwd,
                       settings: settingsManager,
+                      sessionExecution,
                     }),
                     createSubagentExtension(
                       SUBAGENT_CONTROLLER.extensionRuntime,
@@ -6487,6 +6498,17 @@ export async function startRpcSession(
           },
       ...(trustReloadOptions ? { resourceLoaderReloadOptions: trustReloadOptions } : {}),
     });
+    if (sessionExecution) {
+      const filesystemExtension = services.resourceLoader.getExtensions().extensions.find(
+        (extension) => extension.path === "<inline:pi-desk-session-filesystem>",
+      );
+      const requiredFilesystemTools = isSupervisorEvaluator || (chatWorkspace && !chatUnlocked)
+        ? ["read", "grep", "find", "ls"]
+        : ["read", "write", "edit", "grep", "find", "ls"];
+      if (!filesystemExtension || requiredFilesystemTools.some((name) => !filesystemExtension.tools.has(name))) {
+        throw new Error("Strict session filesystem tools failed to bind; refusing to start with in-process filesystem access.");
+      }
+    }
     if (subagentResources?.codemode
       && !services.resourceLoader.getExtensions().extensions.some((extension) => extension.tools.has("codemode"))) {
       throw new Error("Code mode is unavailable: builtin:codemode was not registered");
@@ -6869,6 +6891,7 @@ export async function startRpcSession(
     // The supervisor reaches this conversation through the wrapper, which exists from here: its
     // `canSend` and `send` are the wrapper's live state, read when a check is taken.
     supervisorWrapper = wrapper;
+    if (sessionExecution) wrapper.onDestroy(() => { void sessionExecution.close(); });
     // The conversation is registered with the coordinator the moment it is alive, not only at a run's
     // end. A supervision entry born at the run's end made a conversation this process had not run
     // invisible: the reader flipped its supervisor switch on and there was nothing to arm, nothing to
