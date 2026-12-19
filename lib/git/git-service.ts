@@ -1617,7 +1617,7 @@ export class GitService {
       && !ref.startsWith("+")
       && !ref.startsWith(":")
       && !ref.includes(":")
-      && !/[?*\\[]/.test(ref)
+      && !["*","?","[","]"].some((character) => ref.includes(character))
       && (!ref.startsWith("refs/") || ref.startsWith("refs/heads/") || ref.startsWith("refs/tags/"));
     if (remote.startsWith("-") || !isAllowedPushRef(branchName) || (targetBranch && !isAllowedPushRef(targetBranch))) {
       throw new Error("pi-desk Git policy: pushes are limited to branch and tag refs");
