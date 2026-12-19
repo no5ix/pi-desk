@@ -727,6 +727,7 @@ function handle(socket, gitSession = null) {
   let buffer = "";
   let child = null;
   let started = false;
+  let gitCommandStarted = false;
   let normalCompletion = false;
   let childExited = false;
   let childExitCode = null;
@@ -795,11 +796,12 @@ function handle(socket, gitSession = null) {
       if (!started) {
         started = true;
         if (message.type === "git-command") {
-          if (!gitSession) {
-            writeFrame(socket, { type: "error", message: "Git commands require the private session broker socket" });
+          if (!gitSession || gitCommandStarted) {
+            writeFrame(socket, { type: "error", message: gitSession ? "only one Git command is allowed per broker connection" : "Git commands require the private session broker socket" });
             socket.end();
             return;
           }
+          gitCommandStarted = true;
           launchSessionGitCommand(socket, message, connection, gitSession);
           continue;
         }
