@@ -328,7 +328,7 @@ function launchSessionWorktreeOperation(socket, message, connection) {
       const listing = execFileSync("git", ["-C", repoRoot, "worktree", "list", "--porcelain"], { encoding: "utf8", stdio: "pipe", timeout: 5000 });
       registered = [...listing.matchAll(/^worktree (.+)$/gm)].some((m) => { try { return realpathSync(m[1].trim()) === realTarget; } catch { return false; } });
     } catch (error) {
-      if (error instanceof Error && /worktree target/.test(error.message)) {
+      if (error instanceof Error && /worktree target|worktree is not owned/.test(error.message)) {
         writeFrame(socket, { type: "error", message: error.message }); socket.end(); return;
       }
     }
