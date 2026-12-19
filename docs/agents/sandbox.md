@@ -304,8 +304,11 @@ the effective executor policy.
   Seatbelt. The resulting checkout is then added to the owning session's writable-root snapshot
   for its executor. No worker or executor receives general `.git` write permission.
 - **Git command broker**: the session executor prepends the trusted `bin/git` shim to
-  Bash's PATH. The shim sends the argv vector, current directory, and its session capability
-  to `bin/child-launcher.mjs`; the host validates the request and runs the real Git binary
+  Bash's PATH. The shim sends the argv vector and current directory over a private, generation-specific Unix
+  socket inside that session's 0700 scratch directory; other sessions cannot connect under
+  their Seatbelt profiles, and no Git broker bearer token is exposed to the worker. The socket
+  is host-owned and cannot be unlinked or replaced by the worker. The host validates the request
+  in `bin/child-launcher.mjs`; the host validates the request and runs the real Git binary
   under a separate per-session Seatbelt profile. The worker/executor profile denies writes
   to the entire `.git` directory (and to a linked worktree's `.git` pointer file) and denies
   direct execution of Git binaries/helpers; only the trusted PATH shim is executable. Only the brokered Git process receives a
