@@ -439,7 +439,7 @@ function assertSafeGitConfiguration(cwd) {
   const unsafe = /^(?:alias\.|filter\.|include\.|includeif\.|core\.(?:hookspath|sshcommand|fsmonitor|attributesfile|pager|editor|askpass|worktree|bare)|extensions\.worktreeconfig|diff\..*\.(?:command|external|textconv)|difftool\..*\.cmd|merge\..*\.driver|merge\.default|pull\.(?:twohead|octopus)|mergetool\..*\.cmd|credential\.helper|protocol\.ext\.allow|remote\..*\.vcs|submodule\..*\.update|gpg\.(?:program|format))$/i;
   const key = names.split(/\r?\n/).map((value) => value.trim()).find((value) => unsafe.test(value));
   if (key) throw new Error("pi-desk Git policy: repository config contains a blocked executable setting: " + key);
-  return new Set(names.split(/\\r?\\n/).map((value) => value.trim().toLowerCase()).filter(Boolean));
+  return new Set(names.split(/\r?\n/).map((value) => value.trim().toLowerCase()).filter(Boolean));
 }
 
 function launchSessionGitCommand(socket, message, connection, session) {
