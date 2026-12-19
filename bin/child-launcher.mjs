@@ -20,6 +20,7 @@ import { parseGitSshArguments, buildGitHubSshArguments } from "../lib/sandbox/gi
 import { buildSessionSecurityContext, buildSessionSeatbeltLayer, ensureSessionTempDir, cleanupSessionTempDir, SESSION_TEMP_ROOT } from "../lib/sandbox/session-context.mjs";
 import { isSafeSessionId } from "../lib/sandbox/session-protocol.mjs";
 import { checkProfileSyntax } from "../lib/sandbox/launch.mjs";
+import { canonicalPath } from "../lib/sandbox/core.mjs";
 
 const [socketPath, workerPidText, rootsText, childProfileDir, childProfilePathArg, gitHookDirArg, extraRootsText, scratchRootArg] = process.argv.slice(2);
 const workerPid = Number(workerPidText);
@@ -64,7 +65,11 @@ try {
   process.exit(70);
 }
 const canonicalRoots = roots.map((root) => {
-  try { return realpathSync(root); } catch { return null; }
+  // A managed <checkout>-worktrees ceiling is intentionally allowed to be
+  // absent at runtime start; canonicalPath resolves existing prefixes and
+  // preserves the missing suffix. The actual session workspace must exist
+  // and is canonicalized again by buildSessionSecurityContext.
+  try { return canonicalPath(root); } catch { return null; }
 }).filter(Boolean);
 if (canonicalRoots.length === 0) {
   process.stderr.write("pi-desk child launcher: no approved project roots\n");
