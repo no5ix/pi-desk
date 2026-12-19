@@ -60,14 +60,6 @@ export async function PUT(req: Request) {
       return mcpRefusalResponse(400, "invalid-request", key + " may contain at most 128 entries");
     }
   }
-  // Backward-compatible: older clients may not send this new, optional ceiling.
-  if (input.approvedSessionRoots !== undefined
-    && (!Array.isArray(input.approvedSessionRoots)
-      || input.approvedSessionRoots.some((item) => typeof item !== "string" || !item.trim() || item.length > 4096 || item.includes(String.fromCharCode(0)))
-      || input.approvedSessionRoots.length > 128)) {
-    return mcpRefusalResponse(400, "invalid-request", "approvedSessionRoots must be an array of at most 128 non-empty strings");
-  }
-
   try {
     const agentDir = getAgentDir();
     const settings = normalizePermissionSettings(input);
