@@ -5,6 +5,11 @@
 import net from "node:net";
 
 const socketPath = process.env.PI_DESK_GIT_COMMAND_SOCKET;
+// The broker refuses a request without this session's bearer: the socket path is
+// discoverable, so ownership has to be presented, not assumed. Sent as null when
+// absent so an executor that predates the bearer fails the broker's check loudly
+// instead of silently dropping the field.
+const token = process.env.PI_DESK_GIT_COMMAND_TOKEN ?? null;
 const args = process.argv.slice(2);
 if (!socketPath) {
   process.stderr.write("pi-desk Git broker is unavailable in this session\n");
@@ -43,7 +48,7 @@ function endStdin() {
 socket.setEncoding("utf8");
 socket.once("connect", () => {
   connected = true;
-  send({ type: "git-command", args, cwd: process.cwd() });
+  send({ type: "git-command", args, cwd: process.cwd(), token });
   process.stdin.on("data", sendStdin);
   process.stdin.once("end", endStdin);
   process.stdin.resume();

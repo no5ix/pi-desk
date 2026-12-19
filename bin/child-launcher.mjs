@@ -19,6 +19,7 @@ import { fileURLToPath } from "node:url";
 import { parseGitSshArguments, buildGitHubSshArguments } from "../lib/sandbox/git-transport-policy.mjs";
 import { buildSessionSecurityContext, buildSessionSeatbeltLayer, buildSessionGitSeatbeltLayer, ensureSessionTempDir, cleanupSessionTempDir, SESSION_TEMP_ROOT } from "../lib/sandbox/session-context.mjs";
 import { validateGitCommand } from "../lib/sandbox/git-command-policy.mjs";
+import { gitBrokerAuthorized } from "../lib/sandbox/git-broker-auth.mjs";
 import { pushPreflightBlockMessage } from "../lib/sandbox/git-push-preflight.mjs";
 import { isSafeSessionId } from "../lib/sandbox/session-protocol.mjs";
 import { checkProfileSyntax } from "../lib/sandbox/launch.mjs";
@@ -189,6 +190,14 @@ function launchSessionExecutor(socket, message, connection) {
     return;
   }
   const execToken = randomBytes(32).toString("hex");
+  // The Git broker's per-session bearer. Seatbelt has no operation over a Unix
+  // socket connect, and every session runs as this uid, so reaching a broker
+  // socket path is not by itself proof of ownership: measured, a process in one
+  // strict session connected to two other live sessions' broker sockets after
+  // listing /tmp/pi/sessions (whose directories and socket names are readable by
+  // design). The token is the only thing a foreign session cannot obtain, so the
+  // broker requires it on every command and compares it in constant time.
+  const gitToken = randomBytes(32).toString("hex");
   let tokenFd;
   let child;
   try {
@@ -206,6 +215,7 @@ function launchSessionExecutor(socket, message, connection) {
         HOME: scratchHome,
         PI_DESK_SANDBOX: "strict",
         PI_DESK_GIT_COMMAND_SOCKET: gitSocketPath,
+        PI_DESK_GIT_COMMAND_TOKEN: gitToken,
         PI_DESK_GIT_COMMAND_SCRIPT: GIT_COMMAND_SCRIPT,
         PI_DESK_GIT_COMMAND_SHIM_DIR: BIN_DIR,
         PI_DESK_GIT_COMMAND_NODE: process.execPath,
@@ -247,6 +257,7 @@ function launchSessionExecutor(socket, message, connection) {
     gitExecutablePath,
     tempDir,
     gitSocketPath,
+    gitToken,
     gitIdentity: readSafeGlobalGitIdentity(),
     gitServer: null,
     roots: [...context.projectRoots],
@@ -269,7 +280,7 @@ function launchSessionExecutor(socket, message, connection) {
   const announceReady = () => {
     if (announced || !executorReady || !gitServerReady) return;
     announced = true;
-    writeFrame(socket, { type: "executor-launched", sessionId, execSocket, token: execToken, sessionCapability, profilePath, tempDir, gitSocketPath });
+    writeFrame(socket, { type: "executor-launched", sessionId, execSocket, token: execToken, sessionCapability, profilePath, tempDir, gitSocketPath, gitToken });
   };
   gitServer.once("error", (error) => {
     if (!announced) {
@@ -915,6 +926,14 @@ function handle(socket, gitSession = null) {
         if (message.type === "git-command") {
           if (!gitSession || gitCommandStarted) {
             writeFrame(socket, { type: "error", message: gitSession ? "only one Git command is allowed per broker connection" : "Git commands require the private session broker socket" });
+            socket.end();
+            return;
+          }
+          // Ownership, not reachability: only the owning session's executor holds
+          // this generation's token. A foreign session that finds the socket path
+          // has no way to present it, and its command never reaches Git.
+          if (!gitBrokerAuthorized(message.token, gitSession.gitToken)) {
+            writeFrame(socket, { type: "error", message: "unauthorized Git broker request" });
             socket.end();
             return;
           }

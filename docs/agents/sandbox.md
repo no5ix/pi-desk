@@ -304,11 +304,23 @@ the effective executor policy.
   Seatbelt. The resulting checkout is then added to the owning session's writable-root snapshot
   for its executor. No worker or executor receives general `.git` write permission.
 - **Git command broker**: the session executor prepends the trusted `bin/git` shim to
-  Bash's PATH. The shim sends the argv vector and current directory over a private, generation-specific Unix
-  socket inside that session's 0700 scratch directory; other sessions cannot connect under
-  their Seatbelt profiles, and no Git broker bearer token is exposed to the worker. The socket
+  Bash's PATH. The shim sends the argv vector, the current directory and the session's bearer
+  token over a private, generation-specific Unix
+  socket inside that session's 0700 scratch directory. The socket
   is host-owned and cannot be unlinked or replaced by the worker. The host validates the request in `bin/child-launcher.mjs` and runs the real Git binary
-  under a separate per-session Seatbelt profile. The worker/executor profile denies writes
+  under a separate per-session Seatbelt profile.
+  - **Reachability is not ownership, and Seatbelt cannot supply it.** There is no SBPL operation
+    over a Unix socket connect, every session runs as this uid, the socket is 0600 uid-owned, and
+    `/tmp/pi/sessions` is listable by design — so a process in one strict session can find and
+    connect to another live session's broker socket. Measured on macOS 27.3 / Git 2.54: an alien
+    `git-command` frame was answered by a *foreign* session's own broker with that session's
+    cwd-check error, which means a cwd inside the victim's workspace would have run Git there
+    under the victim's metadata allowance. The barrier is therefore a per-generation bearer token
+    (`gitToken`, `lib/sandbox/git-broker-auth.mjs`), minted by the launcher, held only in the
+    owning session's executor environment and forwarded to its Bash children, compared in constant
+    time, and required on every command; a missing or mismatched token is refused before any Git
+    process starts. The token never enters a worker-readable path — the host registry record and
+    the launcher integration test are its only other holders. The worker/executor profile denies writes
   to the entire `.git` directory (and to a linked worktree's `.git` pointer file) and denies
   direct execution of Git binaries/helpers; only the trusted PATH shim is executable. Only the brokered Git process receives a
   write allowance for the host-verified common Git directory; it remains confined to the
@@ -354,7 +366,19 @@ the effective executor policy.
 Gate tests: `lib/sandbox/session-executor.test.mjs` (real `sandbox-exec` isolation, live
 executor RPC), `lib/sandbox/session-executor-registry.test.mjs` (routing, lazy launch, foreign
 roots, fail-closed, retirement, release), `lib/sandbox/session-context.test.mjs`,
-`lib/sandbox/session-tools.test.mjs`, `lib/sandbox/git-command-policy.test.mjs`, `lib/sandbox/git-push-preflight.test.mjs` (the push gate's verdicts and the questions it asks, with a fake Git), and the Git broker integration in `lib/sandbox/child-launcher.test.mjs`.
+`lib/sandbox/session-tools.test.mjs`, `lib/sandbox/git-command-policy.test.mjs`, `lib/sandbox/git-broker-auth.test.mjs`
+(the broker's ownership check: exact bearer only, missing/wrong/short refused, no timing oracle),
+`lib/sandbox/git-push-preflight.test.mjs` (the push gate's verdicts and the questions it asks, with a fake Git), and the Git broker integration in `lib/sandbox/child-launcher.test.mjs`.
+
+**Running these from inside a strict session.** The OS-enforcement gate tests spawn `sandbox-exec`
+and exec Git binaries directly, both of which a worker profile denies
+(`process-exec` → `Operation not permitted`, nested `sandbox_apply: Operation not permitted`), and
+several fixtures write under the shared `/tmp/pi` root or a *foreign* session temp directory, which
+the session layer denies. They must run from an unsandboxed macOS terminal: a test process that is
+itself inside a session sandbox fails those cases on the environment, not on the code. The pure
+policy and registry suites do run there — `git-command-policy`, `git-push-preflight`'s fake-Git
+cases, `git-broker-auth`, `session-executor-registry`, `session-tools`,
+`git-transport-policy` — and are the honest in-sandbox subset.
 
 ## Pi Desk Permissions settings
 
