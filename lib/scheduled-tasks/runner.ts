@@ -10,6 +10,11 @@ export const SCHEDULED_RUN_ENTRY_TYPE = "pi-web:scheduled-run";
 /** What the runner needs from an AgentSessionWrapper; tests substitute a stub. */
 export interface RunnerSession {
   send(command: Record<string, unknown>): Promise<unknown>;
+  /**
+   * The conversation's own answer to "is a run in flight". The live seams carry it (the
+   * registry wrapper, the runtime proxy's mirror); a test stub without it is treated as idle.
+   */
+  isRunning?(): boolean;
   onEvent(listener: (event: Record<string, unknown>) => void): () => void;
   /** Appends a custom entry through the runtime (the live proxy has this, not `inner`). */
   appendCustomEntry?(customType: string, data: unknown): Promise<unknown> | unknown;
@@ -135,6 +140,37 @@ export const TARGET_SESSION_BRANCH_ERROR =
   "The conversation this prompt was scheduled for could not be moved to the prompt it replaces, "
   + "so the prompt was not sent. The waiting prompt is still in the conversation, ready to schedule again.";
 
+/**
+ * Said when a Send Later prompt was queued behind the target conversation's own run and the
+ * run's watching limit ended before the queue drained. The prompt **is** in the conversation's
+ * queue — the reader's words are not lost — so this is not a failure of the task; it says the
+ * run stopped watching. The scheduler's clock is never allowed to abort the reader's run.
+ */
+export const QUEUED_FOLLOWUP_LIMIT_ERROR =
+  "The conversation was still working, so the prompt was queued as a follow-up in it; the run's "
+  + "time limit ended before the queue drained. The prompt stays in the conversation's queue.";
+
+/**
+ * True when a user transcript row is the run's prompt. The queued row can carry the prompt plus
+ * serialized attachments, so the test is prefix-shaped after trimming, not byte-equal.
+ */
+function userRowMatchesPrompt(message: Record<string, unknown>, prompt: string): boolean {
+  const content = message.content;
+  const text = typeof content === "string"
+    ? content
+    : Array.isArray(content)
+      ? content
+        .map((block) => {
+          const b = block as Record<string, unknown> | null;
+          return b && b.type === "text" ? String(b.text ?? "") : "";
+        })
+        .join("")
+      : "";
+  const want = prompt.trim();
+  const got = text.trim();
+  return want.length > 0 && (got === want || got.startsWith(want));
+}
+
 function pad(value: number): string {
   return String(value).padStart(2, "0");
 }
@@ -185,11 +221,19 @@ export async function executeRun(
   // The limit covers the whole run: starting the session, naming it and handing
   // over the prompt count too, so a start that never settles still frees its slot.
   let timedOut = false;
+  let promptAdmitted = false;
+  let followUpQueued = false;
+  let queuedBehindRun = false;
+  let ourUserRowLanded = false;
   const durationMs = deps.durationMs ?? task.maxDurationMin * 60_000;
   const gaveUp = new Promise<void>((resolve) => {
     abortTimer = setTimeout(() => {
       timedOut = true;
       if (!session) return resolve();
+      // A Send Later run shares the reader's own conversation. The scheduled limit is this
+      // run's watch over the prompt, never a licence to end a run the reader started: a
+      // targeted session is aborted only for the plain prompt this run itself admitted.
+      if (targetSessionId && (followUpQueued || !promptAdmitted)) return resolve();
       void session.send({ type: "abort" }).catch(() => undefined);
       graceTimer = setTimeout(resolve, deps.abortGraceMs ?? DEFAULT_ABORT_GRACE_MS);
     }, durationMs);
@@ -270,27 +314,61 @@ export async function executeRun(
           askedFor.add(request.id);
           onAttention?.();
         }
+      } else if (event.type === "message_start") {
+        const message = event.message as Record<string, unknown> | undefined;
+        if (message?.role === "user" && !ourUserRowLanded && userRowMatchesPrompt(message, task.prompt)) {
+          ourUserRowLanded = true;
+        }
       } else if (event.type === "message_end") {
         const message = event.message as Record<string, unknown> | undefined;
         if (message?.role === "assistant") lastAssistant = message;
       } else if (event.type === "prompt_error") {
         promptError = typeof event.errorMessage === "string" ? event.errorMessage : "Prompt failed";
+      } else if (event.type === "agent_end") {
+        // Queued behind the conversation's own run: pi does not emit a `prompt_done` for a
+        // streamingBehavior send's run, so this run's own `agent_end` (past the user row
+        // this run put in the queue, and past every auto-retry) is its end.
+        if (queuedBehindRun && ourUserRowLanded && event.willRetry !== true) resolveDone();
       } else if (event.type === "prompt_done") {
-        resolveDone();
+        // Only for the plain path. A queued-mode `prompt_done` is another submission's
+        // (the conversation's own run, the composer's queue) — never this run's end.
+        if (!queuedBehindRun) resolveDone();
       }
     });
 
+    // A conversation with a run in flight refuses a bare prompt ("Agent is already
+    // processing"); pi's own answer is to queue it. `streamingBehavior: "followUp"` is
+    // exactly that: while streaming pi queues, while idle pi ignores the flag and starts
+    // directly (agent-session.js passes the behaviour only `isStreaming`), so the flag is
+    // safe by state and the pre-send read only chooses how the run watches for its end.
+    const targetBusy = targetSessionId !== null
+      && typeof session.isRunning === "function"
+      && session.isRunning() === true;
+    queuedBehindRun = targetBusy;
     // send() resolves once the prompt is accepted; the run itself ends with prompt_done.
     const admitted = await Promise.race([
       session.send({
         type: "prompt",
         message: task.prompt,
         ...(promptImages ? { images: promptImages } : {}),
-      }).then(() => true),
+        ...(targetBusy ? { streamingBehavior: "followUp" as const } : {}),
+      }).then(() => {
+        promptAdmitted = true;
+        followUpQueued = targetBusy;
+        return true;
+      }),
       gaveUp.then(() => false),
     ]);
     if (timedOut) {
       // The abort went out while the prompt was still being admitted, so it may have missed the run.
+      if (admitted && followUpQueued) {
+        return {
+          status: "aborted",
+          error: QUEUED_FOLLOWUP_LIMIT_ERROR,
+          ...(sessionId ? { sessionId } : {}),
+          countsAsFailure: false,
+        };
+      }
       if (admitted) void session.send({ type: "abort" }).catch(() => undefined);
       return timeLimit();
     }
@@ -298,7 +376,19 @@ export async function executeRun(
     onSessionReady?.(sessionId);
 
     await Promise.race([promptDone, gaveUp]);
-    if (timedOut) return timeLimit();
+    if (timedOut) {
+      if (followUpQueued) {
+        // The prompt is queued **in the reader's conversation**; the scheduled watch ends, the
+        // reader's run is not this run's to end, and the reader's words are not lost.
+        return {
+          status: "aborted",
+          error: QUEUED_FOLLOWUP_LIMIT_ERROR,
+          ...(sessionId ? { sessionId } : {}),
+          countsAsFailure: false,
+        };
+      }
+      return timeLimit();
+    }
 
     if (promptError) return { status: "failed", error: promptError, sessionId, countsAsFailure: true };
     const stopReason = lastAssistant?.stopReason;
