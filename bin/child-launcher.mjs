@@ -155,6 +155,7 @@ function launchSessionExecutor(socket, message, connection) {
   // session-id path lets the old generation unlink the new generation's profile.
   const generation = randomBytes(8).toString("hex");
   const gitBinaryPaths = resolveGitBinaryPaths();
+  const gitExecutablePath = resolveGitExecutablePath();
   const profilePath = path.join(canonicalChildProfileDir, "session-" + sessionId + "-" + generation + ".sb");
   const gitProfilePath = path.join(canonicalChildProfileDir, "session-git-" + sessionId + "-" + generation + ".sb");
   const tokenPath = path.join(canonicalChildProfileDir, "session-token-" + sessionId + ".json");
@@ -176,7 +177,7 @@ function launchSessionExecutor(socket, message, connection) {
     checkProfileSyntax(profilePath);
     let gitProfileText = profileText;
     const gitCommonDir = resolveSessionGitCommonDir(context.workspace) ?? path.join(context.workspace, ".git");
-    gitProfileText += buildSessionGitSeatbeltLayer(context, gitCommonDir, { gitBinaryPaths: resolveGitBrokerBinaryPaths() });
+    gitProfileText += buildSessionGitSeatbeltLayer(context, gitCommonDir, { gitBinaryPaths: resolveGitBrokerBinaryPaths(gitExecutablePath) });
     writeFileSync(gitProfilePath, gitProfileText, { encoding: "utf8", mode: 0o400, flag: "wx" });
     checkProfileSyntax(gitProfilePath);
   } catch (error) {
@@ -242,6 +243,7 @@ function launchSessionExecutor(socket, message, connection) {
     profilePath,
     gitProfilePath,
     gitBinaryPaths,
+    gitExecutablePath,
     tempDir,
     gitSocketPath,
     gitIdentity: readSafeGlobalGitIdentity(),
@@ -366,8 +368,23 @@ function resolveGitBinaryPaths() {
   return [...paths];
 }
 
-function resolveGitBrokerBinaryPaths() {
-  const paths = new Set(["/usr/bin/git", canonicalPath("/usr/bin/git")]);
+function resolveGitExecutablePath() {
+  // On macOS /usr/bin/git is an xcrun dispatch stub. Under Seatbelt it may
+  // need to create xcrun's cache and re-exec the selected developer-tools Git,
+  // so resolve the real tool before entering the sandbox and execute it
+  // directly from the broker profile.
+  try {
+    const selected = execFileSync("/usr/bin/xcrun", ["--find", "git"], {
+      encoding: "utf8", stdio: "pipe", timeout: 5000,
+      env: { PATH: "/usr/bin:/bin:/usr/sbin:/sbin", DEVELOPER_DIR: process.env.DEVELOPER_DIR || "" },
+    }).trim();
+    if (selected && path.isAbsolute(selected) && existsSync(selected)) return realpathSync(selected);
+  } catch {}
+  return canonicalPath("/usr/bin/git");
+}
+
+function resolveGitBrokerBinaryPaths(gitExecutablePath = resolveGitExecutablePath()) {
+  const paths = new Set([gitExecutablePath, canonicalPath(gitExecutablePath)]);
   const execPath = resolveGitExecPath();
   if (execPath) {
     for (const name of ["git-remote-http","git-remote-https"]) {
@@ -505,9 +522,12 @@ function launchSessionGitCommand(socket, message, connection, session) {
     env.GIT_AUTHOR_EMAIL = session.gitIdentity.email;
     env.GIT_COMMITTER_EMAIL = session.gitIdentity.email;
   }
+  env.TMPDIR = session.tempDir;
+  env.TMP = session.tempDir;
+  env.TEMP = session.tempDir;
   const child = spawn("/usr/bin/sandbox-exec", [
     "-f", session.gitProfilePath || session.profilePath,
-    "/usr/bin/git", ...message.args,
+    session.gitExecutablePath || "/usr/bin/git", ...message.args,
   ], {
     cwd,
     env,
