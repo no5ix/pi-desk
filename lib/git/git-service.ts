@@ -1000,18 +1000,8 @@ export class GitService {
     }
   }
 
-  async deleteRemoteBranch(remoteBranch: string): Promise<void> {
-    // remoteBranch is like "origin/feature" → push --delete origin feature
-    const slashIdx = remoteBranch.indexOf("/");
-    const remote = remoteBranch.substring(0, slashIdx);
-    const branch = remoteBranch.substring(slashIdx + 1);
-    await this.execGit(["push", remote, "--delete", branch]);
-    await this.execGit([
-      "update-ref",
-      "-d",
-      `refs/remotes/${remote}/${branch}`,
-    ]).catch(() => undefined);
-    this.invalidateCache();
+  async deleteRemoteBranch(_remoteBranch: string): Promise<void> {
+    throw new Error("pi-desk Git policy: deleting remote branches is blocked");
   }
 
   async renameBranch(oldName: string, newName: string): Promise<void> {
@@ -1622,8 +1612,8 @@ export class GitService {
     targetBranch?: string,
     setUpstream = false,
   ): Promise<string> {
+    if (force) throw new Error("pi-desk Git policy: force pushes are blocked");
     const args = ["push"];
-    if (force) args.push("--force-with-lease");
     // A branch the remote has never seen is pushed **with its tracking ref**. Plain
     // `git push origin new-branch` moves the remote's ref and leaves the local branch with no
     // upstream: the panel keeps listing it as untracked and the next "Push" asks the same
