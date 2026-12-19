@@ -222,6 +222,21 @@ async function dispatch(socket, message) {
     env.TMP = tempDir;
     env.TEMP = tempDir;
     env.HOME = tempDir;
+    // Ordinary Git commands use the authenticated host broker. The actual Git
+    // process receives a separate host-built profile with the linked worktree's
+    // common metadata directory; this executor itself never gets that allowance.
+    const gitShimDir = process.env.PI_DESK_GIT_COMMAND_SHIM_DIR;
+    if (typeof gitShimDir === "string" && gitShimDir) {
+      env.PATH = gitShimDir + ":" + (env.PATH || process.env.PATH || "/usr/bin:/bin:/usr/sbin:/sbin");
+      for (const key of [
+        "PI_DESK_GIT_COMMAND_SOCKET",
+        "PI_DESK_GIT_COMMAND_CAPABILITY",
+        "PI_DESK_GIT_COMMAND_SCRIPT",
+        "PI_DESK_GIT_COMMAND_NODE",
+      ]) {
+        if (typeof process.env[key] === "string") env[key] = process.env[key];
+      }
+    }
     const run = { controller };
     active.bash.set(message.id, run);
     socket.write(encodeFrame({ type: "accepted", id: message.id }));
