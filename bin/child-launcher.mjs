@@ -176,7 +176,7 @@ function launchSessionExecutor(socket, message, connection) {
     checkProfileSyntax(profilePath);
     let gitProfileText = profileText;
     const gitCommonDir = resolveSessionGitCommonDir(context.workspace) ?? path.join(context.workspace, ".git");
-    gitProfileText += buildSessionGitSeatbeltLayer(context, gitCommonDir, { gitBinaryPaths: ["/usr/bin/git", canonicalPath("/usr/bin/git")] });
+    gitProfileText += buildSessionGitSeatbeltLayer(context, gitCommonDir, { gitBinaryPaths: resolveGitBrokerBinaryPaths() });
     writeFileSync(gitProfilePath, gitProfileText, { encoding: "utf8", mode: 0o400, flag: "wx" });
     checkProfileSyntax(gitProfilePath);
   } catch (error) {
@@ -329,6 +329,17 @@ function launchSessionExecutor(socket, message, connection) {
     if (existsSync(execSocket)) { try { unlinkSync(execSocket); } catch {} }
   });
 }
+function resolveGitExecPath() {
+  try {
+    return realpathSync(execFileSync("/usr/bin/git", ["--exec-path"], {
+      encoding: "utf8", stdio: "pipe", timeout: 5000,
+      env: { PATH: "/usr/bin:/bin:/usr/sbin:/sbin", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" },
+    }).trim());
+  } catch {
+    return null;
+  }
+}
+
 function resolveGitBinaryPaths() {
   const paths = new Set(["/usr/bin/git", canonicalPath("/usr/bin/git")]);
   for (const entry of (process.env.PATH || "").split(path.delimiter)) {
@@ -337,6 +348,33 @@ function resolveGitBinaryPaths() {
     if (candidate === path.join(BIN_DIR, "git") || !existsSync(candidate)) continue;
     paths.add(candidate);
     try { paths.add(realpathSync(candidate)); } catch {}
+  }
+  const execPath = resolveGitExecPath();
+  if (execPath) {
+    for (const name of [
+      "git-remote-http","git-remote-https","git-remote-ext","git-remote-ftp","git-remote-ssh",
+      "git-upload-pack","git-receive-pack","git-send-pack","git-index-pack","git-pack-objects",
+      "git-unpack-objects","git-fast-import","git-fast-export",
+    ]) {
+      const candidate = path.join(execPath, name);
+      if (!existsSync(candidate)) continue;
+      paths.add(candidate);
+      try { paths.add(realpathSync(candidate)); } catch {}
+    }
+  }
+  return [...paths];
+}
+
+function resolveGitBrokerBinaryPaths() {
+  const paths = new Set(["/usr/bin/git", canonicalPath("/usr/bin/git")]);
+  const execPath = resolveGitExecPath();
+  if (execPath) {
+    for (const name of ["git-remote-http","git-remote-https"]) {
+      const candidate = path.join(execPath, name);
+      if (!existsSync(candidate)) continue;
+      paths.add(candidate);
+      try { paths.add(realpathSync(candidate)); } catch {}
+    }
   }
   return [...paths];
 }
