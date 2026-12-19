@@ -5,9 +5,8 @@
 import net from "node:net";
 
 const socketPath = process.env.PI_DESK_GIT_COMMAND_SOCKET;
-const capability = process.env.PI_DESK_GIT_COMMAND_CAPABILITY;
 const args = process.argv.slice(2);
-if (!socketPath || !capability) {
+if (!socketPath) {
   process.stderr.write("pi-desk Git broker is unavailable in this session\n");
   process.exit(70);
 }
@@ -44,7 +43,7 @@ function endStdin() {
 socket.setEncoding("utf8");
 socket.once("connect", () => {
   connected = true;
-  send({ type: "git-command", sessionCapability: capability, args, cwd: process.cwd() });
+  send({ type: "git-command", args, cwd: process.cwd() });
   process.stdin.on("data", sendStdin);
   process.stdin.once("end", endStdin);
   process.stdin.resume();
