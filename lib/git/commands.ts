@@ -588,6 +588,10 @@ const COMMANDS: Record<string, CommandHandler> = {
     return context.git.push(name, false, remote, undefined, true);
   },
   async deleteBranch(params, context) {
+    const remote = optionalString(params, "remote");
+    if (remote) {
+      throw new GitCommandFailure("GIT_POLICY_BLOCKED", "Deleting remote branches is blocked by the Git safety policy.");
+    }
     const name = refName(params, "branch");
     await context.git.deleteBranch(name, optionalBoolean(params, "force"), {
       // Not a git option: the app's own fact about the press — the linked checkout that held
@@ -597,9 +601,8 @@ const COMMANDS: Record<string, CommandHandler> = {
       // reader picked the pair. A boolean, never a string that reaches git.
       worktreeRemoved: optionalBoolean(params, "worktreeRemoved"),
     });
-    const remote = optionalString(params, "remote");
-    if (remote) await context.git.deleteRemoteBranch(`${remote}/${name}`);
-    // The row's own news is the branch's, and it is already true; the fetch is what makes the
+    // Remote deletion is blocked before any local branch mutation; this command only removes
+    // the local ref. The row's own news is the branch's, and it is already true; the fetch is what makes the
     // re-read that follows say the **rest** of it — the remote-tracking ref under the branch,
     // the ahead/behind of every row that shared the remote.
     await fetchRemotesAfterMutation(params, context);
