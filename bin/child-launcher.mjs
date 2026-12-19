@@ -200,7 +200,7 @@ function launchSessionExecutor(socket, message, connection) {
         PATH: process.env.PATH || "/usr/bin:/bin:/usr/sbin:/sbin",
         HOME: scratchHome,
         PI_DESK_SANDBOX: "strict",
-        PI_DESK_GIT_COMMAND_SOCKET: path.join(tempDir, "git.sock"),
+        PI_DESK_GIT_COMMAND_SOCKET: path.join(tempDir, "git-" + generation + ".sock"),
         PI_DESK_GIT_COMMAND_SCRIPT: GIT_COMMAND_SCRIPT,
         PI_DESK_GIT_COMMAND_SHIM_DIR: BIN_DIR,
         PI_DESK_GIT_COMMAND_NODE: process.execPath,
@@ -233,7 +233,7 @@ function launchSessionExecutor(socket, message, connection) {
     ownedWorktrees = new Set();
     worktreesBySessionId.set(sessionId, ownedWorktrees);
   }
-  const gitSocketPath = path.join(tempDir, "git.sock");
+  const gitSocketPath = path.join(tempDir, "git-" + generation + ".sock");
   const sessionRecord = {
     id: sessionId,
     capability: sessionCapability,
