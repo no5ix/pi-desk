@@ -237,7 +237,8 @@ snapshot. Model-supplied roots, profile paths, and temp paths are never accepted
   (the base worker profile allows all discovered project roots; the session layer revokes writes
   to the other sessions' roots while reads remain open by design), a write-only denial for the
   shared `~/.pi/agent/sessions` tree (SDK persistence stays readable but executor writes are
-  blocked), and the project deny set.
+  blocked), and the project deny set. Reads across workspaces and session temp directories remain
+  open; only built-in credential protections and explicit Settings `denyRead` entries block reads.
   SBPL is deny-priority for file operations, so allowances never override these denials.
 - **Tool relay** (`lib/sandbox/session-tools.ts`): `read`, `write`, `edit`, `grep`, `find`,
   `ls` are pi's own tool definitions whose execution moves whole-call to the owning session's
