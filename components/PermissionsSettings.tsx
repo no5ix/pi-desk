@@ -88,7 +88,7 @@ export function PermissionsSettings() {
 
       <section className="settings-general-section">
         <h3 className="settings-general-heading">Filesystem access</h3>
-        <p className="settings-permissions-description">The open project and Pi Desk's required agent-data locations remain available. Add any additional writable directories below. The scratch directory is restricted to /tmp/pi.</p>
+        <p className="settings-permissions-description">Each session automatically receives write access to its own workspace, and Pi Desk manages its required agent-data locations. Add any additional writable directories below; this list does not include the automatically granted session workspace. The scratch directory is restricted to /tmp/pi.</p>
         <label className="settings-permissions-field-label" htmlFor="permissions-writable-roots">Additional writable paths</label>
         <textarea
           id="permissions-writable-roots"

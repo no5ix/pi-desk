@@ -268,8 +268,9 @@ The runtime reads the Pi Desk-owned permission configuration from
 category is the supported editor for this file. It stores:
 
 - `mode`: `off` or `strict`.
-- `writableRoots`: additional writable directories; the active project and Pi Desk's
-  required agent-data locations are managed by the host.
+- `writableRoots`: additional writable directories only. The current session's
+  workspace is granted separately to its executor and is intentionally not stored here;
+  Pi Desk's required agent-data locations are managed by the host.
 - `denyRead`: additional paths denied by the Seatbelt profile.
 
 The `/tmp/pi` scratch boundary and built-in credential read protections are not
