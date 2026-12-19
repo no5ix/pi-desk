@@ -221,6 +221,7 @@ function launchSessionExecutor(socket, message, connection) {
   try { unlinkSync(tokenPath); } catch {}
   if (!child.pid) {
     try { unlinkSync(profilePath); } catch {}
+    try { unlinkSync(gitProfilePath); } catch {}
     writeFrame(socket, { type: "error", message: "session executor did not start" });
     socket.end();
     return;
@@ -379,20 +380,12 @@ function launchSessionGitCommand(socket, message, connection, session) {
   connection.adopt(child);
   connection.onExit(() => active.delete(child));
   active.add(child);
-  const onOutput = () => {};
-  forwardOutput(child.stdout, socket, "stdout", onOutput);
-  forwardOutput(child.stderr, socket, "stderr", onOutput);
-  child.stdout.once("end", () => {
-    if (childExitedForGit(child) && child.stderr.readableEnded) socket.end();
+  forwardOutput(child.stdout, socket, "stdout", () => connection.onOutput());
+  forwardOutput(child.stderr, socket, "stderr", () => connection.onOutput());
+  child.once("error", (error) => {
+    writeFrame(socket, { type: "error", message: "cannot start Git: " + error.message });
+    socket.end();
   });
-  child.stderr.once("end", () => {
-    if (childExitedForGit(child) && child.stdout.readableEnded) socket.end();
-  });
-  child.once("error", (error) => writeFrame(socket, { type: "error", message: "cannot start Git: " + error.message }));
-}
-
-function childExitedForGit(child) {
-  return child.exitCode !== null || child.signalCode !== null;
 }
 
 function launchSessionWorktreeOperation(socket, message, connection) {
@@ -674,6 +667,7 @@ function handle(socket) {
   };
   const exitCallbacks = [];
   const connection = {
+    onOutput() { onChildOutput(); },
     adopt(c) {
       child = c;
       c.once("exit", (code, signal) => {
@@ -730,16 +724,16 @@ function handle(socket) {
       }
       if (!started) {
         started = true;
-        if (!authorizeToken(message.token)) {
-          writeFrame(socket, { type: "error", message: "unauthorized child-launch request" });
-          socket.end();
-          return;
-        }
         if (message.type === "git-command") {
           const session = sessionsByCapability.get(typeof message.sessionCapability === "string" ? message.sessionCapability : "");
           if (!session) { writeFrame(socket, { type: "error", message: "unauthorized session Git capability" }); socket.end(); return; }
           launchSessionGitCommand(socket, message, connection, session);
           continue;
+        }
+        if (!authorizeToken(message.token)) {
+          writeFrame(socket, { type: "error", message: "unauthorized child-launch request" });
+          socket.end();
+          return;
         }
         if (message.type === "git-transport") {
           let cwd;
