@@ -608,26 +608,11 @@ const COMMANDS: Record<string, CommandHandler> = {
     await fetchRemotesAfterMutation(params, context);
     return null;
   },
-  async deleteRemoteBranch(params, context) {
-    /**
-     * One remote branch, and **only** the remote branch.
-     *
-     * `deleteBranch`'s optional `remote` field deletes the local ref *and* its remote, which
-     * is the right thing for a local row and the wrong thing for a remote-tracking one: the
-     * remote row's name in git's mouth is the **short** name (`remote-rows.ts`), so asking
-     * that pair for `origin/feature` runs `git branch -d feature` first and deletes a local
-     * branch the reader never picked. This command takes the pair and touches the remote
-     * half alone: `git push <remote> --delete <branch>`, then the tracking ref under it.
-     */
-    const remote = optionalString(params, "remote") ?? "origin";
-    assertRefName(remote, "remote");
-    const branch = refName(params, "branch");
-    await context.git.deleteRemoteBranch(`${remote}/${branch}`);
-    // `git push --delete` moves the remote, and the tracking ref under it goes with the press's
-    // own `update-ref -d`; the fetch is the half that brings the **other** rows in that remote
-    // up to date, and prunes the tracking refs the remote deleted while the app was quiet.
-    await fetchRemotesAfterMutation(params, context);
-    return null;
+  async deleteRemoteBranch(_params, _context) {
+    throw new GitCommandFailure(
+      "GIT_POLICY_BLOCKED",
+      "Deleting remote branches is blocked by the Git safety policy.",
+    );
   },
   async renameBranch(params, context) {
     await context.git.renameBranch(refName(params, "oldName"), refName(params, "newName"));
