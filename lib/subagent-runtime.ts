@@ -44,6 +44,7 @@ import { createSubagentCodemodeExtension, createSubagentMcpExtensions } from "./
 import { createProjectCommandBashExtension } from "./project-command-env";
 import { createSessionSandboxToolDefinitions } from "./sandbox/session-tools";
 import { getSessionExecutorRegistry, performSessionWorktreeOperation } from "./sandbox/session-executor-registry.mjs";
+import { addWorktree, removeWorktree } from "./worktree";
 import { readPermissionSettings } from "./sandbox/core.mjs";
 import type { McpHost } from "./mcp-host";
 import { createSubagentMcpPolicyExtension, isReadOnlySelection, isWriteCapableTool } from "./mcp-read-only-policy";
@@ -1159,7 +1160,7 @@ export function createSubagentController(
           request.signal?.removeEventListener("abort", handleParentAbort);
         }
 
-        const cleanupError = await cleanupWorktree(parentSessionId, isolatedWorktree);
+        const cleanupError = await cleanupWorktree(parentSessionId, parent.cwd, isolatedWorktree);
         if (cleanupError) result = { ...result, worktreeCleanupError: cleanupError };
         result = recordResult(sessionManager, result);
         stored.run = result;
