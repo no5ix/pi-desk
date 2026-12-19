@@ -19,6 +19,7 @@ import { fileURLToPath } from "node:url";
 import { parseGitSshArguments, buildGitHubSshArguments } from "../lib/sandbox/git-transport-policy.mjs";
 import { buildSessionSecurityContext, buildSessionSeatbeltLayer, buildSessionGitSeatbeltLayer, ensureSessionTempDir, cleanupSessionTempDir, SESSION_TEMP_ROOT } from "../lib/sandbox/session-context.mjs";
 import { validateGitCommand } from "../lib/sandbox/git-command-policy.mjs";
+import { pushPreflightBlockMessage } from "../lib/sandbox/git-push-preflight.mjs";
 import { isSafeSessionId } from "../lib/sandbox/session-protocol.mjs";
 import { checkProfileSyntax } from "../lib/sandbox/launch.mjs";
 import { canonicalPath } from "../lib/sandbox/core.mjs";
@@ -532,6 +533,23 @@ function launchSessionGitCommand(socket, message, connection, session) {
   env.TMPDIR = session.tempDir;
   env.TMP = session.tempDir;
   env.TEMP = session.tempDir;
+  // A plain non-fast-forward push is invisible to the pre-push hook: Git hands
+  // that hook an empty stdin for exactly this update, so the broker judges the
+  // refs argv names here. The shape this cannot resolve still runs, hook and
+  // remote checks included.
+  const blockedPush = pushPreflightBlockMessage(message.args, {
+    runGit: (argv) => execFileSync(gitExecutablePath, argv, {
+      cwd, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 20_000,
+    }),
+  });
+  if (blockedPush) {
+    // Answer as a declined hook would: the policy sentence on stderr, a non-zero
+    // exit, and nothing sent to the remote.
+    writeFrame(socket, { type: "stderr", data: Buffer.from(blockedPush + "\n", "utf8").toString("base64") });
+    writeFrame(socket, { type: "exit", code: 1, signal: null });
+    socket.end();
+    return;
+  }
   const child = spawn("/usr/bin/sandbox-exec", [
     "-f", session.gitProfilePath || session.profilePath,
     gitExecutablePath,

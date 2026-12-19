@@ -321,7 +321,25 @@ the effective executor policy.
   refspecs, remote deletion, force branch/tag rewrites, reflog destruction, host-owned worktree
   mutations, command-executing modes, and `--no-verify` are rejected. The host forces the existing read-only `pre-push` hook path;
   that hook permits branch/tag creation and fast-forward branch updates, but rejects remote
-  ref deletion, tag replacement, and non-fast-forward updates. Worktree add/remove/move/prune
+  ref deletion, tag replacement, and non-fast-forward updates.
+- **The hook is not the non-fast-forward enforcement point.** Measured on Git 2.54
+  (Apple Git-157), Git starts the `pre-push` hook with an **empty stdin** for a plain,
+  non-forced non-fast-forward update — a create, a fast-forward, and a *forced* update each
+  feed the hook a ref line, that one feeds none — so the hook's per-ref loop never sees the
+  update it exists to reject and only the remote refuses the push ("the tip of your current
+  branch is behind its remote counterpart"), while `--force`, `+refspec` and `--delete` are
+  already refused by the argv policy above. The broker therefore gates that shape itself:
+  `describePushUpdates` (`lib/sandbox/git-command-policy.mjs`, sharing one argv split with the
+  policy so a leading `-c` cannot be a refspec in one view) names the remote ref, and
+  `lib/sandbox/git-push-preflight.mjs` resolves the local commit, the remote tip
+  (`ls-remote`) and the ancestry (`merge-base --is-ancestor`, where an unknown remote tip is
+  the same non-fast-forward), answering with the hook's own sentence before Git starts. A
+  shape it cannot name — a multi-ref mode, a branchmap, `--repo`, an unreachable remote, a
+  detached HEAD with no refspec, a `merge-base` that never answers, a remote or ref name
+  shaped like a Git option (measured: `git ls-remote --upload-pack=/tmp/evil <repo>` runs that
+  path as the remote helper, and `git ls-remote -- <repo> <ref>` answers with **no output**,
+  which the gate would read as a creation) — runs unchanged: the gate blocks on evidence,
+  never on a guess, and it never passes worker text to Git as an option. Worktree add/remove/move/prune
   remain host-owned operations. The Git panel's host-side `GitService` also refuses force pushes
   and remote branch deletion, so those two dangerous operations are blocked through both Bash
   and the UI/API paths. Git's system/global config and credential helpers are not inherited by
@@ -336,7 +354,7 @@ the effective executor policy.
 Gate tests: `lib/sandbox/session-executor.test.mjs` (real `sandbox-exec` isolation, live
 executor RPC), `lib/sandbox/session-executor-registry.test.mjs` (routing, lazy launch, foreign
 roots, fail-closed, retirement, release), `lib/sandbox/session-context.test.mjs`,
-`lib/sandbox/session-tools.test.mjs`, `lib/sandbox/git-command-policy.test.mjs`, and the Git broker integration in `lib/sandbox/child-launcher.test.mjs`.
+`lib/sandbox/session-tools.test.mjs`, `lib/sandbox/git-command-policy.test.mjs`, `lib/sandbox/git-push-preflight.test.mjs` (the push gate's verdicts and the questions it asks, with a fake Git), and the Git broker integration in `lib/sandbox/child-launcher.test.mjs`.
 
 ## Pi Desk Permissions settings
 
