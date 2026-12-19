@@ -24,6 +24,7 @@ export const BACKGROUND_TASKS_ENTRY_RELATIVE_PATH = "dist/extensions/background-
 /** The package's own name for that resource (`pi.extensions[].name` in its package.json). */
 export const BACKGROUND_TASKS_EXTENSION_RESOURCE_NAME = "background-tasks";
 export const SESSION_SCOPED_BACKGROUND_TASKS_EXTENSION_PATH = "<inline:pi-desk-session-background-tasks>";
+export const SESSION_SCOPED_BACKGROUND_TASKS_EXTENSION_PATH = "<inline:pi-desk-session-background-tasks>";
 
 /** Set to `1`/`true` to keep the extension out of every session — the panel then says so. */
 export function isBackgroundTasksDisabled(env: NodeJS.ProcessEnv = process.env): boolean {
@@ -185,6 +186,7 @@ export function isUserInstalledBackgroundTasks(extension: Pick<Extension, "path"
 /** True only for the package bundled in this Pi Desk installation. */
 export function isPiDeskBundledBackgroundTasks(extension: Pick<Extension, "path" | "resolvedPath">): boolean {
   if (extension.path === SESSION_SCOPED_BACKGROUND_TASKS_EXTENSION_PATH) return true;
+  if (extension.path === SESSION_SCOPED_BACKGROUND_TASKS_EXTENSION_PATH) return true;
   const bundledEntry = resolveInstalledBackgroundTasksEntry();
   const bundledRoot = resolve(process.cwd(), "node_modules", BACKGROUND_TASKS_PACKAGE_NAME) + "/";
   return [extension.resolvedPath, extension.path].some((candidate) =>
@@ -237,6 +239,33 @@ export function createSessionScopedBackgroundTasksExtension(
       }
       const spawn = ((command, args, options) =>
         sandboxTaskChildSpawn(command, args, { ...(options ?? {}), sessionCapability })) as SessionSpawn;
+      await loaded.default(pi, { spawn });
+    },
+  };
+}
+
+/**
+ * Build the bundled task extension with a spawn callback bound to one logical
+ * session. The capability never enters process.env, the extension API, or a
+ * process-global lookup table.
+ */
+export function createSessionScopedBackgroundTasksExtension(
+  entryPath: string,
+  sessionCapability: string,
+): InlineExtension {
+  type SessionSpawn = NonNullable<BackgroundTaskRegistryOptions["spawn"]>;
+  return {
+    name: "pi-desk-session-background-tasks",
+    hidden: true,
+    factory: async (pi) => {
+      const loaded = await import(pathToFileURL(entryPath).href) as {
+        default?: (api: ExtensionAPI, options?: { spawn?: SessionSpawn }) => Promise<void> | void;
+      };
+      if (typeof loaded.default !== "function") {
+        throw new Error("The bundled background-task extension has no callable default export.");
+      }
+      const spawn: SessionSpawn = (command, args, options) =>
+        sandboxTaskChildSpawn(command, args, { ...(options ?? {}), sessionCapability });
       await loaded.default(pi, { spawn });
     },
   };
