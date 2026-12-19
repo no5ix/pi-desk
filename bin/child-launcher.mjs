@@ -11,13 +11,17 @@
  * shell mode, executable environment, or alternate working-directory root.
  */
 import { spawn } from "node:child_process";
-import { chmodSync, closeSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, unlinkSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
-import { timingSafeEqual } from "node:crypto";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { parseGitSshArguments, buildGitHubSshArguments } from "../lib/sandbox/git-transport-policy.mjs";
+import { buildSessionSecurityContext, buildSessionSeatbeltLayer, ensureSessionTempDir, cleanupSessionTempDir, SESSION_TEMP_ROOT } from "../lib/sandbox/session-context.mjs";
+import { isSafeSessionId } from "../lib/sandbox/session-protocol.mjs";
+import { checkProfileSyntax } from "../lib/sandbox/launch.mjs";
 
-const [socketPath, workerPidText, rootsText, childProfileDir, childProfilePathArg, gitHookDirArg] = process.argv.slice(2);
+const [socketPath, workerPidText, rootsText, childProfileDir, childProfilePathArg, gitHookDirArg, extraRootsText, scratchRootArg] = process.argv.slice(2);
 const workerPid = Number(workerPidText);
 let roots = [];
 try { roots = JSON.parse(rootsText || "[]"); } catch {}
@@ -66,6 +70,173 @@ if (canonicalRoots.length === 0) {
   process.stderr.write("pi-desk child launcher: no approved project roots\n");
   process.exit(70);
 }
+// Roots a per-session executor may be granted: the worker's approved project
+// roots plus the Settings -> Permissions writable roots baked into the worker
+// plan at startup. A session context whose roots fall outside this set is
+// REFUSED: the session layer may only narrow the worker's own reach, never
+// widen it. (Newly configured writable roots take effect at the next worker
+// start, the same moment the worker profile itself changes.)
+const extraAllowedRoots = (() => {
+  try { return JSON.parse(extraRootsText || "[]"); } catch { return []; }
+})().map((root) => {
+  try { return realpathSync(root); } catch { return null; }
+}).filter(Boolean);
+const sessionAllowedRoots = [...canonicalRoots, ...extraAllowedRoots];
+const canonicalScratchRoot = (() => {
+  try { return realpathSync(scratchRootArg); } catch { return null; }
+})();
+const SESSION_EXECUTOR_PATH = path.join(path.dirname(fileURLToPath(import.meta.url)), "session-executor.mjs");
+function insideRoot(root, target) {
+  if (target === root) return true;
+  return target.startsWith(root + path.sep);
+}
+function launchSessionExecutor(socket, message) {
+  const sessionId = message.sessionId;
+  if (!isSafeSessionId(sessionId)) {
+    writeFrame(socket, { type: "error", message: "invalid session id for executor launch" });
+    socket.end();
+    return;
+  }
+  const raw = message.context;
+  if (!raw || typeof raw !== "object" || typeof raw.workspace !== "string") {
+    writeFrame(socket, { type: "error", message: "executor request requires a session context" });
+    socket.end();
+    return;
+  }
+  if (!canonicalScratchRoot) {
+    writeFrame(socket, { type: "error", message: "executor launch requires the scratch root" });
+    socket.end();
+    return;
+  }
+  // The context is REBUILT host-side from raw material: the launcher never trusts
+  // pre-canonicalized roots from the wire, and canonicalizes/validates here.
+  const built = buildSessionSecurityContext({
+    sessionId,
+    cwd: raw.workspace,
+    agentDir: process.env.PI_DESK_SANDBOX_AGENT_DIR,
+    permissionSettings: raw.permissionSettings && typeof raw.permissionSettings === "object"
+      ? { writableRoots: raw.permissionSettings.writableRoots, denyRead: raw.permissionSettings.denyRead }
+      : {},
+    foreignRoots: Array.isArray(raw.foreignRoots) ? raw.foreignRoots : [],
+    scratch: canonicalScratchRoot,
+  });
+  if (!built.ok) {
+    writeFrame(socket, { type: "error", message: "session context refused: " + built.errors.join("; ") });
+    socket.end();
+    return;
+  }
+  const context = built.context;
+  for (const root of context.projectRoots) {
+    if (!sessionAllowedRoots.some((allowed) => insideRoot(allowed, root))) {
+      writeFrame(socket, { type: "error", message: "session root " + root + " is outside the approved roots" });
+      socket.end();
+      return;
+    }
+  }
+  let tempDir;
+  let sockDir;
+  const execSocket = path.join(canonicalScratchRoot, "sock", "sess-" + sessionId + ".sock");
+  const profilePath = path.join(canonicalChildProfileDir, "session-" + sessionId + ".sb");
+  const tokenPath = path.join(canonicalChildProfileDir, "session-token-" + sessionId + ".json");
+  try {
+    tempDir = ensureSessionTempDir(context.privateTempDir);
+    context.privateTempDir = tempDir;
+    sockDir = path.join(canonicalScratchRoot, "sock");
+    mkdirSync(sockDir, { recursive: true, mode: 0o700 });
+    const baseProfile = readFileSync(canonicalProfilePath, "utf8");
+    const profileText = baseProfile + buildSessionSeatbeltLayer(context, { sessionSocketPath: execSocket });
+    writeFileSync(profilePath, profileText, { encoding: "utf8", mode: 0o400, flag: "wx" });
+    checkProfileSyntax(profilePath);
+  } catch (error) {
+    try { unlinkSync(profilePath); } catch {}
+    writeFrame(socket, { type: "error", message: "session profile refused: " + (error instanceof Error ? error.message : String(error)) });
+    socket.end();
+    return;
+  }
+  const execToken = randomBytes(32).toString("hex");
+  let tokenFd;
+  let child;
+  try {
+    writeFileSync(tokenPath, JSON.stringify({ token: execToken }), { encoding: "utf8", mode: 0o600, flag: "wx" });
+    tokenFd = openSync(tokenPath, "r");
+    const scratchHome = path.join(canonicalScratchRoot, "home");
+    child = spawn("/usr/bin/sandbox-exec", [
+      "-f", profilePath,
+      process.execPath, SESSION_EXECUTOR_PATH,
+      execSocket, String(workerPid), tempDir, context.workspace,
+    ], {
+      cwd: context.workspace,
+      env: {
+        PATH: process.env.PATH || "/usr/bin:/bin:/usr/sbin:/sbin",
+        HOME: scratchHome,
+        PI_DESK_SANDBOX: "strict",
+      },
+      detached: true,
+      shell: false,
+      windowsHide: true,
+      stdio: ["ignore", "pipe", "pipe", tokenFd],
+    });
+  } catch (error) {
+    if (tokenFd !== undefined) { try { closeSync(tokenFd); } catch {} }
+    try { unlinkSync(tokenPath); } catch {}
+    try { unlinkSync(profilePath); } catch {}
+    writeFrame(socket, { type: "error", message: "session executor spawn failed: " + (error instanceof Error ? error.message : String(error)) });
+    socket.end();
+    return;
+  }
+  if (tokenFd !== undefined) { try { closeSync(tokenFd); } catch {} }
+  try { unlinkSync(tokenPath); } catch {}
+  if (!child.pid) {
+    try { unlinkSync(profilePath); } catch {}
+    writeFrame(socket, { type: "error", message: "session executor did not start" });
+    socket.end();
+    return;
+  }
+  // The launcher supervises the executor exactly like a task child: the runtime
+  // keeps this connection open as the executor's lease, and closing it (release,
+  // worker death via the monitor, launcher signal shutdown) terminates the
+  // executor process group - which owns every shell process of that session.
+  const launchChild = child;
+  launchChild.stdout?.on("data", (chunk) => {
+    const text = String(chunk);
+    if (text.includes("pi-desk session executor ready")) {
+      writeFrame(socket, { type: "executor-launched", sessionId, execSocket, token: execToken, profilePath, tempDir });
+    }
+    process.stdout.write("[session-executor " + sessionId + "] " + text);
+  });
+  launchChild.stderr?.on("data", (chunk) => {
+    process.stderr.write("[session-executor " + sessionId + "] " + String(chunk));
+  });
+  launchChild.once("error", (error) => {
+    writeFrame(socket, { type: "error", message: "session executor: " + error.message });
+  });
+  // Hand the executor to the connection's own child lifecycle: lease close,
+  // the worker-death monitor, and exit finalization all apply to it.
+  connection.adopt(launchChild);
+  active.add(launchChild);
+  connection.onExit(() => {
+    try { unlinkSync(profilePath); } catch {}
+    if (existsSync(execSocket)) { try { unlinkSync(execSocket); } catch {} }
+  });
+  socket.once('close', () => {
+    try { unlinkSync(profilePath); } catch {}
+    if (existsSync(execSocket)) { try { unlinkSync(execSocket); } catch {} }
+  });
+}
+function cleanSessionTemp(socket, message) {
+  if (typeof message.dir !== "string") {
+    writeFrame(socket, { type: "error", message: "temp cleanup requires a directory" });
+    socket.end();
+    return;
+  }
+  try {
+    cleanupSessionTempDir(message.dir);
+    writeFrame(socket, { type: "cleaned" });
+  } catch (error) {
+    writeFrame(socket, { type: "error", message: "temp cleanup refused: " + (error instanceof Error ? error.message : String(error)) });
+  }
+  socket.end();
+}
 try { if (existsSync(socketPath)) unlinkSync(socketPath); } catch {}
 const active = new Set();
 const lingeringGroups = new Set();
@@ -73,6 +244,11 @@ function cleanupFiles() {
   try { unlinkSync(socketPath); } catch {}
   try { rmSync(canonicalChildProfileDir, { recursive: true, force: true }); } catch {}
   try { rmSync(canonicalGitHookDir, { recursive: true, force: true }); } catch {}
+  // Stale private temp dirs: release cleans each one; a crash can leave one
+  // behind. Sweep the shared root only when it is empty (rmdir refuses a
+  // non-empty directory), so a resumed session's directory and any crash
+  // leftover belonging to a live session are never touched.
+  try { rmSync(SESSION_TEMP_ROOT, { recursive: false }); } catch {}
 }
 process.once("exit", () => {
   for (const child of active) if (child.pid) { try { process.kill(-child.pid, "SIGKILL"); } catch {} }
@@ -185,6 +361,22 @@ function handle(socket) {
   const cleanup = () => {
     if (child && !normalCompletion) terminate(child);
   };
+  const exitCallbacks = [];
+  const connection = {
+    adopt(c) {
+      child = c;
+      c.once("exit", (code, signal) => {
+        childExited = true;
+        childExitCode = code;
+        childExitSignal = signal;
+        for (const callback of exitCallbacks) {
+          try { callback(code, signal); } catch {}
+        }
+        armExitIdleTimer();
+      });
+    },
+    onExit(callback) { exitCallbacks.push(callback); },
+  };
   socket.once("close", cleanup);
   socket.on("error", cleanup);
   const finalizeChild = () => {
@@ -261,6 +453,14 @@ function handle(socket) {
             writeFrame(socket, { type: "error", message: error instanceof Error ? error.message : String(error) }); socket.end();
           }
           continue;
+        }
+        if (message.type === "executor") {
+          launchSessionExecutor(socket, message, connection);
+          continue;
+        }
+        if (message.type === "temp-cleanup") {
+          cleanSessionTemp(socket, message);
+          return;
         }
         if (message.type !== "start") {
           writeFrame(socket, { type: "error", message: "unsupported child-launch request" }); socket.end(); return;

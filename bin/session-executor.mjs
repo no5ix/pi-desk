@@ -1,0 +1,280 @@
+#!/usr/bin/env node
+/**
+ * Per-session sandbox executor.
+ *
+ * One executor process exists per active worker session. It is spawned by the
+ * trusted child launcher (bin/child-launcher.mjs) under /usr/bin/sandbox-exec
+ * with the session's immutable Seatbelt profile, so everything it does — file
+ * reads/writes and the shell commands it spawns, including whole process trees
+ * — runs under that one session's OS-level permissions. Children inherit the
+ * profile by OS construction (Seatbelt covers the process tree).
+ *
+ * The executor is deliberately NOT a Pi runtime: it imports no session, model,
+ * provider, auth, extension, or MCP code. It imports only the vendored tool
+ * bundle (lib/sandbox/vendor/session-tools.bundle.mjs), which carries pi's
+ * built-in read/write/edit/grep/find/ls implementations and the local bash
+ * operations, so tool semantics (truncation, line numbers, encoding, ripgrep
+ * search, patch application) match pi exactly. The RPC surface is fixed:
+ *
+ *   {op:'hello', token}                      authenticate the connection
+ *   {op:'tool', id, tool, args, cwd, opts}   run one built-in fs tool
+ *   {op:'bash', id, command, cwd, env, timeout}  run a shell command, streaming
+ *   {op:'bash.kill', id}                     abort one bash run (kills the tree)
+ *   {op:'bash.stdin', id, data}              base64 stdin chunk ('' = stdin end)
+ *   {op:'cancel', id}                        abort one running tool call
+ *   {op:'ping'}                              liveness
+ *
+ * Security invariants (do not weaken):
+ *  - No profile, path root, session id, or policy is accepted from the wire.
+ *    The policy was fixed at spawn; a policy change means a new executor.
+ *  - The model never talks to this socket. The connection is authenticated by
+ *    a per-executor token handed through fd 3 at spawn (unlinked after) and
+ *    held only by the runtime's trusted session registry.
+ *  - The executor never executes model-supplied code. The only executable
+ *    string is the bash command, exactly as pi's own bash tool spawns it.
+ *  - On owner death, lease close, or signal, every live process tree is killed
+ *    and the process exits; other sessions' executors are untouched.
+ */
+import { spawnSync } from "node:child_process";
+import { chmodSync, closeSync, existsSync, readFileSync, unlinkSync } from "node:fs";
+import { createServer } from "node:net";
+import { timingSafeEqual } from "node:crypto";
+import {
+  createFrameReader,
+  encodeFrame,
+  isSafeSessionId,
+  validateToolRequest,
+  SESSION_TOOLS,
+} from "../lib/sandbox/session-protocol.mjs";
+import {
+  createReadTool,
+  createWriteTool,
+  createEditTool,
+  createGrepTool,
+  createFindTool,
+  createLsTool,
+  createLocalBashOperations,
+} from "../lib/sandbox/vendor/session-tools.bundle.mjs";
+
+const MAX_BASH_RUNS = 32;
+const MAX_TOOL_RUNS = 64;
+
+const [socketPath, ownerPidText, tempDir, defaultCwd] = process.argv.slice(2);
+const ownerPid = Number(ownerPidText);
+let token = "";
+try {
+  const bootstrap = JSON.parse(readFileSync(3, "utf8"));
+  token = typeof bootstrap.token === "string" ? bootstrap.token : "";
+} catch {
+} finally {
+  try { closeSync(3); } catch {}
+}
+if (!socketPath || !token || !tempDir || !defaultCwd || !Number.isSafeInteger(ownerPid) || ownerPid <= 0) {
+  process.stderr.write("pi-desk session executor: invalid startup configuration\n");
+  process.exit(64);
+}
+
+const bashOperations = createLocalBashOperations();
+const toolFactories = {
+  read: (cwd, opts) => createReadTool(cwd, { read: { autoResizeImages: opts?.autoResizeImages === true, resizeOptions: opts?.resizeOptions } }),
+  write: (cwd) => createWriteTool(cwd),
+  edit: (cwd) => createEditTool(cwd),
+  grep: (cwd) => createGrepTool(cwd),
+  find: (cwd) => createFindTool(cwd),
+  ls: (cwd) => createLsTool(cwd),
+};
+
+const toolCache = new Map();
+function getTool(name, cwd, opts) {
+  const resizeKey = opts ? JSON.stringify(opts) : "";
+  const key = name + "\u0000" + cwd + "\u0000" + resizeKey;
+  let tool = toolCache.get(key);
+  if (!tool) {
+    const factory = toolFactories[name];
+    if (!factory) throw new Error("unsupported session tool");
+    tool = factory(cwd, opts ?? {});
+    toolCache.set(key, tool);
+  }
+  return tool;
+}
+
+/** Live work, keyed so kill/cancel reach exactly one run of THIS session. */
+const active = {
+  tools: new Map(), // id -> AbortController
+  bash: new Map(),  // id -> { controller }
+};
+let shuttingDown = false;
+const connections = new Set();
+
+function authorizeToken(candidate) {
+  if (typeof candidate !== "string") return false;
+  const left = Buffer.from(candidate);
+  const right = Buffer.from(token);
+  return left.length === right.length && timingSafeEqual(left, right);
+}
+
+function handle(socket) {
+  connections.add(socket);
+  let authenticated = false;
+  const finish = () => {
+    connections.delete(socket);
+    // The registry holds exactly one long-lived lease connection: when the last
+    // connection closes, the owning runtime is gone and this executor retires.
+    if (connections.size === 0) shutdown("lease closed");
+  };
+  socket.on("close", finish);
+  socket.on("error", () => {});
+  createFrameReader(socket, (line) => {
+    let message;
+    try { message = JSON.parse(line); } catch {
+      socket.write(encodeFrame({ type: "error", message: "invalid request frame" }));
+      socket.destroy();
+      return;
+    }
+    if (!authenticated) {
+      if (message?.op !== "hello" || !authorizeToken(message.token)) {
+        socket.write(encodeFrame({ type: "error", message: "unauthorized session-executor request" }));
+        socket.end();
+        return;
+      }
+      authenticated = true;
+      socket.write(encodeFrame({ type: "ready", tools: SESSION_TOOLS }));
+      return;
+    }
+    if (shuttingDown) {
+      socket.write(encodeFrame({ type: "error", id: message?.id, message: "session executor is shutting down" }));
+      return;
+    }
+    void dispatch(socket, message);
+  }, () => {
+    socket.write(encodeFrame({ type: "error", message: "request frame exceeded the limit" }));
+  });
+}
+
+async function dispatch(socket, message) {
+  if (!message || typeof message !== "object") return;
+  if (message.op === "ping") {
+    socket.write(encodeFrame({ type: "pong", id: message.id }));
+    return;
+  }
+  if (message.op === "cancel") {
+    const controller = active.tools.get(message.id);
+    if (controller) controller.abort();
+    socket.write(encodeFrame({ type: "cancelled", id: message.id }));
+    return;
+  }
+  if (message.op === "bash.kill") {
+    const run = active.bash.get(message.id);
+    if (run) run.controller.abort();
+    socket.write(encodeFrame({ type: "killed", id: message.id }));
+    return;
+  }
+  if (message.op === "bash.stdin") {
+    // pi's bash tool has no stdin channel; accepted and ignored so the
+    // protocol stays a fixed, closed set.
+    return;
+  }
+  if (message.op === "tool") {
+    const check = validateToolRequest(message);
+    if (!check.ok) {
+      socket.write(encodeFrame({ type: "result", id: message.id, ok: false, error: check.error }));
+      return;
+    }
+    if (active.tools.size >= MAX_TOOL_RUNS) {
+      socket.write(encodeFrame({ type: "result", id: message.id, ok: false, error: "session executor is at its tool-call limit" }));
+      return;
+    }
+    const controller = new AbortController();
+    active.tools.set(message.id, controller);
+    try {
+      const tool = getTool(message.tool, message.cwd, message.opts);
+      // ctx is an intentional empty stub: pi's fs tools do not need session state;
+      // the runtime-side relay applies the only ctx-dependent display detail
+      // (imageUnsupportedByModel) with the real model in hand.
+      const result = await tool.execute(message.id, message.args, controller.signal, undefined, {});
+      socket.write(encodeFrame({ type: "result", id: message.id, ok: true, result }));
+    } catch (error) {
+      socket.write(encodeFrame({ type: "result", id: message.id, ok: false, error: error instanceof Error ? error.message : String(error) }));
+    } finally {
+      active.tools.delete(message.id);
+    }
+    return;
+  }
+  if (message.op === "bash") {
+    const check = validateToolRequest(message);
+    if (!check.ok) {
+      socket.write(encodeFrame({ type: "result", id: message.id, ok: false, error: check.error }));
+      return;
+    }
+    if (active.bash.size >= MAX_BASH_RUNS) {
+      socket.write(encodeFrame({ type: "result", id: message.id, ok: false, error: "session executor is at its concurrent-command limit" }));
+      return;
+    }
+    const controller = new AbortController();
+    // TMPDIR is enforced by the host, never by the request: a session's shell
+    // writes temp data only into its own private directory.
+    const env = { ...(message.env ?? {}) };
+    for (const key of Object.keys(env)) {
+      if (typeof env[key] !== "string") delete env[key];
+    }
+    env.TMPDIR = tempDir;
+    env.TMP = tempDir;
+    env.TEMP = tempDir;
+    const run = { controller };
+    active.bash.set(message.id, run);
+    socket.write(encodeFrame({ type: "accepted", id: message.id }));
+    try {
+      const result = await bashOperations.exec(message.command, message.cwd, {
+        onData: (data) => {
+          socket.write(encodeFrame({ type: "output", id: message.id, data: data.toString("base64") }));
+        },
+        signal: controller.signal,
+        timeout: message.timeout,
+        env,
+        stdin: true,
+      });
+      socket.write(encodeFrame({ type: "exit", id: message.id, exitCode: result?.exitCode ?? null }));
+    } catch (error) {
+      socket.write(encodeFrame({ type: "exit", id: message.id, exitCode: null, error: error instanceof Error ? error.message : String(error) }));
+    } finally {
+      active.bash.delete(message.id);
+    }
+    return;
+  }
+  socket.write(encodeFrame({ type: "error", id: message.id, message: "unsupported session op" }));
+}
+
+function shutdown(reason) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  for (const controller of active.tools.values()) controller.abort();
+  for (const run of active.bash.values()) run.controller.abort();
+  try { server.close(); } catch {}
+  try { unlinkSync(socketPath); } catch {}
+  process.stdout.write("pi-desk session executor exiting: " + reason + "\n");
+  // Give aborted process trees a beat to die, then end. The launcher's monitor
+  // is the backstop for anything this exit does not reap.
+  setTimeout(() => process.exit(0), 200).unref?.();
+}
+
+const server = createServer(handle);
+server.on("error", (error) => {
+  process.stderr.write("pi-desk session executor: " + error.message + "\n");
+  process.exitCode = 1;
+});
+server.listen(socketPath, () => {
+  try { chmodSync(socketPath, 0o600); } catch {}
+  process.stdout.write("pi-desk session executor ready\n");
+});
+
+function ownerAlive() {
+  try { process.kill(ownerPid, 0); return true; } catch (error) { return error?.code === "EPERM"; }
+}
+const monitor = setInterval(() => {
+  if (ownerAlive()) return;
+  shutdown("owner runtime is gone");
+}, 2000);
+monitor.unref?.();
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
+  process.on(signal, () => shutdown(signal));
+}

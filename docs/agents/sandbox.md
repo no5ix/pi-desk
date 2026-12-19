@@ -39,13 +39,23 @@ accepted by the profile grammar, and the double-escaped `\\.sqlite` (regex `\\.`
 stops matching. The generated profile at `<agentDir>/pi-desk/runtime/sandbox-profile.sb` is
 syntax-gated with `sandbox-exec -f … /usr/bin/true` before the worker spawns.
 
-- **Writes**: the single canonical project root (the session cwd only; `pi-web/allowed-roots.json`,
-  `PI_DESK_SANDBOX_PROJECTS`, and `permissionSettings.writableRoots` do not expand strict mode), the **scratch root `/tmp/pi`** (the literal
-  `/tmp` is not writable), named writable subpaths of the agent dir (`sessions/`, `chats/`,
-  `background-tasks/`, `scheduled-tasks/`, `pi-web/`, `pi-desk/runtime/`, and the
-  `trust.json.lock/` lock directory), plus the explicitly listed state files. Atomic replacement
-  also gets a path-anchored, UUID-shaped temporary-file allowance for each listed state file
-  (for example `.web-push.json-<uuid>.tmp`); this does not make the agent-dir root writable.
+- **Writes**: the single canonical project root (the session cwd only; `pi-web/allowed-roots.json`
+  and `PI_DESK_SANDBOX_PROJECTS` do not expand strict mode), named writable subpaths of the agent
+  dir (`sessions/`, `chats/`, `background-tasks/`, `scheduled-tasks/`, `pi-web/`,
+  `pi-desk/runtime/`, and the `trust.json.lock/` lock directory), the explicitly listed state
+  files, and the named host-owned scratch subtrees under `/tmp/pi` (`tmp/`, `sock/`, `home/`,
+  `npm-cache/`, `delegate-agent/`) — **the shared scratch root `/tmp/pi` itself is not a writable
+  root** (the `narrowTmp` block in `lib/sandbox/seatbelt.mjs`). `permissionSettings.writableRoots`
+  from Settings → Permissions is a user grant: it joins the worker's writable set (the task-child
+  base profile inherits the allowances) and every per-session executor layer (see below). Atomic
+  replacement gets a path-anchored, UUID-shaped temporary-file allowance for each listed state
+  file (for example `.web-push.json-<uuid>.tmp`), plus `file-write-create` and `file-write-unlink`
+  allowances on the agent dir: the kernel checks a **create against the parent directory** and a
+  rename against the **source's unlink**, so temp+rename into the agent-dir root needs both
+  components explicitly, and a child profile built by appending denies cannot re-open a write the
+  worker profile denies (deny-priority). SBPL `(subpath X)` matches as a **string prefix**, not a
+  path-component boundary: `(subpath /tmp/pi)` reaches `/tmp/pi-sibling-*` too — the scratch root
+  is therefore never granted as a subpath, and the mandatory table pins sibling paths unwritable.
   In-process extension stores under HOME get one named allowance when they need a sqlite journal
   — today `~/.context-mode` (the HOME **root** stays non-writable, so a new store surfaces as a
   visible denial and a deliberate allowance, never as a widened rule).
@@ -182,6 +192,10 @@ launcher's child, outside the sandbox, and the runtime is the sandboxed side.
 `lib/sandbox/core.mjs` (policy, paths, sensitive sets) · `lib/sandbox/seatbelt.mjs` (SBPL) ·
 `lib/sandbox/launch.mjs` (plan, snapshot fd, status, self-verify, `agentChildEnv`,
 delegate dir) · `lib/sandbox/child-launch-client.mjs` · `lib/sandbox/agent-files.ts` (brokered reads for TS consumers) ·
+`lib/sandbox/session-protocol.mjs`, `lib/sandbox/session-context.mjs`,
+`lib/sandbox/session-executor-registry.mjs`, `lib/sandbox/session-tools.ts` (per-session relay),
+`lib/sandbox/vendor/session-tools.bundle.mjs` (vendored pi tool graph; `npm run session-tools`),
+`bin/session-executor.mjs`, `scripts/build-session-tools.mjs` ·
 `lib/sandbox/seatbelt-proof.test.mjs`, `lib/sandbox/child-launcher.test.mjs`, `lib/sandbox/sandbox.test.mjs` ·
 `bin/runtime.mjs` (`spawnRuntimeWorker`, host child launcher, status/launch line) · `bin/child-launcher.mjs` · `runtime/start.mjs` (bootstrap,
 self-verify, delegate dir) · `scripts/runtime-service-entry.mjs` (service start goes through
@@ -191,6 +205,46 @@ the same seam) · `lib/model-runtime.ts`, `lib/model-discovery-auth.ts`, `lib/pr
 session) · `packages/pi-background-tasks/src/core/host-env.ts` + the four patched spawn sites
 (vendored extension).
 
+
+## Per-session executors
+
+With `PI_DESK_SANDBOX=strict` every model-controlled filesystem operation runs in a
+**per-session executor**: a lightweight `sandbox-exec`-wrapped Node process, not a Pi SDK
+runtime. The runtime-side registry (`lib/sandbox/session-executor-registry.mjs`) maps a
+host-owned session id to exactly one executor, launched lazily on the first operation through
+the trusted child launcher (`bin/child-launcher.mjs`, `type: "executor"`), which rebuilds the
+immutable session context host-side and refuses any root outside the approved worker plan.
+
+- **Immutable context** (`lib/sandbox/session-context.mjs`): the canonicalized workspace,
+  Settings `writableRoots` / `denyRead`, a private temp dir `/tmp/pi/sessions/<id>` (0700,
+  owner-checked, the process `TMPDIR`), the read/write denials for every **foreign** session
+  root (the base worker profile allows all discovered project roots; the session layer revokes
+  writes to the other sessions' roots and denies their reads), and the project deny set.
+  SBPL is deny-priority for file operations, so allowances never override these denials.
+- **Tool relay** (`lib/sandbox/session-tools.ts`): `read`, `write`, `edit`, `grep`, `find`,
+  `ls` are pi's own tool definitions whose execution moves whole-call to the owning session's
+  executor over the NDJSON RPC of `lib/sandbox/session-protocol.mjs`; the implementation graph
+  is vendored into `lib/sandbox/vendor/session-tools.bundle.mjs` by
+  `scripts/build-session-tools.mjs` (run `npm run session-tools` after an SDK bump). `bash`
+  keeps pi's implementation and the project-command environment in the runtime and delegates
+  only the spawn, which lands inside the same session profile.
+- **Fail closed**: a missing, dead, or unregistered executor fails the tool call; there is
+  never an unsandboxed local fallback, and no model-supplied session id, root, profile or
+  temp path is trusted.
+- **Ownership**: a worker session owns its executor; subagents and the supervisor evaluator
+  resolve to their owning worker session and share its OS permissions (the evaluator's
+  read-only surface is application-level tool selection, not a separate OS profile). Chat
+  workspace sessions are outside the relay.
+- **Lifecycle**: policy material is a snapshot taken at registration; a workspace/settings
+  change retires the running executor (with temp cleanup) and the next operation launches a
+  new one under the new immutable policy. Wrapper destroy releases its executor; runtime
+  shutdown calls `releaseAll()` as a backstop; the child launcher sweeps an empty
+  `/tmp/pi/sessions` root on exit (a non-empty root means live sessions, never touched).
+
+Gate tests: `lib/sandbox/session-executor.test.mjs` (real `sandbox-exec` isolation, live
+executor RPC), `lib/sandbox/session-executor-registry.test.mjs` (routing, lazy launch, foreign
+roots, fail-closed, retirement, release), `lib/sandbox/session-context.test.mjs`,
+`lib/sandbox/session-tools.test.mjs`.
 
 ## Pi Desk Permissions settings
 
@@ -205,8 +259,10 @@ category is the supported editor for this file. It stores:
 
 The `/tmp/pi` scratch boundary and built-in credential read protections are not
 removed by ordinary writable-path settings. Network access and shell execution
-remain allowed; child processes inherit the OS sandbox. Changes to the permission
-policy take effect after restarting the Pi Desk runtime.
+remain allowed; child processes inherit the OS sandbox. Permission settings are
+read when the worker plan is built (restart the Pi Desk runtime for the worker
+profile) and snapshotted per session: a settings change retires a running
+per-session executor and the next operation starts one under the new policy.
 
 The Plugins tab is the single source of truth for third-party extension trust. Enabling a package enables its configured resources, including its extensions, and explicitly trusts that code to run in the worker process. Disabling the package prevents its extensions from loading. Standalone extensions follow their enabled state in Pi settings. This is code trust, not process isolation: enabled extension code runs in the worker address space and may access provider credentials and other data available to that process. Seatbelt continues to enforce filesystem restrictions for the worker and its child processes.
 

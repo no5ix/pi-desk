@@ -431,6 +431,10 @@ export function spawnRuntimeWorker({ cwd, env = process.env, stdio, detached = f
       plan.plan.childProfileDir,
       plan.plan.childProfilePath,
       plan.plan.gitHookDir,
+      // Per-session executors may only be granted roots the worker plan already
+      // knows: the project roots plus the Settings -> Permissions writable roots.
+      JSON.stringify(plan.plan.policy.extraWritablePaths ?? []),
+      plan.plan.scratch,
     ], {
       cwd,
       env: {

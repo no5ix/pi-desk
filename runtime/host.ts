@@ -64,6 +64,7 @@ import {
   type AgentSessionWrapper,
   type RpcSessionStartOptions,
 } from "../lib/rpc-manager.ts";
+import { getSessionExecutorRegistry } from "../lib/sandbox/session-executor-registry.mjs";
 import { getComposerQueueVersion, getPendingComposerMessages } from "../lib/composer-queue.ts";
 import { noteSupervisorSwitchChanged } from "../lib/agent-supervisor.ts";
 import { generateSessionTitle } from "../lib/session-title.ts";
@@ -622,6 +623,14 @@ export class RuntimeHost {
       await Promise.race([aborts, grace]);
     }
     const { running: ended } = await shutdownAllRpcSessions(15_000);
+    // Backstop: every wrapper destroy() released its own executor; sweep the
+    // registry so no sandbox executor, shell tree, or private temp dir of this
+    // runtime outlives a graceful shutdown.
+    try {
+      getSessionExecutorRegistry().releaseAll();
+    } catch (error) {
+      this.options.log("session executor release failed: " + String(error));
+    }
     this.stateRecord.closedAt = Date.now();
     this.stateRecord.shutdownReason = reason;
     this.stateRecord.running = ended.map((sessionId) => ({

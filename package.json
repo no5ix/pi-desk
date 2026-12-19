@@ -65,6 +65,7 @@
     "markdown:compat": "node --experimental-strip-types scripts/markdown-compat-report.mjs",
     "markdown:tests:import": "node scripts/import-upstream-markdown-tests.mjs",
     "preview-runtime": "node scripts/build-preview-runtime.mjs",
+    "session-tools": "node scripts/build-session-tools.mjs",
     "desktop:check-payload": "node scripts/check-packaged-payload.mjs",
     "desktop:verify": "node scripts/verify-packaged-codemode.mjs && node scripts/verify-packaged-terminal.mjs",
     "test:release-tools": "node --test scripts/*.test.mjs",

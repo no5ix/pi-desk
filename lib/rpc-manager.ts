@@ -178,8 +178,10 @@ import {
 } from "./background-tasks/extension";
 import { attachBackgroundTasksBridge, getBackgroundTasksBridge, readBackgroundTaskWatchFacts, releaseBackgroundTasksBridge } from "./background-tasks/bridges";
 import { runWokeByBackgroundTask } from "./background-tasks/completion-gate";
-import { readPermissionSettings, SANDBOX_MODE_STRICT } from "./sandbox/core.mjs";
+import { readPermissionSettings, SANDBOX_MODE_STRICT, canonicalPath } from "./sandbox/core.mjs";
 import { createBrokerReadGuardExtension } from "./sandbox/broker-read-guard";
+import { getSessionExecutorRegistry, sessionSandboxActive } from "./sandbox/session-executor-registry.mjs";
+import { createSessionSandboxToolDefinitions, SESSION_SANDBOX_TOOL_NAMES, type SessionSandboxToolName } from "./sandbox/session-tools";
 
 // ============================================================================
 // Types
@@ -575,6 +577,13 @@ export interface RpcSessionStartOptions {
   parentModelRuntime?: ModelRuntime;
   /** Internal runtime session that must not enter normal task supervision. */
   internalRole?: "supervisor-evaluator";
+  /**
+   * The worker session whose sandbox executor performs this session's filesystem
+   * and shell operations (the supervisor's evaluator shares the worker's OS
+   * permissions - Option A, an accepted application-level read-only boundary).
+   * Trusted host code only; a model can never set it.
+   */
+  sandboxOwnerSessionId?: string;
   /** Optional private session directory for a disposable internal session. */
   sessionDir?: string;
 }
@@ -3670,6 +3679,12 @@ export class AgentSessionWrapper {
     // scheduled and not yet sent. A closed conversation supervises nothing and sends nothing.
     releaseSupervisedSession(this.sessionId);
     releaseSupervisorEvaluator(this.sessionId);
+    // Retire this session's sandbox executor (and with it its shell process trees)
+    // and its private temp directory. Only a session that OWNS an executor has a
+    // registry record; subagent children and evaluators share their worker's record
+    // and releasing them releases nothing here - the worker's release owns the
+    // executor. Other sessions' executors are never touched.
+    getSessionExecutorRegistry().releaseSession(this.sessionId);
     // Tell attached SSE listeners to drop this instance so the browser
     // EventSource errors and reconnects instead of staying OPEN on a dead wrapper.
     this.emit({ type: "session_shutdown" });
@@ -5836,6 +5851,8 @@ async function runSupervisorEvaluator(
         toolNames: SUPERVISOR_EVALUATOR_TOOL_NAMES,
         allowInitialModelFallback: true,
         internalRole: "supervisor-evaluator" as const,
+        // Option A: the evaluator's fs tools run through the WORKER's executor.
+        sandboxOwnerSessionId: workerSessionId,
       };
       startPromise = reopenFile
         ? startRpcSession(record!.evaluatorSessionId, reopenFile, workerCwd, evaluatorOptions)
@@ -6232,6 +6249,31 @@ export async function startRpcSession(
   if (hasPersistedSubagentSnapshot && !subagentResources) {
     throw new Error("Invalid subagent resource snapshot");
   }
+  // ===== per-session sandbox (strict mode only) =================================
+  // The registry record is host-owned: the id, the workspace, and the configured
+  // writable roots come from THIS trusted code path, never from tool arguments.
+  // A worker registers its own executor material; subagent children and the
+  // supervisor's evaluator resolve to their owning worker's executor (Option A:
+  // they share the worker's OS-level permissions; their read-only surface is
+  // application-level tool selection, not a separate OS profile).
+  const sessionSandbox = sessionSandboxActive() && !chatWorkspace
+    ? (() => {
+        const ownSessionId = sessionManager.getSessionId();
+        const ownerSessionId = options.sandboxOwnerSessionId
+          ?? readSubagentParentSessionId(sessionEntries)
+          ?? ownSessionId;
+        const registry = getSessionExecutorRegistry();
+        const permissionSettings = readPermissionSettings(getAgentDir());
+        if (ownerSessionId === ownSessionId) {
+          registry.registerSession(ownSessionId, {
+            workspace: canonicalPath(sessionCwd),
+            permissionSettings,
+          });
+        }
+        return { ownSessionId, ownerSessionId, registry, permissionSettings };
+      })()
+    : null;
+  // =============================================================================
   // A child runs on its parent's model runtime, as at spawn (lib/subagent-runtime.ts): the
   // parent's model may come from a provider only the parent's extensions registered. A child
   // whose parent is not open here (after a restart, or a resume from another process) builds its
@@ -6588,6 +6630,28 @@ export async function startRpcSession(
         ? findDeferredModel(services.modelRuntime, defaultProvider, defaultModelId)
         : undefined)
       : undefined;
+    // The session's built-in fs/bash tools, when per-session sandboxing is live,
+    // are pi's own definitions with execution relayed to the owning session's
+    // executor (custom tools registered under the built-in names REPLACE the
+    // built-ins in pi's registry; the tool allow-list, presets, and the chat and
+    // evaluator rules keep deciding which are active).
+    const sandboxCustomTools = sessionSandbox
+      ? createSessionSandboxToolDefinitions({
+          ownerSessionId: sessionSandbox.ownerSessionId,
+          cwd: sessionCwd,
+          names: isSupervisorEvaluator
+            ? SUPERVISOR_EVALUATOR_TOOL_NAMES.filter((name) => (SESSION_SANDBOX_TOOL_NAMES as readonly string[]).includes(name)) as SessionSandboxToolName[]
+            : undefined,
+          readOptions: { autoResizeImages: settingsManager.getImageAutoResize() },
+          bashOptions: {
+            commandPrefix: settingsManager.getShellCommandPrefix(),
+            shellPath: settingsManager.getShellPath(),
+          },
+          getModel: () => (chatSessionRef.current as unknown as {
+            model?: { id: string; input: string[]; inputLimits?: { images?: { resize?: Record<string, unknown> } } };
+          } | undefined)?.model,
+        })
+      : undefined;
     const { session: inner } = await createAgentSessionFromServices({
       services,
       sessionManager,
@@ -6597,6 +6661,7 @@ export async function startRpcSession(
       ...(subagentResources
         ? subagentToolOptions(subagentResources)
         : toolsOption !== undefined ? { tools: toolsOption } : {}),
+      ...(sandboxCustomTools && sandboxCustomTools.length > 0 ? { customTools: sandboxCustomTools } : {}),
     });
 
     chatSessionRef.current = inner;

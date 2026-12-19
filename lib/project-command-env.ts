@@ -14,7 +14,7 @@ import {
   commandTimeoutDescriptionSuffix,
   commandTimeoutParametersSchema,
   resolveEffectiveTimeoutSeconds,
-} from "./command-timeout";
+} from "./command-timeout.ts";
 
 const HOST_EXTENSION_NAME = "pi-web-project-command-environment";
 const HOST_EXTENSION_PATH = `<inline:${HOST_EXTENSION_NAME}>`;
