@@ -101,6 +101,26 @@ describe("GitService branch mutations", () => {
     }
   });
 
+  it("blocks push refspecs outside branches/tags and option-like remotes", async () => {
+    const repo = await fs.mkdtemp(path.join(os.tmpdir(), "branchshift-push-ref-policy-"));
+    try {
+      await assert.rejects(
+        serviceFor(repo).push("main", false, "origin", "refs/notes/unsafe"),
+        /pushes are limited to branch and tag refs/i,
+      );
+      await assert.rejects(
+        serviceFor(repo).push("main", false, "origin", ":refs/heads/main"),
+        /pushes are limited to branch and tag refs/i,
+      );
+      await assert.rejects(
+        serviceFor(repo).push("main", false, "--delete"),
+        /pushes are limited to branch and tag refs/i,
+      );
+    } finally {
+      await fs.rm(repo, { recursive: true, force: true });
+    }
+  });
+
   it("reports an unmerged branch as a typed safe-delete rejection", async () => {
     const repo = await fs.mkdtemp(
       path.join(os.tmpdir(), "branchshift-delete-"),
