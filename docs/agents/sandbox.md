@@ -65,7 +65,7 @@ syntax-gated with `sandbox-exec -f … /usr/bin/true` before the worker spawns.
   In-process extension stores under HOME get one named allowance when they need a sqlite journal
   — today `~/.context-mode` (the HOME **root** stays non-writable, so a new store surfaces as a
   visible denial and a deliberate allowance, never as a widened rule).
-- **Write denials inside the project**: `.env`, `.env.*`, `*.pem`, `*.key`, `.git/hooks/**`
+- **Write denials inside the project**: `.env`, `.env.*`, `*.pem`, `*.key`, `.git/**`
   (deny-inside-allow precedence: the deny rules are emitted after the allows).
 - **Reads**: broad by design, except the sensitive set — `~/.ssh`, `~/.aws`, `~/.gnupg`,
   `~/.netrc`, `~/.git-credentials`, `~/.pypirc`, `~/.gem/credentials`, `~/.vault-token`,
