@@ -29,7 +29,7 @@ function serviceFor(repo: string): GitService {
 }
 
 describe("GitService branch mutations", () => {
-  it("deletes a remote branch and prunes its local remote-tracking ref", async () => {
+  it("blocks remote branch deletion and preserves the remote and tracking refs", async () => {
     const repo = await fs.mkdtemp(
       path.join(os.tmpdir(), "branchshift-delete-remote-"),
     );
@@ -63,9 +63,12 @@ describe("GitService branch mutations", () => {
         await git(worktree, "rev-parse", "--verify", "refs/heads/topic"),
       );
 
-      await serviceFor(worktree).deleteRemoteBranch("origin/topic");
+      await assert.rejects(
+        serviceFor(worktree).deleteRemoteBranch("origin/topic"),
+        /deleting remote branches are blocked/i,
+      );
 
-      assert.strictEqual(
+      assert.notStrictEqual(
         await git(
           worktree,
           "ls-remote",
@@ -74,9 +77,24 @@ describe("GitService branch mutations", () => {
           "refs/heads/topic",
         ),
         "",
+        "the remote branch remains untouched",
       );
+      assert.strictEqual(
+        await git(worktree, "rev-parse", "--verify", "refs/remotes/origin/topic"),
+        await git(worktree, "rev-parse", "--verify", "refs/heads/topic"),
+        "the local remote-tracking ref remains untouched",
+      );
+    } finally {
+      await fs.rm(repo, { recursive: true, force: true });
+    }
+  });
+
+  it("blocks force pushes before starting a Git process", async () => {
+    const repo = await fs.mkdtemp(path.join(os.tmpdir(), "branchshift-force-push-"));
+    try {
       await assert.rejects(
-        git(worktree, "rev-parse", "--verify", "refs/remotes/origin/topic"),
+        serviceFor(repo).push("main", true),
+        /force pushes are blocked/i,
       );
     } finally {
       await fs.rm(repo, { recursive: true, force: true });
