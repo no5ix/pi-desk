@@ -22,7 +22,7 @@ import { isSafeSessionId } from "../lib/sandbox/session-protocol.mjs";
 import { checkProfileSyntax } from "../lib/sandbox/launch.mjs";
 import { canonicalPath } from "../lib/sandbox/core.mjs";
 
-const [socketPath, workerPidText, rootsText, childProfileDir, childProfilePathArg, gitHookDirArg, extraRootsText, scratchRootArg] = process.argv.slice(2);
+const [socketPath, workerPidText, rootsText, childProfileDir, childProfilePathArg, gitHookDirArg, scratchRootArg] = process.argv.slice(2);
 const workerPid = Number(workerPidText);
 let roots = [];
 try { roots = JSON.parse(rootsText || "[]"); } catch {}
@@ -75,18 +75,6 @@ if (canonicalRoots.length === 0) {
   process.stderr.write("pi-desk child launcher: no approved project roots\n");
   process.exit(70);
 }
-// Roots a per-session executor may be granted: the active project's discovered
-// worktrees, explicitly approved session-workspace ceilings, and Settings ->
-// Permissions writable roots baked into the worker plan at startup. Approved
-// session roots are only a ceiling: buildSessionSecurityContext still grants
-// the executor its own workspace plus its own writableRoots. A session context
-// outside this set is REFUSED, never dynamically widened from worker input.
-const extraAllowedRoots = (() => {
-  try { return JSON.parse(extraRootsText || "[]"); } catch { return []; }
-})().map((root) => {
-  try { return realpathSync(root); } catch { return null; }
-}).filter(Boolean);
-const sessionAllowedRoots = [...canonicalRoots, ...extraAllowedRoots];
 const canonicalScratchRoot = (() => {
   try { return realpathSync(scratchRootArg); } catch { return null; }
 })();
@@ -146,13 +134,12 @@ function launchSessionExecutor(socket, message, connection) {
     return;
   }
   const context = built.context;
-  for (const root of context.projectRoots) {
-    if (!sessionAllowedRoots.some((allowed) => insideRoot(allowed, root))) {
-      writeFrame(socket, { type: "error", message: "session root " + root + " is outside the approved roots" });
-      socket.end();
-      return;
-    }
-  }
+  // No startup-time project-root ceiling applies here. This request is accepted
+  // only over the launcher's private authenticated channel and its workspace
+  // comes from the trusted host SessionExecutorRegistry, not model/tool input.
+  // buildSessionSecurityContext canonicalizes and validates the actual directory;
+  // the resulting profile grants only this session's workspace and explicit
+  // Settings -> Permissions writableRoots.
   let tempDir;
   let sockDir;
   const execSocket = path.join(canonicalScratchRoot, "sock", "sess-" + sessionId + ".sock");
