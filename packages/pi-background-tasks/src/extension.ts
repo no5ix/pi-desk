@@ -43,7 +43,7 @@ import {
   readPackageInfo,
   type FetchLatestVersionOptions,
 } from './core/update-check.js';
-import { BackgroundTaskRegistry, type BackgroundTaskContext } from './core/registry.js';
+import { BackgroundTaskRegistry, type BackgroundTaskContext, type BackgroundTaskRegistryOptions } from './core/registry.js';
 import {
   getProcessReloadShellOwnerV1,
   makeReloadShellIdentity,
@@ -223,7 +223,10 @@ function renderPlainResult(result: TextToolResult, options: ToolRenderResultOpti
   return new Text(text, 0, 0);
 }
 
-export default async function backgroundTasksExtension(pi: ExtensionAPI): Promise<void> {
+export default async function backgroundTasksExtension(
+  pi: ExtensionAPI,
+  options: { spawn?: BackgroundTaskRegistryOptions["spawn"] } = {},
+): Promise<void> {
   const config = parseBackgroundTasksConfig();
   const dockEntryHint = dockShortcutFooterHint(config.dockShortcut);
   const shellPolicy = initializeShellPolicy();
@@ -261,6 +264,7 @@ export default async function backgroundTasksExtension(pi: ExtensionAPI): Promis
   });
 
   const registry = new BackgroundTaskRegistry({
+    spawn: options.spawn,
     onChange: () => {
       updateUi();
       hostService.invalidate();

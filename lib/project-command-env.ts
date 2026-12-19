@@ -44,6 +44,8 @@ type ProjectCommandBashOperationsOptions = {
    * model's `timeout` or from `defaultTimeoutMs`. `0` removes the ceiling.
    */
   ceilingMs?: number;
+  /** Resolves the owning session's sandbox capability for a host-launched shell. */
+  sessionCapability?: () => Promise<string>;
 };
 
 type BashExecResult = Awaited<ReturnType<BashOperations["exec"]>>;
@@ -102,12 +104,12 @@ export function createProjectCommandBashOperations(
   } = options;
   const localOperations = suppliedLocalOperations ?? (
     baseEnvironment.PI_DESK_SANDBOX === "strict"
-      ? createSandboxedBashOperations(options.shellPath)
+      ? createSandboxedBashOperations(options.shellPath, options.sessionCapability)
       : createLocalBashOperations({ shellPath: options.shellPath })
   );
 
   return {
-    exec(command, cwd, executionOptions) {
+    async exec(command, cwd, executionOptions) {
       const environment = withAgentBinDirectory(
         sanitizeProjectCommandEnvironment(executionOptions.env ?? baseEnvironment, platform),
         agentBinDir,
@@ -189,6 +191,8 @@ export function createProjectCommandBashOperations(
 export function createProjectCommandBashExtension(options: {
   cwd: string;
   settings: ProjectShellSettings;
+  /** Host-owned session sandbox access; a command is launched under its capability. */
+  sessionExecution?: { getCapability(): Promise<string> };
   /** Timeout for a command that asked for none, in ms; `0` leaves pi's no-default behaviour. */
   defaultTimeoutMs?: number;
   /** The longest one command may hold the run, in ms; `0` removes the ceiling. */
@@ -228,6 +232,7 @@ export function createProjectCommandBashExtension(options: {
             commandPrefix: options.settings.getShellCommandPrefix(),
             operations: createProjectCommandBashOperations({
               shellPath: options.settings.getShellPath(),
+              sessionCapability: options.sessionExecution?.getCapability,
               defaultTimeoutMs,
               ceilingMs,
             }),

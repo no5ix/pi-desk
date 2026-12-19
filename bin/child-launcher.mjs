@@ -86,14 +86,29 @@ const canonicalScratchRoot = (() => {
   try { return realpathSync(scratchRootArg); } catch { return null; }
 })();
 const SESSION_EXECUTOR_PATH = path.join(path.dirname(fileURLToPath(import.meta.url)), "session-executor.mjs");
+// Live per-session executors by launcher capability: a `start` request can run
+// under a session's own profile only with the capability the launcher handed
+// to that session's registry lease. Capabilities are 256-bit random, never
+// enter process.env, and die with the executor's lease.
+const sessionsByCapability = new Map();
+const sessionsById = new Map();
 function insideRoot(root, target) {
   if (target === root) return true;
   return target.startsWith(root + path.sep);
 }
-function launchSessionExecutor(socket, message) {
+// `connection` is the per-request lease object from handle(): the spawned
+// executor is bound to it, so lease close / worker death terminate it.
+function launchSessionExecutor(socket, message, connection) {
   const sessionId = message.sessionId;
   if (!isSafeSessionId(sessionId)) {
     writeFrame(socket, { type: "error", message: "invalid session id for executor launch" });
+    socket.end();
+    return;
+  }
+  if (sessionsById.has(sessionId)) {
+    // One executor per logical worker session, enforced host-side: a second
+    // registration for a live session is refused, never silently duplicated.
+    writeFrame(socket, { type: "error", message: "this session already has a sandbox executor" });
     socket.end();
     return;
   }
@@ -192,6 +207,16 @@ function launchSessionExecutor(socket, message) {
     socket.end();
     return;
   }
+  const sessionCapability = randomBytes(32).toString("hex");
+  sessionsByCapability.set(sessionCapability, {
+    id: sessionId,
+    capability: sessionCapability,
+    profilePath,
+    tempDir,
+    roots: [...context.projectRoots],
+    workspace: context.workspace,
+  });
+  sessionsById.set(sessionId, sessionCapability);
   // The launcher supervises the executor exactly like a task child: the runtime
   // keeps this connection open as the executor's lease, and closing it (release,
   // worker death via the monitor, launcher signal shutdown) terminates the
@@ -200,7 +225,7 @@ function launchSessionExecutor(socket, message) {
   launchChild.stdout?.on("data", (chunk) => {
     const text = String(chunk);
     if (text.includes("pi-desk session executor ready")) {
-      writeFrame(socket, { type: "executor-launched", sessionId, execSocket, token: execToken, profilePath, tempDir });
+      writeFrame(socket, { type: "executor-launched", sessionId, execSocket, token: execToken, sessionCapability, profilePath, tempDir });
     }
     process.stdout.write("[session-executor " + sessionId + "] " + text);
   });
@@ -214,11 +239,17 @@ function launchSessionExecutor(socket, message) {
   // the worker-death monitor, and exit finalization all apply to it.
   connection.adopt(launchChild);
   active.add(launchChild);
+  const retireRecord = () => {
+    sessionsByCapability.delete(sessionCapability);
+    if (sessionsById.get(sessionId) === sessionCapability) sessionsById.delete(sessionId);
+  };
   connection.onExit(() => {
+    retireRecord();
     try { unlinkSync(profilePath); } catch {}
     if (existsSync(execSocket)) { try { unlinkSync(execSocket); } catch {} }
   });
   socket.once('close', () => {
+    retireRecord();
     try { unlinkSync(profilePath); } catch {}
     if (existsSync(execSocket)) { try { unlinkSync(execSocket); } catch {} }
   });
@@ -478,14 +509,44 @@ function handle(socket) {
           socket.end();
           return;
         }
-        if (!canonicalRoots.some((root) => inside(root, cwd))) {
-          writeFrame(socket, { type: "error", message: "working directory is outside approved project roots" });
+        // A session capability selects that session's immutable profile and its
+        // private temp dirs (the task inherits the session's OS boundary, not
+        // the shared runtime's). Without one, a task child gets the generic
+        // runtime-child profile, which grants NO project-root writes.
+        const sessionCapability = typeof message.sessionCapability === "string" ? message.sessionCapability : null;
+        const session = sessionCapability ? sessionsByCapability.get(sessionCapability) : null;
+        if (sessionCapability && !session) {
+          writeFrame(socket, { type: "error", message: "unauthorized session execution capability" });
+          socket.end();
+          return;
+        }
+        const approvedRoots = session ? session.roots : canonicalRoots;
+        if (!approvedRoots.some((root) => inside(root, cwd))) {
+          writeFrame(socket, { type: "error", message: "working directory is outside the approved roots for this request" });
           socket.end();
           return;
         }
         try {
           const childEnv = safeEnvironment(message.env, cwd);
-          child = spawn("/usr/bin/sandbox-exec", ["-f", canonicalProfilePath, message.command, ...message.args], {
+          if (session) {
+            // The session profile denies the shared scratch home/tmp; a task of
+            // this session gets its private temp dir as HOME and TMPDIR, and
+            // its caches live inside it (all writable under the session layer).
+            childEnv.HOME = session.tempDir;
+            childEnv.TMPDIR = session.tempDir;
+            childEnv.TMP = session.tempDir;
+            childEnv.TEMP = session.tempDir;
+            childEnv.PI_DESK_SANDBOX_SCRATCH = session.tempDir;
+            childEnv.npm_config_cache = path.join(session.tempDir, "npm-cache");
+            childEnv.NPM_CONFIG_CACHE = childEnv.npm_config_cache;
+            childEnv.XDG_CACHE_HOME = path.join(session.tempDir, ".cache");
+            childEnv.XDG_CONFIG_HOME = path.join(session.tempDir, ".config");
+            childEnv.XDG_DATA_HOME = path.join(session.tempDir, ".local", "share");
+            for (const dir of [childEnv.npm_config_cache, childEnv.XDG_CACHE_HOME, childEnv.XDG_CONFIG_HOME, childEnv.XDG_DATA_HOME]) {
+              mkdirSync(dir, { recursive: true, mode: 0o700 });
+            }
+          }
+          child = spawn("/usr/bin/sandbox-exec", ["-f", session ? session.profilePath : canonicalProfilePath, message.command, ...message.args], {
             cwd,
             env: childEnv,
             detached: true,

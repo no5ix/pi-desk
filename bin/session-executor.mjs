@@ -211,8 +211,9 @@ async function dispatch(socket, message) {
       return;
     }
     const controller = new AbortController();
-    // TMPDIR is enforced by the host, never by the request: a session's shell
-    // writes temp data only into its own private directory.
+    // TMPDIR and HOME are enforced by the host, never by the request: a
+    // session's shell writes temp data and dotfiles only into its own private
+    // directory (the profile denies the shared scratch home to this executor).
     const env = { ...(message.env ?? {}) };
     for (const key of Object.keys(env)) {
       if (typeof env[key] !== "string") delete env[key];
@@ -220,6 +221,7 @@ async function dispatch(socket, message) {
     env.TMPDIR = tempDir;
     env.TMP = tempDir;
     env.TEMP = tempDir;
+    env.HOME = tempDir;
     const run = { controller };
     active.bash.set(message.id, run);
     socket.write(encodeFrame({ type: "accepted", id: message.id }));

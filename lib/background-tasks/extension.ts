@@ -13,11 +13,16 @@
 import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { basename, dirname, extname, isAbsolute, join, resolve } from "node:path";
-import type { Extension, LoadExtensionsResult } from "@earendil-works/pi-coding-agent";
+import { pathToFileURL } from "node:url";
+import type { Extension, ExtensionAPI, InlineExtension, LoadExtensionsResult } from "@earendil-works/pi-coding-agent";
+import { sandboxTaskChildSpawn } from "../sandbox/launch.mjs";
+import { getSessionExecutorRegistry } from "../sandbox/session-executor-registry.mjs";
 
 export const BACKGROUND_TASKS_PACKAGE_NAME = "pi-background-tasks";
 /** The manifest entry that registers the task registry, the tools, the dock and the host interface. */
 export const BACKGROUND_TASKS_ENTRY_RELATIVE_PATH = "dist/extensions/background-tasks.js";
+/** The synthetic path an inline session-scoped activation reports; the dedupe must count it. */
+export const SESSION_SCOPED_BACKGROUND_TASKS_EXTENSION_PATH = "<inline:pi-desk-session-background-tasks>";
 /** The package's own name for that resource (`pi.extensions[].name` in its package.json). */
 export const BACKGROUND_TASKS_EXTENSION_RESOURCE_NAME = "background-tasks";
 
@@ -166,6 +171,7 @@ export function isBackgroundTasksExtension(
   extension: Pick<Extension, "path" | "resolvedPath">,
   packageName = BACKGROUND_TASKS_PACKAGE_NAME,
 ): boolean {
+  if (extension.path === SESSION_SCOPED_BACKGROUND_TASKS_EXTENSION_PATH) return true;
   const haystack = `${extension.path}\n${extension.resolvedPath}`;
   return haystack.includes(packageName) || haystack.includes(BACKGROUND_TASKS_ENTRY_RELATIVE_PATH);
 }
@@ -178,6 +184,9 @@ export function isUserInstalledBackgroundTasks(extension: Pick<Extension, "path"
 
 /** True only for the package bundled in this Pi Desk installation. */
 export function isPiDeskBundledBackgroundTasks(extension: Pick<Extension, "path" | "resolvedPath">): boolean {
+  // The per-session inline activation IS the bundled package, loaded through a
+  // spawn callback bound to one worker session's sandbox capability.
+  if (extension.path === SESSION_SCOPED_BACKGROUND_TASKS_EXTENSION_PATH) return true;
   const bundledEntry = resolveInstalledBackgroundTasksEntry();
   const bundledRoot = resolve(process.cwd(), "node_modules", BACKGROUND_TASKS_PACKAGE_NAME) + "/";
   return [extension.resolvedPath, extension.path].some((candidate) =>
@@ -205,6 +214,44 @@ export function dedupeBackgroundTasksExtensions(base: LoadExtensionsResult): Loa
   return {
     ...base,
     extensions: base.extensions.filter((_, index) => !drop.has(index)),
+  };
+}
+
+/**
+ * Load the bundled task extension for ONE worker session with its spawn bound
+ * to that session's sandbox executor capability. The capability never enters
+ * process.env, the extension API surface, or a process-global lookup: a task
+ * started by session A is spawned by the trusted launcher under session A's
+ * immutable Seatbelt profile, so it cannot write into session B's worktree.
+ * Resolves the capability live at each spawn: a retired executor (policy
+ * change) invalidates the old capability at the launcher, and the next spawn
+ * fails closed with a clear error until the relaunched executor is ready.
+ */
+export function createSessionScopedBackgroundTasksExtension(
+  entryPath: string,
+  ownerSessionId: string,
+): InlineExtension {
+  return {
+    name: "pi-desk-session-background-tasks",
+    hidden: true,
+    factory: async (pi: ExtensionAPI) => {
+      const loaded = await import(pathToFileURL(entryPath).href) as {
+        default?: (api: ExtensionAPI, options?: { spawn?: (command: string, args: string[], options?: Record<string, unknown>) => unknown }) => Promise<void> | void;
+      };
+      if (typeof loaded.default !== "function") {
+        throw new Error("The bundled background-task extension has no callable default export.");
+      }
+      const spawn = (command: string, args: string[], options?: Record<string, unknown>) => {
+        const capability = getSessionExecutorRegistry().getSessionCapability(ownerSessionId);
+        if (!capability) {
+          // Fail closed: no session capability means no OS boundary for this
+          // child, and strict mode never starts an unrestricted task child.
+          throw new Error("the owning session sandbox executor is not ready; refusing an unsandboxed background task");
+        }
+        return sandboxTaskChildSpawn(command, args, { ...(options ?? {}), sessionCapability: capability });
+      };
+      await loaded.default(pi, { spawn });
+    },
   };
 }
 

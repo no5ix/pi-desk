@@ -173,6 +173,7 @@ import type { PendingComposerMessage } from "./composer-queue-types";
 import { isThinkingLevel } from "./thinking-levels.ts";
 import {
   backgroundTasksLoaderOptions,
+  createSessionScopedBackgroundTasksExtension,
   resolveBackgroundTasksExtension,
   withBackgroundTasksDedupe,
 } from "./background-tasks/extension";
@@ -6274,6 +6275,20 @@ export async function startRpcSession(
       })()
     : null;
   // =============================================================================
+  // The in-process Bash fallback (a user extension that owns the `bash` name,
+  // or a session without the relay) must also cross the session boundary: the
+  // capability routes its spawn through the trusted launcher under the owning
+  // session's profile. No capability, no project-root write - ever.
+  const sessionExecution = sessionSandbox
+    ? {
+        getCapability: async (): Promise<string> => {
+          await sessionSandbox.registry.ensureSession(sessionSandbox.ownerSessionId);
+          const capability = sessionSandbox.registry.getSessionCapability(sessionSandbox.ownerSessionId);
+          if (!capability) throw new Error("the session sandbox executor is not ready; refusing an unsandboxed command");
+          return capability;
+        },
+      }
+    : undefined;
   // A child runs on its parent's model runtime, as at spawn (lib/subagent-runtime.ts): the
   // parent's model may come from a provider only the parent's extensions registered. A child
   // whose parent is not open here (after a restart, or a resume from another process) builds its
@@ -6430,6 +6445,29 @@ export async function startRpcSession(
       : resolveBackgroundTasksExtension(process.env, sessionCwd);
     const backgroundTasksEventBus = backgroundTasksSource.entryPath ? createEventBus() : undefined;
     const backgroundTasksOptions = backgroundTasksLoaderOptions(backgroundTasksSource);
+    // Strict per-session sandbox: the bundled task extension loads inline with
+    // its spawn bound to the OWNING worker session's executor capability, so a
+    // task child of session A runs under session A's Seatbelt profile (it
+    // cannot write into session B's worktree, and the task inherits the profile
+    // into its whole process tree). The executor is started eagerly here
+    // because the spawn callback needs the capability synchronously; a session
+    // without background tasks keeps the normal lazy launch.
+    const sessionScopedBackgroundTasks = sessionSandbox && backgroundTasksSource.entryPath
+      ? await (async () => {
+          try {
+            await sessionSandbox.registry.ensureSession(sessionSandbox.ownerSessionId);
+          } catch (error) {
+            // Fail closed at the task boundary: the extension's spawn throws a
+            // clear "executor is not ready" error; the session itself starts.
+            console.warn("pi-desk: session sandbox executor start failed:", String(error));
+            return null;
+          }
+          return createSessionScopedBackgroundTasksExtension(
+            backgroundTasksSource.entryPath!,
+            sessionSandbox.ownerSessionId,
+          );
+        })()
+      : null;
     const services = await createAgentSessionServices({
       cwd: sessionCwd,
       agentDir,
@@ -6505,11 +6543,13 @@ export async function startRpcSession(
               createReadOnlyMcpPolicyExtension(),
               createArtifactGuideExtension(),
               createUnparsedToolCallExtension(),
+              ...(sessionScopedBackgroundTasks ? [sessionScopedBackgroundTasks] : []),
               ...(!isSupervisorEvaluator
                 ? [
                     createProjectCommandBashExtension({
                       cwd: sessionCwd,
                       settings: settingsManager,
+                      ...(sessionExecution ? { sessionExecution } : {}),
                     }),
                     createSubagentExtension(
                       SUBAGENT_CONTROLLER.extensionRuntime,
@@ -6522,7 +6562,9 @@ export async function startRpcSession(
             extensionsOverride: withBackgroundTasksDedupe((base) => isSupervisorEvaluator
               ? withoutAgentDelegation(base, CHAT_DELEGATION_TOOL_NAMES)
               : preferUserBashExtension(preferPiWebSubagentExtension(base))),
-            ...(backgroundTasksOptions.additionalExtensionPaths
+            // The inline session-scoped activation replaces the path-loaded one;
+            // the dedupe counts both as pi-desk-bundled activations.
+            ...(!sessionScopedBackgroundTasks && backgroundTasksOptions.additionalExtensionPaths
               ? { additionalExtensionPaths: backgroundTasksOptions.additionalExtensionPaths }
               : {}),
             ...(backgroundTasksEventBus ? { eventBus: backgroundTasksEventBus } : {}),
