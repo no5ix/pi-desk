@@ -167,10 +167,8 @@ function launchSessionExecutor(socket, message, connection) {
     writeFileSync(profilePath, profileText, { encoding: "utf8", mode: 0o400, flag: "wx" });
     checkProfileSyntax(profilePath);
     let gitProfileText = profileText;
-    const gitCommonDir = resolveSessionGitCommonDir(context.workspace);
-    if (gitCommonDir && !context.projectRoots.some((root) => insideRoot(root, gitCommonDir))) {
-      gitProfileText += buildSessionGitSeatbeltLayer(context, gitCommonDir);
-    }
+    const gitCommonDir = resolveSessionGitCommonDir(context.workspace) ?? path.join(context.workspace, ".git");
+    gitProfileText += buildSessionGitSeatbeltLayer(context, gitCommonDir);
     writeFileSync(gitProfilePath, gitProfileText, { encoding: "utf8", mode: 0o400, flag: "wx" });
     checkProfileSyntax(gitProfilePath);
   } catch (error) {
@@ -307,7 +305,7 @@ function resolveSessionGitCommonDir(workspace) {
     if (error?.status === 128) return null; // A non-Git workspace may still run git init.
     throw error;
   }
-  if (topLevel !== workspace) throw new Error("session Git workspace must be the repository worktree root");
+  if (!insideRoot(topLevel, workspace)) throw new Error("session Git workspace is outside its repository worktree");
   const commonDir = realpathSync(execFileSync("git", ["-C", workspace, "rev-parse", "--path-format=absolute", "--git-common-dir"], {
     encoding: "utf8", stdio: "pipe", timeout: 5000,
   }).trim());
