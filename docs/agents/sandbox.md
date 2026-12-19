@@ -307,8 +307,8 @@ the effective executor policy.
   Bash's PATH. The shim sends the argv vector, current directory, and its session capability
   to `bin/child-launcher.mjs`; the host validates the request and runs the real Git binary
   under a separate per-session Seatbelt profile. The worker/executor profile denies writes
-  to the entire `.git` directory (and to a linked worktree's `.git` pointer file), so direct
-  Git execution cannot mutate repository metadata. Only the brokered Git process receives a
+  to the entire `.git` directory (and to a linked worktree's `.git` pointer file) and denies
+  direct execution of Git binaries/helpers; only the trusted PATH shim is executable. Only the brokered Git process receives a
   write allowance for the host-verified common Git directory; it remains confined to the
   session workspace and configured writable roots, with sensitive-write and hook-directory
   denials reasserted. This is necessary because linked worktrees keep their index/HEAD in a
