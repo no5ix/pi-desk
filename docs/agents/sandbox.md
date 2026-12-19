@@ -303,9 +303,28 @@ the effective executor policy.
   names and removal paths to the managed `<repo>-worktrees` directory, and runs Git outside
   Seatbelt. The resulting checkout is then added to the owning session's writable-root snapshot
   for its executor. No worker or executor receives general `.git` write permission.
+- **Git command broker**: the session executor prepends the trusted `bin/git` shim to
+  Bash's PATH. The shim sends the argv vector, current directory, and its session capability
+  to `bin/child-launcher.mjs`; the host validates the request and runs the real Git binary
+  under a separate per-session Seatbelt profile. The worker/executor profile denies writes
+  to the entire `.git` directory (and to a linked worktree's `.git` pointer file), so direct
+  Git execution cannot mutate repository metadata. Only the brokered Git process receives a
+  write allowance for the host-verified common Git directory; it remains confined to the
+  session workspace and configured writable roots, with sensitive-write and hook-directory
+  denials reasserted. This is necessary because linked worktrees keep their index/HEAD in a
+  per-worktree gitdir but share objects, refs, and config in the common gitdir.
+- **Git command policy**: ordinary built-in Git commands are available through the broker.
+  Repository redirection options, aliases/external subcommands, unsafe executable Git config,
+  low-level ref/object maintenance, force pushes, forced refspecs, remote deletion, and
+  `--no-verify` are rejected. The host forces the existing read-only `pre-push` hook path;
+  that hook permits branch/tag creation and fast-forward branch updates, but rejects remote
+  ref deletion, tag replacement, and non-fast-forward updates. Worktree add/remove/move/prune
+  remain host-owned operations. Git's system/global config and credential helpers are not
+  inherited by the broker; SSH transport continues through the existing GitHub-only transport
+  shim. Direct worker access to shared Git metadata is never granted.
 - **Lifecycle**: policy material is a snapshot taken at registration; a workspace/settings
-  change retires the running executor (with temp cleanup) and the next operation launches a
-  new one under the new immutable policy. Wrapper destroy releases its executor; runtime
+  change retires the running executor (with temp cleanup) and the next operation launches
+  a new one under the new immutable policy. Wrapper destroy releases its executor; runtime
   shutdown calls `releaseAll()` as a backstop; the child launcher sweeps an empty
   `/tmp/pi/sessions` root on exit (a non-empty root means live sessions, never touched).
 
