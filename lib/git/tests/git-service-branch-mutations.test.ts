@@ -65,7 +65,7 @@ describe("GitService branch mutations", () => {
 
       await assert.rejects(
         serviceFor(worktree).deleteRemoteBranch("origin/topic"),
-        /deleting remote branches are blocked/i,
+        /deleting remote branches is blocked/i,
       );
 
       assert.notStrictEqual(
