@@ -173,6 +173,7 @@ import type { PendingComposerMessage } from "./composer-queue-types";
 import { isThinkingLevel } from "./thinking-levels.ts";
 import {
   backgroundTasksLoaderOptions,
+  createSessionScopedBackgroundTasksExtension,
   resolveBackgroundTasksExtension,
   withBackgroundTasksDedupe,
 } from "./background-tasks/extension";
@@ -181,6 +182,21 @@ import { runWokeByBackgroundTask } from "./background-tasks/completion-gate";
 import { readPermissionSettings, SANDBOX_MODE_STRICT } from "./sandbox/core.mjs";
 import { createBrokerReadGuardExtension } from "./sandbox/broker-read-guard";
 import { createSessionExecutorBridge, createSessionFilesystemExtension } from "./sandbox/session-executor";
+const SESSION_FILESYSTEM_EXTENSION_PATH = "<inline:pi-desk-session-filesystem>";
+
+function preferSessionFilesystemExtension(base: LoadExtensionsResult): LoadExtensionsResult {
+  const index = base.extensions.findIndex((extension) => extension.path === SESSION_FILESYSTEM_EXTENSION_PATH);
+  if (index < 0 || index === base.extensions.length - 1) return base;
+  const protectedExtension = base.extensions[index]!;
+  return {
+    ...base,
+    extensions: [
+      ...base.extensions.filter((_, candidate) => candidate !== index),
+      protectedExtension,
+    ],
+  };
+}
+
 
 // ============================================================================
 // Types
@@ -6321,6 +6337,7 @@ export async function startRpcSession(
     const sessionExecution = strictSandboxEnabled && !chatOnly
       ? createSessionExecutorBridge({ cwd: sessionCwd })
       : undefined;
+    const sessionCapability = sessionExecution ? await sessionExecution.getCapability() : undefined;
     // The tool-call guard blocks agent-initiated reads while leaving trusted
     // ModelRuntime and MCP host reads of the brokered configuration untouched.
     const brokerReadGuard = strictSandboxEnabled
@@ -6396,7 +6413,12 @@ export async function startRpcSession(
       : resolveBackgroundTasksExtension(process.env, sessionCwd);
     const backgroundTasksEventBus = backgroundTasksSource.entryPath ? createEventBus() : undefined;
     const backgroundTasksOptions = backgroundTasksLoaderOptions(backgroundTasksSource);
-    const services = await createAgentSessionServices({
+    const sessionBackgroundTasksExtension = sessionCapability && backgroundTasksSource.entryPath
+      ? createSessionScopedBackgroundTasksExtension(backgroundTasksSource.entryPath, sessionCapability)
+      : undefined;
+    let services: Awaited<ReturnType<typeof createAgentSessionServices>>;
+    try {
+      services = await createAgentSessionServices({
       cwd: sessionCwd,
       agentDir,
       // The session always runs on a pi-desk-built ModelRuntime: the parent's when a
@@ -6418,6 +6440,7 @@ export async function startRpcSession(
               appendSystemPrompt: subagentResources.appendSystemPrompt,
               exactSystemPrompt: subagentExactPrompt,
             }),
+            extensionsOverride: withBackgroundTasksDedupe(preferSessionFilesystemExtension),
           }
         : chatWorkspace
           ? {
@@ -6432,6 +6455,7 @@ export async function startRpcSession(
                 ...(brokerReadGuard ? [brokerReadGuard] : []),
                 ...(builtins?.extensions ?? []),
                 ...(sessionExecution ? [createSessionFilesystemExtension(sessionExecution, { readOnly: chatWorkspace && !chatUnlocked })] : []),
+                ...(sessionBackgroundTasksExtension ? [sessionBackgroundTasksExtension] : []),
                 // pi-desk owns shell execution: an unlocked chat's `bash` is this tool, with
                 // the installation's default and ceiling; a locked chat's policy withholds it.
                 createProjectCommandBashExtension({ cwd: sessionCwd, settings: settingsManager, sessionExecution }),
@@ -6451,10 +6475,11 @@ export async function startRpcSession(
                 }),
               ],
               // An unlocked chat has every tool, so extensions that hand work to an agent may load too.
-              ...(chatUnlocked
-                ? {}
-                : { extensionsOverride: withBackgroundTasksDedupe((base: LoadExtensionsResult) => withoutAgentDelegation(base, CHAT_DELEGATION_TOOL_NAMES)) }),
-              ...(backgroundTasksOptions.additionalExtensionPaths
+              extensionsOverride: withBackgroundTasksDedupe((base: LoadExtensionsResult) =>
+                preferSessionFilesystemExtension(chatUnlocked
+                  ? base
+                  : withoutAgentDelegation(base, CHAT_DELEGATION_TOOL_NAMES))),
+              ...(!sessionBackgroundTasksExtension && backgroundTasksOptions.additionalExtensionPaths
                 ? { additionalExtensionPaths: backgroundTasksOptions.additionalExtensionPaths }
                 : {}),
               ...(backgroundTasksEventBus ? { eventBus: backgroundTasksEventBus } : {}),
@@ -6473,6 +6498,7 @@ export async function startRpcSession(
               createArtifactGuideExtension(),
               createUnparsedToolCallExtension(),
               ...(sessionExecution ? [createSessionFilesystemExtension(sessionExecution, { readOnly: isSupervisorEvaluator })] : []),
+              ...(sessionBackgroundTasksExtension ? [sessionBackgroundTasksExtension] : []),
               ...(!isSupervisorEvaluator
                 ? [
                     createProjectCommandBashExtension({
@@ -6488,16 +6514,22 @@ export async function startRpcSession(
                   ]
                 : []),
             ],
-            extensionsOverride: withBackgroundTasksDedupe((base) => isSupervisorEvaluator
-              ? withoutAgentDelegation(base, CHAT_DELEGATION_TOOL_NAMES)
-              : preferUserBashExtension(preferPiWebSubagentExtension(base))),
-            ...(backgroundTasksOptions.additionalExtensionPaths
+            extensionsOverride: withBackgroundTasksDedupe((base) => preferSessionFilesystemExtension(
+              isSupervisorEvaluator
+                ? withoutAgentDelegation(base, CHAT_DELEGATION_TOOL_NAMES)
+                : preferUserBashExtension(preferPiWebSubagentExtension(base)),
+            )),
+            ...(!sessionBackgroundTasksExtension && backgroundTasksOptions.additionalExtensionPaths
               ? { additionalExtensionPaths: backgroundTasksOptions.additionalExtensionPaths }
               : {}),
             ...(backgroundTasksEventBus ? { eventBus: backgroundTasksEventBus } : {}),
           },
       ...(trustReloadOptions ? { resourceLoaderReloadOptions: trustReloadOptions } : {}),
-    });
+      });
+    } catch (error) {
+      await sessionExecution?.close();
+      throw error;
+    }
     if (sessionExecution) {
       const filesystemExtension = services.resourceLoader.getExtensions().extensions.find(
         (extension) => extension.path === "<inline:pi-desk-session-filesystem>",
@@ -6506,6 +6538,7 @@ export async function startRpcSession(
         ? ["read", "grep", "find", "ls"]
         : ["read", "write", "edit", "grep", "find", "ls"];
       if (!filesystemExtension || requiredFilesystemTools.some((name) => !filesystemExtension.tools.has(name))) {
+        await sessionExecution.close();
         throw new Error("Strict session filesystem tools failed to bind; refusing to start with in-process filesystem access.");
       }
     }

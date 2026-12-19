@@ -1,10 +1,20 @@
-import { randomUUID } from "node:crypto";
 import net from "node:net";
-import { Type } from "typebox";
+import { randomUUID } from "node:crypto";
+import {
+  createEditToolDefinition,
+  createFindToolDefinition,
+  createGrepToolDefinition,
+  createLsToolDefinition,
+  createReadToolDefinition,
+  createWriteToolDefinition,
+  defineTool,
+  type GrepToolDetails,
+  type InlineExtension,
+} from "@earendil-works/pi-coding-agent";
 import { getChildLauncherToken } from "./launch.mjs";
-import { defineTool, type InlineExtension } from "@earendil-works/pi-coding-agent";
 
 export interface SessionExecutorBridge {
+  readonly cwd: string;
   getCapability(): Promise<string>;
   request(operation: string, params: Record<string, unknown>): Promise<string>;
   close(): Promise<void>;
@@ -68,6 +78,7 @@ export function createSessionExecutorBridge(options: { cwd: string }): SessionEx
     return registration;
   };
   return {
+    cwd: options.cwd,
     getCapability,
     async request(operation, params) {
       const capability = await getCapability();
@@ -77,16 +88,32 @@ export function createSessionExecutorBridge(options: { cwd: string }): SessionEx
         requestId: randomUUID(),
         operation,
         params,
-        cwd: options.cwd,
       });
       if (response.type !== "filesystem-result") {
         throw new Error(typeof response.message === "string" ? response.message : "Invalid filesystem executor response.");
       }
-      if (typeof response.error === "string") throw new Error(response.error);
+      if (typeof response.error === "string") {
+        const error = new Error(response.error) as Error & { code?: string };
+        if (typeof response.code === "string") error.code = response.code;
+        throw error;
+      }
       if (typeof response.result !== "string") throw new Error("The filesystem executor returned an invalid result.");
       return response.result;
     },
+    async close() {
+      if (!registration) return;
+      try {
+        const capability = await registration;
+        await socketRequest({ type: "close-session", capability });
+      } catch {
+        // The trusted host cleanup path is authoritative if the session is already gone.
+      }
+    },
   };
+}
+
+function decodeBuffer(value: string): Buffer {
+  return Buffer.from(value, "base64");
 }
 
 export function createSessionFilesystemExtension(
@@ -97,86 +124,85 @@ export function createSessionFilesystemExtension(
     name: "pi-desk-session-filesystem",
     hidden: true,
     factory: (pi) => {
-      const register = (definition: Parameters<typeof defineTool>[0]) => pi.registerTool(defineTool({
-        ...definition,
-        defaultActive: false,
+      const readOperations = {
+        readFile: async (absolutePath: string) => decodeBuffer(await bridge.request("read-buffer", { path: absolutePath })),
+        access: async (absolutePath: string, mode?: number) => { await bridge.request("access", { path: absolutePath, mode }); },
+        detectImageMimeType: async (absolutePath: string) => {
+          const mime = await bridge.request("detect-image", { path: absolutePath });
+          return mime || null;
+        },
+        async *createReadStream(absolutePath: string, settings: { signal?: AbortSignal } = {}) {
+          let offset = 0;
+          let snapshotSize: number | undefined;
+          while (!settings.signal?.aborted) {
+            const chunk = JSON.parse(await bridge.request("read-chunk", {
+              path: absolutePath,
+              offset,
+              length: 64 * 1024,
+              ...(snapshotSize === undefined ? {} : { snapshotSize }),
+            })) as { data: string; bytesRead: number; size: number };
+            if (snapshotSize === undefined) snapshotSize = chunk.size;
+            if (chunk.bytesRead <= 0) break;
+            yield decodeBuffer(chunk.data);
+            offset += chunk.bytesRead;
+            if (offset >= snapshotSize) break;
+          }
+        },
+      };
+      const writeOperations = {
+        mkdir: async (directory: string) => { await bridge.request("mkdir", { path: directory }); },
+        writeFile: async (absolutePath: string, content: string) => {
+          await bridge.request("write-file", { path: absolutePath, content });
+        },
+      };
+      const editOperations = {
+        ...readOperations,
+        access: async (absolutePath: string) => { await bridge.request("access", { path: absolutePath, mode: "readwrite" }); },
+        writeFile: writeOperations.writeFile,
+      };
+      const register = (definition: Parameters<typeof defineTool>[0]) => {
+        pi.registerTool(defineTool({ ...definition, defaultActive: false }));
+      };
+
+      register(createReadToolDefinition(bridge.cwd, { operations: readOperations }));
+      const grepDefinition = createGrepToolDefinition(bridge.cwd);
+      register({
+        ...grepDefinition,
+        async execute(...args: Parameters<typeof grepDefinition.execute>) {
+          const [, params, signal, , ctx] = args;
+          if (signal?.aborted) throw new Error("Operation aborted");
+          const result = JSON.parse(await bridge.request("grep", {
+            ...(params as Record<string, unknown>),
+            cwd: ctx?.cwd ?? bridge.cwd,
+          })) as { text: string; details?: GrepToolDetails };
+          if (signal?.aborted) throw new Error("Operation aborted");
+          return {
+            content: [{ type: "text" as const, text: result.text }],
+            details: result.details,
+          };
+        },
+      });
+      register(createFindToolDefinition(bridge.cwd, {
+        operations: {
+          exists: async (absolutePath: string) => (await bridge.request("exists", { path: absolutePath })) === "true",
+          glob: async (pattern: string, cwd: string, settings: { ignore: string[]; limit: number }) =>
+            JSON.parse(await bridge.request("glob", { pattern, path: cwd, ignore: settings.ignore, limit: settings.limit })) as string[],
+        },
       }));
-      register({
-        name: "read",
-        label: "Read",
-        description: "Read a UTF-8 text file from the current session's permitted filesystem view.",
-        parameters: Type.Object({
-          path: Type.String({ description: "File path, absolute or relative to the session working directory." }),
-          offset: Type.Optional(Type.Integer({ minimum: 1, description: "1-based line number to start reading." })),
-          limit: Type.Optional(Type.Integer({ minimum: 1, description: "Maximum number of lines to read." })),
-        }),
-        async execute(_id: string, params: Record<string, unknown>) {
-          return { content: [{ type: "text", text: await bridge.request("read", params) }] };
+      register(createLsToolDefinition(bridge.cwd, {
+        operations: {
+          exists: async (absolutePath: string) => (await bridge.request("exists", { path: absolutePath })) === "true",
+          stat: async (absolutePath: string) => {
+            const result = JSON.parse(await bridge.request("stat", { path: absolutePath })) as { isDirectory: boolean };
+            return { isDirectory: () => result.isDirectory };
+          },
+          readdir: async (absolutePath: string) =>
+            JSON.parse(await bridge.request("readdir", { path: absolutePath })) as string[],
         },
-      });
-      register({
-        name: "grep",
-        label: "Grep",
-        description: "Search file contents using a regular expression within the current session's permitted filesystem view.",
-        parameters: Type.Object({
-          pattern: Type.String({ description: "Regular expression to search for." }),
-          path: Type.Optional(Type.String({ description: "File or directory to search. Defaults to the session working directory." })),
-          glob: Type.Optional(Type.String({ description: "Optional file glob, such as **/*.ts." })),
-          ignoreCase: Type.Optional(Type.Boolean({ description: "Search without case sensitivity." })),
-        }),
-        async execute(_id: string, params: Record<string, unknown>) {
-          return { content: [{ type: "text", text: await bridge.request("grep", params) }] };
-        },
-      });
-      register({
-        name: "find",
-        label: "Find",
-        description: "Find files and directories by name or glob pattern in the current session's permitted filesystem view.",
-        parameters: Type.Object({
-          pattern: Type.String({ description: "File or directory name pattern, supporting * and ? wildcards." }),
-          path: Type.Optional(Type.String({ description: "Directory to search. Defaults to the session working directory." })),
-        }),
-        async execute(_id: string, params: Record<string, unknown>) {
-          return { content: [{ type: "text", text: await bridge.request("find", params) }] };
-        },
-      });
-      register({
-        name: "ls",
-        label: "List",
-        description: "List the contents of a directory in the current session's permitted filesystem view.",
-        parameters: Type.Object({
-          path: Type.Optional(Type.String({ description: "Directory to list. Defaults to the session working directory." })),
-        }),
-        async execute(_id: string, params: Record<string, unknown>) {
-          return { content: [{ type: "text", text: await bridge.request("ls", params) }] };
-        },
-      });
+      }));
       if (!options.readOnly) {
-        register({
-          name: "write",
-          label: "Write",
-          description: "Write UTF-8 text to a file. Writes are enforced by this session's operating-system sandbox.",
-          parameters: Type.Object({
-            path: Type.String({ description: "Destination file path, absolute or relative to the session working directory." }),
-            content: Type.String({ description: "Complete UTF-8 file contents." }),
-          }),
-          async execute(_id: string, params: Record<string, unknown>) {
-            return { content: [{ type: "text", text: await bridge.request("write", params) }] };
-          },
-        });
-        register({
-          name: "edit",
-          label: "Edit",
-          description: "Replace one unique exact text occurrence in a file. Writes are enforced by this session's operating-system sandbox.",
-          parameters: Type.Object({
-            path: Type.String({ description: "File path, absolute or relative to the session working directory." }),
-            oldText: Type.String({ description: "Exact existing text to replace; it must occur once." }),
-            newText: Type.String({ description: "Replacement text." }),
-          }),
-          async execute(_id: string, params: Record<string, unknown>) {
-            return { content: [{ type: "text", text: await bridge.request("edit", params) }] };
-          },
-        });
+        register(createWriteToolDefinition(bridge.cwd, { operations: writeOperations }));
+        register(createEditToolDefinition(bridge.cwd, { operations: editOperations }));
       }
     },
   };

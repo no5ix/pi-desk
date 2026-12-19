@@ -102,7 +102,7 @@ function renderPlainResult(result, options, theme) {
     const text = result.content?.map((part) => (part.type === 'text' ? (part.text ?? '') : '')).join('\n') ?? '';
     return new Text(text, 0, 0);
 }
-export default async function backgroundTasksExtension(pi) {
+export default async function backgroundTasksExtension(pi, options = {}) {
     const config = parseBackgroundTasksConfig();
     const dockEntryHint = dockShortcutFooterHint(config.dockShortcut);
     const shellPolicy = initializeShellPolicy();
@@ -132,6 +132,7 @@ export default async function backgroundTasksExtension(pi) {
         model: ctx.model,
     });
     const registry = new BackgroundTaskRegistry({
+        spawn: options.spawn,
         onChange: () => {
             updateUi();
             hostService.invalidate();

@@ -22,6 +22,7 @@ import { parseGitSshArguments, buildGitHubSshArguments } from "../lib/sandbox/gi
 
 const [socketPath, workerPidText, rootsText, childProfileDir, childProfilePathArg, gitHookDirArg] = process.argv.slice(2);
 const workerPid = Number(workerPidText);
+const sessionScratchRoot = path.join(path.dirname(path.dirname(socketPath)), "session-executors", String(workerPid));
 let roots = [];
 try { roots = JSON.parse(rootsText || "[]"); } catch {}
 let token = "";
@@ -101,6 +102,7 @@ function cleanupFiles() {
   try { unlinkSync(socketPath); } catch {}
   try { rmSync(canonicalChildProfileDir, { recursive: true, force: true }); } catch {}
   try { rmSync(canonicalGitHookDir, { recursive: true, force: true }); } catch {}
+  try { rmSync(sessionScratchRoot, { recursive: true, force: true }); } catch {}
 }
 process.once("exit", () => {
   for (const child of active) if (child.pid) { try { process.kill(-child.pid, "SIGKILL"); } catch {} }
@@ -225,11 +227,14 @@ function registerSession(message, socket) {
   if (!approvedProject && !approvedChat) {
     return writeSessionResult(socket, { type: "error", message: "session working directory is outside approved project and chat roots" });
   }
+  const scratch = path.join(sessionScratchRoot, message.sessionId);
+  const tmp = path.join(scratch, "tmp");
+  const home = path.join(scratch, "home");
   const normalized = normalizePolicy({
     mode: "strict",
     home: configuredHome || process.env.HOME,
     workspace: cwd,
-    writableRoots: [cwd, ...configuredWritableRoots],
+    writableRoots: [cwd, ...configuredWritableRoots, scratch],
     extraSensitiveReads: [
       ...configuredDenyRead,
       ...(configuredAgentDir
@@ -241,9 +246,6 @@ function registerSession(message, socket) {
     return writeSessionResult(socket, { type: "error", message: "session sandbox policy refused: " + normalized.errors.join("; ") });
   }
   const capability = randomBytes(32).toString("hex");
-  const scratch = path.join(path.dirname(socketPath), "sessions", message.sessionId);
-  const tmp = path.join(scratch, "tmp");
-  const home = path.join(scratch, "home");
   const profilePath = path.join(canonicalChildProfileDir, "session-" + message.sessionId + ".sb");
   let worker;
   try {
@@ -255,7 +257,13 @@ function registerSession(message, socket) {
       ? canonicalPath(path.join(configuredAgentDir, "pi-web", "sandbox-broker"))
       : null;
     const delegateAgentDir = path.join(path.dirname(socketPath), "delegate-agent");
-    const profile = buildSeatbeltProfile(policy, {
+    const sessionProfilePolicy = {
+      ...policy,
+      agentWritePaths: [],
+      extraWritablePaths: [],
+      extraWritableRegexes: [],
+    };
+    const profile = buildSeatbeltProfile(sessionProfilePolicy, {
       deniedWritePaths: [canonicalChildProfileDir, canonicalGitHookDir, ...(brokerDir ? [brokerDir] : []), delegateAgentDir],
       deniedReadPaths: [canonicalChildProfileDir, ...(brokerDir ? [brokerDir] : []), delegateAgentDir],
     });
@@ -293,6 +301,8 @@ function registerSession(message, socket) {
       roots: [...policy.projectRoots],
       profilePath,
       scratch,
+      tmp,
+      home,
       worker,
       pending: new Map(),
       outputBuffer: "",
@@ -318,7 +328,9 @@ function registerSession(message, socket) {
         writeSessionResult(pending, {
           type: "filesystem-result",
           id: response.id,
-          ...(typeof response.error === "string" ? { error: response.error } : { result: response.result }),
+          ...(typeof response.error === "string"
+            ? { error: response.error, ...(typeof response.code === "string" ? { code: response.code } : {}) }
+            : { result: response.result }),
         });
       }
     });
@@ -405,7 +417,7 @@ function handle(socket) {
         if (message.type === "filesystem") {
           const session = sessionsByCapability.get(message.capability);
           if (!session || typeof message.requestId !== "string" || !/^[0-9a-f-]{36}$/i.test(message.requestId)
-            || !["read", "write", "edit", "grep", "find", "ls"].includes(message.operation)
+            || !["read-buffer", "read-chunk", "access", "detect-image", "write-file", "mkdir", "exists", "stat", "readdir", "glob", "grep"].includes(message.operation)
             || !message.params || typeof message.params !== "object" || Array.isArray(message.params)) {
             return writeSessionResult(socket, { type: "error", message: "invalid or unauthorized filesystem request" });
           }
@@ -484,8 +496,8 @@ function handle(socket) {
         try {
           const childEnv = safeEnvironment(message.env, cwd);
           if (session) {
-            childEnv.HOME = path.join(session.scratch, "home");
-            childEnv.TMPDIR = path.join(session.scratch, "tmp");
+            childEnv.HOME = session.home;
+            childEnv.TMPDIR = session.tmp;
             childEnv.TMP = childEnv.TMPDIR;
             childEnv.TEMP = childEnv.TMPDIR;
             childEnv.PI_DESK_SANDBOX_SCRATCH = session.scratch;
