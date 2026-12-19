@@ -24,6 +24,7 @@ import {
   SUBAGENT_STATUS_TYPE,
   SUBAGENT_RESULT_TYPE,
   selectSubagentExtensionTools,
+  readSubagentParentSessionId,
   settleOrphanedSubagentStatus,
   configuredPackageRoots,
   subagentExtensionLoaderOptions,
@@ -802,10 +803,13 @@ export function createSubagentSandboxToolDefinitions(options: {
   bashOptions?: { commandPrefix?: string | undefined; shellPath?: string | undefined };
 }) {
   if (process.env.PI_DESK_SANDBOX !== "strict") return undefined;
-  const permissionSettings = readPermissionSettings(options.agentDir);
+  const registry = getSessionExecutorRegistry();
   if (options.cwd !== options.ownerWorkspace) {
+    // Preserve roots previously added for sibling/nested subagent worktrees.
+    const existing = registry.getSession(options.ownerSessionId);
+    const permissionSettings = existing?.material?.permissionSettings ?? readPermissionSettings(options.agentDir);
     const writableRoots = [...new Set([...(permissionSettings.writableRoots ?? []), options.cwd])];
-    getSessionExecutorRegistry().registerSession(options.ownerSessionId, {
+    registry.registerSession(options.ownerSessionId, {
       workspace: options.ownerWorkspace,
       permissionSettings: { ...permissionSettings, writableRoots },
     });
@@ -1000,13 +1004,19 @@ export function createSubagentController(
         throw new Error(`Invalid subagent thinking level: ${thinking}`);
       }
       const parentModel = parent.inner.model as ReturnType<ModelRuntime["getModel"]>;
+      // Resolve the root worker owner even when this is a nested subagent. The
+      // immediate parent may itself be a child whose tools already relay to a
+      // different session's executor.
+      const parentEntries = parent.inner.sessionManager.getEntries() as unknown as SessionEntry[];
+      const sandboxOwnerSessionId = readSubagentParentSessionId(parentEntries) ?? parentSessionId;
+      const sandboxOwner = dependencies.getSession(sandboxOwnerSessionId) ?? parent;
       // Replace SDK-local fs/Bash tools with relays to the owning worker's
       // executor. If this child has an isolated worktree, register that path as
       // an additional root on the same owner executor (the launcher independently
       // checks it against the approved session-root ceiling).
       const sandboxCustomTools = createSubagentSandboxToolDefinitions({
-        ownerSessionId: parentSessionId,
-        ownerWorkspace: parent.cwd,
+        ownerSessionId: sandboxOwnerSessionId,
+        ownerWorkspace: sandboxOwner.cwd,
         cwd: childCwd,
         agentDir,
         bashOptions: {
