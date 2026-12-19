@@ -261,7 +261,7 @@ function launchSessionWorktreeOperation(socket, message, connection) {
     repoRoot = path.basename(commonDir) === ".git" ? commonParent : commonDir;
     try {
       const gitFile = readFileSync(path.join(commonParent, ".git"), "utf8");
-      const match = /^gitdir:\\s*(.+?)\\s*$/m.exec(gitFile);
+      const match = /^gitdir:\s*(.+?)\s*$/m.exec(gitFile);
       if (match && realpathSync(path.resolve(commonParent, match[1])) === commonDir) repoRoot = commonParent;
     } catch {}
     repoRoot = realpathSync(repoRoot);
