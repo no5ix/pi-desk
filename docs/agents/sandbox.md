@@ -322,9 +322,11 @@ the effective executor policy.
   mutations, command-executing modes, and `--no-verify` are rejected. The host forces the existing read-only `pre-push` hook path;
   that hook permits branch/tag creation and fast-forward branch updates, but rejects remote
   ref deletion, tag replacement, and non-fast-forward updates. Worktree add/remove/move/prune
-  remain host-owned operations. Git's system/global config and credential helpers are not
-  inherited by the broker; SSH transport continues through the existing GitHub-only transport
-  shim. Direct worker access to shared Git metadata is never granted.
+  remain host-owned operations. The Git panel's host-side `GitService` also refuses force pushes
+  and remote branch deletion, so those two dangerous operations are blocked through both Bash
+  and the UI/API paths. Git's system/global config and credential helpers are not inherited by
+  the broker; SSH transport continues through the existing GitHub-only transport shim. Direct
+  worker access to shared Git metadata is never granted.
 - **Lifecycle**: policy material is a snapshot taken at registration; a workspace/settings
   change retires the running executor (with temp cleanup) and the next operation launches
   a new one under the new immutable policy. Wrapper destroy releases its executor; runtime
