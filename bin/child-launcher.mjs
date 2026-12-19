@@ -10,7 +10,7 @@
  * immutable child profile chosen by the host. Requests cannot supply a profile,
  * shell mode, executable environment, or alternate working-directory root.
  */
-import { spawn } from "node:child_process";
+import { spawn, execFileSync } from "node:child_process";
 import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { randomBytes, timingSafeEqual } from "node:crypto";
@@ -246,6 +246,75 @@ function launchSessionExecutor(socket, message, connection) {
     if (existsSync(execSocket)) { try { unlinkSync(execSocket); } catch {} }
   });
 }
+function launchSessionWorktreeOperation(socket, message, connection) {
+  const session = sessionsByCapability.get(typeof message.sessionCapability === "string" ? message.sessionCapability : "");
+  if (!session) { writeFrame(socket, { type: "error", message: "unauthorized session worktree capability" }); socket.end(); return; }
+  let repoRoot, baseDir;
+  try {
+    const workspace = realpathSync(session.workspace);
+    repoRoot = realpathSync(execFileSync("git", ["-C", workspace, "rev-parse", "--show-toplevel"], { encoding: "utf8", stdio: "pipe", timeout: 5000 }).trim());
+    const suffix = process.env.PI_WEB_WORKTREE_BASE_SUFFIX?.trim() || "-worktrees";
+    if (!suffix || path.basename(suffix) !== suffix || suffix.includes("..")) throw new Error("invalid managed worktree base suffix");
+    baseDir = path.resolve(repoRoot + suffix);
+  } catch (error) {
+    writeFrame(socket, { type: "error", message: "cannot resolve session repository: " + (error instanceof Error ? error.message : String(error)) }); socket.end(); return;
+  }
+  let args, result;
+  if (message.type === "worktree-create") {
+    const branch = message.branch;
+    if (typeof branch !== "string" || !/^pi-web-agent-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(branch)) {
+      writeFrame(socket, { type: "error", message: "invalid generated subagent worktree branch" }); socket.end(); return;
+    }
+    const target = path.join(baseDir, branch);
+    try {
+      if (existsSync(target)) throw new Error("worktree destination already exists");
+      try {
+        execFileSync("git", ["-C", repoRoot, "show-ref", "--verify", "--quiet", "refs/heads/" + branch], { stdio: "ignore", timeout: 5000 });
+        throw new Error("subagent worktree branch already exists");
+      } catch (error) {
+        if (error?.message === "subagent worktree branch already exists" || error?.status === 0) throw error;
+      }
+      mkdirSync(baseDir, { recursive: true, mode: 0o700 });
+    } catch (error) {
+      writeFrame(socket, { type: "error", message: error instanceof Error ? error.message : String(error) }); socket.end(); return;
+    }
+    args = ["-C", repoRoot, "worktree", "add", "-b", branch, "--", target];
+    result = () => ({ path: realpathSync(target), branch });
+  } else if (message.type === "worktree-remove") {
+    if (typeof message.path !== "string" || !path.isAbsolute(message.path)) {
+      writeFrame(socket, { type: "error", message: "worktree removal requires an absolute path" }); socket.end(); return;
+    }
+    const target = path.resolve(message.path);
+    const relative = path.relative(baseDir, target);
+    if (!relative || relative.startsWith("..") || path.isAbsolute(relative) || path.dirname(relative) !== "."
+      || !/^pi-web-agent-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(path.basename(target))) {
+      writeFrame(socket, { type: "error", message: "refusing path outside managed subagent worktrees" }); socket.end(); return;
+    }
+    let registered = false;
+    try {
+      const listing = execFileSync("git", ["-C", repoRoot, "worktree", "list", "--porcelain"], { encoding: "utf8", stdio: "pipe", timeout: 5000 });
+      registered = [...listing.matchAll(/^worktree (.+)$/gm)].some((m) => { try { return realpathSync(m[1].trim()) === realpathSync(target); } catch { return false; } });
+    } catch {}
+    if (!registered) { writeFrame(socket, { type: "error", message: "target is not a registered subagent worktree" }); socket.end(); return; }
+    args = ["-C", repoRoot, "worktree", "remove", "--", target];
+    result = () => ({ removed: true, path: target });
+  } else { writeFrame(socket, { type: "error", message: "unsupported worktree operation" }); socket.end(); return; }
+
+  const child = spawn("/usr/bin/git", args, { cwd: repoRoot, env: process.env, detached: true, shell: false, windowsHide: true, stdio: ["ignore", "ignore", "pipe"] });
+  let stderr = "";
+  child.stderr?.on("data", (chunk) => { stderr = (stderr + String(chunk)).slice(-16384); });
+  connection.adopt(child);
+  active.add(child);
+  connection.onExit((code, signal) => {
+    active.delete(child);
+    if (code === 0) {
+      try { writeFrame(socket, { type: "worktree-result", result: result() }); }
+      catch (error) { writeFrame(socket, { type: "error", message: "worktree verification failed: " + (error instanceof Error ? error.message : String(error)) }); }
+    } else writeFrame(socket, { type: "error", message: stderr.trim() || ("Git worktree operation failed" + (signal ? " (" + signal + ")" : "")) });
+  });
+  child.once("error", (error) => writeFrame(socket, { type: "error", message: "cannot start Git worktree operation: " + error.message }));
+}
+
 function cleanSessionTemp(socket, message) {
   if (typeof message.dir !== "string") {
     writeFrame(socket, { type: "error", message: "temp cleanup requires a directory" });
@@ -479,6 +548,10 @@ function handle(socket) {
         }
         if (message.type === "executor") {
           launchSessionExecutor(socket, message, connection);
+          continue;
+        }
+        if (message.type === "worktree-create" || message.type === "worktree-remove") {
+          launchSessionWorktreeOperation(socket, message, connection);
           continue;
         }
         if (message.type === "temp-cleanup") {
