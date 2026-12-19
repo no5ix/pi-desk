@@ -85,6 +85,9 @@ const SESSION_EXECUTOR_PATH = path.join(path.dirname(fileURLToPath(import.meta.u
 // enter process.env, and die with the executor's lease.
 const sessionsByCapability = new Map();
 const sessionsById = new Map();
+// Worktree ownership belongs to the logical worker session, not its ephemeral
+// executor capability: policy changes retire and replace executors mid-session.
+const worktreesBySessionId = new Map();
 function insideRoot(root, target) {
   if (target === root) return true;
   return target.startsWith(root + path.sep);
@@ -200,6 +203,11 @@ function launchSessionExecutor(socket, message, connection) {
     return;
   }
   const sessionCapability = randomBytes(32).toString("hex");
+  let ownedWorktrees = worktreesBySessionId.get(sessionId);
+  if (!ownedWorktrees) {
+    ownedWorktrees = new Set();
+    worktreesBySessionId.set(sessionId, ownedWorktrees);
+  }
   sessionsByCapability.set(sessionCapability, {
     id: sessionId,
     capability: sessionCapability,
@@ -207,7 +215,7 @@ function launchSessionExecutor(socket, message, connection) {
     tempDir,
     roots: [...context.projectRoots],
     workspace: context.workspace,
-    worktrees: new Set(),
+    worktrees: ownedWorktrees,
   });
   sessionsById.set(sessionId, sessionCapability);
   // The launcher supervises the executor exactly like a task child: the runtime
