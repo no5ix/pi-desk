@@ -128,7 +128,9 @@ export type AnnounceSkip =
   /** The conversation's own supervisor switch (its header dot) is switched off. */
   | "supervisor-off"
   | "unnamed"
-  | "no-span";
+  | "no-span"
+  /** A newer SDK run started while the async completion checks were in flight. */
+  | "session-running";
 
 export interface AnnounceOutcome {
   skipped?: AnnounceSkip;
@@ -500,20 +502,28 @@ export async function announceRunEnd(
   const observed = env.backgroundTasksObserved(sessionId);
   const startedWork = request.backgroundWorkStarted === true;
   const queued = request.composerWorkPending === true;
+  // The fresh registry read above is asynchronous. A queued prompt or continuation may start
+  // while it is in flight; noteConversationRunStart() records that transition. Re-check the
+  // session after the await, otherwise this older run can announce while the next run is live.
+  const sessionRunStillActive = heldStore().running.has(sessionId);
   if (
     runningNow > 0
     || observed
     || startedWork
     || queued
+    || sessionRunStillActive
   ) {
+    const reason: AnnounceSkip = sessionRunStillActive && runningNow === 0 && !observed && !startedWork && !queued
+      ? "session-running"
+      : "background-tasks";
     skipAnnouncement(
-      "background-tasks",
+      reason,
       sessionId,
-      `${sessionId}|background-tasks`,
-      `running ${runningNow} (cached ${cachedRunning}, read ${freshRunning ?? "unanswered"}), observed ${observed}, task started ${startedWork}, queued ${queued}`,
+      `${sessionId}|${reason}`,
+      `running ${runningNow} (cached ${cachedRunning}, read ${freshRunning ?? "unanswered"}), observed ${observed}, task started ${startedWork}, queued ${queued}, session run active ${sessionRunStillActive}`,
     );
     holdRunEnd(request, env, overrides);
-    return { skipped: "background-tasks", key: `${sessionId}|background-tasks`, sent };
+    return { skipped: reason, key: `${sessionId}|${reason}`, sent };
   }
   const held = heldStore().held.get(sessionId);
   if (held) {
@@ -599,7 +609,16 @@ async function announceFinishedRun(
     return { skipped, key, sent };
   }
   const book = ledger();
-  if (!claim(book, key, now)) {
+  // A logical user request can span several SDK runs (retry, continuation, report handling).
+  // The run-span key only deduplicates the same SDK run, so also reserve the originating
+  // request timestamp as the task-level idempotency key. New user requests update requestedAt;
+  // machine continuations keep it, so they cannot emit another notification for the same task.
+  const taskKey = typeof request.requestedAt === "number"
+    && Number.isFinite(request.requestedAt)
+    && request.requestedAt > 0
+    ? `${sessionId}|task|${request.requestedAt}`
+    : null;
+  if (book.announced.has(key) || (taskKey !== null && book.announced.has(taskKey))) {
     skipAnnouncement("announced", sessionId, key);
     return { skipped: "announced", key, sent };
   }
@@ -621,6 +640,14 @@ async function announceFinishedRun(
       return { skipped: "cooldown", key, sent };
     }
   }
+
+  // Claim both identities synchronously, after async title/span reads and policy gates. This
+  // closes the race where two distinct SDK run completions for one request both attempt to send.
+  if (!claim(book, key, now)) {
+    skipAnnouncement("announced", sessionId, key);
+    return { skipped: "announced", key, sent };
+  }
+  if (taskKey !== null) claim(book, taskKey, now);
 
   const event = runEndEvent(outcome);
   const settings = env.localSettings();
@@ -861,8 +888,11 @@ export async function noteConversationRunSettled(
   // Something of this conversation is still running — a task the registry says is running now,
   // a task this very turn started, or a queued prompt that will start the next one: the notice
   // waits, as it always does.
+  // A continuation may start while the fresh task-registry read is pending. Do not let the
+  // settled wake turn announce the held user task over the top of that newer live run.
   if (
     Math.max(freshRunning ?? 0, env.backgroundTasksRunning(sessionId)) > 0
+    || store.running.has(sessionId)
     || end.backgroundWorkStarted === true
     || end.composerWorkPending === true
   ) {
