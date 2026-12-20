@@ -700,6 +700,8 @@ interface SupervisionEntry {
   owed: { outcome: "done" | "failed" | "aborted"; at: number; ready?: boolean; attempt?: number; reviveAttempted?: true; text?: string; blockedReason?: SupervisorSendBlockReason } | null;
   /** A check scheduled and not yet sent. */
   timer: SupervisorTimer | null;
+  /** One maximum-wait deadline while an owed check is deferred by active work. */
+  workWaitTimer: SupervisorTimer | null;
   /** Prevent a quiet event and a retry timer from sending the same follow-up concurrently. */
   followUpSending: boolean;
   blockedTimer: SupervisorTimer | null;
@@ -806,6 +808,7 @@ export function supervisionWorkPending(sessionId: string): boolean {
   if (!entry) return false;
   return (entry.owed !== null)
     || (entry.timer !== null)
+    || (entry.workWaitTimer !== null)
     || entry.followUpSending === true
     || (entry.blockedTimer !== null)
     || (entry.pendingContinuation !== null)
@@ -828,6 +831,7 @@ function supervise(host: SupervisorHost): SupervisionEntry {
     existing.host = host;
     // Hot reload can carry entries created by the previous module shape.
     existing.blockedTimer ??= null;
+    existing.workWaitTimer ??= null;
     existing.followUpSending ??= false;
     existing.blockedAt ??= null;
     existing.evaluatorRunning ??= false;
@@ -854,7 +858,7 @@ function supervise(host: SupervisorHost): SupervisionEntry {
     existing.reviveInFlight = false;
     return existing;
   }
-  const entry: SupervisionEntry = { host, owed: null, timer: null, followUpSending: false, blockedTimer: null, blockedAt: null, evaluatorRunning: false, blockedGeneration: 0, evaluationGeneration: 0, pendingEvaluations: [], evaluatorAttempts: 0, supervisorAborts: 0, workStops: 0, pendingContinuation: null, closing: false, backgroundTaskWatch: null, backgroundTaskReadSequence: 0, subagentWatch: null, subagentWatches: new Map(), runEnds: 0, continuationTimer: null };
+  const entry: SupervisionEntry = { host, owed: null, timer: null, workWaitTimer: null, followUpSending: false, blockedTimer: null, blockedAt: null, evaluatorRunning: false, blockedGeneration: 0, evaluationGeneration: 0, pendingEvaluations: [], evaluatorAttempts: 0, supervisorAborts: 0, workStops: 0, pendingContinuation: null, closing: false, backgroundTaskWatch: null, backgroundTaskReadSequence: 0, subagentWatch: null, subagentWatches: new Map(), runEnds: 0, continuationTimer: null };
   store.sessions.set(host.sessionId, entry);
   while (store.sessions.size > MAX_SUPERVISED_SESSIONS) {
     const oldest = store.sessions.keys().next().value as string | undefined;
@@ -862,6 +866,7 @@ function supervise(host: SupervisorHost): SupervisionEntry {
     const evicted = store.sessions.get(oldest);
     if (evicted) {
       cancelFollowUp(evicted);
+      cancelWorkWait(evicted);
       cancelWorkWatches(evicted);
       // The blocked timer lives on the entry. Leaving it armed is leaving a closure that
       // opens an evaluator for a conversation the store has given up on: its verdict then
@@ -973,6 +978,12 @@ function cancelFollowUp(entry: SupervisionEntry): void {
   entry.timer = null;
 }
 
+/** Cancel the single safety deadline for an owed check deferred by active work. */
+function cancelWorkWait(entry: SupervisionEntry): void {
+  entry.workWaitTimer?.cancel();
+  entry.workWaitTimer = null;
+}
+
 function cancelBlockedWait(entry: SupervisionEntry): void {
   entry.blockedTimer?.cancel();
   entry.blockedTimer = null;
@@ -1000,9 +1011,10 @@ export function noteSupervisedUserInput(sessionId: string): void {
 
 /** Nothing is owed and nothing is scheduled for this conversation any more. */
 function finishSupervision(entry: SupervisionEntry, env: SupervisorEnv, reason: string): void {
-  const had = entry.owed !== null || entry.timer !== null || entry.blockedTimer !== null
+  const had = entry.owed !== null || entry.timer !== null || entry.workWaitTimer !== null || entry.blockedTimer !== null
     || entry.backgroundTaskWatch?.timer != null || (entry.subagentWatches?.size ?? 0) > 0;
   cancelFollowUp(entry);
+  cancelWorkWait(entry);
   cancelBlockedWait(entry);
   cancelWorkWatches(entry);
   entry.evaluationGeneration = (entry.evaluationGeneration ?? 0) + 1;
@@ -1072,6 +1084,7 @@ export function noteSupervisedRunEnd(run: SupervisorRunEnd, overrides: Superviso
   const previousOwed = entry.owed;
   const previousCheckWasDue = previousOwed?.ready === true && !entry.followUpSending;
   cancelFollowUp(entry);
+  cancelWorkWait(entry);
   entry.lastRun = { outcome: run.outcome, ...(run.assistantText !== undefined ? { text: run.assistantText } : {}) };
   entry.owed = {
     outcome: run.outcome,
@@ -1187,6 +1200,7 @@ export function noteSupervisorSwitchChanged(
     return;
   }
   cancelFollowUp(entry);
+  cancelWorkWait(entry);
   // Keep the outcome the owed episode carries. Overwriting `failed` with `done` made the follow-up
   // prompt tell the worker its finished run succeeded — the switch moving is a new checkpoint, not
   // a new verdict about the old run. The pinned text follows the same rule: it belongs to the ended
@@ -1237,12 +1251,13 @@ export function releaseSupervisedSession(sessionId: string): boolean {
   // supervisor never came out ("the switch is on, the session finished, and nothing was ever asked"). A
   // fired timer against a closed conversation re-arms the owed check (its host cannot take a prompt), and
   // `registerSupervisedHost` is the checkpoint that reclaims what remains.
-  if (entry.blockedTimer || entry.evaluatorRunning || entry.pendingContinuation || entry.pendingEvaluations.length
+  if (entry.blockedTimer || entry.workWaitTimer || entry.evaluatorRunning || entry.pendingContinuation || entry.pendingEvaluations.length
     || entry.backgroundTaskWatch?.timer || (entry.subagentWatches?.size ?? 0) > 0 || entry.owed !== null || entry.timer !== null) {
     entry.closing = true;
     return true;
   }
   cancelFollowUp(entry);
+  cancelWorkWait(entry);
   cancelWorkWatches(entry);
   store.sessions.delete(sessionId);
   return true;
@@ -1257,7 +1272,7 @@ export function releaseSupervisedSession(sessionId: string): boolean {
  */
 function closeClosingEntry(entry: SupervisionEntry): void {
   if (!entry.closing) return;
-  if (entry.pendingContinuation || entry.blockedTimer || entry.evaluatorRunning || entry.pendingEvaluations.length
+  if (entry.pendingContinuation || entry.blockedTimer || entry.workWaitTimer || entry.evaluatorRunning || entry.pendingEvaluations.length
     || entry.backgroundTaskWatch?.timer || (entry.subagentWatches?.size ?? 0) > 0 || entry.owed !== null || entry.timer !== null) return;
   entry.closing = false;
   const store = supervisionStore();
@@ -1294,7 +1309,7 @@ export function supervisionSnapshot(now = Date.now()): Record<string, {
     out[sessionId] = {
       owed: entry.owed !== null,
       owedForMs: entry.owed ? Math.max(0, now - entry.owed.at) : null,
-      scheduled: entry.timer !== null || entry.blockedTimer !== null
+      scheduled: entry.timer !== null || entry.workWaitTimer !== null || entry.blockedTimer !== null
         || entry.backgroundTaskWatch?.timer != null
         || [...(entry.subagentWatches?.values() ?? [])].some((watch) => watch.timer !== null),
       supervisorAborts: entry.supervisorAborts,
@@ -1330,6 +1345,7 @@ export function clearAllSupervision(): number {
     entry.evaluationGeneration = (entry.evaluationGeneration ?? 0) + 1;
     entry.pendingEvaluations = [];
     cancelFollowUp(entry);
+    cancelWorkWait(entry);
     cancelBlockedWait(entry);
     cancelWorkWatches(entry);
   }
@@ -1787,7 +1803,7 @@ function evaluateSupervisionOwed(
     }
     return;
   }
-  if (env.now() - owed.at > env.maxWaitMs) {
+  if (env.now() - owed.at >= env.maxWaitMs) {
     finishSupervision(entry, env, "the wait for the conversation to finish ran out");
     return;
   }
@@ -1803,9 +1819,28 @@ function evaluateSupervisionOwed(
         ? `[supervisor] ${shortSession(host.sessionId)} started background work, the check waits for it.`
         : `[supervisor] ${shortSession(host.sessionId)} is at work (${String(backgroundTasksRunning(host))} background task(s), subagents ${subagentsRunning(host) ? "running" : "quiet"}) after ${why}, the check stays owed.`);
     }
-    if (owed.ready) scheduleSupervisorFollowUp(entry, owed.outcome, owed.attempt ?? 1, env, SUPERVISOR_FOLLOW_UP_RETRY_MS);
+    // Work completion/progress events are the checkpoints that can make this check actionable. A
+    // recurring five-second retry cannot change whether the task or child is still running; it only
+    // repeats the same log line. Keep one deadline for the whole owed episode instead. Its callback
+    // re-enters the normal decision path, where the maximum-wait gate expires the check if work remains.
+    if (!entry.workWaitTimer) {
+      const timerRef: { current: SupervisorTimer | null } = { current: null };
+      const remaining = Math.max(1, env.maxWaitMs - Math.max(0, env.now() - owed.at));
+      const timer = env.schedule(remaining, () => {
+        if (entry.workWaitTimer !== timerRef.current || entry.owed !== owed) return;
+        entry.workWaitTimer = null;
+        const live = supervisionStore().sessions.get(host.sessionId) ?? entry;
+        if (live.owed !== owed) return;
+        evaluateSupervision(live, env, "the maximum wait for active work elapsed");
+      });
+      timerRef.current = timer;
+      entry.workWaitTimer = timer;
+    }
     return;
   }
+  // The work settled before its safety deadline. Completion is event-driven from here; cancel the
+  // deadline so the ordinary follow-up delay (or immediate ready check) can proceed.
+  cancelWorkWait(entry);
   // Once the configured delay has elapsed, a quiet event can deliver the check immediately. If the
   // wrapper cannot accept it, wait for its lifecycle checkpoint and retain one max-wait safety timer.
   if (!canSend(host)) {
