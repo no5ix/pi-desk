@@ -4,14 +4,15 @@ import test from "node:test";
 
 const source = await readFile(new URL("./useAgentSession.ts", import.meta.url), "utf8");
 
-test("new-session startup sends only explicit browser overrides", () => {
+test("new-session startup pins the model the composer displays", () => {
   const ensureSource = source.slice(
     source.indexOf("const ensureNewSession"),
-    source.indexOf("const loadSlashCommands"),
+    source.indexOf("const loadSystemInfo"),
   );
 
-  assert.match(ensureSource, /const selectedModel = newSessionModelOverrideRef\.current;/);
-  assert.doesNotMatch(ensureSource, /newSessionModel \?\? newSessionDefaultModel/);
+  assert.match(ensureSource, /const selectedModel = newSessionModelOverrideRef\.current \?\? newSessionDefaultModel;/);
+  assert.match(ensureSource, /newSessionDefaultModel, toolPreset/);
+  assert.match(ensureSource, /provider: selectedModel.provider, modelId: selectedModel.modelId/);
   assert.match(ensureSource, /const selectedThinkingLevel = thinkingLevelOverrideRef\.current;/);
   assert.doesNotMatch(ensureSource, /thinkingLevel !== "auto"/);
 });
