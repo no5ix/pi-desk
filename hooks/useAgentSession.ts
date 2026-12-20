@@ -1845,9 +1845,12 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     if (ensuringNewSessionRef.current) return ensuringNewSessionRef.current;
 
     const promise = (async () => {
-      // Only send explicit user overrides. The server resolves the current
-      // enabledModels scope atomically with AgentSession construction.
-      const selectedModel = newSessionModelOverrideRef.current;
+      // Pin the exact model the composer displays, including the API-resolved default.
+      // The model-list runtime and a session's runtime can see deferred extension providers
+      // at different times; letting each independently resolve settings can start on a model
+      // other than the one shown in the selector. The server still validates/resolves this
+      // choice against its live and deferred model catalogs.
+      const selectedModel = newSessionModelOverrideRef.current ?? newSessionDefaultModel;
       const selectedThinkingLevel = thinkingLevelOverrideRef.current;
       if (selectedModel) setPendingModel(selectedModel);
       // Undefined means the user never overrode the loadout: omit the field entirely
@@ -1915,7 +1918,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     } finally {
       ensuringNewSessionRef.current = null;
     }
-  }, [chatWorkspace, isNew, newSessionCwd, toolPreset]);
+  }, [chatWorkspace, isNew, newSessionCwd, newSessionDefaultModel, toolPreset]);
 
   // Opening the System or Tools panel may initialize an otherwise dormant
   // session. This is deliberately a non-prompt command: it creates no message
