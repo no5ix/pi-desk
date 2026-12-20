@@ -924,11 +924,13 @@ export class AgentSessionWrapper {
   private stallAborted = false;
   private awaitingInputSince: number | null = null;
   private awaitingInputNotified = false;
+  readonly inner: AgentSessionLike;
 
   constructor(
-    public readonly inner: AgentSessionLike,
+    inner: AgentSessionLike,
     options: AgentSessionWrapperOptions = {},
   ) {
+    this.inner = inner;
     this.exactSystemPrompt = options.exactSystemPrompt;
     this.policy = deriveSessionPolicy({
       chatOnly: options.chatOnly,

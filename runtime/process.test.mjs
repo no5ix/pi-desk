@@ -27,7 +27,6 @@ async function withRuntime(run) {
   const agentDir = mkdtempSync(join(tmpdir(), "pi-runtime-agent-"));
   const projectRoot = mkdtempSync(join(tmpdir(), "pi-runtime-project-"));
   const child = spawn(process.execPath, [
-    "--experimental-transform-types",
     "--import", join(repoRoot, "runtime/register-hook.mjs"),
     join(repoRoot, "runtime/start.mjs"),
   ], {
@@ -179,7 +178,6 @@ test("stopping the runtime records that it stopped, and leaves no endpoint behin
   const agentDir = mkdtempSync(join(tmpdir(), "pi-runtime-stop-agent-"));
   const projectRoot = mkdtempSync(join(tmpdir(), "pi-runtime-stop-project-"));
   const child = spawn(process.execPath, [
-    "--experimental-transform-types",
     "--import", join(repoRoot, "runtime/register-hook.mjs"),
     join(repoRoot, "runtime/start.mjs"),
   ], {

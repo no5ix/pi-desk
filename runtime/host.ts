@@ -156,12 +156,15 @@ export interface RuntimeHostOptions {
 
 /** A command the runtime refuses, with the code the web route needs to answer with. */
 export class RuntimeCallError extends Error {
+  readonly info: RuntimeErrorInfo;
+
   constructor(
     message: string,
-    readonly info: RuntimeErrorInfo,
+    info: RuntimeErrorInfo,
   ) {
     super(message);
     this.name = "RuntimeCallError";
+    this.info = info;
   }
 }
 

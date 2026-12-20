@@ -10,16 +10,25 @@
 import { missingCwdFromBody } from "./missing-cwd";
 
 export class AgentCommandError extends Error {
+  readonly status: number;
+  readonly code?: string;
+  readonly accepted?: boolean;
+  /** The session's folder, when the refusal is that it no longer exists (#1422). */
+  readonly missingCwd?: string;
+
   constructor(
     message: string,
-    public readonly status: number,
-    public readonly code?: string,
-    public readonly accepted?: boolean,
-    /** The session's folder, when the refusal is that it no longer exists (#1422). */
-    public readonly missingCwd?: string,
+    status: number,
+    code?: string,
+    accepted?: boolean,
+    missingCwd?: string,
   ) {
     super(message);
     this.name = "AgentCommandError";
+    this.status = status;
+    this.code = code;
+    this.accepted = accepted;
+    this.missingCwd = missingCwd;
   }
 }
 

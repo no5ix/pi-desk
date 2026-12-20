@@ -7,11 +7,19 @@ import type { IndexTransaction } from "./index-transaction";
 import type { CommitPathSelection } from "./types";
 
 export class CommitService {
+  private readonly git: GitExecutor;
+  private readonly workingTree: WorkingTreeService;
+  private readonly indexTransaction: IndexTransaction;
+
   constructor(
-    private readonly git: GitExecutor,
-    private readonly workingTree: WorkingTreeService,
-    private readonly indexTransaction: IndexTransaction,
-  ) {}
+    git: GitExecutor,
+    workingTree: WorkingTreeService,
+    indexTransaction: IndexTransaction,
+  ) {
+    this.git = git;
+    this.workingTree = workingTree;
+    this.indexTransaction = indexTransaction;
+  }
 
   async commitSelected(
     request: CommitRequest,

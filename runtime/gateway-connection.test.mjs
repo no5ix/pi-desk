@@ -16,7 +16,10 @@ function guardedError(code, message = code) {
 }
 
 test("expected gateway peer disconnects are debug events", () => {
-  for (const code of ["ECONNRESET", "EPIPE"]) {
+  // The codes are the crash policy's own "a peer hung up" list: a browser refresh and an HMR
+  // reconnect reset (ECONNRESET/EPIPE), a Windows peer abort (ECONNABORTED), a socket destroyed
+  // under a write (ENOTSOCK). One classification, shared with runtime/crash-policy.ts.
+  for (const code of ["ECONNRESET", "EPIPE", "ECONNABORTED", "ENOTSOCK"]) {
     const { records, destroyed } = guardedError(code, "read " + code);
     assert.equal(records.length, 1);
     assert.equal(records[0].level, "DEBUG");

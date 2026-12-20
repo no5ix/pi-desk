@@ -131,10 +131,15 @@ export interface ScheduledTaskView extends ScheduledTask {
 
 export class ScheduledTaskValidationError extends Error {
   readonly code = "validation";
+  readonly key?: string;
+  readonly params?: MessageParams;
+
   /** i18n key (`scheduled.error.*`) and parameters for the reader's language; `message` is the English fallback. */
-  constructor(message: string, readonly key?: string, readonly params?: MessageParams) {
+  constructor(message: string, key?: string, params?: MessageParams) {
     super(message);
     this.name = "ScheduledTaskValidationError";
+    this.key = key;
+    this.params = params;
   }
 }
 

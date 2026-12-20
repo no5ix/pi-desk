@@ -16,7 +16,11 @@ interface CapturedIndexEntry {
 }
 
 export class IndexTransaction {
-  constructor(private readonly git: GitExecutor) {}
+  private readonly git: GitExecutor;
+
+  constructor(git: GitExecutor) {
+    this.git = git;
+  }
 
   async withPreparedIndex<T>(
     selections: readonly CommitPathSelection[],

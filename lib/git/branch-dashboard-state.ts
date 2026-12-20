@@ -43,8 +43,11 @@ const DEFAULT_FAVORITES: Readonly<Record<GitRefType, ReadonlySet<string>>> = {
 
 export class BranchDashboardStateStore {
   private writeChain: Promise<void> = Promise.resolve();
+  private readonly state: BranchDashboardMemento;
 
-  constructor(private readonly state: BranchDashboardMemento) {}
+  constructor(state: BranchDashboardMemento) {
+    this.state = state;
+  }
 
   isFavorite(repoId: string, type: GitRefType, name: string): boolean {
     const overrides = this.read().favoriteOverrides[repoId];

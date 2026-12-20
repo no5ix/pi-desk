@@ -297,7 +297,6 @@ export function requestRuntime(record, method, path, body, timeoutMs = 5000) {
 }
 
 const START_ARGS = [
-  "--experimental-transform-types",
   "--import",
   join(REPO_ROOT, "runtime", "register-hook.mjs"),
   "--expose-gc",
@@ -306,10 +305,19 @@ const START_ARGS = [
 /**
  * The exact argv every runtime process is started with, in one place.
  *
- * Every launcher and the supervisor use it, and now the login-time service does (`bin/runtime-service.mjs`:
- * `scripts/runtime-service-entry.mjs` spawns with these arguments). A second copy of this list is a
- * service that boots a runtime missing `--experimental-transform-types` - which fails in a way the
- * user sees only at 03:00, in a log file, for a task that never fired.
+ * Every launcher and the supervisor use it, and the login-time service does too
+ * (`bin/runtime-service.mjs`: `scripts/runtime-service-entry.mjs` spawns with these arguments). A
+ * second copy of this list is a service that boots a runtime missing a flag - which fails in a way
+ * the user sees only at 03:00, in a log file, for a task that never fired.
+ *
+ * There is no `--experimental-transform-types` here on purpose. The runtime process loads the app's
+ * own TypeScript through Node's built-in **type stripping**, which is stable and warning-free on the
+ * engines floor (Node >= 22.19). Transform types is a separate, still-experimental mode that prints
+ * `ExperimentalWarning: Transform Types ...` on every boot, and it is only needed for syntax
+ * stripping refuses - parameter properties, enums, namespaces, decorators. The app uses none of
+ * those, so the flag is dead weight and a permanent startup warning; `runtime/type-stripping.test.mjs`
+ * fails the tree the moment any first-party TypeScript reintroduces one, and asserts this argv
+ * and the gateway spawn carry no transform flag.
  */
 export const RUNTIME_START_ARGS = START_ARGS;
 
@@ -576,7 +584,6 @@ export async function ensureHostGateway({ cwd, env = process.env, logPath, foreg
   let child;
   try {
     child = spawn(process.execPath, [
-      "--experimental-transform-types",
       "--import",
       join(REPO_ROOT, "runtime", "register-hook.mjs"),
       join(REPO_ROOT, "bin", "gateway.mjs"),

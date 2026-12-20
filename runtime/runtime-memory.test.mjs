@@ -64,7 +64,6 @@ async function withRuntime(run) {
   const env = runtimeEnv(agentDir, projectRoot);
   env.PI_RUNTIME_MEMORY_SAMPLE_MS = "1000";
   const child = spawn(process.execPath, [
-    "--experimental-transform-types",
     "--import", join(repoRoot, "runtime/register-hook.mjs"),
     join(repoRoot, "runtime/start.mjs"),
   ], {

@@ -28,7 +28,7 @@ const { resolveServerPort } = require("./worktree-port");
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { resolveNextBin } = require("./next-launch");
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const { attachReadyHandoff, shouldOpenBrowser } = require("../lib/browser-open");
+const { attachReadyHandoff, shouldOpenBrowser } = require("../lib/browser-open.cjs");
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { rotatePreviewSecrets, getRotationWarning } = require("./rotate-preview-secrets");
 // eslint-disable-next-line @typescript-eslint/no-require-imports

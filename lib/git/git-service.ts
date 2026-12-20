@@ -110,8 +110,10 @@ export class GitService {
   private readonly commitService: CommitService;
   private readonly nativeShelfService: NativeShelfService;
   private readonly patchShelfService: PatchShelfService;
+  readonly paths: RepositoryPaths;
 
-  constructor(readonly paths: RepositoryPaths) {
+  constructor(paths: RepositoryPaths) {
+    this.paths = paths;
     this.executor = new GitExecutor(paths.workTreeRoot);
     this.refService = new RefService(this.executor);
     this.workingTreeService = new WorkingTreeService(this.executor);

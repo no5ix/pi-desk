@@ -16,10 +16,11 @@
 // importing a module that only defines a function starts nothing, which is how a runtime can
 // exit cleanly in half a second and leave no endpoint record behind.
 //
-// It is started with `node --experimental-transform-types runtime/start.mjs`: type stripping
-// alone refuses the app's TypeScript (`constructor(public readonly inner: …)` is a parameter
-// property, and `strip-only` mode does not transform it). `bin/runtime-launch.js` keeps the flag
-// in one place for every launcher and test.
+// It is started with plain `node runtime/start.mjs`: the app's own TypeScript is now strip-only
+// compatible (no parameter properties, enums, namespaces, or decorators - pinned by
+// `runtime/type-stripping.test.mjs`), so Node's built-in, stable, warning-free type stripping runs
+// it with no flags. `RUNTIME_START_ARGS` in `bin/runtime.mjs` keeps the argv in one place for every
+// launcher, the supervisor, the login-time service, and the tests.
 import { register } from "node:module";
 import fs from "node:fs";
 

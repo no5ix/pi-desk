@@ -73,12 +73,22 @@ type RefusalParams = Omit<McpErrorResponse, "error" | "reason">;
 
 /** A typed refusal: the whole answer of a request, or one server's result in a bulk switch. */
 class Refusal {
+  readonly status: number;
+  readonly reason: McpRefusalReason;
+  readonly error: string;
+  readonly params: RefusalParams;
+
   constructor(
-    readonly status: number,
-    readonly reason: McpRefusalReason,
-    readonly error: string,
-    readonly params: RefusalParams = {},
-  ) {}
+    status: number,
+    reason: McpRefusalReason,
+    error: string,
+    params: RefusalParams = {},
+  ) {
+    this.status = status;
+    this.reason = reason;
+    this.error = error;
+    this.params = params;
+  }
 
   response() {
     return mcpRefusalResponse(this.status, this.reason, this.error, this.params);

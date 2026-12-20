@@ -8,7 +8,11 @@ const FIELD_SEP = "\x00";
 const REF_FMT_FIELD_SEP = "%00";
 
 export class RefService {
-  constructor(private readonly executor: GitExecutor) {}
+  private readonly executor: GitExecutor;
+
+  constructor(executor: GitExecutor) {
+    this.executor = executor;
+  }
 
   async getBranches(): Promise<BranchInfo[]> {
     const branchFormat = [

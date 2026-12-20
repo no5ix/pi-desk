@@ -50,14 +50,21 @@ export interface GitEnvelope<T> {
 }
 
 export class GitRequestError extends Error {
+  readonly code: string;
+  readonly recovery?: string;
+  readonly status: number;
+
   constructor(
-    readonly code: string,
+    code: string,
     message: string,
-    readonly recovery?: string,
-    readonly status: number = 0,
+    recovery?: string,
+    status = 0,
   ) {
     super(message);
     this.name = "GitRequestError";
+    this.code = code;
+    this.recovery = recovery;
+    this.status = status;
   }
 }
 

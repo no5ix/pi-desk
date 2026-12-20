@@ -114,7 +114,6 @@ async function withGateway(env, run) {
   writeFileSync(scriptPath, GATEWAY_CHILD(dir, nextPort), "utf8");
 
   const child = spawn(process.execPath, [
-    "--experimental-transform-types",
     "--import", join(repoRoot, "runtime/register-hook.mjs"),
     scriptPath,
   ], {

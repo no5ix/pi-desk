@@ -20,18 +20,29 @@ const DEFAULT_GIT_TIMEOUT_MS = 60_000;
 export const GIT_NETWORK_TIMEOUT_MS = 300_000;
 
 export class GitCommandError extends Error {
+  readonly args: readonly string[];
+  readonly exitCode: number;
+  readonly stderr: string;
+
   constructor(
-    readonly args: readonly string[],
-    readonly exitCode: number,
-    readonly stderr: string,
+    args: readonly string[],
+    exitCode: number,
+    stderr: string,
   ) {
     super(stderr.trim() || `Git exited with code ${exitCode}`);
     this.name = "GitCommandError";
+    this.args = args;
+    this.exitCode = exitCode;
+    this.stderr = stderr;
   }
 }
 
 export class GitExecutor {
-  constructor(readonly rootPath: string) {}
+  readonly rootPath: string;
+
+  constructor(rootPath: string) {
+    this.rootPath = rootPath;
+  }
 
   async text(
     args: readonly string[],

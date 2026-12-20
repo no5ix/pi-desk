@@ -11,7 +11,7 @@ const { getNextNodeArgs } = require("../bin/pi-web-node-args.js");
 const { readPortArgument, stripPortArguments, resolveServerPort, applyDevDistDir } = require("../bin/worktree-port.js");
 const { resolveNextBin } = require("../bin/next-launch.js");
 const { wireChildProcessLifecycle } = require("../bin/process-lifecycle.js");
-const { attachReadyHandoff, shouldOpenBrowser } = require("../lib/browser-open.js");
+const { attachReadyHandoff, shouldOpenBrowser } = require("../lib/browser-open.cjs");
 const { applyDevEnvDefaults, applyServerMemoryEnv } = require("../bin/server-flags.js");
 const { planNextServerStdio, createNextLogWriter, attachNextLogTee, serverLogLaunchLine } = require("../bin/server-log.js");
 

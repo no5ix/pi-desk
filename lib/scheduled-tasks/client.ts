@@ -4,16 +4,25 @@ import { errorMessage } from "../errors.ts";
 /** Browser-side wrappers for /api/scheduled-tasks. Import nothing server-only here. */
 
 export class ScheduledApiError extends Error {
+  readonly status: number;
+  readonly code?: string;
+  /** i18n key and parameters for a validation error, so the page can show it in the reader's language. */
+  readonly key?: string;
+  readonly params?: Record<string, string | number>;
+
   constructor(
     message: string,
-    readonly status: number,
-    readonly code?: string,
-    /** i18n key and parameters for a validation error, so the page can show it in the reader's language. */
-    readonly key?: string,
-    readonly params?: Record<string, string | number>,
+    status: number,
+    code?: string,
+    key?: string,
+    params?: Record<string, string | number>,
   ) {
     super(message);
     this.name = "ScheduledApiError";
+    this.status = status;
+    this.code = code;
+    this.key = key;
+    this.params = params;
   }
 }
 

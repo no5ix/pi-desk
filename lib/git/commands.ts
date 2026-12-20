@@ -109,13 +109,18 @@ interface CommandContext {
 
 /** A failure the route renders as `{ code, message, recovery }`, like the bridge did. */
 export class GitCommandFailure extends Error {
+  readonly code: string;
+  readonly recovery?: string;
+
   constructor(
-    readonly code: string,
+    code: string,
     message: string,
-    readonly recovery?: string,
+    recovery?: string,
   ) {
     super(message);
     this.name = "GitCommandFailure";
+    this.code = code;
+    this.recovery = recovery;
   }
 }
 

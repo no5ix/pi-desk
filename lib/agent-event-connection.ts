@@ -20,14 +20,16 @@ export class AgentEventConnectionError extends Error {
    * this and the field keeps it readable programmatically.
    */
   readonly detail: string | null;
+  readonly status: AgentEventConnectionStatus;
 
-  constructor(public readonly status: AgentEventConnectionStatus, message?: string, detail?: string) {
+  constructor(status: AgentEventConnectionStatus, message?: string, detail?: string) {
     super(message ?? (
       status === "ready_timeout"
         ? "Timed out starting the agent session. Please try again."
         : "Failed to connect to the agent event stream. Please try again."
     ));
     this.name = "AgentEventConnectionError";
+    this.status = status;
     this.detail = detail ?? null;
   }
 }
@@ -134,7 +136,11 @@ export class AgentEventConnection {
   private lastError: DebugEventConnectionSnapshot["lastError"] = null;
   private lastClose: DebugEventConnectionSnapshot["lastClose"] = null;
 
-  constructor(private readonly options: AgentEventConnectionOptions) {}
+  private readonly options: AgentEventConnectionOptions;
+
+  constructor(options: AgentEventConnectionOptions) {
+    this.options = options;
+  }
 
   /**
    * `reason` only labels the close in snapshot(). An idle connection left by an error no close has
