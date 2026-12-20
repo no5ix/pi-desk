@@ -2033,6 +2033,9 @@ export class AgentSessionWrapper {
       })
       .catch((error) => {
         this.autoTitleSettled = false;
+        // Empty synthetic sessions (and sessions whose transcript has not been persisted yet)
+        // are not title-generation failures worth warning about. The next successful run retries.
+        if (error instanceof Error && error.message === "The session has no usable text to name") return;
         console.warn("[pi-web] automatic session title failed:", error instanceof Error ? error.message : error);
       });
   }
