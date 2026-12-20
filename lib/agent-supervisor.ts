@@ -694,7 +694,7 @@ interface SupervisionEntry {
   host: SupervisorHost;
   /** The check a finished run owes, kept while the conversation is at work or a prompt is unavailable.
    *  `reviveAttempted` marks the owed episode that already asked its closed conversation to re-open and
-   *  was refused: one revive attempt per episode, so the 5s retry never hammers a start the wiring refused.
+   *  was refused: one revive attempt per episode, never repeated while waiting for a reopen.
    *  `text` is the ended run's own final assistant text, pinned at the run's end — the marker is judged on
    *  that text, never on whatever reply the session happens to hold at the checkpoint. */
   owed: { outcome: "done" | "failed" | "aborted"; at: number; ready?: boolean; attempt?: number; reviveAttempted?: true; text?: string; blockedReason?: SupervisorSendBlockReason } | null;
@@ -719,8 +719,8 @@ interface SupervisionEntry {
   closing: boolean;
   /**
    * A revive of this closed conversation is in flight (or has been spent for a live registration's
-   * episode). The guard is for the 5-second retry tick: a start takes seconds, and a tick that saw the
-   * host still closed would ask for the same start again on every beat.
+   * episode). The guard prevents concurrent starts, and the spent marker prevents another start attempt
+   * after a refusal; the owed check remains bounded by its one maximum-wait deadline.
    */
   reviveInFlight?: boolean;
   /** Bound evaluator escalations independently of the existing recovery-attempt counter. */
@@ -2668,9 +2668,9 @@ async function deliverEvaluatorInstruction(
 }
 
 /**
- * Retry a follow-up whose asynchronous delivery was rejected, or a due check whose closed wrapper
- * could not be revived. Active background work does not use this retry: its lifecycle events own the
- * next checkpoint, and a separate one-shot work deadline enforces maxWaitMs.
+ * Retry a follow-up whose asynchronous delivery was rejected. Active background work does not use
+ * this retry: its lifecycle events own the next checkpoint, and a separate one-shot work deadline
+ * enforces maxWaitMs.
  */
 const SUPERVISOR_FOLLOW_UP_RETRY_MS = 5_000;
 
@@ -2685,11 +2685,11 @@ const SUPERVISOR_FOLLOW_UP_RETRY_MS = 5_000;
  * timeout, the memory valve and a page's release all apply unchanged); the revive borrows the
  * conversation for one prompt, it does not exempt it.
  *
- * One attempt per owed episode. `reviveInFlight` stops the 5s retry tick from asking for the same start
- * while it runs; a refusal stamps the owed check (`reviveAttempted`) so the same episode never asks
- * again — a session the wiring cannot start (no file, no project, a start that throws) is not fixed by
- * repeating the start. On refusal the old rule stands: the owed check survives, the retry spins, and
- * `registerSupervisedHost` reclaims it at the reopen.
+ * One attempt per owed episode. `reviveInFlight` prevents concurrent starts; a refusal stamps the owed
+ * check (`reviveAttempted`) so the same episode never asks again — a session the wiring cannot start
+ * (no file, no project, a start that throws) is not fixed by repeating the start. On refusal the owed check
+ * remains pending under its one maximum-wait deadline, and `registerSupervisedHost` reclaims it if the
+ * conversation reopens first.
  */
 function reviveClosedConversation(
   entry: SupervisionEntry,
@@ -2711,8 +2711,7 @@ function reviveClosedConversation(
           env.log(`[supervisor] ${short}: the finished run's check found the conversation closed; the conversation was re-opened to send the follow-up.`);
           return;
         }
-        // The refusal belongs to this owed episode: stamp it, and the 5s retry keeps the check owed
-        // without ever asking the same start twice.
+        // The refusal belongs to this owed episode: stamp it so a later checkpoint never repeats the start.
         if (entry.owed === owed) entry.owed = { ...owed, reviveAttempted: true };
         env.log(`[supervisor] ${short}: the finished run's check found the conversation closed, and re-opening it was refused; the check stays owed until the conversation reopens.`);
       },
