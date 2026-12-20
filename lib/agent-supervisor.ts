@@ -1831,7 +1831,7 @@ function evaluateSupervisionOwed(
         entry.workWaitTimer = null;
         const live = supervisionStore().sessions.get(host.sessionId) ?? entry;
         if (live.owed !== owed) return;
-        evaluateSupervision(live, env, "the maximum wait for active work elapsed");
+        evaluateSupervision(live, env, "the maximum wait for active work elapsed", workInFlight);
       });
       timerRef.current = timer;
       entry.workWaitTimer = timer;
