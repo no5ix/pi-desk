@@ -1481,10 +1481,9 @@ export class GitService {
       this.invalidateCache();
       const headCommit = await target.service.headShortHash().catch(() => null);
       const upstream = await target.service.getUpstreamBranch().catch(() => null);
-      // The rebase rewrote history, so publishing it would require a force push.
-      // The Git safety policy blocks that follow-up; carry the reason back while
-      // preserving the successful local rebase outcome.
-      const push = await target.service.pushAfterCleanOperation(branchToCheckout, true);
+      // The rebase rewrote history, so publishing it would require a force push —
+      // blocked by the Git safety policy and never made by the app. The rebase
+      // stays local; the outcome carries no push error.
       return {
         status: "rebased",
         currentBranch: branchToCheckout,
@@ -1496,7 +1495,6 @@ export class GitService {
         cwd,
         baseBranch: base,
         inLinkedWorktree: target.linked,
-        pushError: push.error,
       };
     } catch (error) {
       const message = error instanceof GitCommandError

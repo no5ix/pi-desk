@@ -721,29 +721,19 @@ const COMMANDS: Record<string, CommandHandler> = {
   },
   async rebaseBranch(params, context) {
     await context.git.rebase(requiredString(params, "onto"));
-    // The rebase finished locally. Publishing rewritten history would require a
-    // force push, which the Git safety policy blocks; surface that without touching the remote.
-    const push = await context.git.pushAfterCleanOperation(await context.git.getCurrentBranch(), true);
-    if (push.error) {
-      throw new GitCommandFailure("PUSH_FAILED", `The rebase completed, but pushing it failed: ${push.error}`);
-    }
+    // The rebase rewrote history, so publishing it would require a force push —
+    // which the Git safety policy blocks and the app never makes on its own.
+    // The rebase stays local; nothing is pushed here.
     return null;
   },
-  async rebaseBranchForAgent(params, context) {
     // `AI Rebase the current branch onto it` from the branch menu: git's own rebase
     // first. When git stops on a conflict the repository is left mid-rebase and the
     // conflicted paths come back, because the reader that finishes the sequence is an
     // agent session the client starts — nothing here knows about sessions. The plain
     // `rebaseBranch` pulls the upstream afterwards; this one does not. A clean rebase
-    // would require a force push, which the Git safety policy blocks. A branch with no
-    // upstream stays local.
+    // rewrote history, so it is **not** pushed: the force push that would publish it
+    // is blocked by the Git safety policy and never made by the app.
     const outcome = await context.git.rebaseWithAgentHandoff(refName(params, "branch"));
-    if (outcome.status === "rebased") {
-      const push = await context.git.pushAfterCleanOperation(outcome.currentBranch, true);
-      if (push.error) {
-        throw new GitCommandFailure("PUSH_FAILED", `The rebase completed, but pushing it failed: ${push.error}`);
-      }
-    }
     return outcome;
   },
   async checkoutAndRebase(params, context) {
@@ -757,9 +747,8 @@ const COMMANDS: Record<string, CommandHandler> = {
     // A branch checked out in a sibling worktree is rebased **there**, so that
     // checkout's panels redraw too and not only the one the row was pressed in.
     publishMovedCheckout(context, outcome.cwd);
-    if (outcome.pushError) {
-      throw new GitCommandFailure("PUSH_FAILED", `The rebase completed, but pushing ${outcome.currentBranch ?? "the branch"} failed: ${outcome.pushError}`);
-    }
+    // The rebase rewrote history; publishing it would need the force push the Git
+    // safety policy blocks, so the pair never pushes and reports no push error.
     return null;
   },
   async checkoutAndRebaseBranchForAgent(params, context) {
@@ -768,9 +757,6 @@ const COMMANDS: Record<string, CommandHandler> = {
     // by an agent session the client starts — in the checkout the rebase is in.
     const outcome = await context.git.checkoutAndRebaseWithAgentHandoff(refName(params, "branch"));
     publishMovedCheckout(context, outcome.cwd);
-    if (outcome.pushError) {
-      throw new GitCommandFailure("PUSH_FAILED", `The rebase completed, but pushing ${outcome.currentBranch ?? "the branch"} failed: ${outcome.pushError}`);
-    }
     return outcome;
   },
   async rebaseAction(params, context) {
