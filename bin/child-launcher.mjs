@@ -551,6 +551,10 @@ async function launchSessionGitCommand(socket, message, connection, session) {
     GIT_SSH_VARIANT: "ssh",
     PI_DESK_GIT_TRANSPORT_SOCKET: socketPath,
     PI_DESK_GIT_TRANSPORT_TOKEN: token,
+    // The transport shim runs only as a child of this session's host-side Git
+    // command. Bind its launcher request to the same registered session rather
+    // than the runtime's startup-time project-root ceiling.
+    PI_DESK_GIT_TRANSPORT_SESSION_CAPABILITY: session.capability,
   };
   if (!localConfigKeys.has("user.name") && session.gitIdentity?.name) {
     env.GIT_AUTHOR_NAME = session.gitIdentity.name;
@@ -1003,8 +1007,21 @@ function handle(socket, gitSession = null) {
           try { cwd = realpathSync(message.cwd); } catch {
             writeFrame(socket, { type: "error", message: "Git working directory does not exist" }); socket.end(); return;
           }
-          if (!canonicalRoots.some((root) => inside(root, cwd))) {
-            writeFrame(socket, { type: "error", message: "Git working directory is outside approved project roots" }); socket.end(); return;
+          const transportSession = sessionsByCapability.get(
+            typeof message.sessionCapability === "string" ? message.sessionCapability : "",
+          );
+          if (!transportSession) {
+            writeFrame(socket, { type: "error", message: "unauthorized session Git transport capability" });
+            socket.end();
+            return;
+          }
+          // SSH is a continuation of the owning session's brokered Git command.
+          // Validate against that session's registered workspace, not the
+          // launcher's startup-time roots (which belong to the runtime project).
+          if (!insideRoot(transportSession.workspace, cwd)) {
+            writeFrame(socket, { type: "error", message: "Git transport working directory is outside this session's workspace" });
+            socket.end();
+            return;
           }
           try {
             if (!process.env.HOME) throw new Error("host HOME is unavailable for SSH host-key verification");
