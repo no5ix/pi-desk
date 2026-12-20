@@ -6799,6 +6799,13 @@ export async function startRpcSession(
         && supervisorWrapper.isAlive()
         && !supervisorWrapper.isRunning()
         && !supervisorWrapper.isAwaitingInput(),
+      sendBlockReason: () => {
+        const current = supervisorWrapper;
+        if (!current || !current.isAlive()) return "wrapper-unavailable";
+        if (current.isAwaitingInput()) return "awaiting-input";
+        if (current.isRunning()) return "run-active";
+        return "ready";
+      },
       assistantText: () => lastAssistantText(inner.sessionManager.getEntries() as unknown[]),
       isRunning: () => supervisorWrapper?.isRunning() ?? false,
       send: (prompt) => {

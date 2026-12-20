@@ -287,6 +287,8 @@ export function decideSupervision(
  */
 
 /** A live conversation the supervisor can act on, described by the session that owns it. */
+export type SupervisorSendBlockReason = "ready" | "wrapper-unavailable" | "run-active" | "awaiting-input";
+
 export interface SupervisorHost {
   sessionId: string;
   /**
@@ -304,6 +306,8 @@ export interface SupervisorHost {
   subagentsRunning: () => boolean;
   /** True when the conversation can take a prompt: alive, idle, not parked on a dialog. */
   canSend: () => boolean;
+  /** Why a prompt cannot be admitted; lets the coordinator wait for the owning lifecycle event. */
+  sendBlockReason?: () => SupervisorSendBlockReason;
   /** The conversation's latest assistant text, the thing a check is judged from. */
   assistantText: () => string;
   /** Ask the conversation to continue: the supervisor's own prompt. */
@@ -693,7 +697,7 @@ interface SupervisionEntry {
    *  was refused: one revive attempt per episode, so the 5s retry never hammers a start the wiring refused.
    *  `text` is the ended run's own final assistant text, pinned at the run's end — the marker is judged on
    *  that text, never on whatever reply the session happens to hold at the checkpoint. */
-  owed: { outcome: "done" | "failed" | "aborted"; at: number; ready?: boolean; attempt?: number; reviveAttempted?: true; text?: string } | null;
+  owed: { outcome: "done" | "failed" | "aborted"; at: number; ready?: boolean; attempt?: number; reviveAttempted?: true; text?: string; blockedReason?: SupervisorSendBlockReason } | null;
   /** A check scheduled and not yet sent. */
   timer: SupervisorTimer | null;
   /** Prevent a quiet event and a retry timer from sending the same follow-up concurrently. */
@@ -863,6 +867,21 @@ function subagentsRunning(host: SupervisorHost): boolean {
 /** The conversation is still at work: the run that ended was not the end of the job. */
 export function conversationAtWork(host: SupervisorHost): boolean {
   return backgroundTasksRunning(host) > 0 || subagentsRunning(host);
+}
+
+function sendBlockReason(host: SupervisorHost): SupervisorSendBlockReason {
+  try {
+    const reported = host.sendBlockReason?.();
+    if (reported) return reported;
+  } catch {
+    return "wrapper-unavailable";
+  }
+  if (canSend(host)) return "ready";
+  try {
+    return host.isRunning() ? "run-active" : "wrapper-unavailable";
+  } catch {
+    return "wrapper-unavailable";
+  }
 }
 
 function canSend(host: SupervisorHost): boolean {
@@ -1752,20 +1771,28 @@ function evaluateSupervisionOwed(
   // Once the configured delay has elapsed, a quiet event can deliver the check immediately. If the
   // wrapper still cannot accept it, retry on a short bounded cadence instead of leaving it owed forever.
   if (!canSend(host)) {
-    if (why) env.log(`[supervisor] ${shortSession(host.sessionId)} cannot take a prompt after ${why}, the check stays owed.`);
+    const reason = sendBlockReason(host);
+    let blockedOwed = owed;
+    if (owed.blockedReason !== reason) {
+      env.log(`[supervisor] ${shortSession(host.sessionId)} cannot take a prompt (${reason}) after ${why ?? "a supervision checkpoint"}; the check stays owed until the conversation becomes quiet or reopens.`);
+      blockedOwed = { ...owed, blockedReason: reason };
+      entry.owed = blockedOwed;
+    }
     if (owed.ready) {
-      // A closed conversation is the one state the 5s retry can never fix: the wrapper is gone, every
-      // later tick meets the same `canSend`, and the only checkpoint that ever re-arms the host is the
-      // reader opening the page — which is how a 60-second check answered fifteen minutes late, at the
-      // click. The start's own registration delivers (see `reviveClosedConversation`), once per episode.
+      // A live run (including one parked on an extension dialog) owns its own completion/input
+      // lifecycle. Its settle/quiet callback is the next delivery checkpoint; polling every five
+      // seconds cannot make it idle. A released wrapper is likewise event-driven: try revival once,
+      // then let registerSupervisedHost reclaim the owed check. Keep one bounded expiry timer as a
+      // safety net for a lifecycle event that never arrives, not a recurring retry loop.
       if (entry.closing
         && host.revive
         && host.internalRole !== "supervisor-evaluator"
         && !entry.reviveInFlight
         && !owed.reviveAttempted) {
-        reviveClosedConversation(entry, env, owed);
+        reviveClosedConversation(entry, env, blockedOwed);
       }
-      scheduleSupervisorFollowUp(entry, owed.outcome, owed.attempt ?? 1, env, SUPERVISOR_FOLLOW_UP_RETRY_MS);
+      const remaining = Math.max(1, env.maxWaitMs - Math.max(0, env.now() - owed.at));
+      scheduleSupervisorFollowUp(entry, owed.outcome, owed.attempt ?? 1, env, remaining);
     } else {
       const decision = decideSupervision(host.sessionId, owed.outcome, text, env.maxAttempts());
       if (decision.kind === "continue") {
@@ -2661,6 +2688,7 @@ function scheduleSupervisorFollowUp(
       // A refused revive is spent for this episode; the retry rebuilds the owed record, so the stamp has
       // to survive the rebuild or every 5s tick would revive a conversation the wiring already refused.
       ...(previous?.reviveAttempted ? { reviveAttempted: true as const } : {}),
+      ...(previous?.blockedReason ? { blockedReason: previous.blockedReason } : {}),
       // Same rule for the pinned reply: the rebuild that marks the check ready must not send it
       // back to reading the session's newest reply — the ended run's own text is the marker's
       // identity, and the retry rebuilds the record many times over a long owed episode.
