@@ -130,7 +130,9 @@ export type AnnounceSkip =
   | "unnamed"
   | "no-span"
   /** A newer SDK run started while the async completion checks were in flight. */
-  | "session-running";
+  | "session-running"
+  /** The supervisor owes this conversation a check, a follow-up, an evaluation or a continuation. */
+  | "supervision-pending";
 
 export interface AnnounceOutcome {
   skipped?: AnnounceSkip;
@@ -188,6 +190,15 @@ export interface CompletionAnnounceEnv {
    * consults before it speaks a run finished.
    */
   backgroundTasksFreshCount: (sessionId: string) => Promise<number | null>;
+  /**
+   * Whether this conversation's supervision still has work that can move it: an owed check, a
+   * scheduled follow-up, an in-flight evaluator, an armed continuation, a delivery in flight, a
+   * revive. Each of those starts another run of the conversation, so a run that ends while one
+   * stands is not the end of the job and its notice is kept, not said. The probe is a function
+   * on `globalThis` registered by `lib/agent-supervisor.ts` (the runtime process); its absence
+   * is read as "no supervision", which is the truth in a process that hosts no sessions.
+   */
+  supervisionWorkPending: (sessionId: string) => boolean;
   /**
    * Whether the run that is ending is the turn a finished task woke. `false` for a run this
    * conversation asked for, always; the extension's own frames are the evidence.
@@ -418,6 +429,19 @@ const ENV_DEFAULTS: CompletionAnnounceEnv = {
       return backgroundTasksRunningCount(sessionId);
     }
   },
+  supervisionWorkPending: (sessionId) => {
+    // The coordinator's seam, read by name off `globalThis` (the evaluator-store shape). A
+    // static import of `lib/agent-supervisor.ts` here would drag the supervisor, the bridges
+    // and their whole chain into the web bundle for a probe the web process never answers
+    // with; absence is the honest "no supervision work".
+    const probe = (globalThis as Record<symbol, unknown>)[Symbol.for("pi-web:supervision-work-pending")];
+    if (typeof probe !== "function") return false;
+    try {
+      return (probe as (sessionId: string) => boolean)(sessionId) === true;
+    } catch {
+      return false;
+    }
+  },
   backgroundTasksObserved: (sessionId) => backgroundTasksObservedIn(sessionId),
   runWokeByBackgroundTask: (sessionId, requestedAt) => runWokeByBackgroundTask(sessionId, requestedAt),
   supervisorEnabled: (sessionId) => {
@@ -514,21 +538,33 @@ export async function announceRunEnd(
   // while it is in flight; noteConversationRunStart() records that transition. Re-check the
   // session after the await, otherwise this older run can announce while the next run is live.
   const sessionRunStillActive = heldStore().running.has(sessionId);
+  // The supervisor is asked at the same instant: `onAgentRunComplete` records this run's facts
+  // with the coordinator (noteSupervisedRunEnd) **before** it reaches this announcer, so an owed
+  // check, a follow-up on its timer, an evaluator, an armed continuation, a delivery in flight
+  // and a revive are all already facts here. Each of them starts another run of this
+  // conversation — measured on session 01a29402: the run ended, the check went owed, the
+  // notification fired, a minute later the coordinator's recovery prompt ran and its end fired
+  // the notification a second time. The conversation is at work; keep the notice.
+  const supervised = env.supervisionWorkPending(sessionId);
   if (
     runningNow > 0
     || observed
     || startedWork
     || queued
     || sessionRunStillActive
+    || supervised
   ) {
-    const reason: AnnounceSkip = sessionRunStillActive && runningNow === 0 && !observed && !startedWork && !queued
+    const nothingElse = runningNow === 0 && !observed && !startedWork && !queued;
+    const reason: AnnounceSkip = sessionRunStillActive && nothingElse && !supervised
       ? "session-running"
-      : "background-tasks";
+      : supervised && nothingElse && !sessionRunStillActive
+        ? "supervision-pending"
+        : "background-tasks";
     skipAnnouncement(
       reason,
       sessionId,
       `${sessionId}|${reason}`,
-      `running ${runningNow} (cached ${cachedRunning}, read ${freshRunning ?? "unanswered"}), observed ${observed}, task started ${startedWork}, queued ${queued}, session run active ${sessionRunStillActive}`,
+      `running ${runningNow} (cached ${cachedRunning}, read ${freshRunning ?? "unanswered"}), observed ${observed}, task started ${startedWork}, queued ${queued}, session run active ${sessionRunStillActive}, supervision pending ${supervised}`,
     );
     holdRunEnd(request, env, overrides);
     return { skipped: reason, key: `${sessionId}|${reason}`, sent };
@@ -818,11 +854,19 @@ function holdRunEnd(
   const store = heldStore();
   const existing = store.held.get(request.sessionId);
   const at = env.now();
+  // A prompt the reader sent **after** the held request is a new job: its sentence starts at
+  // this run, not at the older job's start, and its cap clock is its own. The supervision gate
+  // makes this common — a notice kept for a supervised run is replaced when the reader starts
+  // the next task while the coordinator is still working on the previous one.
+  const isNewJob = typeof request.requestedAt === "number"
+    && Number.isFinite(request.requestedAt)
+    && (typeof existing?.request.requestedAt !== "number"
+      || request.requestedAt > existing.request.requestedAt);
   store.held.set(request.sessionId, {
     request,
-    startedAt: existing?.startedAt ?? request.outcome.startedAt ?? null,
+    startedAt: (isNewJob ? null : existing?.startedAt) ?? request.outcome.startedAt ?? null,
     settledAt: at,
-    heldSince: existing?.heldSince ?? at,
+    heldSince: isNewJob ? at : existing?.heldSince ?? at,
     quietTimer: null,
     overrides,
   });
@@ -867,7 +911,11 @@ export async function quietTick(
   const working =
     Math.max(freshRunning ?? 0, env.backgroundTasksRunning(sessionId)) > 0
     || store.running.has(sessionId)
-    || held.request.composerWorkPending === true;
+    || held.request.composerWorkPending === true
+    // The coordinator's loop is conversation work: the notice waits for the follow-up run it
+    // starts, and `DEFERRED_NOTICE_MAX_WAIT_MS` is the cap that never lets a stuck supervisor
+    // swallow it.
+    || env.supervisionWorkPending(sessionId);
   const atTheCap = now - held.heldSince >= DEFERRED_NOTICE_MAX_WAIT_MS;
   if (working && !atTheCap) {
     armQuiet(sessionId, held.overrides);
@@ -911,8 +959,8 @@ export async function noteConversationRunSettled(
   const now = env.now();
   const freshRunning = await env.backgroundTasksFreshCount(sessionId);
   // Something of this conversation is still running — a task the registry says is running now,
-  // a task this very turn started, or a queued prompt that will start the next one: the notice
-  // waits, as it always does.
+  // a task this very turn started, a queued prompt that will start the next one, or supervision
+  // that owes this run a check / follow-up / evaluation: the notice waits, as it always does.
   // A continuation may start while the fresh task-registry read is pending. Do not let the
   // settled wake turn announce the held user task over the top of that newer live run.
   if (
@@ -920,6 +968,7 @@ export async function noteConversationRunSettled(
     || store.running.has(sessionId)
     || end.backgroundWorkStarted === true
     || end.composerWorkPending === true
+    || env.supervisionWorkPending(sessionId)
   ) {
     held.settledAt = now;
     armQuiet(sessionId, held.overrides);
@@ -970,6 +1019,14 @@ export function flushHeldCompletion(sessionId: string): Promise<void> {
     return Promise.resolve();
   }
   const env = resolveEnv(held.overrides);
+  if (env.supervisionWorkPending(sessionId)) {
+    // The coordinator owes this conversation a check, a follow-up, an evaluation or a
+    // continuation, and every one of those starts another run of it — a wrapper teardown is not
+    // the end of the job. Announcing here is the notification that pops out mid-job while the
+    // coordinator revives the conversation to continue. The kept notice and its quiet window
+    // stay armed: the coordinator's run says it at its end, and the cap never swallows it.
+    return Promise.resolve();
+  }
   const request: CompletionAnnounceRequest = {
     ...held.request,
     outcome: {

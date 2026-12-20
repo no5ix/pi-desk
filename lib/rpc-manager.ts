@@ -757,6 +757,16 @@ export class AgentSessionWrapper {
    */
   private agentRunAnnouncesCompletion = true;
   /**
+   * Whether the next run to start was admitted by the **coordinator's** prompt (its follow-up
+   * "Pi Supervisor: …" or its evaluator's verbatim instruction). Such a run is the supervisor's
+   * verification turn: the run it follows was already the conversation's work, and its end
+   * announces nothing on its own — the wake branch's rule, and the fix for the report "the
+   * notification pops out many times for one running session": every supervised completion used
+   * to fire one notification for the worker's first run **and** one for each recovery attempt,
+   * because each coordinator prompt is a `send` and every `send` looked like a fresh task.
+   */
+  private runIsSupervisorContinuation = false;
+  /**
    * When this conversation last asked the server for work — a prompt, a queue, steering, a retry,
    * a command, a fork, a navigation. A request at or after a task's completion means the run that
    * follows is the user's, and its finish is announced like any other.
@@ -1678,8 +1688,14 @@ export class AgentSessionWrapper {
         // says it. A run the app asked for keeps its announcement. A second `agent_start` while a
         // run is already owed is that run continuing (an auto-retry), and keeps its verdict.
         if (!this.agentRunNeedsCompletion) {
-          this.agentRunAnnouncesCompletion = !runWokeByBackgroundTask(this.sessionId, this.localRunRequestedAt);
+          this.agentRunAnnouncesCompletion = !(
+            runWokeByBackgroundTask(this.sessionId, this.localRunRequestedAt)
+            || this.runIsSupervisorContinuation
+          );
         }
+        // Consumed by the run it was armed for: a later `agent_start` (the reader's next prompt,
+        // a queued claim) is the conversation's own work again and announces as usual.
+        this.runIsSupervisorContinuation = false;
         this.agentRunNeedsCompletion = true;
         this.agentRunSettled = false;
         // A run is under way (and a continuation of the one that just settled, or the next
@@ -2895,7 +2911,14 @@ export class AgentSessionWrapper {
       // as user input erased the armed instruction the send itself was carrying, dropped queued
       // blocked escalations and discarded in-flight verdicts — a row forever claiming a delivery
       // that had been taken back by its own sender.
-      if (!(type === "prompt" && isSupervisorContinuationPrompt(this.sessionId, command.message))) {
+      const supervisorContinuation = type === "prompt"
+        && isSupervisorContinuationPrompt(this.sessionId, command.message);
+      // The run this prompt starts is the supervisor's verification turn, not a task of the
+      // reader's: it announces nothing on its own (see `runIsSupervisorContinuation`), and the
+      // notice kept for the worker's first run is delivered when this turn's end quiets the
+      // conversation — one notification for the whole job, at its real end.
+      this.runIsSupervisorContinuation = supervisorContinuation;
+      if (!supervisorContinuation) {
         noteSupervisedUserInput(this.sessionId);
       }
     }

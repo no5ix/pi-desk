@@ -1572,6 +1572,31 @@ announcer's quiet window in the same shape (`docs/agents/background-tasks.md` it
 "is this the end of what the user asked for?". Pinned by the coordinator cases in
 `lib/agent-supervisor.test.mjs`.
 
+**The announcer is quiet while supervision is at work, and a continuation never announces itself.**
+Measured on session 01a29402: the worker's run ended, the check went owed, the notification fired,
+and sixty seconds later the coordinator's recovery prompt ran and its end fired **a second** row for
+the same job — every attempt added one ("the notification usually pop out earlier even if the session
+is still running, and it pop out many times for one running session"). The supervisor's loop *is*
+conversation work: while the coordinator owes a check, has a follow-up on its timer, is mid-delivery,
+sits in the blocked window, has an evaluator running, has an instruction armed, or is reviving a
+closed conversation, **the finished-run notice is kept, not said** — `supervisionWorkPending` in
+`lib/agent-supervisor.ts` (a function on `globalThis`, the evaluator-store shape, so the web process
+reads "no supervision") is consulted by `announceRunEnd`, `quietTick`, `noteConversationRunSettled`
+and `flushHeldCompletion` in `lib/task-completion-server.ts`, skips as `"supervision-pending"`, and
+`DEFERRED_NOTICE_MAX_WAIT_MS` is the cap that never swallows the notice. **A run the coordinator's
+prompt starts announces nothing on its own**: the follow-up ("Pi Supervisor: …") and the evaluator's
+verbatim instruction arrive through the same `send`, and every `send` looked like a fresh task — a new
+`requestedAt`, a new announce key, an announcement per attempt. The wrapper latches
+`runIsSupervisorContinuation` at the send and routes that run to the wake branch at `agent_start`, the
+task-woken turn's rule: the notification is one, spoken at the verified end, spanning the user's
+prompt to the last supervised run. A run that ends **on** the completion marker keeps its immediate
+delivery (`noteSupervisedRunEnd` consumes the marker synchronously, so the gate answers false), a new
+reader prompt during supervision opens its own sentence (`holdRunEnd`'s new-job rule), a wrapper
+teardown mid-supervision leaves the notice for the coordinator's end, and a conversation switched off
+never touches the gate at all (no entry → the probe answers false). Pinned by the supervision cases in
+`lib/task-completion-server.test.mjs`, the probe cases in `lib/agent-supervisor.test.mjs`, and the
+continuation case in `lib/rpc-manager-completion-signals.test.mjs`.
+
 **A marker is decided at the run that printed it, never deferred.** A `[PI_SUPERVISOR_COMPLETE]` or
 `[PI_SUPERVISOR_BLOCKED]` final line is a fact about the run that just ended, stated by that run's own
 last reply, so `evaluateSupervision` reads the marker **before** the at-work, max-wait and `canSend`

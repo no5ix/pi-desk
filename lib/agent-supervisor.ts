@@ -782,6 +782,43 @@ function supervisionStore(): SupervisionStore {
   return created;
 }
 
+/**
+ * The announcer's seam: does this conversation's supervision have work that can still move it?
+ *
+ * A finished run of a supervised conversation is not the end of the conversation while the
+ * coordinator owes a check, schedules a follow-up, arms an evaluator instruction, sends a
+ * continuation, or revives the conversation to run one — each of those starts another run, and a
+ * notification spoken at the run's end is the premature news the user reads mid-job. Measured on
+ * session 01a29402: the worker run ended, the check went owed, the notification fired, sixty
+ * seconds later the coordinator's recovery prompt ran and its end fired the notification again.
+ *
+ * The shape mirrors the evaluator store: a function on `globalThis`, read by name, never a Map.
+ * The module is loaded only in the runtime process (the one that hosts sessions and announces
+ * runs); in a web process the probe is simply absent and the announcer reads "no supervision
+ * work", which is the truth there — the web process announces nothing.
+ *
+ * A run ending on its own completion marker is **not** pending: `noteSupervisedRunEnd` consumes
+ * the marker synchronously and takes the owed record with it, so the gate never delays the
+ * ordinary "the worker said it is done and the coordinator confirmed" notification.
+ */
+export function supervisionWorkPending(sessionId: string): boolean {
+  const entry = supervisionStore().sessions.get(sessionId);
+  if (!entry) return false;
+  return (entry.owed !== null)
+    || (entry.timer !== null)
+    || entry.followUpSending === true
+    || (entry.blockedTimer !== null)
+    || (entry.pendingContinuation !== null)
+    || entry.evaluatorRunning === true
+    || (entry.pendingEvaluations?.length ?? 0) > 0
+    || entry.reviveInFlight === true;
+}
+
+/** The `globalThis` name the announcer looks the probe up under. */
+export const SUPERVISION_WORK_PENDING_KEY = Symbol.for("pi-web:supervision-work-pending");
+
+(globalThis as Record<symbol, unknown>)[SUPERVISION_WORK_PENDING_KEY] = supervisionWorkPending;
+
 /** Registers the conversation, or takes its entry and hands it the host that asked last. */
 function supervise(host: SupervisorHost): SupervisionEntry {
   const store = supervisionStore();
