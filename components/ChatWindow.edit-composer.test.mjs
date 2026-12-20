@@ -143,6 +143,36 @@ test("the editing row publishes its box and the bubble steps out", () => {
   assert.match(source, /editComposerSlot\.scrollIntoView\(\{ block: "center" \}\);/);
 });
 
+test("the row's Cancel and Edit answer the phone's press, not only its click", () => {
+  // The report: on an iPhone, "Edit from here" opens the row's composer and the tap on
+  // Cancel does nothing. Two separate causes, both pinned here.
+  //
+  // 1. The footer's action chips are hover-revealed with `pointer-events: none`, and
+  //    iPhone Safari reports `hover: hover` — `hover: none` never reveals them, so the
+  //    tap passes straight through the Cancel button. `pointer: coarse` is the touch
+  //    device's signal, and an editing row is a standing gesture that must be
+  //    interactive without any hover at all.
+  assert.match(
+    css,
+    /@media \(hover: none\), \(pointer: coarse\) \{\s*\.message-copy-actions,\s*\.user-msg-actions,[\s\S]*?\n\}/,
+    "the row's actions are revealed and pointer-live on every touch device",
+  );
+  const block = css.slice(css.indexOf('/* "Edit from here"'));
+  assert.match(
+    block,
+    /\.message-user\.is-editing \.message-copy-actions,\s*\.message-user\.is-editing \.user-msg-actions \{\s*opacity: 1;\s*pointer-events: auto;/,
+    "the editing row's Cancel stays reachable the moment the row opens, with no hover to earn it",
+  );
+  // 2. iOS Safari can consume the tap that dismisses its keyboard and deliver no click;
+  //    the buttons act at the touch's lift (the reducer is pinned in lib/touch-press.test.mjs).
+  assert.match(messageSource, /const editPress = useTouchPress\(/);
+  assert.match(messageSource, /const cancelPress = useTouchPress\(/);
+  assert.match(messageSource, /\{\.\.\.editPress\}/, "\"Edit from here\" spreads the press props");
+  assert.match(messageSource, /\{\.\.\.cancelPress\}/, "Cancel spreads the press props");
+  assert.doesNotMatch(messageSource, /onClick=\{onCancelEdit\}/,
+    "Cancel no longer answers only the click iOS can swallow");
+});
+
 test("the row lifts its card so the composer's menus stay reachable", () => {
   const block = css.slice(css.indexOf('/* "Edit from here"'));
   assert.match(block, /\.message-user\.is-editing \{\s*position: relative;\s*z-index: 30;/,

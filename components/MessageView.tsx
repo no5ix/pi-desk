@@ -9,6 +9,7 @@ import { copyText } from "@/lib/clipboard";
 import { stripAnsi } from "@/lib/ansi";
 import { useI18n } from "@/hooks/useI18n";
 import { useIsMobile } from "@/hooks/useIsMobile";
+import { useTouchPress } from "@/hooks/useTouchPress";
 import { useDiffViewMode } from "@/hooks/useDiffViewMode";
 import { parseCompactionSummary } from "@/lib/compaction-summary";
 import { formatDurationHms } from "@/lib/completion-notification";
@@ -797,6 +798,13 @@ function UserMessageView({ message, cwd, onOpenFile, entryId, onEditContent, edi
     ? t("i18n.editFromHereRunningTitle")
     : t("i18n.editFromHereTitle");
   const canCancelEdit = !!isEditing && !!onCancelEdit;
+  // The phone answers these at the touch's **lift**, not only at its click: iOS Safari can
+  // consume the tap on a control beside a focused composer in the keyboard's dismissal and
+  // deliver no click at all — the report "I clicked Cancel and it didn't respond". The press
+  // state machine is lib/touch-press.ts; the wiring and the press-time blur are
+  // hooks/useTouchPress.ts (the same release the phone terminal's row takes).
+  const editPress = useTouchPress(canEdit ? () => onEditContent!(editTarget, entryId!) : undefined);
+  const cancelPress = useTouchPress(canCancelEdit ? onCancelEdit : undefined);
 
   const copyContent = () => {
     copyText(copyTarget).then(() => {
@@ -964,7 +972,7 @@ function UserMessageView({ message, cwd, onOpenFile, entryId, onEditContent, edi
             >
               {canEdit && !canCancelEdit && (
                 <button
-                  onClick={() => onEditContent!(editTarget, entryId!)}
+                  {...editPress}
                   title={editTitle}
                   style={{
                     display: "flex", alignItems: "center", gap: 4,
@@ -990,7 +998,7 @@ function UserMessageView({ message, cwd, onOpenFile, entryId, onEditContent, edi
               {canCancelEdit && (
                 <button
                   type="button"
-                  onClick={onCancelEdit}
+                  {...cancelPress}
                   title={t("i18n.cancel")}
                   aria-label={t("i18n.cancel")}
                   style={{

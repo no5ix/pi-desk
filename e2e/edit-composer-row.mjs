@@ -99,7 +99,9 @@ const boxes = (page) => page.evaluate(() => {
 async function runPass({ name, engine, viewport, phone }) {
   const browser = await engine.launch({ headless: true, ...(process.env.PLAYWRIGHT_CHANNEL ? { channel: process.env.PLAYWRIGHT_CHANNEL } : {}) });
   try {
-    const page = await browser.newPage({ viewport });
+    // The phone pass gets real touch events: the Cancel button must answer a tap,
+    // not only a synthesised mouse click.
+    const page = await browser.newPage({ viewport, ...(phone ? { hasTouch: true } : {}) });
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
     await page.goto(`http://127.0.0.1:${port}`);
@@ -185,6 +187,30 @@ async function runPass({ name, engine, viewport, phone }) {
     assert.equal(cancelled.cardInDock, true, `${name}: the conversation's composer was there all along`);
     assert.equal(cancelled.cards, 1, `${name}: one composer after Cancel`);
     assert.equal(cancelled.editing, "", `${name}: the row is no longer the editing row`);
+
+    // The phone's press, as touch events: iOS Safari can consume the tap beside a
+    // focused composer in the keyboard's dismissal and deliver no click, so the row's
+    // Cancel must answer the touch's own lift (the swallowed-click sequence itself is
+    // pinned as a reducer run in lib/touch-press.test.mjs).
+    if (phone) {
+      await page.getByTitle(EDIT_TITLE, { exact: true }).nth(1).tap({ force: true });
+      await page.waitForSelector(".message-edit-composer .chat-composer");
+      await page.locator(".message-edit-composer .chat-input-textarea").fill("fg");
+      await page.locator(".message-user.is-editing")
+        .getByRole("button", { name: "Cancel", exact: true })
+        .tap({ force: true });
+      await page.waitForTimeout(150);
+      const tapped = await boxes(page);
+      assert.equal(tapped.cardInRow, false, `${name}: a tap on Cancel closes the row's card`);
+      assert.equal(tapped.editing, "", `${name}: the tapped Cancel leaves the row a bubble`);
+      assert.equal(tapped.cardInDock, true, `${name}: the tap never takes the dock's composer`);
+      assert.equal(tapped.dockText, AFTER_DRAFT, `${name}: the tap leaves the dock's draft alone`);
+      // The activation's window (TOUCH_ACTIVATION_CLICK_MS in lib/touch-press.ts) keeps the
+      // tap's own synthesized click from acting on a control the commit mounted under it.
+      // The mouse pass below starts after the window closes, as a real reader's next gesture
+      // does — a mouse click inside it is swallowed on purpose.
+      await page.waitForTimeout(850);
+    }
 
     // Send from the row: the rewrite submits once, and the dock's draft is untouched.
     await page.getByTitle(EDIT_TITLE, { exact: true }).nth(1).click({ force: true });

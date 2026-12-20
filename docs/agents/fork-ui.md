@@ -162,6 +162,24 @@ makes the row's box wider than a prose bubble (`min(100%, 720px)`, right-aligned
 lifts the editing row (`z-index: 30`) so its menus paint over the rows below, and drops the wrap's
 centring and bottom gap.
 
+**The row's actions are tappable on a phone, and its buttons answer the touch's lift.** The report
+was "click *Edit from here*, then click *Cancel*, it didn't respond" on an iPhone, and there were
+three separate causes. (1) The footer chips (`.message-copy-actions` / `.user-msg-actions`) are
+hover-revealed with `pointer-events: none` at rest, and iPhone Safari reports `hover: hover` — the
+`hover: none` reveal never applies there, so the tap passed straight through "Cancel". The media
+pair is `(hover: none), (pointer: coarse)`, and the editing row keeps its chips live unconditionally
+(`.message-user.is-editing`): the row's composer losing focus — a tap in the dock's box, a tap on
+the header — must never put that row's own Cancel behind a dead pointer. (2) iOS can consume a tap
+beside a focused composer in the keyboard's dismissal and deliver no click at all, so the Edit and
+Cancel buttons act at the touch's **lift**: `useTouchPress` in `hooks/useTouchPress.ts` wires the
+plain reducer in `lib/touch-press.ts`, and the press blurs the focused field at finger-down — the
+same release the phone terminal's row takes. (3) The lift's activation commits the row (opening an
+edit **mounts** "Cancel" where "Edit from here" stood), and the tap's synthesized click re-hit-tests
+onto that new control — a per-button click suppression let the tap cancel its own opening,
+measured in `e2e/edit-composer-row.mjs`. The suppression is therefore page-wide: every wired control
+swallows clicks while a touch activation is fresh (`TOUCH_ACTIVATION_CLICK_MS`), and every later
+click — mouse, keyboard, a deliberate next tap — acts.
+
 **Why a full composer can live in a scrolling list at all:** the composer's menus are not portalled,
 so they are clipped by the scrollport — and `getVisibleTopBoundary` / `getUpwardMenuMaxHeight` in
 `lib/composer-panel-placement.ts` walk the ancestors that clip and cap an upward menu to the visible

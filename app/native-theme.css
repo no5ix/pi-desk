@@ -9180,7 +9180,12 @@ html.dark {
   pointer-events: auto;
 }
 
-@media (hover: none) {
+/* iPhone Safari reports `hover: hover`, so `hover: none` alone never reveals these
+   on the phone that started the report. `pointer: coarse` is the touch device's own
+   signal: a row the finger has never hovered keeps `pointer-events: none` actions
+   under the first tap — the tap passes through and "Edit from here" / "Cancel"
+   answer nothing. Reveal them wherever there is no hover to earn. */
+@media (hover: none), (pointer: coarse) {
   .message-copy-actions,
   .user-msg-actions,
   .message-copy-action,
@@ -9203,7 +9208,7 @@ html.dark {
   pointer-events: auto !important;
 }
 
-@media (hover: none) {
+@media (hover: none), (pointer: coarse) {
   .message-copy-actions,
   .user-msg-actions,
   .message-copy-action,
@@ -18207,6 +18212,15 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
   width: min(100%, 720px);
   max-width: 100%;
   min-width: 0;
+  pointer-events: auto;
+}
+/* The editing row is a standing gesture: its Cancel and Copy must be reachable the
+   moment the row opens, on a device with no hover to reveal them with. The row's
+   composer losing focus (a tap in the dock's box, a tap on the header) must never
+   put the row's Cancel behind `pointer-events: none` while the reader is reaching for it. */
+.message-user.is-editing .message-copy-actions,
+.message-user.is-editing .user-msg-actions {
+  opacity: 1;
   pointer-events: auto;
 }
 /* The band's centring and its bottom gap are dropped: the card fills the row it is in. */

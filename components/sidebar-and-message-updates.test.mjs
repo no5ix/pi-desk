@@ -28,8 +28,10 @@ test("a running session keeps \"Edit from here\" available on every prompt", () 
     "no run phase and no row position gates the affordance any more");
   assert.doesNotMatch(messageSource, /editBlocked|editFromHereBusyTitle/,
     "the edit is never disabled by a running session, so its busy refusal is gone");
-  assert.match(messageSource, /onClick=\{\(\) => onEditContent!\(editTarget, entryId!\)\}\n\s*title=\{editTitle\}/,
-    "the button is enabled and carries its tip");
+  assert.match(messageSource, /\{\.\.\.editPress\}\n\s*title=\{editTitle\}/,
+    "the button is enabled, answers the touch's lift as well as the click, and carries its tip");
+  assert.match(messageSource, /const editPress = useTouchPress\(canEdit \? \(\) => onEditContent!\(editTarget, entryId!\) : undefined\);/,
+    "and the press is wired to the row's own edit action");
   assert.match(messageSource, /t\("i18n\.editFromHereRunningTitle"\)/,
     "during a run the tip names when the rewrite can land");
 });
