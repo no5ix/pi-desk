@@ -716,28 +716,17 @@ export function WorkspaceUnavailableBanner({ workspace, onRecheck }: { workspace
     <div data-workspace-unavailable={workspace.availability}>
       <ModelNoticeBanner
         tone="error"
+        bordered={false}
         title={t("chat.workspaceUnavailable")}
         body={body}
         action={onRecheck ? (
           <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 6, flexWrap: "wrap" }}>
           <button
             type="button"
+            className="composer-notice-button"
             onClick={onRecheck}
             disabled={checking}
             aria-busy={checking}
-            style={{
-              flexShrink: 0,
-              padding: "2px 8px",
-              border: "var(--hairline) solid color-mix(in srgb, var(--danger) 45%, transparent)",
-              borderRadius: "var(--radius-sm)",
-              background: "transparent",
-              color: "inherit",
-              cursor: checking ? "default" : "pointer",
-              opacity: checking ? 0.6 : 1,
-              fontSize: "var(--fs-micro)",
-              lineHeight: 1.4,
-              whiteSpace: "nowrap",
-            }}
           >
             {checking ? t("chat.workspaceRechecking") : t("chat.workspaceRecheck")}
           </button>

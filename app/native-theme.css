@@ -14578,6 +14578,36 @@ html.native-desktop :is(
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
+/* The plate-sized action of a composer banner (the workspace notice's "Check again"). It wears
+ * the app's danger plate — a solid background, never an outline — because the notice itself
+ * carries no border, and the raised plate is what makes the way out of the notice read as a
+ * button on both themes. */
+.composer-notice-button {
+  flex-shrink: 0;
+  padding: 3px 10px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--danger) 16%, var(--bg-selected));
+  color: inherit;
+  font-family: inherit;
+  font-size: var(--fs-micro);
+  font-weight: var(--fw-semibold);
+  line-height: 1.4;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease-native);
+}
+.composer-notice-button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 26%, var(--bg-selected));
+}
+.composer-notice-button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.composer-notice-button:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
 
 /* ── The composer's attachments, above every box that takes a prompt ─────────────
  * One strip, one picker, one pair of previews, shared by the composer card, the composer a
