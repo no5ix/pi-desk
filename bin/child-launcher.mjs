@@ -10,7 +10,7 @@
  * immutable child profile chosen by the host. Requests cannot supply a profile,
  * shell mode, executable environment, or alternate working-directory root.
  */
-import { spawn, execFileSync, execFile } from "node:child_process";
+import { spawn, execFile } from "node:child_process";
 import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { randomBytes, timingSafeEqual } from "node:crypto";
@@ -145,7 +145,7 @@ function insideRoot(root, target) {
 }
 // `connection` is the per-request lease object from handle(): the spawned
 // executor is bound to it, so lease close / worker death terminate it.
-function launchSessionExecutor(socket, message, connection) {
+async function launchSessionExecutor(socket, message, connection) {
   const sessionId = message.sessionId;
   if (!isSafeSessionId(sessionId)) {
     writeFrame(socket, { type: "error", message: "invalid session id for executor launch" });
@@ -202,8 +202,8 @@ function launchSessionExecutor(socket, message, connection) {
   // session-id-only socket path lets the old generation unlink the new generation's endpoint.
   const generation = randomBytes(8).toString("hex");
   const execSocket = path.join(canonicalScratchRoot, "sock", "sess-" + sessionId + "-" + generation + ".sock");
-  const gitBinaryPaths = resolveGitBinaryPaths();
-  const gitExecutablePath = resolveGitExecutablePath();
+  const gitExecutablePath = await resolveGitExecutablePath();
+  const gitBinaryPaths = await resolveGitBinaryPaths(gitExecutablePath);
   const profilePath = path.join(canonicalChildProfileDir, "session-" + sessionId + "-" + generation + ".sb");
   const gitProfilePath = path.join(canonicalChildProfileDir, "session-git-" + sessionId + "-" + generation + ".sb");
   const tokenPath = path.join(canonicalChildProfileDir, "session-token-" + sessionId + ".json");
@@ -225,8 +225,8 @@ function launchSessionExecutor(socket, message, connection) {
     writeFileSync(profilePath, profileText, { encoding: "utf8", mode: 0o400, flag: "wx" });
     checkProfileSyntax(profilePath);
     let gitProfileText = profileText;
-    const gitCommonDir = resolveSessionGitCommonDir(context.workspace) ?? path.join(context.workspace, ".git");
-    gitProfileText += buildSessionGitSeatbeltLayer(context, gitCommonDir, { gitBinaryPaths: resolveGitBrokerBinaryPaths(gitExecutablePath) });
+    const gitCommonDir = await resolveSessionGitCommonDir(context.workspace, gitExecutablePath) ?? path.join(context.workspace, ".git");
+    gitProfileText += buildSessionGitSeatbeltLayer(context, gitCommonDir, { gitBinaryPaths: await resolveGitBrokerBinaryPaths(gitExecutablePath) });
     writeFileSync(gitProfilePath, gitProfileText, { encoding: "utf8", mode: 0o400, flag: "wx" });
     checkProfileSyntax(gitProfilePath);
   } catch (error) {
@@ -319,7 +319,7 @@ function launchSessionExecutor(socket, message, connection) {
     tempDir,
     gitSocketPath,
     gitToken,
-    gitIdentity: readSafeGlobalGitIdentity(),
+    gitIdentity: await readSafeGlobalGitIdentity(),
     gitServer: null,
     roots: [...context.projectRoots],
     workspace: context.workspace,
@@ -411,135 +411,15 @@ function launchSessionExecutor(socket, message, connection) {
     if (existsSync(execSocket)) { try { unlinkSync(execSocket); } catch {} }
   });
 }
-function resolveGitExecPath() {
-  try {
-    return realpathSync(execFileSync("/usr/bin/git", ["--exec-path"], {
-      encoding: "utf8", stdio: "pipe", timeout: 5000,
-      env: { PATH: "/usr/bin:/bin:/usr/sbin:/sbin", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" },
-    }).trim());
-  } catch {
-    return null;
-  }
-}
-
-function resolveGitBinaryPaths() {
-  const paths = new Set(["/usr/bin/git", canonicalPath("/usr/bin/git")]);
-  for (const entry of (process.env.PATH || "").split(path.delimiter)) {
-    if (!entry) continue;
-    const candidate = path.resolve(entry, "git");
-    if (candidate === path.join(BIN_DIR, "git") || !existsSync(candidate)) continue;
-    paths.add(candidate);
-    try { paths.add(realpathSync(candidate)); } catch {}
-  }
-  const execPath = resolveGitExecPath();
-  if (execPath) {
-    for (const name of [
-      "git-remote-http","git-remote-https","git-remote-ext","git-remote-ftp","git-remote-ssh",
-      "git-upload-pack","git-receive-pack","git-send-pack","git-index-pack","git-pack-objects",
-      "git-unpack-objects","git-fast-import","git-fast-export",
-    ]) {
-      const candidate = path.join(execPath, name);
-      if (!existsSync(candidate)) continue;
-      paths.add(candidate);
-      try { paths.add(realpathSync(candidate)); } catch {}
-    }
-  }
-  return [...paths];
-}
-
-function resolveGitExecutablePath() {
-  // On macOS /usr/bin/git is an xcrun dispatch stub. Under Seatbelt it may
-  // need to create xcrun's cache and re-exec the selected developer-tools Git,
-  // so resolve the real tool before entering the sandbox and execute it
-  // directly from the broker profile.
-  try {
-    const selected = execFileSync("/usr/bin/xcrun", ["--find", "git"], {
-      encoding: "utf8", stdio: "pipe", timeout: 5000,
-      env: {
-        PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
-        ...(process.env.DEVELOPER_DIR ? { DEVELOPER_DIR: process.env.DEVELOPER_DIR } : {}),
-      },
-    }).trim();
-    if (selected && path.isAbsolute(selected) && existsSync(selected)) return realpathSync(selected);
-  } catch {}
-  return canonicalPath("/usr/bin/git");
-}
-
-function resolveGitBrokerBinaryPaths(gitExecutablePath = resolveGitExecutablePath()) {
-  const paths = new Set([gitExecutablePath, canonicalPath(gitExecutablePath)]);
-  const execPath = resolveGitExecPath();
-  if (execPath) {
-    for (const name of ["git-remote-http","git-remote-https"]) {
-      const candidate = path.join(execPath, name);
-      if (!existsSync(candidate)) continue;
-      paths.add(candidate);
-      try { paths.add(realpathSync(candidate)); } catch {}
-    }
-  }
-  return [...paths];
-}
-
-function resolveSessionGitCommonDir(workspace) {
-  let topLevel;
-  try {
-    topLevel = realpathSync(execFileSync("/usr/bin/git", ["-C", workspace, "rev-parse", "--show-toplevel"], {
-      encoding: "utf8", stdio: "pipe", timeout: 5000,
-      env: { PATH: process.env.PATH || "/usr/bin:/bin:/usr/sbin:/sbin", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" },
-    }).trim());
-  } catch (error) {
-    if (error?.status === 128) return null; // A non-Git workspace may still run git init.
-    throw error;
-  }
-  if (topLevel !== workspace) throw new Error("session Git workspace must be the repository worktree root");
-  const commonDir = realpathSync(execFileSync("/usr/bin/git", ["-C", workspace, "rev-parse", "--path-format=absolute", "--git-common-dir"], {
-    encoding: "utf8", stdio: "pipe", timeout: 5000,
-    env: { PATH: process.env.PATH || "/usr/bin:/bin:/usr/sbin:/sbin", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" },
-  }).trim());
-  const listing = execFileSync("/usr/bin/git", ["-C", workspace, "worktree", "list", "--porcelain"], {
-    encoding: "utf8", stdio: "pipe", timeout: 5000,
-    env: { PATH: process.env.PATH || "/usr/bin:/bin:/usr/sbin:/sbin", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" },
-  });
-  const registered = [...listing.matchAll(/^worktree (.+)$/gm)].some((match) => {
-    try { return realpathSync(match[1].trim()) === workspace; } catch { return false; }
-  });
-  if (!registered) throw new Error("session workspace is not a registered Git worktree");
-  return commonDir;
-}
-
-function readSafeGlobalGitIdentity() {
-  const read = (key) => {
-    try {
-      const value = execFileSync("/usr/bin/git", ["config", "--global", "--no-includes", "--get", key], {
-        encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 3000,
-        env: {
-          HOME: process.env.HOME || "",
-          XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME || "",
-          PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
-          GIT_CONFIG_NOSYSTEM: "1",
-        },
-      }).trim();
-      return value || null;
-    } catch { return null; }
-  };
-  return { name: read("user.name"), email: read("user.email") };
-}
-
-function assertSafeGitConfiguration(cwd) {
-  let names = "";
-  try {
-    names = execFileSync("/usr/bin/git", ["-C", cwd, "config", "--local", "--no-includes", "--name-only", "--list"], {
-      encoding: "utf8", stdio: "pipe", timeout: 5000, maxBuffer: 1024 * 1024,
-      env: { PATH: process.env.PATH || "/usr/bin:/bin:/usr/sbin:/sbin", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" },
-    });
-  } catch (error) {
-    if (error?.status === 128) return new Set(); // git init in a not-yet-repository workspace
-    throw new Error("cannot inspect repository Git configuration: " + (error instanceof Error ? error.message : String(error)));
-  }
-  const unsafe = /^(?:alias\.|filter\.|include\.|includeif\.|core\.(?:hookspath|sshcommand|fsmonitor|attributesfile|pager|editor|askpass|worktree)|extensions\.worktreeconfig|diff\..*\.(?:command|external|textconv)|difftool\..*\.cmd|merge\..*\.driver|merge\.default|pull\.(?:twohead|octopus)|mergetool\..*\.cmd|credential\.helper|protocol\.ext\.allow|remote\..*\.vcs|submodule\..*\.update|gpg\.(?:program|format))$/i;
-  const key = names.split(/\r?\n/).map((value) => value.trim()).find((value) => unsafe.test(value));
-  if (key) throw new Error("pi-desk Git policy: repository config contains a blocked executable setting: " + key);
-  return new Set(names.split(/\r?\n/).map((value) => value.trim().toLowerCase()).filter(Boolean));
-}
+function execFileAsync(file,args,options={}){return new Promise((resolve,reject)=>execFile(file,args,options,(error,stdout,stderr)=>{if(error){if(typeof error.code==="number")error.status=error.code;error.stdout=stdout;error.stderr=stderr;reject(error)}else resolve({stdout:String(stdout??""),stderr:String(stderr??"")})}))}
+const HOST_GIT_ENV=Object.freeze({PATH:"/usr/bin:/bin:/usr/sbin:/sbin",GIT_CONFIG_NOSYSTEM:"1",GIT_CONFIG_GLOBAL:"/dev/null",GIT_CONFIG_SYSTEM:"/dev/null",GIT_TERMINAL_PROMPT:"0",GIT_OPTIONAL_LOCKS:"0"});
+async function resolveGitExecPath(git="/usr/bin/git"){try{return realpathSync((await execFileAsync(git,["--exec-path"],{encoding:"utf8",stdio:"pipe",timeout:5000,maxBuffer:65536,env:HOST_GIT_ENV})).stdout.trim())}catch{return null}}
+async function resolveGitBinaryPaths(git){const paths=new Set(["/usr/bin/git",canonicalPath("/usr/bin/git"),git,canonicalPath(git)]),dir=await resolveGitExecPath(git);if(dir)for(const n of ["git-remote-http","git-remote-https","git-remote-ext","git-remote-ftp","git-remote-ssh","git-upload-pack","git-receive-pack","git-send-pack","git-index-pack","git-pack-objects","git-unpack-objects","git-fast-import","git-fast-export"]){const p=path.join(dir,n);if(existsSync(p)){paths.add(p);try{paths.add(realpathSync(p))}catch{}}}return[...paths]}
+async function resolveGitExecutablePath(){try{const{stdout}=await execFileAsync("/usr/bin/xcrun",["--find","git"],{encoding:"utf8",stdio:"pipe",timeout:5000,maxBuffer:65536,env:{PATH:HOST_GIT_ENV.PATH,...(process.env.DEVELOPER_DIR?{DEVELOPER_DIR:process.env.DEVELOPER_DIR}:{})}});const p=stdout.trim();if(p&&path.isAbsolute(p)&&existsSync(p))return realpathSync(p)}catch{}return canonicalPath("/usr/bin/git")}
+async function resolveGitBrokerBinaryPaths(git){const paths=new Set([git,canonicalPath(git)]),dir=await resolveGitExecPath(git);if(dir)for(const n of["git-remote-http","git-remote-https"]){const p=path.join(dir,n);if(existsSync(p)){paths.add(p);try{paths.add(realpathSync(p))}catch{}}}return[...paths]}
+async function resolveSessionGitCommonDir(workspace,git="/usr/bin/git"){const run=args=>execFileAsync(git,args,{cwd:workspace,encoding:"utf8",stdio:"pipe",timeout:5000,maxBuffer:1048576,env:HOST_GIT_ENV});let top;try{top=realpathSync((await run(["-C",workspace,"rev-parse","--show-toplevel"])).stdout.trim())}catch(e){if(e?.status===128)return null;throw e}if(top!==workspace)throw Error("session Git workspace must be the repository worktree root");const common=realpathSync((await run(["-C",workspace,"rev-parse","--path-format=absolute","--git-common-dir"])).stdout.trim()),listing=(await run(["-C",workspace,"worktree","list","--porcelain"])).stdout;if(![...listing.matchAll(/^worktree (.+)$/gm)].some(m=>{try{return realpathSync(m[1].trim())===workspace}catch{return false}}))throw Error("session workspace is not a registered Git worktree");return common}
+async function readSafeGlobalGitIdentity(){const read=async key=>{try{return(await execFileAsync("/usr/bin/git",["config","--global","--no-includes","--get",key],{encoding:"utf8",stdio:["ignore","pipe","ignore"],timeout:3000,maxBuffer:65536,env:{HOME:process.env.HOME||"",XDG_CONFIG_HOME:process.env.XDG_CONFIG_HOME||"",PATH:HOST_GIT_ENV.PATH,GIT_CONFIG_NOSYSTEM:"1",GIT_CONFIG_SYSTEM:"/dev/null"}})).stdout.trim()||null}catch{return null}};const[name,email]=await Promise.all([read("user.name"),read("user.email")]);return{name,email}}
+async function assertSafeGitConfiguration(cwd,git="/usr/bin/git"){let names="";try{names=(await execFileAsync(git,["-C",cwd,"config","--local","--no-includes","--name-only","--list"],{encoding:"utf8",stdio:"pipe",timeout:5000,maxBuffer:1048576,env:HOST_GIT_ENV})).stdout}catch(e){if(e?.status===128)return new Set();throw Error("cannot inspect repository Git configuration: "+(e instanceof Error?e.message:String(e)))}const unsafe=/^(?:alias\.|filter\.|include\.|includeif\.|core\.(?:hookspath|sshcommand|fsmonitor|attributesfile|pager|editor|askpass|worktree)|extensions\.worktreeconfig|diff\..*\.(?:command|external|textconv)|difftool\..*\.cmd|merge\..*\.driver|merge\.default|pull\.(?:twohead|octopus)|mergetool\..*\.cmd|credential\.helper|protocol\.ext\.allow|remote\..*\.vcs|submodule\..*\.update|gpg\.(?:program|format))$/i;const keys=names.split(/\r?\n/).map(v=>v.trim()).filter(Boolean),bad=keys.find(k=>unsafe.test(k));if(bad)throw Error("pi-desk Git policy: repository config contains a blocked executable setting: "+bad);return new Set(keys.map(k=>k.toLowerCase()))}
 
 async function launchSessionGitCommand(socket, message, connection, session) {
   const policy = validateGitCommand(message.args);
@@ -561,7 +441,7 @@ async function launchSessionGitCommand(socket, message, connection, session) {
   }
   let localConfigKeys;
   try {
-    localConfigKeys = assertSafeGitConfiguration(cwd);
+    localConfigKeys = await assertSafeGitConfiguration(cwd, session.gitExecutablePath || "/usr/bin/git");
   } catch (error) {
     writeFrame(socket, { type: "error", message: error instanceof Error ? error.message : String(error) });
     socket.end();
@@ -686,116 +566,19 @@ async function launchSessionGitCommand(socket, message, connection, session) {
   });
 }
 
-function launchSessionWorktreeOperation(socket, message, connection) {
-  const session = sessionsByCapability.get(typeof message.sessionCapability === "string" ? message.sessionCapability : "");
-  if (!session) { writeFrame(socket, { type: "error", message: "unauthorized session worktree capability" }); socket.end(); return; }
-  let repoRoot, baseDir;
-  try {
-    const workspace = realpathSync(session.workspace);
-    const commonDir = realpathSync(execFileSync("git", ["-C", workspace, "rev-parse", "--path-format=absolute", "--git-common-dir"], {
-      encoding: "utf8", stdio: "pipe", timeout: 5000,
-    }).trim());
-    // Match lib/worktree.ts:getRepoRoot(): linked checkouts share the main
-    // repository's common git dir, while a bare clone is its own repo root.
-    const commonParent = path.dirname(commonDir);
-    repoRoot = path.basename(commonDir) === ".git" ? commonParent : commonDir;
-    try {
-      const gitFile = readFileSync(path.join(commonParent, ".git"), "utf8");
-      const match = /^gitdir:\s*(.+?)\s*$/m.exec(gitFile);
-      if (match && realpathSync(path.resolve(commonParent, match[1])) === commonDir) repoRoot = commonParent;
-    } catch {}
-    repoRoot = realpathSync(repoRoot);
-    const suffix = process.env.PI_WEB_WORKTREE_BASE_SUFFIX?.trim() || "-worktrees";
-    if (!suffix || path.basename(suffix) !== suffix || suffix.includes("..")) throw new Error("invalid managed worktree base suffix");
-    baseDir = path.resolve(repoRoot + suffix);
-  } catch (error) {
-    writeFrame(socket, { type: "error", message: "cannot resolve session repository: " + (error instanceof Error ? error.message : String(error)) }); socket.end(); return;
-  }
-  let args, result, realTarget;
-  if (message.type === "worktree-create") {
-    const branch = message.branch;
-    if (typeof branch !== "string" || !/^pi-web-agent-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(branch)) {
-      writeFrame(socket, { type: "error", message: "invalid generated subagent worktree branch" }); socket.end(); return;
-    }
-    const target = path.join(baseDir, branch);
-    try {
-      try {
-        const baseStat = lstatSync(baseDir);
-        if (baseStat.isSymbolicLink() || !baseStat.isDirectory()) throw new Error("managed worktree base is not a real directory");
-      } catch (error) {
-        if (error?.code !== "ENOENT") throw error;
-        mkdirSync(baseDir, { recursive: true, mode: 0o700 });
-      }
-      try { lstatSync(target); throw new Error("worktree destination already exists"); } catch (error) {
-        if (error?.code !== "ENOENT") throw error;
-      }
-      try {
-        execFileSync("git", ["-C", repoRoot, "show-ref", "--verify", "--quiet", "refs/heads/" + branch], { stdio: "ignore", timeout: 5000 });
-        throw new Error("subagent worktree branch already exists");
-      } catch (error) {
-        if (error?.message === "subagent worktree branch already exists" || error?.status === 0) throw error;
-      }
-    } catch (error) {
-      writeFrame(socket, { type: "error", message: error instanceof Error ? error.message : String(error) }); socket.end(); return;
-    }
-    args = ["-C", repoRoot, "worktree", "add", "-b", branch, "--", target];
-    result = () => ({ path: realpathSync(target), branch });
-  } else if (message.type === "worktree-remove") {
-    if (typeof message.path !== "string" || !path.isAbsolute(message.path)) {
-      writeFrame(socket, { type: "error", message: "worktree removal requires an absolute path" }); socket.end(); return;
-    }
-    const target = path.resolve(message.path);
-    const relative = path.relative(baseDir, target);
-    if (!relative || relative.startsWith("..") || path.isAbsolute(relative) || path.dirname(relative) !== "."
-      || !/^pi-web-agent-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(path.basename(target))) {
-      writeFrame(socket, { type: "error", message: "refusing path outside managed subagent worktrees" }); socket.end(); return;
-    }
-    let registered = false;
-    try {
-      const targetStat = lstatSync(target);
-      if (targetStat.isSymbolicLink() || !targetStat.isDirectory()) throw new Error("worktree target is not a real directory");
-      const realBase = realpathSync(baseDir);
-      realTarget = realpathSync(target);
-      const realRelative = path.relative(realBase, realTarget);
-      if (!realRelative || realRelative.startsWith("..") || path.isAbsolute(realRelative) || path.dirname(realRelative) !== ".") {
-        throw new Error("worktree target resolves outside managed worktree directory");
-      }
-      if (!session.worktrees.has(realTarget)) {
-        throw new Error("worktree is not owned by this session capability");
-      }
-      const listing = execFileSync("git", ["-C", repoRoot, "worktree", "list", "--porcelain"], { encoding: "utf8", stdio: "pipe", timeout: 5000 });
-      registered = [...listing.matchAll(/^worktree (.+)$/gm)].some((m) => { try { return realpathSync(m[1].trim()) === realTarget; } catch { return false; } });
-    } catch (error) {
-      if (error instanceof Error && /worktree target|worktree is not owned/.test(error.message)) {
-        writeFrame(socket, { type: "error", message: error.message }); socket.end(); return;
-      }
-    }
-    if (!registered) { writeFrame(socket, { type: "error", message: "target is not a registered subagent worktree" }); socket.end(); return; }
-    args = ["-C", repoRoot, "worktree", "remove", "--", target];
-    result = () => ({ removed: true, path: target });
-  } else { writeFrame(socket, { type: "error", message: "unsupported worktree operation" }); socket.end(); return; }
-
-  const child = spawn("git", args, { cwd: repoRoot, env: process.env, detached: true, shell: false, windowsHide: true, stdio: ["ignore", "ignore", "pipe"] });
-  let stderr = "";
-  child.stderr?.on("data", (chunk) => { stderr = (stderr + String(chunk)).slice(-16384); });
-  connection.adopt(child);
-  active.add(child);
-  connection.onExit((code, signal) => {
-    active.delete(child);
-    if (code === 0) {
-      try {
-        const value = result();
-        if (message.type === "worktree-create") session.worktrees.add(realpathSync(value.path));
-        else if (message.type === "worktree-remove" && realTarget) session.worktrees.delete(realTarget);
-        writeFrame(socket, { type: "worktree-result", result: value });
-      } catch (error) {
-        writeFrame(socket, { type: "error", message: "worktree verification failed: " + (error instanceof Error ? error.message : String(error)) });
-      }
-    } else writeFrame(socket, { type: "error", message: stderr.trim() || ("Git worktree operation failed" + (signal ? " (" + signal + ")" : "")) });
-  });
-  child.once("error", (error) => writeFrame(socket, { type: "error", message: "cannot start Git worktree operation: " + error.message }));
+async function launchSessionWorktreeOperation(socket,message,connection){
+ const session=sessionsByCapability.get(typeof message.sessionCapability==="string"?message.sessionCapability:"");
+ if(!session||sessionsById.get(session.id)!==session.capability||sessionsByCapability.get(session.capability)!==session){writeFrame(socket,{type:"error",message:"unauthorized session worktree capability"});socket.end();return}
+ const git=session.gitExecutablePath;if(typeof git!=="string"||!path.isAbsolute(git)){writeFrame(socket,{type:"error",message:"session Git executable is not trusted"});socket.end();return}
+ let repoRoot,baseDir;
+ try{const workspace=realpathSync(session.workspace);if(workspace!==session.workspace)throw Error("session workspace changed after registration");const common=await resolveSessionGitCommonDir(workspace,git);if(!common)throw Error("session workspace is not a Git repository");const parent=path.dirname(common);repoRoot=path.basename(common)===".git"?parent:common;try{const txt=readFileSync(path.join(parent,".git"),"utf8"),m=/^gitdir:\s*(.+?)\s*$/m.exec(txt);if(m&&realpathSync(path.resolve(parent,m[1]))===common)repoRoot=parent}catch{}repoRoot=realpathSync(repoRoot);const suffix=process.env.PI_WEB_WORKTREE_BASE_SUFFIX?.trim()||"-worktrees";if(!suffix||path.basename(suffix)!==suffix||suffix.includes(".."))throw Error("invalid managed worktree base suffix");baseDir=path.resolve(repoRoot+suffix);await assertSafeGitConfiguration(repoRoot,git)}catch(e){writeFrame(socket,{type:"error",message:"cannot resolve session repository: "+(e instanceof Error?e.message:String(e))});socket.end();return}
+ let args,result,realTarget;
+ if(message.type==="worktree-create"){const branch=message.branch;if(typeof branch!=="string"||!/^pi-web-agent-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(branch)){writeFrame(socket,{type:"error",message:"invalid generated subagent worktree branch"});socket.end();return}const target=path.join(baseDir,branch);try{try{const st=lstatSync(baseDir);if(st.isSymbolicLink()||!st.isDirectory()||(typeof process.getuid==="function"&&st.uid!==process.getuid())||(st.mode&0o077)!==0)throw Error("managed worktree base ownership or permissions are invalid")}catch(e){if(e?.code!=="ENOENT")throw e;mkdirSync(baseDir,{recursive:true,mode:0o700});const st=lstatSync(baseDir);if(st.isSymbolicLink()||!st.isDirectory()||(typeof process.getuid==="function"&&st.uid!==process.getuid())||(st.mode&0o077)!==0)throw Error("managed worktree base ownership or permissions are invalid")}try{lstatSync(target);throw Error("worktree destination already exists")}catch(e){if(e?.code!=="ENOENT")throw e}try{await execFileAsync(git,["-C",repoRoot,"show-ref","--verify","--quiet","refs/heads/"+branch],{cwd:repoRoot,stdio:"ignore",timeout:5000,env:HOST_GIT_ENV});throw Error("subagent worktree branch already exists")}catch(e){if(e?.message==="subagent worktree branch already exists"||e?.status!==1)throw e}}catch(e){writeFrame(socket,{type:"error",message:e instanceof Error?e.message:String(e)});socket.end();return}args=["-C",repoRoot,"worktree","add","-b",branch,"--",target];result=()=>({path:realpathSync(target),branch})}
+ else if(message.type==="worktree-remove"){if(typeof message.path!=="string"||!path.isAbsolute(message.path)){writeFrame(socket,{type:"error",message:"worktree removal requires an absolute path"});socket.end();return}const target=path.resolve(message.path),rel=path.relative(baseDir,target);if(!rel||rel.startsWith("..")||path.isAbsolute(rel)||path.dirname(rel)!=="."||!/^pi-web-agent-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(path.basename(target))){writeFrame(socket,{type:"error",message:"refusing path outside managed subagent worktrees"});socket.end();return}let registered=false;try{const st=lstatSync(target);if(st.isSymbolicLink()||!st.isDirectory()||(typeof process.getuid==="function"&&st.uid!==process.getuid()))throw Error("worktree target is not an owned real directory");const rb=realpathSync(baseDir);if(rb!==baseDir)throw Error("managed worktree base changed after validation");realTarget=realpathSync(target);const rr=path.relative(rb,realTarget);if(!rr||rr.startsWith("..")||path.isAbsolute(rr)||path.dirname(rr)!=="."||!session.worktrees.has(realTarget))throw Error("worktree is not owned by this session capability");const listing=(await execFileAsync(git,["-C",repoRoot,"worktree","list","--porcelain"],{cwd:repoRoot,encoding:"utf8",stdio:"pipe",timeout:5000,maxBuffer:1048576,env:HOST_GIT_ENV})).stdout;registered=[...listing.matchAll(/^worktree (.+)$/gm)].some(m=>{try{return realpathSync(m[1].trim())===realTarget}catch{return false}})}catch(e){writeFrame(socket,{type:"error",message:e instanceof Error?e.message:String(e)});socket.end();return}if(!registered){writeFrame(socket,{type:"error",message:"target is not a registered subagent worktree"});socket.end();return}args=["-C",repoRoot,"worktree","remove","--",target];result=()=>({removed:true,path:target})}
+ else{writeFrame(socket,{type:"error",message:"unsupported worktree operation"});socket.end();return}
+ const env={PATH:path.dirname(git)+":/usr/bin:/bin:/usr/sbin:/sbin",HOME:session.tempDir,TMPDIR:session.tempDir,TMP:session.tempDir,TEMP:session.tempDir,LANG:"C",GIT_CONFIG_NOSYSTEM:"1",GIT_CONFIG_GLOBAL:"/dev/null",GIT_CONFIG_SYSTEM:"/dev/null",GIT_TERMINAL_PROMPT:"0",GIT_OPTIONAL_LOCKS:"0",GIT_PAGER:"cat",PAGER:"cat",GIT_CONFIG_COUNT:"3",GIT_CONFIG_KEY_0:"core.hooksPath",GIT_CONFIG_VALUE_0:"/dev/null",GIT_CONFIG_KEY_1:"core.fsmonitor",GIT_CONFIG_VALUE_1:"false",GIT_CONFIG_KEY_2:"protocol.ext.allow",GIT_CONFIG_VALUE_2:"never"};
+ const child=spawn(git,args,{cwd:repoRoot,env,detached:true,shell:false,windowsHide:true,stdio:["ignore","ignore","pipe"]});let stderr="";child.stderr?.on("data",c=>{stderr=(stderr+String(c)).slice(-16384)});connection.adopt(child);active.add(child);connection.onExit((code,signal)=>{active.delete(child);if(code===0){try{const value=result();if(message.type==="worktree-create")session.worktrees.add(realpathSync(value.path));else if(realTarget)session.worktrees.delete(realTarget);writeFrame(socket,{type:"worktree-result",result:value})}catch(e){writeFrame(socket,{type:"error",message:"worktree verification failed: "+(e instanceof Error?e.message:String(e))})}}else writeFrame(socket,{type:"error",message:stderr.trim()||("Git worktree operation failed"+(signal?" ("+signal+")":""))})});child.once("error",e=>writeFrame(socket,{type:"error",message:"cannot start Git worktree operation: "+e.message}))
 }
-
 function cleanSessionTemp(socket, message) {
   if (typeof message.dir !== "string") {
     writeFrame(socket, { type: "error", message: "temp cleanup requires a directory" });
@@ -1098,7 +881,7 @@ function handle(socket, gitSession = null) {
           continue;
         }
         if (message.type === "executor") {
-          launchSessionExecutor(socket, message, connection);
+          launchSessionExecutor(socket, message, connection).catch(error=>{writeFrame(socket,{type:"error",message:"session executor launch failed: "+(error instanceof Error?error.message:String(error))});socket.end()});
           continue;
         }
         if (message.type === "broker-refresh") {
@@ -1110,7 +893,7 @@ function handle(socket, gitSession = null) {
           return;
         }
         if (message.type === "worktree-create" || message.type === "worktree-remove") {
-          launchSessionWorktreeOperation(socket, message, connection);
+          launchSessionWorktreeOperation(socket,message,connection).catch(error=>{writeFrame(socket,{type:"error",message:"worktree operation failed: "+(error instanceof Error?error.message:String(error))});socket.end()});
           continue;
         }
         if (message.type === "temp-cleanup") {
