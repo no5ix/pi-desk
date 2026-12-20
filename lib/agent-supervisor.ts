@@ -1776,6 +1776,7 @@ function evaluateSupervisionOwed(
   if (supervisorMarker(owed.outcome, text)) {
     // The marker is consumed by this checkpoint, so no later checkpoint judges the same reply twice.
     entry.owed = null;
+    cancelWorkWait(entry);
     const decision = decideSupervision(host.sessionId, owed.outcome, text, env.maxAttempts());
     if (decision.kind === "complete") {
       entry.evaluatorAttempts = 0;
@@ -2632,13 +2633,9 @@ async function deliverEvaluatorInstruction(
 }
 
 /**
- * Retry a follow-up that has already reached its due time but could not be delivered.
- *
- * The first delay remains the reader's configured "Worker finishes a turn" threshold. Once it expires,
- * the check is ready: a quiet event delivers it immediately, and a bounded retry catches sessions whose
- * wrapper becomes sendable without producing another quiet event (for example, a dialog or wrapper
- * transition). The retry always resolves the current host from the supervision entry, never the wrapper
- * captured when the original turn ended.
+ * Retry a follow-up whose asynchronous delivery was rejected, or a due check whose closed wrapper
+ * could not be revived. Active background work does not use this retry: its lifecycle events own the
+ * next checkpoint, and a separate one-shot work deadline enforces maxWaitMs.
  */
 const SUPERVISOR_FOLLOW_UP_RETRY_MS = 5_000;
 
