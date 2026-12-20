@@ -16,7 +16,8 @@
  * operations, so tool semantics (truncation, line numbers, encoding, ripgrep
  * search, patch application) match pi exactly. The RPC surface is fixed:
  *
- *   {op:'hello', token}                      authenticate the connection
+ *   {op:'hello', token, lease?}              authenticate the connection; `lease: true`
+ *                                            claims the executor's single lease
  *   {op:'tool', id, tool, args, cwd, opts}   run one built-in fs tool
  *   {op:'bash', id, command, cwd, env, timeout}  run a shell command, streaming
  *   {op:'bash.kill', id}                     abort one bash run (kills the tree)
@@ -34,6 +35,12 @@
  *    string is the bash command, exactly as pi's own bash tool spawns it.
  *  - On owner death, lease close, or signal, every live process tree is killed
  *    and the process exits; other sessions' executors are untouched.
+ *  - Retirement is explicit: the registry's `lease: true` connection is the
+ *    liveness signal, and only its close means "this generation is retired".
+ *    Any other authenticated connection is work traffic - closing one is a
+ *    client disconnect and must never retire a live executor, tear down its
+ *    process group, or let the launcher unlink the profile the session is
+ *    still running under.
  */
 import { spawnSync } from "node:child_process";
 import { chmodSync, closeSync, existsSync, readFileSync, unlinkSync } from "node:fs";
@@ -104,7 +111,11 @@ const active = {
   bash: new Map(),  // id -> { controller }
 };
 let shuttingDown = false;
-const connections = new Set();
+// The registry's lease: exactly one authenticated connection that declared
+// `lease: true` at hello. Its close is the runtime's retirement signal.
+// Every other authenticated connection is work traffic and never retires
+// the executor; a second lease claim over a live lease is refused.
+let leaseSocket = null;
 
 function authorizeToken(candidate) {
   if (typeof candidate !== "string") return false;
@@ -114,13 +125,15 @@ function authorizeToken(candidate) {
 }
 
 function handle(socket) {
-  connections.add(socket);
   let authenticated = false;
   const finish = () => {
-    connections.delete(socket);
-    // The registry holds exactly one long-lived lease connection: when the last
-    // connection closes, the owning runtime is gone and this executor retires.
-    if (connections.size === 0) shutdown("lease closed");
+    // Only the lease carries retirement. Closing a non-lease connection (an
+    // extra RPC client that connects, works, and disconnects) leaves a live
+    // executor and its launcher-owned profile untouched.
+    if (socket === leaseSocket) {
+      leaseSocket = null;
+      shutdown("lease closed");
+    }
   };
   socket.on("close", finish);
   socket.on("error", () => {});
@@ -138,7 +151,19 @@ function handle(socket) {
         return;
       }
       authenticated = true;
-      socket.write(encodeFrame({ type: "ready", tools: SESSION_TOOLS }));
+      if (message.lease === true && leaseSocket !== socket) {
+        if (leaseSocket) {
+          // Exactly one lease per executor. The registry opens one RPC
+          // connection per executor, so a second claim is a client bug; refuse
+          // it loudly rather than let it hand the retirement signal to a
+          // throwaway connection.
+          socket.write(encodeFrame({ type: "error", message: "the session executor already has a lease connection" }));
+          socket.end();
+          return;
+        }
+        leaseSocket = socket;
+      }
+      socket.write(encodeFrame({ type: "ready", tools: SESSION_TOOLS, lease: leaseSocket === socket }));
       return;
     }
     if (shuttingDown) {
