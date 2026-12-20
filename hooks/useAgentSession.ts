@@ -350,6 +350,20 @@ const PROMPT_SETTLE_MAX_MS = 20_000;
 const EVENT_STREAM_IDLE_GRACE_MS = 30_000;
 const AGENT_STATE_RECONCILE_MS = 15_000;
 const BASH_STATE_RECONCILE_MS = 1_000;
+/**
+ * How long an assistant row that ends on a model error (`stopReason === "error"`: a 404
+ * model-not-found, an auth failure, a request the provider refused) waits before the page
+ * verifies the run against the server. The server's settle frames (`agent_end`,
+ * `agent_settled`, `prompt_done`) follow this row within milliseconds of it (measured), so
+ * on a healthy stream the composer's Stop is already gone when this fires and the check is
+ * a no-op. It exists for the dropped-settle-frame case: a phone whose event stream dies
+ * mid-run keeps the composer at Stop with "Waiting for model…" under the red error row for
+ * the full 15-second reconcile, which reads as "the session is still running" after the
+ * model call has already failed. One bounded state read 500ms after the row answers the
+ * question: an idle server settles the composer; a retried error reports `isPromptRunning`
+ * and keeps the run visibly alive.
+ */
+const MODEL_ERROR_RECONCILE_MS = 500;
 const EVENT_STREAM_READY_TIMEOUT_MS = 60_000;
 /**
  * The ceiling on the readiness wait, counted from the socket. The 60s above is a
@@ -2911,6 +2925,22 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         } else if (completedWithMarker) {
           setMessages((prev) => [...prev, withMarker(normalizeToolCalls(completedWithMarker))]);
           queueLiveEntryId(liveEntryId);
+          // A reply the model failed to produce is the run's terminal outcome: pi emits the
+          // settle frames within a millisecond behind this row. When the stream is healthy
+          // the run has already settled and the verification below is a no-op; when the
+          // settle frames were lost with the stream, the row on screen is the only witness
+          // the conversation has, and the composer would sit at Stop and "Waiting for
+          // model…" on the 15-second reconcile. Ask the server now, bounded by one read.
+          // A retried error is covered by the same read: `pendingPromptCount` keeps
+          // `isPromptRunning` true through the backoff, so reconcile sees the run busy.
+          if (completed?.role === "assistant"
+            && (completed as { stopReason?: string }).stopReason === "error"
+            && agentRunningRef.current) {
+            const errorSid = sessionIdRef.current;
+            if (errorSid) {
+              setTimeout(() => { void reconcileAgentState(errorSid); }, MODEL_ERROR_RECONCILE_MS);
+            }
+          }
         }
         dispatch({ type: "end" });
         setAgentPhase({ kind: "waiting_model" });
@@ -3113,7 +3143,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         break;
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- stable store dispatch (see the snapshot site)
-  }, [addNotice, appendClaimedUserMessage, assignEntryIdAtIndex, beginRunTiming, cancelEventStreamGrace, endRunTiming, handleExtensionUiRequest, handleForkAgentEvent, loadSession, notifyPromptStage, onAgentEnd, reportCompactFailure, scheduleEventStreamClose, scrollToBottom, setCompactNotice, settleUiStage, syncLiveModel, t, queueLiveEntryId, replaceTrailingEntryId]);
+  }, [addNotice, appendClaimedUserMessage, assignEntryIdAtIndex, beginRunTiming, cancelEventStreamGrace, endRunTiming, handleExtensionUiRequest, handleForkAgentEvent, loadSession, notifyPromptStage, onAgentEnd, reconcileAgentState, reportCompactFailure, scheduleEventStreamClose, scrollToBottom, setCompactNotice, settleUiStage, syncLiveModel, t, queueLiveEntryId, replaceTrailingEntryId]);
   handleAgentEventRef.current = handleAgentEvent;
 
   const handleSend = useCallback(async (
