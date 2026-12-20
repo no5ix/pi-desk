@@ -1597,6 +1597,23 @@ never touches the gate at all (no entry → the probe answers false). Pinned by 
 `lib/task-completion-server.test.mjs`, the probe cases in `lib/agent-supervisor.test.mjs`, and the
 continuation case in `lib/rpc-manager-completion-signals.test.mjs`.
 
+**A hard provider refusal ends the supervision episode: the coordinator prompts a dead model nothing.**
+A run that ends on a `stopReason === "error"` reply carries the provider's refusal text
+(`AgentRunOutcome.error`, wired through `SupervisorRunEnd.providerError` in `lib/rpc-manager.ts`) to
+`decideSupervision`, and pi-ai's own `isRetryableAssistantError` is the judge: a transient failure
+(429/5xx/overloaded/network) keeps the recovery budget - the recovery prompt can genuinely land the
+work - while a terminal refusal (404 `model_not_found`, `invalid_request_error`, auth) skips at once:
+`{ kind: "skip", providerRefusal: true }`, the attempt ledger cleared, one log sentence saying why.
+Measured on 01a294df: a prompt to a deleted model 404s in 1 ms, the coordinator's recovery prompt
+met the same 404, and the eight-attempt budget printed a coordinator row and a red error box about
+every minute for eight minutes - the report "the model is unavailable, the session should stop
+automatically immediately, and the Stop button keeps showing, it looks like it's still running". The
+composer-side net is the `message_end` case in `hooks/useAgentSession.ts`: an assistant row ending
+`stopReason === "error"` schedules one bounded state verification after `MODEL_ERROR_RECONCILE_MS`
+(500 ms), so a lost `agent_end`/`agent_settled`/`prompt_done` frame cannot leave Stop painted for the
+full 15-second reconcile. Pinned by the refusal cases in `lib/agent-supervisor.test.mjs` and
+`hooks/useAgentSession.model-error-settle.test.mjs`.
+
 **A marker is decided at the run that printed it, never deferred.** A `[PI_SUPERVISOR_COMPLETE]` or
 `[PI_SUPERVISOR_BLOCKED]` final line is a fact about the run that just ended, stated by that run's own
 last reply, so `evaluateSupervision` reads the marker **before** the at-work, max-wait and `canSend`

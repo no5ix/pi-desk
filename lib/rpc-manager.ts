@@ -6959,6 +6959,11 @@ export async function startRpcSession(
             host: supervisorHost,
             outcome: outcome.status,
             backgroundWorkStarted,
+            // The provider's refusal (if this run died on one) rides to the coordinator: a hard
+            // refusal (404 model_not_found) must not spend the recovery budget - the recovery
+            // prompt would meet the same 404, print its own row, and keep the conversation
+            // looking "still running" (lib/agent-supervisor.ts, decideSupervision).
+            ...(outcome.status === "failed" ? { providerError: outcome.error } : {}),
             // The marker is a fact about THIS run: the text is read at the run's end, where the
             // newest reply is the run's own. Read at the checkpoint, a failed run that wrote
             // nothing inherits an older reply's marker.
@@ -7001,6 +7006,7 @@ export async function startRpcSession(
                 host: supervisorHost,
                 outcome: outcome.status,
                 backgroundWorkStarted,
+                ...(outcome.status === "failed" ? { providerError: outcome.error } : {}),
                 assistantText: supervisorHost.assistantText(),
               });
             },

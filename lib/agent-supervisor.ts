@@ -1,3 +1,4 @@
+import { isRetryableAssistantError } from "@earendil-works/pi-ai/compat";
 import {
   getSupervisorTestSettingsSync,
   getSupervisorTimeoutsForTestSync,
@@ -194,7 +195,7 @@ export type SupervisorDecision =
   | { kind: "blocked" }
   | { kind: "continue"; attempt: number }
   | { kind: "exhausted"; attempts: number }
-  | { kind: "skip" };
+  | { kind: "skip"; providerRefusal?: true };
 
 /**
  * What the run's own final reply declares, before any attempt budget is touched: a verified
@@ -222,6 +223,7 @@ export function decideSupervision(
   outcome: "done" | "failed" | "aborted",
   assistantText: string,
   maxAttempts = DEFAULT_SUPERVISOR_MAX_ATTEMPTS,
+  providerError?: string,
 ): SupervisorDecision {
   const marker = supervisorMarker(outcome, assistantText);
   if (marker === "skip") {
@@ -235,6 +237,19 @@ export function decideSupervision(
   if (marker === "blocked") {
     supervisorAttempts().delete(sessionId);
     return { kind: "blocked" };
+  }
+  // A run the provider refused hard - `404 model_not_found`, a request the API rejected - is not a
+  // worker that stopped early: there is nothing for a recovery prompt to recover. pi's own retry
+  // classifier is the one judge of transient vs terminal (`isRetryableAssistantError`): transient
+  // failures (429/5xx, overloaded, network) keep the recovery budget, a terminal refusal ends the
+  // episode at once. Without this gate the coordinator re-prompted a missing model eight times -
+  // each recovery prompt meeting the same 404 - printing its own row and a red error box every
+  // minute and leaving the conversation looking "still running" long after the model call had
+  // failed (the user: "the session should stop automatically immediately").
+  if (outcome === "failed" && typeof providerError === "string" && providerError.trim() !== ""
+    && !isRetryableAssistantError({ stopReason: "error", errorMessage: providerError } as never)) {
+    supervisorAttempts().delete(sessionId);
+    return { kind: "skip", providerRefusal: true };
   }
   // A peek, never a burn: the attempt number and the budget count the recovery prompts this
   // conversation has actually been sent, and the only writer is `noteSupervisorAttemptDelivery`,
@@ -551,6 +566,13 @@ export type SupervisorEvaluationResult =
 export interface SupervisorRunEnd {
   host: SupervisorHost;
   outcome: "done" | "failed" | "aborted";
+  /**
+   * The provider's refusal text when the run ended on a model/API error (`stopReason === "error"`).
+   * The coordinator classifies it with pi's own retryability rule: a transient failure keeps the
+   * recovery budget, a hard refusal (404 model_not_found, invalid_request_error, auth) skips the
+   * recovery - a recovery prompt would meet the same refusal.
+   */
+  providerError?: string;
   /** The run called the extension's task tool, so work is in flight whatever the frames say yet. */
   backgroundWorkStarted: boolean;
   /**
@@ -697,7 +719,7 @@ interface SupervisionEntry {
    *  was refused: one revive attempt per episode, never repeated while waiting for a reopen.
    *  `text` is the ended run's own final assistant text, pinned at the run's end — the marker is judged on
    *  that text, never on whatever reply the session happens to hold at the checkpoint. */
-  owed: { outcome: "done" | "failed" | "aborted"; at: number; ready?: boolean; attempt?: number; reviveAttempted?: true; text?: string; blockedReason?: SupervisorSendBlockReason } | null;
+  owed: { outcome: "done" | "failed" | "aborted"; at: number; ready?: boolean; attempt?: number; reviveAttempted?: true; text?: string; providerError?: string; blockedReason?: SupervisorSendBlockReason } | null;
   /** A check scheduled and not yet sent. */
   timer: SupervisorTimer | null;
   /** One maximum-wait deadline while an owed check is deferred by active work. */
@@ -766,7 +788,7 @@ interface SupervisionEntry {
    * marker. The marker of a run belongs to that run's text for the whole supervision, not
    * for the length of one record.
    */
-  lastRun?: { outcome: "done" | "failed" | "aborted"; text?: string };
+  lastRun?: { outcome: "done" | "failed" | "aborted"; text?: string; providerError?: string };
   /** The expiry of the continuation the coordinator armed (see `armContinuationExpiry`). */
   continuationTimer: SupervisorTimer | null;
 }
@@ -1085,11 +1107,12 @@ export function noteSupervisedRunEnd(run: SupervisorRunEnd, overrides: Superviso
   const previousCheckWasDue = previousOwed?.ready === true && !entry.followUpSending;
   cancelFollowUp(entry);
   cancelWorkWait(entry);
-  entry.lastRun = { outcome: run.outcome, ...(run.assistantText !== undefined ? { text: run.assistantText } : {}) };
+  entry.lastRun = { outcome: run.outcome, ...(run.assistantText !== undefined ? { text: run.assistantText } : {}), ...(run.providerError !== undefined && run.providerError !== "" ? { providerError: run.providerError } : {}) };
   entry.owed = {
     outcome: run.outcome,
     at: previousCheckWasDue && previousOwed ? previousOwed.at : env.now(),
     ...(run.assistantText !== undefined ? { text: run.assistantText } : {}),
+    ...(run.providerError !== undefined && run.providerError !== "" ? { providerError: run.providerError } : {}),
     ...(previousCheckWasDue && previousOwed
       ? { ready: true, ...(previousOwed.attempt === undefined ? {} : { attempt: previousOwed.attempt }) }
       : {}),
@@ -1793,7 +1816,7 @@ function evaluateSupervisionOwed(
     // The marker is consumed by this checkpoint, so no later checkpoint judges the same reply twice.
     entry.owed = null;
     cancelWorkWait(entry);
-    const decision = decideSupervision(host.sessionId, owed.outcome, text, env.maxAttempts());
+    const decision = decideSupervision(host.sessionId, owed.outcome, text, env.maxAttempts(), owed.providerError);
     if (decision.kind === "complete") {
       entry.evaluatorAttempts = 0;
       cancelBlockedWait(entry);
@@ -1867,13 +1890,14 @@ function evaluateSupervisionOwed(
       const remaining = Math.max(1, env.maxWaitMs - Math.max(0, env.now() - owed.at));
       scheduleSupervisorFollowUp(entry, owed.outcome, owed.attempt ?? 1, env, remaining);
     } else {
-      const decision = decideSupervision(host.sessionId, owed.outcome, text, env.maxAttempts());
+      const decision = decideSupervision(host.sessionId, owed.outcome, text, env.maxAttempts(), owed.providerError);
       if (decision.kind === "continue") {
         entry.owed = { ...blockedOwed, attempt: decision.attempt };
         scheduleSupervisorFollowUp(entry, owed.outcome, decision.attempt, env);
       } else {
         entry.owed = null;
         if (decision.kind === "exhausted") env.log(`[supervisor] ${shortSession(host.sessionId)} reached the recovery limit (${String(decision.attempts)}).`);
+        if (decision.kind === "skip" && decision.providerRefusal) env.log(`[supervisor] ${shortSession(host.sessionId)}: the model/provider refused the request and pi's retry rule calls the failure terminal; recovery prompts would meet the same refusal, the check is dropped.`);
       }
     }
     return;
@@ -1883,12 +1907,13 @@ function evaluateSupervisionOwed(
     return;
   }
   entry.owed = null;
-  const decision = decideSupervision(host.sessionId, owed.outcome, text, env.maxAttempts());
+  const decision = decideSupervision(host.sessionId, owed.outcome, text, env.maxAttempts(), owed.providerError);
   if (decision.kind === "continue") {
     scheduleSupervisorFollowUp(entry, owed.outcome, decision.attempt, env);
     return;
   }
   if (decision.kind === "exhausted") env.log(`[supervisor] ${shortSession(host.sessionId)} reached the recovery limit (${String(decision.attempts)}).`);
+  if (decision.kind === "skip" && decision.providerRefusal) env.log(`[supervisor] ${shortSession(host.sessionId)}: the model/provider refused the request and pi's retry rule calls the failure terminal; recovery prompts would meet the same refusal, the check is dropped.`);
 }
 
 /**
