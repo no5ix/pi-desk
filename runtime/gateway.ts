@@ -15,6 +15,7 @@
 import { spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
 import { createServer, request as httpRequest, type IncomingMessage, type ServerResponse } from "node:http";
 import { connect, type Socket } from "node:net";
+import { guardSocket } from "./socket-guard.ts";
 import { join, resolve } from "node:path";
 
 import { isLocalRequest, isRemoteAccessRequestAuthorized, readRemoteAccessConfig } from "../lib/remote-access.ts";
@@ -64,33 +65,6 @@ export function gatewayPort(env: NodeJS.ProcessEnv = process.env): number {
   return Number.isInteger(value) && value >= 0 && value <= 65_535 ? value : GATEWAY_PORT;
 }
 
-/**
- * Own a TCP socket's `error` event, in this process, on this process's behalf.
- *
- * Node's HTTP server answers a socket error on a request it is parsing (`_http_server.js` destroys
- * the socket, and emits `clientError` when the app is listening). It does **not** keep doing that
- * once it hands the socket to the app: on an `upgrade` (a websocket) the server detaches its own
- * handlers, and from that moment an unhandled `error` travels to `process.on("uncaughtException")`.
- * In the Pi SDK runtime process that is fatal, and the process owns every AgentSession - so a
- * browser tab closing, a phone's tailnet roaming, or Next's HMR socket reconnecting ended every
- * running agent (`FATAL Error: read ECONNRESET at TCP.onStreamRead`, exit 1, and the parent-death
- * watch then stopped the Next.js server started with it). That is the outage this function is the
- * guard for.
- *
- * The event is logged with the name of the side that hung up, so the count stays auditable, and the
- * socket is destroyed. Never re-emit, never throw.
- */
-export function guardSocket(socket: Socket, side: string, log: (message: string, level?: "DEBUG" | "INFO" | "WARN" | "ERROR") => void): void {
-  socket.once("error", (error: NodeJS.ErrnoException) => {
-    // The code is the readable half (`ECONNRESET`); the message carries the syscall (`read ECONNRESET`).
-    const detail = `dropped the ${side} connection: ${error.code ? `${error.code} ${error.message}` : error.message}`;
-    // Browser refreshes, HMR reconnects, and roaming clients commonly close sockets with a reset.
-    // Keep those events available in DEBUG logs without presenting normal disconnects as warnings.
-    const level = error.code === "ECONNRESET" || error.code === "EPIPE" ? "DEBUG" : "WARN";
-    log(detail, level);
-    socket.destroy();
-  });
-}
 
 /**
  * Bridge an upgraded connection between a client and the upstream it is proxied to.
