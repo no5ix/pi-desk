@@ -1850,7 +1850,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // at different times; letting each independently resolve settings can start on a model
       // other than the one shown in the selector. The server still validates/resolves this
       // choice against its live and deferred model catalogs.
-      const selectedModel = newSessionModelOverrideRef.current ?? newSessionDefaultModel;
+      const selectedModelOverride = newSessionModelOverrideRef.current;
+      const selectedModel = selectedModelOverride ?? newSessionDefaultModel;
       const selectedThinkingLevel = thinkingLevelOverrideRef.current;
       if (selectedModel) setPendingModel(selectedModel);
       // Undefined means the user never overrode the loadout: omit the field entirely
@@ -1896,9 +1897,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // The rows this tab appended live in the file the server just named: from here
       // their thinking cards have an address to ask.
       setHistorySessionId(realId);
-      if (result.model && newSessionModelOverrideRef.current === selectedModel) {
+      if (result.model && newSessionModelOverrideRef.current === selectedModelOverride) {
         setPendingModel(result.model);
-        if (!selectedModel) setNewSessionDefaultModel(result.model);
+        if (!selectedModelOverride) setNewSessionDefaultModel(result.model);
       }
       if (
         result.thinkingLevel
