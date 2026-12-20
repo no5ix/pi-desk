@@ -306,6 +306,12 @@ export async function executeRun(
     const promptDone = new Promise<void>((resolve) => { resolveDone = resolve; });
     let lastAssistant: Record<string, unknown> | undefined;
     let promptError: string | undefined;
+    // A targeted follow-up is queued behind a run that already owns this session. Its
+    // user row can be appended before that run emits agent_end, so the first agent_end
+    // after admission is still the previous run's completion. Wait for the next
+    // agent_start/agent_end pair before settling this scheduled run.
+    let queuedPreviousRunEnded = false;
+    let queuedFollowUpStarted = false;
     const askedFor = new Set<string>();
     unsubscribe = session.onEvent((event) => {
       if (event.type === "extension_ui_request") {
@@ -324,11 +330,22 @@ export async function executeRun(
         if (message?.role === "assistant") lastAssistant = message;
       } else if (event.type === "prompt_error") {
         promptError = typeof event.errorMessage === "string" ? event.errorMessage : "Prompt failed";
+      } else if (event.type === "agent_start") {
+        // The queued follow-up only starts after the pre-existing run has ended. Requiring
+        // this transition prevents that earlier run's agent_end from finishing the task.
+        if (queuedBehindRun && queuedPreviousRunEnded && ourUserRowLanded) {
+          queuedFollowUpStarted = true;
+        }
       } else if (event.type === "agent_end") {
-        // Queued behind the conversation's own run: pi does not emit a `prompt_done` for a
-        // streamingBehavior send's run, so this run's own `agent_end` (past the user row
-        // this run put in the queue, and past every auto-retry) is its end.
-        if (queuedBehindRun && ourUserRowLanded && event.willRetry !== true) resolveDone();
+        if (queuedBehindRun) {
+          if (!queuedPreviousRunEnded) {
+            // This is the run that was already in progress when Send Later was admitted.
+            queuedPreviousRunEnded = true;
+          } else if (queuedFollowUpStarted && ourUserRowLanded && event.willRetry !== true) {
+            // The follow-up's own agent_end (after any auto-retries) is its completion.
+            resolveDone();
+          }
+        }
       } else if (event.type === "prompt_done") {
         // Only for the plain path. A queued-mode `prompt_done` is another submission's
         // (the conversation's own run, the composer's queue) — never this run's end.
