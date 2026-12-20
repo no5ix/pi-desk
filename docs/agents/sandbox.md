@@ -376,9 +376,20 @@ the effective executor policy.
   a new one under the new immutable policy. Wrapper destroy releases its executor; runtime
   shutdown calls `releaseAll()` as a backstop; the child launcher sweeps an empty
   `/tmp/pi/sessions` root on exit (a non-empty root means live sessions, never touched).
+  Retirement has exactly one RPC-side owner: the registry's single long-lived connection
+  declares `lease: true` in its `hello` (the `ready` frame answers `lease: true`), and the
+  executor retires only when **that lease** closes, the owner process dies, or a signal
+  arrives. A non-lease RPC connection — a probe, a test door, any extra client — is work
+  traffic: its close must never retire a live executor, because a retired executor makes
+  the launcher's lease cleanup unlink the profile that session is still running under
+  ("`sandbox-exec: …/session-…sb: No such file or directory`"). A second lease claim over
+  a live lease is refused. Pinned by `lib/sandbox/session-executor-lifecycle.test.mjs`
+  (plain-node, runs inside a strict session where the OS gate suites cannot).
 
 Gate tests: `lib/sandbox/session-executor.test.mjs` (real `sandbox-exec` isolation, live
-executor RPC), `lib/sandbox/session-executor-registry.test.mjs` (routing, lazy launch, foreign
+executor RPC), `lib/sandbox/session-executor-lifecycle.test.mjs` (lease-owned retirement:
+non-lease RPC closes never retire a live executor, the lease close does),
+`lib/sandbox/session-executor-registry.test.mjs` (routing, lazy launch, foreign
 roots, fail-closed, retirement, release), `lib/sandbox/session-context.test.mjs`,
 `lib/sandbox/session-tools.test.mjs`, `lib/sandbox/git-command-policy.test.mjs`, `lib/sandbox/git-broker-auth.test.mjs`
 (the broker's ownership check: exact bearer only, missing/wrong/short refused, no timing oracle),
