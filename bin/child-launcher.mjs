@@ -151,11 +151,11 @@ function launchSessionExecutor(socket, message, connection) {
   let tempDir;
   let gitSocketPath;
   let sockDir;
-  const execSocket = path.join(canonicalScratchRoot, "sock", "sess-" + sessionId + ".sock");
-  // Each executor generation gets a distinct profile file. A logical session can
+  // The RPC socket and profile files are generation-owned. A logical session can
   // rotate its executor while the previous child is still exiting; reusing a
-  // session-id path lets the old generation unlink the new generation's profile.
+  // session-id-only socket path lets the old generation unlink the new generation's endpoint.
   const generation = randomBytes(8).toString("hex");
+  const execSocket = path.join(canonicalScratchRoot, "sock", "sess-" + sessionId + "-" + generation + ".sock");
   const gitBinaryPaths = resolveGitBinaryPaths();
   const gitExecutablePath = resolveGitExecutablePath();
   const profilePath = path.join(canonicalChildProfileDir, "session-" + sessionId + "-" + generation + ".sb");
