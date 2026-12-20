@@ -61,24 +61,35 @@ function planNextServerStdio({ log, isTTY, env }) {
  * bounded, never truncated into nothing.
  */
 function createNextLogWriter(log, { maxBytes = 2 * 1024 * 1024, keepBytes = 1024 * 1024 } = {}) {
-  const stream = fs.createWriteStream(log.path, { fd: log.fd, autoClose: true });
+  // Do not mix createWriteStream's queued writes with synchronous ftruncate/write calls.
+  // Rotation and appends must be serialized against the same fd, otherwise an already-queued
+  // append can land after the truncate and grow the file beyond its bound. Next's output is
+  // already line-buffered here, so synchronous writes keep this small log path deterministic.
   const combined = log.combinedPath && log.combinedPath !== log.path
     ? createFileSink(log.combinedPath)
     : null;
-  const marker = Buffer.from("… rotated …\n", "utf8");
-  // The cadence scales with the bound: a 2 MB bound checked every 256 KB runs 11% over, and a
-  // small test bound checked every 256 KB would never be checked at all.
+  const marker = Buffer.from("… rotated …\\n", "utf8");
   const checkEvery = Math.max(keepBytes, Math.min(ROTATE_CHECK_BYTES, Math.max(64, Math.floor(maxBytes / 4))));
   let written = 0;
   let nextCheck = maxBytes;
   let combinedWarningShown = false;
+  let failed = false;
+  let ended = false;
   let tail = [];
   let tailBytes = 0;
+
+  const writeAll = (buffer) => {
+    let offset = 0;
+    while (offset < buffer.length) {
+      const count = fs.writeSync(log.fd, buffer, offset, buffer.length - offset, null);
+      if (count <= 0) throw new Error("Next log write made no progress");
+      offset += count;
+    }
+  };
   const pushTail = (buffer) => {
-    if (keepBytes <= 0) return;
+    if (keepBytes <= 0 || buffer.length === 0) return;
     const cap = keepBytes * 2;
     if (buffer.length >= cap) {
-      // One write bigger than the whole budget: keep its end, which is the newest text.
       tail = [buffer.subarray(buffer.length - cap)];
       tailBytes = cap;
       return;
@@ -91,42 +102,70 @@ function createNextLogWriter(log, { maxBytes = 2 * 1024 * 1024, keepBytes = 1024
     const kept = Buffer.concat(tail);
     // The tail can start inside a multi-byte character; dropping that fragment keeps the first
     // line of a rotated log readable.
-    const start = (kept[0] & 0xc0) === 0x80 ? 1 : 0;
+    const start = kept.length > 0 && (kept[0] & 0xc0) === 0x80 ? 1 : 0;
     fs.ftruncateSync(log.fd, 0);
-    fs.writeSync(log.fd, marker);
-    if (kept.length > start) fs.writeSync(log.fd, kept, start, kept.length - start);
+    writeAll(marker);
+    if (kept.length > start) writeAll(kept.subarray(start));
     written = marker.length + Math.max(0, kept.length - start);
     nextCheck = written + checkEvery;
     tail = [];
     tailBytes = 0;
   };
-  const track = (chunk) => {
-    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk));
-    written += buffer.length;
-    pushTail(buffer);
-    if (written < nextCheck) return;
-    nextCheck = written + checkEvery;
-    if (maxBytes && written >= maxBytes) rotateInPlace();
+
+  const writer = {
+    destroyed: false,
+    write(value) {
+      if (failed || ended) return false;
+      const buffer = Buffer.isBuffer(value) ? value : Buffer.from(String(value));
+      try {
+        written += buffer.length;
+        pushTail(buffer);
+        if (maxBytes && written >= nextCheck && written >= maxBytes) {
+          rotateInPlace();
+        } else {
+          writeAll(buffer);
+          if (written >= nextCheck) nextCheck = written + checkEvery;
+        }
+      } catch (error) {
+        failed = true;
+        writer.destroyed = true;
+        try { fs.closeSync(log.fd); } catch {}
+        try {
+          process.stderr.write(formatLogLine({
+            source: "Logging",
+            stream: "stderr",
+            message: "Next log write failed: " + (error?.message || String(error)),
+            env: process.env,
+            terminalStream: process.stderr,
+          }).terminal);
+        } catch {}
+        try { combined?.end(); } catch {}
+        return false;
+      }
+      if (combined && !combined.write(buffer) && !combinedWarningShown) {
+        combinedWarningShown = true;
+        const warning = formatLogLine({
+          source: "Logging",
+          stream: "stderr",
+          message: "combined log writer is saturated or unavailable; Next.js output remains on the terminal and in its individual log",
+          env: process.env,
+          terminalStream: process.stderr,
+        });
+        try { process.stderr.write(warning.terminal); } catch {}
+      }
+      return true;
+    },
+    end() {
+      if (ended) return;
+      ended = true;
+      writer.destroyed = true;
+      try { combined?.end(); } catch {}
+      if (!failed) {
+        try { fs.closeSync(log.fd); } catch {}
+      }
+    },
   };
-  const originalWrite = stream.write.bind(stream);
-  const originalEnd = stream.end.bind(stream);
-  stream.write = (chunk, ...rest) => {
-    track(chunk);
-    if (combined && !combined.write(chunk) && !combinedWarningShown) {
-      combinedWarningShown = true;
-      const warning = formatLogLine({ source: "Logging", stream: "stderr", message: "combined log writer is saturated or unavailable; Next.js output remains on the terminal and in its individual log", env: process.env, terminalStream: process.stderr });
-      process.stderr.write(warning.terminal);
-    }
-    return originalWrite(chunk, ...rest);
-  };
-  stream.end = (...args) => {
-    if (combined) combined.end();
-    return originalEnd(...args);
-  };
-  stream.on("error", () => {
-    // A log that cannot be written is not a reason to lose the server's terminal output.
-  });
-  return stream;
+  return writer;
 }
 
 /**
