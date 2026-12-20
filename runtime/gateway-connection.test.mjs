@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { EventEmitter } from "node:events";
 
-import { guardSocket } from "./gateway.ts";
+import { guardSocket } from "./socket-guard.ts";
 
 function guardedError(code, message = code) {
   const socket = new EventEmitter();
