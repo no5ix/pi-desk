@@ -68,7 +68,7 @@ function createNextLogWriter(log, { maxBytes = 2 * 1024 * 1024, keepBytes = 1024
   const combined = log.combinedPath && log.combinedPath !== log.path
     ? createFileSink(log.combinedPath)
     : null;
-  const marker = Buffer.from("… rotated …\\n", "utf8");
+  const marker = Buffer.from("… rotated …\n", "utf8");
   const checkEvery = Math.max(keepBytes, Math.min(ROTATE_CHECK_BYTES, Math.max(64, Math.floor(maxBytes / 4))));
   let written = 0;
   let nextCheck = maxBytes;
