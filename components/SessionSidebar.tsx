@@ -145,10 +145,10 @@ interface Props {
    *  runtime no longer holds it). */
   onOpenSendLaterRow?: (session: SessionInfo) => void;
   scheduledOpen?: boolean;
-  /** Opens the Artifacts page; the row under Scheduled is absent without it. */
+  /** Opens the Artifacts page; the row under Resource is absent without it. */
   onOpenArtifacts?: () => void;
   artifactsOpen?: boolean;
-  /** Opens the Resource Management Dashboard; the row under Artifacts is absent without it. */
+  /** Opens the Resource Management Dashboard; the row under Scheduled is absent without it. */
   onOpenResource?: () => void;
   resourceOpen?: boolean;
   onOpenTasks?: () => void;
@@ -2219,8 +2219,8 @@ function SessionSidebarBase({ selectedSessionId, onSelectSession, onNewSession, 
 
         {onOpenTasks && <TasksSidebarRow active={tasksOpen} runningCount={runningSessionIds.size} onOpen={onOpenTasks} />}
         {onOpenScheduled && <ScheduledSidebarRow active={scheduledOpen} onOpen={onOpenScheduled} />}
-        {onOpenArtifacts && <ArtifactsSidebarRow active={artifactsOpen} onOpen={onOpenArtifacts} />}
         {onOpenResource && <ResourceSidebarRow active={resourceOpen} onOpen={onOpenResource} />}
+        {onOpenArtifacts && <ArtifactsSidebarRow active={artifactsOpen} onOpen={onOpenArtifacts} />}
       </div>
 {/* Session search — keeps the original sidebar search styling and
           narrows the project tree to matching titles / first messages. Enter is

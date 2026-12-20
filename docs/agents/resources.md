@@ -29,7 +29,7 @@ answer.
 ## It is the Artifacts page's shape, not a new navigation
 
 `WorkspaceView` (`components/AppShell.tsx`) gained one member: `resources`. The sidebar row is
-`ResourceSidebarRow` rendered **directly after** `ArtifactsSidebarRow`, in the same group and with the
+`ResourceSidebarRow` rendered **directly before** `ArtifactsSidebarRow`, in the same group and with the
 same classes (`sidebar-header-row sidebar-scheduled-row` + `is-active`) — no CSS was written for it,
 so its size, hover and active ink are the sidebar's. The page is a lazy chunk (like `TasksView` and
 `ScheduledView`) rendered over the chat column as an in-canvas `--z-sticky` overlay, `?view=resources`

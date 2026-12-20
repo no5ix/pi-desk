@@ -32,7 +32,7 @@ const hook = read("hooks/useResourceMonitor.ts");
 const theme = read("app/native-theme.css");
 const i18n = read("lib/i18n/locale-plugins.ts");
 
-test("the Resource row sits directly under the Artifacts row and is the Artifacts row's shape", () => {
+test("the Resource row sits directly above the Artifacts row and is the Artifacts row's shape", () => {
   const rows = sidebar.slice(
     sidebar.indexOf("{onOpenTasks && <TasksSidebarRow"),
     sidebar.indexOf("</div>\n\n      {/* Session search"),
@@ -40,12 +40,12 @@ test("the Resource row sits directly under the Artifacts row and is the Artifact
   assert.ok(rows.includes("{onOpenArtifacts && <ArtifactsSidebarRow"), "Artifacts keeps its row");
   assert.ok(rows.includes("{onOpenResource && <ResourceSidebarRow"), "Resource is in the same group");
   assert.ok(
-    rows.indexOf("ArtifactsSidebarRow") < rows.indexOf("ResourceSidebarRow"),
-    "Resource comes after Artifacts: it is the row below it",
+    rows.indexOf("ResourceSidebarRow") < rows.indexOf("ArtifactsSidebarRow"),
+    "Resource comes before Artifacts: it is the row above it",
   );
   assert.ok(
     !rows.includes("ScheduledSidebarRow") || rows.indexOf("ScheduledSidebarRow") < rows.indexOf("ResourceSidebarRow"),
-    "the order of the page rows is Tasks, Scheduled, Artifacts, Resource",
+    "the order of the page rows is Tasks, Scheduled, Resource, Artifacts",
   );
 
   // The row reuses the Artifacts row's classes wholesale, so its size, spacing, hover and active
