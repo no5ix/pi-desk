@@ -10,7 +10,7 @@
  * immutable child profile chosen by the host. Requests cannot supply a profile,
  * shell mode, executable environment, or alternate working-directory root.
  */
-import { spawn, execFileSync } from "node:child_process";
+import { spawn, execFileSync, execFile } from "node:child_process";
 import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { randomBytes, timingSafeEqual } from "node:crypto";
@@ -493,7 +493,7 @@ function assertSafeGitConfiguration(cwd) {
   return new Set(names.split(/\r?\n/).map((value) => value.trim().toLowerCase()).filter(Boolean));
 }
 
-function launchSessionGitCommand(socket, message, connection, session) {
+async function launchSessionGitCommand(socket, message, connection, session) {
   const policy = validateGitCommand(message.args);
   if (!policy.ok) {
     writeFrame(socket, { type: "error", message: policy.error });
@@ -567,9 +567,38 @@ function launchSessionGitCommand(socket, message, connection, session) {
   // that hook an empty stdin for exactly this update, so the broker judges the
   // refs argv names here. The shape this cannot resolve still runs, hook and
   // remote checks included.
-  const blockedPush = pushPreflightBlockMessage(message.args, {
-    runGit: (argv) => execFileSync(gitExecutablePath, argv, {
-      cwd, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 20_000,
+  // The preflight ls-remote reaches an ssh remote through the own transport
+  // broker of this launcher (GIT_SSH_COMMAND below): its shim connects back
+  // to socketPath and is served by the event loop of this process. A
+  // synchronous execFileSync here freezes that loop, the transport request
+  // is never answered, Git never exits, and every socket this launcher
+  // hosts - the RPC listener and every session broker socket - goes silent
+  // behind a kernel-side accept: the client connects, writes, and reads
+  // zero bytes while the process stays alive. Measured live as hung
+  // ls-remote children and zero-byte RPC replies. Host Git calls in a
+  // broker handler must be async: the loop has to stay free to serve the
+  // transport the host Git command depends on.
+  const blockedPush = await pushPreflightBlockMessage(message.args, {
+    runGit: (argv) => new Promise((resolve, reject) => {
+      execFile(gitExecutablePath, argv, {
+        cwd,
+        env,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+        timeout: 20_000,
+        killSignal: "SIGKILL",
+        maxBuffer: 4 * 1024 * 1024,
+      }, (error, stdout) => {
+        if (!error) {
+          resolve(typeof stdout === "string" ? stdout : String(stdout ?? ""));
+          return;
+        }
+        // The preflight reads the exit status off error.status (the
+        // spawnSync shape); execFile reports it as error.code.
+        reject(Object.assign(new Error(String(error.message || error)), {
+          status: typeof error.code === "number" ? error.code : null,
+        }));
+      });
     }),
   });
   if (blockedPush) {
@@ -958,7 +987,10 @@ function handle(socket, gitSession = null) {
             return;
           }
           gitCommandStarted = true;
-          launchSessionGitCommand(socket, message, connection, gitSession);
+          launchSessionGitCommand(socket, message, connection, gitSession).catch((error) => {
+            writeFrame(socket, { type: "error", message: "git command failed: " + (error instanceof Error ? error.message : String(error)) });
+            socket.end();
+          });
           continue;
         }
         if (!authorizeToken(message.token)) {
