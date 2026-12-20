@@ -3,8 +3,9 @@
 import net from "node:net";
 const socketPath = process.env.PI_DESK_GIT_TRANSPORT_SOCKET;
 const token = process.env.PI_DESK_GIT_TRANSPORT_TOKEN;
+const sessionCapability = process.env.PI_DESK_GIT_TRANSPORT_SESSION_CAPABILITY;
 const args = process.argv.slice(2);
-if (!socketPath || !token) { process.stderr.write("pi-desk Git transport: host broker is unavailable\n"); process.exit(70); }
+if (!socketPath || !token || !sessionCapability) { process.stderr.write("pi-desk Git transport: host broker or session capability is unavailable\n"); process.exit(70); }
 if (args.some((value) => typeof value !== "string" || value.includes("\0"))) { process.stderr.write("pi-desk Git transport: invalid SSH arguments\n"); process.exit(64); }
 const socket = net.createConnection({ path: socketPath });
 let buffer = "", finished = false, connected = false, stdinEnded = false;
@@ -22,7 +23,7 @@ function sendStdin(chunk) {
 function endStdin() { if (stdinEnded) return; stdinEnded = true; send({ type: "stdin-end" }); }
 socket.setEncoding("utf8");
 socket.once("connect", () => {
-  connected = true; send({ type: "git-transport", token, args, cwd: process.cwd() });
+  connected = true; send({ type: "git-transport", token, sessionCapability, args, cwd: process.cwd() });
   process.stdin.on("data", sendStdin); process.stdin.once("end", endStdin); process.stdin.resume();
 });
 socket.on("data", (chunk) => {
