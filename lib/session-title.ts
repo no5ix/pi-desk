@@ -283,7 +283,21 @@ export async function generateSessionTitle(source: AgentSession): Promise<Genera
   // Snapshot whatever the session holds right now. The transcript is plain
   // text the model reads once, so a turn still in flight only means the
   // newest reply is missing from it; there is nothing to wait for.
-  const transcript = buildTitleTranscript([...sourceAgent.state.messages]);
+  // Pi 1.10 sessions can expose their transcript through SessionManager entries while
+  // Agent.state.messages is absent. Prefer the agent snapshot when present (it includes
+  // in-flight turns), and fall back to the session's own message entries for live sessions.
+  const stateMessages: unknown = sourceAgent.state?.messages;
+  const entries = source.sessionManager?.getEntries?.();
+  const messages: AgentMessage[] = Array.isArray(stateMessages)
+    ? stateMessages as AgentMessage[]
+    : Array.isArray(entries)
+      ? entries.flatMap((entry) => {
+          if (!entry || typeof entry !== "object" || (entry as { type?: unknown }).type !== "message") return [];
+          const message = (entry as { message?: unknown }).message;
+          return message && typeof message === "object" ? [message as AgentMessage] : [];
+        })
+      : [];
+  const transcript = buildTitleTranscript(messages);
   if (!transcript.trim()) {
     throw new Error("The session has no usable text to name");
   }

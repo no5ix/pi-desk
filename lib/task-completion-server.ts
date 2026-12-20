@@ -247,6 +247,8 @@ interface NoticeLedger {
   attention: Map<string, number>;
   /** Last finished-task announcement per session, for the cooldown window. */
   completed: Map<string, number>;
+  /** Request timestamp of the job that produced that notice, not its delayed delivery time. */
+  completedRequestAt: Map<string, number>;
 }
 
 /**
@@ -300,7 +302,12 @@ function ledger(): NoticeLedger {
   const store = globalThis as unknown as Record<symbol, NoticeLedger | undefined>;
   const existing = store[LEDGER_KEY];
   if (existing) return existing;
-  const created: NoticeLedger = { announced: new Map(), attention: new Map(), completed: new Map() };
+  const created: NoticeLedger = {
+    announced: new Map(),
+    attention: new Map(),
+    completed: new Map(),
+    completedRequestAt: new Map(),
+  };
   store[LEDGER_KEY] = created;
   return created;
 }
@@ -311,6 +318,7 @@ export function resetCompletionAnnouncements(): void {
   book.announced.clear();
   book.attention.clear();
   book.completed.clear();
+  book.completedRequestAt.clear();
   const store = heldStore();
   for (const sessionId of [...store.held.keys()]) releaseConversationCompletion(sessionId);
   store.running.clear();
@@ -640,9 +648,13 @@ async function announceFinishedRun(
   // runs whose request predates the last notice — the turns one job's finished tasks woke.
   if (env.backgroundTasksObserved(sessionId)) {
     const lastCompletion = book.completed.get(sessionId);
+    // Compare request-to-request, not request-to-delivery. A background job's notice is
+    // intentionally delayed until the conversation is quiet; a genuinely new prompt can
+    // arrive during that quiet window and must not be mistaken for another run of the old job.
+    const previousRequestAt = book.completedRequestAt.get(sessionId) ?? lastCompletion;
     const freshRequest = typeof request.requestedAt === "number"
-      && typeof lastCompletion === "number"
-      && request.requestedAt > lastCompletion;
+      && typeof previousRequestAt === "number"
+      && request.requestedAt > previousRequestAt;
     if (typeof lastCompletion === "number" && now - lastCompletion < COMPLETION_NOTICE_COOLDOWN_MS && !freshRequest) {
       skipAnnouncement("cooldown", sessionId, key);
       return { skipped: "cooldown", key, sent };
@@ -682,7 +694,12 @@ async function announceFinishedRun(
   sent.push = pushResult.ok;
   sent.ntfy = ntfyResult.ok;
   sent.local = localResult.ok;
-  if (env.backgroundTasksObserved(sessionId)) book.completed.set(sessionId, now);
+  if (env.backgroundTasksObserved(sessionId)) {
+    book.completed.set(sessionId, now);
+    if (typeof request.requestedAt === "number" && Number.isFinite(request.requestedAt)) {
+      book.completedRequestAt.set(sessionId, request.requestedAt);
+    }
+  }
   reportAnnouncement({ sessionId, sent, push: pushResult.delivery, ntfy: ntfyResult, local: localResult });
   return { sent, key, title: message.title, body: message.body };
 }
