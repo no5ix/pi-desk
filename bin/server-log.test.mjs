@@ -118,6 +118,8 @@ test("the tee puts the child's stdout and stderr in the file and on the terminal
   const written = readFileSync(log.path, "utf8");
   assert.match(written, /out-line/);
   assert.match(written, /err-line/);
+  assert.match(written, /\[Next\.js\]/);
+  assert.match(written, /\d{4}-\d{2}-\d{2}T.*[+-]\d{2}:\d{2}/);
   assert.match(seen.stdout, /out-line/, "the terminal keeps every byte it gets today");
   assert.match(seen.stderr, /err-line/);
 });

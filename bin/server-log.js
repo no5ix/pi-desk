@@ -24,6 +24,7 @@
 // answers null, the plan answers `stdio: "inherit"`, and the launcher behaves exactly as before.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const fs = require("node:fs");
+const { formatLogLine } = require("./runtime-log.js");
 
 // The ceiling on the streaming writer's rotation cadence: it checks every
 // `max(keepBytes, min(this, maxBytes / 4))` appended bytes, so a 2 MB bound (the runtime log's
@@ -60,6 +61,9 @@ function planNextServerStdio({ log, isTTY, env }) {
  */
 function createNextLogWriter(log, { maxBytes = 2 * 1024 * 1024, keepBytes = 1024 * 1024 } = {}) {
   const stream = fs.createWriteStream(log.path, { fd: log.fd, autoClose: true });
+  const combined = log.combinedPath && log.combinedPath !== log.path
+    ? fs.createWriteStream(log.combinedPath, { flags: "a" })
+    : null;
   const marker = Buffer.from("… rotated …\n", "utf8");
   // The cadence scales with the bound: a 2 MB bound checked every 256 KB runs 11% over, and a
   // small test bound checked every 256 KB would never be checked at all.
@@ -103,9 +107,15 @@ function createNextLogWriter(log, { maxBytes = 2 * 1024 * 1024, keepBytes = 1024
     if (maxBytes && written >= maxBytes) rotateInPlace();
   };
   const originalWrite = stream.write.bind(stream);
+  const originalEnd = stream.end.bind(stream);
   stream.write = (chunk, ...rest) => {
     track(chunk);
+    if (combined && !combined.destroyed && combined.writableLength <= 1024 * 1024) combined.write(chunk);
     return originalWrite(chunk, ...rest);
+  };
+  stream.end = (...args) => {
+    if (combined && !combined.destroyed) combined.end();
+    return originalEnd(...args);
   };
   stream.on("error", () => {
     // A log that cannot be written is not a reason to lose the server's terminal output.
@@ -131,16 +141,27 @@ function attachNextLogTee(child, writer, targets = {}) {
   };
   ignoreEpipe(out);
   ignoreEpipe(err);
-  const forward = (from, to) => {
+  const forward = (from, to, stream) => {
     if (!from) return;
     ignoreEpipe(from);
+    let pending = "";
+    const emit = (line) => {
+      const record = formatLogLine({ source: "Next.js", stream, message: line, env: process.env, terminalStream: to });
+      to.write(record.terminal);
+      if (writer && !writer.destroyed) writer.write(record.plain);
+    };
     from.on("data", (chunk) => {
-      to.write(chunk);
-      if (writer && !writer.destroyed) writer.write(chunk);
+      const lines = (pending + String(chunk)).split("\n");
+      pending = lines.pop() ?? "";
+      for (const line of lines) emit(line.replace(/\r$/, ""));
+    });
+    from.on("end", () => {
+      if (pending) emit(pending);
+      pending = "";
     });
   };
-  forward(child.stdout, out);
-  forward(child.stderr, err);
+  forward(child.stdout, out, "stdout");
+  forward(child.stderr, err, "stderr");
   if (writer) child.on("close", () => writer.end());
 }
 

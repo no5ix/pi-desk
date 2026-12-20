@@ -31,6 +31,9 @@ import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSyn
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import runtimeLog from "./runtime-log.js";
+
+const { createRuntimeLogManager } = runtimeLog;
 
 import { formatInstallStamp, installStampDrift, isInstallDriftActionable, readInstallStamp } from "../lib/runtime-install-stamp.mjs";
 import { formatBytes, formatDuration, memoryEnvSummary } from "../lib/runtime-memory-settings.mjs";
@@ -121,6 +124,14 @@ export function runtimeLogPath(cwd, env = process.env) {
   return join(runtimeStateDir(env), `runtime-${runtimeKeyFor(cwd)}.log`);
 }
 
+export function combinedRuntimeLogPath(cwd, env = process.env) {
+  return join(runtimeStateDir(env), `combined-${runtimeKeyFor(cwd)}.log`);
+}
+
+export function gatewayLogPath(cwd, env = process.env) {
+  return join(runtimeStateDir(env), `gateway-${runtimeKeyFor(cwd)}.log`);
+}
+
 /**
  * The Next.js server's own log, keyed by the same checkout as the runtime's.
  *
@@ -152,7 +163,7 @@ export function openNextServerLog(cwd, env = process.env) {
   if (!logPath) return null;
   mkdirSync(dirname(logPath), { recursive: true, mode: 0o700 });
   rotateLogFile(logPath);
-  return { path: logPath, fd: openSync(logPath, "a") };
+  return { path: logPath, fd: openSync(logPath, "a"), combinedPath: combinedRuntimeLogPath(cwd, env) };
 }
 
 export function readEndpointRecord(cwd, env = process.env) {
@@ -545,13 +556,13 @@ function gatewayPortOpen(port, timeoutMs = 300) {
  * Start the gateway as a detached host-side sibling of the sandboxed worker.
  * The gateway owns Next.js and therefore must never inherit the worker's Seatbelt profile.
  */
-export async function ensureHostGateway({ cwd, env = process.env, logPath }) {
+export async function ensureHostGateway({ cwd, env = process.env, logPath, foregroundOutput = false }) {
   if (env.PI_WEB_DISABLE_GATEWAY === "1") return { started: false, disabled: true };
   const rawPort = Number(env.PI_WEB_GATEWAY_PORT);
   const port = Number.isInteger(rawPort) && rawPort > 0 && rawPort <= 65_535 ? rawPort : 30141;
   if (await gatewayPortOpen(port)) return { started: false, adopted: true, port };
 
-  const logFd = openSync(logPath, "a");
+  const logFd = foregroundOutput ? undefined : openSync(logPath, "a");
   let child;
   try {
     child = spawn(process.execPath, [
@@ -561,12 +572,19 @@ export async function ensureHostGateway({ cwd, env = process.env, logPath }) {
       join(REPO_ROOT, "bin", "gateway.mjs"),
     ], {
       cwd,
-      env: { ...env, PI_RUNTIME_CWD: cwd, PI_RUNTIME_LOG: logPath },
+      env: {
+        ...env,
+        PI_RUNTIME_CWD: cwd,
+        PI_RUNTIME_LOG: logPath,
+        PI_RUNTIME_COMBINED_LOG: combinedRuntimeLogPath(cwd, env),
+        PI_RUNTIME_GATEWAY_LOG: gatewayLogPath(cwd, env),
+        ...(foregroundOutput && env.NO_COLOR === undefined && env.FORCE_COLOR === undefined ? { FORCE_COLOR: "1" } : {}),
+      },
       detached: true,
-      stdio: ["ignore", logFd, logFd],
+      stdio: foregroundOutput ? ["ignore", "inherit", "inherit"] : ["ignore", logFd, logFd],
     });
   } finally {
-    closeSync(logFd);
+    if (logFd !== undefined) closeSync(logFd);
   }
   child.unref();
   child.once("error", (error) => {
@@ -1148,12 +1166,15 @@ async function startForeground(cwd, env = process.env) {
     process.exit(3);
   }
   const logPath = runtimeLogPath(cwd);
-  const started = spawnRuntimeWorker({ cwd, env, logPath, stdio: "inherit" });
+  const logManager = createRuntimeLogManager({ combinedLogPath: combinedRuntimeLogPath(cwd, env), env });
+  const started = spawnRuntimeWorker({ cwd, env, logPath, stdio: ["inherit", "pipe", "pipe"] });
   if (!started.ok) {
+    logManager.close();
     process.stderr.write("strict sandbox refused this runtime start: " + started.reason + String.fromCharCode(10));
     process.exit(4);
   }
   const child = started.child;
+  logManager.attach(child, { source: "Runtime", logPath });
   const deadline = Date.now() + 45_000;
   let readyRecord = null;
   while (Date.now() < deadline) {
@@ -1167,7 +1188,7 @@ async function startForeground(cwd, env = process.env) {
   }
   if (readyRecord) {
     try {
-      await ensureHostGateway({ cwd, env, logPath });
+      await ensureHostGateway({ cwd, env, logPath, foregroundOutput: true });
     } catch (error) {
       process.stderr.write(`[pi-web] host-side gateway could not start: ${error instanceof Error ? error.message : String(error)}\n`);
     }
@@ -1175,6 +1196,7 @@ async function startForeground(cwd, env = process.env) {
   const exit = child.exitCode !== null || child.signalCode !== null
     ? child.exitCode ?? child.signalCode
     : await new Promise((resolveExit) => child.once("exit", (code, signal) => resolveExit(code ?? signal)));
+  logManager.close();
   return { started: true, foreground: true, code: exit };
 }
 

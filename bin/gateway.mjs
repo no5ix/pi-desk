@@ -2,10 +2,14 @@
 // Host-side gateway. This process is deliberately started by bin/runtime.mjs,
 // never by the sandboxed Pi worker. It owns the user-facing Next.js process tree.
 import { startRemoteGateway } from "../runtime/gateway.ts";
-import { readEndpointRecord, requestRuntime } from "./runtime.mjs";
+import { combinedRuntimeLogPath, gatewayLogPath, readEndpointRecord, requestRuntime } from "./runtime.mjs";
+import runtimeLog from "./runtime-log.js";
+
+const { createRuntimeLogManager } = runtimeLog;
 
 const cwd = process.env.PI_RUNTIME_CWD ?? process.cwd();
-const log = (message) => console.log("[gateway-host] " + message);
+const logManager = createRuntimeLogManager({ combinedLogPath: process.env.PI_RUNTIME_COMBINED_LOG || combinedRuntimeLogPath(cwd), env: process.env });
+const log = (message) => logManager.write("Gateway", "stdout", message, process.env.PI_RUNTIME_GATEWAY_LOG || gatewayLogPath(cwd));
 const pollMs = 1_000;
 let currentHealth = null;
 let gateway = null;
@@ -30,6 +34,7 @@ async function close(reason) {
     await gateway.close().catch((error) => log("gateway close failed: " + String(error)));
     gateway = null;
   }
+  logManager.close();
   process.exit(0);
 }
 
