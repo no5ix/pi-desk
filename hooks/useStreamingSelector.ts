@@ -1,6 +1,6 @@
 "use client";
 
-import { useLayoutEffect, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { StreamingState, StreamingStore } from "@/lib/streaming-message";
 
 /**
@@ -13,8 +13,17 @@ import type { StreamingState, StreamingStore } from "@/lib/streaming-message";
  */
 export function useStreamingSelector<T>(store: StreamingStore, select: (state: StreamingState) => T): T {
   const [value, setValue] = useState(() => select(store.getState()));
+  const valueRef = useRef(value);
+  valueRef.current = value;
   useLayoutEffect(() => {
-    const update = () => setValue(select(store.getState()));
+    const update = () => {
+      const next = select(store.getState());
+      // Store notifications can arrive while React is committing another subscriber.
+      // Do not schedule a nested render when this selector did not actually change.
+      if (Object.is(valueRef.current, next)) return;
+      valueRef.current = next;
+      setValue(next);
+    };
     // A chunk may have landed between this render and the subscription.
     update();
     return store.subscribe(update);
