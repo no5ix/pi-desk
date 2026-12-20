@@ -26,7 +26,7 @@
   },
   "files": [
     "bin",
-    "lib/browser-open.js",
+    "lib/browser-open.cjs",
     ".next",
     "!.next/cache",
     "!.next/dev",

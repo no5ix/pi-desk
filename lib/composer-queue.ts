@@ -3,6 +3,13 @@ import type { PendingComposerMessage } from "./composer-queue-types";
 import { registerCachePruner } from "./cache-registry.ts";
 
 type QueueState = { items: PendingComposerMessage[]; paused: boolean; version: number };
+
+type ComposerQueueCallbacks = {
+  canDeliver: () => boolean;
+  deliver: (item: PendingComposerMessage, steer: boolean) => Promise<unknown>;
+  changed: (items: PendingComposerMessage[], version: number) => void;
+  failed: (error: unknown) => void;
+};
 // Survive wrapper idle eviction and Next hot reload, just like live sessions.
 const registry = globalThis as typeof globalThis & { __piComposerQueues?: Map<string, QueueState> };
 function stateFor(id: string): QueueState {
@@ -29,13 +36,10 @@ export class ComposerQueue {
   private disposed = false;
   private delivering = false;
   private readonly state: QueueState;
+  private readonly callbacks: ComposerQueueCallbacks;
 
-  constructor(sessionId: string, private readonly callbacks: {
-    canDeliver: () => boolean;
-    deliver: (item: PendingComposerMessage, steer: boolean) => Promise<unknown>;
-    changed: (items: PendingComposerMessage[], version: number) => void;
-    failed: (error: unknown) => void;
-  }) {
+  constructor(sessionId: string, callbacks: ComposerQueueCallbacks) {
+    this.callbacks = callbacks;
     this.state = stateFor(sessionId);
   }
 

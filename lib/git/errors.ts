@@ -28,12 +28,17 @@ export type BranchShiftErrorCode =
   (typeof BranchShiftErrorCode)[keyof typeof BranchShiftErrorCode];
 
 export class BranchShiftError extends Error {
+  readonly code: BranchShiftErrorCode;
+  readonly recovery?: string;
+
   constructor(
-    readonly code: BranchShiftErrorCode,
+    code: BranchShiftErrorCode,
     message: string,
-    readonly recovery?: string,
+    recovery?: string,
   ) {
     super(message);
     this.name = "BranchShiftError";
+    this.code = code;
+    this.recovery = recovery;
   }
 }

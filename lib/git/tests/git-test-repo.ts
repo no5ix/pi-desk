@@ -8,8 +8,10 @@ import { GitExecutor } from "../../git/core/git-executor";
 
 export class GitTestRepo {
   readonly executor: GitExecutor;
+  readonly rootPath: string;
 
-  private constructor(readonly rootPath: string) {
+  private constructor(rootPath: string) {
+    this.rootPath = rootPath;
     this.executor = new GitExecutor(rootPath);
   }
 

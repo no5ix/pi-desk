@@ -40,8 +40,11 @@ interface SnapshotResponse {
 }
 
 class HttpError extends Error {
-  constructor(readonly status: number) {
+  readonly status: number;
+
+  constructor(status: number) {
     super(`HTTP ${status}`);
+    this.status = status;
   }
 }
 

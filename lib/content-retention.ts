@@ -51,11 +51,16 @@ interface RetainedEntry<T> {
 export class RetainedTextCache<T> {
   private readonly entries = new Map<string, RetainedEntry<T>>();
   private total = 0;
+  private readonly maxEntries: number;
+  private readonly maxBytes: number;
 
   constructor(
-    private readonly maxEntries = 24,
-    private readonly maxBytes = 4 * 1024 * 1024,
-  ) {}
+    maxEntries = 24,
+    maxBytes = 4 * 1024 * 1024,
+  ) {
+    this.maxEntries = maxEntries;
+    this.maxBytes = maxBytes;
+  }
 
   get(key: string): T | undefined {
     const entry = this.entries.get(key);

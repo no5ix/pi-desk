@@ -16,11 +16,19 @@ export interface ShelfRequest {
 }
 
 export class NativeShelfService {
+  private readonly git: GitExecutor;
+  private readonly workingTree: WorkingTreeService;
+  private readonly indexTransaction: IndexTransaction;
+
   constructor(
-    private readonly git: GitExecutor,
-    private readonly workingTree: WorkingTreeService,
-    private readonly indexTransaction: IndexTransaction,
-  ) {}
+    git: GitExecutor,
+    workingTree: WorkingTreeService,
+    indexTransaction: IndexTransaction,
+  ) {
+    this.git = git;
+    this.workingTree = workingTree;
+    this.indexTransaction = indexTransaction;
+  }
 
   async create(request: ShelfRequest): Promise<GitOperationResult<void>> {
     const validation = await this.validateRequest(request);

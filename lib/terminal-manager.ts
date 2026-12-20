@@ -1,5 +1,7 @@
 import { randomUUID } from "crypto";
 import { homedir } from "os";
+import { createRequire } from "node:module";
+import { join } from "node:path";
 import type { IPty } from "node-pty";
 import { samePath } from "./paths";
 import { resolveTerminalShell } from "./terminal-settings";
@@ -90,8 +92,15 @@ export function createTerminal(cwd: string, cols: number, rows: number, id: stri
   let spawn: typeof import("node-pty").spawn;
   try {
     // Load inside creation so native module failures reach the API's JSON error handler.
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    ({ spawn } = require("node-pty") as typeof import("node-pty"));
+    // `lib/` is an ES-module scope (`lib/package.json`), so a bare `require` is not guaranteed here.
+    // `require` is the loader's own where one is injected (webpack/turbopack, the CommonJS test
+    // harness) and Node's global `require` in a pure ESM process (Node >= 22.12); `createRequire`
+    // is the seam for a module system that provides neither. node-pty stays a server-external
+    // native package (`serverExternalPackages`), so it is required at runtime, never bundled.
+    const nodeRequire: NodeRequire = typeof require === "function"
+      ? require
+      : createRequire(join(process.cwd(), "package.json"));
+    ({ spawn } = nodeRequire("node-pty") as typeof import("node-pty"));
   } catch (error) {
     throw new Error(
       `Cannot load the node-pty native terminal module for ${process.platform}-${process.arch}. ` +

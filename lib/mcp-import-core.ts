@@ -489,11 +489,16 @@ export class ServerDraft {
   /** Input definitions of a VS Code config, by id. */
   inputs: Map<string, VsCodeInput> | undefined;
   readonly notes: McpImportNote[] = [];
+  readonly source: McpImportFormat;
+  readonly rawPi: boolean;
 
   constructor(
-    readonly source: McpImportFormat,
-    readonly rawPi: boolean,
-  ) {}
+    source: McpImportFormat,
+    rawPi: boolean,
+  ) {
+    this.source = source;
+    this.rawPi = rawPi;
+  }
 
   /** Adds a note once. */
   note(code: McpImportNoteCode, params?: Record<string, string | number>): void {
@@ -521,8 +526,10 @@ class Encoder {
   readonly fields = new Map<string, McpImportField>();
   private readonly argTexts: string[];
   private readonly urlText: string;
+  private readonly draft: ServerDraft;
 
-  constructor(private readonly draft: ServerDraft) {
+  constructor(draft: ServerDraft) {
+    this.draft = draft;
     this.argTexts = draft.args.map(previewText);
     this.urlText = previewText(draft.url ?? []);
   }

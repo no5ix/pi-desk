@@ -26,11 +26,19 @@ interface PreparedPath {
 }
 
 export class PatchShelfService {
+  private readonly git: GitExecutor;
+  private readonly workingTree: WorkingTreeService;
+  private readonly indexTransaction: IndexTransaction;
+
   constructor(
-    private readonly git: GitExecutor,
-    private readonly workingTree: WorkingTreeService,
-    private readonly indexTransaction = new IndexTransaction(git),
-  ) {}
+    git: GitExecutor,
+    workingTree: WorkingTreeService,
+    indexTransaction = new IndexTransaction(git),
+  ) {
+    this.git = git;
+    this.workingTree = workingTree;
+    this.indexTransaction = indexTransaction;
+  }
 
   async create(
     request: ShelfRequest,

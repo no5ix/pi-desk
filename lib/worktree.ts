@@ -625,10 +625,17 @@ export async function fetchRemote(cwd: string): Promise<void> {
  * `git worktree prune` clears the entry (never run here).
  */
 export class WorktreeBranchInUseError extends Error {
-  constructor(readonly branch: string, readonly worktreePath: string, readonly missing: boolean) {
+  readonly branch: string;
+  readonly worktreePath: string;
+  readonly missing: boolean;
+
+  constructor(branch: string, worktreePath: string, missing: boolean) {
     super(missing
       ? `Branch '${branch}' belongs to a worktree whose folder is gone: ${worktreePath}; git worktree prune clears it`
       : `Branch '${branch}' is already checked out at ${worktreePath}`);
+    this.branch = branch;
+    this.worktreePath = worktreePath;
+    this.missing = missing;
   }
 }
 

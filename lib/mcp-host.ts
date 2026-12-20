@@ -442,8 +442,14 @@ class ConnectAttempt {
   recorded: McpSessionStatus | undefined;
   private readonly startedListeners = new Set<() => void>();
   private readonly settledListeners = new Set<() => void>();
+  readonly configKey: string;
+  readonly scope: McpScope;
+  readonly target: StatusTarget;
 
-  constructor(readonly configKey: string, readonly scope: McpScope, readonly target: StatusTarget, config: McpServerConfig) {
+  constructor(configKey: string, scope: McpScope, target: StatusTarget, config: McpServerConfig) {
+    this.configKey = configKey;
+    this.scope = scope;
+    this.target = target;
     this.declaresTools = (config.exposure ?? "codemode") === "direct"
       || Object.values(config.toolExposure ?? {}).includes("direct");
   }
@@ -530,8 +536,12 @@ class HostInstance {
   private runActive = false;
   /** Prompts waiting in prepareForPrompt(); nor does it run while one waits. */
   private preparing = 0;
+  private readonly pi: ExtensionAPI;
+  private readonly options: Required<McpHostOptions>;
 
-  constructor(private readonly pi: ExtensionAPI, private readonly options: Required<McpHostOptions>) {
+  constructor(pi: ExtensionAPI, options: Required<McpHostOptions>) {
+    this.pi = pi;
+    this.options = options;
     pi.on("session_start", (_event, ctx) => {
       if (this.disposed) return;
       this.ctx = ctx;

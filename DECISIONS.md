@@ -3312,3 +3312,32 @@ verifies, and reports the sandboxed runtime).
   the app replaces the symlink and silently stops the seams — the children stay inside the
   inherited OS profile, but lose the env hygiene and the brokered delegate agent dir; after
   any plugin-store change, re-point the symlink and re-run the background-task probes.
+
+## The runtime boots on stable type stripping; `--experimental-transform-types` is gone (2026-12-20, this task)
+
+**Decision.** Remove `--experimental-transform-types` from every launch argv (`RUNTIME_START_ARGS` and
+the gateway spawn in `bin/runtime.mjs`) and make the app's TypeScript strip-only compatible instead:
+all 67 constructor parameter properties across 28 first-party files became declared fields plus
+constructor assignments. `runtime/type-stripping.test.mjs` scans every first-party `.ts/.tsx` with the
+TypeScript AST and fails on parameter properties, enums, namespaces, and decorators, and asserts both
+launch argvs carry no transform flag.
+
+**Why.** The flag was the only source of `ExperimentalWarning: Transform Types is an experimental
+feature` in this app, and it printed on every runtime and gateway boot. Measured on Node 24.22.1: type
+*stripping* is stable and warning-free, and the flag's transform mode is needed only for syntax
+stripping refuses. The tree has no enums, namespaces, or decorators; parameter properties were the
+whole reason, and they are mechanical to declare. This also retires the note above ("Not folded in:
+the test command's strip-only mode"): with the tree strip-only compatible, the runtime suites —
+`runtime/runtime-ownership.test.mjs` included — run under the repo's own `node --experimental-strip-types`
+command, no flag translation needed. The engines floor (Node >= 22.19) is at or above the stable-stripping
+floor, so plain `node` + the resolver hook is the whole execution strategy; no loader rewrite.
+
+**Module typing.** `lib/package.json` (`{"type": "module"}`, mirroring `runtime/package.json`) ends the
+`[MODULE_TYPELESS_PACKAGE_JSON]` reparse warnings for `lib/runtime-protocol.ts`, `lib/remote-access.ts`
+and every other `lib/*.ts` the runtime and gateway load. The root package.json stays typeless: all 20
+`bin/*.js` launchers are CommonJS (`require`/`module.exports`), verified, so a root `"type": "module"`
+would break the production CLI path. `lib/browser-open.js` — the one CJS `.js` under the new scope —
+moved to the explicit `lib/browser-open.cjs` (its `require`/`module.exports` body unchanged, all six
+consumers and the npm `files` list updated). `lib/terminal-manager.ts`'s deferred `require("node-pty")`
+gained a `createRequire` fallback for a module system that injects no `require`, keeping the webpack/
+turbopack external and the CommonJS test harness intact.

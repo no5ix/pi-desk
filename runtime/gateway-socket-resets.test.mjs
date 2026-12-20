@@ -126,7 +126,6 @@ async function withGateway(run) {
   const scriptPath = join(dir, "gateway-child.mjs");
   writeFileSync(scriptPath, CHILD_SCRIPT, "utf8");
   const child = spawn(process.execPath, [
-    "--experimental-transform-types",
     "--import", join(repoRoot, "runtime/register-hook.mjs"),
     scriptPath,
   ], { cwd: repoRoot, env: { ...process.env, PI_WEB_DISABLE_TAILSCALE_SERVE: "1" }, stdio: ["ignore", "pipe", "pipe"] });

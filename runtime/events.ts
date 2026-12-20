@@ -58,10 +58,10 @@ export interface SubscribeOptions {
 }
 
 export class RuntimeEventLog {
-  // Declared as fields, not constructor parameter properties: `node --experimental-strip-types`
-  // refuses parameter properties, and a test of this file must be able to load it the way the web
-  // process loads the protocol - with no build step. The runtime itself runs on
-  // `--experimental-transform-types`, which handles both.
+  // Declared as fields, not constructor parameter properties: the runtime runs on Node's stable,
+  // warning-free type stripping (no `--experimental-transform-types`), which - like the test command
+  // `node --experimental-strip-types` - refuses parameter properties. A test of this file loads it
+  // the way the runtime loads it, with no build step, so this class must stay strip-only compatible.
   private readonly runtimeId: string;
   private readonly maxEvents: number;
   private readonly maxBytes: number;

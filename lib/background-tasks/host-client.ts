@@ -59,12 +59,15 @@ export interface EventBusLike {
 }
 
 export class BackgroundTaskHostError extends Error {
+  readonly code: BgHostErrorCode;
+
   constructor(
-    readonly code: BgHostErrorCode,
+    code: BgHostErrorCode,
     message: string,
   ) {
     super(message);
     this.name = "BackgroundTaskHostError";
+    this.code = code;
   }
 }
 

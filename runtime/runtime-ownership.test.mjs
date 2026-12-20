@@ -31,18 +31,14 @@ import {
   writeRuntimeEndpoint,
 } from "../lib/runtime-endpoint.ts";
 import { readInstallStamp } from "../lib/runtime-install-stamp.mjs";
-import { ensureRuntime, runtimeLaunchLine, runtimeLogPath, stopRuntime as supervisorStop } from "../bin/runtime.mjs";
+import { ensureRuntime, runtimeLaunchLine, runtimeLogPath, RUNTIME_START_ARGS as START_ARGS, stopRuntime as supervisorStop } from "../bin/runtime.mjs";
 import { RUNTIME_PROTOCOL_VERSION } from "../lib/runtime-protocol.ts";
 import { closeRuntimeClient, connectRuntime, getRuntimeStatus, requestRuntime } from "../lib/runtime-client.ts";
 
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));
 
-const START_ARGS = [
-  "--experimental-transform-types",
-  "--import", join(repoRoot, "runtime/register-hook.mjs"),
-  "--expose-gc",
-  join(repoRoot, "runtime/start.mjs"),
-];
+// The argv is the production one (`RUNTIME_START_ARGS`), so this test boots the runtime exactly
+// the way the supervisor and every launcher do - flag for flag. A local copy of the list drifts.
 
 function runtimeEnv(agentDir, projectRoot) {
   return {

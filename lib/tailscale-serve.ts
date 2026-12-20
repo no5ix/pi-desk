@@ -17,7 +17,7 @@ import { errorMessage } from "./errors.ts";
  * up, and prints `tailscale serve status` in green so the startup log shows the
  * HTTPS name the phone opens.
  *
- * `register()` must stay fast (lib/browser-open.js waits for Next's `Ready` line), so
+ * `register()` must stay fast (lib/browser-open.cjs waits for Next's `Ready` line), so
  * every caller here is fire-and-forget: startTailscaleServeAtStartup() never awaits.
  *
  * Only Pi's default port is registered. `tailscale serve` keeps one `/` handler per

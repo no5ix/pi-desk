@@ -10,7 +10,7 @@ const root = dirname(dirname(fileURLToPath(import.meta.url)));
 
 test("the npm package ships the handoff helper and no other lib file", async () => {
   const pkg = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
-  assert.ok(pkg.files.includes("lib/browser-open.js"));
+  assert.ok(pkg.files.includes("lib/browser-open.cjs"));
   assert.equal(pkg.files.includes("lib"), false);
   assert.equal(pkg.files.includes("lib/"), false);
 
@@ -19,7 +19,7 @@ test("the npm package ships the handoff helper and no other lib file", async () 
     await writeFile(join(dir, "package.json"), JSON.stringify(pkg));
     await mkdir(join(dir, "lib"));
     await mkdir(join(dir, "bin"));
-    await cp(join(root, "lib/browser-open.js"), join(dir, "lib/browser-open.js"));
+    await cp(join(root, "lib/browser-open.cjs"), join(dir, "lib/browser-open.cjs"));
     await writeFile(join(dir, "lib/not-shipped.js"), "module.exports = {};\n");
     await writeFile(join(dir, "bin/pi-web.js"), "#!/usr/bin/env node\n");
 
@@ -34,7 +34,7 @@ test("the npm package ships the handoff helper and no other lib file", async () 
     const result = JSON.parse(packed.stdout);
     const listing = Array.isArray(result) ? result : Object.values(result);
     const files = listing[0].files.map((file) => file.path.replaceAll("\\", "/"));
-    assert.ok(files.some((file) => file.endsWith("lib/browser-open.js")));
+    assert.ok(files.some((file) => file.endsWith("lib/browser-open.cjs")));
     assert.equal(files.some((file) => file.endsWith("lib/not-shipped.js")), false);
     assert.ok(files.some((file) => file.endsWith("bin/pi-web.js")));
   } finally {

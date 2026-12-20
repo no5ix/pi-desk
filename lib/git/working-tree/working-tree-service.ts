@@ -4,7 +4,11 @@ import { parseNameStatusZ } from "./name-status-parser";
 import { type GitStatusRecord, parseStatusPorcelainZ } from "./status-parser";
 
 export class WorkingTreeService {
-  constructor(private readonly git: GitExecutor) {}
+  private readonly git: GitExecutor;
+
+  constructor(git: GitExecutor) {
+    this.git = git;
+  }
 
   async getStatus(): Promise<FileStatus[]> {
     return parseStatusPorcelainZ(

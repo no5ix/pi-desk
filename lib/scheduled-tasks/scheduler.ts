@@ -42,19 +42,25 @@ export interface SchedulerOptions {
 }
 
 export class RunRejectedError extends Error {
-  constructor(readonly code: "already_running" | "not_found", message: string) {
+  readonly code: "already_running" | "not_found";
+
+  constructor(code: "already_running" | "not_found", message: string) {
     super(message);
     this.name = "RunRejectedError";
+    this.code = code;
   }
 }
 
 export class SchedulerTakeoverError extends Error {
+  readonly info: LeaseInfo | null;
+
   constructor(
-    readonly info: LeaseInfo | null,
+    info: LeaseInfo | null,
     message = "Another live process owns the scheduler lease",
   ) {
     super(message);
     this.name = "SchedulerTakeoverError";
+    this.info = info;
   }
 }
 
@@ -85,8 +91,10 @@ export class Scheduler {
   private timer: ReturnType<typeof setInterval> | null = null;
   private owner = false;
   private ticking = false;
+  private readonly options: SchedulerOptions;
 
-  constructor(private readonly options: SchedulerOptions) {
+  constructor(options: SchedulerOptions) {
+    this.options = options;
     this.agentDir = options.agentDir ?? getAgentDir();
     this.tickMs = options.tickMs ?? DEFAULT_TICK_MS;
     this.pid = options.pid ?? process.pid;

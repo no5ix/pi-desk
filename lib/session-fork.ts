@@ -20,9 +20,12 @@ import type { SessionEntry } from "./types";
 export type SessionForkRefusal = "not_found" | "unsaved" | "empty" | "subagent" | "side";
 
 export class SessionForkError extends Error {
-  constructor(readonly code: SessionForkRefusal, message: string) {
+  readonly code: SessionForkRefusal;
+
+  constructor(code: SessionForkRefusal, message: string) {
     super(message);
     this.name = "SessionForkError";
+    this.code = code;
   }
 }
 

@@ -5404,3 +5404,64 @@ Verification (targeted, per AGENTS section 3):
   source-pattern failures as at the base, on files this work does not touch.
 - The driver's next open section (file-panel HTML preview, `e2e/file-panel.mjs:41`) is recorded
   in `BLOCKERS.md`.
+
+---
+
+# PROGRESS — startup warnings: transform types + module typing (wt/pi-startup-cleanup-warnings)
+
+Base `df4f0dc6` (`wt/per-session-sandbox-hybrid-pi-startup-cleanup`). Node `v24.22.1`, Darwin arm64.
+Level 1-2 — focused: module loading, runtime/gateway boot argv, one CJS→cjs rename, socket-guard
+classification. No full suite (repo rule); no `next build`.
+
+## Done and verified
+
+- **Transform Types warning — root cause and removal.** `bin/runtime.mjs` passed
+  `--experimental-transform-types` to every runtime worker and gateway spawn; that flag alone prints
+  the `ExperimentalWarning: Transform Types` seen repeatedly in both processes (measured: plain
+  strip-only TS boot on Node 24.22.1 emits no ExperimentalWarning). The flag existed for constructor
+  parameter properties only. Migrated all 67 parameter properties (28 files, `lib/**`, `runtime/host.ts`,
+  `app/api/mcp/route.ts`, `components/git/git-api.ts`) to declared fields + constructor assignment;
+  repo now has 0 parameter properties / enums / namespaces / decorators (AST scan, 1052 files).
+  Removed the flag from `RUNTIME_START_ARGS`, the gateway spawn, and the five test fixtures that
+  mirrored it (`runtime-ownership.test.mjs` now boots with the production `RUNTIME_START_ARGS`
+  import, no local argv copy). Guard: `runtime/type-stripping.test.mjs` (AST scan + argv assertions).
+- **MODULE_TYPELESS_PACKAGE_JSON.** `lib/package.json` `{"type": "module"}` (mirrors
+  `runtime/package.json`); `lib/browser-open.js` → `lib/browser-open.cjs` (the one CJS `.js` in the
+  scope) with all consumers + `package.json` `files` updated; `lib/terminal-manager.ts` node-pty
+  `require` given a `createRequire` seam for a no-`require` module system. Root package.json stays
+  typeless (all 20 `bin/*.js` launchers verified CommonJS).
+- **Socket guard.** Classification now shares `TRANSIENT_TRANSPORT_CODES` from `runtime/crash-policy.ts`
+  (ECONNRESET/EPIPE/ECONNABORTED/ENOTSOCK/ERR_STREAM_* → DEBUG; everything else WARN; nothing is
+  swallowed — every socket error is logged). `runtime/gateway-connection.test.mjs` extended to the
+  shared list.
+- **Boot checks (this shell, `PI_DESK_SANDBOX=off`, `PI_RUNTIME_TRANSPORT=tcp`, temp agent dir,
+  gateway port 31999):** runtime `Ready` line, scheduler in the runtime, gateway `listening … Next.js
+  starts on demand`, `runtime:status` running→stopped after SIGTERM, gateway self-exits on lost runtime
+  (health probe 3/3), port free after. Warning scan over boot log + all state logs: **zero**
+  ExperimentalWarning / MODULE_TYPELESS / Transform Types lines. Direct ESM load of
+  `lib/runtime-protocol.ts`, `lib/remote-access.ts`, `runtime/gateway.ts`, `lib/terminal-manager.ts`
+  through `register-hook.mjs` with no flags: clean, no warnings.
+- `tsc --noEmit` clean; eslint on the changed files: 0 errors, only pre-existing warnings (counts at
+  or below HEAD per file).
+
+## Environment limits (not code)
+
+- This shell is itself Seatbelt-sandboxed: nested `sandbox_apply` is refused (`sandbox-exec:
+  sandbox_apply: Operation not permitted`) and `/tmp/pi` is unwritable. Therefore
+  `lib/sandbox/sandbox.test.mjs` fails 4/22 (all EPERM mkdir `/tmp/pi/...`; 17 pass), and
+  `seatbelt-proof.test.mjs` / `runtime-strict-boot.test.mjs` cannot run here. Classified pre-existing:
+  the same fixture path exists at HEAD; strict boot from this shell fails in the same profile probe
+  before any worker Node starts. Strict/sandbox verification needs CI or an unsandboxed terminal.
+- `ps` is refused in this shell; port ownership checked via `lsof` instead.
+- `runtime/gateway-idle-stop.test.mjs` "an open event stream buys no immunity" is a **pre-existing
+  harness flake**, not a regression from this task: `reserveNextPort()` releases the port before the
+  detached gateway binds it (classic bind race) and the fixture's `pkill -f` cleanup is refused by
+  this shell's sandbox, so leaked stubs raise churn. Measured: quiet machine → both trees 5/5 pass
+  interleaved; concurrent load → 1/6 fail on THIS tree and 1/6 fail on the HEAD export, same
+  assertion, gateway status shows `nextOwned: false` (the gateway found a foreign listener on the
+  reserved port and correctly refused to stop a Next.js it did not start).
+- The batch comparison method: the first "baseline" run silently executed in this tree (the app's
+  Git policy refuses `git worktree add` from this shell); the true baseline is a `git archive HEAD`
+  export under `.verify-tmp/head-baseline` with the worktree's `node_modules` symlinked. Batch A
+  (16 files): baseline 239 pass / 57 fail == mine 242 pass / 57 fail, failure sets byte-identical.
+  Batch B (11 files): baseline 16 fails == mine 17 fails minus the idle-stop flake above.
