@@ -42,7 +42,7 @@
  *    process group, or let the launcher unlink the profile the session is
  *    still running under.
  */
-import { spawnSync } from "node:child_process";
+
 import { chmodSync, closeSync, existsSync, readFileSync, unlinkSync } from "node:fs";
 import { createServer } from "node:net";
 import { timingSafeEqual } from "node:crypto";
