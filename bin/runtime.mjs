@@ -566,7 +566,7 @@ function gatewayPortOpen(port, timeoutMs = 300) {
  * Start the gateway as a detached host-side sibling of the sandboxed worker.
  * The gateway owns Next.js and therefore must never inherit the worker's Seatbelt profile.
  */
-export async function ensureHostGateway({ cwd, env = process.env, logPath, foregroundOutput = false }) {
+export async function ensureHostGateway({ cwd, env = process.env, logPath, foregroundOutput = false, logManager }) {
   if (env.PI_WEB_DISABLE_GATEWAY === "1") return { started: false, disabled: true };
   const rawPort = Number(env.PI_WEB_GATEWAY_PORT);
   const port = Number.isInteger(rawPort) && rawPort > 0 && rawPort <= 65_535 ? rawPort : 30141;
@@ -598,7 +598,8 @@ export async function ensureHostGateway({ cwd, env = process.env, logPath, foreg
   }
   child.unref();
   child.once("error", (error) => {
-    try { appendFileSync(logPath, "\n[gateway-host] spawn error: " + String(error?.stack || error?.message || error) + "\n", "utf8"); } catch {}
+    if (foregroundOutput && logManager) logManager.write("Gateway", "stderr", "spawn error: " + String(error?.stack || error?.message || error), gatewayLogPath(cwd, env));
+    else try { appendFileSync(logPath, "\n[gateway-host] spawn error: " + String(error?.stack || error?.message || error) + "\n", "utf8"); } catch {}
   });
 
   const deadline = Date.now() + 10_000;
@@ -1177,10 +1178,14 @@ async function startForeground(cwd, env = process.env) {
   }
   const logPath = runtimeLogPath(cwd);
   const logManager = createRuntimeLogManager({ combinedLogPath: combinedRuntimeLogPath(cwd, env), env });
+  logManager.write("Runtime", "stdout", "logging enabled: combined=" + combinedRuntimeLogPath(cwd, env)
+    + " runtime=" + logPath + " gateway=" + gatewayLogPath(cwd, env)
+    + " child-launcher=" + childLauncherLogPath(cwd, env)
+    + " next=" + (nextServerLogPath(cwd, env) || "off"), logPath);
   const started = spawnRuntimeWorker({ cwd, env, logPath, stdio: ["inherit", "pipe", "pipe"], logManager });
   if (!started.ok) {
+    logManager.write("Runtime", "stderr", "strict sandbox refused this runtime start: " + started.reason, logPath);
     logManager.close();
-    process.stderr.write("strict sandbox refused this runtime start: " + started.reason + String.fromCharCode(10));
     process.exit(4);
   }
   const child = started.child;
@@ -1198,9 +1203,9 @@ async function startForeground(cwd, env = process.env) {
   }
   if (readyRecord) {
     try {
-      await ensureHostGateway({ cwd, env, logPath, foregroundOutput: true });
+      await ensureHostGateway({ cwd, env, logPath, foregroundOutput: true, logManager });
     } catch (error) {
-      process.stderr.write(`[pi-web] host-side gateway could not start: ${error instanceof Error ? error.message : String(error)}\n`);
+      logManager.write("Runtime", "stderr", "host-side gateway could not start: " + (error instanceof Error ? error.message : String(error)), logPath);
     }
   }
   const exit = child.exitCode !== null || child.signalCode !== null

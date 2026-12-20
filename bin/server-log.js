@@ -24,6 +24,7 @@
 // answers null, the plan answers `stdio: "inherit"`, and the launcher behaves exactly as before.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const fs = require("node:fs");
+const { StringDecoder } = require("node:string_decoder");
 const { createFileSink, formatLogLine } = require("./runtime-log.js");
 
 // The ceiling on the streaming writer's rotation cadence: it checks every
@@ -145,17 +146,19 @@ function attachNextLogTee(child, writer, targets = {}) {
     if (!from) return;
     ignoreEpipe(from);
     let pending = "";
+    const decoder = new StringDecoder("utf8");
     const emit = (line) => {
       const record = formatLogLine({ source: "Next.js", stream, message: line, env: process.env, terminalStream: to });
       to.write(record.terminal);
       if (writer && !writer.destroyed) writer.write(record.plain);
     };
     from.on("data", (chunk) => {
-      const lines = (pending + String(chunk)).split("\n");
+      const lines = (pending + decoder.write(chunk)).split("\n");
       pending = lines.pop() ?? "";
       for (const line of lines) emit(line.replace(/\r$/, ""));
     });
     from.on("end", () => {
+      pending += decoder.end();
       if (pending) emit(pending);
       pending = "";
     });
