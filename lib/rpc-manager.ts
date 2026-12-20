@@ -5849,8 +5849,16 @@ async function runSupervisorEvaluator(
         exists: (filePath) => existsSync(filePath),
         resolveById: (sessionId) => resolveSessionPath(sessionId),
       });
+      // Match the model the worker actually uses. Evaluators have their own ModelRuntime,
+      // so omitting initialModel makes them independently select the global default; that default
+      // can be stale even while the worker is successfully using a deferred extension model.
+      const workerBranch = worker
+        ? worker.inner.sessionManager.getBranch() as unknown as SessionEntry[]
+        : SessionManager.open(workerSessionFile, undefined).getBranch() as unknown as SessionEntry[];
+      const workerModel = getLatestModelChange(workerBranch) ?? getLatestResponseModel(workerBranch);
       const evaluatorOptions = {
         toolNames: SUPERVISOR_EVALUATOR_TOOL_NAMES,
+        ...(workerModel ? { initialModel: workerModel } : {}),
         allowInitialModelFallback: true,
         internalRole: "supervisor-evaluator" as const,
         // Option A: the evaluator's fs tools run through the WORKER's executor.
