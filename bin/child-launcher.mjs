@@ -30,6 +30,7 @@ import { validateGitCommand } from "../lib/sandbox/git-command-policy.mjs";
 import { gitBrokerRefusal } from "../lib/sandbox/git-broker-auth.mjs";
 import { pushPreflightBlockMessage } from "../lib/sandbox/git-push-preflight.mjs";
 import { isSafeSessionId } from "../lib/sandbox/session-protocol.mjs";
+import { cleanupStaleSessionGitSockets } from "../lib/sandbox/git-socket-cleanup.mjs";
 import { checkProfileSyntax, readBrokerSnapshotParts, materializeBrokerSnapshotFiles } from "../lib/sandbox/launch.mjs";
 import { canonicalPath } from "../lib/sandbox/core.mjs";
 
@@ -132,6 +133,7 @@ const GIT_COMMAND_SCRIPT = path.join(BIN_DIR, "git-command.mjs");
 // under a session's own profile only with the capability the launcher handed
 // to that session's registry lease. Capabilities are 256-bit random, never
 // enter process.env, and die with the executor's lease.
+const ownedGitSocketPaths = new Set();
 const sessionsByCapability = new Map();
 const sessionsById = new Map();
 // Worktree ownership belongs to the logical worker session, not its ephemeral
@@ -210,6 +212,7 @@ function launchSessionExecutor(socket, message, connection) {
     tempDir = ensureSessionTempDir(context.privateTempDir);
     context.privateTempDir = tempDir;
     gitSocketPath = path.join(tempDir, "git-" + generation + ".sock");
+    ownedGitSocketPaths.add(gitSocketPath);
     sockDir = path.join(canonicalScratchRoot, "sock");
     mkdirSync(sockDir, { recursive: true, mode: 0o700 });
     const baseProfile = readFileSync(canonicalProfilePath, "utf8");
@@ -389,6 +392,7 @@ function launchSessionExecutor(socket, message, connection) {
   connection.adopt(launchChild);
   active.add(launchChild);
   const retireRecord = () => {
+    ownedGitSocketPaths.delete(gitSocketPath);
     sessionsByCapability.delete(sessionCapability);
     if (sessionsById.get(sessionId) === sessionCapability) sessionsById.delete(sessionId);
     try { gitServer.close(); } catch {}
@@ -811,6 +815,10 @@ const active = new Set();
 const lingeringGroups = new Set();
 function cleanupFiles() {
   try { unlinkSync(socketPath); } catch {}
+  for (const gitSocketPath of ownedGitSocketPaths) {
+    try { unlinkSync(gitSocketPath); } catch {}
+  }
+  ownedGitSocketPaths.clear();
   try { rmSync(canonicalChildProfileDir, { recursive: true, force: true }); } catch {}
   try { rmSync(canonicalGitHookDir, { recursive: true, force: true }); } catch {}
   // Stale private temp dirs: release cleans each one; a crash can leave one
@@ -1201,6 +1209,9 @@ function handle(socket, gitSession = null) {
           writeFrame(socket, { type: "error", message: error instanceof Error ? error.message : String(error) });
           socket.end();
         }
+      } else if (gitSession && message.type === "git-command") {
+        writeFrame(socket, { type: "error", message: "only one Git command is allowed per broker connection" });
+        return;
       } else if (message.type === "stdin" && typeof message.data === "string" && child?.stdin && !child.stdin.destroyed) {
         try { child.stdin.write(Buffer.from(message.data, "base64")); } catch {}
       } else if (message.type === "stdin-end") {
@@ -1211,6 +1222,11 @@ function handle(socket, gitSession = null) {
     }
   });
 }
+// Recover socket filesystem entries left by a launcher killed before its exit
+// handler ran. The cleanup probes each path and preserves every live listener.
+await cleanupStaleSessionGitSockets(SESSION_TEMP_ROOT).catch((error) => {
+  process.stderr.write("pi-desk child launcher: stale Git socket cleanup skipped: " + error.message + "\n");
+});
 const server = createServer(handle);
 server.on("error", (error) => {
   process.stderr.write("pi-desk child launcher: " + error.message + "\n");
@@ -1245,7 +1261,7 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
     for (const child of active) terminate(child, "SIGKILL");
     for (const pid of lingeringGroups) terminateGroup(pid, "SIGKILL");
     server.close(() => {
-      try { unlinkSync(socketPath); } catch {}
+      cleanupFiles();
       process.exit(0);
     });
   });
