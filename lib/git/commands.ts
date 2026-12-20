@@ -726,6 +726,7 @@ const COMMANDS: Record<string, CommandHandler> = {
     // The rebase stays local; nothing is pushed here.
     return null;
   },
+  async rebaseBranchForAgent(params, context) {
     // `AI Rebase the current branch onto it` from the branch menu: git's own rebase
     // first. When git stops on a conflict the repository is left mid-rebase and the
     // conflicted paths come back, because the reader that finishes the sequence is an
