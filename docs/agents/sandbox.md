@@ -308,7 +308,7 @@ the effective executor policy.
   token over a private, generation-specific Unix
   socket inside that session's 0700 scratch directory. The socket
   is host-owned and cannot be unlinked or replaced by the worker. The host validates the request in `bin/child-launcher.mjs` and runs the real Git binary
-  under a separate per-session Seatbelt profile.
+  under a separate per-session Seatbelt profile. SSH transport spawned by that broker carries the same host-issued session capability back to the launcher; the launcher validates its working directory against that session's registered workspace, not the runtime's startup-time project roots. This allows an independently opened project or worktree to push without making it globally approved or weakening cross-session isolation.
   - **Reachability is not ownership, and Seatbelt cannot supply it.** There is no SBPL operation
     over a Unix socket connect, every session runs as this uid, the socket is 0600 uid-owned, and
     `/tmp/pi/sessions` is listable by design — so a process in one strict session can find and
