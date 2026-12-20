@@ -1147,11 +1147,12 @@ export class GitService {
    * and open a session told to finish it. Nothing is touched, so nothing is left
    * to finish, when the pre-flight refuses.
    *
-   * A clean rebase is **not** pushed and the branch's upstream is not pulled:
-   * `rebase()` (the menu's plain item) pulls the upstream afterwards, which is a
-   * choice for the reader who is watching git in a terminal, and a rebase that
-   * rewrote history cannot be pushed without `--force-with-lease` — a decision
-   * the app never makes on its own.
+   * A clean rebase **is** published: the branch's own upstream gets a **plain**
+   * push (never a force push — the Git safety policy blocks the force and the app
+   * never overwrites history the remote holds), and git's refusal rides back as
+   * `pushError`. The branch's upstream is **not** pulled: `rebase()` (the menu's
+   * plain item) pulls it afterwards, a choice for the reader watching git in a
+   * terminal, and merging the pre-rebase upstream back in is not this row's job.
    */
   async rebaseWithAgentHandoff(branchName: string): Promise<AgentRebaseOutcome> {
     const currentBranch = await this.getCurrentBranch();
@@ -1210,6 +1211,12 @@ export class GitService {
       this.invalidateCache();
       const headCommit = await this.headShortHash().catch(() => null);
       const upstream = await this.getUpstreamBranch().catch(() => null);
+      // The rebase finished, so publish it: a plain push to the branch's own
+      // upstream, exactly as the plain merge publishes a clean merge. A push git
+      // refused (the non-fast-forward over the history the remote still holds) is
+      // the news the reader acts on, so it comes back as `pushError` — the rebase
+      // itself completed and is not undone.
+      const push = await this.pushAfterCleanOperation(currentBranch, false);
       return {
         status: "rebased",
         currentBranch,
@@ -1218,6 +1225,8 @@ export class GitService {
         message: output.trim(),
         headCommit,
         upstream,
+        pushed: push.pushed,
+        pushError: push.error,
       };
     } catch (error) {
       const message = error instanceof GitCommandError
@@ -1481,9 +1490,12 @@ export class GitService {
       this.invalidateCache();
       const headCommit = await target.service.headShortHash().catch(() => null);
       const upstream = await target.service.getUpstreamBranch().catch(() => null);
-      // The rebase rewrote history, so publishing it would require a force push —
-      // blocked by the Git safety policy and never made by the app. The rebase
-      // stays local; the outcome carries no push error.
+      // The rebase finished, so publish it: a plain push to the branch's own
+      // upstream, run **in the checkout that owns the branch** — a linked worktree's
+      // push is that worktree's, asked of that worktree's service. Never a force
+      // push; git's refusal (the non-fast-forward over the history the remote still
+      // holds) rides back as `pushError` and the rebase itself stays completed.
+      const push = await target.service.pushAfterCleanOperation(branchToCheckout, false);
       return {
         status: "rebased",
         currentBranch: branchToCheckout,
@@ -1492,6 +1504,8 @@ export class GitService {
         message: output.trim(),
         headCommit,
         upstream,
+        pushed: push.pushed,
+        pushError: push.error,
         cwd,
         baseBranch: base,
         inLinkedWorktree: target.linked,

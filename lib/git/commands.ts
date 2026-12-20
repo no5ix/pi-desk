@@ -721,9 +721,15 @@ const COMMANDS: Record<string, CommandHandler> = {
   },
   async rebaseBranch(params, context) {
     await context.git.rebase(requiredString(params, "onto"));
-    // The rebase rewrote history, so publishing it would require a force push —
-    // which the Git safety policy blocks and the app never makes on its own.
-    // The rebase stays local; nothing is pushed here.
+    // The rebase finished: the branch is published to its own upstream, the same
+    // follow-up the plain merge makes — a **plain** push, never a force push. The
+    // rebase pulls the upstream afterwards, so the branch normally sits on top of
+    // the remote and the push is a fast-forward. A push git refused is said as its
+    // own news; the rebase itself completed and is not undone.
+    const push = await context.git.pushAfterCleanOperation(await context.git.getCurrentBranch(), false);
+    if (push.error) {
+      throw new GitCommandFailure("PUSH_FAILED", `The rebase completed, but pushing it failed: ${push.error}`);
+    }
     return null;
   },
   async rebaseBranchForAgent(params, context) {
@@ -732,8 +738,9 @@ const COMMANDS: Record<string, CommandHandler> = {
     // conflicted paths come back, because the reader that finishes the sequence is an
     // agent session the client starts — nothing here knows about sessions. The plain
     // `rebaseBranch` pulls the upstream afterwards; this one does not. A clean rebase
-    // rewrote history, so it is **not** pushed: the force push that would publish it
-    // is blocked by the Git safety policy and never made by the app.
+    // is published to the branch's own upstream with a **plain** push — never a
+    // force push, which the Git safety policy blocks; git's refusal rides back on
+    // the outcome as `pushError` and the plan says it in the reader's words.
     const outcome = await context.git.rebaseWithAgentHandoff(refName(params, "branch"));
     return outcome;
   },
@@ -748,8 +755,12 @@ const COMMANDS: Record<string, CommandHandler> = {
     // A branch checked out in a sibling worktree is rebased **there**, so that
     // checkout's panels redraw too and not only the one the row was pressed in.
     publishMovedCheckout(context, outcome.cwd);
-    // The rebase rewrote history; publishing it would need the force push the Git
-    // safety policy blocks, so the pair never pushes and reports no push error.
+    // The service published the finished rebase — a plain push to the branch's own
+    // upstream, run in the checkout that owns the branch, never a force push. git's
+    // refusal rides back on the outcome; the rebase completed and is not undone.
+    if (outcome.pushError) {
+      throw new GitCommandFailure("PUSH_FAILED", `The rebase completed, but pushing it failed: ${outcome.pushError}`);
+    }
     return null;
   },
   async checkoutAndRebaseBranchForAgent(params, context) {

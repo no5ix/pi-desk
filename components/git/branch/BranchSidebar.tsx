@@ -1203,7 +1203,7 @@ export function BranchSidebar({
     if (outcome) onAiRebase?.(outcome, displayRef);
   };
 
-  /** The rebase's tooltip: both sides, the level the reader verifies at, and the push the app will not make. */
+  /** The rebase's tooltip: both sides, the level the reader verifies at, and the plain push that publishes a clean rebase. */
   const aiRebaseTitle = (row: GitBranchRow) =>
     t("git.branchAiRebaseTitle", {
       branch: row.remote ? row.info.fullRef.replace(/^refs\/remotes\//, "") : row.name,
@@ -1237,7 +1237,7 @@ export function BranchSidebar({
     if (outcome) onAiRebase?.(outcome, outcome.targetBranch || base);
   };
 
-  /** The pair's tooltip: both sides, the level, the worktree rule, and the push the app will not make. */
+  /** The pair's tooltip: both sides, the level, the worktree rule, and the plain push that publishes a clean rebase. */
   const aiCheckoutRebaseTitle = (row: GitBranchRow) =>
     t("git.branchAiCheckoutAndRebaseTitle", {
       branch: row.name,

@@ -30,14 +30,14 @@
  *   session, because there is no rebase in progress to finish and nothing was
  *   touched.
  *
- * The one real difference from a merge is the push. `AI Merge` pushes a clean
- * merge: the repository's workflow ends with the branch on the remote, and a
- * merge commit is a normal fast-forward-free push. A rebase **rewrites** the
- * branch's commits, so the push that fits one is `--force-with-lease` over the
- * history the remote still holds — the command makes that push for a clean rebase
- * with the branch's own upstream before answering, which is why this plan carries
- * no `push` field. The notice says which of the two the reader is looking at:
- * pushed, or local.
+ * The one real difference from a merge is the push. Both rows publish a clean
+ * rebase to the branch's own upstream, and the command does it **before**
+ * answering — a plain push, never a force push: the Git safety policy blocks the
+ * force and the app never overwrites history the remote still holds. A push git
+ * refused (the classic non-fast-forward over the pre-rebase history) rides back on
+ * the outcome as `pushError`, and a branch with no upstream stays local. This plan
+ * carries no `push` field of its own; the notice says which of the three the
+ * reader is looking at: pushed, local, or refused.
  *
  * The verification level is not a menu choice here (the row is one item, not
  * three), so it is fixed to the repository's **L2 Significant** — the level
@@ -144,12 +144,23 @@ export function planAiRebase(args: {
         session: null,
       };
     }
-    // git replayed the commits, and the command pushed them to the branch's own
-    // upstream with --force-with-lease before answering — a refused push throws, so
-    // an outcome that reaches here with an upstream was pushed. Without one the
-    // rebase stays local and the notice says so.
+    // git replayed the commits, and the command already published them to the
+    // branch's own upstream with a plain push (never a force push) before
+    // answering. A push git refused — the non-fast-forward over the history the
+    // remote still holds — is the news the reader acts on, so it is said as a
+    // warning, not folded into the success. Without an upstream the rebase stays
+    // local and the notice says so.
     const commit = outcome.headCommit ?? null;
-    const pushed = Boolean(outcome.upstream);
+    const pushError = outcome.pushError?.trim() ?? null;
+    if (pushError) {
+      return {
+        kind: "rebased",
+        level: AI_REBASE_LEVEL,
+        notice: { kind: "warning", key: "git.aiRebasePushFailed", params: { branch: displayRef, current, message: pushError } },
+        session: null,
+      };
+    }
+    const pushed = outcome.pushed === true;
     return {
       kind: "rebased",
       level: AI_REBASE_LEVEL,

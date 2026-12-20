@@ -297,6 +297,18 @@ export interface AgentRebaseOutcome {
   /** The branch's upstream (`origin/feature`), when it has one. */
   upstream?: string | null;
   /**
+   * True when the finished rebase was published — a **plain** push to the branch's
+   * own upstream, never a force push. Absent/false when there was no upstream, and
+   * when the push ran and git refused it (see `pushError`).
+   */
+  pushed?: boolean;
+  /**
+   * git's sentence when the push was attempted and refused (the classic
+   * non-fast-forward over the history the remote still holds). Only present when a
+   * push ran and failed; the rebase itself completed and is not undone by it.
+   */
+  pushError?: string | null;
+  /**
    * The checkout the rebase ran in, for the pair the menu runs as
    * `AI Checkout and rebase onto the current branch`.
    *

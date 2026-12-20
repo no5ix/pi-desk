@@ -4155,14 +4155,16 @@ export function AppShell() {
    * it verifies at, and the rules for finishing the sequence — resolve both sides,
    * verify, `git rebase --continue`, repeat to the end of the rebase.
    *
-   * One difference, and it is deliberate: **nothing is pushed here.** A rebase
-   * rewrites the branch's commits, so the only push that fits is
-   * `--force-with-lease` over history the remote still holds, and the app never
-   * makes that call for the user (`AGENTS.md`: never force-push a branch you did
-   * not create). A clean rebase is therefore reported as what it is — in the tree,
-   * on this computer, unpushed — and a conflicted one is finished by the session
-   * without a push. A session that cannot start is said with the mid-rebase state it
-   * leaves behind, because the repository is left in a state with no owner.
+   * One difference from the merge: the push happens **in the command**, not here. A
+   * clean rebase has already been published to the branch's own upstream by the
+   * time the plan runs — a plain push, never a force push (the Git safety policy
+   * blocks the force and the app never overwrites history the remote holds), and
+   * the plan's notice says pushed, local (no upstream), or refused. A conflicted
+   * rebase is finished by the session, and its prompt tells that session to publish
+   * the finished sequence the same way: plain `git push`, never forced, reporting
+   * git's refusal if it comes. A session that cannot start is said with the
+   * mid-rebase state it leaves behind, because the repository is left in a state
+   * with no owner.
    */
   const handleAiRebase = useCallback(async (cwd: string, outcome: AgentRebaseOutcome, displayRef: string) => {
     // The checkout the rebase belongs to, which is the project the session opens in.
