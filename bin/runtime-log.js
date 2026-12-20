@@ -134,4 +134,4 @@ function createRuntimeLogManager({ combinedLogPath, env = process.env } = {}) {
   return { attach, write, close };
 }
 
-module.exports = { createRuntimeLogManager, formatLogLine, formatTimestamp, stripAnsi };
+module.exports = { createFileSink, createRuntimeLogManager, formatLogLine, formatTimestamp, stripAnsi };

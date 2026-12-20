@@ -24,7 +24,7 @@
 // answers null, the plan answers `stdio: "inherit"`, and the launcher behaves exactly as before.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const fs = require("node:fs");
-const { formatLogLine } = require("./runtime-log.js");
+const { createFileSink, formatLogLine } = require("./runtime-log.js");
 
 // The ceiling on the streaming writer's rotation cadence: it checks every
 // `max(keepBytes, min(this, maxBytes / 4))` appended bytes, so a 2 MB bound (the runtime log's
@@ -62,7 +62,7 @@ function planNextServerStdio({ log, isTTY, env }) {
 function createNextLogWriter(log, { maxBytes = 2 * 1024 * 1024, keepBytes = 1024 * 1024 } = {}) {
   const stream = fs.createWriteStream(log.path, { fd: log.fd, autoClose: true });
   const combined = log.combinedPath && log.combinedPath !== log.path
-    ? fs.createWriteStream(log.combinedPath, { flags: "a" })
+    ? createFileSink(log.combinedPath)
     : null;
   const marker = Buffer.from("… rotated …\n", "utf8");
   // The cadence scales with the bound: a 2 MB bound checked every 256 KB runs 11% over, and a
@@ -110,11 +110,11 @@ function createNextLogWriter(log, { maxBytes = 2 * 1024 * 1024, keepBytes = 1024
   const originalEnd = stream.end.bind(stream);
   stream.write = (chunk, ...rest) => {
     track(chunk);
-    if (combined && !combined.destroyed && combined.writableLength <= 1024 * 1024) combined.write(chunk);
+    if (combined) combined.write(chunk);
     return originalWrite(chunk, ...rest);
   };
   stream.end = (...args) => {
-    if (combined && !combined.destroyed) combined.end();
+    if (combined) combined.end();
     return originalEnd(...args);
   };
   stream.on("error", () => {

@@ -120,6 +120,10 @@ test("the tee puts the child's stdout and stderr in the file and on the terminal
   assert.match(written, /err-line/);
   assert.match(written, /\[Next\.js\]/);
   assert.match(written, /\d{4}-\d{2}-\d{2}T.*[+-]\d{2}:\d{2}/);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  const combined = readFileSync(log.combinedPath, "utf8");
+  assert.match(combined, /\[Next\.js\]/);
+  assert.doesNotMatch(combined, /\u001b\[/);
   assert.match(seen.stdout, /out-line/, "the terminal keeps every byte it gets today");
   assert.match(seen.stderr, /err-line/);
 });

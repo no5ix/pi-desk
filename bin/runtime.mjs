@@ -132,6 +132,10 @@ export function gatewayLogPath(cwd, env = process.env) {
   return join(runtimeStateDir(env), `gateway-${runtimeKeyFor(cwd)}.log`);
 }
 
+export function childLauncherLogPath(cwd, env = process.env) {
+  return join(runtimeStateDir(env), `child-launcher-${runtimeKeyFor(cwd)}.log`);
+}
+
 /**
  * The Next.js server's own log, keyed by the same checkout as the runtime's.
  *
@@ -362,7 +366,8 @@ export function launcherEnvironment(env = process.env) {
   };
 }
 
-export function spawnRuntimeWorker({ cwd, env = process.env, stdio, detached = false, logPath }) {
+export function spawnRuntimeWorker({ cwd, env = process.env, stdio, detached = false, logPath, logManager }) {
+  const foregroundOutput = Array.isArray(stdio) && stdio[1] === "pipe" && stdio[2] === "pipe";
   const runtimeEnv = {
     ...workerSafeEnvironment(env),
     PI_RUNTIME_CWD: cwd,
@@ -475,9 +480,10 @@ export function spawnRuntimeWorker({ cwd, env = process.env, stdio, detached = f
     // Keep the trusted launcher's startup diagnostics in the runtime log. Its
     // readiness handshake happens in the sandboxed worker, so discarded stderr
     // made bootstrap, profile-validation, and socket-bind failures indistinguishable.
-    if (logPath) childLauncherLogFd = openSync(logPath, "a");
-    if (logPath) appendFileSync(logPath, "\n[runtime] starting trusted child launcher pid-parent=" + String(child.pid)
-      + " socket=" + plan.plan.childLaunchSocket + "\n", "utf8");
+    if (logPath && !foregroundOutput) childLauncherLogFd = openSync(logPath, "a");
+    const launcherStartMessage = "starting trusted child launcher pid-parent=" + String(child.pid) + " socket=" + plan.plan.childLaunchSocket;
+    if (foregroundOutput && logManager) logManager.write("Runtime", "stdout", launcherStartMessage, logPath);
+    else if (logPath) appendFileSync(logPath, "\n[runtime] " + launcherStartMessage + "\n", "utf8");
     childLauncher = spawn(process.execPath, [
       join(REPO_ROOT, "bin", "child-launcher.mjs"),
       plan.plan.childLaunchSocket,
@@ -491,22 +497,25 @@ export function spawnRuntimeWorker({ cwd, env = process.env, stdio, detached = f
       cwd,
       env: launcherEnvironment(env),
       detached: true,
-      stdio: ["ignore", childLauncherLogFd ?? "ignore", childLauncherLogFd ?? "ignore", childProfileBootstrapFd],
+      stdio: foregroundOutput
+        ? ["ignore", "pipe", "pipe", childProfileBootstrapFd]
+        : ["ignore", childLauncherLogFd ?? "ignore", childLauncherLogFd ?? "ignore", childProfileBootstrapFd],
     });
     closeSync(childProfileBootstrapFd);
     if (childLauncherLogFd !== undefined) {
       closeSync(childLauncherLogFd);
       childLauncherLogFd = undefined;
     }
+    if (foregroundOutput && logManager) logManager.attach(childLauncher, { source: "ChildLauncher", logPath: childLauncherLogPath(cwd, env) });
     childLauncher.on("error", (error) => {
-      try { appendFileSync(logPath, "\n[runtime] trusted child launcher spawn error: " + String(error?.stack || error?.message || error) + "\n", "utf8"); } catch {}
+      if (foregroundOutput && logManager) logManager.write("ChildLauncher", "stderr", "spawn error: " + String(error?.stack || error?.message || error), childLauncherLogPath(cwd, env));
+      else try { appendFileSync(logPath, "\n[runtime] trusted child launcher spawn error: " + String(error?.stack || error?.message || error) + "\n", "utf8"); } catch {}
       try { rmSync(plan.plan.childProfileDir, { recursive: true, force: true }); } catch {}
     try { rmSync(plan.plan.gitHookDir, { recursive: true, force: true }); } catch {}
     });
     childLauncher.once("exit", (code, signal) => {
-      try {
-        appendFileSync(logPath, "\n[runtime] trusted child launcher exited code=" + String(code) + " signal=" + String(signal) + "\n", "utf8");
-      } catch {}
+      if (foregroundOutput && logManager) logManager.write("ChildLauncher", "stdout", "exited code=" + String(code) + " signal=" + String(signal), childLauncherLogPath(cwd, env));
+      else try { appendFileSync(logPath, "\n[runtime] trusted child launcher exited code=" + String(code) + " signal=" + String(signal) + "\n", "utf8"); } catch {}
       if (code !== 0 || signal) {
         try { rmSync(plan.plan.childProfileDir, { recursive: true, force: true }); } catch {}
     try { rmSync(plan.plan.gitHookDir, { recursive: true, force: true }); } catch {}
@@ -518,7 +527,8 @@ export function spawnRuntimeWorker({ cwd, env = process.env, stdio, detached = f
       try { closeSync(childLauncherLogFd); } catch {}
     }
     try { closeSync(childProfileBootstrapFd); } catch {}
-    try { appendFileSync(logPath, "\n[runtime] could not start trusted child launcher: " + String(error?.stack || error?.message || error) + "\n", "utf8"); } catch {}
+    if (foregroundOutput && logManager) logManager.write("ChildLauncher", "stderr", "could not start: " + String(error?.stack || error?.message || error), childLauncherLogPath(cwd, env));
+    else try { appendFileSync(logPath, "\n[runtime] could not start trusted child launcher: " + String(error?.stack || error?.message || error) + "\n", "utf8"); } catch {}
     try { rmSync(plan.plan.childProfileDir, { recursive: true, force: true }); } catch {}
     try { rmSync(plan.plan.gitHookDir, { recursive: true, force: true }); } catch {}
     try { child.kill("SIGTERM"); } catch {}
@@ -1167,7 +1177,7 @@ async function startForeground(cwd, env = process.env) {
   }
   const logPath = runtimeLogPath(cwd);
   const logManager = createRuntimeLogManager({ combinedLogPath: combinedRuntimeLogPath(cwd, env), env });
-  const started = spawnRuntimeWorker({ cwd, env, logPath, stdio: ["inherit", "pipe", "pipe"] });
+  const started = spawnRuntimeWorker({ cwd, env, logPath, stdio: ["inherit", "pipe", "pipe"], logManager });
   if (!started.ok) {
     logManager.close();
     process.stderr.write("strict sandbox refused this runtime start: " + started.reason + String.fromCharCode(10));
@@ -1196,6 +1206,12 @@ async function startForeground(cwd, env = process.env) {
   const exit = child.exitCode !== null || child.signalCode !== null
     ? child.exitCode ?? child.signalCode
     : await new Promise((resolveExit) => child.once("exit", (code, signal) => resolveExit(code ?? signal)));
+  if (started.childLauncher) {
+    await new Promise((resolveClose) => {
+      if (started.childLauncher.exitCode !== null || started.childLauncher.signalCode !== null) return resolveClose();
+      started.childLauncher.once("close", resolveClose);
+    });
+  }
   logManager.close();
   return { started: true, foreground: true, code: exit };
 }
