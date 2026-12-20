@@ -1769,7 +1769,7 @@ function evaluateSupervisionOwed(
     return;
   }
   // Once the configured delay has elapsed, a quiet event can deliver the check immediately. If the
-  // wrapper still cannot accept it, retry on a short bounded cadence instead of leaving it owed forever.
+  // wrapper cannot accept it, wait for its lifecycle checkpoint and retain one max-wait safety timer.
   if (!canSend(host)) {
     const reason = sendBlockReason(host);
     let blockedOwed = owed;
@@ -1796,7 +1796,7 @@ function evaluateSupervisionOwed(
     } else {
       const decision = decideSupervision(host.sessionId, owed.outcome, text, env.maxAttempts());
       if (decision.kind === "continue") {
-        entry.owed = { ...owed, attempt: decision.attempt };
+        entry.owed = { ...blockedOwed, attempt: decision.attempt };
         scheduleSupervisorFollowUp(entry, owed.outcome, decision.attempt, env);
       } else {
         entry.owed = null;
