@@ -608,6 +608,14 @@ async function announceFinishedRun(
     skipAnnouncement(skipped, sessionId, key);
     return { skipped, key, sent };
   }
+  // quietTick() and the held-run path also perform async span/title reads. A new run can start
+  // during either read, after their earlier idle check. Re-arm the notice instead of sending it
+  // over the top of that run; the next settled run or quiet window will own delivery.
+  if (heldStore().running.has(sessionId)) {
+    skipAnnouncement("session-running", sessionId, `${sessionId}|session-running`);
+    holdRunEnd(request, env, env);
+    return { skipped: "session-running", key: `${sessionId}|session-running`, sent };
+  }
   const book = ledger();
   // A logical user request can span several SDK runs (retry, continuation, report handling).
   // The run-span key only deduplicates the same SDK run, so also reserve the originating
