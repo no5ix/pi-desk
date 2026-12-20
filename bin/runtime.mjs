@@ -1190,6 +1190,22 @@ async function startForeground(cwd, env = process.env) {
   }
   const child = started.child;
   logManager.attach(child, { source: "Runtime", logPath });
+  let shutdownRequested = false;
+  const signalForwarders = new Map();
+  for (const signal of ["SIGINT", "SIGTERM"]) {
+    const handler = () => {
+      if (shutdownRequested) return;
+      shutdownRequested = true;
+      const timer = setTimeout(() => {
+        if (child.exitCode === null && child.signalCode === null) {
+          try { child.kill(signal); } catch {}
+        }
+      }, 1_000);
+      signalForwarders.set(signal, { handler, timer });
+    };
+    process.on(signal, handler);
+    signalForwarders.set(signal, { handler, timer: null });
+  }
   const deadline = Date.now() + 45_000;
   let readyRecord = null;
   while (Date.now() < deadline) {
@@ -1216,6 +1232,10 @@ async function startForeground(cwd, env = process.env) {
       if (started.childLauncher.exitCode !== null || started.childLauncher.signalCode !== null) return resolveClose();
       started.childLauncher.once("close", resolveClose);
     });
+  }
+  for (const [signal, entry] of signalForwarders) {
+    process.removeListener(signal, entry.handler);
+    if (entry.timer) clearTimeout(entry.timer);
   }
   logManager.close();
   return { started: true, foreground: true, code: exit };

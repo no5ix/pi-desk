@@ -16,6 +16,14 @@ import { createServer } from "node:net";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+
+// A foreground runtime may disappear while this detached launcher is still
+// observing its owner. Do not let a closed terminal pipe crash the broker.
+for (const stream of [process.stdout, process.stderr]) {
+  stream.on("error", (error) => {
+    if (error?.code !== "EPIPE" && error?.code !== "ERR_STREAM_DESTROYED") process.emitWarning(error);
+  });
+}
 import { parseGitSshArguments, buildGitHubSshArguments } from "../lib/sandbox/git-transport-policy.mjs";
 import { buildSessionSecurityContext, buildSessionSeatbeltLayer, buildSessionGitSeatbeltLayer, ensureSessionTempDir, cleanupSessionTempDir, SESSION_TEMP_ROOT } from "../lib/sandbox/session-context.mjs";
 import { validateGitCommand } from "../lib/sandbox/git-command-policy.mjs";
