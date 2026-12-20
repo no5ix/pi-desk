@@ -6,7 +6,8 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import type { Credential, CredentialStore } from "@earendil-works/pi-ai";
 import { InMemoryCredentialStore } from "@earendil-works/pi-ai";
-import { existingBrokeredFile, getBrokeredAgentFiles, materializeBrokeredFile } from "./sandbox/agent-files";
+import { existingBrokeredFile, getBrokeredAgentFiles, materializeBrokeredFile, hasBrokeredAgentFiles } from "./sandbox/agent-files";
+import { requestBrokerRefresh } from "./sandbox/broker-refresh.mjs";
 import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -118,7 +119,31 @@ export async function createModelRuntimeWithExtensions(
    // An unsandboxed process keeps the SDK's normal agent-dir file resolution.
    return {}; 
  } 
- export function createSettingsManagerForCwd(cwd: string, agentDir = getAgentDir()): SettingsManager {
+ /**
+ * In a sandboxed worker the SDK's model catalog, credentials and MCP config come
+ * only from the host-written broker copies, which are minted at spawn. A
+ * long-running worker must ask the trusted child launcher to re-snapshot them
+ * before every offline `ModelRuntime.refresh()`: `refresh({ allowNetwork: false })`
+ * re-reads the copies, so without this the catalog, a fresh sign-in and an
+ * edited mcp.json are invisible for the worker's whole life, and a new session
+ * starts on a model the provider has already removed (the composer shows the
+ * fresh catalog, the send answers `404 model_not_found`).
+ *
+ * Unsandboxed processes (the dev web, the desktop web when unsandboxed) read the
+ * real files and skip this. Every failure keeps the spawn-time copies: the
+ * worker degrades to the old behaviour, never to a dead session.
+ */
+export async function refreshBrokeredFilesFromHost(): Promise<void> {
+  if (!hasBrokeredAgentFiles()) return;
+  try {
+    await requestBrokerRefresh();
+  } catch {
+    // The client resolves null on every failure; a throw would be a bug in it.
+    // A vanished launcher leaves the spawn-time copies.
+  }
+}
+
+export function createSettingsManagerForCwd(cwd: string, agentDir = getAgentDir()): SettingsManager {
   return SettingsManager.create(cwd, agentDir, { projectTrusted: getProjectTrustStatus(cwd, agentDir).trusted });
 }
 
@@ -303,6 +328,9 @@ async function refreshProjectModelRuntime(entry: ProjectModelRuntimeEntry): Prom
   // Awaited outside the queue, as the shared runtime's is: a build stuck in an
   // extension factory must not hold later calls of this entry's queue.
   const runtime = await entry.runtime;
+  // Same seam as the shared runtime: the per-project build reads the broker
+  // copies under the sandbox, so they must be current before its refresh.
+  await refreshBrokeredFilesFromHost();
   return serializeByKey(PROJECT_REFRESH_QUEUE_KEY, entry.queueKey, async () => {
     await runtime.refresh({ allowNetwork: false });
     await rememberProviderModels(runtime);
@@ -376,6 +404,9 @@ export async function getModelRuntimeWithExtensions(): Promise<ModelRuntime> {
   // awaits each one with no timeout) would otherwise hold every later call,
   // even after invalidation.
   const shared = await entry.runtime;
+  // Re-mint the broker copies first: in a sandboxed worker this refresh is the
+  // model-list read, and reading a frozen copy is reading a frozen catalog.
+  await refreshBrokeredFilesFromHost();
   // One refresh at a time, each started after its caller asked. When two
   // overlap, the SDK keeps only the later availability pass, and the earlier
   // caller returned the auth status from before both: a key saved a moment

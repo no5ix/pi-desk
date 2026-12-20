@@ -22,7 +22,7 @@ import { validateGitCommand } from "../lib/sandbox/git-command-policy.mjs";
 import { gitBrokerRefusal } from "../lib/sandbox/git-broker-auth.mjs";
 import { pushPreflightBlockMessage } from "../lib/sandbox/git-push-preflight.mjs";
 import { isSafeSessionId } from "../lib/sandbox/session-protocol.mjs";
-import { checkProfileSyntax } from "../lib/sandbox/launch.mjs";
+import { checkProfileSyntax, readBrokerSnapshotParts, materializeBrokerSnapshotFiles } from "../lib/sandbox/launch.mjs";
 import { canonicalPath } from "../lib/sandbox/core.mjs";
 
 const [socketPath, workerPidText, rootsText, childProfileDir, childProfilePathArg, gitHookDirArg, scratchRootArg] = process.argv.slice(2);
@@ -81,6 +81,42 @@ if (canonicalRoots.length === 0) {
 const canonicalScratchRoot = (() => {
   try { return realpathSync(scratchRootArg); } catch { return null; }
 })();
+// The agent dir whose real credential/config files the broker copies mirror.
+// Passed by the runtime launcher in this process's environment (outside Seatbelt,
+// so it can read the files the sandboxed worker is denied). `broker-refresh`
+// re-snapshots them into <agentDir>/pi-web/sandbox-broker/; the worker keeps
+// READ access to that directory and every write denial, so the refresh always
+// travels through this trusted process, never through a sandboxed one.
+const brokerAgentDir = (() => {
+  const raw = typeof process.env.PI_DESK_SANDBOX_AGENT_DIR === "string" ? process.env.PI_DESK_SANDBOX_AGENT_DIR.trim() : "";
+  if (!raw || !path.isAbsolute(raw)) return null;
+  try {
+    const resolved = realpathSync(raw);
+    if (!statSync(resolved).isDirectory()) return null;
+    return resolved;
+  } catch {
+    return null;
+  }
+})();
+function refreshBrokerCopies(socket) {
+  if (!brokerAgentDir) {
+    writeFrame(socket, { type: "error", message: "broker refresh is unavailable: the agent dir is not configured for this launcher" });
+    socket.end();
+    return;
+  }
+  try {
+    // Exactly the files the spawn brokered (auth.json, models.json, mcp.json,
+    // mcp-auth.json), re-read from the real agent dir as the host user, and
+    // re-minted with the same 0700/0600 modes. No new data class crosses the
+    // boundary: this is the sanctioned broker channel, kept current.
+    const parts = readBrokerSnapshotParts(brokerAgentDir);
+    materializeBrokerSnapshotFiles(brokerAgentDir, parts);
+    writeFrame(socket, { type: "broker-refreshed", parts });
+  } catch (error) {
+    writeFrame(socket, { type: "error", message: "broker refresh failed: " + (error instanceof Error ? error.message : String(error)) });
+  }
+  socket.end();
+}
 const BIN_DIR = path.dirname(fileURLToPath(import.meta.url));
 const SESSION_EXECUTOR_PATH = path.join(BIN_DIR, "session-executor.mjs");
 const GIT_COMMAND_SCRIPT = path.join(BIN_DIR, "git-command.mjs");
@@ -1031,6 +1067,14 @@ function handle(socket, gitSession = null) {
         if (message.type === "executor") {
           launchSessionExecutor(socket, message, connection);
           continue;
+        }
+        if (message.type === "broker-refresh") {
+          // Token-authenticated (the gate above): the sandboxed worker asks the
+          // trusted host to re-materialize its broker copies from the real
+          // agent-dir files, so a long-lived worker's model catalog,
+          // credentials and MCP config follow edits made after its spawn.
+          refreshBrokerCopies(socket);
+          return;
         }
         if (message.type === "worktree-create" || message.type === "worktree-remove") {
           launchSessionWorktreeOperation(socket, message, connection);

@@ -116,7 +116,31 @@ missing copy is `null` — fail closed, the worker never attempts a write there 
 existing broker copy from inside the sandbox is the EPERM that killed new-session initialization).
 The gateway-owned Next.js server inherits the same Seatbelt profile but does not receive the
 worker's private broker fd, so its model/config routes read these host-written copies;
-strict-mode model loading fails closed if either brokered model file is missing. In strict
+strict-mode model loading fails closed if either brokered model file is missing.
+
+The broker copies have a **lifetime**, and that is not a detail: the runtime daemon lives for
+days, and `ModelRuntime.refresh({ allowNetwork: false })` only re-reads these files — the real
+ones are OS-denied — so copies frozen at spawn freeze the worker's model catalog, credentials
+and MCP config at the spawn moment. Measured outage: the provider catalog was refreshed after
+the daemon booted (`models.json` lost `ukisai/Swift-Qwen4-35B-A3B-GSQ-RCO-GGUF:IQ3_S`, gained
+`Swift-1.5-Qwen3.8-Flash-Next-…`); the web process reads the real files and showed the new
+model on the new-session composer, while the worker's scope resolution still found the
+configured default in its frozen catalog and started the session on it — the provider answered
+`404 model_not_found`. So the **trusted child launcher** (`bin/child-launcher.mjs` — the
+long-lived, unsandboxed, token-authenticated server the worker already uses for shell children,
+Git and executors) serves a narrow `broker-refresh` request: it re-reads the real agent-dir
+files (`readBrokerSnapshotParts` in `lib/sandbox/launch.mjs`), re-mints the copies with the
+same 0700/0600 modes (`materializeBrokerSnapshotFiles`), and returns the fresh payload; the
+worker client `lib/sandbox/broker-refresh.mjs` applies it to `__piDeskBrokeredAgentFiles` (the
+per-session delegate agent dirs are built from it). `lib/model-runtime.ts`'
+`refreshBrokeredFilesFromHost()` fires the seam before every offline refresh of the shared and
+the per-project runtimes — gated on `hasBrokeredAgentFiles()`, at most one request per 2 s
+window, concurrent callers share it, every failure resolves null and leaves the spawn-time
+copies (the worker degrades to the old behaviour, never to a dead session start). The gate is
+the same token as `start`; no new data class crosses the boundary (the launcher brokers
+exactly these files at spawn), and the copies stay write-denied to every sandboxed process —
+the refresh runs in the trusted launcher, never inside the sandbox.
+ In strict
 mode, Pi Desk also loads
 `createBrokerReadGuardExtension` (`lib/sandbox/broker-read-guard.ts`): its host-managed
 `tool_call` hook rejects agent tool requests whose file paths overlap that directory,
@@ -226,6 +250,7 @@ launcher's child, outside the sandbox, and the runtime is the sandboxed side.
 `lib/sandbox/core.mjs` (policy, paths, sensitive sets) · `lib/sandbox/seatbelt.mjs` (SBPL) ·
 `lib/sandbox/launch.mjs` (plan, snapshot fd, status, self-verify, `agentChildEnv`,
 delegate dir) · `lib/sandbox/child-launch-client.mjs` · `lib/sandbox/agent-files.ts` (brokered reads for TS consumers) ·
+`lib/sandbox/broker-refresh.mjs` (worker client: re-mint the broker copies through the trusted launcher) ·
 `lib/sandbox/session-protocol.mjs`, `lib/sandbox/session-context.mjs`,
 `lib/sandbox/session-executor-registry.mjs`, `lib/sandbox/session-tools.ts` (per-session relay),
 `lib/sandbox/vendor/session-tools.bundle.mjs` (vendored pi tool graph; `npm run session-tools`),
