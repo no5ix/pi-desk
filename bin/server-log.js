@@ -71,6 +71,7 @@ function createNextLogWriter(log, { maxBytes = 2 * 1024 * 1024, keepBytes = 1024
   const checkEvery = Math.max(keepBytes, Math.min(ROTATE_CHECK_BYTES, Math.max(64, Math.floor(maxBytes / 4))));
   let written = 0;
   let nextCheck = maxBytes;
+  let combinedWarningShown = false;
   let tail = [];
   let tailBytes = 0;
   const pushTail = (buffer) => {
@@ -111,7 +112,11 @@ function createNextLogWriter(log, { maxBytes = 2 * 1024 * 1024, keepBytes = 1024
   const originalEnd = stream.end.bind(stream);
   stream.write = (chunk, ...rest) => {
     track(chunk);
-    if (combined) combined.write(chunk);
+    if (combined && !combined.write(chunk) && !combinedWarningShown) {
+      combinedWarningShown = true;
+      const warning = formatLogLine({ source: "Logging", stream: "stderr", message: "combined log writer is saturated or unavailable; Next.js output remains on the terminal and in its individual log", env: process.env, terminalStream: process.stderr });
+      process.stderr.write(warning.terminal);
+    }
     return originalWrite(chunk, ...rest);
   };
   stream.end = (...args) => {

@@ -66,7 +66,7 @@ function createFileSink(filePath) {
   stream.on("error", () => { failed = true; });
   return {
     write(value) {
-      if (failed || stream.destroyed || stream.writableLength > MAX_PENDING) return;
+      if (failed || stream.destroyed || stream.writableLength > MAX_PENDING) return false;
       const text = String(value);
       stream.write(text, (error) => {
         if (error) { failed = true; return; }
@@ -80,6 +80,7 @@ function createFileSink(filePath) {
           } catch { failed = true; }
         }
       });
+      return true;
     },
     end() { if (!stream.destroyed) stream.end(); },
   };
@@ -87,6 +88,14 @@ function createFileSink(filePath) {
 
 function createRuntimeLogManager({ combinedLogPath, env = process.env } = {}) {
   const sinks = new Map();
+  let persistenceWarningShown = false;
+  for (const stream of [process.stdout, process.stderr]) {
+    if (stream.__piDeskLogEpipeHandler) continue;
+    Object.defineProperty(stream, "__piDeskLogEpipeHandler", { value: true, configurable: true });
+    stream.on("error", (error) => {
+      if (error?.code !== "EPIPE" && error?.code !== "ERR_STREAM_DESTROYED") process.emitWarning(error);
+    });
+  }
   const sinkFor = (filePath) => {
     if (!filePath) return null;
     if (!sinks.has(filePath)) sinks.set(filePath, createFileSink(filePath));
@@ -95,9 +104,16 @@ function createRuntimeLogManager({ combinedLogPath, env = process.env } = {}) {
   const write = (source, stream, message, logPath) => {
     const target = stream === "stderr" ? process.stderr : process.stdout;
     const record = formatLogLine({ source, stream, message, env, terminalStream: target });
-    sinkFor(logPath)?.write(record.plain);
-    if (combinedLogPath && combinedLogPath !== logPath) sinkFor(combinedLogPath)?.write(record.plain);
+    const ownSink = sinkFor(logPath);
+    const combinedSink = combinedLogPath && combinedLogPath !== logPath ? sinkFor(combinedLogPath) : null;
+    const ownOk = !ownSink || ownSink.write(record.plain);
+    const combinedOk = !combinedSink || combinedSink.write(record.plain);
     try { target.write(record.terminal); } catch {}
+    if ((!ownOk || !combinedOk) && !persistenceWarningShown) {
+      persistenceWarningShown = true;
+      const warning = formatLogLine({ source: "Logging", stream: "stderr", message: "log persistence is saturated or unavailable; terminal output continues, but some file records may be missing", env, terminalStream: process.stderr });
+      try { process.stderr.write(warning.terminal); } catch {}
+    }
     return record;
   };
   const attach = (child, { source, logPath } = {}) => {
