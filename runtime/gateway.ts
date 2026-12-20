@@ -45,7 +45,7 @@ const START_TIMEOUT_MS = 45_000;
 export interface RemoteGatewayOptions {
   cwd: string;
   runtimeStatus: () => unknown;
-  log?: (message: string) => void;
+  log?: (message: string, level?: "DEBUG" | "INFO" | "WARN" | "ERROR") => void;
   /**
    * The TCP address to bind. Defaults to 127.0.0.1:30141, the port Tailscale Serve points at.
    * A test (or a second listener) binds an ephemeral port and reads the bound one back.
@@ -80,10 +80,14 @@ export function gatewayPort(env: NodeJS.ProcessEnv = process.env): number {
  * The event is logged with the name of the side that hung up, so the count stays auditable, and the
  * socket is destroyed. Never re-emit, never throw.
  */
-export function guardSocket(socket: Socket, side: string, log: (message: string) => void): void {
+export function guardSocket(socket: Socket, side: string, log: (message: string, level?: "DEBUG" | "INFO" | "WARN" | "ERROR") => void): void {
   socket.once("error", (error: NodeJS.ErrnoException) => {
     // The code is the readable half (`ECONNRESET`); the message carries the syscall (`read ECONNRESET`).
-    log(`dropped the ${side} connection: ${error.code ? `${error.code} ${error.message}` : error.message}`);
+    const detail = `dropped the ${side} connection: ${error.code ? `${error.code} ${error.message}` : error.message}`;
+    // Browser refreshes, HMR reconnects, and roaming clients commonly close sockets with a reset.
+    // Keep those events available in DEBUG logs without presenting normal disconnects as warnings.
+    const level = error.code === "ECONNRESET" || error.code === "EPIPE" ? "DEBUG" : "WARN";
+    log(detail, level);
     socket.destroy();
   });
 }
@@ -100,7 +104,7 @@ export function pipeUpgradePair(
   clientSocket: Socket,
   upstreamSocket: Socket,
   clientHead: Buffer,
-  options: { onDone: () => void; log?: (message: string) => void },
+  options: { onDone: () => void; log?: (message: string, level?: "DEBUG" | "INFO" | "WARN" | "ERROR") => void },
 ): void {
   const log = options.log ?? (() => undefined);
   guardSocket(clientSocket, "client (websocket)", log);
