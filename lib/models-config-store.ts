@@ -2,6 +2,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync } from "no
 import { dirname, join } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { writePrivateFileAtomicSync } from "./atomic-file";
+import { readPiDeskConfigSync, updatePiDeskConfigSync } from "./pi-desk-config/store.ts";
 import { stripJsonComments } from "./jsonc";
 import { invalidateModelsCache } from "./models-cache";
 import { isRecord } from "./is-record.ts";
@@ -76,49 +77,39 @@ export class ModelsConfigReadError extends Error {
  * an empty read would delete every provider on the next save. Unusable
  * contents throw instead.
  */
-export function readModelsConfig(
-  modelsPath = getModelsConfigPath(),
-): Record<string, unknown> {
+export function readModelsConfig(modelsPath?: string): Record<string, unknown> {
+  if (modelsPath === undefined) {
+    const central = readPiDeskConfigSync().models;
+    if (isRecord(central)) return central;
+    modelsPath = getModelsConfigPath();
+  }
   if (!existsSync(modelsPath)) return { providers: {} };
   let parsed: unknown;
   try {
-    const content = readFileSync(modelsPath, "utf8").replace(/^\uFEFF/, "");
+    const content = readFileSync(modelsPath, "utf8").replace(/^\\uFEFF/, "");
     if (!content.trim()) return { providers: {} };
     parsed = JSON.parse(stripJsonComments(content));
   } catch (error) {
-    throw new ModelsConfigReadError(
-      `Failed to read ${modelsPath}: ${errorMessage(error)}`,
-    );
+    throw new ModelsConfigReadError(`Failed to read ${modelsPath}: ${errorMessage(error)}`);
   }
-  if (!isRecord(parsed)) {
-    throw new ModelsConfigReadError(`Failed to read ${modelsPath}: expected a JSON object`);
-  }
+  if (!isRecord(parsed)) throw new ModelsConfigReadError(`Failed to read ${modelsPath}: expected a JSON object`);
   return parsed;
 }
-
-export function writeModelsConfig(
-  data: Record<string, unknown>,
-  modelsPath = getModelsConfigPath(),
-): void {
-  // Refuse to replace a file this panel could not read: the draft being saved
-  // was not built from it, so writing would silently discard its contents.
-  readModelsConfig(modelsPath);
+export function writeModelsConfig(data: Record<string, unknown>, modelsPath?: string): void {
+  const normalized = normalizeModelsConfigCosts(sanitizeModelsConfig(data));
+  if (modelsPath === undefined) {
+    updatePiDeskConfigSync((config) => { config.models = normalized; });
+    modelsPath = getModelsConfigPath();
+  } else {
+    // Explicit paths are retained for isolated tests and Pi-native migration tools.
+    readModelsConfig(modelsPath);
+  }
   const dir = dirname(modelsPath);
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
-  const normalized = normalizeModelsConfigCosts(sanitizeModelsConfig(data));
-  // models.json may be a symbolic link (a dotfiles setup). The atomic write
-  // renames a temp file over the destination path, which would replace the
-  // link itself and leave its target holding the old contents, so write
-  // through the resolved path instead. A dangling link is refused: the read
-  // guard above reports it as missing, and replacing it would silently break
-  // the user's link.
   let writePath = modelsPath;
   if (lstatSync(modelsPath, { throwIfNoEntry: false })?.isSymbolicLink()) {
-    try {
-      writePath = realpathSync(modelsPath);
-    } catch {
-      throw new ModelsConfigReadError(`Failed to write ${modelsPath}: dangling symbolic link`);
-    }
+    try { writePath = realpathSync(modelsPath); }
+    catch { throw new ModelsConfigReadError(`Failed to write ${modelsPath}: dangling symbolic link`); }
   }
   writePrivateFileAtomicSync(writePath, JSON.stringify(normalized, null, 2));
   invalidateModelsCache();

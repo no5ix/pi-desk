@@ -1,0 +1,80 @@
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import { writePrivateFileAtomicSync } from "../atomic-file.ts";
+import { isRecord } from "../is-record.ts";
+
+function parseConfig(value: unknown, path: string): PiDeskConfig {
+  if (!isRecord(value)) throw new Error(`Invalid Pi-desk configuration at ${path}: expected an object`);
+  if (value.version !== undefined && value.version !== 1) throw new Error(`Unsupported Pi-desk configuration version at ${path}: ${String(value.version)}`);
+  return { ...value, version: 1 } as PiDeskConfig;
+}
+function readLegacyJson(path: string): Record<string, unknown> | undefined {
+  if (!existsSync(path)) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(path, "utf8").replace(/^\uFEFF/, ""));
+    return isRecord(parsed) ? parsed : undefined;
+  } catch { return undefined; }
+}
+function importLegacyStores(config: PiDeskConfig, configPath: string): boolean {
+  if (config.migrations?.legacyStoresImported) return false;
+  const agentDir = getAgentDir();
+  const web = readLegacyJson(join(agentDir, "pi-web", "settings.json"));
+  const piSettings = readLegacyJson(join(agentDir, "settings.json"));
+  const agents = readLegacyJson(join(agentDir, "agents", "settings.json"));
+  const models = readLegacyJson(join(agentDir, "models.json"));
+  const autoCompaction = readLegacyJson(join(dirname(configPath), "config", "auto-compaction.json"));
+  if (web) {
+    if (!config.artifacts && web.artifactsPrompt !== undefined) config.artifacts = { promptEnabled: web.artifactsPrompt !== false };
+    if (!config.chat && isRecord(web.chats)) config.chat = { chats: web.chats };
+    if (!config.appearance && isRecord(web.fonts)) config.appearance = { fonts: web.fonts };
+    if (!config.notifications && isRecord(web.ntfy)) config.notifications = { ntfy: web.ntfy };
+    if (!config.sessions && web.autoTitle !== undefined) config.sessions = { autoTitle: web.autoTitle === true };
+    if (!config.terminal && typeof web.terminalShell === "string") config.terminal = { shell: web.terminalShell };
+  }
+  if (piSettings) {
+    const supervisor: Record<string, unknown> = {};
+    if (isRecord(piSettings.supervisorTimeouts)) supervisor.timeouts = piSettings.supervisorTimeouts;
+    if (isRecord(piSettings.supervisorTestMode)) supervisor.test = piSettings.supervisorTestMode;
+    if (Object.keys(supervisor).length && !config.supervisor) config.supervisor = supervisor;
+  }
+  if (agents && !config.subagents) {
+    const subagents: Record<string, unknown> = {};
+    for (const key of ["builtInEnabled", "disabledBuiltIns", "maxConcurrent"]) if (agents[key] !== undefined) subagents[key] = agents[key];
+    if (Object.keys(subagents).length) config.subagents = subagents as PiDeskConfig["subagents"];
+  }
+  if (models && !config.models) config.models = models;
+  if (autoCompaction && !config.autoCompaction) config.autoCompaction = autoCompaction;
+  config.migrations = { ...config.migrations, legacyStoresImported: true };
+  return true;
+}
+export function readPiDeskConfigSync(path = getPiDeskConfigPath()): PiDeskConfig {
+  let config: PiDeskConfig;
+  if (!existsSync(path)) config = { version: 1 };
+  else {
+    const content = readFileSync(path, "utf8").replace(/^\uFEFF/, "");
+    if (!content.trim()) config = { version: 1 };
+    else {
+      let parsed: unknown;
+      try { parsed = JSON.parse(content); }
+      catch (error) { throw new SyntaxError(`Invalid Pi-desk configuration at ${path}: ${error instanceof Error ? error.message : String(error)}`); }
+      config = parseConfig(parsed, path);
+    }
+  }
+  if (importLegacyStores(config, path)) {
+    mkdirSync(dirname(path), { recursive: true });
+    writePrivateFileAtomicSync(path, JSON.stringify(config, null, 2) + "\n");
+  }
+  return config;
+}
+export function updatePiDeskConfigSync<T>(update: (config: PiDeskConfig) => T, path = getPiDeskConfigPath()): T {
+  const config = readPiDeskConfigSync(path);
+  const result = update(config);
+  config.version = 1;
+  mkdirSync(dirname(path), { recursive: true });
+  writePrivateFileAtomicSync(path, JSON.stringify(config, null, 2) + "\n");
+  return result;
+}
+export function readPiDeskConfigSectionSync<T>(section: string, path = getPiDeskConfigPath()): T | undefined {
+  return readPiDeskConfigSync(path)[section] as T | undefined;
+}

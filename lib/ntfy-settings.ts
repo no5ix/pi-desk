@@ -1,4 +1,4 @@
-import { getPiWebSettingsPath, readStored, updatePiWebSettings } from "./artifact-settings";
+import { getPiDeskConfigPath, readPiDeskSettings, updatePiDeskSettings } from "./artifact-settings";
 
 /**
  * Settings › General › ntfy notification: publish the end of a task to an ntfy topic, so
@@ -137,10 +137,10 @@ export function parseNtfyUpdate(body: unknown): { ok: true; patch: Partial<NtfyS
   return { ok: true, patch };
 }
 
-export function readNtfySettings(settingsPath = getPiWebSettingsPath()): NtfySettings {
+export function readNtfySettings(settingsPath = getPiDeskConfigPath()): NtfySettings {
   let stored: Record<string, unknown> = {};
   try {
-    stored = readStored(settingsPath);
+    stored = readPiDeskSettings(settingsPath);
   } catch {
     // An unreadable Pi Web file must not look like "ntfy is off and has no topic": the
     // route reports the read failure, and the defaults keep the panel usable.
@@ -159,11 +159,11 @@ export function readNtfySettings(settingsPath = getPiWebSettingsPath()): NtfySet
 
 export function writeNtfySettings(
   patch: Partial<NtfySettings>,
-  settingsPath = getPiWebSettingsPath(),
+  settingsPath = getPiDeskConfigPath(),
 ): NtfySettings {
   const current = readNtfySettings(settingsPath);
   const next: NtfySettings = { ...current, ...patch };
-  updatePiWebSettings({ ntfy: next }, settingsPath);
+  updatePiDeskSettings({ ntfy: next }, settingsPath);
   return readNtfySettings(settingsPath);
 }
 

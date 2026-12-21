@@ -1,5 +1,5 @@
 import { isRecord } from "./is-record.ts";
-import { getPiWebSettingsPath, readStored, updatePiWebSettings } from "./artifact-settings";
+import { getPiDeskConfigPath, readPiDeskSettings, updatePiDeskSettings } from "./artifact-settings";
 import {
   CHAT_ALLOWED_TOOLS_MAX,
   CHAT_INSTRUCTIONS_MAX_CHARS,
@@ -48,9 +48,9 @@ export function parseChatSettings(raw: unknown): ChatSettings {
 }
 
 /** The chat preferences; an unreadable file reads as "not set" rather than failing a session start. */
-export function readChatSettings(settingsPath = getPiWebSettingsPath()): ChatSettings {
+export function readChatSettings(settingsPath = getPiDeskConfigPath()): ChatSettings {
   try {
-    return parseChatSettings(readStored(settingsPath).chats);
+    return parseChatSettings(readPiDeskSettings(settingsPath).chats);
   } catch {
     return { ...EMPTY_CHAT_SETTINGS };
   }
@@ -102,9 +102,9 @@ export function validateChatSettingsPatch(body: unknown): ChatSettingsPatch {
   return patch;
 }
 
-export function writeChatSettings(patch: ChatSettingsPatch, settingsPath = getPiWebSettingsPath()): ChatSettings {
+export function writeChatSettings(patch: ChatSettingsPatch, settingsPath = getPiDeskConfigPath()): ChatSettings {
   const next = { ...readChatSettings(settingsPath), ...patch };
-  updatePiWebSettings({
+  updatePiDeskSettings({
     chats: {
       ...(next.model ? { model: next.model } : {}),
       ...(next.thinkingLevel ? { thinkingLevel: next.thinkingLevel } : {}),

@@ -1,15 +1,15 @@
-import { getPiWebSettingsPath, readStored, updatePiWebSettings } from "./artifact-settings";
+import { getPiDeskConfigPath, readPiDeskSettings, updatePiDeskSettings } from "./artifact-settings";
 import { discoverTerminalShells, type TerminalShell } from "./terminal-shells";
 import type { TerminalSettingsResponse } from "./api-types";
 import { samePath } from "./paths";
 
-export function readTerminalShellPreference(path = getPiWebSettingsPath()): string {
-  const value = readStored(path).terminalShell;
+export function readTerminalShellPreference(path = getPiDeskConfigPath()): string {
+  const value = readPiDeskSettings(path).terminalShell;
   return typeof value === "string" && value ? value : "auto";
 }
 
-export function writeTerminalShellPreference(shell: string, path = getPiWebSettingsPath()): void {
-  updatePiWebSettings({ terminalShell: shell }, path);
+export function writeTerminalShellPreference(shell: string, path = getPiDeskConfigPath()): void {
+  updatePiDeskSettings({ terminalShell: shell }, path);
 }
 
 export function getTerminalSettings(): TerminalSettingsResponse {
