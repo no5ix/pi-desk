@@ -16116,6 +16116,64 @@ html.native-desktop :is(
   color: var(--text-dim);
   font-size: var(--fs-small);
 }
+
+/* Settings › General › Automatic Compaction: the thresholds panel and the
+   project-patterns panel are two filled cards in one section, so the second
+   needs the section's own breathing room — at margin-top 0 they read as one
+   cramped card. */
+.settings-chat-options + .settings-chat-options {
+  margin-top: 18px;
+}
+
+/* The pattern editor's rows: input, source hint, and one filled borderless
+   action (the shared surface language — no OS button chrome, no border). */
+.settings-chat-pattern-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.settings-chat-pattern-row > .settings-chats-control {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.settings-chat-pattern-row > .settings-chats-hint {
+  flex: 0 0 auto;
+}
+
+.settings-chat-pattern-row > button {
+  flex: 0 0 auto;
+  min-height: 32px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--bg-selected);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-small);
+  font-weight: var(--fw-semibold);
+  cursor: pointer;
+  transition:
+    background var(--dur-fast) var(--ease-native),
+    color var(--dur-fast) var(--ease-native);
+}
+
+.settings-chat-pattern-row > button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--bg-selected), var(--text) 10%);
+}
+
+.settings-chat-pattern-row > button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.settings-chat-pattern-row > button:disabled {
+  background: var(--bg-hover);
+  color: var(--text-dim);
+  cursor: default;
+}
+
 /* Preserve the fork composer geometry after upstream layout and Send changes. */
 .native-primary-button.composer-send-button {
   flex: 0 0 var(--composer-send-size);
