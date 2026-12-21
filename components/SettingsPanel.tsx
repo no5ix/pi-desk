@@ -108,6 +108,7 @@ export function SettingsSectionIcon({ section, size = 16, strokeWidth = 1.8 }: {
 }
 
 function GeneralSettings({
+  cwd,
   sessionId,
   onSessionReloaded,
   quoteSelectionEnabled,
@@ -115,7 +116,7 @@ function GeneralSettings({
   soundEnabled,
   onSoundToggle,
   onBusyChange,
-}: Pick<Props, "sessionId" | "onSessionReloaded" | "quoteSelectionEnabled" | "onQuoteSelectionChange" | "soundEnabled" | "onSoundToggle"> & {
+}: Pick<Props, "cwd" | "sessionId" | "onSessionReloaded" | "quoteSelectionEnabled" | "onQuoteSelectionChange" | "soundEnabled" | "onSoundToggle"> & {
   onBusyChange: (busy: boolean) => void;
 }) {
   const { locale, setLocale, supportedLocales, t } = useI18n();
