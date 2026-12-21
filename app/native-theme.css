@@ -1269,24 +1269,6 @@
     align-items: start;
     column-gap: clamp(36px, 5vw, 64px);
   }
-
-  /* The Advanced group's configurations match the width of the first column
-     above (the Display & input column) instead of stretching to the dialog's
-     full width: same tracks, same gap, title spanning both. */
-  .settings-general-group {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    align-items: start;
-    column-gap: clamp(36px, 5vw, 64px);
-  }
-
-  .settings-general-group > .settings-general-group-title {
-    grid-column: 1 / -1;
-  }
-
-  .settings-general-group > .settings-general-col {
-    grid-column: 1;
-  }
 }
 
 /* Product intro at the top of General: what this app is, then the update
@@ -16060,8 +16042,7 @@ html.native-desktop :is(
   margin-top: 18px;
 }
 
-.settings-general-group-title + .settings-general-columns,
-.settings-general-group-title + .settings-general-col {
+.settings-general-group-title + .settings-general-columns {
   margin-top: 14px;
 }
 

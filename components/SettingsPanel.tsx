@@ -376,29 +376,32 @@ function GeneralSettings({
       {/* Power-user options that are not network settings, grouped after the everyday ones. */}
       <div className="settings-general-group">
         <h3 className="settings-general-group-title">{t("settings.advancedGroup")}</h3>
-        <div className="settings-general-col">
-          <AutoCompactionSettingsSection cwd={cwd} />
+        <div className="settings-general-columns">
+          <div className="settings-general-col">
+            <AutoCompactionSettingsSection cwd={cwd} />
+          </div>
+          <div className="settings-general-col">
+            <TerminalSettingsSection />
 
-          <TerminalSettingsSection />
+            <SupervisorSettingsSection />
 
-          <SupervisorSettingsSection />
-
-          {shellSettings?.isWindows && (
-            <section className="settings-general-section">
-              <h3 className="settings-general-heading">{t("settings.shellTool")}</h3>
-              <p className="settings-general-description">{t("settings.shellToolDescription")}</p>
-              <div className="settings-shell-option">
-                <span>{t("settings.usePowerShell")}</span>
-                <ConfigSwitch
-                  checked={shellSettings.powerShellEnabled}
-                  loading={shellSaving}
-                  label={t("settings.usePowerShell")}
-                  onChange={(enabled) => void togglePowerShell(enabled)}
-                />
-              </div>
-              {shellError && <p role="alert" className="settings-general-error">{shellError}</p>}
-            </section>
-          )}
+            {shellSettings?.isWindows && (
+              <section className="settings-general-section">
+                <h3 className="settings-general-heading">{t("settings.shellTool")}</h3>
+                <p className="settings-general-description">{t("settings.shellToolDescription")}</p>
+                <div className="settings-shell-option">
+                  <span>{t("settings.usePowerShell")}</span>
+                  <ConfigSwitch
+                    checked={shellSettings.powerShellEnabled}
+                    loading={shellSaving}
+                    label={t("settings.usePowerShell")}
+                    onChange={(enabled) => void togglePowerShell(enabled)}
+                  />
+                </div>
+                {shellError && <p role="alert" className="settings-general-error">{shellError}</p>}
+              </section>
+            )}
+          </div>
         </div>
       </div>
 
