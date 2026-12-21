@@ -53,6 +53,12 @@ export async function readGlobalSettings<T>(
   settingsPath: string,
   read: (settings: Record<string, unknown>) => T,
 ): Promise<T> {
+  if (settingsPath !== getGlobalSettingsPath()) {
+    if (!existsSync(settingsPath)) return read({});
+    const release = await lockfile.lock(settingsPath, { realpath: false, retries: 10 });
+    try { return read(parseSettings(settingsPath)); }
+    finally { await release(); }
+  }
   const pi = readPiDeskConfigSync().pi ?? {};
   const applyCanonical = (settings: Record<string, unknown>) => {
     for (const key of ["defaultTools", "codemode"] as const) {
@@ -64,11 +70,8 @@ export async function readGlobalSettings<T>(
   };
   if (!existsSync(settingsPath)) return applyCanonical({});
   const release = await lockfile.lock(settingsPath, { realpath: false, retries: 10 });
-  try {
-    return applyCanonical(parseSettings(settingsPath));
-  } finally {
-    await release();
-  }
+  try { return applyCanonical(parseSettings(settingsPath)); }
+  finally { await release(); }
 }
 
 /**
@@ -79,6 +82,7 @@ export async function updateGlobalSettings<T>(
   settingsPath: string,
   update: (settings: Record<string, unknown>) => T,
 ): Promise<T> {
+  const canonical = settingsPath === getGlobalSettingsPath();
   mkdirSync(dirname(settingsPath), { recursive: true });
   try {
     writeFileSync(settingsPath, "{}", { flag: "wx", mode: 0o600 });
@@ -91,11 +95,13 @@ export async function updateGlobalSettings<T>(
   try {
     const settings = parseSettings(settingsPath);
     // Pi-desk is canonical; project only its owned keys into the Pi-native file.
-    const pi = readPiDeskConfigSync().pi ?? {};
-    for (const key of ["defaultTools", "codemode"] as const) {
-      if (!Object.prototype.hasOwnProperty.call(pi, key)) continue;
-      if (pi[key] === null) delete settings[key];
-      else settings[key] = pi[key];
+    if (canonical) {
+      const pi = readPiDeskConfigSync().pi ?? {};
+      for (const key of ["defaultTools", "codemode"] as const) {
+        if (!Object.prototype.hasOwnProperty.call(pi, key)) continue;
+        if (pi[key] === null) delete settings[key];
+        else settings[key] = pi[key];
+      }
     }
     result = update(settings);
     canonicalValues = {
@@ -106,11 +112,13 @@ export async function updateGlobalSettings<T>(
   } finally {
     await release();
   }
-  updatePiDeskConfigSync((config) => {
-    config.pi = { ...config.pi, ...canonicalValues };
-  });
-  // The preceding read-modify-write first preserves the rest of settings.json;
-  // this final read projects the newly canonical values back to Pi.
-  syncPiSettingsProjectionSync(readPiDeskConfigSync());
+  if (canonical) {
+    updatePiDeskConfigSync((config) => {
+      config.pi = { ...config.pi, ...canonicalValues };
+    });
+    // The preceding read-modify-write first preserves the rest of settings.json;
+    // this final read projects the newly canonical values back to Pi.
+    syncPiSettingsProjectionSync(readPiDeskConfigSync());
+  }
   return result;
 }
