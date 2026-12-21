@@ -194,9 +194,45 @@ function importLegacyStores(config: PiDeskConfig, configPath: string): void {
       }
     }
   }
-  if (autoCompaction && !config.autoCompaction) {
-    config.autoCompaction = autoCompaction;
-    changed = true;
+  if (autoCompaction) {
+    const current = isRecord(config.autoCompaction) ? { ...config.autoCompaction } : {};
+    let compactionChanged = false;
+    for (const key of ["enabled", "contextThreshold", "learningDurationThresholdMs"] as const) {
+      if (current[key] === undefined && autoCompaction[key] !== undefined) {
+        current[key] = autoCompaction[key];
+        compactionChanged = true;
+      }
+    }
+    const legacyProjects = isRecord(autoCompaction.projects) ? autoCompaction.projects : {};
+    const currentProjects = isRecord(current.projects) ? { ...current.projects } : {};
+    for (const [id, rawProject] of Object.entries(legacyProjects)) {
+      if (!isRecord(rawProject)) continue;
+      const existing = isRecord(currentProjects[id]) ? currentProjects[id] as Record<string, unknown> : {};
+      const legacyPatterns = Array.isArray(rawProject.taskPatterns) ? rawProject.taskPatterns : [];
+      const existingPatterns = Array.isArray(existing.taskPatterns) ? existing.taskPatterns : [];
+      const seen = new Set(existingPatterns.map((item) => isRecord(item) && typeof item.value === "string" ? item.value.toLocaleLowerCase() : ""));
+      const missingPatterns = legacyPatterns.filter((item) => isRecord(item) && typeof item.value === "string" && !seen.has(item.value.toLocaleLowerCase()));
+      const mergedProject = {
+        ...rawProject,
+        ...existing,
+        ...(existing.label === undefined && rawProject.label !== undefined ? { label: rawProject.label } : {}),
+        ...(missingPatterns.length > 0 || existing.taskPatterns === undefined
+          ? { taskPatterns: [...existingPatterns, ...missingPatterns] }
+          : {}),
+      };
+      if (JSON.stringify(mergedProject) !== JSON.stringify(existing)) {
+        currentProjects[id] = mergedProject;
+        compactionChanged = true;
+      }
+    }
+    if (compactionChanged) {
+      current.projects = currentProjects;
+      config.autoCompaction = current;
+      changed = true;
+    } else if (!isRecord(config.autoCompaction)) {
+      config.autoCompaction = current;
+      changed = true;
+    }
   }
 
   // Persist imported preferences before the marker. A crash must never mark a migration
