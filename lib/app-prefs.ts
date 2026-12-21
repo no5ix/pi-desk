@@ -141,7 +141,6 @@ export type AppPrefKey = (typeof APP_PREF_KEYS)[keyof typeof APP_PREF_KEYS];
 /** Durable user preferences have one server-side home; browser storage is only a cache. */
 export const PERSISTED_APP_PREF_KEYS: ReadonlySet<string> = new Set([
   "pi-theme",
-  "pi-fonts",
   "pi-locale",
   "pi-sound-enabled",
   "pi-quote-selection-enabled",
