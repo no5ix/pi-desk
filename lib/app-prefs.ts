@@ -133,6 +133,8 @@ export const APP_PREF_KEYS = {
    * on is the absence of a record here exactly as on the server.
    */
   newSessionSupervisor: "pi-web:new-session-supervisor",
+  thinkingExpanded: "pi-thinking-expanded",
+  toolPreset: "pi-tool-preset",
 } as const;
 
 export type AppPrefKey = (typeof APP_PREF_KEYS)[keyof typeof APP_PREF_KEYS];
@@ -159,7 +161,9 @@ export const PERSISTED_APP_PREF_KEYS: ReadonlySet<string> = new Set([
   "pi-web:editor-settings",
   "pi-web:editor-keybindings",
   "pi-web:editor-auto-save",
-  "pi-web:new-session-supervisor"
+  "pi-web:new-session-supervisor",
+  "pi-thinking-expanded",
+  "pi-tool-preset"
 ]);
 
 let preferenceSyncTimer: ReturnType<typeof setTimeout> | undefined;
