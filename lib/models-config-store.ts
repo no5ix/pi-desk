@@ -2,8 +2,6 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, statSync 
 import { dirname, join } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { writePrivateFileAtomicSync } from "./atomic-file";
-import { getPiDeskConfigPath, readPiDeskConfigSync, updatePiDeskConfigSync } from "./pi-desk-config/store.ts";
-import { mergeStoredLiteralApiKeys, redactModelsJson } from "./models-config-redaction.ts";
 import { stripJsonComments } from "./jsonc";
 import { invalidateModelsCache } from "./models-cache";
 import { isRecord } from "./is-record.ts";
@@ -90,98 +88,25 @@ function writeModelsProjection(data: Record<string, unknown>, modelsPath: string
 }
 
 export function readModelsConfig(modelsPath?: string): Record<string, unknown> {
-  const canonical = modelsPath === undefined;
-  let path: string;
-  if (canonical) {
-    const canonicalPath = getModelsConfigPath();
-    const configPath = getPiDeskConfigPath();
-    const centralConfig = readPiDeskConfigSync();
-    if (isRecord(centralConfig.models)) {
-      // The canonical Pi-desk file owns literal provider credentials. Redact only
-      // the view used by callers that do not need credentials; never rewrite the
-      // canonical file with that redacted view.
-      const centralModels = redactModelsJson(centralConfig.models);
-      const centralProviders = (centralConfig.models.providers ?? {}) as Record<string, Record<string, unknown>>;
-      if (!existsSync(canonicalPath)) {
-        writeModelsProjection(centralConfig.models, canonicalPath);
-        invalidateModelsCache();
-        return centralConfig.models;
-      }
-
-      const projection = readModelsConfig(canonicalPath);
-      const safeProjection = redactModelsJson(projection);
-      if (JSON.stringify(safeProjection) !== JSON.stringify(centralModels)) {
-        const centralMtime = existsSync(configPath) ? statSync(configPath).mtimeMs : 0;
-        const projectionMtime = statSync(canonicalPath).mtimeMs;
-        if (projectionMtime > centralMtime) {
-          // Pi CLI may edit its native projection directly. Import the catalog change
-          // while retaining literal provider credentials in the canonical Pi-desk file.
-          const providers = mergeStoredLiteralApiKeys(
-            (safeProjection.providers ?? {}) as Record<string, Record<string, unknown>>,
-            { ...(centralProviders ?? {}), ...((projection.providers ?? {}) as Record<string, Record<string, unknown>>) },
-          );
-          const imported = { ...safeProjection, providers };
-          updatePiDeskConfigSync((config) => { config.models = imported; });
-          return imported;
-        }
-        // Pi-desk's canonical file was edited more recently. Preserve its provider
-        // credentials while rebuilding Pi's native projection.
-        const providers = mergeStoredLiteralApiKeys(
-          (centralModels.providers ?? {}) as Record<string, Record<string, unknown>>,
-          { ...((projection.providers ?? {}) as Record<string, Record<string, unknown>>), ...centralProviders },
-        );
-        writeModelsProjection({ ...centralModels, providers }, canonicalPath);
-        invalidateModelsCache();
-        return { ...centralModels, providers };
-      }
-      return {
-        ...centralModels,
-        providers: mergeStoredLiteralApiKeys(
-          (centralModels.providers ?? {}) as Record<string, Record<string, unknown>>,
-          { ...((projection.providers ?? {}) as Record<string, Record<string, unknown>>), ...centralProviders },
-        ),
-      };
-    }
-    path = canonicalPath;
-  } else {
-    path = modelsPath;
-  }
+  const path = modelsPath ?? getModelsConfigPath();
   if (!existsSync(path)) return { providers: {} };
   let parsed: unknown;
   try {
-    const content = readFileSync(path, "utf8").replace(/^\uFEFF/, "");
+    const content = readFileSync(path, "utf8").replace(/^\\uFEFF/, "");
     if (!content.trim()) return { providers: {} };
     parsed = JSON.parse(stripJsonComments(content));
   } catch (error) {
-    throw new ModelsConfigReadError(`Failed to read ${modelsPath}: ${errorMessage(error)}`);
+    throw new ModelsConfigReadError(`Failed to read ${path}: ${errorMessage(error)}`);
   }
-  if (!isRecord(parsed)) throw new ModelsConfigReadError(`Failed to read ${modelsPath}: expected a JSON object`);
-  if (canonical) {
-    // Import the complete native Pi file, including literal local-provider keys.
-    updatePiDeskConfigSync((config) => { config.models = parsed as Record<string, unknown>; });
-  }
+  if (!isRecord(parsed)) throw new ModelsConfigReadError(`Failed to read ${path}: expected a JSON object`);
   return parsed;
 }
+
 export function writeModelsConfig(data: Record<string, unknown>, modelsPath?: string): void {
-  let normalized = normalizeModelsConfigCosts(sanitizeModelsConfig(data));
-  const canonical = modelsPath === undefined;
-  modelsPath ??= getModelsConfigPath();
-  if (!canonical) readModelsConfig(modelsPath);
-  if (canonical) {
-    const existing = readPiDeskConfigSync().models;
-    if (isRecord(existing) && isRecord(existing.providers) && isRecord(normalized.providers)) {
-      normalized = {
-        ...normalized,
-        providers: mergeStoredLiteralApiKeys(
-          normalized.providers as Record<string, Record<string, unknown>>,
-          existing.providers as Record<string, Record<string, unknown>>,
-        ),
-      };
-    }
-  }
-  // Pi's native models.json is a projection of the canonical catalog. Literal
-  // provider keys are retained in both files; client-facing reads remain redacted.
-  writeModelsProjection(normalized, modelsPath);
-  if (canonical) updatePiDeskConfigSync((config) => { config.models = normalized; });
+  const path = modelsPath ?? getModelsConfigPath();
+  // Never replace a malformed existing native Pi file with an empty/partial draft.
+  if (existsSync(path)) readModelsConfig(path);
+  const normalized = normalizeModelsConfigCosts(sanitizeModelsConfig(data));
+  writeModelsProjection(normalized, path);
   invalidateModelsCache();
 }
