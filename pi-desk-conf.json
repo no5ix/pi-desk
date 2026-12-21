@@ -104,6 +104,18 @@
           }
         }
       }
+    },
+    "path:/users/lynx/documents/github/auto-toc": {
+      "mcp": {
+        "mcpServers": {
+          "playwright": {
+            "enabled": true
+          },
+          "chrome-devtools": {
+            "enabled": true
+          }
+        }
+      }
     }
   },
   "supervisor": {
