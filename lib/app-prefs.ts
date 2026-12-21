@@ -170,7 +170,7 @@ let preferenceSyncTimer: ReturnType<typeof setTimeout> | undefined;
 const pendingPreferenceSync = new Map<string, string | null>();
 
 function queuePreferenceSync(key: string, value: string | null): void {
-  if (!PERSISTED_APP_PREF_KEYS.has(key) || typeof window === "undefined" || process.env.NODE_TEST_CONTEXT) return;
+  if (!PERSISTED_APP_PREF_KEYS.has(key) || typeof window === "undefined") return;
   pendingPreferenceSync.set(key, value);
   if (preferenceSyncTimer) clearTimeout(preferenceSyncTimer);
   preferenceSyncTimer = setTimeout(() => {
