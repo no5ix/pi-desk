@@ -77,17 +77,29 @@ function importLegacyStores(config: PiDeskConfig, configPath: string): void {
       config.artifacts = { ...config.artifacts, promptEnabled: web.artifactsPrompt !== false };
       changed = true;
     }
-    if (isRecord(web.chats) && config.chat?.chats === undefined) {
-      config.chat = { ...config.chat, chats: web.chats };
-      changed = true;
+    if (isRecord(web.chats)) {
+      const current = isRecord(config.chat?.chats) ? config.chat.chats : {};
+      const merged = { ...web.chats, ...current };
+      if (JSON.stringify(merged) !== JSON.stringify(current)) {
+        config.chat = { ...config.chat, chats: merged };
+        changed = true;
+      }
     }
-    if (isRecord(web.fonts) && config.appearance?.fonts === undefined) {
-      config.appearance = { ...config.appearance, fonts: web.fonts };
-      changed = true;
+    if (isRecord(web.fonts)) {
+      const current = isRecord(config.appearance?.fonts) ? config.appearance.fonts : {};
+      const merged = { ...web.fonts, ...current };
+      if (JSON.stringify(merged) !== JSON.stringify(current)) {
+        config.appearance = { ...config.appearance, fonts: merged };
+        changed = true;
+      }
     }
-    if (isRecord(web.ntfy) && config.notifications?.ntfy === undefined) {
-      config.notifications = { ...config.notifications, ntfy: web.ntfy };
-      changed = true;
+    if (isRecord(web.ntfy)) {
+      const current = isRecord(config.notifications?.ntfy) ? config.notifications.ntfy : {};
+      const merged = { ...web.ntfy, ...current };
+      if (JSON.stringify(merged) !== JSON.stringify(current)) {
+        config.notifications = { ...config.notifications, ntfy: merged };
+        changed = true;
+      }
     }
     if (web.autoTitle !== undefined && config.sessions?.autoTitle === undefined) {
       config.sessions = { ...config.sessions, autoTitle: web.autoTitle === true };
@@ -97,13 +109,21 @@ function importLegacyStores(config: PiDeskConfig, configPath: string): void {
       config.terminal = { ...config.terminal, shell: web.terminalShell };
       changed = true;
     }
-    if (isRecord(web.localNotification) && config.localNotification === undefined) {
-      config.localNotification = web.localNotification;
-      changed = true;
+    if (isRecord(web.localNotification)) {
+      const current = isRecord(config.localNotification) ? config.localNotification : {};
+      const merged = { ...web.localNotification, ...current };
+      if (JSON.stringify(merged) !== JSON.stringify(current)) {
+        config.localNotification = merged;
+        changed = true;
+      }
     }
-    if (isRecord(web.networkProxy) && config.networkProxy === undefined) {
-      config.networkProxy = web.networkProxy;
-      changed = true;
+    if (isRecord(web.networkProxy)) {
+      const current = isRecord(config.networkProxy) ? config.networkProxy : {};
+      const merged = { ...web.networkProxy, ...current };
+      if (JSON.stringify(merged) !== JSON.stringify(current)) {
+        config.networkProxy = merged;
+        changed = true;
+      }
     }
   }
 
@@ -128,18 +148,32 @@ function importLegacyStores(config: PiDeskConfig, configPath: string): void {
     const supervisor: Record<string, unknown> = {};
     if (isRecord(piSettings.supervisorTimeouts)) supervisor.timeouts = piSettings.supervisorTimeouts;
     if (isRecord(piSettings.supervisorTestMode)) supervisor.test = piSettings.supervisorTestMode;
-    if (Object.keys(supervisor).length > 0 && !config.supervisor) {
-      config.supervisor = supervisor;
-      changed = true;
+    if (Object.keys(supervisor).length > 0) {
+      const current = isRecord(config.supervisor) ? { ...config.supervisor } : {};
+      let supervisorChanged = false;
+      for (const key of ["timeouts", "test"] as const) {
+        if (current[key] === undefined && supervisor[key] !== undefined) {
+          current[key] = supervisor[key];
+          supervisorChanged = true;
+        }
+      }
+      if (supervisorChanged) {
+        config.supervisor = current;
+        changed = true;
+      }
     }
   }
 
-  if (agents && !config.subagents) {
-    const subagents: Record<string, unknown> = {};
+  if (agents) {
+    const subagents: Record<string, unknown> = isRecord(config.subagents) ? { ...config.subagents } : {};
+    let subagentsChanged = false;
     for (const key of ["builtInEnabled", "disabledBuiltIns", "maxConcurrent"]) {
-      if (agents[key] !== undefined) subagents[key] = agents[key];
+      if (subagents[key] === undefined && agents[key] !== undefined) {
+        subagents[key] = agents[key];
+        subagentsChanged = true;
+      }
     }
-    if (Object.keys(subagents).length > 0) {
+    if (subagentsChanged) {
       config.subagents = subagents as PiDeskConfig["subagents"];
       changed = true;
     }
