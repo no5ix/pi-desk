@@ -2148,6 +2148,8 @@ export class AgentSessionWrapper {
       || !this.backgroundTasksEventBus
       || !this.inner.compact
       || this.inner.autoCompactionEnabled === false
+      || this.lastRunOutcome.status !== "done"
+      || this.lastRunAborted
       || this.isRunning()
       || this.inner.isCompacting
       || this.hasWorkQueuedAfterReport()
