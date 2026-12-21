@@ -25,6 +25,8 @@ const PERSISTED_KEYS = new Set([
   "pi-web:editor-keybindings",
   "pi-web:editor-auto-save",
   "pi-web:new-session-supervisor",
+  "pi-thinking-expanded",
+  "pi-tool-preset",
 ]);
 
 export async function GET() {
