@@ -155,10 +155,18 @@ export function ComposerBranchChip({
     }
   }, [cwd]);
 
+  /**
+   * Closes the menu. `view` and `baseBranch` are **not** reset here: `usePopTransition`
+   * keeps the panel mounted for the 120ms exit, and a close that flips the view back to
+   * the branch list repaints the fading panel as the list — pressing Cancel in the
+   * new-worktree form showed the whole branch list flash once on the way out. Like `pos`
+   * and `anchor`, the closing panel keeps the page it was on and sits where it was.
+   * The hygiene the old reset provided is held at the open instead: every open path
+   * (`openChipMenu`/`openMenu`, `openMenuAt`, `openWorktreeForm`, the native menu's `onNew`)
+   * sets `view` and `baseBranch` before the panel mounts.
+   */
   const close = useCallback(() => {
     setOpen(false);
-    setView(BRANCHES_VIEW);
-    setBaseBranch(null);
     nativeAtRef.current = null;
   }, []);
 
