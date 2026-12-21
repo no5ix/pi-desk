@@ -70,7 +70,7 @@ function importLegacyStores(config: PiDeskConfig, configPath: string): void {
     }
   }
   if (marker?.version === 3) {
-    if (changed) writePrivateFileAtomicSync(configPath, JSON.stringify(config, null, 2) + "\\n");
+    if (changed) writePrivateFileAtomicSync(configPath, JSON.stringify(config, null, 2) + "\n");
     return;
   }
   const web = readLegacyJson(join(agentDir, "pi-web", "settings.json"));
