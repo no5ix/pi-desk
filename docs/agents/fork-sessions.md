@@ -29,7 +29,14 @@ one next message through the existing MCP/preflight path. Rejection restores tha
 pauses automatic delivery. Stop also pauses delivery, preserving entries for edit/delete or
 explicit Send now; it must not stop one run only to start the next queued task immediately.
 `composer_queue_update` and `get_state.queuedMessages.pending` keep views synchronized.
-**A row that leaves the tray for the session must appear in the transcript.** The claim is
+**The claim frame separates the two claims with `steering`, and a steering claim shows only in
+the tray.** `Send now` on a running session queues the prompt into pi's steering queue: the
+queue's own `queue_update` keeps it visible in the tray, and the transcript must not print it as
+a row until pi starts processing it — the injection's `message_end` puts the row on screen, and
+the steering queue's shrink re-reads the session as the durable net. A prompt box printed at the
+steering claim, next to the tray row, is the report "displayed on the top and bottom at the same
+time", and it lies: the prompt is queued, not processed.
+**A row that leaves the tray for the session (the idle drain) must appear in the transcript.** The claim is
 server-side, so a page learns of it only from `composer_queue_update`: a *shrinking* pending list
 re-reads the session in that frame's handler (`loadSession`, with no loading state), and the
 `message_end` of a **user** row is never dropped by the run's late-event guard — a queued prompt

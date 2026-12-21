@@ -151,13 +151,16 @@ test('a frame that only fills the tray reads nothing, and a version-guarded stal
 // The steered prompt: the agent consumed it, the reply answered it on screen, and the user's own
 // row showed only after a manual reload. pi writes the user entry at the tool boundary, the live
 // `message_end` is the row's only way in, and the claim's re-read races (and tail-swaps over) it.
-// The claim frame now puts the row up at the moment of the claim; the delivered copy replaces
-// that row in place; the steering queue's shrink re-reads the session; and a read behind the
-// live tail is refused (lib/history-page-control.ts, pinned in its own test file).
+// A **steering** claim (`Send now` on a running session) is queued, not processed: the frame
+// carries `steering: true` and the page shows the prompt only in the tray (pi's `queue_update`),
+// never as a transcript row, until pi injects it. The idle drain has no queue to wait in: the
+// claim frame puts the row up at the moment of the claim; the delivered copy replaces that row
+// in place; the steering queue's shrink re-reads the session; and a read behind the live tail is
+// refused (lib/history-page-control.ts, pinned in its own test file).
 
 const { userMessageKey } = await createJiti(import.meta.url).import('../lib/prompt-recovery.ts');
 
-test('a claimed tray prompt puts the user row on the transcript at the moment of the claim', async () => {
+test('an idle-drain claim puts the user row on the transcript at the moment of the claim', async () => {
   const loads = [];
   const appended = [];
   callback('handleAgentEvent', {
@@ -165,11 +168,25 @@ test('a claimed tray prompt puts the user row on the transcript at the moment of
     setQueuedMessages: () => {},
     loadSession: async (sid) => { loads.push(sid); return null; },
     appendClaimedUserMessage: (message, images) => appended.push({ message, images }),
-  }).run({ type: 'composer_message_claimed', id: 'x1', message: 'don\u2019t do visual test' });
+  }).run({ type: 'composer_message_claimed', id: 'x1', steering: false, message: 'don\u2019t do visual test' });
   await new Promise((done) => setImmediate(done));
-  assert.equal(appended.length, 1, 'the claim frame carries the row onto the screen at once');
+  assert.equal(appended.length, 1, 'the idle drain is the run\u2019s prompt: the frame carries the row onto the screen at once');
   assert.equal(appended[0].message, 'don\u2019t do visual test');
   assert.deepEqual(loads, ['session-a'], 'and the read retires in favour of the file once pi injects');
+});
+
+test('a steering claim shows nothing on the transcript: the tray holds it until pi starts processing', async () => {
+  const loads = [];
+  const appended = [];
+  callback('handleAgentEvent', {
+    queuedMessagesRef: { current: { steering: [], followUp: [], pending: [], pendingVersion: 1 } },
+    setQueuedMessages: () => {},
+    loadSession: async (sid) => { loads.push(sid); return null; },
+    appendClaimedUserMessage: (message) => appended.push(message),
+  }).run({ type: 'composer_message_claimed', id: 'x1', steering: true, message: 'this rule applies to on any device' });
+  await new Promise((done) => setImmediate(done));
+  assert.deepEqual(appended, [], 'a queued steer is not a processed prompt: no transcript row at the claim');
+  assert.deepEqual(loads, [], 'the tray (pi\u2019s queue_update) is the display; the consume-shrink re-read lands the row');
 });
 
 test('a claim of an empty prompt appends nothing and reads nothing', () => {

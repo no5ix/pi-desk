@@ -966,15 +966,20 @@ export class AgentSessionWrapper {
     this.composerQueue = new ComposerQueue(inner.sessionId, {
       canDeliver: () => this.isAlive() && !this.isRunning(),
       deliver: (item, steer) => {
-        // The claim is news for every open page of this conversation: the row leaves the tray at
-        // take(), the prompt enters the transcript only when pi injects it at the next tool
-        // boundary, and the page that sees only the shrink has nothing between the two moments.
-        // This frame names the delivered prompt at the instant it is claimed, so the page can put
-        // the user row on screen at once (and its later `message_end` replaces that row in place,
-        // entry id and all). `sendNow` and the idle drain both come through here.
+        // The claim is news for every open page of this conversation: the row leaves the tray
+        // at take(). The frame carries `steering` so each page can tell the two claims apart.
+        // A steering claim (`Send now` on a running session) joins pi's steering queue: the
+        // queue's own `queue_update` keeps the prompt visible in the tray until pi starts
+        // processing it, so the page shows nothing in the transcript yet — a prompt box at the
+        // claim, next to the tray row, is the report "displayed on the top and bottom at the
+        // same time", and it lies: the prompt is queued, not processed. The idle drain has no
+        // queue to wait in: the session is taking the prompt as its next run, so the page puts
+        // the user row on screen at once, and the later `message_end` replaces that row in
+        // place (entry id and all).
         this.emit({
           type: "composer_message_claimed",
           id: item.id,
+          steering: steer,
           message: item.message,
           ...(item.images?.length ? { images: item.images } : {}),
         });
@@ -1883,7 +1888,7 @@ export class AgentSessionWrapper {
     const config = readAutoCompactionConfig();
     if (!config.enabled) return;
     const usage = this.inner.getContextUsage();
-    if (!usage || !Number.isFinite(usage.percent) || usage.percent < config.contextThreshold) return;
+    if (!usage || usage.percent === null || !Number.isFinite(usage.percent) || usage.percent < config.contextThreshold) return;
     const project = resolveAutoCompactionProjectId(this.cwd);
     const patterns = config.projects[project.id]?.taskPatterns ?? [];
     if (patterns.length === 0) return;

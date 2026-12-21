@@ -3064,13 +3064,20 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         break;
       }
       case "composer_message_claimed": {
-        // The server claimed a tray prompt for delivery (`sendNow`/"Send now" steering, the
-        // idle drain): the row leaves the tray at `take()`, the transcript carries the prompt
-        // only at the next tool boundary. The claim frame names the prompt, so the user row
-        // goes on screen at once; the stream's delivered copy replaces that row in place
-        // (entry id included). The re-read retires reads taken before the claim and lands the
-        // file's truth when the injection has happened; while the claim row is unaddressed the
-        // live-tail rule keeps this read from cutting it back.
+        // The server claimed a tray prompt for delivery. A **steering** claim (`sendNow`/
+        // "Send now" on a running session) is queued, not processed: pi keeps it in the
+        // steering queue, so `queue_update` shows it in the tray, and the transcript must not
+        // print it as a row yet — a prompt box above a reply that has not started reads as
+        // "already processed", and next to the tray row it is the report "displayed on the
+        // top and bottom at the same time". The row arrives at injection: the stream's
+        // `message_end`, with the steering shrink's re-read as the durable net.
+        if (event.steering === true) break;
+        // The idle drain has no queue to wait in: the session is taking this prompt as its
+        // next run, so the claim frame names it and the user row goes on screen at once; the
+        // stream's delivered copy replaces that row in place (entry id included). The re-read
+        // retires reads taken before the claim and lands the file's truth when the injection
+        // has happened; while the claim row is unaddressed the live-tail rule keeps this read
+        // from cutting it back.
         const claimText = typeof event.message === "string" ? event.message : "";
         const claimImages = Array.isArray(event.images)
           ? event.images as Array<{ type: "image"; data: string; mimeType: string }>
