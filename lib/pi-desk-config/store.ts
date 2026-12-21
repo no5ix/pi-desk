@@ -72,6 +72,20 @@ function importLegacyStores(config: PiDeskConfig, configPath: string): void {
     ?? readLegacyJson(join(dirname(configPath), "pibak", "agent", "models.json"));
   const autoCompaction = readLegacyJson(join(dirname(configPath), "config", "auto-compaction.json"));
 
+  if (isRecord(config.uiPreferences) && typeof config.uiPreferences["pi-fonts"] === "string") {
+    try {
+      const legacyFonts: unknown = JSON.parse(config.uiPreferences["pi-fonts"] as string);
+      if (isRecord(legacyFonts) && config.appearance?.fonts === undefined) {
+        config.appearance = { ...config.appearance, fonts: legacyFonts };
+        changed = true;
+      }
+    } catch {}
+    const uiPreferences = { ...config.uiPreferences };
+    delete uiPreferences["pi-fonts"];
+    config.uiPreferences = uiPreferences;
+    changed = true;
+  }
+
   if (web) {
     if (web.artifactsPrompt !== undefined && config.artifacts?.promptEnabled === undefined) {
       config.artifacts = { ...config.artifacts, promptEnabled: web.artifactsPrompt !== false };
