@@ -1,5 +1,5 @@
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
-import { compact as compactSession, estimateTokens, generateSummaryWithUsage, createAgentSessionFromServices, createAgentSessionServices, getAgentDir, initTheme, SessionManager, SettingsManager, Theme, createEventBus, type EventBus, type ModelRuntime } from "@earendil-works/pi-coding-agent";
+import { estimateTokens, generateSummaryWithUsage, createAgentSessionFromServices, createAgentSessionServices, getAgentDir, initTheme, SessionManager, SettingsManager, Theme, createEventBus, type EventBus, type ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { KeybindingsManager as TuiKeybindingsManager, TUI_KEYBINDINGS } from "@earendil-works/pi-tui";
 import { randomUUID } from "crypto";
 import { existsSync, statSync, writeFileSync } from "fs";
@@ -1948,7 +1948,6 @@ export class AgentSessionWrapper {
     const model = session.model;
     if (!model) return;
 
-    const branch = session.sessionManager.getBranch();
     const projection = session.sessionManager.buildSessionProjection();
     const activeToolCallIds = options.foregroundToolCallIds;
     const anchor = activeToolCallIds.size > 0
