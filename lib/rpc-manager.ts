@@ -1945,7 +1945,7 @@ export class AgentSessionWrapper {
     matchesTask: (command: string, name: string) => boolean;
   }): Promise<void> {
     const session = this.inner as AgentSession;
-    const model = session.model;
+    const model = session.routedModel?.model ?? session.model;
     if (!model) return;
 
     const projection = session.sessionManager.buildSessionProjection();
@@ -2008,7 +2008,7 @@ export class AgentSessionWrapper {
       auth?.auth.headers,
       undefined,
       controller.signal,
-      session.agent.state.thinkingLevel,
+      session.routedModel?.thinkingLevel ?? session.agent.state.thinkingLevel,
       session.agent.streamFunction,
       auth?.env,
       session.settingsManager.getRetrySettings(),
