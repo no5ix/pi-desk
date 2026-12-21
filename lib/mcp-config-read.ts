@@ -51,12 +51,11 @@ import { freshFolderTrustBreadth, getProjectTrustStatus, hasTrustRelevantEntries
 import { errorCode, errorMessage } from "./errors.ts";
 import { isRecord } from "./is-record.ts";
 
-// What Settings › MCP and the trust dialog list (ADR 0006): the entries of the
-// global `mcp.json` and of a project's `.pi/mcp.json`, read from the files
-// only. Nothing here spawns a process, opens a connection, or resolves a
-// value — no `${VAR}` is expanded and no `!command` runs — so it never calls
-// the SDK's transport, its value resolvers, `oauthSettings()`, or its OAuth
-// credential store, which creates `mcp-auth.json` and a lock just to read it.
+// Settings › MCP and the trust dialog list the canonical entries stored in
+// pi-desk-conf.json. Pi still consumes native global/project mcp.json files,
+// which this module materializes as projections after applying the existing
+// path and trust checks. Reading never spawns a process, opens a connection,
+// or resolves a value — no `${VAR}` is expanded and no `!command` runs.
 //
 // The SDK's `loadMcpConfig()` cannot serve: it reads the project file only once
 // the project is trusted, and merges by name, so a project entry hides the
