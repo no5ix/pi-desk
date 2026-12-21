@@ -16125,6 +16125,12 @@ html.native-desktop :is(
   margin-top: 18px;
 }
 
+/* The Save/Discard row belongs to both cards, so it sits under them with its
+   own breathing room (the generic rule only spaces it after a settings list). */
+.settings-chat-options + .settings-action-group {
+  margin-top: 12px;
+}
+
 /* The pattern editor's rows: input, source hint, and one filled borderless
    action (the shared surface language — no OS button chrome, no border). */
 .settings-chat-pattern-row {
