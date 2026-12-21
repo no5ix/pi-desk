@@ -38,7 +38,7 @@ export function getBrokeredAgentFiles(): BrokeredAgentFiles | null {
   return hasBrokeredAgentFiles() ? globalThis.__piDeskBrokeredAgentFiles! : null;
 }
 
-export const BROKER_SUBDIR = join("pi-desk", "sandbox-broker");
+export const BROKER_SUBDIR = join("pi-web", "sandbox-broker");
 
 const BROKER_FILE_NAMES: Record<string, string> = {
   auth_json: "auth.json",
