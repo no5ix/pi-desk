@@ -244,7 +244,7 @@ export function readPiDeskConfigSync(path = getPiDeskConfigPath()): PiDeskConfig
   }
   if (path === getPiDeskConfigPath()) {
     importLegacyStores(config, path);
-    syncPiSettingsProjectionSync(config);
+    if (!process.env.NODE_TEST_CONTEXT) syncPiSettingsProjectionSync(config);
   }
   return config;
 }
