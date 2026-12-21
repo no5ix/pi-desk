@@ -84,10 +84,15 @@ export function globalMcpConfigPath(agentDir: string): string {
   const nativePath = join(agentDir, "mcp.json");
   if (canonical) {
     let target = nativePath;
+    let symbolicLink = false;
     try {
-      if (lstatSync(nativePath).isSymbolicLink()) target = realpathSync(nativePath);
-    } catch {}
+      symbolicLink = lstatSync(nativePath).isSymbolicLink();
+      if (symbolicLink) target = realpathSync(nativePath);
+    } catch {
+      if (symbolicLink) target = "";
+    }
     try {
+      if (!target) throw new Error("Cannot project through a dangling global MCP symlink");
       mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
       const serialized = JSON.stringify(canonical, null, 2) + "\n";
       if (!existsSync(target) || readFileSync(target, "utf8") !== serialized) {
