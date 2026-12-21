@@ -63,6 +63,7 @@ function importLegacyStores(config: PiDeskConfig, configPath: string): void {
   const agentDir = getAgentDir();
   const migrationMarker = join(agentDir, "pi-desk", "config-migrations.json");
   const marker = readLegacyJson(migrationMarker);
+  if (marker?.version === 2) return;
 
   let changed = false;
   const web = readLegacyJson(join(agentDir, "pi-web", "settings.json"));
@@ -259,7 +260,7 @@ function importLegacyStores(config: PiDeskConfig, configPath: string): void {
     mkdirSync(dirname(migrationMarker), { recursive: true });
     writePrivateFileAtomicSync(
       migrationMarker,
-      JSON.stringify({ legacyStoresImported: true, completedAt: new Date().toISOString() }, null, 2) + "\n",
+      JSON.stringify({ version: 2, legacyStoresImported: true, completedAt: new Date().toISOString() }, null, 2) + "\n",
     );
   }
 }
