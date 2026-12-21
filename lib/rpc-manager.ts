@@ -40,7 +40,7 @@ import { runSupervisorEvaluationTurn } from "./supervisor-evaluator-run.ts";
 import type { SupervisorEvaluatorSettle } from "./supervisor-evaluator-run.ts";
 import { conversationSupervisorEnabled } from "./session-ui-state-shared";
 import { readSessionUiState } from "./session-ui-state";
-import { backgroundTasksRunningCount } from "./background-tasks/running-index";
+import { backgroundTasksRunningCount, listBackgroundTasksRunning } from "./background-tasks/running-index";
 import { matchesTaskPattern, readAutoCompactionConfig, recordLearnedTaskPattern, resolveAutoCompactionProjectId } from "./auto-compaction";
 import {
   agentRunPhase,
@@ -5601,6 +5601,21 @@ export function getRpcTaskSnapshots(): AgentTaskSnapshot[] {
   for (const [sessionId, lastRun] of recentRunOutcomes()) {
     if (snapshots.has(sessionId)) continue;
     snapshots.set(sessionId, { sessionId, running: false, runStartedAt: null, activity: null, waiting: [], lastRun });
+  }
+  // A run that ends while the conversation's background tasks are still running has not finished
+  // the job. The prompt settled, so the wrapper reports `running: false` and the agent's running
+  // stream moved on, and the Tasks page filed the conversation under Recent as completed while
+  // the reader's work was still in flight ("the session is waiting for a background task, but on
+  // the Tasks tab it's marked as completed"). The extension's own per-conversation counts — kept
+  // live by the bridges (lib/background-tasks/running-index.ts) and already the authority for the
+  // composer's stop disc, the sidebar's mark and the idle-retention rule — keep it in Running,
+  // labelled by what it is doing: waiting for its tasks.
+  const bgRunning = listBackgroundTasksRunning();
+  for (const [sessionId, snapshot] of snapshots) {
+    if (snapshot.running) continue;
+    if ((bgRunning[sessionId]?.running ?? 0) <= 0) continue;
+    snapshot.running = true;
+    snapshot.activity = { kind: "background" };
   }
   return [...snapshots.values()];
 }

@@ -515,8 +515,8 @@ export interface AgentTaskSnapshot {
   running: boolean;
   /** When the current run started (ms); null while idle. */
   runStartedAt: number | null;
-  /** The step the run is on: a tool by name, compacting, waiting to retry, or thinking. */
-  activity: { kind: "tool"; name: string } | { kind: "compacting" } | { kind: "retrying" } | { kind: "thinking" } | null;
+  /** The step the run is on: a tool by name, compacting, waiting to retry, thinking, or waiting on background tasks. */
+  activity: { kind: "tool"; name: string } | { kind: "compacting" } | { kind: "retrying" } | { kind: "thinking" } | { kind: "background" } | null;
   /** Dialogs the session is blocked on, oldest first. */
   waiting: { method: string; prompt: string }[];
   /** How the last finished run ended, and when; null when none finished in this process. */

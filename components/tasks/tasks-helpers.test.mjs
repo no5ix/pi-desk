@@ -60,6 +60,7 @@ test("labels: title, project folder or chats, and the current step", () => {
   assert.equal(projectLabel(session("a", "2026-10-01T00:00:00Z", { workspaceKind: "chat" }), "Chats"), "Chats");
   assert.equal(describeActivity({ kind: "tool", name: "bash" }, t), "tasks.activity.tool(bash)");
   assert.equal(describeActivity({ kind: "retrying" }, t), "tasks.activity.retrying");
+  assert.equal(describeActivity({ kind: "background" }, t), "tasks.activity.background");
   assert.equal(describeActivity(null, t), "tasks.activity.thinking");
 });
 
