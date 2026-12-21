@@ -18,7 +18,7 @@ export function PiDeskPreferencesSync() {
         // present in the canonical file (the one-time migration from localStorage).
         const missing: Record<string, string> = {};
         for (const key of PERSISTED_APP_PREF_KEYS) {
-          if (typeof server[key] === "string") continue;
+          if (Object.prototype.hasOwnProperty.call(server, key)) continue;
           try {
             const value = window.localStorage.getItem(key);
             if (value !== null) missing[key] = value;
