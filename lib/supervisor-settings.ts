@@ -85,7 +85,7 @@ export function getWorkWatchMinTickMsSync(): number {
 export async function readSupervisorTestSettings(): Promise<SupervisorTestSettings> { return getSupervisorTestSettingsSync(); }
 export async function writeSupervisorTestSettings(value: unknown): Promise<SupervisorTestSettings> {
   const normalized = normalizeTest(value);
-  updatePiDeskConfigSync((config) => { config.supervisor = { ...config.supervisor, test: normalized }; });
+  updatePiDeskConfigSync((config) => { config.supervisor = { ...config.supervisor, test: { ...normalized } }; });
   return normalized;
 }
 export function isSupervisorTestSettings(value: unknown): value is Partial<SupervisorTestSettings> {
@@ -99,7 +99,7 @@ export function isSupervisorTestSettings(value: unknown): value is Partial<Super
 export async function readSupervisorTimeouts(): Promise<SupervisorTimeouts> { return getSupervisorTimeoutsSync(); }
 export async function writeSupervisorTimeouts(value: unknown): Promise<SupervisorTimeouts> {
   const normalized = normalize(value);
-  updatePiDeskConfigSync((config) => { config.supervisor = { ...config.supervisor, timeouts: normalized }; });
+  updatePiDeskConfigSync((config) => { config.supervisor = { ...config.supervisor, timeouts: { ...normalized } }; });
   return normalized;
 }
 export function isSupervisorTimeouts(value: unknown): value is Partial<SupervisorTimeouts> {

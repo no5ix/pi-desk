@@ -14,12 +14,16 @@ import { createJiti } from "jiti";
 const agentDir = await mkdtemp(path.join(tmpdir(), "pi-web-local-notify-"));
 const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
 process.env.PI_CODING_AGENT_DIR = agentDir;
+const previousConfigPath = process.env.PI_DESK_CONFIG_PATH;
+process.env.PI_DESK_CONFIG_PATH = path.join(agentDir, "pi-desk-conf.json");
 
 const jiti = createJiti(import.meta.url, { alias: { "@": process.cwd() }, interopDefault: true, moduleCache: false });
 const { GET, POST, PUT, dynamic } = await jiti.import("./route.ts");
 const { readLocalNotificationSettings, writeLocalNotificationSettings } = await jiti.import("../../../../lib/local-notification.ts");
 
 test.after(async () => {
+  if (previousConfigPath === undefined) delete process.env.PI_DESK_CONFIG_PATH;
+  else process.env.PI_DESK_CONFIG_PATH = previousConfigPath;
   if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
   else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
   await rm(agentDir, { recursive: true, force: true });

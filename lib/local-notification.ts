@@ -1,5 +1,5 @@
 import { appleScriptString, runOsascript, type OsascriptResult } from "./apple-script";
-import { getPiWebSettingsPath, readStored, updatePiWebSettings } from "./artifact-settings";
+import { getPiDeskConfigPath, readPiDeskConfigSync, updatePiDeskConfigSync } from "./pi-desk-config/store.ts";
 import { getSupportedLocales } from "./i18n/registry";
 
 /**
@@ -108,10 +108,10 @@ export async function raiseMacNotification(
   return (await raiseMacNotificationWithDetail(options, env)).raised;
 }
 
-export function readLocalNotificationSettings(settingsPath = getPiWebSettingsPath()): LocalNotificationSettings {
+export function readLocalNotificationSettings(settingsPath = getPiDeskConfigPath()): LocalNotificationSettings {
   let stored: Record<string, unknown> = {};
   try {
-    stored = readStored(settingsPath);
+    stored = readPiDeskConfigSync(settingsPath);
   } catch {
     return { ...LOCAL_NOTIFICATION_DEFAULTS };
   }
@@ -129,13 +129,13 @@ export function readLocalNotificationSettings(settingsPath = getPiWebSettingsPat
 
 export function writeLocalNotificationSettings(
   patch: Partial<LocalNotificationSettings>,
-  settingsPath = getPiWebSettingsPath(),
+  settingsPath = getPiDeskConfigPath(),
 ): LocalNotificationSettings {
   const current = readLocalNotificationSettings(settingsPath);
   const locale = patch.locale !== undefined && getSupportedLocales().includes(patch.locale)
     ? patch.locale
     : (patch.locale === undefined ? current.locale : LOCAL_NOTIFICATION_DEFAULTS.locale);
   const next: LocalNotificationSettings = { ...current, ...patch, locale };
-  updatePiWebSettings({ localNotification: next }, settingsPath);
+  updatePiDeskConfigSync((config) => { config.localNotification = { ...next }; }, settingsPath);
   return readLocalNotificationSettings(settingsPath);
 }

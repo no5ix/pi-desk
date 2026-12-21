@@ -12,13 +12,17 @@ import { createJiti } from "jiti";
 const agentDir = await mkdtemp(path.join(tmpdir(), "pi-web-ntfy-route-"));
 const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
 process.env.PI_CODING_AGENT_DIR = agentDir;
-const settingsPath = path.join(agentDir, "pi-web", "settings.json");
+const previousConfigPath = process.env.PI_DESK_CONFIG_PATH;
+const settingsPath = path.join(agentDir, "pi-desk-conf.json");
+process.env.PI_DESK_CONFIG_PATH = settingsPath;
 
 const jiti = createJiti(import.meta.url, { alias: { "@": process.cwd() }, interopDefault: true, moduleCache: false });
 const { GET, PUT, POST, dynamic } = await jiti.import("./route.ts");
 const { readNtfySettings, writeNtfySettings } = await jiti.import("../../../../lib/ntfy-settings.ts");
 
 test.after(async () => {
+  if (previousConfigPath === undefined) delete process.env.PI_DESK_CONFIG_PATH;
+  else process.env.PI_DESK_CONFIG_PATH = previousConfigPath;
   if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
   else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
   await rm(agentDir, { recursive: true, force: true });

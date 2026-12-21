@@ -1,5 +1,7 @@
 import { getPiDeskConfigPath, readPiDeskConfigSync, updatePiDeskConfigSync } from "./pi-desk-config/store.ts";
 
+export { getPiDeskConfigPath };
+
 type StoredSettings = Record<string, unknown>;
 
 /** Read the Pi-desk-owned preferences used by the former Pi Web feature modules. */

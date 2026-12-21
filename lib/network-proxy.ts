@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { getGlobalSettingsPath } from "./global-settings-file";
-import { getPiWebSettingsPath, readStored, updatePiWebSettings } from "./artifact-settings";
+import { getPiDeskConfigPath, readPiDeskConfigSync, updatePiDeskConfigSync } from "./pi-desk-config/store.ts";
 import { reconfigureHttpDispatcher } from "./http-dispatcher";
 
 /**
@@ -121,9 +121,9 @@ function asSettings(value: unknown): NetworkProxySettings {
   };
 }
 
-export function readNetworkProxySettings(settingsPath = getPiWebSettingsPath()): NetworkProxySettings {
+export function readNetworkProxySettings(settingsPath = getPiDeskConfigPath()): NetworkProxySettings {
   try {
-    return asSettings(readStored(settingsPath).networkProxy);
+    return asSettings(readPiDeskConfigSync(settingsPath).networkProxy);
   } catch {
     return { ...DEFAULT_NETWORK_PROXY_SETTINGS };
   }
@@ -160,9 +160,9 @@ export function parseNetworkProxyUpdate(body: unknown): NetworkProxyUpdateResult
 
 export function writeNetworkProxySettings(
   settings: NetworkProxySettings,
-  settingsPath = getPiWebSettingsPath(),
+  settingsPath = getPiDeskConfigPath(),
 ): NetworkProxySettings {
-  updatePiWebSettings({ networkProxy: settings }, settingsPath);
+  updatePiDeskConfigSync((config) => { config.networkProxy = { ...settings }; }, settingsPath);
   return readNetworkProxySettings(settingsPath);
 }
 

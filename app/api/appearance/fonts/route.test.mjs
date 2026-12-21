@@ -1,16 +1,20 @@
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import test, { after } from "node:test";
 import { createJiti } from "jiti";
 
 const originalDir = process.env.PI_CODING_AGENT_DIR;
+const originalConfigPath = process.env.PI_DESK_CONFIG_PATH;
 const dir = await mkdtemp(join(tmpdir(), "pi-fonts-test-"));
 process.env.PI_CODING_AGENT_DIR = dir;
+const file = join(dir, "pi-desk-conf.json");
+process.env.PI_DESK_CONFIG_PATH = file;
 const { GET, PUT } = await createJiti(import.meta.url, { tsconfigPaths: true }).import("./route.ts");
-const file = join(dir, "pi-web", "settings.json");
 after(async () => {
+  if (originalConfigPath === undefined) delete process.env.PI_DESK_CONFIG_PATH;
+  else process.env.PI_DESK_CONFIG_PATH = originalConfigPath;
   if (originalDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
   else process.env.PI_CODING_AGENT_DIR = originalDir;
   await rm(dir, { recursive: true, force: true });
@@ -19,17 +23,17 @@ const request = (body, headers = {}) => new Request("http://localhost/api/appear
   method: "PUT", headers: { Host: "localhost", "Content-Type": "application/json", ...headers }, body,
 });
 
-test("font saves and resets preserve backgrounds and other Pi Web preferences", async () => {
+test("font saves and resets preserve backgrounds and other Pi-desk preferences", async () => {
   assert.deepEqual(await (await GET()).json(), { fonts: null });
-  await mkdir(join(dir, "pi-web"), { recursive: true });
-  await writeFile(file, JSON.stringify({ background: "mist", artifactsPrompt: false, other: { keep: true } }));
+  await writeFile(file, JSON.stringify({ version: 1, background: "mist", artifacts: { promptEnabled: false }, other: { keep: true } }));
   for (const fonts of [{ ui: "Microsoft YaHei", mono: "Consolas" }, { ui: "思源黑体 CN", mono: "JetBrains Mono" }, { ui: "", mono: "" }]) {
     assert.equal((await PUT(request(JSON.stringify({ fonts })))).status, 200);
     assert.deepEqual(await (await GET()).json(), { fonts });
     const stored = JSON.parse(await readFile(file, "utf8"));
     assert.equal(stored.background, "mist");
-    assert.equal(stored.artifactsPrompt, false);
+    assert.deepEqual(stored.artifacts, { promptEnabled: false });
     assert.deepEqual(stored.other, { keep: true });
+    assert.deepEqual(stored.appearance.fonts, fonts);
   }
 });
 

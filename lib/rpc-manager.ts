@@ -1,5 +1,6 @@
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { compact as compactSession, estimateTokens, createAgentSessionFromServices, createAgentSessionServices, getAgentDir, initTheme, SessionManager, SettingsManager, Theme, createEventBus, type EventBus, type ModelRuntime } from "@earendil-works/pi-coding-agent";
+import { providerHeadersToRecord } from "@earendil-works/pi-ai/utils/headers";
 import { KeybindingsManager as TuiKeybindingsManager, TUI_KEYBINDINGS } from "@earendil-works/pi-tui";
 import { randomUUID } from "crypto";
 import { existsSync, statSync, writeFileSync } from "fs";
@@ -2057,7 +2058,7 @@ export class AgentSessionWrapper {
       preparation,
       requestModel,
       apiKey,
-      auth?.auth.headers,
+      providerHeadersToRecord(auth?.auth.headers),
       undefined,
       controller.signal,
       session.routedModel?.thinkingLevel ?? session.agent.state.thinkingLevel,

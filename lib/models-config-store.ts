@@ -3,7 +3,6 @@ import { dirname, join } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { writePrivateFileAtomicSync } from "./atomic-file";
 import { getPiDeskConfigPath, readPiDeskConfigSync, updatePiDeskConfigSync } from "./pi-desk-config/store.ts";
-import { getPiDeskConfigPath, readPiDeskConfigSync, updatePiDeskConfigSync } from "./pi-desk-config/store.ts";
 import { mergeStoredLiteralApiKeys, redactModelsJson } from "./models-config-redaction.ts";
 import { stripJsonComments } from "./jsonc";
 import { invalidateModelsCache } from "./models-cache";
@@ -92,6 +91,7 @@ function writeModelsProjection(data: Record<string, unknown>, modelsPath: string
 
 export function readModelsConfig(modelsPath?: string): Record<string, unknown> {
   const canonical = modelsPath === undefined;
+  let path: string;
   if (canonical) {
     const canonicalPath = getModelsConfigPath();
     const configPath = getPiDeskConfigPath();
@@ -143,12 +143,14 @@ export function readModelsConfig(modelsPath?: string): Record<string, unknown> {
         ),
       };
     }
-    modelsPath = canonicalPath;
+    path = canonicalPath;
+  } else {
+    path = modelsPath;
   }
-  if (!existsSync(modelsPath)) return { providers: {} };
+  if (!existsSync(path)) return { providers: {} };
   let parsed: unknown;
   try {
-    const content = readFileSync(modelsPath, "utf8").replace(/^\uFEFF/, "");
+    const content = readFileSync(path, "utf8").replace(/^\uFEFF/, "");
     if (!content.trim()) return { providers: {} };
     parsed = JSON.parse(stripJsonComments(content));
   } catch (error) {

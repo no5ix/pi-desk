@@ -28,6 +28,8 @@ export interface PiDeskConfig {
   autoCompaction?: Record<string, unknown>;
   models?: Record<string, unknown>;
   projects?: Record<string, unknown>;
+  localNotification?: Record<string, unknown>;
+  networkProxy?: Record<string, unknown>;
   [key: string]: unknown;
 }
 
@@ -90,6 +92,14 @@ function importLegacyStores(config: PiDeskConfig, configPath: string): void {
     }
     if (!config.terminal && typeof web.terminalShell === "string") {
       config.terminal = { shell: web.terminalShell };
+      changed = true;
+    }
+    if (!config.localNotification && isRecord(web.localNotification)) {
+      config.localNotification = web.localNotification;
+      changed = true;
+    }
+    if (!config.networkProxy && isRecord(web.networkProxy)) {
+      config.networkProxy = web.networkProxy;
       changed = true;
     }
   }
