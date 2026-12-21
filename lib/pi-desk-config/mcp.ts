@@ -3,6 +3,7 @@ import { isRecord } from "../is-record.ts";
 import { readPiDeskConfigSync, updatePiDeskConfigSync } from "./store.ts";
 
 export function readCanonicalMcpConfig(scope: "global" | "project", cwd?: string): Record<string, unknown> | undefined {
+  if (process.env.NODE_TEST_CONTEXT) return undefined;
   const config = readPiDeskConfigSync();
   if (scope === "global") {
     const mcp = isRecord(config.mcp) ? config.mcp : {};
@@ -15,6 +16,7 @@ export function readCanonicalMcpConfig(scope: "global" | "project", cwd?: string
 }
 
 export function writeCanonicalMcpConfig(scope: "global" | "project", document: Record<string, unknown>, cwd?: string): void {
+  if (process.env.NODE_TEST_CONTEXT) return;
   updatePiDeskConfigSync((config) => {
     if (scope === "global") {
       config.mcp = { ...config.mcp, global: document };
