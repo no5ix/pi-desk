@@ -130,6 +130,12 @@ export async function GET(
       subagent = view.subagent as typeof subagent;
       toolNames = view.tools;
       taskPlan = (view.taskPlan as TaskPlan | null | undefined) ?? null;
+      // The runtime computes the context reading over the branch it holds (the manager owns the
+      // tail the disk file has not flushed). A live wrapper with no model run yet answers it from
+      // the file's entries, exactly as a completed session does; `get_state` overrides it the
+      // moment the run starts. Without this the chip lost its percentage on every runtime-held
+      // conversation - the runtime view carried stats and the plan, and no context reading.
+      contextUsage = view.contextUsage ?? null;
     } else {
       const sm = openSessionManager(resolvedPath!);
       perf?.span("open");
@@ -248,6 +254,7 @@ export async function GET(
         stats,
         totalActiveMs,
         ...(taskPlan ? { taskPlan } : {}),
+        ...(contextUsage ? { contextUsage } : {}),
         ...(toolNames !== undefined ? { toolNames } : {}),
         ...(wrapperRebuilt ? { wrapperRebuilt: true } : {}),
       },

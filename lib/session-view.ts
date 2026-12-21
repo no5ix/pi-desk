@@ -20,6 +20,7 @@
 // route reads the file, exactly as before.
 
 import { buildSessionContext, getSessionSettings } from "./session-reader.ts";
+import { readSessionContextUsage } from "./session-context-usage.ts";
 import { computeSessionStats } from "./session-stats.ts";
 import { computeSessionTotalActiveMs } from "./session-timing.ts";
 import { readSubagentRun, readSubagentSessionResources } from "./subagents.ts";
@@ -30,6 +31,7 @@ import { attachTranscriptNotices, readSessionTranscriptNotices, type NoticeModel
 import { sideOwnEntries } from "./side-session.ts";
 import { taskPlanFromSessionEntries } from "./task-tracker/plan.ts";
 import { resolveSessionPageToolResultBytes } from "./event-payload-limit.ts";
+import type { ContextUsage } from "./pi-types.ts";
 import type { SessionEntry } from "./types.ts";
 
 export type SessionViewMode = "detail" | "context" | "stats";
@@ -52,6 +54,7 @@ export interface SessionViewParams {
 /** The structural view of a live `SessionManager` this projection reads. */
 export interface SessionViewManager {
   getEntries(): unknown[];
+  getBranch(): unknown[];
   getLeafId(): string | null;
   getTree(): unknown;
   getHeader(): Record<string, unknown> | null;
@@ -99,6 +102,17 @@ export interface SessionViewPayload {
   summaryTree?: boolean;
   stats?: unknown;
   totalActiveMs?: number;
+  /**
+   * The context-window reading of the live session's branch (percent, tokens, window), built by
+   * `readSessionContextUsage` over the manager's entries and the window resolved from models.json /
+   * pi's catalog - the same reading the disk path answers for a session the runtime does not hold.
+   * Without it the header's context chip lost its percentage on every runtime-held conversation:
+   * the live `get_state` reading exists only while the wrapper answers on a model with a known
+   * window, and a conversation opened from the sidebar (wrapper built to read, no model run yet)
+   * showed its cumulative totals, not its context, while a completed session read from disk showed
+   * the full sentence. Three reads of one conversation, three different chips.
+   */
+  contextUsage?: ContextUsage | null;
   firstUserMessage?: unknown;
   subagent?: unknown;
   tools?: string[];
@@ -247,6 +261,9 @@ export function buildSessionViewPayload(
   });
   payload.stats = computeSessionStats(entries);
   payload.totalActiveMs = computeSessionTotalActiveMs(entries as never);
+  // The context reading, over the branch the projection shows. The helper never throws; a model
+  // with no recorded window answers null and the chip falls back to the totals, as it always has.
+  payload.contextUsage = readSessionContextUsage(manager.getBranch() as SessionEntry[], leafId);
   const firstUserEntry = entries.find((entry) => entry.type === "message" && (entry as { message?: { role?: string } }).message?.role === "user");
   payload.firstUserMessage = firstUserEntry && firstUserEntry.type === "message" ? firstUserEntry.message : undefined;
   const header = manager.getHeader();

@@ -1635,6 +1635,7 @@ function flag(wrapper: unknown, read: () => boolean): boolean {
         }
         const manager = wrapper.inner.sessionManager as unknown as {
           getEntries(): unknown[];
+          getBranch(): unknown[];
           getLeafId(): string | null;
           getTree(): unknown;
           getHeader(): Record<string, unknown> | null;
