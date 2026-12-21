@@ -91,7 +91,7 @@ export async function updateGlobalSettings<T>(
   }
   const release = await lockfile.lock(settingsPath, { realpath: false, retries: 10 });
   let result: T;
-  let canonicalValues: { defaultTools: unknown; codemode: unknown };
+  let canonicalValues: { defaultTools: unknown; codemode: unknown } = { defaultTools: null, codemode: null };
   try {
     const settings = parseSettings(settingsPath);
     // Pi-desk is canonical; project only its owned keys into the Pi-native file.
