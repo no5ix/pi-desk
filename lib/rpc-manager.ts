@@ -1888,7 +1888,7 @@ export class AgentSessionWrapper {
     const config = readAutoCompactionConfig();
     if (!config.enabled) return;
     const usage = this.inner.getContextUsage();
-    if (!usage || usage.percent === null || !Number.isFinite(usage.percent) || usage.percent < config.contextThreshold) return;
+    if (!usage || typeof usage.percent !== "number" || !Number.isFinite(usage.percent) || usage.percent < config.contextThreshold) return;
     const project = resolveAutoCompactionProjectId(this.cwd);
     const patterns = config.projects[project.id]?.taskPatterns ?? [];
     if (patterns.length === 0) return;
@@ -1910,16 +1910,20 @@ export class AgentSessionWrapper {
     const bridge = getBackgroundTasksBridge(this.sessionId);
     if (!bridge || !this.isAlive()) return;
     try {
-      const tasks: Array<{ id: string; command: string; name?: string; status: string; startTime: number; endTime?: number }> = [];
+      const tasks: Array<{ kind: string; task: { id: string; command: string; name?: string; status: string; startTime: number; endTime?: number; isAgent?: boolean } }> = [];
       let cursor: string | undefined;
       for (let page = 0; page < 5; page += 1) {
         const result = await bridge.client.list(cursor ? { cursor, limit: 50 } : { limit: 50 });
-        tasks.push(...result.tasks.map((view) => view.task));
+        tasks.push(...result.tasks);
         cursor = result.nextCursor ?? undefined;
         if (!cursor) break;
       }
       const running = new Map<string, { command: string; name: string; startTime: number }>();
-      for (const task of tasks) {
+      for (const view of tasks) {
+        // Only ordinary shell execution tasks participate. Agent/delegate task kinds are
+        // intentionally excluded; this feature does not supervise subagent sessions.
+        if (view.kind !== "shell" || view.task.isAgent === true) continue;
+        const task = view.task;
         const command = typeof task.command === "string" ? task.command : "";
         const name = typeof task.name === "string" ? task.name : "";
         if (task.status === "running") running.set(task.id, { command, name, startTime: task.startTime });
