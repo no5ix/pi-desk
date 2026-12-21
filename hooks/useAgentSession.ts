@@ -1405,7 +1405,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const loadSession = useCallback(async (sid: string, showLoading = false, includeState = false, options?: { force?: boolean }) => {
+  const loadSession = useCallback(async (sid: string, showLoading = false, includeState = false, options?: { force?: boolean; rebranch?: boolean }) => {
     // Single-flight: concurrent reads for the same session (mount + SSE settle +
     // reconcile) share one request unless the caller forces a fresh read.
     const flightKey = options?.force ? `force:${sid}` : sid;
@@ -1466,7 +1466,14 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // collapsing back to the fresh 50-entry window. The state hooks then
       // only need the server's tree/leaf/stats — never a history reset.
       const cached = getSessionViewSnapshot(sid);
-      const revisionUnchanged = Boolean(
+      // A rebranch read (`handleNavigate` after `navigate_tree`) is the moved leaf's truth, and
+      // the live tail is the **abandoned** branch: the row the reader edited and everything the
+      // old leaf appended after it. Both keeps below are built for a read that *lags* the live
+      // window (a steer the file has not reached); a leaf jump is the opposite case, and the
+      // live-tail keep's own doc says a leaf jump must not go through that rule. Applying the
+      // keeps here is the report "Edit from here, and the chat keeps showing the old reply" —
+      // only a session switch away and back cleared it, because the switch re-read the leaf.
+      const revisionUnchanged = !options?.rebranch && Boolean(
         d.snapshotRevision
         && cached?.revision === d.snapshotRevision
         // A cached window of zero rows is never "unchanged": keeping it is keeping the blank
@@ -1479,7 +1486,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // snapshot never saw. The tail swap and the wholesale replace below both cut to the
       // snapshot's tail — which is how a steer "disappears until I reload". A read that is
       // behind the live tail keeps the live rows (its leaf/stats/plan meta still apply).
-      const keepLiveTail = liveTailAheadOfRead(entryIdsRef.current, d.context.entryIds ?? []);
+      const keepLiveTail = !options?.rebranch && liveTailAheadOfRead(entryIdsRef.current, d.context.entryIds ?? []);
       const keepLiveWindow = revisionUnchanged || keepLiveTail;
       const persistedMessages = keepLiveWindow ? messagesRef.current : d.context.messages;
       setData(keepLiveWindow
@@ -3601,7 +3608,12 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         targetId: entryId,
       });
       if (result?.cancelled || sessionIdRef.current !== sid) return false;
-      await loadSession(sid);
+      // The leaf moved without the file changing: the read's revision moves (the leaf is part of
+      // it), and the read must **apply** — force so it cannot join an in-flight read of the old
+      // leaf, rebranch so the keeps designed for a lagging read never preserve the abandoned
+      // branch on screen. The windowMerge head rule still protects older pages the reader
+      // scrolled in: rows above the branch point are shared trunk.
+      await loadSession(sid, false, false, { force: true, rebranch: true });
       return sessionIdRef.current === sid;
     } catch (e) {
       console.error("Failed to navigate:", e);

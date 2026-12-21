@@ -205,7 +205,7 @@ test("a running session's settle keeps the pages the reader scrolled in", () => 
   assert.ok(!mergeBranch.includes("setHistoryCursor"), "the reader keeps the watermark for the rows the server already gave");
   assert.ok(!mergeBranch.includes("setHasEarlierMessages"), "the reader keeps the promise for the rows the server already gave");
 });
-test("only the session-mount load probes disk for external appends", () => {
+test("only the session-mount load and the navigate rebranch read force a disk probe", () => {
   const loadSessionSource = source.slice(
     source.indexOf("  const loadSession = useCallback"),
     source.indexOf("  const loadContext = useCallback"),
@@ -214,12 +214,14 @@ test("only the session-mount load probes disk for external appends", () => {
     source.indexOf("// Load session on mount"),
     source.indexOf("sessionHookMountedRef.current = false"),
   );
-  assert.match(loadSessionSource, /options\?: \{ force\?: boolean \}/);
+  assert.match(loadSessionSource, /options\?: \{ force\?: boolean; rebranch\?: boolean \}/);
   assert.match(loadSessionSource, /if \(options\?\.force\) params\.set\("force", "1"\)/);
   assert.match(loadSessionSource, /d\.wrapperRebuilt[\s\S]*?eventConnectionRef\.current\?\.close\(\)[\s\S]*?maintain\(sid\)/);
   assert.match(mountSource, /loadSession\(session\.id, !cached && !promoted, true, \{ force: true \}\)/);
-  assert.match(source, /await loadSession\(sid\)/);
-  assert.equal([...source.matchAll(/\{ force: true \}/g)].length, 1);
+  assert.match(source, /await loadSession\(sid, false, false, \{ force: true, rebranch: true \}\)/,
+    "the navigate re-read forces so it cannot join an in-flight read of the old leaf, and rebranches so the keeps designed for a lagging read never preserve the abandoned branch");
+  assert.equal([...source.matchAll(/\{ force: true\b/g)].length, 2,
+    "mount and the navigate re-read are the only force callers: the disk-ahead probe is a reader's explicit idle gesture, never a background post-run read");
 });
 
 test("forking stays available during a run while in-session branch switches wait for it", () => {
@@ -292,7 +294,8 @@ test("the branch chip reaches the row that ends a turn, and edit travel to every
   assert.doesNotMatch(chatWindowSource, /idx === 0 && msg\.role === "user"/);
   assert.doesNotMatch(chatWindowSource, /prevAssistantEntryId/);
   assert.match(navigateSource, /type: "navigate_tree",\s*targetId: entryId/);
-  assert.match(navigateSource, /await loadSession\(sid\)/);
+  assert.match(navigateSource, /await loadSession\(sid, false, false, \{ force: true, rebranch: true \}\)/,
+    "the read after the leaf jump is the new leaf's truth: forced (no join with an old-leaf read) and rebranched (the abandoned tail leaves the screen)");
 });
 
 test("history edits move the branch only when sent, so cancel or reload keeps it", () => {

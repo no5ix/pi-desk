@@ -44,8 +44,8 @@ test("a read applies only while its ticket is the newest", () => {
 });
 
 test("the fast paths that keep the view stable stay intact", () => {
-  assert.match(source, /const revisionUnchanged = Boolean\(\s*d\.snapshotRevision\s*&& cached\?\.revision === d\.snapshotRevision/,
-    "the view cache's freshness check is unchanged: a session that grew has a new revision");
+  assert.match(source, /const revisionUnchanged = (!options\?\.rebranch && )?Boolean\(\s*d\.snapshotRevision\s*&& cached\?\.revision === d\.snapshotRevision/,
+    "the view cache's freshness check is unchanged: a session that grew has a new revision; only a rebranch read (a leaf jump by \"Edit from here\") refuses the keep, because its live tail is the abandoned branch");
   assert.match(source, /const stored = promoted \? null : getSessionViewSnapshot\(session\.id\);/);
   assert.match(source, /const cached = stored && stored\.messages\.length > 0 \? stored : null;/,
     "an empty cached window is never restored: it is the blank conversation area, and the forced read below is what fills the screen");
