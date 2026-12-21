@@ -12,6 +12,7 @@ import { dirname, join, resolve } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { writePrivateFileAtomicSync } from "../atomic-file.ts";
 import { isRecord } from "../is-record.ts";
+import { redactModelsJson } from "../models-config-redaction.ts";
 
 /** Only user-adjustable Pi-desk preferences belong here. Implementation defaults stay in source. */
 export interface PiDeskConfig {
@@ -62,7 +63,8 @@ function importLegacyStores(config: PiDeskConfig, configPath: string): void {
   const web = readLegacyJson(join(agentDir, "pi-web", "settings.json"));
   const piSettings = readLegacyJson(join(agentDir, "settings.json"));
   const agents = readLegacyJson(join(agentDir, "agents", "settings.json"));
-  const models = readLegacyJson(join(agentDir, "models.json"));
+  const models = readLegacyJson(join(agentDir, "models.json"))
+    ?? readLegacyJson(join(dirname(configPath), "pibak", "agent", "models.json"));
   const autoCompaction = readLegacyJson(join(dirname(configPath), "config", "auto-compaction.json"));
 
   if (web) {
@@ -114,7 +116,7 @@ function importLegacyStores(config: PiDeskConfig, configPath: string): void {
   }
 
   if (models && !config.models) {
-    config.models = models;
+    config.models = redactModelsJson(models);
     changed = true;
   }
   if (autoCompaction && !config.autoCompaction) {
