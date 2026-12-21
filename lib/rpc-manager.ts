@@ -946,8 +946,17 @@ export class AgentSessionWrapper {
     options: AgentSessionWrapperOptions = {},
   ) {
     this.inner = inner;
-    // Pi Desk owns the task-aware compaction gate, not the SDK context-only trigger.
-    this.inner.setAutoCompactionEnabled(false);
+    // Never touch auto-compaction here. In the SDK `setAutoCompactionEnabled` is not a
+    // session flag — it writes pi's global settings (`settingsManager.setCompactionEnabled`
+    // saves `compaction.enabled` to settings.json). A constructor write of `false` (added for
+    // the task-aware gate, 0dc25bcb) therefore flipped every user's settings to off and made
+    // every session's "Auto-compact when context fills" read off, overriding an explicit
+    // `compaction.enabled: true`. `compaction.enabled` and the composer's Session automation
+    // toggle decide; the post-run guard (canSkipPostRunCompaction /
+    // cancelPredictedPostRunCompaction) cancels the compaction that would re-summarize an
+    // already-delivered report, overflow recovery and pre-run threshold checks stay, and the
+    // task-aware idle gate (checkAutomaticIdleCompaction) runs beside them, guarded by
+    // isStreaming/isCompacting.
     this.exactSystemPrompt = options.exactSystemPrompt;
     this.policy = deriveSessionPolicy({
       chatOnly: options.chatOnly,

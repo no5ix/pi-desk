@@ -44,7 +44,7 @@ test("settings route defaults off and persists both switch states", async () => 
   assert.deepEqual(await response.json(), { enabled: true, maxConcurrent: 10 });
   assert.deepEqual(
     JSON.parse(await readFile(configPath, "utf8")),
-    { version: 1, migrations: { legacyStoresImported: true }, subagents: { builtInEnabled: true } },
+    { version: 1, subagents: { builtInEnabled: true } },
   );
 
   response = await PUT(request({ enabled: false }));

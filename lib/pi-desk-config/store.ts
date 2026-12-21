@@ -17,36 +17,39 @@ function readLegacyJson(path: string): Record<string, unknown> | undefined {
   } catch { return undefined; }
 }
 function importLegacyStores(config: PiDeskConfig, configPath: string): boolean {
-  if (config.migrations?.legacyStoresImported) return false;
   const agentDir = getAgentDir();
+  const migrationMarker = join(agentDir, "pi-desk", "config-migrations.json");
+  if (readLegacyJson(migrationMarker)?.legacyStoresImported === true) return false;
+  let changed = false;
   const web = readLegacyJson(join(agentDir, "pi-web", "settings.json"));
   const piSettings = readLegacyJson(join(agentDir, "settings.json"));
   const agents = readLegacyJson(join(agentDir, "agents", "settings.json"));
   const models = readLegacyJson(join(agentDir, "models.json"));
   const autoCompaction = readLegacyJson(join(dirname(configPath), "config", "auto-compaction.json"));
   if (web) {
-    if (!config.artifacts && web.artifactsPrompt !== undefined) config.artifacts = { promptEnabled: web.artifactsPrompt !== false };
-    if (!config.chat && isRecord(web.chats)) config.chat = { chats: web.chats };
-    if (!config.appearance && isRecord(web.fonts)) config.appearance = { fonts: web.fonts };
-    if (!config.notifications && isRecord(web.ntfy)) config.notifications = { ntfy: web.ntfy };
-    if (!config.sessions && web.autoTitle !== undefined) config.sessions = { autoTitle: web.autoTitle === true };
-    if (!config.terminal && typeof web.terminalShell === "string") config.terminal = { shell: web.terminalShell };
+    if (!config.artifacts && web.artifactsPrompt !== undefined) config.artifacts = { promptEnabled: web.artifactsPrompt !== false }; changed = true;
+    if (!config.chat && isRecord(web.chats)) config.chat = { chats: web.chats }; changed = true;
+    if (!config.appearance && isRecord(web.fonts)) config.appearance = { fonts: web.fonts }; changed = true;
+    if (!config.notifications && isRecord(web.ntfy)) config.notifications = { ntfy: web.ntfy }; changed = true;
+    if (!config.sessions && web.autoTitle !== undefined) config.sessions = { autoTitle: web.autoTitle === true }; changed = true;
+    if (!config.terminal && typeof web.terminalShell === "string") config.terminal = { shell: web.terminalShell }; changed = true;
   }
   if (piSettings) {
     const supervisor: Record<string, unknown> = {};
     if (isRecord(piSettings.supervisorTimeouts)) supervisor.timeouts = piSettings.supervisorTimeouts;
     if (isRecord(piSettings.supervisorTestMode)) supervisor.test = piSettings.supervisorTestMode;
-    if (Object.keys(supervisor).length && !config.supervisor) config.supervisor = supervisor;
+    if (Object.keys(supervisor).length && !config.supervisor) { config.supervisor = supervisor; changed = true; }
   }
   if (agents && !config.subagents) {
     const subagents: Record<string, unknown> = {};
     for (const key of ["builtInEnabled", "disabledBuiltIns", "maxConcurrent"]) if (agents[key] !== undefined) subagents[key] = agents[key];
-    if (Object.keys(subagents).length) config.subagents = subagents as PiDeskConfig["subagents"];
+    if (Object.keys(subagents).length) { config.subagents = subagents as PiDeskConfig["subagents"]; changed = true; }
   }
-  if (models && !config.models) config.models = models;
-  if (autoCompaction && !config.autoCompaction) config.autoCompaction = autoCompaction;
-  config.migrations = { ...config.migrations, legacyStoresImported: true };
-  return true;
+  if (models && !config.models) { config.models = models; changed = true; }
+  if (autoCompaction && !config.autoCompaction) { config.autoCompaction = autoCompaction; changed = true; }
+  mkdirSync(dirname(migrationMarker), { recursive: true });
+  writePrivateFileAtomicSync(migrationMarker, JSON.stringify({ legacyStoresImported: true, completedAt: new Date().toISOString() }, null, 2) + "\n");
+  return changed;
 }
 export function readPiDeskConfigSync(path = getPiDeskConfigPath()): PiDeskConfig {
   let config: PiDeskConfig;
