@@ -41,6 +41,8 @@ import type { SupervisorEvaluatorSettle } from "./supervisor-evaluator-run.ts";
 import { conversationSupervisorEnabled } from "./session-ui-state-shared";
 import { readSessionUiState } from "./session-ui-state";
 import { backgroundTasksRunningCount } from "./background-tasks/running-index";
+import { readBackgroundTaskWatchFacts } from "./background-tasks/bridges";
+import { assessBackgroundTaskCompaction, BACKGROUND_TASK_COMPACTION_CONTEXT_PERCENT } from "./background-task-compaction";
 import {
   agentRunPhase,
   decideAgentRunStall,
@@ -843,6 +845,9 @@ export class AgentSessionWrapper {
   private mcpPromptWait: { controller: AbortController; done: Promise<void> } | null = null;
   private unsubscribe: (() => void) | null = null;
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
+  /** A runtime-threshold recheck for an eligible background build/test while the agent is idle. */
+  private backgroundTaskCompactionTimer: ReturnType<typeof setTimeout> | null = null;
+  private backgroundTaskCompactionForRun = false;
   // Last time a listener was attached or left, or a command/event reset the idle timer.
   private lastUsedAt = Date.now();
   /**
@@ -1698,6 +1703,11 @@ export class AgentSessionWrapper {
         this.runIsSupervisorContinuation = false;
         this.agentRunNeedsCompletion = true;
         this.agentRunSettled = false;
+        this.backgroundTaskCompactionForRun = false;
+        if (this.backgroundTaskCompactionTimer) {
+          clearTimeout(this.backgroundTaskCompactionTimer);
+          this.backgroundTaskCompactionTimer = null;
+        }
         // A run is under way (and a continuation of the one that just settled, or the next
         // prompt's own pre-run compaction): its compaction is required, never cancel it.
         this.postRunCompactionGuard = false;
@@ -2121,6 +2131,86 @@ export class AgentSessionWrapper {
       || (this.inner.pendingMessageCount ?? 0) > 0
       || this.inner.agent?.hasQueuedMessages?.() === true;
   }
+  /**
+   * Compact an idle conversation only when a real background task is demonstrably long-running
+   * and the context is already near the working limit. Builds/tests get a shorter observed-runtime
+   * threshold than unknown commands; known short inspection commands never qualify merely because
+   * they remain in the registry. The extension remains the source of task state, and output silence
+   * is not treated as failure or as evidence that a build has ended.
+   */
+  private scheduleBackgroundTaskCompactionCheck(): void {
+    if (this.backgroundTaskCompactionTimer) {
+      clearTimeout(this.backgroundTaskCompactionTimer);
+      this.backgroundTaskCompactionTimer = null;
+    }
+    if (
+      this.backgroundTaskCompactionForRun
+      || !this._alive
+      || !this.backgroundTasksEventBus
+      || this.inner.autoCompactionEnabled === false
+      || this.isRunning()
+      || this.inner.isCompacting
+      || this.hasWorkQueuedAfterReport()
+    ) return;
+
+    const check = async (): Promise<void> => {
+      if (
+        this.backgroundTaskCompactionForRun
+        || !this._alive
+        || this.isRunning()
+        || this.inner.isCompacting
+        || this.hasWorkQueuedAfterReport()
+      ) return;
+      const usage = this.inner.getContextUsage();
+      const contextPercent = typeof usage?.percent === "number" && Number.isFinite(usage.percent)
+        ? usage.percent
+        : null;
+      if (contextPercent === null || contextPercent < BACKGROUND_TASK_COMPACTION_CONTEXT_PERCENT) return;
+
+      try {
+        const facts = await readBackgroundTaskWatchFacts(this.sessionId, backgroundTasksRunningCount(this.sessionId));
+        if (!facts || !facts.tasks?.length) return;
+        // Recheck every gate after the extension round-trip: a new prompt may have arrived while
+        // the task manager was answering, and compaction must never jump ahead of user work.
+        if (
+          !this._alive
+          || this.isRunning()
+          || this.inner.isCompacting
+          || this.hasWorkQueuedAfterReport()
+          || this.backgroundTaskCompactionForRun
+        ) return;
+        const latestUsage = this.inner.getContextUsage();
+        const latestPercent = typeof latestUsage?.percent === "number" && Number.isFinite(latestUsage.percent)
+          ? latestUsage.percent
+          : null;
+        const assessment = assessBackgroundTaskCompaction(facts.tasks, Date.now(), latestPercent);
+        if (assessment.shouldCompact) {
+          this.backgroundTaskCompactionForRun = true;
+          try {
+            // compact is wrapped by trackManualCompactionWork in the constructor, so the
+            // existing continuation and completion bookkeeping remains authoritative.
+            await this.inner.compact?.();
+            console.info("[pi-web] session " + this.sessionId + ": compacted idle context while long-running background task(s) continued (" + assessment.qualifyingTaskIds.join(", ") + ")");
+          } catch (error) {
+            this.backgroundTaskCompactionForRun = false;
+            console.warn("[pi-web] session " + this.sessionId + ": background-task-aware compaction failed:", error instanceof Error ? error.message : error);
+          }
+          return;
+        }
+        if (assessment.recheckAfterMs !== null && assessment.recheckAfterMs > 0) {
+          this.backgroundTaskCompactionTimer = setTimeout(() => {
+            this.backgroundTaskCompactionTimer = null;
+            void check();
+          }, assessment.recheckAfterMs);
+          this.backgroundTaskCompactionTimer.unref?.();
+        }
+      } catch (error) {
+        console.warn("[pi-web] session " + this.sessionId + ": could not inspect background tasks for compaction:", error instanceof Error ? error.message : error);
+      }
+    };
+    void check();
+  }
+
 
   getTaskSnapshot(): AgentTaskSnapshot {
     const running = this.isRunning();
@@ -3063,7 +3153,10 @@ export class AgentSessionWrapper {
             // (lib/agent-supervisor.ts). Asked after the queue woke on purpose: a queued prompt
             // admitted just now keeps the conversation at work, and its own release is the next
             // appointment.
-            if (this.pendingPromptCount === 0) this.noteConversationQuiet();
+            if (this.pendingPromptCount === 0) {
+              this.noteConversationQuiet();
+              this.scheduleBackgroundTaskCompactionCheck();
+            }
           };
 
           this.pendingPromptCount += 1;
@@ -3695,6 +3788,10 @@ export class AgentSessionWrapper {
     if (!this._alive) return;
     this._alive = false;
     this.postRunCompactionGuard = false;
+    if (this.backgroundTaskCompactionTimer) {
+      clearTimeout(this.backgroundTaskCompactionTimer);
+      this.backgroundTaskCompactionTimer = null;
+    }
     // The liveness timer is unref'ed, so it cannot hold the process; it must still stop,
     // because a destroyed wrapper answers nothing and a late abort on one is noise.
     if (this.livenessTimer) {
