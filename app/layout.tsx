@@ -75,7 +75,7 @@ export default function RootLayout({
   const config = readPiDeskConfigSync();
   const preferences = { ...(config.uiPreferences ?? {}) };
   if (config.appearance?.fonts) preferences["pi-fonts"] = JSON.stringify(config.appearance.fonts);
-  const preferencesJson = JSON.stringify(preferences).replace(/</g, "\\u003c");
+  const preferencesJson = (JSON.stringify(preferences) ?? "{}").replace(/</g, "\\u003c");
   const preferencesInitScript = `(function(){try{var p=${preferencesJson};Object.keys(p).forEach(function(k){if(typeof p[k]==="string")localStorage.setItem(k,p[k]);else if(p[k]===null)localStorage.removeItem(k)})}catch(e){}})();`;
   return (
     <html lang="en" translate="no" className={`${notoSansMono.variable} notranslate`} suppressHydrationWarning>
