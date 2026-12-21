@@ -957,37 +957,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   dataRef.current = data;
   messagesRef.current = messages;
   queuedMessagesRef.current = queuedMessages;
-  // The transcript and the steering tray must not show the same prompt twice.
-  // "Send now" claims an outbox row: the claim frame puts the user row on the
-  // transcript at once (marked with its `claimedDeliveryKey`), and pi's steering
-  // queue keeps naming the same text until it consumes the prompt at the next
-  // tool boundary. The reader saw the prompt at the top and in the tray at the
-  // same time (the report "displayed on the top and bottom at the same time").
-  // The claimed row is the prompt's display while it is on screen, so the tray
-  // hides its copy; pi's `queue_update` empties the queue at the same boundary
-  // where the stream's delivered copy replaces the claimed row in place, so a
-  // tray row is never hidden while it is absent from the transcript. The raw
-  // `queuedMessages` state keeps every row (the consumed-reload detection and
-  // the Recall action read it); only the composer's view is filtered.
-  const visibleQueuedMessages = useMemo(() => {
-    const queueSize = queuedMessages.steering.length + queuedMessages.followUp.length;
-    if (queueSize === 0) return queuedMessages;
-    const claimedTexts = new Set<string>();
-    for (let i = messages.length - 1; i >= 0 && claimedTexts.size < queueSize; i -= 1) {
-      const row = messages[i] as AgentMessage & { claimedDeliveryKey?: string };
-      if (row?.role !== "user" || !row.claimedDeliveryKey) continue;
-      try {
-        const text = (JSON.parse(row.claimedDeliveryKey) as { text?: unknown }).text;
-        if (typeof text === "string") claimedTexts.add(text);
-      } catch { /* a key that is not this shape claims nothing */ }
-    }
-    if (claimedTexts.size === 0) return queuedMessages;
-    return {
-      ...queuedMessages,
-      steering: queuedMessages.steering.filter((text) => !claimedTexts.has(text)),
-      followUp: queuedMessages.followUp.filter((text) => !claimedTexts.has(text)),
-    };
-  }, [queuedMessages, messages]);
   entryIdsRef.current = entryIds;
   activeLeafIdRef.current = activeLeafId;
   historyCursorRef.current = historyCursor;
@@ -4690,7 +4659,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     retryInfo, contextUsage, systemPrompt, forkingEntryId, retryLoad, dismissModelScopeWarnings,
     taskPlanSeed,
     isCompacting, compactError, compactNotice, compactResult, currentModel, displayModel, modelSwitching, sessionStats,
-    slashCommands, slashCommandsLoading, queuedMessages: visibleQueuedMessages,
+    slashCommands, slashCommandsLoading, queuedMessages,
     notices: noticeState.visible, addNotice, extensionDialog, waitingExtensionDialogCount, extensionCustomUi, waitingExtensionCustomUiCount, extensionStatuses, extensionWidgets, respondToExtensionUi, sendExtensionCustomInput,
     isAutoModelSelection: isNew && newSessionModel === null,
     isAutoThinkingSelection: isNew && newSessionThinkingLevel === null,
