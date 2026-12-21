@@ -14,6 +14,9 @@ import "./settings.css";
 import "./native-theme.css";
 import { PRODUCT_NAME } from "@/lib/branding";
 import { readPiDeskConfigSync } from "@/lib/pi-desk-config/store.ts";
+import { readModelsConfig } from "@/lib/models-config-store";
+import { globalMcpConfigPath } from "@/lib/mcp-config-read";
+import { getAgentDir } from "@earendil-works/pi-coding-agent";
 
 const CUSTOM_CSS_ACTIVATE_SCRIPT = `(function(){var l=document.querySelector("link[data-custom-css]");if(!l)return;var a=function(){l.media="all"};l.addEventListener("load",a);l.addEventListener("error",a);if(l.sheet)a()})();`;
 
@@ -72,6 +75,11 @@ export default function RootLayout({
 }: {
   children: React.ReactNode;
 }) {
+  // Materialize Pi-native projections before any agent worker can snapshot them.
+  // A malformed native models.json remains untouched; its normal settings route
+  // reports the read error without taking down the application shell.
+  try { readModelsConfig(); } catch {}
+  try { globalMcpConfigPath(getAgentDir()); } catch {}
   const config = readPiDeskConfigSync();
   const preferences = { ...(config.uiPreferences ?? {}) };
   if (config.appearance?.fonts) preferences["pi-fonts"] = JSON.stringify(config.appearance.fonts);
