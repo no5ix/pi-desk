@@ -35,7 +35,7 @@ import { isRecord } from "./is-record.ts";
 // Pi-desk's writers only. `lib/mcp-config-file.test.mjs` pins the bytes against
 // the SDK's own editors.
 
-/** Which file to write: the global `mcp.json`, or a project's `.pi/mcp.json` under the link rule. */
+/** Which Pi-native MCP projection to update after committing the canonical Pi-desk config. */
 export type McpConfigFileTarget =
   | { scope: "global"; agentDir: string }
   | { scope: "project"; cwd: string; allowedRoots: Set<string> };
