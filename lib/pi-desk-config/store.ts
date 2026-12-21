@@ -1,52 +1,127 @@
-import { closeSync, existsSync, mkdirSync, readFileSync, writeFileSync, unlinkSync, openSync, statSync } from "node:fs";
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { writePrivateFileAtomicSync } from "../atomic-file.ts";
 import { isRecord } from "../is-record.ts";
 
+/** Only user-adjustable Pi-desk preferences belong here. Implementation defaults stay in source. */
+export interface PiDeskConfig {
+  version: 1;
+  artifacts?: { promptEnabled?: boolean };
+  chat?: { chats?: Record<string, unknown> };
+  appearance?: { fonts?: Record<string, unknown> };
+  notifications?: { ntfy?: Record<string, unknown> };
+  sessions?: { autoTitle?: boolean };
+  terminal?: { shell?: string };
+  supervisor?: { timeouts?: Record<string, unknown>; test?: Record<string, unknown> };
+  subagents?: { builtInEnabled?: boolean; disabledBuiltIns?: string[]; maxConcurrent?: number };
+  autoCompaction?: Record<string, unknown>;
+  models?: Record<string, unknown>;
+  projects?: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
+export function getPiDeskConfigPath(): string {
+  return resolve(process.env.PI_DESK_CONFIG_PATH || join(process.cwd(), "pi-desk-conf.json"));
+}
+
 function parseConfig(value: unknown, path: string): PiDeskConfig {
   if (!isRecord(value)) throw new Error(`Invalid Pi-desk configuration at ${path}: expected an object`);
-  if (value.version !== undefined && value.version !== 1) throw new Error(`Unsupported Pi-desk configuration version at ${path}: ${String(value.version)}`);
+  if (value.version !== undefined && value.version !== 1) {
+    throw new Error(`Unsupported Pi-desk configuration version at ${path}: ${String(value.version)}`);
+  }
   return { ...value, version: 1 } as PiDeskConfig;
 }
+
 function readLegacyJson(path: string): Record<string, unknown> | undefined {
   if (!existsSync(path)) return undefined;
   try {
     const parsed: unknown = JSON.parse(readFileSync(path, "utf8").replace(/^\uFEFF/, ""));
     return isRecord(parsed) ? parsed : undefined;
-  } catch { return undefined; }
+  } catch {
+    return undefined;
+  }
 }
-function importLegacyStores(config: PiDeskConfig, configPath: string): boolean {
+
+/** One-time import. The marker is runtime migration metadata, never user configuration. */
+function importLegacyStores(config: PiDeskConfig, configPath: string): void {
   const agentDir = getAgentDir();
   const migrationMarker = join(agentDir, "pi-desk", "config-migrations.json");
-  if (readLegacyJson(migrationMarker)?.legacyStoresImported === true) return false;
+  if (readLegacyJson(migrationMarker)?.legacyStoresImported === true) return;
+
   let changed = false;
   const web = readLegacyJson(join(agentDir, "pi-web", "settings.json"));
   const piSettings = readLegacyJson(join(agentDir, "settings.json"));
   const agents = readLegacyJson(join(agentDir, "agents", "settings.json"));
   const models = readLegacyJson(join(agentDir, "models.json"));
   const autoCompaction = readLegacyJson(join(dirname(configPath), "config", "auto-compaction.json"));
+
   if (web) {
-    if (!config.artifacts && web.artifactsPrompt !== undefined) config.artifacts = { promptEnabled: web.artifactsPrompt !== false }; changed = true;
-    if (!config.chat && isRecord(web.chats)) config.chat = { chats: web.chats }; changed = true;
-    if (!config.appearance && isRecord(web.fonts)) config.appearance = { fonts: web.fonts }; changed = true;
-    if (!config.notifications && isRecord(web.ntfy)) config.notifications = { ntfy: web.ntfy }; changed = true;
-    if (!config.sessions && web.autoTitle !== undefined) config.sessions = { autoTitle: web.autoTitle === true }; changed = true;
-    if (!config.terminal && typeof web.terminalShell === "string") config.terminal = { shell: web.terminalShell }; changed = true;
+    if (!config.artifacts && web.artifactsPrompt !== undefined) {
+      config.artifacts = { promptEnabled: web.artifactsPrompt !== false };
+      changed = true;
+    }
+    if (!config.chat && isRecord(web.chats)) {
+      config.chat = { chats: web.chats };
+      changed = true;
+    }
+    if (!config.appearance && isRecord(web.fonts)) {
+      config.appearance = { fonts: web.fonts };
+      changed = true;
+    }
+    if (!config.notifications && isRecord(web.ntfy)) {
+      config.notifications = { ntfy: web.ntfy };
+      changed = true;
+    }
+    if (!config.sessions && web.autoTitle !== undefined) {
+      config.sessions = { autoTitle: web.autoTitle === true };
+      changed = true;
+    }
+    if (!config.terminal && typeof web.terminalShell === "string") {
+      config.terminal = { shell: web.terminalShell };
+      changed = true;
+    }
   }
+
   if (piSettings) {
     const supervisor: Record<string, unknown> = {};
     if (isRecord(piSettings.supervisorTimeouts)) supervisor.timeouts = piSettings.supervisorTimeouts;
     if (isRecord(piSettings.supervisorTestMode)) supervisor.test = piSettings.supervisorTestMode;
-    if (Object.keys(supervisor).length && !config.supervisor) { config.supervisor = supervisor; changed = true; }
+    if (Object.keys(supervisor).length > 0 && !config.supervisor) {
+      config.supervisor = supervisor;
+      changed = true;
+    }
   }
+
   if (agents && !config.subagents) {
     const subagents: Record<string, unknown> = {};
-    for (const key of ["builtInEnabled", "disabledBuiltIns", "maxConcurrent"]) if (agents[key] !== undefined) subagents[key] = agents[key];
-    if (Object.keys(subagents).length) { config.subagents = subagents as PiDeskConfig["subagents"]; changed = true; }
+    for (const key of ["builtInEnabled", "disabledBuiltIns", "maxConcurrent"]) {
+      if (agents[key] !== undefined) subagents[key] = agents[key];
+    }
+    if (Object.keys(subagents).length > 0) {
+      config.subagents = subagents as PiDeskConfig["subagents"];
+      changed = true;
+    }
   }
-  if (models && !config.models) { config.models = models; changed = true; }
-  if (autoCompaction && !config.autoCompaction) { config.autoCompaction = autoCompaction; changed = true; }
+
+  if (models && !config.models) {
+    config.models = models;
+    changed = true;
+  }
+  if (autoCompaction && !config.autoCompaction) {
+    config.autoCompaction = autoCompaction;
+    changed = true;
+  }
+
   // Persist imported preferences before the marker. A crash must never mark a migration
   // complete while the canonical file still lacks the imported values.
   if (changed) {
@@ -54,58 +129,82 @@ function importLegacyStores(config: PiDeskConfig, configPath: string): boolean {
     writePrivateFileAtomicSync(configPath, JSON.stringify(config, null, 2) + "\n");
   }
   mkdirSync(dirname(migrationMarker), { recursive: true });
-  writePrivateFileAtomicSync(migrationMarker, JSON.stringify({ legacyStoresImported: true, completedAt: new Date().toISOString() }, null, 2) + "\n");
-  return false;
+  writePrivateFileAtomicSync(
+    migrationMarker,
+    JSON.stringify({ legacyStoresImported: true, completedAt: new Date().toISOString() }, null, 2) + "\n",
+  );
 }
+
+/** Read the repository-owned config. Missing user values are resolved by source-code defaults. */
 export function readPiDeskConfigSync(path = getPiDeskConfigPath()): PiDeskConfig {
   let config: PiDeskConfig;
-  if (!existsSync(path)) config = { version: 1 };
-  else {
+  if (!existsSync(path)) {
+    config = { version: 1 };
+  } else {
     const content = readFileSync(path, "utf8").replace(/^\uFEFF/, "");
-    if (!content.trim()) config = { version: 1 };
-    else {
+    if (!content.trim()) {
+      config = { version: 1 };
+    } else {
       let parsed: unknown;
-      try { parsed = JSON.parse(content); }
-      catch (error) { throw new SyntaxError(`Invalid Pi-desk configuration at ${path}: ${error instanceof Error ? error.message : String(error)}`); }
+      try {
+        parsed = JSON.parse(content);
+      } catch (error) {
+        throw new SyntaxError(`Invalid Pi-desk configuration at ${path}: ${error instanceof Error ? error.message : String(error)}`);
+      }
       config = parseConfig(parsed, path);
     }
   }
-  if (path === getPiDeskConfigPath() && importLegacyStores(config, path)) {
-    mkdirSync(dirname(path), { recursive: true });
-    writePrivateFileAtomicSync(path, JSON.stringify(config, null, 2) + "\n");
-  }
+  if (path === getPiDeskConfigPath()) importLegacyStores(config, path);
   return config;
 }
+
 function acquireConfigLock(path: string): () => void {
   const lockPath = `${path}.lock`;
   const waitCell = new Int32Array(new SharedArrayBuffer(4));
   const deadline = Date.now() + 5_000;
+
   while (true) {
     try {
       const fd = openSync(lockPath, "wx", 0o600);
-      try { writeFileSync(fd, String(process.pid)); } finally { closeSync(fd); }
-      return () => { try { unlinkSync(lockPath); } catch {} };
+      try {
+        writeFileSync(fd, String(process.pid));
+      } finally {
+        closeSync(fd);
+      }
+      return () => {
+        try { unlinkSync(lockPath); } catch {}
+      };
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
       let owner: number | undefined;
       try { owner = Number(readFileSync(lockPath, "utf8")); } catch {}
       if (owner && Number.isInteger(owner)) {
-        try { process.kill(owner, 0); }
-        catch (probeError) {
+        try {
+          process.kill(owner, 0);
+        } catch (probeError) {
           if ((probeError as NodeJS.ErrnoException).code === "ESRCH") {
             try { unlinkSync(lockPath); } catch {}
             continue;
           }
         }
       } else {
-        try { if (Date.now() - statSync(lockPath).mtimeMs > 30_000) unlinkSync(lockPath); } catch {}
+        try {
+          if (Date.now() - statSync(lockPath).mtimeMs > 30_000) unlinkSync(lockPath);
+        } catch {}
       }
-      if (Date.now() >= deadline) throw new Error(`Timed out waiting for Pi-desk configuration lock: ${lockPath}`);
+      if (Date.now() >= deadline) {
+        throw new Error(`Timed out waiting for Pi-desk configuration lock: ${lockPath}`);
+      }
       Atomics.wait(waitCell, 0, 0, 10);
     }
   }
 }
-export function updatePiDeskConfigSync<T>(update: (config: PiDeskConfig) => T, path = getPiDeskConfigPath()): T {
+
+/** Serialize read-modify-write operations across the web server and runtime processes. */
+export function updatePiDeskConfigSync<T>(
+  update: (config: PiDeskConfig) => T,
+  path = getPiDeskConfigPath(),
+): T {
   mkdirSync(dirname(path), { recursive: true });
   const release = acquireConfigLock(path);
   try {
@@ -114,8 +213,14 @@ export function updatePiDeskConfigSync<T>(update: (config: PiDeskConfig) => T, p
     config.version = 1;
     writePrivateFileAtomicSync(path, JSON.stringify(config, null, 2) + "\n");
     return result;
-  } finally { release(); }
+  } finally {
+    release();
+  }
 }
-export function readPiDeskConfigSectionSync<T>(section: string, path = getPiDeskConfigPath()): T | undefined {
+
+export function readPiDeskConfigSectionSync<T>(
+  section: string,
+  path = getPiDeskConfigPath(),
+): T | undefined {
   return readPiDeskConfigSync(path)[section] as T | undefined;
 }
