@@ -47,9 +47,15 @@ function importLegacyStores(config: PiDeskConfig, configPath: string): boolean {
   }
   if (models && !config.models) { config.models = models; changed = true; }
   if (autoCompaction && !config.autoCompaction) { config.autoCompaction = autoCompaction; changed = true; }
+  // Persist imported preferences before the marker. A crash must never mark a migration
+  // complete while the canonical file still lacks the imported values.
+  if (changed) {
+    mkdirSync(dirname(configPath), { recursive: true });
+    writePrivateFileAtomicSync(configPath, JSON.stringify(config, null, 2) + "\n");
+  }
   mkdirSync(dirname(migrationMarker), { recursive: true });
   writePrivateFileAtomicSync(migrationMarker, JSON.stringify({ legacyStoresImported: true, completedAt: new Date().toISOString() }, null, 2) + "\n");
-  return changed;
+  return false;
 }
 export function readPiDeskConfigSync(path = getPiDeskConfigPath()): PiDeskConfig {
   let config: PiDeskConfig;
