@@ -1,5 +1,6 @@
 import { isRecord } from "@/lib/is-record";
 import { readPiDeskConfigSync, updatePiDeskConfigSync } from "@/lib/pi-desk-config/store.ts";
+import { hasJsonContentType, isApiRequestAllowed } from "@/lib/request-security";
 
 export const dynamic = "force-dynamic";
 
@@ -39,6 +40,9 @@ export async function GET() {
 }
 
 export async function PATCH(request: Request) {
+  if (!isApiRequestAllowed(request) || !hasJsonContentType(request)) {
+    return Response.json({ error: "Request not allowed" }, { status: 403 });
+  }
   let body: unknown;
   try { body = await request.json(); }
   catch { return Response.json({ error: "Invalid JSON body" }, { status: 400 }); }
