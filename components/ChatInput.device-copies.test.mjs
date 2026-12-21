@@ -40,8 +40,8 @@ test("a copy that arrives from the server never touches the composer", () => {
 
 test("the composer writes only its own device's copy", () => {
   assert.match(chatInput, /import \{ clearDeviceCopy, pushDeviceCopy, watchDeviceCopies \} from "@\/lib\/composer-copies";/);
-  const mirror = chatInput.match(/const mirror = [\s\S]*?\n  \}, \[attachedFiles, attachedImages, draftKey, value\]\);/)
-    ?? chatInput.match(/const draft = \{\s*value,[\s\S]*?\n  \}, \[attachedFiles, attachedImages, draftKey, value\]\);/);
+  const mirror = chatInput.match(/const mirror = [\s\S]*?\n  \}, \[attachedFiles, attachedImages, draftKey, value, sendLaterAt\]\);/)
+    ?? chatInput.match(/const draft = \{\s*value,[\s\S]*?\n  \}, \[attachedFiles, attachedImages, draftKey, value, sendLaterAt\]\);/);
   assert.ok(mirror, "typing is mirrored on every change");
   assert.match(mirror[0], /setDraft\(draftKey, draft\);\s*\/\/[\s\S]*?pushDeviceCopy\(draftKey, draft\);/,
     "the local draft and this device's copy are written together");
@@ -67,7 +67,10 @@ test("picking a copy up prepends it, attachments included, and leaves the row", 
 
 test("the copy rows dock above the composer, over the outbox", () => {
   const copiesAt = chatInput.indexOf("<ComposerDeviceCopies copies={deviceCopies} onUse={applyDeviceCopy} />");
-  const outboxAt = chatInput.indexOf("<ComposerOutbox items={queuedMessages?.pending ?? []} onAction={onQueuedMessageAction} />");
+  const outboxAt = chatInput.indexOf("<ComposerOutbox items={queuedMessages?.pending ?? []} onAction={onQueuedMessageAction}");
+  // The marker is the element's prefix, not one exact closing: the tray now carries
+  // `bandSettled={outboxBandSettled}` (the one-phase open rule), and the pinned fact is the
+  // ORDER — copies first, then the outbox — not the prop list.
   assert.ok(copiesAt > 0 && outboxAt > copiesAt, "the rows stack in one dock, copies first");
   const css = readFileSync(new URL("../app/native-theme.css", import.meta.url), "utf8");
   assert.match(css, /\.composer-device-copies \+ \.composer-outbox-prepare \{/, "two docks in a row join into one panel");
