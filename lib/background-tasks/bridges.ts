@@ -144,6 +144,22 @@ async function readBackgroundTaskWatchFactsOnce(
         ? oldest.timeoutSeconds
         : null,
     },
+    // Keep each task's measurements separate. Summed output and the oldest command are useful for
+    // the supervisor's aggregate watch, but cannot tell a compaction policy which concurrent task
+    // is a long build versus a short inspection command.
+    tasks: running.map((task) => ({
+      id: task.id,
+      name: typeof task.name === "string" && task.name.trim() ? task.name.trim().slice(0, 120) : null,
+      command: typeof task.command === "string" && task.command.trim()
+        ? task.command.trim().slice(0, MAX_LIVENESS_COMMAND_CHARS)
+        : null,
+      startTime: Number.isFinite(task.startTime) ? task.startTime : observedAt,
+      bytesWritten: Number.isFinite(task.bytesWritten) ? task.bytesWritten : 0,
+      isAgent: task.isAgent === true,
+      timeoutSeconds: typeof task.timeoutSeconds === "number" && Number.isFinite(task.timeoutSeconds)
+        ? task.timeoutSeconds
+        : null,
+    })),
   };
 }
 
