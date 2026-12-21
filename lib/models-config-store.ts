@@ -92,7 +92,7 @@ export function readModelsConfig(modelsPath?: string): Record<string, unknown> {
   if (!existsSync(path)) return { providers: {} };
   let parsed: unknown;
   try {
-    const content = readFileSync(path, "utf8").replace(/^\\uFEFF/, "");
+    const content = readFileSync(path, "utf8").replace(/^\uFEFF/, "");
     if (!content.trim()) return { providers: {} };
     parsed = JSON.parse(stripJsonComments(content));
   } catch (error) {
