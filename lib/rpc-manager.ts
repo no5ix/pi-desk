@@ -1,5 +1,5 @@
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
-import { createAgentSessionFromServices, createAgentSessionServices, getAgentDir, initTheme, SessionManager, SettingsManager, Theme, createEventBus, type EventBus, type ModelRuntime } from "@earendil-works/pi-coding-agent";
+import { compact as compactSession, estimateTokens, createAgentSessionFromServices, createAgentSessionServices, getAgentDir, initTheme, SessionManager, SettingsManager, Theme, createEventBus, type EventBus, type ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { KeybindingsManager as TuiKeybindingsManager, TUI_KEYBINDINGS } from "@earendil-works/pi-tui";
 import { randomUUID } from "crypto";
 import { existsSync, statSync, writeFileSync } from "fs";
@@ -1901,13 +1901,13 @@ export class AgentSessionWrapper {
     const project = resolveAutoCompactionProjectId(this.cwd);
     const patterns = config.projects[project.id]?.taskPatterns ?? [];
     if (patterns.length === 0) return;
-    const foregroundWaiting = [...this.activeToolEvents.values()].some((event) => {
-      const args = event.args as { command?: unknown } | undefined;
-      const command = typeof args?.command === "string" ? args.command : "";
-      const name = typeof event.toolName === "string" ? event.toolName : "";
-      return command.length > 0 && patterns.some((pattern) => matchesTaskPattern(pattern.value, command, name));
-    });
-    const backgroundWaiting = [...this.autoCompactionBackgroundTasks.values()].some((task) => patterns.some((pattern) => matchesTaskPattern(pattern.value, task.command, task.name)));
+    const matchesTask = (command: string, name: string): boolean =>
+      command.length > 0 && patterns.some((pattern) => matchesTaskPattern(pattern.value, command, name));
+    const foregroundEntries = [...this.autoCompactionForegroundStarts.entries()].filter(([, task]) =>
+      matchesTask(task.command, task.name),
+    );
+    const foregroundWaiting = foregroundEntries.length > 0;
+    const backgroundWaiting = [...this.autoCompactionBackgroundTasks.values()].some((task) => matchesTask(task.command, task.name));
 
     // Pi keeps isStreaming true for the whole agent loop, including the interval in
     // which a foreground tool is executing and the model is waiting for its result.
@@ -1916,10 +1916,121 @@ export class AgentSessionWrapper {
     // agent run: their presence alone must never authorize compaction mid-generation.
     if (this.inner.isStreaming && !foregroundWaiting) return;
     if (!foregroundWaiting && !backgroundWaiting) return;
+
     this.autoCompactionInProgress = true;
-    const compact = this.inner.compact;
-    if (!compact) { this.autoCompactionInProgress = false; return; }
-    void compact.call(this.inner).catch((error: unknown) => { console.warn(`[pi-web] automatic idle compaction failed for ${this.sessionId}:`, error instanceof Error ? error.message : error); }).finally(() => { this.autoCompactionInProgress = false; });
+    void this.compactContextWithoutAbortingTask({
+      foregroundToolCallIds: new Set(foregroundEntries.map(([id]) => id)),
+      matchesTask,
+    }).catch((error: unknown) => {
+      console.warn(`[pi-web] automatic idle compaction failed for ${this.sessionId}:`, error instanceof Error ? error.message : error);
+    }).finally(() => {
+      this.autoCompactionInProgress = false;
+    });
+  }
+
+  /**
+   * Summarize the transcript while a matching execution task keeps running.
+   *
+   * This deliberately does not call AgentSession.compact(): that public manual
+   * entry point aborts the active agent operation. Instead it uses Pi's public
+   * summarization and SessionManager APIs, anchors the compaction at the active
+   * assistant tool-call (or the latest user message for a background task), and
+   * lets Pi's normal next-turn projection read the compacted session afterward.
+   */
+  private async compactContextWithoutAbortingTask(options: {
+    foregroundToolCallIds: Set<string>;
+    matchesTask: (command: string, name: string) => boolean;
+  }): Promise<void> {
+    const session = this.inner as AgentSession;
+    const model = session.routedModel?.model ?? session.model;
+    if (!model) return;
+
+    const projection = session.sessionManager.buildSessionProjection();
+    const activeToolCallIds = options.foregroundToolCallIds;
+    const anchor = activeToolCallIds.size > 0
+      ? [...projection.entries].reverse().find((entry) =>
+          entry.sourceEntry.type === "message" &&
+          entry.sourceEntry.message.role === "assistant" &&
+          entry.sourceEntry.message.content.some((block) => block.type === "toolCall" && activeToolCallIds.has(block.id)),
+        )
+      : [...projection.entries].reverse().find((entry) =>
+          entry.sourceEntry.type === "message" &&
+          entry.sourceEntry.message.role === "user" &&
+          entry.messages.some((message) => message.role === "user"),
+        );
+    if (!anchor) return;
+
+    const anchorIndex = projection.entries.findIndex((entry) => entry.sourceEntry.id === anchor.sourceEntry.id);
+    if (anchorIndex <= 0) return;
+    const messagesToSummarize = projection.entries
+      .slice(0, anchorIndex)
+      .flatMap((entry) => entry.messages.filter((message) => message.role !== "system"));
+    if (messagesToSummarize.length === 0) return;
+
+    // The task may finish while the summarization request is in flight. In that
+    // case, discard the summary rather than changing context during a new model turn.
+    const taskStillRunning = (): boolean => {
+      const foregroundStillRunning = [...this.autoCompactionForegroundStarts.values()].some((task) =>
+        options.matchesTask(task.command, task.name),
+      );
+      const backgroundStillRunning = [...this.autoCompactionBackgroundTasks.values()].some((task) =>
+        options.matchesTask(task.command, task.name),
+      );
+      // A stale background-task snapshot must not authorize a commit after the
+      // agent has resumed model generation. Foreground waits are the only safe
+      // streaming window.
+      if (this.inner.isStreaming && !foregroundStillRunning) return false;
+      return foregroundStillRunning || backgroundStillRunning;
+    };
+
+    const controller = new AbortController();
+    const auth = await session.modelRuntime.getAuth(model, { signal: controller.signal });
+    controller.signal.throwIfAborted();
+    const requestModel = auth?.auth.baseUrl ? { ...model, baseUrl: auth.auth.baseUrl } : model;
+    const apiKey = auth?.auth.apiKey ?? await session.agent.getApiKey?.(model.provider);
+    const tokensBefore = projection.messages.reduce((total, message) => total + estimateTokens(message), 0);
+    const preparation = {
+      firstKeptEntryId: anchor.sourceEntry.id,
+      messagesToSummarize,
+      turnPrefixMessages: [],
+      isSplitTurn: false,
+      tokensBefore,
+      previousSummary: undefined,
+      fileOps: { read: new Set<string>(), edited: new Set<string>() },
+      settings: session.settingsManager.getCompactionSettings(model),
+    };
+    const summary = await compactSession(
+      preparation,
+      requestModel,
+      apiKey,
+      auth?.auth.headers,
+      undefined,
+      controller.signal,
+      session.routedModel?.thinkingLevel ?? session.agent.state.thinkingLevel,
+      session.agent.streamFunction,
+      auth?.env,
+      session.settingsManager.getRetrySettings(),
+      undefined,
+      this.sessionId,
+    );
+    controller.signal.throwIfAborted();
+    if (!summary.summary.trim() || !taskStillRunning()) return;
+
+    const entryId = session.sessionManager.appendCompaction(
+      summary.summary,
+      anchor.sourceEntry.id,
+      tokensBefore,
+      summary.details,
+      false,
+      summary.usage,
+    );
+    session.refreshContext();
+    const entry = session.sessionManager.getEntry(entryId);
+    if (entry) {
+      // The persisted session is canonical; the next tool-result event and Pi's
+      // prepareNextTurnWithContext hook will continue from this projection.
+      console.info(`[pi-web] compacted session ${this.sessionId} without aborting its active task`);
+    }
   }
 
   private async refreshAutoCompactionBackgroundTasks(): Promise<void> {
