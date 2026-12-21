@@ -278,8 +278,7 @@ export function syncPiSettingsProjectionSync(config: PiDeskConfig): void {
   let changed = false;
   const next: Record<string, unknown> = { ...current };
   for (const key of PI_SETTINGS_PROJECTION_KEYS) {
-    if (!Object.prototype.hasOwnProperty.call(config.pi, key)) continue;
-    if (config.pi[key] === null) {
+    if (!Object.prototype.hasOwnProperty.call(config.pi, key) || config.pi[key] === null) {
       if (Object.prototype.hasOwnProperty.call(next, key)) { delete next[key]; changed = true; }
       continue;
     }
