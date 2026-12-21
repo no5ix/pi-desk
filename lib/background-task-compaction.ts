@@ -20,9 +20,9 @@ export const LONG_TASK_MIN_RUNTIME_MS = 10_000;
 export const UNKNOWN_TASK_MIN_RUNTIME_MS = 30_000;
 export const BACKGROUND_TASK_COMPACTION_CONTEXT_PERCENT = 80;
 
-const LONG_COMMAND = /\\b(?:xcodebuild|swift\\s+(?:build|test)|cargo\\s+(?:build|test|check)|go\\s+(?:build|test)|(?:npm|pnpm|yarn|bun)\\s+(?:run\\s+)?(?:build|test|check|typecheck|lint)|(?:npx|bunx)\\s+(?:tsc|vitest|jest|playwright|pytest)|pytest|vitest|jest|playwright|tsc|turbo\\s+(?:run\\s+)?(?:build|test)|make(?:\\s|$)|docker\\s+build|gradle|mvn(?:w)?\\s)/i;
-const LONG_NAME = /\\b(?:build|building|compile|compiling|test|testing|tests|suite|install|installation|typecheck|type-check|xcodebuild)\\b/i;
-const SHORT_COMMAND = /^\\s*(?:(?:git\\s+(?:status|diff|log|show|branch|rev-parse)|pwd|ls|find|rg|grep|cat|head|tail|sed|awk|echo|printf|which|stat|du|df|wc|true|false)(?:\\s|$))/i;
+const LONG_COMMAND = /\b(?:xcodebuild|swift\s+(?:build|test)|cargo\s+(?:build|test|check)|go\s+(?:build|test)|(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:build|test|check|typecheck|lint)|(?:npx|bunx)\s+(?:tsc|vitest|jest|playwright|pytest)|pytest|vitest|jest|playwright|tsc|turbo\s+(?:run\s+)?(?:build|test)|make(?:\s|$)|docker\s+build|gradle|mvn(?:w)?\s)/i;
+const LONG_NAME = /\b(?:build|building|compile|compiling|test|testing|tests|suite|install|installation|typecheck|type-check|xcodebuild)\b/i;
+const SHORT_COMMAND = /^\s*(?:(?:git\s+(?:status|diff|log|show|branch|rev-parse)|pwd|ls|find|rg|grep|cat|head|tail|sed|awk|echo|printf|which|stat|du|df|wc|true|false)(?:\s|$))/i;
 
 export function classifyBackgroundTaskDuration(
   task: Pick<BackgroundTaskCompactionCandidate, "command" | "name">,
