@@ -1,24 +1,16 @@
-const STORAGE_KEY = "pi-thinking-expanded";
+import { APP_PREF_KEYS, getPref, setPref } from "./app-prefs.ts";
+
+const STORAGE_KEY = APP_PREF_KEYS.thinkingExpanded;
 
 // Broadcast so already-mounted ThinkingBlock instances update when the
 // preference changes in the settings panel.
 export const THINKING_EXPANDED_EVENT = "pi-thinking-expanded-changed";
 
 export function isThinkingExpandedByDefault(): boolean {
-  if (typeof window === "undefined") return false;
-  try {
-    return window.localStorage.getItem(STORAGE_KEY) === "true";
-  } catch {
-    return false;
-  }
+  return getPref(STORAGE_KEY) === "true";
 }
 
 export function setThinkingExpandedByDefault(expanded: boolean): void {
-  try {
-    window.localStorage.setItem(STORAGE_KEY, String(expanded));
-  } catch {
-    // Nothing was saved, so there is no change to announce.
-    return;
-  }
-  window.dispatchEvent(new Event(THINKING_EXPANDED_EVENT));
+  setPref(STORAGE_KEY, String(expanded));
+  if (typeof window !== "undefined") window.dispatchEvent(new Event(THINKING_EXPANDED_EVENT));
 }
