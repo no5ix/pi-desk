@@ -256,7 +256,7 @@ function importLegacyStores(config: PiDeskConfig, configPath: string): void {
     mkdirSync(dirname(configPath), { recursive: true });
     writePrivateFileAtomicSync(configPath, JSON.stringify(config, null, 2) + "\n");
   }
-  if (marker?.legacyStoresImported !== true) {
+  if (marker?.version !== 2) {
     mkdirSync(dirname(migrationMarker), { recursive: true });
     writePrivateFileAtomicSync(
       migrationMarker,
