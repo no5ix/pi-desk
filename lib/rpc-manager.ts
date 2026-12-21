@@ -1903,12 +1903,9 @@ export class AgentSessionWrapper {
     if (patterns.length === 0) return;
     const matchesTask = (command: string, name: string): boolean =>
       command.length > 0 && patterns.some((pattern) => matchesTaskPattern(pattern.value, command, name));
-    const foregroundEntries = [...this.activeToolEvents.entries()].filter(([, event]) => {
-      const args = event.args as { command?: unknown } | undefined;
-      const command = typeof args?.command === "string" ? args.command : "";
-      const name = typeof event.toolName === "string" ? event.toolName : "";
-      return matchesTask(command, name);
-    });
+    const foregroundEntries = [...this.autoCompactionForegroundStarts.entries()].filter(([, task]) =>
+      matchesTask(task.command, task.name),
+    );
     const foregroundWaiting = foregroundEntries.length > 0;
     const backgroundWaiting = [...this.autoCompactionBackgroundTasks.values()].some((task) => matchesTask(task.command, task.name));
 
@@ -1973,15 +1970,16 @@ export class AgentSessionWrapper {
     // The task may finish while the summarization request is in flight. In that
     // case, discard the summary rather than changing context during a new model turn.
     const taskStillRunning = (): boolean => {
-      const foregroundStillRunning = [...this.activeToolEvents.values()].some((event) => {
-        const args = event.args as { command?: unknown } | undefined;
-        const command = typeof args?.command === "string" ? args.command : "";
-        const name = typeof event.toolName === "string" ? event.toolName : "";
-        return options.matchesTask(command, name);
-      });
+      const foregroundStillRunning = [...this.autoCompactionForegroundStarts.values()].some((task) =>
+        options.matchesTask(task.command, task.name),
+      );
       const backgroundStillRunning = [...this.autoCompactionBackgroundTasks.values()].some((task) =>
         options.matchesTask(task.command, task.name),
       );
+      // A stale background-task snapshot must not authorize a commit after the
+      // agent has resumed model generation. Foreground waits are the only safe
+      // streaming window.
+      if (this.inner.isStreaming && !foregroundStillRunning) return false;
       return foregroundStillRunning || backgroundStillRunning;
     };
 
