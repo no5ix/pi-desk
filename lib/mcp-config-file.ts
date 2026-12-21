@@ -3,6 +3,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import type { McpExposure } from "@earendil-works/pi-coding-agent";
 import lockfile from "proper-lockfile";
 import { writeFileExactModeAtomicSync } from "./atomic-file";
+import { writeCanonicalMcpConfig } from "./pi-desk-config/mcp.ts";
 import { serializeByKey } from "./key-serializer";
 import {
   globalMcpConfigPath,
@@ -378,6 +379,7 @@ export function editMcpConfigFile<T>(
           hasBom ? `\uFEFF${serialized}` : serialized,
           resolved.mode(existingMode),
         );
+        writeCanonicalMcpConfig(target.scope, document, target.scope === "project" ? target.cwd : undefined);
       }
       return { value, written: changed, path: resolved.path, realPath: resolved.realPath };
     } finally {
