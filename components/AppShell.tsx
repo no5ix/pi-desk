@@ -2396,23 +2396,46 @@ export function AppShell() {
       .catch(() => {});
   }, []);
 
-  const handleOpenSession = useCallback(async (sessionId: string, entryId?: string) => {
+  const handleOpenSession = useCallback(async (sessionId: string, entryId?: string, isRestore = false) => {
     // Prefer the catalogue the sidebar already delivered: selecting from it
     // avoids a full detail round trip just to obtain the SessionInfo.
     const catalogued = sessionCatalog.find((s) => s.id === sessionId);
     if (catalogued && !catalogued.transient) {
-      handleSelectSession(catalogued, false, entryId);
+      handleSelectSession(catalogued, isRestore, entryId);
       return;
     }
     try {
       const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}`, { cache: "no-store" });
       const data = await response.json() as { info?: SessionInfo; error?: string };
       if (!response.ok || !data.info) throw new Error(data.error ?? `HTTP ${response.status}`);
-      handleSelectSession(data.info, false, entryId);
+      handleSelectSession(data.info, isRestore, entryId);
     } catch (error) {
       console.error("[pi-web] failed to open session:", error instanceof Error ? error.message : error);
     }
   }, [handleSelectSession, sessionCatalog]);
+
+  // URL → state. Every selection writes `?session=` with router.replace, so a
+  // history entry carries the URL of the conversation the reader stood on, and the
+  // browser's Back changes the address bar while the page keeps rendering the
+  // conversation the last click chose (measured on a phone: open a subagent run,
+  // tap Back — the URL names the parent session, the transcript on screen is the
+  // subagent's, and the parent's report reads as "no report in this session").
+  // When the URL names a conversation the page is not showing, follow it. Mount is
+  // initialNavigation's job; our own replaces find `selectedSession` already there.
+  const urlSessionId = searchParams?.get("session") ?? null;
+  const urlSessionSyncRef = useRef(true);
+  useEffect(() => {
+    if (urlSessionSyncRef.current) {
+      urlSessionSyncRef.current = false;
+      return;
+    }
+    if (!urlSessionId) return;
+    if (selectedSession?.id === urlSessionId) return;
+    // isRestore: the URL already names the conversation (the reader arrived by
+    // Back/Forward), so the selection must not re-write it — a replace whose URL
+    // is already the current one is the production Suspense remount loop.
+    void handleOpenSession(urlSessionId, undefined, true);
+  }, [urlSessionId, selectedSession, handleOpenSession]);
 
   const openWorkspaceView = useCallback((view: Exclude<WorkspaceView, null>) => {
     setWorkspaceView(view);

@@ -226,6 +226,22 @@ export async function checkSessionNavigation({ browser, base, artifacts, a, b, a
     }
     assert.deepEqual(await sessionIds(), initialIds, "the fork's copy is gone");
 
+    // Browser Back/Forward: a `?session=` link opened in-app (a link in a
+    // message, a phone tapping Back) lands on a pushed history entry. The URL
+    // is the reader's navigation, not a dead label: the page must open the
+    // conversation the URL names. Before the AppShell URL → state sync, Back
+    // changed only the address bar, the subagent's transcript stayed on screen
+    // under the parent's URL, and the parent's report read as "no report in
+    // this session".
+    await page.goto(`${base}/?session=${b.id}`, { waitUntil: "domcontentloaded" });
+    await expectShows(page, b.id);
+    await page.goBack();
+    await expectShows(page, a.id);
+    assert.equal(await content[b.id](page).count(), 0, "Back must not keep the previous conversation on screen");
+    await page.goForward();
+    await expectShows(page, b.id);
+    console.log("PASS: browser Back/Forward opens the conversation the URL names");
+
     assert.deepEqual(errors, [], "browser errors while opening sessions in tabs");
     await context.tracing.stop();
   } catch (error) {
