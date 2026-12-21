@@ -7,9 +7,9 @@ import { isRecord } from "./is-record.ts";
 import { errorMessage } from "./errors.ts";
 import { readPiDeskConfigSync, syncPiSettingsProjectionSync, updatePiDeskConfigSync } from "./pi-desk-config/store.ts";
 
-// Locked read-modify-write of the global `settings.json` for the keys pi's
-// SettingsManager has no setter for (`defaultTools`). The lock is the one
-// SettingsManager takes on the same path, so neither overwrites the other.
+// Locked read-modify-write of Pi's native settings projection. Pi-desk owns
+// the editable defaultTools and codemode values in pi-desk-conf.json; the native
+// file remains available to Pi's SettingsManager and keeps unrelated Pi metadata.
 
 export function getGlobalSettingsPath(agentDir = getAgentDir()): string {
   return join(agentDir, "settings.json");
