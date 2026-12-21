@@ -12,7 +12,6 @@ import { dirname, join, resolve } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { writePrivateFileAtomicSync } from "../atomic-file.ts";
 import { isRecord } from "../is-record.ts";
-import { redactModelsJson } from "../models-config-redaction.ts";
 
 /** Only user-adjustable Pi-desk preferences belong here. Implementation defaults stay in source. */
 export interface PiDeskConfig {
@@ -174,7 +173,20 @@ const PI_SETTINGS_PROJECTION_KEYS = [
 export function syncPiSettingsProjectionSync(config: PiDeskConfig): void {
   if (!isRecord(config.pi)) return;
   const path = join(getAgentDir(), "settings.json");
-  const current = readLegacyJson(path) ?? {};
+  let current: Record<string, unknown> = {};
+  if (existsSync(path)) {
+    try {
+      const content = readFileSync(path, "utf8").replace(/^\uFEFF/, "");
+      if (content.trim()) {
+        const parsed: unknown = JSON.parse(content);
+        if (!isRecord(parsed)) return;
+        current = parsed;
+      }
+    } catch {
+      // Do not overwrite a malformed Pi-native file; Pi must be allowed to report it.
+      return;
+    }
+  }
   let changed = false;
   const next: Record<string, unknown> = { ...current };
   for (const key of PI_SETTINGS_PROJECTION_KEYS) {
