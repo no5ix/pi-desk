@@ -1,8 +1,7 @@
 /**
- * Unified app preference storage. Backed by localStorage in both the web UI
- * and the Tauri WebView so prefs survive reloads. Theme is additionally mirrored
- * into the desktop app config dir (see `set_ui_theme`) so cold starts keep the
- * choice even if the local server port / origin changes.
+ * Unified app preference access. localStorage is a synchronous browser cache;
+ * durable user preferences are synchronized to the canonical pi-desk-conf.json
+ * through /api/pi-desk-config/preferences.
  */
 
 export const APP_PREF_KEYS = {
@@ -191,8 +190,11 @@ function queuePreferenceSync(key: string, value: string | null): void {
 export function applyPersistedAppPreferences(preferences: Record<string, unknown>): void {
   if (typeof window === "undefined") return;
   for (const [key, value] of Object.entries(preferences)) {
-    if (!PERSISTED_APP_PREF_KEYS.has(key) || typeof value !== "string") continue;
-    try { window.localStorage.setItem(key, value); } catch {}
+    if (!PERSISTED_APP_PREF_KEYS.has(key)) continue;
+    try {
+      if (typeof value === "string") window.localStorage.setItem(key, value);
+      else if (value === null) window.localStorage.removeItem(key);
+    } catch {}
   }
 }
 
