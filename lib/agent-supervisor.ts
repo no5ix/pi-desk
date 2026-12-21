@@ -447,6 +447,16 @@ export interface SupervisorBackgroundTaskFacts {
     isAgent: boolean;
     timeoutSeconds: number | null;
   } | null;
+  /** Per-task details for policies that must classify concurrent work independently. */
+  tasks?: Array<{
+    id: string;
+    name: string | null;
+    command: string | null;
+    startTime: number;
+    bytesWritten: number;
+    isAgent: boolean;
+    timeoutSeconds: number | null;
+  }>;
 }
 
 /**
