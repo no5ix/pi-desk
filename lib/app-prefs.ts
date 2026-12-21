@@ -137,6 +137,61 @@ export const APP_PREF_KEYS = {
 
 export type AppPrefKey = (typeof APP_PREF_KEYS)[keyof typeof APP_PREF_KEYS];
 
+/** Durable user preferences have one server-side home; browser storage is only a cache. */
+export const PERSISTED_APP_PREF_KEYS: ReadonlySet<string> = new Set([
+  "pi-theme",
+  "pi-fonts",
+  "pi-locale",
+  "pi-sound-enabled",
+  "pi-quote-selection-enabled",
+  "pi-sidebar-width",
+  "pi-right-panel-width",
+  "pi-web:project-view-mode",
+  "pi-web:file-tree-show-generated",
+  "pi-web:sidebar-changes-view-mode",
+  "pi-desktop-close-quits",
+  "pi-desktop-notify-on-complete",
+  "pi-diff-view-mode",
+  "pi-web:tasks-mode",
+  "pi-web:tasks-calendar-view",
+  "pi-web:tasks-calendar-hidden",
+  "pi-web:markdown-editing",
+  "pi-web:editor-settings",
+  "pi-web:editor-keybindings",
+  "pi-web:editor-auto-save",
+  "pi-web:new-session-supervisor"
+]);
+
+let preferenceSyncTimer: ReturnType<typeof setTimeout> | undefined;
+const pendingPreferenceSync = new Map<string, string | null>();
+
+function queuePreferenceSync(key: string, value: string | null): void {
+  if (!PERSISTED_APP_PREF_KEYS.has(key) || typeof window === "undefined") return;
+  pendingPreferenceSync.set(key, value);
+  if (preferenceSyncTimer) clearTimeout(preferenceSyncTimer);
+  preferenceSyncTimer = setTimeout(() => {
+    preferenceSyncTimer = undefined;
+    const preferences = Object.fromEntries(pendingPreferenceSync);
+    pendingPreferenceSync.clear();
+    void fetch("/api/pi-desk-config/preferences", {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ preferences }),
+      keepalive: true,
+    }).catch(() => {
+      // localStorage remains a working cache while the server is unavailable.
+    });
+  }, 250);
+}
+
+export function applyPersistedAppPreferences(preferences: Record<string, unknown>): void {
+  if (typeof window === "undefined") return;
+  for (const [key, value] of Object.entries(preferences)) {
+    if (!PERSISTED_APP_PREF_KEYS.has(key) || typeof value !== "string") continue;
+    try { window.localStorage.setItem(key, value); } catch {}
+  }
+}
+
 export function getPref(key: AppPrefKey): string | null {
   if (typeof window === "undefined") return null;
   try {
@@ -150,6 +205,7 @@ export function setPref(key: AppPrefKey, value: string): void {
   if (typeof window === "undefined") return;
   try {
     window.localStorage.setItem(key, value);
+    queuePreferenceSync(key, value);
   } catch {
     // private mode / quota
   }
@@ -159,6 +215,7 @@ export function removePref(key: AppPrefKey): void {
   if (typeof window === "undefined") return;
   try {
     window.localStorage.removeItem(key);
+    queuePreferenceSync(key, null);
   } catch {
     // ignore
   }
