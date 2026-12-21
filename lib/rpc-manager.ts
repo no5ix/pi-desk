@@ -1989,6 +1989,53 @@ export class AgentSessionWrapper {
     const requestModel = auth?.auth.baseUrl ? { ...model, baseUrl: auth.auth.baseUrl } : model;
     const apiKey = auth?.auth.apiKey ?? await session.agent.getApiKey?.(model.provider);
     const tokensBefore = projection.messages.reduce((total, message) => total + estimateTokens(message), 0);
+    // Match Pi's compaction file-operation semantics using only public session data.
+    // Pi's internal extractFileOperations helpers are not exported by the SDK.
+    const fileOps = {
+      read: new Set<string>(),
+      written: new Set<string>(),
+      edited: new Set<string>(),
+    };
+    const previousCompaction = projection.entries.find((entry) =>
+      entry.sourceEntry.type === "compaction" && entry.messages.length > 0,
+    )?.sourceEntry;
+    if (previousCompaction?.type === "compaction" && !previousCompaction.fromHook && previousCompaction.details) {
+      const details = previousCompaction.details as { readFiles?: unknown; modifiedFiles?: unknown };
+      if (Array.isArray(details.readFiles)) {
+        for (const file of details.readFiles) if (typeof file === "string") fileOps.read.add(file);
+      }
+      if (Array.isArray(details.modifiedFiles)) {
+        for (const file of details.modifiedFiles) if (typeof file === "string") fileOps.edited.add(file);
+      }
+    }
+
+    const addFileOperation = (toolName: unknown, args: unknown): void => {
+      if (typeof toolName !== "string" || !args || typeof args !== "object") return;
+      const filePath = (args as { path?: unknown }).path;
+      if (typeof filePath !== "string" || filePath.length === 0) return;
+      if (toolName === "read") fileOps.read.add(filePath);
+      else if (toolName === "write") fileOps.written.add(filePath);
+      else if (toolName === "edit") fileOps.edited.add(filePath);
+    };
+    for (const message of messagesToSummarize) {
+      const trackedMessage = message as unknown as {
+        role: string;
+        content?: unknown;
+        nestedCalls?: { calls?: Array<{ name?: unknown; arguments?: unknown }> };
+      };
+      if (trackedMessage.role === "assistant" && Array.isArray(trackedMessage.content)) {
+        for (const block of trackedMessage.content) {
+          if (!block || typeof block !== "object") continue;
+          const toolCall = block as { type?: unknown; name?: unknown; arguments?: unknown };
+          if (toolCall.type === "toolCall") addFileOperation(toolCall.name, toolCall.arguments);
+        }
+      } else if (trackedMessage.role === "toolResult") {
+        for (const call of trackedMessage.nestedCalls?.calls ?? []) {
+          addFileOperation(call.name, call.arguments);
+        }
+      }
+    }
+
     const preparation = {
       firstKeptEntryId: anchor.sourceEntry.id,
       messagesToSummarize,
@@ -1996,7 +2043,7 @@ export class AgentSessionWrapper {
       isSplitTurn: false,
       tokensBefore,
       previousSummary: undefined,
-      fileOps: { read: new Set<string>(), edited: new Set<string>() },
+      fileOps,
       settings: session.settingsManager.getCompactionSettings(model),
     };
     const summary = await compactSession(
@@ -2024,11 +2071,13 @@ export class AgentSessionWrapper {
       false,
       summary.usage,
     );
-    session.refreshContext();
+    // Do not call refreshContext() here: it replaces agent.state.messages. The active
+    // tool loop still owns that live array and must append its tool result to it.
+    // Pi's public prepareRequest projection reads the newly appended canonical
+    // compaction entry before the next model request, after the tool result is saved.
     const entry = session.sessionManager.getEntry(entryId);
     if (entry) {
-      // The persisted session is canonical; the next tool-result event and Pi's
-      // prepareNextTurnWithContext hook will continue from this projection.
+      // The persisted session is canonical; the next model request will use this projection.
       console.info(`[pi-web] compacted session ${this.sessionId} without aborting its active task`);
     }
   }
