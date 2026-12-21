@@ -74,7 +74,7 @@ export type McpConfigReadInternals = Pick<
  *
  * A sandboxed worker is denied the real file (it can carry secrets); the launcher
  * brokers its content over the private fd, and the worker materializes it under
- * <agentDir>/pi-desk/sandbox-broker/mcp.json - the profile allows that path to be
+ * <agentDir>/pi-web/sandbox-broker/mcp.json - the profile allows that path to be
  * read. An unsandboxed process (the web server in the normal flow) keeps reading
  * the real file; the web process in the gateway-owns-web flow reads the broker
  * copy too, so the MCP pages keep working under strict mode.
