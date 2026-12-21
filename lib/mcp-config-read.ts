@@ -249,7 +249,17 @@ export function locateProjectMcpConfig(cwd: string, allowedRoots: Set<string>): 
   } catch (error) {
     if (isSymbolicLink(path)) return { kind: "refused", path, reason: "link-dangling", error: "a symbolic link to nothing" };
     if (errorCode(error) !== "ENOENT") return { kind: "refused", path, reason: "unreadable", error: errorMessage(error) };
-    return { kind: "missing", path };
+    const canonical = readCanonicalMcpConfig("project", cwd);
+    if (!canonical) return { kind: "missing", path };
+    const created = projectMcpConfigCreatePath(cwd, allowedRoots);
+    if (!created.ok) return { kind: "refused", path, reason: created.reason, error: created.error };
+    try {
+      mkdirSync(dirname(created.realPath), { recursive: true });
+      writePrivateFileAtomicSync(created.realPath, JSON.stringify(canonical, null, 2) + "\\n");
+      return { kind: "found", path, realPath: created.realPath };
+    } catch (writeError) {
+      return { kind: "refused", path, reason: "unreadable", error: errorMessage(writeError) };
+    }
   }
   if (!isPathWithinRoots(realPath, resolveRealRoots(allowedRoots))) {
     return { kind: "refused", path, realPath, reason: "link-outside", error: "a symbolic link outside the folders Pi-desk may read" };
