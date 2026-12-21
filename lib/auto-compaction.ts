@@ -41,16 +41,23 @@ export function writeAutoCompactionConfig(config: AutoCompactionConfig, path = a
   const normalized = parseAutoCompactionConfig(config); mkdirSync(dirname(path), { recursive: true });
   const temporary = `${path}.${process.pid}.tmp`; writeFileSync(temporary, JSON.stringify(normalized, null, 2) + "\n", "utf8"); renameSync(temporary, path); return normalized;
 }
+const projectIdentityCache = new Map<string, { id: string; label: string }>();
 export function resolveAutoCompactionProjectId(cwd: string): { id: string; label: string } {
   const root = resolve(cwd || process.cwd());
+  const cached = projectIdentityCache.get(root);
+  if (cached) return cached;
   try {
     const remote = execFileSync("git", ["remote", "get-url", "origin"], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 1000 }).trim();
     if (remote) {
       const normalized = remote.replace(/^git@github\.com:/i, "https://github.com/").replace(/^ssh:\/\/git@github\.com\//i, "https://github.com/").replace(/\.git$/i, "").replace(/\/$/, "").toLocaleLowerCase();
-      return { id: `remote:${normalized}`, label: normalized.split("/").slice(-2).join("/") };
+      const result = { id: `remote:${normalized}`, label: normalized.split("/").slice(-2).join("/") };
+      projectIdentityCache.set(root, result);
+      return result;
     }
   } catch {}
-  return { id: `path:${root.replace(/\\/g, "/").toLocaleLowerCase()}`, label: root.split(/[\\/]/).filter(Boolean).at(-1) ?? root };
+  const result = { id: `path:${root.replace(/\\/g, "/").toLocaleLowerCase()}`, label: root.split(/[\\/]/).filter(Boolean).at(-1) ?? root };
+  projectIdentityCache.set(root, result);
+  return result;
 }
 export function recordLearnedTaskPattern(cwd: string, command: string, durationMs: number, path = autoCompactionConfigPath()): AutoCompactionConfig {
   const config = readAutoCompactionConfig(path);

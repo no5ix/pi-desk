@@ -947,7 +947,7 @@ export class AgentSessionWrapper {
   ) {
     this.inner = inner;
     // Pi Desk owns the task-aware compaction gate, not the SDK context-only trigger.
-    this.inner.autoCompactionEnabled = false;
+    this.inner.setAutoCompactionEnabled(false);
     this.exactSystemPrompt = options.exactSystemPrompt;
     this.policy = deriveSessionPolicy({
       chatOnly: options.chatOnly,
