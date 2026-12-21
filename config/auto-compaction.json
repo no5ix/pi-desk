@@ -1,13 +1,17 @@
 {
   "enabled": true,
-  "contextThreshold": 80,
+  "contextThreshold": 60,
   "learningDurationThresholdMs": 300000,
   "projects": {
     "remote:https://github.com/no5ix/sadoyo": {
       "label": "https://github.com/no5ix/sadoyo",
+      "taskPatterns": []
+    },
+    "remote:https://github.com/no5ix/auto-toc": {
+      "label": "no5ix/auto-toc",
       "taskPatterns": [
         {
-          "value": "build.sh",
+          "value": "sleep",
           "source": "manual"
         }
       ]
