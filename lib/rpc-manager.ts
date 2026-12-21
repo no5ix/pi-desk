@@ -1893,7 +1893,7 @@ export class AgentSessionWrapper {
   }
 
   private checkAutomaticIdleCompaction(): void {
-    if (!this.isAlive() || this.autoCompactionInProgress || this.inner.isStreaming || this.inner.isCompacting) return;
+    if (!this.isAlive() || this.autoCompactionInProgress || this.inner.isCompacting) return;
     const config = readAutoCompactionConfig();
     if (!config.enabled) return;
     const usage = this.inner.getContextUsage();
@@ -1908,6 +1908,13 @@ export class AgentSessionWrapper {
       return command.length > 0 && patterns.some((pattern) => matchesTaskPattern(pattern.value, command, name));
     });
     const backgroundWaiting = [...this.autoCompactionBackgroundTasks.values()].some((task) => patterns.some((pattern) => matchesTaskPattern(pattern.value, task.command, task.name)));
+
+    // Pi keeps isStreaming true for the whole agent loop, including the interval in
+    // which a foreground tool is executing and the model is waiting for its result.
+    // A matching active tool event is therefore the evidence that this is a task-wait
+    // window rather than model generation. Background tasks still require a settled
+    // agent run: their presence alone must never authorize compaction mid-generation.
+    if (this.inner.isStreaming && !foregroundWaiting) return;
     if (!foregroundWaiting && !backgroundWaiting) return;
     this.autoCompactionInProgress = true;
     const compact = this.inner.compact;
