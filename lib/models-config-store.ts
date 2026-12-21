@@ -1,7 +1,10 @@
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { writePrivateFileAtomicSync } from "./atomic-file";
+import { getPiDeskConfigPath, readPiDeskConfigSync, updatePiDeskConfigSync } from "./pi-desk-config/store.ts";
+import { getPiDeskConfigPath, readPiDeskConfigSync, updatePiDeskConfigSync } from "./pi-desk-config/store.ts";
+import { mergeStoredLiteralApiKeys, redactModelsJson } from "./models-config-redaction.ts";
 import { stripJsonComments } from "./jsonc";
 import { invalidateModelsCache } from "./models-cache";
 import { isRecord } from "./is-record.ts";
@@ -76,9 +79,72 @@ export class ModelsConfigReadError extends Error {
  * an empty read would delete every provider on the next save. Unusable
  * contents throw instead.
  */
-export function readModelsConfig(
-  modelsPath = getModelsConfigPath(),
-): Record<string, unknown> {
+function writeModelsProjection(data: Record<string, unknown>, modelsPath: string): void {
+  const dir = dirname(modelsPath);
+  if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
+  let writePath = modelsPath;
+  if (lstatSync(modelsPath, { throwIfNoEntry: false })?.isSymbolicLink()) {
+    try { writePath = realpathSync(modelsPath); }
+    catch { throw new ModelsConfigReadError(`Failed to write ${modelsPath}: dangling symbolic link`); }
+  }
+  writePrivateFileAtomicSync(writePath, JSON.stringify(data, null, 2));
+}
+
+export function readModelsConfig(modelsPath?: string): Record<string, unknown> {
+  const canonical = modelsPath === undefined;
+  if (canonical) {
+    const canonicalPath = getModelsConfigPath();
+    const configPath = getPiDeskConfigPath();
+    const centralConfig = readPiDeskConfigSync();
+    if (isRecord(centralConfig.models)) {
+      const centralModels = redactModelsJson(centralConfig.models);
+      if (JSON.stringify(centralModels) !== JSON.stringify(centralConfig.models)) {
+        updatePiDeskConfigSync((config) => { config.models = centralModels; });
+      }
+
+      if (!existsSync(canonicalPath)) {
+        writeModelsProjection(centralModels, canonicalPath);
+        invalidateModelsCache();
+        return centralModels;
+      }
+
+      const projection = readModelsConfig(canonicalPath);
+      const safeProjection = redactModelsJson(projection);
+      if (JSON.stringify(safeProjection) !== JSON.stringify(centralModels)) {
+        const centralMtime = existsSync(configPath) ? statSync(configPath).mtimeMs : 0;
+        const projectionMtime = statSync(canonicalPath).mtimeMs;
+        if (projectionMtime > centralMtime) {
+          // Pi CLI may edit its native projection directly. Import non-secret model
+          // configuration while keeping literal credentials in Pi's native file only.
+          updatePiDeskConfigSync((config) => { config.models = safeProjection; });
+          return {
+            ...safeProjection,
+            providers: mergeStoredLiteralApiKeys(
+              (safeProjection.providers ?? {}) as Record<string, Record<string, unknown>>,
+              (projection.providers ?? {}) as Record<string, Record<string, unknown>>,
+            ),
+          };
+        }
+        // Pi-desk's canonical file was edited more recently. Preserve Pi-owned literal
+        // credentials while rebuilding the native projection.
+        const providers = mergeStoredLiteralApiKeys(
+          (centralModels.providers ?? {}) as Record<string, Record<string, unknown>>,
+          (projection.providers ?? {}) as Record<string, Record<string, unknown>>,
+        );
+        writeModelsProjection({ ...centralModels, providers }, canonicalPath);
+        invalidateModelsCache();
+        return { ...centralModels, providers };
+      }
+      return {
+        ...centralModels,
+        providers: mergeStoredLiteralApiKeys(
+          (centralModels.providers ?? {}) as Record<string, Record<string, unknown>>,
+          (projection.providers ?? {}) as Record<string, Record<string, unknown>>,
+        ),
+      };
+    }
+    modelsPath = canonicalPath;
+  }
   if (!existsSync(modelsPath)) return { providers: {} };
   let parsed: unknown;
   try {
@@ -86,40 +152,23 @@ export function readModelsConfig(
     if (!content.trim()) return { providers: {} };
     parsed = JSON.parse(stripJsonComments(content));
   } catch (error) {
-    throw new ModelsConfigReadError(
-      `Failed to read ${modelsPath}: ${errorMessage(error)}`,
-    );
+    throw new ModelsConfigReadError(`Failed to read ${modelsPath}: ${errorMessage(error)}`);
   }
-  if (!isRecord(parsed)) {
-    throw new ModelsConfigReadError(`Failed to read ${modelsPath}: expected a JSON object`);
+  if (!isRecord(parsed)) throw new ModelsConfigReadError(`Failed to read ${modelsPath}: expected a JSON object`);
+  if (canonical) {
+    const safe = redactModelsJson(parsed);
+    updatePiDeskConfigSync((config) => { config.models = safe; });
   }
   return parsed;
 }
-
-export function writeModelsConfig(
-  data: Record<string, unknown>,
-  modelsPath = getModelsConfigPath(),
-): void {
-  // Refuse to replace a file this panel could not read: the draft being saved
-  // was not built from it, so writing would silently discard its contents.
-  readModelsConfig(modelsPath);
-  const dir = dirname(modelsPath);
-  if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
+export function writeModelsConfig(data: Record<string, unknown>, modelsPath?: string): void {
   const normalized = normalizeModelsConfigCosts(sanitizeModelsConfig(data));
-  // models.json may be a symbolic link (a dotfiles setup). The atomic write
-  // renames a temp file over the destination path, which would replace the
-  // link itself and leave its target holding the old contents, so write
-  // through the resolved path instead. A dangling link is refused: the read
-  // guard above reports it as missing, and replacing it would silently break
-  // the user's link.
-  let writePath = modelsPath;
-  if (lstatSync(modelsPath, { throwIfNoEntry: false })?.isSymbolicLink()) {
-    try {
-      writePath = realpathSync(modelsPath);
-    } catch {
-      throw new ModelsConfigReadError(`Failed to write ${modelsPath}: dangling symbolic link`);
-    }
-  }
-  writePrivateFileAtomicSync(writePath, JSON.stringify(normalized, null, 2));
+  const canonical = modelsPath === undefined;
+  modelsPath ??= getModelsConfigPath();
+  if (!canonical) readModelsConfig(modelsPath);
+  // Pi still consumes models.json. Literal provider credentials stay in this Pi-native
+  // projection; pi-desk-conf.json stores the editable catalog without literal secrets.
+  writeModelsProjection(normalized, modelsPath);
+  if (canonical) updatePiDeskConfigSync((config) => { config.models = redactModelsJson(normalized); });
   invalidateModelsCache();
 }

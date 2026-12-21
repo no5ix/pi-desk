@@ -1,49 +1,57 @@
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { getAgentDir } from "@earendil-works/pi-coding-agent";
-import { writePrivateFileAtomicSync } from "./atomic-file";
+import { getPiDeskConfigPath, readPiDeskConfigSync, updatePiDeskConfigSync } from "./pi-desk-config/store.ts";
 
-// Pi Web's own preferences, kept out of pi's settings.json because the pi CLI
-// and other hosts read that file and have no artifacts panel.
+type StoredSettings = Record<string, unknown>;
 
-type StoredSettings = Record<string, unknown> & { artifactsPrompt?: unknown };
-
-export function getPiWebSettingsPath(agentDir = getAgentDir()): string {
-  return join(agentDir, "pi-web", "settings.json");
+/** Read the Pi-desk-owned preferences used by the former Pi Web feature modules. */
+export function readPiDeskSettings(settingsPath = getPiDeskConfigPath()): StoredSettings {
+  const config = readPiDeskConfigSync(settingsPath);
+  return {
+    ...(config.artifacts?.promptEnabled !== undefined ? { artifactsPrompt: config.artifacts.promptEnabled } : {}),
+    ...(config.chat?.chats ? { chats: config.chat.chats } : {}),
+    ...(config.appearance?.fonts ? { fonts: config.appearance.fonts } : {}),
+    ...(config.notifications?.ntfy ? { ntfy: config.notifications.ntfy } : {}),
+    ...(config.sessions?.autoTitle !== undefined ? { autoTitle: config.sessions.autoTitle } : {}),
+    ...(config.terminal?.shell !== undefined ? { terminalShell: config.terminal.shell } : {}),
+  };
 }
 
-export function readStored(settingsPath: string): StoredSettings {
-  if (!existsSync(settingsPath)) return {};
-  const parsed: unknown = JSON.parse(readFileSync(settingsPath, "utf8"));
-  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-    throw new Error("Invalid Pi Web settings: expected an object");
-  }
-  return parsed as StoredSettings;
+/** Update the canonical Pi-desk file, mapping domain settings to their owning sections. */
+export function updatePiDeskSettings(patch: StoredSettings, settingsPath = getPiDeskConfigPath()): void {
+  updatePiDeskConfigSync((config) => {
+    for (const [key, value] of Object.entries(patch)) {
+      switch (key) {
+        case "artifactsPrompt":
+          config.artifacts = { ...config.artifacts, promptEnabled: value as boolean };
+          break;
+        case "chats":
+          config.chat = { ...config.chat, chats: value as Record<string, unknown> };
+          break;
+        case "fonts":
+          config.appearance = { ...config.appearance, fonts: value as Record<string, unknown> };
+          break;
+        case "ntfy":
+          config.notifications = { ...config.notifications, ntfy: value as Record<string, unknown> };
+          break;
+        case "autoTitle":
+          config.sessions = { ...config.sessions, autoTitle: value as boolean };
+          break;
+        case "terminalShell":
+          config.terminal = { ...config.terminal, shell: value as string };
+          break;
+        default:
+          throw new Error(`Unknown Pi-desk settings key: ${key}`);
+      }
+    }
+  }, settingsPath);
 }
 
-/**
- * Whether sessions tell the model about artifacts. On by default; an
- * unreadable file keeps it on, since the cost of a wrong "on" is one prompt
- * section, while a silent "off" would look like the feature broke.
- */
-export function isArtifactsPromptEnabled(settingsPath = getPiWebSettingsPath()): boolean {
-  try {
-    return readStored(settingsPath).artifactsPrompt !== false;
-  } catch {
-    return true;
-  }
+/** Artifact prompts are enabled by default; only an explicit false disables them. */
+export function isArtifactsPromptEnabled(settingsPath = getPiDeskConfigPath()): boolean {
+  try { return readPiDeskSettings(settingsPath).artifactsPrompt !== false; }
+  catch { return true; }
 }
 
-export function writeArtifactsPromptEnabled(enabled: boolean, settingsPath = getPiWebSettingsPath()): boolean {
-  const stored = readStored(settingsPath);
-  mkdirSync(dirname(settingsPath), { recursive: true });
-  writePrivateFileAtomicSync(settingsPath, JSON.stringify({ ...stored, version: 1, artifactsPrompt: enabled }, null, 2));
+export function writeArtifactsPromptEnabled(enabled: boolean, settingsPath = getPiDeskConfigPath()): boolean {
+  updatePiDeskSettings({ artifactsPrompt: enabled }, settingsPath);
   return isArtifactsPromptEnabled(settingsPath);
-}
-
-/** Merge keys into Pi Web's settings file, leaving every other key as it was. */
-export function updatePiWebSettings(patch: Record<string, unknown>, settingsPath = getPiWebSettingsPath()): void {
-  const stored = readStored(settingsPath);
-  mkdirSync(dirname(settingsPath), { recursive: true });
-  writePrivateFileAtomicSync(settingsPath, JSON.stringify({ ...stored, version: 1, ...patch }, null, 2));
 }

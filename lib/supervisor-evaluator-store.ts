@@ -17,7 +17,7 @@ import { isRecord } from "./is-record.ts";
  * map — so it got a fresh evaluator session with a fresh random id, and the sidebar grew a
  * `Evaluator · blocked` row per block.
  *
- * So the pair is written beside Pi Web's other own state (`<agentDir>/pi-web/`), the same shape as
+ * So the pair is written beside Pi Web's other own state (`<agentDir>/pi-desk/`), the same shape as
  * `lib/allowed-roots.ts`: the memory cache answers the fast path, the file answers the process that
  * lost it. A worker's record names the evaluator's session id and, while it is known, its file, so
  * the next escalation reopens **that transcript** instead of creating one, and the row the reader
@@ -44,7 +44,7 @@ export interface SupervisorEvaluatorRecord {
 export const MAX_SUPERVISOR_EVALUATOR_RECORDS = 200;
 
 export function getSupervisorEvaluatorRecordFile(agentDir = getAgentDir()): string {
-  return join(agentDir, "pi-web", "supervisor-evaluators.json");
+  return join(agentDir, "pi-desk", "supervisor-evaluators.json");
 }
 
 /** A record that names no session is no record at all, and a corrupt file is an empty one. */
@@ -187,7 +187,7 @@ export function supervisorEvaluatorParentIndex(
  * Give every evaluator session its `evaluator` relation, so the sidebar folds the judge under the
  * worker it inspects instead of painting a second top-level row beside it.
  *
- * The pair lives in `<agentDir>/pi-web/supervisor-evaluators.json` (`lib/supervisor-evaluator-store.ts`),
+ * The pair lives in `<agentDir>/pi-desk/supervisor-evaluators.json` (`lib/supervisor-evaluator-store.ts`),
  * not in the evaluator's own JSONL: pi names that file and writes no parent header, so the record is
  * the only place that knows which conversation a judge belongs to. The record is attached, never
  * copied into the row: a worker whose row is not in this list leaves the evaluator a row of its own,

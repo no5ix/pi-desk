@@ -6,8 +6,11 @@ import test, { after } from "node:test";
 import { createJiti } from "jiti";
 
 const originalAgentDir = process.env.PI_CODING_AGENT_DIR;
+const originalConfigPath = process.env.PI_DESK_CONFIG_PATH;
 const testAgentDir = await mkdtemp(join(tmpdir(), "pi-web-subagent-settings-route-"));
 process.env.PI_CODING_AGENT_DIR = testAgentDir;
+const configPath = join(testAgentDir, "pi-desk-conf.json");
+process.env.PI_DESK_CONFIG_PATH = configPath;
 
 const jiti = createJiti(import.meta.url, {
   alias: { "@": process.cwd() },
@@ -17,6 +20,7 @@ const jiti = createJiti(import.meta.url, {
 const { GET, PUT } = await jiti.import("./route.ts");
 
 after(async () => {
+  if (originalConfigPath === undefined) delete process.env.PI_DESK_CONFIG_PATH; else process.env.PI_DESK_CONFIG_PATH = originalConfigPath;
   if (originalAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
   else process.env.PI_CODING_AGENT_DIR = originalAgentDir;
   await rm(testAgentDir, { recursive: true, force: true });
@@ -39,8 +43,8 @@ test("settings route defaults off and persists both switch states", async () => 
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), { enabled: true, maxConcurrent: 10 });
   assert.deepEqual(
-    JSON.parse(await readFile(join(testAgentDir, "agents", "settings.json"), "utf8")),
-    { version: 1, builtInEnabled: true },
+    JSON.parse(await readFile(configPath, "utf8")),
+    { version: 1, subagents: { builtInEnabled: true } },
   );
 
   response = await PUT(request({ enabled: false }));

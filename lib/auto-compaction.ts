@@ -1,12 +1,12 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { dirname, resolve, join } from "node:path";
+import { resolve } from "node:path";
 import { isRecord } from "./is-record.ts";
+import { getPiDeskConfigPath, readPiDeskConfigSync, updatePiDeskConfigSync } from "./pi-desk-config/store.ts";
 export type AutoCompactionPattern = { value: string; source: "learned" | "manual" };
 export type AutoCompactionProject = { label: string; taskPatterns: AutoCompactionPattern[] };
 export type AutoCompactionConfig = { enabled: boolean; contextThreshold: number; learningDurationThresholdMs: number; projects: Record<string, AutoCompactionProject> };
 export const DEFAULT_AUTO_COMPACTION_CONFIG: AutoCompactionConfig = { enabled: true, contextThreshold: 80, learningDurationThresholdMs: 300000, projects: {} };
-export function autoCompactionConfigPath(): string { return join(process.cwd(), "config", "auto-compaction.json"); }
+export function autoCompactionConfigPath(): string { return getPiDeskConfigPath(); }
 export function normalizeTaskText(value: string): string {
   return value.replace(/\r/g, " ").replace(/\s+/g, " ").replace(/^\s*(?:cd\s+[^;&|]+\s*(?:&&|;|\|\|)\s*)+/, "").replace(/\s*\|\s*tee\s+[^;&|]+/g, "").replace(/\s*;\s*echo\s+\$\?\s*$/i, "").trim();
 }
@@ -34,12 +34,13 @@ export function parseAutoCompactionConfig(raw: unknown): AutoCompactionConfig {
     projects };
 }
 export function readAutoCompactionConfig(path = autoCompactionConfigPath()): AutoCompactionConfig {
-  try { return existsSync(path) ? parseAutoCompactionConfig(JSON.parse(readFileSync(path, "utf8"))) : structuredClone(DEFAULT_AUTO_COMPACTION_CONFIG); }
+  try { return parseAutoCompactionConfig(readPiDeskConfigSync(path).autoCompaction); }
   catch { return structuredClone(DEFAULT_AUTO_COMPACTION_CONFIG); }
 }
 export function writeAutoCompactionConfig(config: AutoCompactionConfig, path = autoCompactionConfigPath()): AutoCompactionConfig {
-  const normalized = parseAutoCompactionConfig(config); mkdirSync(dirname(path), { recursive: true });
-  const temporary = `${path}.${process.pid}.tmp`; writeFileSync(temporary, JSON.stringify(normalized, null, 2) + "\n", "utf8"); renameSync(temporary, path); return normalized;
+  const normalized = parseAutoCompactionConfig(config);
+  updatePiDeskConfigSync((root) => { root.autoCompaction = normalized as unknown as Record<string, unknown>; }, path);
+  return normalized;
 }
 const projectIdentityCache = new Map<string, { id: string; label: string }>();
 export function resolveAutoCompactionProjectId(cwd: string): { id: string; label: string } {
@@ -51,13 +52,11 @@ export function resolveAutoCompactionProjectId(cwd: string): { id: string; label
     if (remote) {
       const normalized = remote.replace(/^git@github\.com:/i, "https://github.com/").replace(/^ssh:\/\/git@github\.com\//i, "https://github.com/").replace(/\.git$/i, "").replace(/\/$/, "").toLocaleLowerCase();
       const result = { id: `remote:${normalized}`, label: normalized.split("/").slice(-2).join("/") };
-      projectIdentityCache.set(root, result);
-      return result;
+      projectIdentityCache.set(root, result); return result;
     }
   } catch {}
   const result = { id: `path:${root.replace(/\\/g, "/").toLocaleLowerCase()}`, label: root.split(/[\\/]/).filter(Boolean).at(-1) ?? root };
-  projectIdentityCache.set(root, result);
-  return result;
+  projectIdentityCache.set(root, result); return result;
 }
 export function recordLearnedTaskPattern(cwd: string, command: string, durationMs: number, path = autoCompactionConfigPath()): AutoCompactionConfig {
   const config = readAutoCompactionConfig(path);

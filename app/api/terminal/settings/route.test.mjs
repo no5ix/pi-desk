@@ -6,13 +6,17 @@ import { tmpdir } from "node:os";
 import { createJiti } from "jiti";
 
 const original = process.env.PI_CODING_AGENT_DIR;
+const originalConfigPath = process.env.PI_DESK_CONFIG_PATH;
 const agent = await mkdtemp(join(tmpdir(), "pi-terminal-settings-"));
 process.env.PI_CODING_AGENT_DIR = agent;
-const file = join(agent, "pi-web/settings.json");
+const file = join(agent, "pi-desk-conf.json");
+process.env.PI_DESK_CONFIG_PATH = file;
 const jiti = createJiti(import.meta.url, { tsconfigPaths: true });
 const { GET, PUT } = await jiti.import("./route.ts");
 const { resolveTerminalShell } = await jiti.import("../../../../lib/terminal-settings.ts");
 after(async () => {
+  if (originalConfigPath === undefined) delete process.env.PI_DESK_CONFIG_PATH;
+  else process.env.PI_DESK_CONFIG_PATH = originalConfigPath;
   if (original === undefined) delete process.env.PI_CODING_AGENT_DIR;
   else process.env.PI_CODING_AGENT_DIR = original;
   await rm(agent, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
@@ -26,15 +30,16 @@ test("terminal selection persists, preserves other preferences and resolves the 
   assert.equal(initial.shell, "auto");
   assert.ok(initial.options.length > 0);
   await mkdir(join(agent, "pi-web"), { recursive: true });
-  await writeFile(file, JSON.stringify({ background: "sea", fonts: { ui: "Example" } }));
+  await writeFile(file, JSON.stringify({ version: 1, appearance: { fonts: { ui: "Example" } }, terminal: { shell: "auto" } }));
   for (const option of initial.options) {
     const response = await PUT(request(JSON.stringify({ shell: option.value })));
     assert.equal(response.status, 200);
     assert.equal((await (await GET()).json()).shell, option.value);
     assert.equal(resolveTerminalShell().path, option.value);
     const stored = JSON.parse(await readFile(file, "utf8"));
-    assert.equal(stored.background, "sea");
-    assert.deepEqual(stored.fonts, { ui: "Example" });
+    assert.equal(stored.version, 1);
+    assert.deepEqual(stored.appearance.fonts, { ui: "Example" });
+    assert.equal(stored.terminal.shell, option.value);
   }
   assert.equal((await PUT(request('{"shell":"auto"}'))).status, 200);
   assert.ok(initial.options.some(option => option.value === resolveTerminalShell().path));
@@ -55,7 +60,7 @@ test("untrusted, malformed and unlisted shells cannot change settings", async ()
 });
 
 test("a removed terminal stays visible as unavailable and cannot silently launch another shell", async () => {
-  await writeFile(file, JSON.stringify({ terminalShell: "/missing/terminal", background: "sea" }));
+  await writeFile(file, JSON.stringify({ version: 1, terminal: { shell: "/missing/terminal" }, appearance: { fonts: { ui: "Example" } } }));
   const settings = await (await GET()).json();
   assert.equal(settings.shell, "/missing/terminal");
   assert.equal(settings.unavailable, true);
