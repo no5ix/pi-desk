@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Noto_Sans_Mono } from "next/font/google";
 import { PwaRegistration } from "@/components/PwaRegistration";
+import { PiDeskPreferencesSync } from "@/components/PiDeskPreferencesSync";
 import { THEME_INIT_SCRIPT } from "@/lib/theme";
 import { FONT_INIT_SCRIPT } from "@/lib/font-preferences";
 import { CANCELLATION_GATE_SCRIPT } from "@/lib/cancellation-gate";
@@ -108,6 +109,7 @@ export default function RootLayout({
       <body translate="no" className="notranslate" suppressHydrationWarning>
         {children}
         <PwaRegistration />
+        <PiDeskPreferencesSync />
       </body>
     </html>
   );
