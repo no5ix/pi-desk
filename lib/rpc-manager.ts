@@ -723,6 +723,7 @@ export class AgentSessionWrapper {
   private internalListeners = new Set<EventListener>();
   private activeToolEvents = new Map<string, AgentEvent>();
   private autoCompactionInProgress = false;
+  private autoCompactionAbortController: AbortController | null = null;
   private autoCompactionForegroundStarts = new Map<string, { command: string; name: string; startedAt: number }>();
   private autoCompactionBackgroundTasks = new Map<string, { command: string; name: string; startTime: number }>();
   private autoCompactionSeenBackgroundTasks = new Set<string>();
@@ -1142,6 +1143,7 @@ export class AgentSessionWrapper {
       || this.promptAdmissionInFlight > 0
       || this.inner.isStreaming
       || this.inner.isCompacting
+      || this.autoCompactionInProgress
       || this.inner.isBashRunning
       || sdkIdle === false
       || this.manualCompactionWork.size > 0
@@ -1173,7 +1175,7 @@ export class AgentSessionWrapper {
       streaming: this.inner.isStreaming === true,
       promptRunning: this.pendingPromptCount > 0,
       bashRunning: this.inner.isBashRunning === true,
-      compacting: this.inner.isCompacting === true,
+      compacting: this.inner.isCompacting === true || this.autoCompactionInProgress,
       retrying: this.retrying,
       runningTools: this.activeToolEvents.size,
       awaitingInput: this.isAwaitingInput(),
@@ -1918,14 +1920,28 @@ export class AgentSessionWrapper {
     if (this.inner.isStreaming && !foregroundWaiting) return;
     if (!foregroundWaiting && !backgroundWaiting) return;
 
+    const controller = new AbortController();
+    this.autoCompactionAbortController = controller;
     this.autoCompactionInProgress = true;
+    this.emit({
+      type: "auto_compaction_start",
+      running: this.isRunning(),
+    } as unknown as AgentEvent);
     void this.compactContextWithoutAbortingTask({
       foregroundToolCallIds: new Set(foregroundEntries.map(([id]) => id)),
       matchesTask,
+      signal: controller.signal,
     }).catch((error: unknown) => {
-      console.warn(`[pi-web] automatic idle compaction failed for ${this.sessionId}:`, error instanceof Error ? error.message : error);
+      if (!controller.signal.aborted) {
+        console.warn(`[pi-web] automatic idle compaction failed for ${this.sessionId}:`, error instanceof Error ? error.message : error);
+      }
     }).finally(() => {
+      if (this.autoCompactionAbortController === controller) this.autoCompactionAbortController = null;
       this.autoCompactionInProgress = false;
+      this.emit({
+        type: "auto_compaction_end",
+        running: this.isRunning(),
+      } as unknown as AgentEvent);
     });
   }
 
@@ -1941,6 +1957,7 @@ export class AgentSessionWrapper {
   private async compactContextWithoutAbortingTask(options: {
     foregroundToolCallIds: Set<string>;
     matchesTask: (command: string, name: string) => boolean;
+    signal: AbortSignal;
   }): Promise<void> {
     const session = this.inner as AgentSession;
     const model = session.routedModel?.model ?? session.model;
@@ -1994,9 +2011,9 @@ export class AgentSessionWrapper {
       return foregroundStillRunning || backgroundStillRunning;
     };
 
-    const controller = new AbortController();
-    const auth = await session.modelRuntime.getAuth(model, { signal: controller.signal });
-    controller.signal.throwIfAborted();
+    const signal = options.signal;
+    const auth = await session.modelRuntime.getAuth(model, { signal });
+    signal.throwIfAborted();
     const requestModel = auth?.auth.baseUrl ? { ...model, baseUrl: auth.auth.baseUrl } : model;
     const apiKey = auth?.auth.apiKey ?? await session.agent.getApiKey?.(model.provider);
     const tokensBefore = projection.messages.reduce((total, message) => total + estimateTokens(message), 0);
@@ -2060,7 +2077,7 @@ export class AgentSessionWrapper {
       apiKey,
       providerHeadersToRecord(auth?.auth.headers),
       undefined,
-      controller.signal,
+      signal,
       session.routedModel?.thinkingLevel ?? session.agent.state.thinkingLevel,
       session.agent.streamFunction,
       auth?.env,
@@ -2068,7 +2085,7 @@ export class AgentSessionWrapper {
       undefined,
       this.sessionId,
     );
-    controller.signal.throwIfAborted();
+    signal.throwIfAborted();
     if (!summary.summary.trim() || !taskStillRunning()) return;
 
     const entryId = session.sessionManager.appendCompaction(
@@ -3498,7 +3515,7 @@ export class AgentSessionWrapper {
           streamingMessage: this.inner.agent.state?.streamingMessage,
           isPromptRunning: this.pendingPromptCount > 0,
           isBashRunning: this.inner.isBashRunning,
-          isCompacting: this.inner.isCompacting,
+          isCompacting: this.inner.isCompacting || this.autoCompactionInProgress,
           // What the run is doing and how long it has said nothing: the client shows a
           // stalled run as one, and reconciles from here when it missed the event.
           runLiveness: this.getRunLiveness(),
@@ -3837,7 +3854,8 @@ export class AgentSessionWrapper {
       }
 
       case "abort_compaction": {
-        this.inner.abortCompaction();
+        if (this.autoCompactionAbortController) this.autoCompactionAbortController.abort();
+        else this.inner.abortCompaction();
         return null;
       }
 
