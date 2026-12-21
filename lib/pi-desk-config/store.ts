@@ -170,14 +170,18 @@ const PI_SETTINGS_PROJECTION_KEYS = [
 ] as const;
 
 /** Pi requires its native settings.json; it is a projection of Pi-desk's canonical Pi settings. */
-function syncPiSettingsProjectionSync(config: PiDeskConfig): void {
+export function syncPiSettingsProjectionSync(config: PiDeskConfig): void {
   if (!isRecord(config.pi)) return;
   const path = join(getAgentDir(), "settings.json");
   const current = readLegacyJson(path) ?? {};
   let changed = false;
   const next: Record<string, unknown> = { ...current };
   for (const key of PI_SETTINGS_PROJECTION_KEYS) {
-    if (config.pi[key] === undefined) continue;
+    if (!Object.prototype.hasOwnProperty.call(config.pi, key)) continue;
+    if (config.pi[key] === null) {
+      if (Object.prototype.hasOwnProperty.call(next, key)) { delete next[key]; changed = true; }
+      continue;
+    }
     if (JSON.stringify(current[key]) !== JSON.stringify(config.pi[key])) {
       next[key] = config.pi[key];
       changed = true;
