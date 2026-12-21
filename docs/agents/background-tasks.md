@@ -422,7 +422,16 @@ conversation the user was waiting on. The rule, all of it in the announcer:
    (`noteConversationRunStart`), and that turn's end says the notice (`noteConversationRunSettled`) —
    so in practice the notification lands at the end of the last turn the tasks woke. A task that
    never settles cannot swallow the notice: the cap (`DEFERRED_NOTICE_MAX_WAIT_MS`) says it, on the
-   cap's clock, so the sentence is news when it is said. A bridge released with its conversation
+   cap's clock, so the sentence is news when it is said. **The cap answers a task that will not
+   settle and never a run this conversation is streaming** — measured on 01a29988: the cap tick
+   landed 4 s into a live run that had just started a new build task, the phone buzzed "the task
+   ended at 00:45" mid-stream, and every later run end re-armed a fresh cap (the report "the
+   notification pops out earlier even if the session is still running, and it pops out many times
+   for one running session"). `quietTick` treats a live run as conversation work the cap cannot
+   overrule, and asks two judges: the announcer's own `agent_start` record (`noteConversationRunStart`)
+   and, for a wrapper restored mid-run that never saw that event, the open wrapper's own
+   `isRunning()` answer read off `globalThis.__piSessions` (the `conversationRunning` env probe).
+   A bridge released with its conversation
    drops the notice it was keeping (`releaseConversationCompletion`).
 3. **A turn the extension woke to hand in a result says nothing about itself.** By its default the
    task manager asks the agent for a follow-up turn about a finished task; that turn is the news
@@ -597,7 +606,7 @@ worker's conversation gets is the coordinator's notice (`lib/supervisor-notice.t
 | `lib/background-tasks/notification.test.mjs` | the completion notice is named exactly, and only it; the chat leaves it out and keeps every other custom message |
 | `lib/message-display.test.mjs` + `lib/session-reader.pagination.test.mjs` + `components/ChatWindow.process-details.test.mjs` | the notice **ends the turn it wakes**: the report before it is the turn's answer and never folds, a hidden notice anchors nothing, and an older page reaches back to the notice instead of opening below it |
 | `lib/background-tasks/completion-gate.test.mjs` | the baseline frame, the settlement that wakes a run, a prompt of the conversation winning, the window expiring, a frame that settles nothing, a released conversation, no news lent between conversations, `backgroundTasksObservedIn` outliving the news |
-| `lib/task-completion-server.test.mjs` | the announcer: every channel of one finished run, nothing for an aborted, failed, stale or unnameable run, **a finished background task popping nothing** (kept, quiet window, the wake-up turn's end as the announced end, the merged span), the run that started a task never announced on its own end, the quiet window as a real timer, the cap, the kept notice dropped with a released conversation, one notice per window where background work produces the runs, and `sent.push` answering for the push service (`PushDelivery`) |
+| `lib/task-completion-server.test.mjs` | the announcer: every channel of one finished run, nothing for an aborted, failed, stale or unnameable run, **a finished background task popping nothing** (kept, quiet window, the wake-up turn's end as the announced end, the merged span), the run that started a task never announced on its own end, the quiet window as a real timer, the cap (and **the cap never speaking over a streaming run** — the announcer's record and the restored wrapper's own `isRunning`), the kept notice dropped with a released conversation, one notice per window where background work produces the runs, and `sent.push` answering for the push service (`PushDelivery`) |
 | `lib/task-completion-server.background-notice.test.mjs` | the gate for a conversation with work outstanding: the direct registry read outranks an empty running index, a run that ends with prompts queued in the composer tray is kept, the quiet window announces once the tray drains and the read answers zero, `noteComposerWorkPending` re-arms it, and the run-end checkpoint re-reads the registry before releasing a held notice |
 | `lib/rpc-manager-completion-signals.test.mjs` | the completion signals the wrapper carries to the announcer: a top-level `bg_run`, a `codemode` script that names `bg_run`, and a `ctx_execute` with `background: true` mark the run as background work (a script that names nothing does not), and a run ending with queued prompts carries `composerWorkPending` |
 | `app/api/background-tasks/route.test.mjs` | the HTTP gate: required ids, the four actions, the byte window, 409 with the extension's code |

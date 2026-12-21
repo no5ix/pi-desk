@@ -211,6 +211,16 @@ export interface CompletionAnnounceEnv {
    * finished run and no "waiting for you" push goes out. On is the absence of a record.
    */
   supervisorEnabled: (sessionId: string) => boolean;
+  /**
+   * Whether a run of this conversation is live **right now**, as the open wrapper itself answers
+   * (`isRunning()` on the registry `lib/rpc-manager.ts` keeps on `globalThis.__piSessions`).
+   * The announcer's own `running` set is seeded by `agent_start`, and a wrapper restored
+   * mid-run — a page opened, an idle-swept conversation revived, a start lock handed over —
+   * never saw that event, so its streaming run is invisible to the set. This probe is the
+   * second, live word: `quietTick` treats it as "the conversation is at work" even at the cap.
+   * A conversation this process holds no wrapper for has no run here to announce.
+   */
+  conversationRunning: (sessionId: string) => boolean;
 }
 
 /** At most one "waiting for you" push per session in this window. */
@@ -231,6 +241,14 @@ export const COMPLETION_NOTICE_COOLDOWN_MS = 30_000;
  * says so anyway. A task that never settles (a server a task started and left running) must not
  * swallow the notice for the task the user asked for; ten minutes is longer than any shell command
  * a conversation starts on purpose and shorter than anyone will wait.
+ *
+ * The cap answers exactly one thing: a task that will not settle. It never overrules **a run this
+ * conversation is streaming** — that run's own end is the announcement moment the whole design
+ * waits for, and speaking over it is the report "the notification pops out earlier even if the
+ * session is still running, and it pops out many times for one running session" (measured on
+ * 01a29988: the cap tick landed 4 seconds into a run that had just started a new build task, the
+ * phone buzzed "the task ended at 00:45" mid-stream, and every later run end re-armed a fresh
+ * cap). `quietTick` re-arms the window while a run of the conversation is active, at the cap included.
  */
 export const DEFERRED_NOTICE_MAX_WAIT_MS = 10 * 60_000;
 
@@ -451,6 +469,20 @@ const ENV_DEFAULTS: CompletionAnnounceEnv = {
       // A state file that cannot be read is no reason to silence a finished run: on is the
       // default, and the announcement path swallows nothing that reaches the chat.
       return true;
+    }
+  },
+  conversationRunning: (sessionId) => {
+    // Read by name off `globalThis` (the same seam as the supervision probe): a static import
+    // of `lib/rpc-manager.ts` here would drag the whole session host into this module for one
+    // boolean. Absence of the wrapper is "no run" — the truth for a conversation this process
+    // does not hold, and the safe answer for a wrapper that is being destroyed.
+    const sessions = (globalThis as Record<string, unknown>)["__piSessions"] as
+      | Map<string, { isRunning?: () => boolean }>
+      | undefined;
+    try {
+      return sessions?.get(sessionId)?.isRunning?.() === true;
+    } catch {
+      return false;
     }
   },
 };
@@ -908,16 +940,23 @@ export async function quietTick(
   const env = resolveEnv({ ...held.overrides, ...overrides });
   const now = env.now();
   const freshRunning = await env.backgroundTasksFreshCount(sessionId);
+  // A run of this conversation, live right now: the announcer's own record (`agent_start`'s
+  // noteConversationRunStart) plus the open wrapper's answer for a wrapper restored mid-run.
+  const runActive = store.running.has(sessionId) || env.conversationRunning(sessionId);
   const working =
     Math.max(freshRunning ?? 0, env.backgroundTasksRunning(sessionId)) > 0
-    || store.running.has(sessionId)
+    || runActive
     || held.request.composerWorkPending === true
     // The coordinator's loop is conversation work: the notice waits for the follow-up run it
     // starts, and `DEFERRED_NOTICE_MAX_WAIT_MS` is the cap that never lets a stuck supervisor
     // swallow it.
     || env.supervisionWorkPending(sessionId);
   const atTheCap = now - held.heldSince >= DEFERRED_NOTICE_MAX_WAIT_MS;
-  if (working && !atTheCap) {
+  // The cap answers a task that never settles — never a run this conversation is streaming.
+  // At the cap with a live run, the notice stays armed: that run's end is the announcement
+  // moment (01a29988: the cap spoke a finished task 4s into a run that had just started a new
+  // build task — the notification popped out mid-stream and repeated on every fresh cap).
+  if (working && (!atTheCap || runActive)) {
     armQuiet(sessionId, held.overrides);
     return null;
   }
