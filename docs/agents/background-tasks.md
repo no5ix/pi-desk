@@ -256,7 +256,10 @@ sidebar's running mark. They read an index of the extension's counts, not a task
   five layers under the sidebar, and a row asks for its own conversation. A row with running tasks
   and no live run wears the task glyph in the running green; a live run keeps its spinner.
   The sidebar's **numbers** breathe with the same rule: `.sidebar-scheduled-badge.is-running`
-  (the Tasks row's count of conversations running now) and `.sidebar-project-tree-chip.is-running`
+  (the Tasks row's count of conversations running now — the same live set the row tiers use,
+  `runningConversationIds`: agent runs ∪ tasks in flight, so a conversation waiting on its
+  background tasks is counted exactly as the Tasks page's Running section counts it) and
+  `.sidebar-project-tree-chip.is-running`
   (a project's, the Chats section's, the Archive's) pulse on a 1.6s breath, the app's one promise
   that work is arriving. An unread count never pulses — the movement is the state, and a number
   that breathes with nothing running reads as work that is not there.

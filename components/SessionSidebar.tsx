@@ -2217,7 +2217,7 @@ function SessionSidebarBase({ selectedSessionId, onSelectSession, onNewSession, 
           {t("sidebar.newChat")}
         </button>
 
-        {onOpenTasks && <TasksSidebarRow active={tasksOpen} runningCount={runningSessionIds.size} onOpen={onOpenTasks} />}
+        {onOpenTasks && <TasksSidebarRow active={tasksOpen} runningCount={liveSessionIds.size} onOpen={onOpenTasks} />}
         {onOpenScheduled && <ScheduledSidebarRow active={scheduledOpen} onOpen={onOpenScheduled} />}
         {onOpenResource && <ResourceSidebarRow active={resourceOpen} onOpen={onOpenResource} />}
         {onOpenArtifacts && <ArtifactsSidebarRow active={artifactsOpen} onOpen={onOpenArtifacts} />}
