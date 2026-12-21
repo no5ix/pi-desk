@@ -41,7 +41,13 @@ function restore() {
     })
     .then(({ fonts }) => {
       if (startedAt !== revision) return;
-      publish({ fonts: isFontPreferences(fonts) ? fonts : snapshot().fonts, saving: false, error: null });
+      const cached = snapshot().fonts;
+      if (!isFontPreferences(fonts) && (cached.ui || cached.mono)) {
+        // One-time migration from the old browser-only font preference.
+        setFonts(cached);
+        return;
+      }
+      publish({ fonts: isFontPreferences(fonts) ? fonts : cached, saving: false, error: null });
     })
     .catch(() => { if (startedAt === revision) publish({ ...snapshot(), error: "load" }); });
 }
