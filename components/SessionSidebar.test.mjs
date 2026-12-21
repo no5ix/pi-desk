@@ -105,6 +105,16 @@ test("exposes the polled running-session set to the shell", () => {
   assert.match(source, /onRunningSessionIdsChange\?\.\(runningSessionIds\)/);
 });
 
+test("the Tasks row badge counts live work, including conversations waiting on background tasks", () => {
+  // The Tasks page's Running section counts a conversation whose prompt settled while its
+  // background tasks are still running; the sidebar's Tasks row is the same number. It asks the
+  // sidebar's one live set (agent runs ∪ tasks in flight, `runningConversationIds`) — the set
+  // the row tiers and the project chips already agree on. A raw agent-run count showed `1`
+  // beside a page that said "Running 2".
+  assert.match(source, /<TasksSidebarRow active=\{tasksOpen\} runningCount=\{liveSessionIds\.size\}/);
+  assert.doesNotMatch(source, /runningCount=\{runningSessionIds\.size\} onOpen=\{onOpenTasks\}/);
+});
+
 test("exposes the loaded session catalog to the shell", () => {
   assert.match(source, /onSessionsChange\?: \(sessions: SessionInfo\[\]\) => void/);
   assert.match(source, /onSessionsChange\?\.\(allSessions\)/);
