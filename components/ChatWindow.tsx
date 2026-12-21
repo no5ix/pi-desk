@@ -9,7 +9,7 @@ import { fillContentGaps } from "@/lib/assistant-content";
 import { asBracketedPaste, toTerminalKeyData } from "@/lib/terminal-input";
 import { isHiddenRelation, SIDE_BOUNDARY_MESSAGE_TYPE } from "@/lib/session-family";
 import { EXTENSION_DIALOG_BASE_WIDTH, fitExtensionDialogWidth } from "@/lib/extension-dialog-fit";
-import { countToolCallBlocks, getAssistantErrorMessage, getDisplayableAssistantBlocks, hasAssistantAnswer, isAssistantTruncated, isMessageGroupAnchor, splitFinalAssistantBlocks } from "@/lib/message-display";
+import { countToolCallBlocks, findAnswerChainStart, getAssistantErrorMessage, getDisplayableAssistantBlocks, hasAssistantAnswer, isAssistantTruncated, isMessageGroupAnchor, splitFinalAssistantBlocks } from "@/lib/message-display";
 import { getTurnDurationMs } from "@/lib/turn-duration";
 import { ProcessDetailsContext } from "./process-details-context";
 import { buildComposerHistory } from "@/lib/composer-history";
@@ -2737,12 +2737,27 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
                 const finalAssistant = messages[finalAssistantIdx] as AssistantMessage;
                 const { answerMessage: finalAnswerMessage, processMessage: finalProcessMessage } = getFinalSplit(finalAssistant);
 
+                // The answer a turn shows can be a chain: a written report, the Task Progress
+                // plan round-trip (chrome that renders nothing in the transcript), and a
+                // one-line closer are ONE answer. The report must not fold behind the closer.
+                // Only a turn that shows an answer has a chain: a cut-short turn keeps every
+                // row in the card, where the interrupted reply and its chip row stay visible.
+                const chainStartIdx = finalAnswerMessage
+                  ? findAnswerChainStart(messages, userIdx, finalAssistantIdx)
+                  : finalAssistantIdx;
+
                 const processIndexes: number[] = [];
                 const processToolCounts: number[] = [];
                 let processRefIdx: number | undefined;
                 let revealProcess = false;
 
                 for (let processIdx = userIdx + 1; processIdx <= finalAssistantIdx; processIdx++) {
+                  // The chain only takes rows **before** the final reply. When it is empty
+                  // (chainStart == finalAssistantIdx), the final reply stays in the process
+                  // list as its `finalProcessMessage` — mid-stream a report whose trailing
+                  // plan call has no answer slice left is exactly that, and dropping it
+                  // from the card would drop it from the screen.
+                  if (chainStartIdx < finalAssistantIdx && processIdx >= chainStartIdx) break;
                   const processMessage = messages[processIdx];
                   if (processMessage.role === "custom") {
                     revealProcess ||= Boolean(pendingSearchScroll && pendingSearchScroll.entryId === entryIds[processIdx]);
@@ -2806,6 +2821,11 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
                 }
                 for (let index = foldCount; index < processIndexes.length; index++) {
                   rendered.push(renderProcessView(processIndexes[index], index));
+                }
+                // The answer chain's rows (the report and the invisible plan chrome) render
+                // as themselves, right above the final reply.
+                for (let chainIdx = chainStartIdx; chainIdx < finalAssistantIdx; chainIdx++) {
+                  rendered.push(renderMessage(chainIdx));
                 }
 
                 // Each tool call is stored as its own assistant entry, so the

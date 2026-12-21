@@ -88,3 +88,22 @@ test("a stopped session keeps its Edited files card", () => {
   const composerIndex = source.indexOf("{chatInputElement}");
   assert.ok(tailCardIndex > 0 && tailCardIndex < composerIndex);
 });
+
+test("the Task Progress plan round-trip keeps the turn's report visible", () => {
+  // A report, the plan chrome (update_plan/advance_task call, the pi-desk-task-plan
+  // row, its result), and a one-line closer are ONE answer. The plan rows render
+  // nothing in the transcript, so folding the report behind the closer buried the
+  // text the reader came back for inside a 66-message Process details card.
+  assert.match(
+    source,
+    /const chainStartIdx = finalAnswerMessage\s*\?\s*findAnswerChainStart\(messages, userIdx, finalAssistantIdx\)\s*:\s*finalAssistantIdx;/,
+  );
+  assert.match(source, /if \(chainStartIdx < finalAssistantIdx && processIdx >= chainStartIdx\) break;/);
+  assert.match(
+    source,
+    /for \(let chainIdx = chainStartIdx; chainIdx < finalAssistantIdx; chainIdx\+\+\) \{\s*rendered\.push\(renderMessage\(chainIdx\)\);/,
+  );
+  // The rule itself is pure and tested in lib/message-display.test.mjs.
+  assert.match(messageDisplay, /export const TASK_PLAN_TOOL_NAMES/);
+  assert.match(messageDisplay, /export function findAnswerChainStart\(/);
+});

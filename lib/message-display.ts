@@ -1,4 +1,5 @@
 import type { AgentMessage, AssistantContentBlock, AssistantMessage, ThinkingContent, ToolCallContent } from "./types";
+import { TASK_TRACKER_SESSION_ENTRY_TYPE } from "./task-tracker/plan.ts";
 import { UNPARSED_TOOL_CALL_CUSTOM_TYPE } from "./unparsed-tool-call.ts";
 import { BACKGROUND_TASK_NOTIFICATION_CUSTOM_TYPE } from "./background-tasks/notification.ts";
 import { SUPERVISOR_NOTICE_CUSTOM_TYPE } from "./supervisor-notice.ts";
@@ -207,6 +208,87 @@ export function splitFinalAssistantBlocks(
 
 export function countToolCallBlocks(blocks: AssistantContentBlock[]): number {
   return blocks.filter((block): block is ToolCallContent => block.type === "toolCall").length;
+}
+
+/**
+ * Task Progress's own tools: plan bookkeeping the host shows on the Task Progress
+ * card. A plan round-trip is not the turn's work, and its rows are display chrome,
+ * so they must never split the answer a turn shows.
+ */
+export const TASK_PLAN_TOOL_NAMES: ReadonlySet<string> = new Set([
+  "update_plan",
+  "advance_task",
+  "clear_plan",
+]);
+
+/** True when an assistant reply carries a real answer: text, an image, and no
+ *  tool call other than the host's plan bookkeeping. */
+function isAnswerChainReply(message: AssistantMessage): boolean {
+  let hasAnswer = false;
+  for (const block of message.content ?? []) {
+    if (block.type === "text") {
+      if (block.text.trim().length > 0) hasAnswer = true;
+    } else if (block.type === "image") {
+      hasAnswer = true;
+    } else if (block.type === "toolCall" && !TASK_PLAN_TOOL_NAMES.has(block.toolName)) {
+      return false;
+    }
+  }
+  return hasAnswer;
+}
+
+/**
+ * The first row of the answer a turn shows.
+ *
+ * A turn's answer is not always one reply: an agent can write its report, tick its
+ * Task Progress plan (the `update_plan`/`advance_task` call, the `pi-desk-task-plan`
+ * row, the tool result), and end with a one-line "I'll continue once it reports".
+ * Those plan rows are host chrome — they render nothing in the transcript — and the
+ * report and the closer are one answer. Without the chain the card kept only the
+ * newest reply as the answer and the report the reader came back for sat folded
+ * inside a 66-message Process details card.
+ *
+ * Walks back from the turn's final assistant reply across plan rows only: a plan
+ * tool round-trip (a reply whose tool calls are all plan calls, its plan row, its
+ * result) and a text/image reply with no real tool call. Any real step — a shell
+ * call, its result, a reasoning-only step — ends the chain.
+ */
+export function findAnswerChainStart(
+  messages: AgentMessage[],
+  userIdx: number,
+  finalAssistantIdx: number,
+): number {
+  const planCallIds = new Set<string>();
+  for (let i = userIdx + 1; i <= finalAssistantIdx; i++) {
+    const message = messages[i];
+    if (message.role !== "assistant") continue;
+    for (const block of message.content ?? []) {
+      if (block.type === "toolCall" && TASK_PLAN_TOOL_NAMES.has(block.toolName)) {
+        planCallIds.add(block.toolCallId);
+      }
+    }
+  }
+  let start = finalAssistantIdx;
+  for (let i = finalAssistantIdx - 1; i > userIdx; i--) {
+    const message = messages[i];
+    if (message.role === "custom" && message.customType === TASK_TRACKER_SESSION_ENTRY_TYPE) {
+      start = i;
+      continue;
+    }
+    if (message.role === "toolResult") {
+      if (planCallIds.has(message.toolCallId)) {
+        start = i;
+        continue;
+      }
+      break;
+    }
+    if (message.role === "assistant" && isAnswerChainReply(message)) {
+      start = i;
+      continue;
+    }
+    break;
+  }
+  return start;
 }
 
 /**
