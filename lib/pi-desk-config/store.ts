@@ -27,6 +27,7 @@ export interface PiDeskConfig {
   subagents?: { builtInEnabled?: boolean; disabledBuiltIns?: string[]; maxConcurrent?: number };
   autoCompaction?: Record<string, unknown>;
   models?: Record<string, unknown>;
+  mcp?: { global?: Record<string, unknown> };
   pi?: Record<string, unknown>;
   uiPreferences?: Record<string, unknown>;
   projects?: Record<string, unknown>;
