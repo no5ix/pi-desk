@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { isApiRequestAllowed, hasJsonContentType } from "@/lib/request-security";
 import { readAutoCompactionConfig, resolveAutoCompactionProjectId, writeAutoCompactionConfig, type AutoCompactionPattern } from "@/lib/auto-compaction";
-import { listSessionSummaries } from "@/lib/session-reader";
+import { attachSessionProjectInfo, listSessionSummaries, mergeSessionLists } from "@/lib/session-reader";
+import { getRpcSessionInfos } from "@/lib/runtime-client";
 import { groupByProject } from "@/lib/project-group";
 import { getProjectDisplayNames } from "@/lib/project-display";
 import { errorMessage } from "@/lib/errors";
@@ -14,7 +15,13 @@ export async function GET(req: Request) {
   // Use the same persisted-session catalogue and grouping rule as the sidebar.
   // This keeps the dropdown in sync with every project represented there,
   // rather than only showing projects that already have learned/manual patterns.
-  const projectGroups = groupByProject(await listSessionSummaries());
+  const persistedSessions = await listSessionSummaries();
+  // The sidebar also includes sessions that exist only in the live runtime.
+  // Include those when available so newly opened projects appear immediately.
+  const runtimeSessions = await getRpcSessionInfos()
+    .then(attachSessionProjectInfo)
+    .catch(() => []);
+  const projectGroups = groupByProject(mergeSessionLists(persistedSessions, runtimeSessions));
   const projectRoots = projectGroups.map((group) => group.projectRoot);
   const projectDisplayNames = getProjectDisplayNames(projectRoots);
   const optionsById = new Map<string, { id: string; label: string }>();
