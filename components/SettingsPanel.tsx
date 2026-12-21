@@ -370,8 +370,6 @@ function GeneralSettings({
           <DesktopAppSection />
 
           <ChatsSettingsSection />
-
-          <AutoCompactionSettingsSection cwd={cwd} />
         </div>
       </div>
 
@@ -379,6 +377,8 @@ function GeneralSettings({
       <div className="settings-general-group">
         <h3 className="settings-general-group-title">{t("settings.advancedGroup")}</h3>
         <div className="settings-general-col">
+          <AutoCompactionSettingsSection cwd={cwd} />
+
           <TerminalSettingsSection />
 
           <SupervisorSettingsSection />

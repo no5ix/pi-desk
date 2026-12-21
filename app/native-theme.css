@@ -16042,7 +16042,8 @@ html.native-desktop :is(
   margin-top: 18px;
 }
 
-.settings-general-group-title + .settings-general-columns {
+.settings-general-group-title + .settings-general-columns,
+.settings-general-group-title + .settings-general-col {
   margin-top: 14px;
 }
 
