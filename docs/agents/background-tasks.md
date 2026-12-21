@@ -265,6 +265,12 @@ sidebar's running mark. They read an index of the extension's counts, not a task
   conversation's running set (`allRunning: true`), the same work the disc names. A running turn
   keeps its own Stop, and a running subagent keeps the breathing head: the glyph names what is
   working, and the disc is one button.
+- `getRpcTaskSnapshots()` in `lib/rpc-manager.ts` reads the index for the Tasks page: a conversation
+  whose prompt settled while its tasks are still in flight is reported `running: true` with
+  `activity: { kind: "background" }`, so the page keeps it under Running ("Waiting for background
+  tasks") and never files it in Recent as completed. The wrapper is idle at that moment — the run
+  ended, and the agent's running stream moved on — so the extension's count is the only signal
+  that the job is not finished. Pinned by the case in `lib/rpc-manager-shutdown.test.mjs`.
 
 Because the frames come from the extensions themselves, a task started with `/bg` in pi's own CLI
 moves the disc and the sidebar mark within a frame, with no polling.
