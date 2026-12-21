@@ -1961,9 +1961,19 @@ export class AgentSessionWrapper {
     if (!anchor) return;
 
     const anchorIndex = projection.entries.findIndex((entry) => entry.sourceEntry.id === anchor.sourceEntry.id);
-    if (anchorIndex <= 0) return;
+    const previousCompactionIndex = projection.entries.findIndex((entry) =>
+      entry.sourceEntry.type === "compaction" && entry.messages.length > 0,
+    );
+    const previousCompaction = previousCompactionIndex >= 0
+      ? projection.entries[previousCompactionIndex].sourceEntry
+      : undefined;
+    // Pi carries the prior summary forward separately and only summarizes the
+    // retained conversation tail after that compaction.
+    const boundaryStart = previousCompactionIndex >= 0 ? previousCompactionIndex + 1 : 0;
+    if (anchorIndex <= boundaryStart) return;
     const messagesToSummarize = projection.entries
-      .slice(0, anchorIndex)
+      .slice(boundaryStart, anchorIndex)
+      .filter((entry) => entry.sourceEntry.type !== "compaction")
       .flatMap((entry) => entry.messages.filter((message) => message.role !== "system"));
     if (messagesToSummarize.length === 0) return;
 
@@ -1996,9 +2006,6 @@ export class AgentSessionWrapper {
       written: new Set<string>(),
       edited: new Set<string>(),
     };
-    const previousCompaction = projection.entries.find((entry) =>
-      entry.sourceEntry.type === "compaction" && entry.messages.length > 0,
-    )?.sourceEntry;
     if (previousCompaction?.type === "compaction" && !previousCompaction.fromHook && previousCompaction.details) {
       const details = previousCompaction.details as { readFiles?: unknown; modifiedFiles?: unknown };
       if (Array.isArray(details.readFiles)) {
@@ -2042,7 +2049,7 @@ export class AgentSessionWrapper {
       turnPrefixMessages: [],
       isSplitTurn: false,
       tokensBefore,
-      previousSummary: undefined,
+      previousSummary: previousCompaction?.type === "compaction" ? previousCompaction.summary : undefined,
       fileOps,
       settings: session.settingsManager.getCompactionSettings(model),
     };
