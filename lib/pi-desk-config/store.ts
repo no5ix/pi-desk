@@ -160,11 +160,11 @@ function importLegacyStores(config: PiDeskConfig, configPath: string): void {
       config.pi = pi;
       changed = true;
     }
-    const supervisor: Record<string, unknown> = {};
+    const supervisor: NonNullable<PiDeskConfig["supervisor"]> = {};
     if (isRecord(piSettings.supervisorTimeouts)) supervisor.timeouts = piSettings.supervisorTimeouts;
     if (isRecord(piSettings.supervisorTestMode)) supervisor.test = piSettings.supervisorTestMode;
     if (Object.keys(supervisor).length > 0) {
-      const current = isRecord(config.supervisor) ? { ...config.supervisor } : {};
+      const current: NonNullable<PiDeskConfig["supervisor"]> = isRecord(config.supervisor) ? { ...config.supervisor } : {};
       let supervisorChanged = false;
       for (const key of ["timeouts", "test"] as const) {
         if (current[key] === undefined && supervisor[key] !== undefined) {
