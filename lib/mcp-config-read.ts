@@ -3,6 +3,7 @@ import { existingBrokeredFile, materializeBrokeredFile } from "./sandbox/agent-f
 import { dirname, join } from "node:path";
 import { writePrivateFileAtomicSync } from "./atomic-file.ts";
 import { readCanonicalMcpConfig, writeCanonicalMcpConfig } from "./pi-desk-config/mcp.ts";
+import { stripJsonComments } from "./jsonc";
 import { CONFIG_DIR_NAME, type McpServerConfig } from "@earendil-works/pi-coding-agent";
 import type {
   CodemodeSandboxStatus,
@@ -101,7 +102,7 @@ export function globalMcpConfigPath(agentDir: string): string {
     } catch {}
   } else if (existsSync(nativePath)) {
     try {
-      const parsed: unknown = JSON.parse(readFileSync(nativePath, "utf8").replace(/^\uFEFF/, ""));
+      const parsed: unknown = JSON.parse(stripJsonComments(readFileSync(nativePath, "utf8").replace(/^\uFEFF/, "")));
       if (isRecord(parsed)) writeCanonicalMcpConfig("global", parsed);
     } catch {}
   }
@@ -277,7 +278,7 @@ export function locateProjectMcpConfig(cwd: string, allowedRoots: Set<string>): 
     } catch {}
   } else {
     try {
-      const parsed: unknown = JSON.parse(readFileSync(realPath, "utf8").replace(/^\uFEFF/, ""));
+      const parsed: unknown = JSON.parse(stripJsonComments(readFileSync(realPath, "utf8").replace(/^\uFEFF/, "")));
       if (isRecord(parsed)) writeCanonicalMcpConfig("project", parsed, cwd);
     } catch {}
   }
