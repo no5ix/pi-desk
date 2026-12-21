@@ -13,6 +13,7 @@ import "./settings.css";
 // equal-specificity rules win the cascade. See app/native-theme.css.
 import "./native-theme.css";
 import { PRODUCT_NAME } from "@/lib/branding";
+import { readPiDeskConfigSync } from "@/lib/pi-desk-config/store.ts";
 
 const CUSTOM_CSS_ACTIVATE_SCRIPT = `(function(){var l=document.querySelector("link[data-custom-css]");if(!l)return;var a=function(){l.media="all"};l.addEventListener("load",a);l.addEventListener("error",a);if(l.sheet)a()})();`;
 
@@ -53,6 +54,8 @@ export const metadata: Metadata = {
   },
 };
 
+export const dynamic = "force-dynamic";
+
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
@@ -69,6 +72,9 @@ export default function RootLayout({
 }: {
   children: React.ReactNode;
 }) {
+  const preferences = readPiDeskConfigSync().uiPreferences ?? {};
+  const preferencesJson = JSON.stringify(preferences).replace(/</g, "\\u003c");
+  const preferencesInitScript = `(function(){try{var p=${preferencesJson};Object.keys(p).forEach(function(k){if(typeof p[k]==="string")localStorage.setItem(k,p[k])})}catch(e){}})();`;
   return (
     <html lang="en" translate="no" className={`${notoSansMono.variable} notranslate`} suppressHydrationWarning>
       <head>
@@ -84,6 +90,7 @@ export default function RootLayout({
         {/* eslint-disable-next-line @next/next/no-css-tags */}
         <link rel="stylesheet" href="/api/custom-css" media="print" data-custom-css="" suppressHydrationWarning />
         <script dangerouslySetInnerHTML={{ __html: CUSTOM_CSS_ACTIVATE_SCRIPT }} />
+        <script dangerouslySetInnerHTML={{ __html: preferencesInitScript }} />
         <script dangerouslySetInnerHTML={{ __html: FONT_INIT_SCRIPT }} />
         {/* Monaco's cancellations are taken out of the rejection chain before the dev
             overlay's own listener runs: the overlay forwards every rejection it is
