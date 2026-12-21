@@ -6,7 +6,7 @@
 // the open fd, and unlinks the path; the worker (runtime/start.mjs) parses the payload into
 // globalThis.__piDeskBrokeredAgentFiles and closes the fd, so no child process can inherit it.
 //
-// The brokered copies live under <agentDir>/pi-desk/sandbox-broker/: the TRUSTED LAUNCHER
+// The brokered copies live under <agentDir>/pi-web/sandbox-broker/: the TRUSTED LAUNCHER
 // writes them at spawn, outside the sandbox, from the same snapshot it brokers over the fd
 // (lib/sandbox/launch.mjs materializeBrokerSnapshotFiles). The worker profile allows READING
 // that directory and denies every write (create/data/unlink), so a sandboxed process can load
