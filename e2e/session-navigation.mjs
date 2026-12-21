@@ -242,6 +242,25 @@ export async function checkSessionNavigation({ browser, base, artifacts, a, b, a
     await expectShows(page, b.id);
     console.log("PASS: browser Back/Forward opens the conversation the URL names");
 
+    // The project row's “+” from inside a session must open a new conversation
+    // of that project at once. The URL → state sync once read the stale
+    // `?session=` in the commit between handleNewSession clearing the selection
+    // and the `?cwd=` replace landing, reopened the conversation the click had
+    // left, and the “+” appeared to do nothing: measured `?cwd=` URL, the old
+    // transcript on screen, and the session re-selected behind the click.
+    await page.goto(`${base}/?session=${a.id}`, { waitUntil: "domcontentloaded" });
+    await expectShows(page, a.id);
+    const projectRow = page.locator(".sidebar-project-tree-row").first();
+    await projectRow.hover();
+    await projectRow.locator(".sidebar-project-tree-action").first().click();
+    await page.waitForFunction(() => {
+      const params = new URLSearchParams(location.search);
+      return params.get("session") === null && params.get("cwd") !== null;
+    });
+    assert.equal(await content[a.id](page).count(), 0, "the project + must clear the conversation it left");
+    await page.locator("textarea").first().waitFor({ state: "visible" });
+    console.log("PASS: the project row's + opens a new conversation from inside a session");
+
     assert.deepEqual(errors, [], "browser errors while opening sessions in tabs");
     await context.tracing.stop();
   } catch (error) {

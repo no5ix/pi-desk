@@ -448,6 +448,35 @@ export function AppShell() {
   // must not change when a page opens.
   const pageOpenRef = useRef(pageOpen);
   pageOpenRef.current = pageOpen;
+  // A shell-driven `router.replace` lands in a transition commit **later** than
+  // the state it belongs to. The URL→state effect below (keyed on searchParams)
+  // must not read the address bar in that window: between the two commits the URL
+  // still names the session the page has just left. Measured on the project row's
+  // “+”: handleNewSession cleared the selection, the effect saw the stale
+  // `?session=` before the `?cwd=` write landed, and handleOpenSession(isRestore)
+  // reopened the old conversation — the “+” appeared to do nothing. Every shell URL
+  // write marks itself in flight; any searchParams commit releases the flag; while
+  // it is set the effect follows only navigation the shell did not write
+  // (Back/Forward, a pasted link). Declared before every replace site so the
+  // callbacks can name it.
+  const urlWritePendingRef = useRef(false);
+  const replaceUrl = useCallback((url: string) => {
+    const path = window.location.pathname;
+    const target = url.startsWith("?")
+      ? `${path}${url}`
+      : url.startsWith("/")
+        ? url
+        : `${path}?${url}`;
+    // A write to the URL the address bar already carries lands no searchParams
+    // commit, so it must never arm the in-flight flag — a flag with no landing
+    // commit would mute the URL→state effect for the rest of the page's life.
+    if (target === `${path}${window.location.search}`) return;
+    urlWritePendingRef.current = true;
+    router.replace(url, { scroll: false });
+  }, [router]);
+  useEffect(() => {
+    urlWritePendingRef.current = false;
+  }, [searchParams]);
   const [explorerUploadBusy, setExplorerUploadBusy] = useState(false);
   const fileExplorerRef = useRef<FileExplorerHandle>(null);
   // Overlay-style scrollbar: the file list's thumb is painted only while the tree is moving,
@@ -1919,10 +1948,10 @@ export function AppShell() {
           setFileTreeOpen(true);
           setRightPanelOpen(true);
           const nextSearch = stripFileListParam(window.location.search);
-          router.replace(nextSearch ? `${window.location.pathname}${nextSearch}` : window.location.pathname, { scroll: false });
+          replaceUrl(nextSearch ? `${window.location.pathname}${nextSearch}` : window.location.pathname);
         }
         if (!new URLSearchParams(window.location.search).get("cwd")) {
-          router.replace(`?cwd=${encodeURIComponent(data.cwd)}`, { scroll: false });
+          replaceUrl(`?cwd=${encodeURIComponent(data.cwd)}`);
         }
       })
       .catch((error: unknown) => {
@@ -1932,7 +1961,7 @@ export function AppShell() {
       });
 
     return () => controller.abort();
-  }, [initialNavigation, router]);
+  }, [initialNavigation, replaceUrl]);
 
   // Restore the workspace's last open session after switching to it. Called
   // from handleCwdChange once the outgoing context has been reset. The session
@@ -1974,7 +2003,7 @@ export function AppShell() {
       // sessions load. That fills the chat but must not switch the visible page.
       if (!pageOpenRef.current) {
         if (new URLSearchParams(window.location.search).get("session") !== s.id) {
-          router.replace(`?session=${encodeURIComponent(s.id)}`, { scroll: false });
+          replaceUrl(`?session=${encodeURIComponent(s.id)}`);
         }
       }
     };
@@ -1990,7 +2019,7 @@ export function AppShell() {
       .catch(() => {
         // Network hiccup: keep the remembered session for a later retry.
       });
-  }, [router, sessionCatalog]);
+  }, [replaceUrl, sessionCatalog]);
 
   const handleCwdChange = useCallback((
     cwd: string | null,
@@ -2071,9 +2100,9 @@ export function AppShell() {
     // direct Scheduled / Artifacts URL. There is no explicit navigation away
     // from that page yet, so retain the URL that made it visible.
     if (!pageOpenRef.current) {
-      router.replace(typeof window !== "undefined" ? window.location.pathname : "/", { scroll: false });
+      replaceUrl(typeof window !== "undefined" ? window.location.pathname : "/");
     }
-  }, [activeCwd, invalidateWorkspaceRestore, newSessionCwd, router, selectedSession, restoreWorkspaceContext]);
+  }, [activeCwd, invalidateWorkspaceRestore, newSessionCwd, replaceUrl, selectedSession, restoreWorkspaceContext]);
 
   const handleSelectSession = useCallback((session: SessionInfo, isRestore = false, entryId?: string, blockIndex?: number) => {
     // Picking a session means leaving Scheduled / Artifacts; a cold-start restore must not.
@@ -2142,9 +2171,9 @@ export function AppShell() {
     if (isRestore && pageOpenRef.current) {
       // A cold-start restore behind the Scheduled / Artifacts page leaves `?view=` alone.
     } else if (!isRestore || new URLSearchParams(window.location.search).get("session") !== session.id) {
-      router.replace(`?session=${encodeURIComponent(session.id)}`, { scroll: false });
+      replaceUrl(`?session=${encodeURIComponent(session.id)}`);
     }
-  }, [activeCwd, chatWorkspaceCwd, invalidateWorkspaceRestore, router, isMobile, newSessionCwd, selectedSession]);
+  }, [activeCwd, chatWorkspaceCwd, invalidateWorkspaceRestore, replaceUrl, isMobile, newSessionCwd, selectedSession]);
 
   const handleNewSession = useCallback((
     sessionId: string,
@@ -2183,8 +2212,8 @@ export function AppShell() {
     // A chat is a conversation, and the panel is not one of its parts: a new chat
     // leaves the panel's tabs, folder, file list and open state where they are.
     if (isMobile) setSidebarOpen(false);
-    router.replace(`?cwd=${encodeURIComponent(cwd)}`, { scroll: false });
-  }, [chatWorkspaceCwd, invalidateWorkspaceRestore, router, isMobile, newSessionWorkspaceKind]);
+    replaceUrl(`?cwd=${encodeURIComponent(cwd)}`);
+  }, [chatWorkspaceCwd, invalidateWorkspaceRestore, replaceUrl, isMobile, newSessionWorkspaceKind]);
 
   // The sidebar's project roots, kept for the shell's own pickers. The list is
   // compared by content and the previous array is returned when nothing moved,
@@ -2421,7 +2450,10 @@ export function AppShell() {
   // tap Back — the URL names the parent session, the transcript on screen is the
   // subagent's, and the parent's report reads as "no report in this session").
   // When the URL names a conversation the page is not showing, follow it. Mount is
-  // initialNavigation's job; our own replaces find `selectedSession` already there.
+  // initialNavigation's job; our own replaces find `selectedSession` already there,
+  // and a replace still in flight is skipped by the flag above (the shell's own
+  // write is not news; the URL in that window names the conversation the page has
+  // already left).
   const urlSessionId = searchParams?.get("session") ?? null;
   const urlSessionSyncRef = useRef(true);
   useEffect(() => {
@@ -2429,6 +2461,7 @@ export function AppShell() {
       urlSessionSyncRef.current = false;
       return;
     }
+    if (urlWritePendingRef.current) return; // the shell is mid-write; the URL is the old news
     if (!urlSessionId) return;
     if (selectedSession?.id === urlSessionId) return;
     // isRestore: the URL already names the conversation (the reader arrived by
@@ -2442,9 +2475,9 @@ export function AppShell() {
     if (isMobile) setSidebarOpen(false);
     // Skip the replace when the URL already says so (see handleSelectSession).
     if (new URLSearchParams(window.location.search).get("view") !== view) {
-      router.replace(`?view=${view}`, { scroll: false });
+      replaceUrl(`?view=${view}`);
     }
-  }, [isMobile, router]);
+  }, [isMobile, replaceUrl]);
   const handleOpenTasks = useCallback(() => openWorkspaceView("tasks"), [openWorkspaceView]);
   // The task the Scheduled page opens on; null opens its list. Bumped per open so
   // picking the same task again from the Tasks calendar still remounts on it.
@@ -2515,8 +2548,8 @@ export function AppShell() {
     setNewSessionCwd(null);
     setSelectedSession(session);
     hydrateSelectedSession(session.id);
-    router.replace(`?session=${encodeURIComponent(session.id)}`, { scroll: false });
-  }, [invalidateWorkspaceRestore, router, hydrateSelectedSession]);
+    replaceUrl(`?session=${encodeURIComponent(session.id)}`);
+  }, [invalidateWorkspaceRestore, replaceUrl, hydrateSelectedSession]);
 
   const deliverSessionNotification = useCallback(({
     targetSession,
@@ -2673,8 +2706,8 @@ export function AppShell() {
       transient: false,
     }));
     hydrateSelectedSession(newSessionId);
-    router.replace(`?session=${encodeURIComponent(newSessionId)}`, { scroll: false });
-  }, [invalidateWorkspaceRestore, router, hydrateSelectedSession]);
+    replaceUrl(`?session=${encodeURIComponent(newSessionId)}`);
+  }, [invalidateWorkspaceRestore, replaceUrl, hydrateSelectedSession]);
 
   // The Artifacts page's "continue in new chat": like the quote flow, a fork at
   // the artifact's entry that sends the prompt once it opens. The source may
@@ -2725,9 +2758,9 @@ export function AppShell() {
       setSystemTools(null);
       setSystemInfoLoading(false);
       setActiveTopPanel(null);
-      router.replace(cwd ? `?cwd=${encodeURIComponent(cwd)}` : (typeof window !== "undefined" ? window.location.pathname : "/"), { scroll: false });
+      replaceUrl(cwd ? `?cwd=${encodeURIComponent(cwd)}` : (typeof window !== "undefined" ? window.location.pathname : "/"));
     }
-  }, [invalidateWorkspaceRestore, isChatWorkspaceActive, selectedSession, router]);
+  }, [invalidateWorkspaceRestore, isChatWorkspaceActive, selectedSession, replaceUrl]);
 
   const handleOpenFile = useCallback((
     filePath: string,

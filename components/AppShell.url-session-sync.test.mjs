@@ -30,3 +30,31 @@ test("Back does not re-write the URL it arrived on", () => {
   assert.match(source, /handleSelectSession\(catalogued, isRestore, entryId\);/);
   assert.match(source, /handleSelectSession\(data\.info, isRestore, entryId\);/);
 });
+
+test("the URL → state effect ignores the shell's own replace in flight", () => {
+  // handleNewSession clears the selection and then replaces the URL, and the
+  // replace lands in a transition commit later than the state. In that window
+  // the address bar names the session the page has just left, and the effect
+  // reopening it is the project row's "+" that appeared to do nothing (the new
+  // composer unmounted under the old conversation). Every shell URL write arms
+  // the in-flight flag; any searchParams commit releases it; while armed, the
+  // effect follows only navigation the shell did not write.
+  assert.match(source, /const urlWritePendingRef = useRef\(false\);/);
+  assert.match(source, /urlWritePendingRef\.current = true;/);
+  assert.match(source, /if \(urlWritePendingRef\.current\) return;/);
+  assert.match(source, /useEffect\(\(\) => \{\s*urlWritePendingRef\.current = false;\s*\}, \[searchParams\]\);/);
+  // The flag release is declared before the URL → state effect so the same
+  // commit releases the flag first and only then follows the URL.
+  assert.ok(
+    source.indexOf("urlWritePendingRef.current = false;") < source.indexOf("const urlSessionId = searchParams"),
+    "the release effect must run before the URL → state effect",
+  );
+  // A write to the URL the address bar already carries lands no searchParams
+  // commit, so it must never arm the flag: a flag with no landing commit would
+  // mute the URL → state effect for the rest of the page's life.
+  assert.match(source, /const replaceUrl = useCallback\(\(url: string\) =>/);
+  assert.match(source, /if \(target === `\$\{path\}\$\{window\.location\.search\}`\) return;/);
+  // Every shell URL write goes through the helper, not a bare router.replace.
+  const bareWrites = source.split("\n").filter((line) => /router\.replace\(/.test(line) && !line.includes("url, { scroll: false })") && !line.trimStart().startsWith("//"));
+  assert.deepEqual(bareWrites, [], `router.replace calls must go through replaceUrl: ${bareWrites.join(" | ")}`);
+});
