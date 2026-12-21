@@ -5,6 +5,7 @@ import lockfile from "proper-lockfile";
 import { replaceFileAtomicSync } from "./atomic-file.ts";
 import { isRecord } from "./is-record.ts";
 import { errorMessage } from "./errors.ts";
+import { readPiDeskConfigSync, syncPiSettingsProjectionSync, updatePiDeskConfigSync } from "./pi-desk-config/store.ts";
 
 // Locked read-modify-write of the global `settings.json` for the keys pi's
 // SettingsManager has no setter for (`defaultTools`). The lock is the one
@@ -52,10 +53,19 @@ export async function readGlobalSettings<T>(
   settingsPath: string,
   read: (settings: Record<string, unknown>) => T,
 ): Promise<T> {
-  if (!existsSync(settingsPath)) return read({});
+  const pi = readPiDeskConfigSync().pi ?? {};
+  const applyCanonical = (settings: Record<string, unknown>) => {
+    for (const key of ["defaultTools", "codemode"] as const) {
+      if (!Object.prototype.hasOwnProperty.call(pi, key)) continue;
+      if (pi[key] === null) delete settings[key];
+      else settings[key] = pi[key];
+    }
+    return read(settings);
+  };
+  if (!existsSync(settingsPath)) return applyCanonical({});
   const release = await lockfile.lock(settingsPath, { realpath: false, retries: 10 });
   try {
-    return read(parseSettings(settingsPath));
+    return applyCanonical(parseSettings(settingsPath));
   } finally {
     await release();
   }
@@ -76,12 +86,31 @@ export async function updateGlobalSettings<T>(
     if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
   }
   const release = await lockfile.lock(settingsPath, { realpath: false, retries: 10 });
+  let result: T;
+  let canonicalValues: { defaultTools: unknown; codemode: unknown };
   try {
     const settings = parseSettings(settingsPath);
-    const result = update(settings);
+    // Pi-desk is canonical; project only its owned keys into the Pi-native file.
+    const pi = readPiDeskConfigSync().pi ?? {};
+    for (const key of ["defaultTools", "codemode"] as const) {
+      if (!Object.prototype.hasOwnProperty.call(pi, key)) continue;
+      if (pi[key] === null) delete settings[key];
+      else settings[key] = pi[key];
+    }
+    result = update(settings);
+    canonicalValues = {
+      defaultTools: settings.defaultTools ?? null,
+      codemode: settings.codemode ?? null,
+    };
     replaceFileAtomicSync(settingsPath, JSON.stringify(settings, null, 2), { mode: 0o600 });
-    return result;
   } finally {
     await release();
   }
+  updatePiDeskConfigSync((config) => {
+    config.pi = { ...config.pi, ...canonicalValues };
+  });
+  // The preceding read-modify-write first preserves the rest of settings.json;
+  // this final read projects the newly canonical values back to Pi.
+  syncPiSettingsProjectionSync(readPiDeskConfigSync());
+  return result;
 }
