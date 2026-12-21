@@ -1,4 +1,4 @@
-import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readFileSync, readSync, realpathSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync } from "node:fs";
 import { existingBrokeredFile, materializeBrokeredFile } from "./sandbox/agent-files.ts";
 import { dirname, join } from "node:path";
 import { writePrivateFileAtomicSync } from "./atomic-file.ts";
