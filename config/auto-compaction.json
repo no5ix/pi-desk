@@ -2,5 +2,15 @@
   "enabled": true,
   "contextThreshold": 80,
   "learningDurationThresholdMs": 300000,
-  "projects": {}
+  "projects": {
+    "remote:https://github.com/no5ix/sadoyo": {
+      "label": "https://github.com/no5ix/sadoyo",
+      "taskPatterns": [
+        {
+          "value": "build.sh",
+          "source": "manual"
+        }
+      ]
+    }
+  }
 }
