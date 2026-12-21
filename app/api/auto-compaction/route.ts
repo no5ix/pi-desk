@@ -1,0 +1,31 @@
+import { NextResponse } from "next/server";
+import { isApiRequestAllowed, hasJsonContentType } from "@/lib/request-security";
+import { readAutoCompactionConfig, resolveAutoCompactionProjectId, writeAutoCompactionConfig, type AutoCompactionPattern } from "@/lib/auto-compaction";
+import { errorMessage } from "@/lib/errors";
+export const dynamic = "force-dynamic";
+export async function GET(req: Request) {
+  const cwd = new URL(req.url).searchParams.get("cwd") ?? process.cwd();
+  const config = readAutoCompactionConfig(); const currentProject = resolveAutoCompactionProjectId(cwd);
+  const projectOptions = Object.entries(config.projects).map(([id, project]) => ({ id, label: project.label }));
+  if (!projectOptions.some((item) => item.id === currentProject.id)) projectOptions.unshift(currentProject);
+  return NextResponse.json({ ...config, currentProject, projectOptions });
+}
+export async function PUT(req: Request) {
+  if (!isApiRequestAllowed(req)) return NextResponse.json({ error: "Untrusted API request" }, { status: 403 });
+  if (!hasJsonContentType(req)) return NextResponse.json({ error: "Content-Type must be application/json" }, { status: 415 });
+  try {
+    const body: unknown = await req.json(); if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error("Expected an object");
+    const patch = body as Record<string, unknown>; const config = readAutoCompactionConfig();
+    if ("enabled" in patch) { if (typeof patch.enabled !== "boolean") throw new Error("enabled must be a boolean"); config.enabled = patch.enabled; }
+    if ("contextThreshold" in patch) { if (typeof patch.contextThreshold !== "number" || !Number.isFinite(patch.contextThreshold) || patch.contextThreshold < 1 || patch.contextThreshold > 100) throw new Error("contextThreshold must be between 1 and 100"); config.contextThreshold = patch.contextThreshold; }
+    if ("learningDurationThresholdMs" in patch) { if (typeof patch.learningDurationThresholdMs !== "number" || !Number.isFinite(patch.learningDurationThresholdMs) || patch.learningDurationThresholdMs < 1000) throw new Error("learningDurationThresholdMs must be at least 1000"); config.learningDurationThresholdMs = Math.round(patch.learningDurationThresholdMs); }
+    if ("projectId" in patch || "taskPatterns" in patch) {
+      if (typeof patch.projectId !== "string" || !patch.projectId.trim() || !Array.isArray(patch.taskPatterns)) throw new Error("projectId and taskPatterns are required");
+      if (patch.taskPatterns.length > 100 || patch.taskPatterns.some((item) => !item || typeof item !== "object" || typeof (item as AutoCompactionPattern).value !== "string" || !["manual", "learned"].includes((item as AutoCompactionPattern).source))) throw new Error("Invalid taskPatterns");
+      const project = config.projects[patch.projectId] ?? { label: patch.projectId.replace(/^(remote:|path:)/, ""), taskPatterns: [] };
+      project.taskPatterns = (patch.taskPatterns as AutoCompactionPattern[]).map((item) => ({ value: item.value.trim(), source: item.source })).filter((item) => item.value);
+      config.projects[patch.projectId] = project;
+    }
+    return NextResponse.json(writeAutoCompactionConfig(config));
+  } catch (error) { return NextResponse.json({ error: errorMessage(error) }, { status: 400 }); }
+}

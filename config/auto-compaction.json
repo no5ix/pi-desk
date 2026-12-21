@@ -1,0 +1,6 @@
+{
+  "enabled": true,
+  "contextThreshold": 80,
+  "learningDurationThresholdMs": 300000,
+  "projects": {}
+}

@@ -46,6 +46,7 @@ import { SafariNotificationSection } from "./SafariNotificationSection";
 import { RelaySection } from "./RelaySection";
 import { NetworkProxySection } from "./NetworkProxySection";
 import { ChatsSettingsSection } from "./ChatsSettingsSection";
+import { AutoCompactionSettingsSection } from "./AutoCompactionSettingsSection";
 import { AppearanceSettings } from "./AppearanceSettings";
 import { TerminalSettingsSection } from "./TerminalSettingsSection";
 import { SupervisorSettingsSection } from "./SupervisorSettingsSection";
@@ -367,6 +368,8 @@ function GeneralSettings({
           <DesktopAppSection />
 
           <ChatsSettingsSection />
+
+          <AutoCompactionSettingsSection cwd={cwd} />
         </div>
       </div>
 

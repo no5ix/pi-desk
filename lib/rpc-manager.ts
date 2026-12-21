@@ -41,6 +41,7 @@ import type { SupervisorEvaluatorSettle } from "./supervisor-evaluator-run.ts";
 import { conversationSupervisorEnabled } from "./session-ui-state-shared";
 import { readSessionUiState } from "./session-ui-state";
 import { backgroundTasksRunningCount } from "./background-tasks/running-index";
+import { matchesTaskPattern, readAutoCompactionConfig, recordLearnedTaskPattern, resolveAutoCompactionProjectId } from "./auto-compaction";
 import {
   agentRunPhase,
   decideAgentRunStall,
@@ -720,6 +721,10 @@ export class AgentSessionWrapper {
    */
   private internalListeners = new Set<EventListener>();
   private activeToolEvents = new Map<string, AgentEvent>();
+  private autoCompactionInProgress = false;
+  private autoCompactionForegroundStarts = new Map<string, { command: string; name: string; startedAt: number }>();
+  private autoCompactionBackgroundTasks = new Map<string, { command: string; name: string; startTime: number }>();
+  private autoCompactionSeenBackgroundTasks = new Set<string>();
   private pendingUiResponses = new Map<string, PendingUiResponse>();
   private pendingUiRequests = new Map<string, AgentEvent>();
   private activeCustomUis = new Map<string, ActiveCustomUi>();
@@ -941,6 +946,8 @@ export class AgentSessionWrapper {
     options: AgentSessionWrapperOptions = {},
   ) {
     this.inner = inner;
+    // Pi Desk owns the task-aware compaction gate, not the SDK context-only trigger.
+    this.inner.autoCompactionEnabled = false;
     this.exactSystemPrompt = options.exactSystemPrompt;
     this.policy = deriveSessionPolicy({
       chatOnly: options.chatOnly,
@@ -1001,7 +1008,9 @@ export class AgentSessionWrapper {
     // snapshot while nothing is subscribed — so attaching it for every live session is cheap,
     // and the header's badge can count running tasks without the panel ever being opened.
     if (this.backgroundTasksEventBus) {
-      attachBackgroundTasksBridge(this.sessionId, this.cwd, this.backgroundTasksEventBus);
+      const bridge = attachBackgroundTasksBridge(this.sessionId, this.cwd, this.backgroundTasksEventBus);
+      bridge.client.onCounts(() => { void this.refreshAutoCompactionBackgroundTasks(); });
+      bridge.client.onChanges(() => { void this.refreshAutoCompactionBackgroundTasks(); });
     }
 
     // An extension's ctx.compact() calls the public SDK method, and its onComplete may
@@ -1751,6 +1760,7 @@ export class AgentSessionWrapper {
         notifyRunningChange();
       }
       this.trackActiveToolEvent(event);
+      this.checkAutomaticIdleCompaction();
       // Cancel the compaction the guard predicted, before the page is told it started.
       if (event.type === "compaction_start") this.cancelPredictedPostRunCompaction(event);
       // The run started a background task of its own: the announcer is told, because a run that
@@ -1852,7 +1862,14 @@ export class AgentSessionWrapper {
     if (typeof toolCallId !== "string" || isNestedToolExecutionEvent(event)) return;
     if (event.type === "tool_execution_start" || event.type === "tool_execution_update") {
       this.activeToolEvents.set(toolCallId, event);
+      if (event.type === "tool_execution_start") {
+        const args = event.args as { command?: unknown } | undefined;
+        if (typeof args?.command === "string" && args.command.trim()) this.autoCompactionForegroundStarts.set(toolCallId, { command: args.command, name: typeof event.toolName === "string" ? event.toolName : "", startedAt: Date.now() });
+      }
     } else if (event.type === "tool_execution_end") {
+      const started = this.autoCompactionForegroundStarts.get(toolCallId);
+      this.autoCompactionForegroundStarts.delete(toolCallId);
+      if (started) recordLearnedTaskPattern(this.cwd, started.command, Date.now() - started.startedAt);
       this.activeToolEvents.delete(toolCallId);
       const nestedPrefix = `${toolCallId}/`;
       for (const id of this.activeToolEvents.keys()) {
@@ -1861,6 +1878,56 @@ export class AgentSessionWrapper {
     }
   }
 
+  private checkAutomaticIdleCompaction(): void {
+    if (!this.isAlive() || this.autoCompactionInProgress || this.inner.isStreaming || this.inner.isCompacting) return;
+    const config = readAutoCompactionConfig();
+    if (!config.enabled) return;
+    const usage = this.inner.getContextUsage();
+    if (!usage || !Number.isFinite(usage.percent) || usage.percent < config.contextThreshold) return;
+    const project = resolveAutoCompactionProjectId(this.cwd);
+    const patterns = config.projects[project.id]?.taskPatterns ?? [];
+    if (patterns.length === 0) return;
+    const foregroundWaiting = [...this.activeToolEvents.values()].some((event) => {
+      const args = event.args as { command?: unknown } | undefined;
+      const command = typeof args?.command === "string" ? args.command : "";
+      const name = typeof event.toolName === "string" ? event.toolName : "";
+      return command.length > 0 && patterns.some((pattern) => matchesTaskPattern(pattern.value, command, name));
+    });
+    const backgroundWaiting = [...this.autoCompactionBackgroundTasks.values()].some((task) => patterns.some((pattern) => matchesTaskPattern(pattern.value, task.command, task.name)));
+    if (!foregroundWaiting && !backgroundWaiting) return;
+    this.autoCompactionInProgress = true;
+    const compact = this.inner.compact;
+    if (!compact) { this.autoCompactionInProgress = false; return; }
+    void compact.call(this.inner).catch((error: unknown) => { console.warn(`[pi-web] automatic idle compaction failed for ${this.sessionId}:`, error instanceof Error ? error.message : error); }).finally(() => { this.autoCompactionInProgress = false; });
+  }
+
+  private async refreshAutoCompactionBackgroundTasks(): Promise<void> {
+    const bridge = getBackgroundTasksBridge(this.sessionId);
+    if (!bridge || !this.isAlive()) return;
+    try {
+      const tasks: Array<{ id: string; command: string; name?: string; status: string; startTime: number; endTime?: number }> = [];
+      let cursor: string | undefined;
+      for (let page = 0; page < 5; page += 1) {
+        const result = await bridge.client.list(cursor ? { cursor, limit: 50 } : { limit: 50 });
+        tasks.push(...result.tasks.map((view) => view.task));
+        cursor = result.nextCursor ?? undefined;
+        if (!cursor) break;
+      }
+      const running = new Map<string, { command: string; name: string; startTime: number }>();
+      for (const task of tasks) {
+        const command = typeof task.command === "string" ? task.command : "";
+        const name = typeof task.name === "string" ? task.name : "";
+        if (task.status === "running") running.set(task.id, { command, name, startTime: task.startTime });
+        else if (!this.autoCompactionSeenBackgroundTasks.has(task.id)) {
+          this.autoCompactionSeenBackgroundTasks.add(task.id);
+          const duration = Number.isFinite(task.endTime) && Number.isFinite(task.startTime) ? Number(task.endTime) - task.startTime : 0;
+          if (duration > 0 && command) recordLearnedTaskPattern(this.cwd, command, duration);
+        }
+      }
+      this.autoCompactionBackgroundTasks = running;
+      this.checkAutomaticIdleCompaction();
+    } catch { /* The background-task host can be unavailable during extension startup or shutdown. */ }
+  }
   /**
    * Announce the run that has just settled, once per `agent_start`.
    *
