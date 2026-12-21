@@ -1,7 +1,8 @@
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { writePrivateFileAtomicSync } from "./atomic-file";
+import { readPiDeskConfigSync, updatePiDeskConfigSync } from "./pi-desk-config/store.ts";
 import { readPiDeskConfigSync, updatePiDeskConfigSync } from "./pi-desk-config/store.ts";
 import { stripJsonComments } from "./jsonc";
 import { invalidateModelsCache } from "./models-cache";
@@ -79,14 +80,27 @@ export class ModelsConfigReadError extends Error {
  */
 export function readModelsConfig(modelsPath?: string): Record<string, unknown> {
   if (modelsPath === undefined) {
-    const central = readPiDeskConfigSync().models;
-    if (isRecord(central)) return central;
-    modelsPath = getModelsConfigPath();
+    const canonicalPath = getModelsConfigPath();
+    const centralConfig = readPiDeskConfigSync();
+    if (existsSync(canonicalPath)) {
+      try {
+        const centralMtime = existsSync(getPiDeskConfigPath()) ? statSync(getPiDeskConfigPath()).mtimeMs : 0;
+        if (statSync(canonicalPath).mtimeMs > centralMtime) {
+          const external = readModelsConfig(canonicalPath);
+          updatePiDeskConfigSync((config) => { config.models = external; });
+          return external;
+        }
+      } catch (error) {
+        if (error instanceof ModelsConfigReadError) throw error;
+      }
+    }
+    if (isRecord(centralConfig.models)) return centralConfig.models;
+    modelsPath = canonicalPath;
   }
   if (!existsSync(modelsPath)) return { providers: {} };
   let parsed: unknown;
   try {
-    const content = readFileSync(modelsPath, "utf8").replace(/^\\uFEFF/, "");
+    const content = readFileSync(modelsPath, "utf8").replace(/^\uFEFF/, "");
     if (!content.trim()) return { providers: {} };
     parsed = JSON.parse(stripJsonComments(content));
   } catch (error) {
@@ -97,13 +111,9 @@ export function readModelsConfig(modelsPath?: string): Record<string, unknown> {
 }
 export function writeModelsConfig(data: Record<string, unknown>, modelsPath?: string): void {
   const normalized = normalizeModelsConfigCosts(sanitizeModelsConfig(data));
-  if (modelsPath === undefined) {
-    updatePiDeskConfigSync((config) => { config.models = normalized; });
-    modelsPath = getModelsConfigPath();
-  } else {
-    // Explicit paths are retained for isolated tests and Pi-native migration tools.
-    readModelsConfig(modelsPath);
-  }
+  const canonical = modelsPath === undefined;
+  modelsPath ??= getModelsConfigPath();
+  if (!canonical) readModelsConfig(modelsPath);
   const dir = dirname(modelsPath);
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
   let writePath = modelsPath;
@@ -111,6 +121,9 @@ export function writeModelsConfig(data: Record<string, unknown>, modelsPath?: st
     try { writePath = realpathSync(modelsPath); }
     catch { throw new ModelsConfigReadError(`Failed to write ${modelsPath}: dangling symbolic link`); }
   }
+  // Write the Pi projection first. The canonical file is written last, so its mtime
+  // remains newer and a later Pi CLI edit can be detected and imported.
   writePrivateFileAtomicSync(writePath, JSON.stringify(normalized, null, 2));
+  if (canonical) updatePiDeskConfigSync((config) => { config.models = normalized; });
   invalidateModelsCache();
 }

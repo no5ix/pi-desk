@@ -5,7 +5,7 @@ import { getPiDeskConfigPath, readPiDeskSettings, updatePiDeskSettings } from ".
  * the phone (ntfy app, web UI, a desktop notifier) learns about a finished run without
  * Pi running a push service of its own.
  *
- * The settings live in Pi Web's own file (`~/.pi/agent/pi-web/settings.json`, see
+ * The settings live in Pi-desk configuration file (`~/.pi/agent/pi-web/settings.json`, see
  * lib/artifact-settings.ts) rather than in localStorage: the topic belongs to this
  * installation, and the sender is the browser, so every device that opens Pi publishes
  * to the topic the user configured. pi's `settings.json` is left alone — the pi CLI

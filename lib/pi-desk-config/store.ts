@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, readFileSync, writeFileSync, unlinkSync, openSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { writePrivateFileAtomicSync } from "../atomic-file.ts";
@@ -61,19 +61,51 @@ export function readPiDeskConfigSync(path = getPiDeskConfigPath()): PiDeskConfig
       config = parseConfig(parsed, path);
     }
   }
-  if (importLegacyStores(config, path)) {
+  if (path === getPiDeskConfigPath() && importLegacyStores(config, path)) {
     mkdirSync(dirname(path), { recursive: true });
     writePrivateFileAtomicSync(path, JSON.stringify(config, null, 2) + "\n");
   }
   return config;
 }
+function acquireConfigLock(path: string): () => void {
+  const lockPath = `${path}.lock`;
+  const waitCell = new Int32Array(new SharedArrayBuffer(4));
+  const deadline = Date.now() + 5_000;
+  while (true) {
+    try {
+      const fd = openSync(lockPath, "wx", 0o600);
+      try { writeFileSync(fd, String(process.pid)); } finally { closeSync(fd); }
+      return () => { try { unlinkSync(lockPath); } catch {} };
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      let owner: number | undefined;
+      try { owner = Number(readFileSync(lockPath, "utf8")); } catch {}
+      if (owner && Number.isInteger(owner)) {
+        try { process.kill(owner, 0); }
+        catch (probeError) {
+          if ((probeError as NodeJS.ErrnoException).code === "ESRCH") {
+            try { unlinkSync(lockPath); } catch {}
+            continue;
+          }
+        }
+      } else {
+        try { if (Date.now() - statSync(lockPath).mtimeMs > 30_000) unlinkSync(lockPath); } catch {}
+      }
+      if (Date.now() >= deadline) throw new Error(`Timed out waiting for Pi-desk configuration lock: ${lockPath}`);
+      Atomics.wait(waitCell, 0, 0, 10);
+    }
+  }
+}
 export function updatePiDeskConfigSync<T>(update: (config: PiDeskConfig) => T, path = getPiDeskConfigPath()): T {
-  const config = readPiDeskConfigSync(path);
-  const result = update(config);
-  config.version = 1;
   mkdirSync(dirname(path), { recursive: true });
-  writePrivateFileAtomicSync(path, JSON.stringify(config, null, 2) + "\n");
-  return result;
+  const release = acquireConfigLock(path);
+  try {
+    const config = readPiDeskConfigSync(path);
+    const result = update(config);
+    config.version = 1;
+    writePrivateFileAtomicSync(path, JSON.stringify(config, null, 2) + "\n");
+    return result;
+  } finally { release(); }
 }
 export function readPiDeskConfigSectionSync<T>(section: string, path = getPiDeskConfigPath()): T | undefined {
   return readPiDeskConfigSync(path)[section] as T | undefined;
