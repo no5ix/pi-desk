@@ -12,6 +12,7 @@ import { dirname, join, resolve } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { writePrivateFileAtomicSync } from "../atomic-file.ts";
 import { isRecord } from "../is-record.ts";
+import { mergeStoredLiteralApiKeys } from "../models-config-redaction.ts";
 
 /** Only user-adjustable Pi-desk preferences belong here. Implementation defaults stay in source. */
 export interface PiDeskConfig {
@@ -61,7 +62,7 @@ function readLegacyJson(path: string): Record<string, unknown> | undefined {
 function importLegacyStores(config: PiDeskConfig, configPath: string): void {
   const agentDir = getAgentDir();
   const migrationMarker = join(agentDir, "pi-desk", "config-migrations.json");
-  if (readLegacyJson(migrationMarker)?.legacyStoresImported === true) return;
+  const marker = readLegacyJson(migrationMarker);
 
   let changed = false;
   const web = readLegacyJson(join(agentDir, "pi-web", "settings.json"));
@@ -72,35 +73,35 @@ function importLegacyStores(config: PiDeskConfig, configPath: string): void {
   const autoCompaction = readLegacyJson(join(dirname(configPath), "config", "auto-compaction.json"));
 
   if (web) {
-    if (!config.artifacts && web.artifactsPrompt !== undefined) {
-      config.artifacts = { promptEnabled: web.artifactsPrompt !== false };
+    if (web.artifactsPrompt !== undefined && config.artifacts?.promptEnabled === undefined) {
+      config.artifacts = { ...config.artifacts, promptEnabled: web.artifactsPrompt !== false };
       changed = true;
     }
-    if (!config.chat && isRecord(web.chats)) {
-      config.chat = { chats: web.chats };
+    if (isRecord(web.chats) && config.chat?.chats === undefined) {
+      config.chat = { ...config.chat, chats: web.chats };
       changed = true;
     }
-    if (!config.appearance && isRecord(web.fonts)) {
-      config.appearance = { fonts: web.fonts };
+    if (isRecord(web.fonts) && config.appearance?.fonts === undefined) {
+      config.appearance = { ...config.appearance, fonts: web.fonts };
       changed = true;
     }
-    if (!config.notifications && isRecord(web.ntfy)) {
-      config.notifications = { ntfy: web.ntfy };
+    if (isRecord(web.ntfy) && config.notifications?.ntfy === undefined) {
+      config.notifications = { ...config.notifications, ntfy: web.ntfy };
       changed = true;
     }
-    if (!config.sessions && web.autoTitle !== undefined) {
-      config.sessions = { autoTitle: web.autoTitle === true };
+    if (web.autoTitle !== undefined && config.sessions?.autoTitle === undefined) {
+      config.sessions = { ...config.sessions, autoTitle: web.autoTitle === true };
       changed = true;
     }
-    if (!config.terminal && typeof web.terminalShell === "string") {
-      config.terminal = { shell: web.terminalShell };
+    if (typeof web.terminalShell === "string" && config.terminal?.shell === undefined) {
+      config.terminal = { ...config.terminal, shell: web.terminalShell };
       changed = true;
     }
-    if (!config.localNotification && isRecord(web.localNotification)) {
+    if (isRecord(web.localNotification) && config.localNotification === undefined) {
       config.localNotification = web.localNotification;
       changed = true;
     }
-    if (!config.networkProxy && isRecord(web.networkProxy)) {
+    if (isRecord(web.networkProxy) && config.networkProxy === undefined) {
       config.networkProxy = web.networkProxy;
       changed = true;
     }
@@ -112,11 +113,15 @@ function importLegacyStores(config: PiDeskConfig, configPath: string): void {
       "codemode", "compaction", "packages", "subagents", "defaultTools",
       "followUpMode", "steeringMode", "notices",
     ] as const;
-    const pi: Record<string, unknown> = {};
+    const pi: Record<string, unknown> = isRecord(config.pi) ? { ...config.pi } : {};
+    let piChanged = false;
     for (const key of piKeys) {
-      if (piSettings[key] !== undefined) pi[key] = piSettings[key];
+      if (pi[key] === undefined && piSettings[key] !== undefined) {
+        pi[key] = piSettings[key];
+        piChanged = true;
+      }
     }
-    if (Object.keys(pi).length > 0 && !config.pi) {
+    if (piChanged) {
       config.pi = pi;
       changed = true;
     }
@@ -140,9 +145,20 @@ function importLegacyStores(config: PiDeskConfig, configPath: string): void {
     }
   }
 
-  if (models && !config.models) {
-    config.models = models;
-    changed = true;
+  if (models) {
+    if (!isRecord(config.models)) {
+      config.models = models;
+      changed = true;
+    } else if (isRecord(config.models.providers) && isRecord(models.providers)) {
+      const providers = mergeStoredLiteralApiKeys(
+        config.models.providers as Record<string, Record<string, unknown>>,
+        models.providers as Record<string, Record<string, unknown>>,
+      );
+      if (JSON.stringify(providers) !== JSON.stringify(config.models.providers)) {
+        config.models = { ...config.models, providers };
+        changed = true;
+      }
+    }
   }
   if (autoCompaction && !config.autoCompaction) {
     config.autoCompaction = autoCompaction;
@@ -155,11 +171,13 @@ function importLegacyStores(config: PiDeskConfig, configPath: string): void {
     mkdirSync(dirname(configPath), { recursive: true });
     writePrivateFileAtomicSync(configPath, JSON.stringify(config, null, 2) + "\n");
   }
-  mkdirSync(dirname(migrationMarker), { recursive: true });
-  writePrivateFileAtomicSync(
-    migrationMarker,
-    JSON.stringify({ legacyStoresImported: true, completedAt: new Date().toISOString() }, null, 2) + "\n",
-  );
+  if (marker?.legacyStoresImported !== true) {
+    mkdirSync(dirname(migrationMarker), { recursive: true });
+    writePrivateFileAtomicSync(
+      migrationMarker,
+      JSON.stringify({ legacyStoresImported: true, completedAt: new Date().toISOString() }, null, 2) + "\n",
+    );
+  }
 }
 
 
