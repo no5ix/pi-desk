@@ -2,7 +2,7 @@
   "version": 1,
   "autoCompaction": {
     "enabled": true,
-    "contextThreshold": 3,
+    "contextThreshold": 50,
     "learningDurationThresholdMs": 300000,
     "projects": {
       "remote:https://github.com/no5ix/sadoyo": {
