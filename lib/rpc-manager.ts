@@ -3971,6 +3971,8 @@ export class AgentSessionWrapper {
 
   destroy(): void {
     if (!this._alive) return;
+    this.autoCompactionAbortController?.abort();
+    this.autoCompactionAbortController = null;
     this._alive = false;
     this.postRunCompactionGuard = false;
     // The liveness timer is unref'ed, so it cannot hold the process; it must still stop,
