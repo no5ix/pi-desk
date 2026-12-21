@@ -1,7 +1,8 @@
 import { CONFIGURED_TOOL_PRESET, isToolPreset, type ToolPreset } from "./tool-presets";
 import { getBrowserStorage } from "./browser-storage";
+import { APP_PREF_KEYS, getPref, setPref } from "./app-prefs.ts";
 
-const STORAGE_KEY = "pi-tool-preset";
+const STORAGE_KEY = APP_PREF_KEYS.toolPreset;
 
 interface StorageLike {
   getItem(key: string): string | null;
@@ -14,11 +15,10 @@ interface StorageLike {
  * silently pinning pi-web's four built-ins over settings.json defaultTools (#700).
  */
 export function getPreferredToolPreset(
-  storage: StorageLike | null = getBrowserStorage(),
+  storage: StorageLike | null | undefined = undefined,
 ): ToolPreset {
-  if (!storage) return CONFIGURED_TOOL_PRESET;
   try {
-    const value = storage.getItem(STORAGE_KEY);
+    const value = storage === undefined ? getPref(STORAGE_KEY) : storage?.getItem(STORAGE_KEY) ?? null;
     return isToolPreset(value) ? value : CONFIGURED_TOOL_PRESET;
   } catch {
     return CONFIGURED_TOOL_PRESET;
@@ -27,11 +27,11 @@ export function getPreferredToolPreset(
 
 export function setPreferredToolPreset(
   preset: ToolPreset,
-  storage: StorageLike | null = getBrowserStorage(),
+  storage: StorageLike | null | undefined = undefined,
 ): void {
-  if (!storage) return;
   try {
-    storage.setItem(STORAGE_KEY, preset);
+    if (storage === undefined) setPref(STORAGE_KEY, preset);
+    else storage?.setItem(STORAGE_KEY, preset);
   } catch {
     // Browser storage is best-effort.
   }
