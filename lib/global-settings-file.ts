@@ -16,7 +16,7 @@ export function getGlobalSettingsPath(agentDir = getAgentDir()): string {
 function parseSettings(path: string): Record<string, unknown> {
   if (!existsSync(path)) return {};
   // Match Pi's SettingsManager behavior for empty files and UTF-8 BOMs.
-  const text = readFileSync(path, "utf8").replace(/^\\uFEFF/, "");
+  const text = readFileSync(path, "utf8").replace(/^\uFEFF/, "");
   if (!text) return {};
   let parsed: unknown;
   try {
