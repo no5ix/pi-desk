@@ -114,8 +114,8 @@ export function readModelsConfig(modelsPath?: string): Record<string, unknown> {
         const centralMtime = existsSync(configPath) ? statSync(configPath).mtimeMs : 0;
         const projectionMtime = statSync(canonicalPath).mtimeMs;
         if (projectionMtime > centralMtime) {
-          // Pi CLI may edit its native projection directly. Import non-secret model
-          // configuration while keeping literal credentials in Pi's native file only.
+          // Pi CLI may edit its native projection directly. Import the catalog change
+          // while retaining literal provider credentials in the canonical Pi-desk file.
           const providers = mergeStoredLiteralApiKeys(
             (safeProjection.providers ?? {}) as Record<string, Record<string, unknown>>,
             { ...(centralProviders ?? {}), ...((projection.providers ?? {}) as Record<string, Record<string, unknown>>) },
@@ -124,8 +124,8 @@ export function readModelsConfig(modelsPath?: string): Record<string, unknown> {
           updatePiDeskConfigSync((config) => { config.models = imported; });
           return imported;
         }
-        // Pi-desk's canonical file was edited more recently. Preserve Pi-owned literal
-        // credentials while rebuilding the native projection.
+        // Pi-desk's canonical file was edited more recently. Preserve its provider
+        // credentials while rebuilding Pi's native projection.
         const providers = mergeStoredLiteralApiKeys(
           (centralModels.providers ?? {}) as Record<string, Record<string, unknown>>,
           { ...((projection.providers ?? {}) as Record<string, Record<string, unknown>>), ...centralProviders },
