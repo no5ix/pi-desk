@@ -1,6 +1,8 @@
 import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readFileSync, readSync, realpathSync } from "node:fs";
 import { existingBrokeredFile, materializeBrokeredFile } from "./sandbox/agent-files.ts";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { writePrivateFileAtomicSync } from "./atomic-file.ts";
+import { readCanonicalMcpConfig, writeCanonicalMcpConfig } from "./pi-desk-config/mcp.ts";
 import { CONFIG_DIR_NAME, type McpServerConfig } from "@earendil-works/pi-coding-agent";
 import type {
   CodemodeSandboxStatus,
@@ -78,6 +80,26 @@ export type McpConfigReadInternals = Pick<
  * copy too, so the MCP pages keep working under strict mode.
  */
 export function globalMcpConfigPath(agentDir: string): string {
+  const canonical = readCanonicalMcpConfig("global");
+  const nativePath = join(agentDir, "mcp.json");
+  if (canonical) {
+    let target = nativePath;
+    try {
+      if (lstatSync(nativePath).isSymbolicLink()) target = realpathSync(nativePath);
+    } catch {}
+    try {
+      mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
+      const serialized = JSON.stringify(canonical, null, 2) + "\\n";
+      if (!existsSync(target) || readFileSync(target, "utf8") !== serialized) {
+        writePrivateFileAtomicSync(target, serialized);
+      }
+    } catch {}
+  } else if (existsSync(nativePath)) {
+    try {
+      const parsed: unknown = JSON.parse(readFileSync(nativePath, "utf8").replace(/^\\uFEFF/, ""));
+      if (isRecord(parsed)) writeCanonicalMcpConfig("global", parsed);
+    } catch {}
+  }
   const brokered = materializeBrokeredFile(agentDir, "mcp_json")
     ?? existingBrokeredFile(agentDir, "mcp_json");
   return brokered ?? join(agentDir, "mcp.json");
@@ -231,6 +253,18 @@ export function locateProjectMcpConfig(cwd: string, allowedRoots: Set<string>): 
   }
   if (!isPathWithinRoots(realPath, resolveRealRoots(allowedRoots))) {
     return { kind: "refused", path, realPath, reason: "link-outside", error: "a symbolic link outside the folders Pi-desk may read" };
+  }
+  const canonical = readCanonicalMcpConfig("project", cwd);
+  if (canonical) {
+    try {
+      const serialized = JSON.stringify(canonical, null, 2) + "\\n";
+      if (readFileSync(realPath, "utf8") !== serialized) writePrivateFileAtomicSync(realPath, serialized);
+    } catch {}
+  } else {
+    try {
+      const parsed: unknown = JSON.parse(readFileSync(realPath, "utf8").replace(/^\\uFEFF/, ""));
+      if (isRecord(parsed)) writeCanonicalMcpConfig("project", parsed, cwd);
+    } catch {}
   }
   return { kind: "found", path, realPath };
 }
