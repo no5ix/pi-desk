@@ -1412,13 +1412,17 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     const inflight = options?.force ? undefined : loadFlightsRef.current.get(flightKey);
     if (inflight) return await inflight;
     const loadTicket = sessionLoadSequenceRef.current.take();
+    // The ticket this read answers by. A rebranch read claims a fresh one on return (below),
+    // because a background read that started after the reader moved the leaf must not refuse
+    // the navigate's window by ticket age.
+    let applyTicket = loadTicket;
   const flight = (async (): Promise<unknown> => {
     let messagesLoaded = false;
     const sessionGeneration = sessionGenerationRef.current;
     const isCurrent = () => (
       sessionIdRef.current === sid
       && sessionGenerationRef.current === sessionGeneration
-      && sessionLoadSequenceRef.current.isLatest(loadTicket)
+      && sessionLoadSequenceRef.current.isLatest(applyTicket)
     );
     try {
       if (showLoading) {
@@ -1460,6 +1464,21 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // is the largest page the chat ships); headers-then-silence on a starved HTTP/1.1 pool
       // used to leave "Loading session…" pending forever, because `res.json()` had no deadline.
       const d = await readJsonWithDeadline<SessionData>(res, PANEL_READ_TIMEOUT_MS);
+      // The reader moved the leaf ("Edit from here"): this read carries the new leaf's window,
+      // and a background read that merely **started** after the navigate (the settle burst at a
+      // run's end, the `connected` resnapshot, the queue-drain re-read) took a newer ticket and
+      // answers the **old** leaf. Refusing this read on ticket age is how the second "Edit from
+      // here" and the run that starts a background task left the abandoned branch on screen:
+      // the navigate's window never applied, the older-leaf read won, and the live-tail keep
+      // then preserved those rows for the rest of the visit. The reader's gesture wins: claim
+      // the newest position (a real session switch is still refused by the generation check),
+      // so the older answers are the ones refused on their return.
+      if (options?.rebranch
+        && sessionIdRef.current === sid
+        && sessionGenerationRef.current === sessionGeneration
+        && !sessionLoadSequenceRef.current.isLatest(loadTicket)) {
+        applyTicket = sessionLoadSequenceRef.current.take();
+      }
       if (!isCurrent()) return null;
       // Freshness check: when the disk snapshot is unchanged (same opaque
       // revision), keep any history the user already paged in instead of

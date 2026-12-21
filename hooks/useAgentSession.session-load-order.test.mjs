@@ -19,8 +19,17 @@ test("every read of a session claims a ticket", () => {
 });
 
 test("a read applies only while its ticket is the newest", () => {
-  const guard = source.match(/const isCurrent = \(\) => \(\n\s*sessionIdRef\.current === sid\n\s*&& sessionGenerationRef\.current === sessionGeneration\n\s*&& sessionLoadSequenceRef\.current\.isLatest\(loadTicket\)\n\s*\);/);
-  assert.ok(guard, "isCurrent includes the newest-claim test");
+  const guard = source.match(/const isCurrent = \(\) => \(\n\s*sessionIdRef\.current === sid\n\s*&& sessionGenerationRef\.current === sessionGeneration\n\s*&& sessionLoadSequenceRef\.current\.isLatest\(applyTicket\)\n\s*\);/);
+  assert.ok(guard, "isCurrent includes the newest-claim test (by the ticket the read answers by)");
+  // The rebranch claim is the exception the newest-claim rule needs for a leaf jump: a
+  // background read that started after the navigate (newer ticket, older leaf) must not refuse
+  // the navigate's window, so the rebranch read claims a fresh ticket on return and the older
+  // answers are the ones refused.
+  const load = source.match(/const loadSession = useCallback\(async \(sid: string[\s\S]*?\n  \}, \[cachedHistoryFlags, chatWorkspace, resetLiveEntryIds, seedStreamingSnapshot, setToolPresetState, syncExtensionWidgetState, syncLiveModel\]\);/);
+  assert.ok(load, "loadSession body found");
+  assert.match(load[0], /let applyTicket = loadTicket;/, "each read answers by its own ticket");
+  assert.match(load[0], /if \(options\?\.rebranch\n\s*&& sessionIdRef\.current === sid\n\s*&& sessionGenerationRef\.current === sessionGeneration\n\s*&& !sessionLoadSequenceRef\.current\.isLatest\(loadTicket\)\) \{\n\s*applyTicket = sessionLoadSequenceRef\.current\.take\(\);\n\s*\}/,
+    "the rebranch read claims the newest position on return; a real session switch stays refused by the generation check");
   // The dep list is part of the shape: a wholesale window replacement (the branches below) must
   // drop the entry ids queued for the rows it replaces, so `resetLiveEntryIds` is a dependency
   // here, not a free-floating reference (a surplus id is the shifted-address bug the live-entry-ids
@@ -28,9 +37,9 @@ test("a read applies only while its ticket is the newest", () => {
   // The list carries the widget sync as of the upstream merge (the open read chains
   // syncExtensionWidgetState onto the agent-state apply): the assertion's rule - the dep
   // list is part of the shape - is unchanged, only the roster moved.
-  const load = source.match(/const loadSession = useCallback\(async \(sid: string[\s\S]*?\n  \}, \[cachedHistoryFlags, chatWorkspace, resetLiveEntryIds, seedStreamingSnapshot, setToolPresetState, syncExtensionWidgetState, syncLiveModel\]\);/);
-  assert.ok(load, "loadSession body found");
-  const applies = load[0].match(/if \(!isCurrent\(\)\) return null;/g) ?? [];
+  const load2 = load ?? source.match(/const loadSession = useCallback\(async \(sid: string[\s\S]*?\n  \}, \[cachedHistoryFlags, chatWorkspace, resetLiveEntryIds, seedStreamingSnapshot, setToolPresetState, syncExtensionWidgetState, syncLiveModel\]\);/);
+  assert.ok(load2, "loadSession body found");
+  const applies = load2[0].match(/if \(!isCurrent\(\)\) return null;/g) ?? [];
   assert.equal(applies.length, 2, "the transcript apply and the agent-state apply both respect the guard");
   // The failure report was strengthened past this assertion's original spelling: a superseded
   // read still paints nothing, and a read that fails over rows already on screen reports a
