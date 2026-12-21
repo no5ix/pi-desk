@@ -27,6 +27,8 @@ export interface PiDeskConfig {
   subagents?: { builtInEnabled?: boolean; disabledBuiltIns?: string[]; maxConcurrent?: number };
   autoCompaction?: Record<string, unknown>;
   models?: Record<string, unknown>;
+  pi?: Record<string, unknown>;
+  uiPreferences?: Record<string, unknown>;
   projects?: Record<string, unknown>;
   localNotification?: Record<string, unknown>;
   networkProxy?: Record<string, unknown>;
@@ -105,6 +107,19 @@ function importLegacyStores(config: PiDeskConfig, configPath: string): void {
   }
 
   if (piSettings) {
+    const piKeys = [
+      "defaultProvider", "defaultModel", "defaultThinkingLevel", "enabledModels",
+      "codemode", "compaction", "packages", "subagents", "defaultTools",
+      "followUpMode", "steeringMode", "notices",
+    ] as const;
+    const pi: Record<string, unknown> = {};
+    for (const key of piKeys) {
+      if (piSettings[key] !== undefined) pi[key] = piSettings[key];
+    }
+    if (Object.keys(pi).length > 0 && !config.pi) {
+      config.pi = pi;
+      changed = true;
+    }
     const supervisor: Record<string, unknown> = {};
     if (isRecord(piSettings.supervisorTimeouts)) supervisor.timeouts = piSettings.supervisorTimeouts;
     if (isRecord(piSettings.supervisorTestMode)) supervisor.test = piSettings.supervisorTestMode;
@@ -147,6 +162,32 @@ function importLegacyStores(config: PiDeskConfig, configPath: string): void {
   );
 }
 
+
+const PI_SETTINGS_PROJECTION_KEYS = [
+  "defaultProvider", "defaultModel", "defaultThinkingLevel", "enabledModels",
+  "codemode", "compaction", "packages", "subagents", "defaultTools",
+  "followUpMode", "steeringMode", "notices",
+] as const;
+
+/** Pi requires its native settings.json; it is a projection of Pi-desk's canonical Pi settings. */
+function syncPiSettingsProjectionSync(config: PiDeskConfig): void {
+  if (!isRecord(config.pi)) return;
+  const path = join(getAgentDir(), "settings.json");
+  const current = readLegacyJson(path) ?? {};
+  let changed = false;
+  const next: Record<string, unknown> = { ...current };
+  for (const key of PI_SETTINGS_PROJECTION_KEYS) {
+    if (config.pi[key] === undefined) continue;
+    if (JSON.stringify(current[key]) !== JSON.stringify(config.pi[key])) {
+      next[key] = config.pi[key];
+      changed = true;
+    }
+  }
+  if (!changed) return;
+  mkdirSync(dirname(path), { recursive: true });
+  writePrivateFileAtomicSync(path, JSON.stringify(next, null, 2) + "\n");
+}
+
 /** Read the repository-owned config. Missing user values are resolved by source-code defaults. */
 export function readPiDeskConfigSync(path = getPiDeskConfigPath()): PiDeskConfig {
   let config: PiDeskConfig;
@@ -166,7 +207,10 @@ export function readPiDeskConfigSync(path = getPiDeskConfigPath()): PiDeskConfig
       config = parseConfig(parsed, path);
     }
   }
-  if (path === getPiDeskConfigPath()) importLegacyStores(config, path);
+  if (path === getPiDeskConfigPath()) {
+    importLegacyStores(config, path);
+    syncPiSettingsProjectionSync(config);
+  }
   return config;
 }
 
