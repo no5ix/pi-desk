@@ -142,7 +142,7 @@ function importLegacyStores(config: PiDeskConfig, configPath: string): void {
   }
 
   if (models && !config.models) {
-    config.models = redactModelsJson(models);
+    config.models = models;
     changed = true;
   }
   if (autoCompaction && !config.autoCompaction) {
