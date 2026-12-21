@@ -101,6 +101,7 @@ export function SettingsSectionIcon({ section, size = 16, strokeWidth = 1.8 }: {
   if (section === "agents") return <svg {...common} className="settings-section-icon is-agent"><rect x="5" y="7" width="14" height="11" rx="2" /><path d="M9 11h.01M15 11h.01M9 15h6M12 7V4M10 4h4" /></svg>;
   if (section === "mcp") return <svg {...common}><rect x="3" y="3" width="18" height="7" rx="2" /><rect x="3" y="14" width="18" height="7" rx="2" /><path d="M7 6.5h.01M7 17.5h.01M11 6.5h6M11 17.5h6" /></svg>;
   if (section === "plugins") return <svg {...common}><path d="M9 7V2M15 7V2M6 13V8a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v5a6 6 0 0 1-12 0ZM12 19v3" /></svg>;
+  if (section === "network") return <svg {...common}><circle cx="12" cy="12" r="10" /><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" /></svg>;
   // The permissions glyph: a key, not a shield — this section grants and revokes
   // access, and a shield reads as "protection" rather than "permission".
   if (section === "permissions") return <svg {...common}><path d="m21 2-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3" /></svg>;
@@ -374,44 +375,30 @@ function GeneralSettings({
         </div>
       </div>
 
-      {/* Low-traffic network and power-user options, grouped after the everyday ones. */}
+      {/* Power-user options that are not network settings, grouped after the everyday ones. */}
       <div className="settings-general-group">
         <h3 className="settings-general-group-title">{t("settings.advancedGroup")}</h3>
-        <div className="settings-general-columns">
-          <div className="settings-general-col">
-            <NetworkProxySection />
+        <div className="settings-general-col">
+          <TerminalSettingsSection />
 
-            <TerminalSettingsSection />
+          <SupervisorSettingsSection />
 
-            <SupervisorSettingsSection />
-
-            {shellSettings?.isWindows && (
-              <section className="settings-general-section">
-                <h3 className="settings-general-heading">{t("settings.shellTool")}</h3>
-                <p className="settings-general-description">{t("settings.shellToolDescription")}</p>
-                <div className="settings-shell-option">
-                  <span>{t("settings.usePowerShell")}</span>
-                  <ConfigSwitch
-                    checked={shellSettings.powerShellEnabled}
-                    loading={shellSaving}
-                    label={t("settings.usePowerShell")}
-                    onChange={(enabled) => void togglePowerShell(enabled)}
-                  />
-                </div>
-                {shellError && <p role="alert" className="settings-general-error">{shellError}</p>}
-              </section>
-            )}
-          </div>
-
-          <div className="settings-general-col">
-            <RelaySection />
-
-            <RemoteAccessSection />
-
-            <SafariNotificationSection />
-
-            <NtfyNotificationSection />
-          </div>
+          {shellSettings?.isWindows && (
+            <section className="settings-general-section">
+              <h3 className="settings-general-heading">{t("settings.shellTool")}</h3>
+              <p className="settings-general-description">{t("settings.shellToolDescription")}</p>
+              <div className="settings-shell-option">
+                <span>{t("settings.usePowerShell")}</span>
+                <ConfigSwitch
+                  checked={shellSettings.powerShellEnabled}
+                  loading={shellSaving}
+                  label={t("settings.usePowerShell")}
+                  onChange={(enabled) => void togglePowerShell(enabled)}
+                />
+              </div>
+              {shellError && <p role="alert" className="settings-general-error">{shellError}</p>}
+            </section>
+          )}
         </div>
       </div>
 
@@ -440,6 +427,31 @@ function rangeProgressStyle(value: number, min: number, max: number): CSSPropert
   return { "--range-progress": `${Math.round(Math.min(1, Math.max(0, ratio)) * 1000) / 10}%` } as CSSProperties;
 }
 
+/** Settings › Network: the app's own network surface — proxy, relay, remote access, pushes. */
+function NetworkSettings() {
+  const { t } = useI18n();
+  return (
+    <div className="settings-general">
+      <h2 className="settings-general-title">{t("settings.network")}</h2>
+      <div className="settings-general-columns">
+        <div className="settings-general-col">
+          <NetworkProxySection />
+
+          <RemoteAccessSection />
+
+          <SafariNotificationSection />
+        </div>
+
+        <div className="settings-general-col">
+          <RelaySection />
+
+          <NtfyNotificationSection />
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export const SETTINGS_SECTION_ITEMS: { id: SettingsSection; labelKey: string; requiresProject: boolean }[] = [
   { id: "general", labelKey: "settings.general", requiresProject: false },
   { id: "appearance", labelKey: "settings.appearance", requiresProject: false },
@@ -451,6 +463,7 @@ export const SETTINGS_SECTION_ITEMS: { id: SettingsSection; labelKey: string; re
   { id: "agents", labelKey: "common.agents", requiresProject: true },
   { id: "plugins", labelKey: "common.plugins", requiresProject: true },
   { id: "mcp", labelKey: "settings.mcp", requiresProject: false },
+  { id: "network", labelKey: "settings.network", requiresProject: false },
   { id: "permissions", labelKey: "settings.permissions", requiresProject: false },
 ];
 
@@ -767,6 +780,7 @@ export function SettingsPanel({
           {cwd && sectionHost("plugins", <PluginsConfig embedded key={cwd} cwd={cwd} sessionId={sessionId} trust={projectTrust} onClose={onClose} onReloaded={onSessionReloaded} />)}
           {/* No project needed: the global mcp.json is listed alone, and a project adds its group. */}
           {sectionHost("mcp", <McpConfig embedded key={cwd ?? ""} cwd={cwd} trust={projectTrust} onTrustProject={onOpenTrustDialog} onProjectTrustChanged={onProjectTrustChanged} onClose={onClose} />)}
+          {sectionHost("network", <NetworkSettings />)}
           {sectionHost("permissions", <PermissionsSettings />)}
           </ConfigDetailNavigationContext.Provider>
         </main>

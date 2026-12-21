@@ -9,6 +9,7 @@ export const SETTINGS_SECTION_VALUES = [
   "agents",
   "plugins",
   "mcp",
+  "network",
   "permissions",
 ] as const;
 
