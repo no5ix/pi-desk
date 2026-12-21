@@ -34,7 +34,7 @@ export async function GET() {
   const config = readPiDeskConfigSync();
   const stored = isRecord(config.uiPreferences) ? config.uiPreferences : {};
   const preferences = Object.fromEntries(
-    Object.entries(stored).filter(([key, value]) => PERSISTED_KEYS.has(key) && typeof value === "string"),
+    Object.entries(stored).filter(([key, value]) => PERSISTED_KEYS.has(key) && (typeof value === "string" || value === null)),
   );
   return Response.json({ preferences }, { headers: { "cache-control": "no-store" } });
 }
@@ -57,8 +57,7 @@ export async function PATCH(request: Request) {
   updatePiDeskConfigSync((config) => {
     const current = isRecord(config.uiPreferences) ? { ...config.uiPreferences } : {};
     for (const [key, value] of Object.entries(updates)) {
-      if (value === null) delete current[key];
-      else current[key] = value;
+      current[key] = value;
     }
     config.uiPreferences = current;
   });
