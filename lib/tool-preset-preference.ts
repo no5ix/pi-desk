@@ -1,5 +1,4 @@
 import { CONFIGURED_TOOL_PRESET, isToolPreset, type ToolPreset } from "./tool-presets";
-import { getBrowserStorage } from "./browser-storage";
 import { APP_PREF_KEYS, getPref, setPref } from "./app-prefs.ts";
 
 const STORAGE_KEY = APP_PREF_KEYS.toolPreset;
