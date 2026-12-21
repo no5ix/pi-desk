@@ -3129,13 +3129,13 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         setCompactError(null);
         setCompactNotice(null);
         setCompactResult(null);
-        agentRunningRef.current = event.running === true;
-        setAgentRunning(event.running === true);
+        agentRunningRef.current = (event as unknown as { running?: boolean }).running === true;
+        setAgentRunning((event as unknown as { running?: boolean }).running === true);
         break;
       case "auto_compaction_end":
         setIsCompacting(false);
-        agentRunningRef.current = event.running === true;
-        setAgentRunning(event.running === true);
+        agentRunningRef.current = (event as unknown as { running?: boolean }).running === true;
+        setAgentRunning((event as unknown as { running?: boolean }).running === true);
         break;
       case "compaction_start":
         setIsCompacting(true);
