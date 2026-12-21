@@ -2600,7 +2600,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         setRunStall(null);
       }
     }
-    switch (event.type) {
+    switch (event.type as string) {
       case "connected": {
         dispatch({ type: "end" });
         // A stream is a delta sequence of its own: the server's encoder starts
@@ -3123,6 +3123,19 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         break;
       case "auto_retry_end":
         setRetryInfo(null);
+        break;
+      case "auto_compaction_start":
+        setIsCompacting(true);
+        setCompactError(null);
+        setCompactNotice(null);
+        setCompactResult(null);
+        agentRunningRef.current = event.running === true;
+        setAgentRunning(event.running === true);
+        break;
+      case "auto_compaction_end":
+        setIsCompacting(false);
+        agentRunningRef.current = event.running === true;
+        setAgentRunning(event.running === true);
         break;
       case "compaction_start":
         setIsCompacting(true);
