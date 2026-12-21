@@ -1,13 +1,43 @@
 import { NextResponse } from "next/server";
 import { isApiRequestAllowed, hasJsonContentType } from "@/lib/request-security";
 import { readAutoCompactionConfig, resolveAutoCompactionProjectId, writeAutoCompactionConfig, type AutoCompactionPattern } from "@/lib/auto-compaction";
+import { listSessionSummaries } from "@/lib/session-reader";
+import { groupByProject } from "@/lib/project-group";
+import { getProjectDisplayNames } from "@/lib/project-display";
 import { errorMessage } from "@/lib/errors";
 export const dynamic = "force-dynamic";
 export async function GET(req: Request) {
   const cwd = new URL(req.url).searchParams.get("cwd") ?? process.cwd();
-  const config = readAutoCompactionConfig(); const currentProject = resolveAutoCompactionProjectId(cwd);
-  const projectOptions = Object.entries(config.projects).map(([id, project]) => ({ id, label: project.label }));
-  if (!projectOptions.some((item) => item.id === currentProject.id)) projectOptions.unshift(currentProject);
+  const config = readAutoCompactionConfig();
+  const currentProject = resolveAutoCompactionProjectId(cwd);
+
+  // Use the same persisted-session catalogue and grouping rule as the sidebar.
+  // This keeps the dropdown in sync with every project represented there,
+  // rather than only showing projects that already have learned/manual patterns.
+  const projectGroups = groupByProject(await listSessionSummaries());
+  const projectRoots = projectGroups.map((group) => group.projectRoot);
+  const projectDisplayNames = getProjectDisplayNames(projectRoots);
+  const optionsById = new Map<string, { id: string; label: string }>();
+
+  for (const root of projectRoots) {
+    const identity = resolveAutoCompactionProjectId(root);
+    optionsById.set(identity.id, {
+      id: identity.id,
+      label: projectDisplayNames.get(root) ?? identity.label,
+    });
+  }
+
+  // Keep configured projects visible even if they no longer have a session
+  // in the sidebar, so their patterns remain editable.
+  for (const [id, project] of Object.entries(config.projects)) {
+    if (!optionsById.has(id)) optionsById.set(id, { id, label: project.label });
+  }
+
+  if (!optionsById.has(currentProject.id)) {
+    optionsById.set(currentProject.id, currentProject);
+  }
+
+  const projectOptions = [...optionsById.values()];
   return NextResponse.json({ ...config, currentProject, projectOptions });
 }
 export async function PUT(req: Request) {
