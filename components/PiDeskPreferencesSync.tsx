@@ -14,25 +14,24 @@ export function PiDeskPreferencesSync() {
           ? (payload as { preferences?: Record<string, unknown> }).preferences ?? {}
           : {};
         if (!active) return;
-        if (Object.keys(server).length > 0) {
-          applyPersistedAppPreferences(server);
-          return;
-        }
-        // First-run migration: preserve the durable values already held by this browser.
-        const legacy: Record<string, string> = {};
+        // Central values win; browser-only values are imported for keys not yet
+        // present in the canonical file (the one-time migration from localStorage).
+        const missing: Record<string, string> = {};
         for (const key of PERSISTED_APP_PREF_KEYS) {
+          if (typeof server[key] === "string") continue;
           try {
             const value = window.localStorage.getItem(key);
-            if (value !== null) legacy[key] = value;
+            if (value !== null) missing[key] = value;
           } catch {}
         }
-        if (Object.keys(legacy).length > 0) {
+        if (Object.keys(missing).length > 0) {
           await fetch("/api/pi-desk-config/preferences", {
             method: "PATCH",
             headers: { "content-type": "application/json" },
-            body: JSON.stringify({ preferences: legacy }),
+            body: JSON.stringify({ preferences: missing }),
           });
         }
+        if (active) applyPersistedAppPreferences({ ...missing, ...server });
       })
       .catch(() => {
         // The browser cache remains available offline or when the server is restarting.
