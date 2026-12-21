@@ -2134,7 +2134,7 @@ export const ChatInput = forwardRef<ChatInputHandle, Props>(function ChatInput({
         {compactNotice && (
           <div role="status" style={{
             marginBottom: 8, padding: "5px 10px",
-            background: "var(--bg-panel)", border: "var(--hairline) solid var(--border)",
+            background: "var(--bg-panel)",
             borderRadius: 6, fontSize: 12, color: "var(--text-muted)",
             display: "flex", alignItems: "center", gap: 6,
           }}>
