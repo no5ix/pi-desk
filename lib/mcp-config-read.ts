@@ -255,7 +255,7 @@ export function locateProjectMcpConfig(cwd: string, allowedRoots: Set<string>): 
     if (!created.ok) return { kind: "refused", path, reason: created.reason, error: created.error };
     try {
       mkdirSync(dirname(created.realPath), { recursive: true });
-      writePrivateFileAtomicSync(created.realPath, JSON.stringify(canonical, null, 2) + "\\n");
+      writePrivateFileAtomicSync(created.realPath, JSON.stringify(canonical, null, 2) + "\n");
       return { kind: "found", path, realPath: created.realPath };
     } catch (writeError) {
       return { kind: "refused", path, reason: "unreadable", error: errorMessage(writeError) };
