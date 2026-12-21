@@ -2951,7 +2951,6 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
               marginBottom: 8,
               padding: "7px 10px",
               background: "color-mix(in srgb, var(--danger) 7%, transparent)",
-              border: "var(--hairline) solid color-mix(in srgb, var(--danger) 30%, transparent)",
               borderRadius: "var(--radius-sm)",
               color: "var(--danger)",
               fontFamily: "var(--font-mono)",

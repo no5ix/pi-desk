@@ -44,7 +44,6 @@ export function ComposerReasoningRows({
   const { t } = useI18n();
   return (
     <>
-      <div className="composer-menu-heading">{t("chat.reasoningHeading")}</div>
       {visibleThinkingLevels(availableLevels).map((lvl) => {
         const isActive = lvl === "auto" ? isAuto : !isAuto && resolvedLevel === lvl;
         const desc = t(THINKING_LEVEL_DESC_KEYS[lvl]);
