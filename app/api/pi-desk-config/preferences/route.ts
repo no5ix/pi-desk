@@ -6,7 +6,6 @@ export const dynamic = "force-dynamic";
 
 const PERSISTED_KEYS = new Set([
   "pi-theme",
-  "pi-fonts",
   "pi-locale",
   "pi-sound-enabled",
   "pi-quote-selection-enabled",
