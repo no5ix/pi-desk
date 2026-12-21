@@ -3,6 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { PendingComposerMessage } from "@/lib/composer-queue-types";
 import { useI18n } from "@/hooks/useI18n";
+import type { Translate } from "@/lib/i18n/types";
 
 export type ComposerQueueAction = "send" | "edit" | "delete";
 
@@ -13,9 +14,13 @@ export type ComposerQueueAction = "send" | "edit" | "delete";
  */
 const ROW_LEAVE_MS = 240;
 
-export function ComposerOutbox({ items, onAction }: {
+export function ComposerOutbox({ items, onAction, bandSettled = true }: {
   items: PendingComposerMessage[];
   onAction?: (id: string, action: ComposerQueueAction) => Promise<void>;
+  /** Whether the tray's band has finished opening (components/ChatInput.tsx `useComposerBandSettled`).
+   *  A row mounting while the band opens rides the band's animation; only a row joining a settled
+   *  tray fades in on its own, so the two fades never stack into the "2 phase" jitter. */
+  bandSettled?: boolean;
 }) {
   const { t } = useI18n();
   const [busy, setBusy] = useState<string | null>(null);
@@ -83,7 +88,32 @@ export function ComposerOutbox({ items, onAction }: {
     <div className="composer-outbox" role="list" aria-label={t("chat.pendingMessages")}>
       {rows.map(({ key, item, closing }) => (
         <div className={`composer-outbox-row-clip${closing ? " is-closing" : ""}`} key={key} aria-hidden={closing || undefined}>
-          <div className={`composer-outbox-row${closing ? " is-leaving" : ""}`} role="listitem" aria-busy={closing ? undefined : busy === item.id}>
+          <OutboxRow item={item} closing={closing}
+            // A closing ghost never fades IN: its entrance is the clip's close, and an in-animation
+            // on the text inside the closing track is the ghost wobbling as it folds.
+            bandSettled={closing ? false : bandSettled}
+            busy={busy === item.id} rowDisabled={rowDisabled} onAct={act} t={t} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** One row of the tray. `joining` is taken at this row's mount and kept for its life: applying
+ *  the CSS `animation` property to an existing node starts it that frame, so the class must land
+ *  with the row (a row that mounted with the opening band must never receive it later). */
+function OutboxRow({ item, closing, bandSettled, busy, rowDisabled, onAct, t }: {
+  item: PendingComposerMessage;
+  closing: boolean;
+  bandSettled: boolean;
+  busy: boolean;
+  rowDisabled: boolean;
+  onAct: (id: string, action: ComposerQueueAction) => Promise<void>;
+  t: Translate;
+}) {
+  const [joining] = useState(bandSettled);
+  return (
+    <div className={`composer-outbox-row${closing ? " is-leaving" : ""}${joining ? " is-joining" : ""}`} role="listitem" aria-busy={closing ? undefined : busy}>
             <svg className="composer-outbox-mark" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <path d="M5 4v10a3 3 0 0 0 3 3h11M15 13l4 4-4 4M9 5h8M9 9h5" />
             </svg>
@@ -96,27 +126,24 @@ export function ComposerOutbox({ items, onAction }: {
               <>
                 <button className="composer-outbox-preview" type="button" title={item.message || t("chat.queuedImages", { count: item.images?.length ?? 0 })}
                   aria-label={t("chat.editQueuedMessage") + ": " + (item.message || t("chat.queuedImages", { count: item.images?.length ?? 0 }))}
-                  disabled={rowDisabled} onClick={() => void act(item.id, "edit")}>
+                  disabled={rowDisabled} onClick={() => void onAct(item.id, "edit")}>
                   {item.message || t("chat.queuedImages", { count: item.images?.length ?? 0 })}
                   {item.message && Boolean(item.images?.length) && <span className="composer-outbox-image-count"> · {t("chat.queuedImages", { count: item.images!.length })}</span>}
                 </button>
                 <div className="composer-outbox-actions">
-                  <button className="composer-outbox-send" type="button" title={t("chat.sendQueuedNowTitle")} aria-label={t("chat.sendQueuedNow")} disabled={rowDisabled} onClick={() => void act(item.id, "send")}>
+                  <button className="composer-outbox-send" type="button" title={t("chat.sendQueuedNowTitle")} aria-label={t("chat.sendQueuedNow")} disabled={rowDisabled} onClick={() => void onAct(item.id, "send")}>
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 5v7a3 3 0 0 0 3 3h12M14 10l5 5-5 5" /></svg>
                     <span className="composer-outbox-send-label">{t("chat.sendQueuedNow")}</span>
                   </button>
-                  <button type="button" title={t("chat.editQueuedMessage")} aria-label={t("chat.editQueuedMessage")} disabled={rowDisabled} onClick={() => void act(item.id, "edit")}>
+                  <button type="button" title={t("chat.editQueuedMessage")} aria-label={t("chat.editQueuedMessage")} disabled={rowDisabled} onClick={() => void onAct(item.id, "edit")}>
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m15 5 4 4M4 20l5-1L20 8a2.8 2.8 0 0 0-4-4L5 15z" /></svg>
                   </button>
-                  <button type="button" title={t("chat.deleteQueuedMessage")} aria-label={t("chat.deleteQueuedMessage")} disabled={rowDisabled} onClick={() => void act(item.id, "delete")}>
+                  <button type="button" title={t("chat.deleteQueuedMessage")} aria-label={t("chat.deleteQueuedMessage")} disabled={rowDisabled} onClick={() => void onAct(item.id, "delete")}>
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7" /></svg>
                   </button>
                 </div>
               </>
             )}
-          </div>
-        </div>
-      ))}
     </div>
   );
 }

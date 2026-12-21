@@ -626,9 +626,51 @@ export function getUserMessageDraftImages(message: UserMessage): ChatDraftImage[
 }
 
 
-function QueuedMessageRow({ kind, label, text }: { kind: "steer" | "follow-up"; label: string; text: string }) {
+/** The band's own opening curve (`composer-prepare-row-open`, 220ms in app/native-theme.css)
+ *  plus a couple of frames. A row mounts `joining` only after this stretch. */
+const COMPOSER_BAND_SETTLE_MS = 260;
+
+/**
+ * True once `open` has held for the length of the band's opening curve.
+ *
+ * The queue panel and the outbox tray carry their rows' own fade-in (`composer-queue-row-in`,
+ * `composer-outbox-row-in`) for a row that joins a panel ALREADY open. When the panel itself
+ * opens, every row mounts with the band, and the two animations stack: the panel rises and fades
+ * while its text fades and slides a second time inside it — the "2 phase" jitter the steer panel
+ * showed when `Send now` moved a queued prompt into steering. The band is the row's entrance
+ * during opening: `settled` is false until the open curve has run, so rows mounting at the open
+ * never take the joining class. It must be taken at the row's mount and kept for its life —
+ * applying the `animation` property to an existing node starts it that frame, so a CSS class
+ * flipped on later would fire the very fade this suppresses 260ms into the open.
+ */
+function useComposerBandSettled(open: boolean): boolean {
+  const [settled, setSettled] = useState(false);
+  useEffect(() => {
+    if (!open) {
+      setSettled(false);
+      return;
+    }
+    // Under `prefers-reduced-motion: reduce` the band paints at once, so there is no curve to
+    // settle behind; the joining rows' own rule is switched off at the same media query.
+    const reduced = typeof window !== "undefined"
+      && typeof window.matchMedia === "function"
+      && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (reduced) {
+      setSettled(true);
+      return;
+    }
+    const timer = setTimeout(() => setSettled(true), COMPOSER_BAND_SETTLE_MS);
+    return () => clearTimeout(timer);
+  }, [open]);
+  return settled;
+}
+
+function QueuedMessageRow({ kind, label, text, bandSettled }: { kind: "steer" | "follow-up"; label: string; text: string; bandSettled: boolean }) {
+  // Taken at mount, never re-decided: a row arriving with the opening panel rides the band (no
+  // own fade), a row joining an open panel fades in on the composer's own curve.
+  const [joining] = useState(bandSettled);
   return (
-    <div className="composer-queue-row" title={text}>
+    <div className={`composer-queue-row${joining ? " is-joining" : ""}`} title={text}>
       <span className="composer-queue-kind" data-kind={kind}>{label}</span>
       <span className="composer-queue-text">{text}</span>
     </div>
@@ -849,6 +891,11 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
 }: Props, ref) {
   // The row's composer ("Edit from here") owns its own box: no band gutter, no centring.
   const inlinePlacement = placement === "inline";
+  // The two queue bands: a row that mounts while its band is opening rides the band's animation;
+  // a row that joins a band already settled fades in on its own (useComposerBandSettled).
+  const queuePanelOpen = ((queuedMessages?.steering.length ?? 0) + (queuedMessages?.followUp.length ?? 0)) > 0;
+  const queueBandSettled = useComposerBandSettled(queuePanelOpen);
+  const outboxBandSettled = useComposerBandSettled((queuedMessages?.pending?.length ?? 0) > 0);
   // Send Later: the moment this box's Send will schedule for, in ms. `null` is the way
   // the composer always sent — now. It belongs to the box (the dock's card and the
   // editing row's card each arm their own), and it is one-shot: a scheduled send clears it,
@@ -2837,8 +2884,8 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
           />
         )}
         {/* Queued steering / follow-up messages (delivered by pi on upcoming turns) */}
-        <ComposerPrepareRow open={((queuedMessages?.steering.length ?? 0) + (queuedMessages?.followUp.length ?? 0)) > 0} className="composer-queue-prepare">
-          {((queuedMessages?.steering.length ?? 0) + (queuedMessages?.followUp.length ?? 0)) > 0 && (
+        <ComposerPrepareRow open={queuePanelOpen} className="composer-queue-prepare">
+          {queuePanelOpen && (
             <div className="composer-queue-panel">
             <div className="composer-queue-header">
               <span className="composer-queue-count">
@@ -2859,10 +2906,10 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
               )}
             </div>
             {queuedMessages?.steering.map((text, i) => (
-              <QueuedMessageRow key={`steer-${i}`} kind="steer" label={t("chat.steer")} text={text} />
+              <QueuedMessageRow key={`steer-${i}`} kind="steer" label={t("chat.steer")} text={text} bandSettled={queueBandSettled} />
             ))}
             {queuedMessages?.followUp.map((text, i) => (
-              <QueuedMessageRow key={`followup-${i}`} kind="follow-up" label={t("chat.followUp")} text={text} />
+              <QueuedMessageRow key={`followup-${i}`} kind="follow-up" label={t("chat.followUp")} text={text} bandSettled={queueBandSettled} />
             ))}
             </div>
           )}
@@ -3378,7 +3425,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
                 transcript's tail, so queueing a prompt, pressing Send now, or deleting a row must
                 fold the space it takes, never shove the conversation by it in one frame. */}
             {(queuedMessages?.pending?.length ?? 0) > 0 && (
-              <ComposerOutbox items={queuedMessages?.pending ?? []} onAction={onQueuedMessageAction} />
+              <ComposerOutbox items={queuedMessages?.pending ?? []} onAction={onQueuedMessageAction} bandSettled={outboxBandSettled} />
             )}
           </ComposerPrepareRow>
           <div

@@ -75,7 +75,7 @@
     "components/ChatInput.tsx": {
       "risk": "high",
       "drift": 1952,
-      "reason": "Single circular Send/Stop replaces the upstream Steer/Follow-up controls. ComposerOutbox docks editable pending messages above the composer; ordinary submissions queue until completion. ComposerDeviceCopies docks the other devices' read-only composer copies above it (lib/composer-copies.ts, lib/composer-copy-store.ts): a row is one action, prepend the copy, and it carries no edit/delete, so no device changes another's draft; a copy arriving from the server never writes composer state. Preserve concentric geometry and the independent Config control. Covered by ChatInput tests, ComposerDeviceCopies/ChatInput.device-copies tests and e2e/composer-outbox.mjs.",
+      "reason": "Single circular Send/Stop replaces the upstream Steer/Follow-up controls. ComposerOutbox docks editable pending messages above the composer; ordinary submissions queue until completion. ComposerDeviceCopies docks the other devices' read-only composer copies above it (lib/composer-copies.ts, lib/composer-copy-store.ts): a row is one action, prepend the copy, and it carries no edit/delete, so no device changes another's draft; a copy arriving from the server never writes composer state. Preserve concentric geometry and the independent Config control. Covered by ChatInput tests, ComposerDeviceCopies/ChatInput.device-copies and ChatInput.queue-band-animation tests, e2e/composer-outbox.mjs and e2e/composer-queue-open.mjs.",
       "structuralDrift": 1506,
       "disposition": "accepted"
     },

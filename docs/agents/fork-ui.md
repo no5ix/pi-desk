@@ -677,7 +677,14 @@ closing track, and an empty row that kept the margin would pull the card up 12px
 dock-joining selector is therefore `.composer-device-copies + .composer-outbox-prepare`.) And a tray
 that **stays** open animates its own rows: each row is wrapped in `.composer-outbox-row-clip` (200ms,
 `--ease-fold`), so deleting one of three queued prompts folds that row and leaves the tray, while a
-row joining an open tray fades in (`composer-outbox-row-in`, as does a steering row). The closing row
+row joining an open tray fades in (`composer-outbox-row-in`, as does a steering row) — **only** a row
+that joins a settled band, via `is-joining` taken at the row's mount (`useComposerBandSettled` in
+`components/ChatInput.tsx`, consumed by `QueuedMessageRow` and the `OutboxRow` of `ComposerOutbox.tsx`).
+A row that mounts **with** the opening band rides the band's curve and takes no animation of its own:
+the band's 220ms fade times the row's 200ms fade, plus the row's `translateY`, is the "2 phase" jitter
+the steer panel showed when `Send now` opened it. The gate cannot be a CSS rule toggled with the band:
+applying the `animation` property to an existing node starts it that frame, so the class must land
+with the row's mount and stay for its life. Pinned by `e2e/composer-queue-open.mjs`. The closing row
 is a ghost like the closing previews: `aria-hidden`, `pointer-events: none`, and **no controls** — a
 second "Send now" / "edit" / "delete" with the same accessible name would answer a click whose row
 the server already claimed, and would double every role query in `e2e/composer-outbox.mjs`, which is

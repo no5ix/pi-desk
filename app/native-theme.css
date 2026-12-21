@@ -14507,8 +14507,14 @@ html.native-desktop :is(
   font-size: var(--fs-caption);
   color: var(--text-muted);
   min-width: 0;
-  /* A steer that joins the queue while the panel is open has no band animation of its own to
-   * ride, so its row fades in on the composer's own curve (the tray's rows do the same). */
+  /* NO animation on the resting row: the panel's opening curve is the entrance of the rows that
+   * mount with it, and a row fading in inside a band that is itself rising and fading composites
+   * two fades plus a slide — the "2 phase" jitter when `Send now` opened the steer panel. Only a
+   * steer that joins a panel already open has no band animation to ride, so IT fades in on the
+   * composer's own curve; `is-joining` is taken at the row's mount (components/ChatInput.tsx,
+   * useComposerBandSettled) because applying the `animation` property later would start it. */
+}
+.composer-queue-row.is-joining {
   animation: composer-queue-row-in var(--dur-outbox-row, 200ms) var(--ease-fold) backwards;
 }
 @keyframes composer-queue-row-in {
@@ -14522,7 +14528,8 @@ html.native-desktop :is(
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .composer-queue-row { animation: none; }
+  .composer-queue-row,
+  .composer-queue-row.is-joining { animation: none; }
 }
 .composer-queue-kind {
   flex-shrink: 0;
@@ -16265,8 +16272,12 @@ html.native-desktop :is(
   padding: 0 4px;
   color: var(--text-muted);
   font-size: var(--fs-small);
-  /* A row that joins a tray already open has no band animation of its own to ride, so it fades in
-   * on the same curve. `backwards`: the resting row is the declared state. */
+  /* No animation on the resting row: a row that arrives with the opening tray rides the tray's
+   * band curve; fading in on top of it stacks two fades — the "2 phase" jitter. Only a row that
+   * joins a tray already open animates on its own. `backwards`: the resting row is the declared
+   * state; `is-joining` is taken at the row's mount (components/ComposerOutbox.tsx). */
+}
+.composer-outbox-row.is-joining {
   animation: composer-outbox-row-in var(--dur-outbox-row, 200ms) var(--ease-fold) backwards;
 }
 @keyframes composer-outbox-row-in {
@@ -16332,6 +16343,7 @@ html.native-desktop :is(
 @media (prefers-reduced-motion: reduce) {
   .composer-outbox button { transition: none; }
   .composer-outbox-row,
+  .composer-outbox-row.is-joining,
   .composer-outbox-row-clip { animation: none; }
 }
 
