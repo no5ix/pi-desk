@@ -41,7 +41,6 @@ import type { SupervisorEvaluatorSettle } from "./supervisor-evaluator-run.ts";
 import { conversationSupervisorEnabled } from "./session-ui-state-shared";
 import { readSessionUiState } from "./session-ui-state";
 import { backgroundTasksRunningCount } from "./background-tasks/running-index";
-import { readBackgroundTaskWatchFacts } from "./background-tasks/bridges";
 import { assessBackgroundTaskCompaction, BACKGROUND_TASK_COMPACTION_CONTEXT_PERCENT } from "./background-task-compaction";
 import {
   agentRunPhase,
@@ -2147,6 +2146,7 @@ export class AgentSessionWrapper {
       this.backgroundTaskCompactionForRun
       || !this._alive
       || !this.backgroundTasksEventBus
+      || !this.inner.compact
       || this.inner.autoCompactionEnabled === false
       || this.isRunning()
       || this.inner.isCompacting
