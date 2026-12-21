@@ -1,0 +1,152 @@
+{
+  "lastChangelogVersion": "1.10.0",
+  "defaultProvider": "splash",
+  "codemode": {
+    "inlineBudget": 0,
+    "mode": "only"
+  },
+  "defaultModel": "ukisai/Swift-1.5-Qwen3.8-Flash-Next-GSQ-RCO-GGUF:Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S",
+  "compaction": {
+    "enabled": true,
+    "reserveTokens": 32768,
+    "keepRecentTokens": 20000
+  },
+  "packages": [
+    "npm:pi-web-access",
+    "https://github.com/trotsky1997/pi-lsp-extension",
+    "npm:pi-peekaboo",
+    "npm:context-mode",
+    "npm:@ff-labs/pi-fff",
+    "npm:@vndv/pi-codegraph",
+    {
+      "source": "npm:pi-better-harness",
+      "extensions": [],
+      "skills": [],
+      "prompts": [],
+      "themes": []
+    },
+    {
+      "source": "npm:pi-background-tasks",
+      "extensions": [],
+      "skills": [],
+      "prompts": [],
+      "themes": []
+    }
+  ],
+  "extensionChangelogVersions": {
+    "{\"source\":\"npm:pi-lsp-extension\",\"scope\":\"user\"}": "1.4.0",
+    "{\"source\":\"npm:pi-web-access\",\"scope\":\"user\"}": "0.49.0",
+    "{\"source\":\"npm:@gang-of-beads/pi-updater\",\"scope\":\"user\"}": "0.6.0",
+    "{\"source\":\"npm:@gang-of-beads/pi-subagents\",\"scope\":\"user\"}": "0.77.1",
+    "{\"source\":\"npm:pi-browser-harness\",\"scope\":\"user\"}": "0.19.2",
+    "{\"source\":\"npm:pi-better-harness\",\"scope\":\"user\"}": "0.81.3"
+  },
+  "defaultThinkingLevel": "medium",
+  "enabledModels": [
+    "splash/**",
+    "omlx/*"
+  ],
+  "subagents": {
+    "agentOverrides": {
+      "delegate": {
+        "tools": [
+          "read",
+          "grep",
+          "find",
+          "ls",
+          "bash",
+          "edit",
+          "write",
+          "contact_supervisor"
+        ]
+      },
+      "evidence-auditor": {
+        "tools": [
+          "read",
+          "web_search",
+          "fetch_content",
+          "get_search_content",
+          "source_check"
+        ]
+      },
+      "oracle": {
+        "tools": [
+          "read",
+          "grep",
+          "find",
+          "ls",
+          "bash"
+        ]
+      },
+      "researcher": {
+        "tools": [
+          "read",
+          "write",
+          "web_search",
+          "fetch_content",
+          "get_search_content",
+          "source_check"
+        ]
+      },
+      "reviewer": {
+        "tools": [
+          "read",
+          "grep",
+          "find",
+          "ls",
+          "watchdog_diff",
+          "contact_supervisor"
+        ]
+      },
+      "scout": {
+        "tools": [
+          "read",
+          "grep",
+          "find",
+          "ls",
+          "bash",
+          "write",
+          "contact_supervisor"
+        ]
+      },
+      "worker": {
+        "tools": [
+          "read",
+          "grep",
+          "find",
+          "ls",
+          "bash",
+          "edit",
+          "write",
+          "contact_supervisor"
+        ]
+      }
+    }
+  },
+  "followUpMode": "all",
+  "steeringMode": "all",
+  "notices": {
+    "cacheMisses": true,
+    "cacheWarming": true,
+    "compactionCosts": true,
+    "reasoningDrops": true
+  },
+  "supervisorTimeouts": {
+    "toolNoProgressMs": 600000,
+    "modelNoProgressMs": 600000,
+    "waitingForInputMs": 60000,
+    "turnFinishedMs": 60000,
+    "blockedWaitMs": 60000,
+    "backgroundTaskNoProgressMs": 600000,
+    "subagentNoReportMs": 1200000
+  },
+  "defaultTools": [
+    "+codemode"
+  ],
+  "supervisorTestMode": {
+    "mode": "off",
+    "intervention": "stop",
+    "overrideRefusals": false,
+    "testTimeoutMs": 20000
+  }
+}
