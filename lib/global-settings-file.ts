@@ -83,6 +83,7 @@ export async function updateGlobalSettings<T>(
   update: (settings: Record<string, unknown>) => T,
 ): Promise<T> {
   const canonical = settingsPath === getGlobalSettingsPath();
+  const canonicalPi = canonical ? readPiDeskConfigSync().pi ?? {} : {};
   mkdirSync(dirname(settingsPath), { recursive: true });
   try {
     writeFileSync(settingsPath, "{}", { flag: "wx", mode: 0o600 });
@@ -96,11 +97,10 @@ export async function updateGlobalSettings<T>(
     const settings = parseSettings(settingsPath);
     // Pi-desk is canonical; project only its owned keys into the Pi-native file.
     if (canonical) {
-      const pi = readPiDeskConfigSync().pi ?? {};
       for (const key of ["defaultTools", "codemode"] as const) {
-        if (!Object.prototype.hasOwnProperty.call(pi, key)) continue;
-        if (pi[key] === null) delete settings[key];
-        else settings[key] = pi[key];
+        if (!Object.prototype.hasOwnProperty.call(canonicalPi, key)) continue;
+        if (canonicalPi[key] === null) delete settings[key];
+        else settings[key] = canonicalPi[key];
       }
     }
     result = update(settings);
