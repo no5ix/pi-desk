@@ -89,14 +89,14 @@ export function globalMcpConfigPath(agentDir: string): string {
     } catch {}
     try {
       mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
-      const serialized = JSON.stringify(canonical, null, 2) + "\\n";
+      const serialized = JSON.stringify(canonical, null, 2) + "\n";
       if (!existsSync(target) || readFileSync(target, "utf8") !== serialized) {
         writePrivateFileAtomicSync(target, serialized);
       }
     } catch {}
   } else if (existsSync(nativePath)) {
     try {
-      const parsed: unknown = JSON.parse(readFileSync(nativePath, "utf8").replace(/^\\uFEFF/, ""));
+      const parsed: unknown = JSON.parse(readFileSync(nativePath, "utf8").replace(/^\uFEFF/, ""));
       if (isRecord(parsed)) writeCanonicalMcpConfig("global", parsed);
     } catch {}
   }
@@ -257,12 +257,12 @@ export function locateProjectMcpConfig(cwd: string, allowedRoots: Set<string>): 
   const canonical = readCanonicalMcpConfig("project", cwd);
   if (canonical) {
     try {
-      const serialized = JSON.stringify(canonical, null, 2) + "\\n";
+      const serialized = JSON.stringify(canonical, null, 2) + "\n";
       if (readFileSync(realPath, "utf8") !== serialized) writePrivateFileAtomicSync(realPath, serialized);
     } catch {}
   } else {
     try {
-      const parsed: unknown = JSON.parse(readFileSync(realPath, "utf8").replace(/^\\uFEFF/, ""));
+      const parsed: unknown = JSON.parse(readFileSync(realPath, "utf8").replace(/^\uFEFF/, ""));
       if (isRecord(parsed)) writeCanonicalMcpConfig("project", parsed, cwd);
     } catch {}
   }
