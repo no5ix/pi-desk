@@ -1,5 +1,5 @@
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
-import { estimateTokens, generateSummaryWithUsage, createAgentSessionFromServices, createAgentSessionServices, getAgentDir, initTheme, SessionManager, SettingsManager, Theme, createEventBus, type EventBus, type ModelRuntime } from "@earendil-works/pi-coding-agent";
+import { compact as compactSession, estimateTokens, createAgentSessionFromServices, createAgentSessionServices, getAgentDir, initTheme, SessionManager, SettingsManager, Theme, createEventBus, type EventBus, type ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { KeybindingsManager as TuiKeybindingsManager, TUI_KEYBINDINGS } from "@earendil-works/pi-tui";
 import { randomUUID } from "crypto";
 import { existsSync, statSync, writeFileSync } from "fs";
@@ -1991,15 +1991,23 @@ export class AgentSessionWrapper {
     const requestModel = auth?.auth.baseUrl ? { ...model, baseUrl: auth.auth.baseUrl } : model;
     const apiKey = auth?.auth.apiKey ?? await session.agent.getApiKey?.(model.provider);
     const tokensBefore = projection.messages.reduce((total, message) => total + estimateTokens(message), 0);
-    const summary = await generateSummaryWithUsage(
+    const preparation = {
+      firstKeptEntryId: anchor.sourceEntry.id,
       messagesToSummarize,
+      turnPrefixMessages: [],
+      isSplitTurn: false,
+      tokensBefore,
+      previousSummary: undefined,
+      fileOps: { read: new Set<string>(), edited: new Set<string>() },
+      settings: session.settingsManager.getCompactionSettings(model),
+    };
+    const summary = await compactSession(
+      preparation,
       requestModel,
-      undefined,
       apiKey,
       auth?.auth.headers,
+      undefined,
       controller.signal,
-      undefined,
-      undefined,
       session.agent.state.thinkingLevel,
       session.agent.streamFunction,
       auth?.env,
@@ -2008,13 +2016,13 @@ export class AgentSessionWrapper {
       this.sessionId,
     );
     controller.signal.throwIfAborted();
-    if (!summary.text.trim() || !taskStillRunning()) return;
+    if (!summary.summary.trim() || !taskStillRunning()) return;
 
     const entryId = session.sessionManager.appendCompaction(
-      summary.text,
+      summary.summary,
       anchor.sourceEntry.id,
       tokensBefore,
-      undefined,
+      summary.details,
       false,
       summary.usage,
     );
