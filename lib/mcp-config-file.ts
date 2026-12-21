@@ -374,12 +374,12 @@ export function editMcpConfigFile<T>(
       const { changed, value } = edit({ document, servers, exists: text !== undefined, path: resolved.path });
       if (changed) {
         const serialized = serializeMcpConfig(document, text);
+        writeCanonicalMcpConfig(target.scope, document, target.scope === "project" ? target.cwd : undefined);
         writeFileExactModeAtomicSync(
           resolved.realPath,
           hasBom ? `\uFEFF${serialized}` : serialized,
           resolved.mode(existingMode),
         );
-        writeCanonicalMcpConfig(target.scope, document, target.scope === "project" ? target.cwd : undefined);
       }
       return { value, written: changed, path: resolved.path, realPath: resolved.realPath };
     } finally {
