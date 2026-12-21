@@ -22,7 +22,8 @@ export async function PUT(req: Request) {
     if ("projectId" in patch || "taskPatterns" in patch) {
       if (typeof patch.projectId !== "string" || !patch.projectId.trim() || !Array.isArray(patch.taskPatterns)) throw new Error("projectId and taskPatterns are required");
       if (patch.taskPatterns.length > 100 || patch.taskPatterns.some((item) => !item || typeof item !== "object" || typeof (item as AutoCompactionPattern).value !== "string" || !["manual", "learned"].includes((item as AutoCompactionPattern).source))) throw new Error("Invalid taskPatterns");
-      const project = config.projects[patch.projectId] ?? { label: patch.projectId.replace(/^(remote:|path:)/, ""), taskPatterns: [] };
+      const derivedLabel = patch.projectId.replace(/^remote:https:\/\/github\.com\//, "").replace(/^path:/, "").split("/").slice(-2).join("/");
+      const project = config.projects[patch.projectId] ?? { label: derivedLabel, taskPatterns: [] };
       project.taskPatterns = (patch.taskPatterns as AutoCompactionPattern[]).map((item) => ({ value: item.value.trim(), source: item.source })).filter((item) => item.value);
       config.projects[patch.projectId] = project;
     }

@@ -1883,7 +1883,7 @@ export class AgentSessionWrapper {
     const config = readAutoCompactionConfig();
     if (!config.enabled) return;
     const usage = this.inner.getContextUsage();
-    if (!usage || !Number.isFinite(usage.percent) || usage.percent < config.contextThreshold) return;
+    if (!usage || typeof usage.percent !== "number" || !Number.isFinite(usage.percent) || usage.percent < config.contextThreshold) return;
     const project = resolveAutoCompactionProjectId(this.cwd);
     const patterns = config.projects[project.id]?.taskPatterns ?? [];
     if (patterns.length === 0) return;
