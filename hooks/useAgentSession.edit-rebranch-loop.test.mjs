@@ -40,6 +40,9 @@ function createServerModel() {
   const entries = [];
   let leaf = null;
   const append = (id, parentId, message) => { entries.push({ id, parentId, message }); leaf = id; };
+  // pi's file carries `system` entries (the branch point "Edit from here" moves the leaf to);
+  // the server's context list excludes them, so the path to an anchor answers **zero rows**.
+  const appendSystem = (id, parentId) => { entries.push({ id, parentId, system: true }); leaf = id; };
   const pathTo = (id) => {
     const byId = new Map(entries.map((e) => [e.id, e]));
     const out = [];
@@ -54,11 +57,12 @@ function createServerModel() {
   })).digest('base64url').slice(0, 22);
   return {
     entries,
+    appendSystem,
     get leaf() { return leaf; },
     setLeaf: (id) => { leaf = id; },
     append,
     answer: () => {
-      const path = pathTo(leaf);
+      const path = pathTo(leaf).filter((e) => !e.system);
       return {
         sessionId: 'session-a',
         filePath: '/tmp/s.jsonl',
@@ -264,4 +268,30 @@ test('the loop: two edits and a run keep only leaf-path rows on screen', async (
   const after2 = [...env.entryIdsRef.current];
   assert.ok(!after2.includes('a1') && !after2.includes('a2'),
     `the second edit shows the abandoned branch: ${after2}`);
+});
+
+test('the branch point is the system anchor of the prompt: the rebranch read empties the window and the run lands clean', async () => {
+  // Measured live: navigating to the anchor answers `{ messages: [], entryIds: [] }`, the
+  // empty-read guard kept the abandoned window, and the settle read merged that abandoned
+  // prefix onto the new run - the old prompt, its reply and its background-task notice stayed
+  // on screen for the rest of the visit. A rebranch read's empty window is the leaf's truth.
+  const { env, server, user, assistant } = buildEnv();
+  server.appendSystem('sys0', null);
+  server.append('u1', 'sys0', user('hi'));
+  server.append('a1', 'u1', assistant('OLD REPLY'));
+  const loadSession = loadSessionFn(env);
+  env.loadSession = loadSession;
+  const handleNavigate = navigateFn(env);
+  await loadSession('session-a', true, false, { force: true });
+  assert.deepEqual([...env.entryIdsRef.current], ['u1', 'a1']);
+
+  assert.equal(await handleNavigate('sys0'), true);
+  assert.deepEqual([...env.entryIdsRef.current], [], 'the anchor leaf empties the window');
+
+  settleRun(env, server, 'hi', 'REPLY 2'); // the run's pair is parented to the anchor
+  await loadSession('session-a', false, false);
+  const ids = [...env.entryIdsRef.current];
+  assert.equal(ids.length, 2, `only the run's pair remains: ${ids}`);
+  assert.ok(!ids.includes('u1') && !ids.includes('a1'),
+    `the abandoned branch stays out of the window: ${ids}`);
 });

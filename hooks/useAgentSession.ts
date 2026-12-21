@@ -1567,6 +1567,21 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         // conversation and erases the paging pair, which is the report "the chat shows nothing
         // until I reload" and "scrolling up loads nothing": the window, the entry ids and the
         // cursor stay the reader's, and the next read that carries rows is the file's word.
+        //
+        // A **rebranch** read is the file's word about a leaf the reader picked, and the branch
+        // point of "Edit from here" is the prompt's system anchor - a path of header, model and
+        // system entries carrying **zero chat rows**. The empty window is true, and keeping is
+        // the measured bug: the abandoned branch stayed on screen through the whole re-run and
+        // the settle read merged that prefix onto the new run, so the old prompt, its reply and
+        // its background-task notice never left until a session switch. Apply the empty window;
+        // the composer's re-queued prompt lands as the first live row of the new branch.
+        if (options?.rebranch) {
+          setMessages([]);
+          setEntryIds([]);
+          resetLiveEntryIds();
+          setHistoryCursor(d.context.oldestEntryId ?? d.leafId ?? null);
+          setHasEarlierMessages(Boolean(d.context.hasMore));
+        }
       } else {
         setMessages(persistedMessages);
         setEntryIds(d.context.entryIds ?? []);
