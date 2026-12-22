@@ -1,12 +1,21 @@
 import { configureHttpDispatcher, readHttpIdleTimeoutMs } from "@/lib/http-dispatcher";
 import { initializeNetworkProxy } from "@/lib/network-proxy";
 import { closeAllAgentEventStreams } from "@/lib/agent-event-stream";
+import { importLegacyCwdConfigOnce } from "@/lib/pi-desk-config/store.ts";
 import { startScheduledTaskBridge } from "@/lib/scheduled-tasks/runtime-bridge";
 import { restartRelayFromConfig } from "@/lib/relay/runtime";
 import { applyCodemodeWorkerDefault } from "@/lib/codemode-workers";
 import { startServerMemorySampler } from "@/lib/server-memory";
 
 export function registerNodeInstrumentation(): void {
+  // One-way import of the pre-agentDir `pi-desk-conf.json` (it used to live at this
+  // process's cwd). Runs here, before any consumer reads settings, and never from a
+  // plain read - see lib/pi-desk-config/store.ts. It never throws.
+  const cwdConfigImport = importLegacyCwdConfigOnce();
+  if (cwdConfigImport.imported) {
+    console.info("[pi-desk-config] imported the legacy cwd pi-desk-conf.json into the agentDir location");
+  }
+
   // Meter the process from the start. The server holds a loaded session's whole
   // transcript, every long-lived store is on globalThis by design, and until now
   // nothing read the process at all: a report of "10 GB" named nothing.

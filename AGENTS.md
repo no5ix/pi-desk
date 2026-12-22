@@ -296,6 +296,7 @@ lib/
   html-preview.ts      inline HTML/SVG/React preview detection, sandbox, srcdoc bootstrap, React document
   preview-runtime.ts   loads public/preview-runtime/ (bundled React, Sucrase, Tailwind) for React previews
   app-prefs.ts         APP_PREF_KEYS + typed localStorage accessors (SSR/private-mode safe)
+  pi-desk-config/store.ts  the canonical pi-desk-conf.json (user-adjustable preferences): default path <agentDir>/pi-web/ (the cwd fallback died with EPERM under the strict sandbox), cross-process lock, startup-only legacy cwd import (see settings-ui.md)
   desktop-connection.ts useDesktopConnection() — local server health probe for the reconnect banner
   desktop-native.ts    native dialogs, open/reveal path, external links, save/import, window lifecycle
   desktop-notify.ts    native completion notifications (skipped while the window is focused)

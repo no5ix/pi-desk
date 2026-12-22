@@ -4,6 +4,7 @@ import {
   mkdirSync,
   openSync,
   readFileSync,
+  renameSync,
   statSync,
   unlinkSync,
   writeFileSync,
@@ -33,8 +34,20 @@ export interface PiDeskConfig {
   [key: string]: unknown;
 }
 
+/**
+ * The canonical user-preference file lives under the shared agent directory
+ * (`<agentDir>/pi-web/pi-desk-conf.json`), not under `process.cwd()`.
+ *
+ * The old cwd default broke in two measured ways: the strict-sandbox runtime worker's cwd is the
+ * project root, which the Seatbelt profile never grants it write access to, so every runtime-side
+ * write died with `EPERM: operation not permitted, open '<project root>/pi-desk-conf.json.lock'`
+ * (one such throw ended a live agent run); and a packaged desktop app's cwd sits inside its own
+ * bundle. `<agentDir>/pi-web/` is writable by both the web server and the strict worker - it is
+ * the named allowance the evaluator store and allowed-roots already use - so both processes
+ * serialize on one lock they can both take.
+ */
 export function getPiDeskConfigPath(): string {
-  return resolve(process.env.PI_DESK_CONFIG_PATH || join(process.cwd(), "pi-desk-conf.json"));
+  return resolve(process.env.PI_DESK_CONFIG_PATH || join(getAgentDir(), "pi-web", "pi-desk-conf.json"));
 }
 
 function parseConfig(value: unknown, path: string): PiDeskConfig {
@@ -69,7 +82,7 @@ function importLegacyStores(config: PiDeskConfig, configPath: string): void {
       changed = true;
     }
   }
-  if (marker?.version === 3) {
+  if ((marker?.version as number) >= 3) {
     if (changed) writePrivateFileAtomicSync(configPath, JSON.stringify(config, null, 2) + "\n");
     return;
   }
@@ -310,4 +323,85 @@ export function readPiDeskConfigSectionSync<T>(
   path = getPiDeskConfigPath(),
 ): T | undefined {
   return readPiDeskConfigSync(path)[section] as T | undefined;
+}
+
+function markCwdConfigImported(markerPath: string, previous: Record<string, unknown> | undefined): void {
+  mkdirSync(dirname(markerPath), { recursive: true });
+  writePrivateFileAtomicSync(markerPath, JSON.stringify({
+    ...previous,
+    version: 4,
+    legacyStoresImported: true,
+    cwdConfigImported: true,
+    completedAt: new Date().toISOString(),
+  }, null, 2) + "\n");
+}
+
+/** Copy values the canonical config is missing; the canonical config wins every clash. */
+function mergeMissingConfigSections(config: PiDeskConfig, legacy: Record<string, unknown>): boolean {
+  let changed = false;
+  for (const [key, value] of Object.entries(legacy)) {
+    // `models`/`pi` are Pi-native stores importLegacyStores strips; `version` is ours.
+    if (key === "version" || key === "models" || key === "pi") continue;
+    const current = config[key];
+    if (current === undefined) {
+      config[key] = value;
+      changed = true;
+      continue;
+    }
+    if (isRecord(current) && isRecord(value)) {
+      for (const [subKey, subValue] of Object.entries(value)) {
+        if (current[subKey] === undefined) {
+          current[subKey] = subValue;
+          changed = true;
+        }
+      }
+    }
+  }
+  return changed;
+}
+
+/**
+ * One-time startup migration of the pre-agentDir config location.
+ *
+ * Older builds kept `pi-desk-conf.json` at `process.cwd()`. The web server imports that file once
+ * into the canonical agentDir location (missing values only, so the canonical file wins every
+ * clash), renames the old file to `pi-desk-conf.json.migrated` so no second canonical copy
+ * survives to confuse an edit, and records migration `version: 4` beside the v3 store-merge
+ * marker. It is called from web startup (`instrumentation-node.ts`), never from a plain config
+ * read: a read path that renames files under the process cwd is a test run renaming the checkout's
+ * live config. It never throws - a failed migration must not take the app's startup down with it,
+ * and every consumer falls back to source defaults.
+ */
+export function importLegacyCwdConfigOnce(): { imported: boolean; reason?: string } {
+  const configPath = getPiDeskConfigPath();
+  try {
+    // Guarantee the v3 store merge (pi-web/settings.json, agents/settings.json,
+    // auto-compaction) runs before this one-way import marks migration complete.
+    readPiDeskConfigSync(configPath);
+    const markerPath = join(getAgentDir(), "pi-desk", "config-migrations.json");
+    const marker = readLegacyJson(markerPath);
+    if ((marker?.version as number) >= 4) return { imported: false, reason: "already imported" };
+    const legacyPath = resolve(process.cwd(), "pi-desk-conf.json");
+    if (legacyPath === configPath) {
+      markCwdConfigImported(markerPath, marker);
+      return { imported: false, reason: "the canonical file is the cwd file" };
+    }
+    const legacy = readLegacyJson(legacyPath);
+    if (!legacy) {
+      markCwdConfigImported(markerPath, marker);
+      return { imported: false, reason: "no readable file at the legacy cwd path" };
+    }
+    updatePiDeskConfigSync((config) => {
+      mergeMissingConfigSections(config, legacy);
+    });
+    try {
+      renameSync(legacyPath, `${legacyPath}.migrated`);
+    } catch {
+      // The other startup process won the rename; the import is idempotent.
+    }
+    markCwdConfigImported(markerPath, marker);
+    return { imported: true };
+  } catch (error) {
+    return { imported: false, reason: error instanceof Error ? error.message : String(error) };
+  }
 }
