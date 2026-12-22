@@ -89,3 +89,8 @@ e2e/*.tmp.mjs
 *.drx
 # vendored workspace package: its tree is committed, nested installs are not
 packages/pi-background-tasks/node_modules/
+
+# the user-preference config moved to <agentDir>/pi-web/pi-desk-conf.json;
+# the repo-root file and its one-time migration backup are never repo content
+/pi-desk-conf.json
+/pi-desk-conf.json.migrated
