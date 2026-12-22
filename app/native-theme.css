@@ -18030,12 +18030,34 @@ html.dark .task-progress-mode {
   outline-offset: -2px;
 }
 
-/* The files panel's rows stand on the card's own 12px column (`.task-progress-content`), so
-   they take no side padding of their own: a row of the files panel and a row of the plan panel
-   start at the same ink, which is what makes the strip's tap read as one card changing its
-   mind. The card-in-card padding (12 + 12) belongs to the finished turn's own card. */
+/* The files panel's rows keep the card's own 12px column for their ink — a row of the files
+   panel and a row of the plan panel start at the same x, which is what makes the strip's tap
+   read as one card changing its mind — and the dividers bleed edge to edge between the card's
+   side borders, so the hairlines land on the card's borders like ruled table lines, the first
+   row opening the table right under the band with no top rule above it.
+
+   The bleed is on the CLIPPING boxes, not the row. `overflow: hidden` clips at the clipper's
+   own padding-box edge, so a row's negative margin can never reach past the
+   `.turn-files-list-inner` that clips it — the first attempt (a -12px on the row) left the
+   hairlines stopping 12px short of the card's borders, the panel's sides eating the bleed. So:
+   `.task-progress-body-inner` takes the card's 12px content column back with a negative margin
+   and pays it forward as `padding-inline`, keeping the plan rows, the empty copy and the
+   folded strip on the same ink column as before, and `.turn-files-list-inner` bleeds edge to
+   edge on top of it. The row paints its own 12px `padding-inline`, so its ink stays on the
+   column while its hairline spans the whole card. The card-in-card padding (12 + 12) belongs
+   to the finished turn's own card. */
+.task-progress-body .task-progress-body-inner {
+  margin-inline: -12px;
+  padding-inline: 12px;
+}
+.task-progress-body .turn-files-list-inner {
+  margin-inline: -12px;
+}
 .task-progress-body .turn-files-row {
-  padding-inline: 0;
+  padding-inline: 12px;
+}
+.task-progress-body .turn-files-list-inner > .turn-files-row:first-child {
+  border-top: 0;
 }
 
 /* The expand/collapse, on the recipe every engine in this app animates:
@@ -18108,6 +18130,13 @@ html.dark .task-progress-mode {
    10px under the last row and the folded card ends at its header band. */
 .task-progress-body-inner > :last-child {
   margin-bottom: 10px;
+}
+/* The files panel's last row ends flush with the card's bottom edge, exactly as
+   the finished turn's "Edited files" card ends: the 10px under the plan's last
+   row is the plan's breathing room, and under a stack of file rows it is dead
+   space that makes the rows look packed at the top of the card. */
+.task-progress-body-inner > .turn-files-list-inner:last-child {
+  margin-bottom: 0;
 }
 /* The folded strip is already a complete, centred box: its own 10px of "padding-block" is the
    room under it. The margin that closes an open card rode under that padding for the strip as
