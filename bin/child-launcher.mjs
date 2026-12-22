@@ -246,6 +246,29 @@ async function launchSessionExecutor(socket, message, connection) {
     });
     writeFileSync(gitProfilePath, gitProfileText, { encoding: "utf8", mode: 0o400, flag: "wx" });
     checkProfileSyntax(gitProfilePath);
+
+    // SSH is launched by this trusted host process because it needs the user's
+    // agent socket. The SSH process itself still gets a per-session Seatbelt
+    // profile: no project writes, no Git/launcher sockets, and only the exact
+    // SSH-agent socket plus known_hosts file are reopened.
+    if (process.env.SSH_AUTH_SOCK) {
+      try {
+        const transportProfileText = baseProfile + buildSessionSeatbeltLayer(context)
+          + buildSessionGitTransportSeatbeltLayer(context, {
+            sshAuthSocket: process.env.SSH_AUTH_SOCK,
+            knownHostsPath: process.env.HOME ? path.join(process.env.HOME, ".ssh", "known_hosts") : null,
+            sessionSocketPath: execSocket,
+            gitSocketPath,
+            childLauncherSocketPath: socketPath,
+          });
+        writeFileSync(transportProfilePath, transportProfileText, { encoding: "utf8", mode: 0o400, flag: "wx" });
+        checkProfileSyntax(transportProfilePath);
+      } catch (transportError) {
+        try { unlinkSync(transportProfilePath); } catch {}
+        process.stderr.write("[child-launcher] session SSH transport disabled: "
+          + (transportError instanceof Error ? transportError.message : String(transportError)) + "\n");
+      }
+    }
   } catch (error) {
     try { unlinkSync(profilePath); } catch {}
     try { unlinkSync(gitProfilePath); } catch {}
