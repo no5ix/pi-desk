@@ -363,6 +363,7 @@ async function launchSessionExecutor(socket, message, connection) {
     profilePath,
     gitProfilePath,
     transportProfilePath: existsSync(transportProfilePath) ? transportProfilePath : null,
+    transportSshAuthSocket: process.env.SSH_AUTH_SOCK || null,
     gitBinaryPaths,
     gitExecutablePath,
     tempDir,
@@ -1119,6 +1120,10 @@ function handle(socket, gitSession = null) {
             if (!process.env.HOME) throw new Error("host HOME is unavailable for SSH host-key verification");
             if (!process.env.SSH_AUTH_SOCK) throw new Error("host SSH agent is unavailable");
             if (!transportSession.transportProfilePath) throw new Error("per-session SSH transport profile is unavailable");
+            if (transportSession.transportSshAuthSocket !== process.env.SSH_AUTH_SOCK) {
+              throw new Error("host SSH agent changed; restart the runtime to refresh the session profile");
+            }
+            if (!statSync(process.env.SSH_AUTH_SOCK).isSocket()) throw new Error("host SSH agent path is not a Unix socket");
             const request = parseGitSshArguments(message.args);
             const sshArgs = buildGitHubSshArguments(request, process.env.HOME);
             const sshEnv = {
