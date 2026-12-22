@@ -348,7 +348,10 @@ test("the fold animates the card's visible height, not the content stacked behin
   // NOT on the grid container: its box sits at the cap the whole animation while the track
   // moves underneath, so the card pops and lags instead of following the 220ms curve.
   assert.doesNotMatch(bodyRule, /max-height/);
-  const innerRule = theme.match(/\.task-progress-body-inner \{[\s\S]*?\n\}/)?.[0] ?? "";
+  // Anchored at the selector's own line: the unanchored pattern also matches the tail of
+  // `.task-progress-body .task-progress-body-inner` (the card's 12px bleed rule), and that block
+  // carries no cap — the stale pattern read the bleed rule and called the cap missing.
+  const innerRule = theme.match(/(?:^|\n)\.task-progress-body-inner \{[\s\S]*?\n\}/)?.[0] ?? "";
   assert.match(innerRule, /max-height: calc\(var\(--task-progress-card-max-height, calc\(var\(--app-viewport-height, 100svh\) \* 0\.5\)\) - 38px\);/);
   const openInnerRule = theme.match(/\.task-progress-body\.is-open \.task-progress-body-inner \{[\s\S]*?\n\}/)?.[0] ?? "";
   assert.match(openInnerRule, /overflow-y: auto;/);
@@ -475,4 +478,40 @@ test("the files rows rule the card edge to edge, and the first row opens the tab
   const rowRule = theme.match(/\.task-progress-body \.turn-files-row \{[\s\S]*?\n\}/)?.[0] ?? "";
   assert.match(rowRule, /padding-inline: 12px;/, "the row's ink keeps the card's 12px column");
   assert.match(theme, /\.task-progress-body \.turn-files-list-inner > \.turn-files-row:first-child \{\n  border-top: 0;\n\}/, "no rule above the first file");
+});
+
+test("the files panel's cap lands on a whole row, so the last visible row is a whole row", () => {
+  // The report: "in the edited file panel above the chat composer, the last row's height should
+  // be the same as other rows, now it's obvious smaller". The panel caps at half the viewport
+  // less the header, and that number lands between two rows — 384px over 44px rows on a 390x844
+  // phone, 412px over 33px rows in a 1440x900 window — so the scrollport's floor sliced the last
+  // visible row to 32px and 17px. The fix is arithmetic the row takes part in: the row's box is
+  // one declared number, and the files panel's cap rounds DOWN to a multiple of it, so the row
+  // the cap would cut is not shown at all. Measured after the fix: 8 rows of 44px on the phone
+  // and 12 of 33px on the desktop, every visible row its full height, in Chromium and WebKit.
+  const theme = readFileSync(new URL("../app/native-theme.css", import.meta.url), "utf8");
+  // One number, declared on the root, and the row wears it as its border-box height (the
+  // hairline inside it, so the row that opens the table with no top rule is not a pixel shorter
+  // than the rows under it). The phone's thumb height is the same variable, not a second rule.
+  const rowHeightRule = theme.match(/:root \{[^}]*--turn-files-row-height: 33px;[^}]*\}/)?.[0] ?? "";
+  assert.ok(rowHeightRule, "the row's height is one declared number on the root");
+  assert.match(theme, /@media \(pointer: coarse\) \{\n  :root \{\n    --turn-files-row-height: 44px;\n  \}\n\}/, "44px on a touch device is the same variable");
+  assert.match(theme, /\n\.turn-files-row \{\n  box-sizing: border-box;\n  height: var\(--turn-files-row-height\);\n  border-top: var\(--hairline\) solid var\(--separator\);\n\}/, "the row wears the number, hairline included");
+  assert.doesNotMatch(theme, /@media \(pointer: coarse\) \{\n  \.turn-files-row \{\n    min-height: 44px;/, "no looser second height for the same row");
+  // The files body's cap: the plain number first (an engine without `round()` keeps the old
+  // cap), the rounded one after it.
+  const filesCapRule = theme.match(/\.task-progress-body-files \.task-progress-body-inner \{[\s\S]*?\n\}/)?.[0] ?? "";
+  assert.ok(filesCapRule, "the files body carries its own cap rule");
+  assert.match(filesCapRule, /max-height: calc\(var\(--task-progress-card-max-height, calc\(var\(--app-viewport-height, 100svh\) \* 0\.5\)\) - 38px\);/, "the plain cap stays as the fallback");
+  assert.match(filesCapRule, /max-height: calc\(round\(down, calc\(var\(--task-progress-card-max-height, calc\(var\(--app-viewport-height, 100svh\) \* 0\.5\)\) - 38px\), var\(--turn-files-row-height\)\)\);/, "and the cap rounds DOWN to a whole row");
+  // The plan's own body keeps the plain cap: its rows are their own height.
+  const planInnerRule = theme.match(/(?:^|\n)\.task-progress-body-inner \{[\s\S]*?\n\}/)?.[0] ?? "";
+  assert.doesNotMatch(planInnerRule, /round\(down/, "the plan panel is not rounded to the file row's number");
+  // The rule targets the files body by class, so the component must stamp it on that body.
+  const html = renderWithFiles({
+    lines: planLines([task("a", "in_progress", "Patch the gate")]),
+    files: [{ filePath: "/repo/a.ts", added: 1, removed: 0 }],
+  });
+  assert.match(html, /class="task-progress-body task-progress-body-files/, "the files body is the one the cap rounds");
+  assert.equal((html.match(/task-progress-body-files/g) ?? []).length, 1, "only the files body carries the class: the plan body and the folded strip keep the plain cap");
 });

@@ -995,6 +995,25 @@ is untouched: its content is its track, as before. Pinned by
 `components/TaskProgressPanel.test.mjs` ("the fold animates the card's visible height, not the
 content stacked behind the cap").
 
+**The files panel's cap rounds DOWN to a whole row.** Half the viewport less the header is an
+arbitrary pixel, and the "Edited files" panel is a list of fixed rows: 384px over 44px rows is 8.7
+on a 390x844 phone, 412px over 33px rows is 12.5 in a 1440x900 window, so the scrollport's floor
+landed inside a row and sliced it — 32px of a 44px row, 17px of a 33px row — which is the report
+"in the edited file panel above the chat composer, the last row's height should be the same as other
+rows, now it's obvious smaller". The row's box is therefore **one declared number**,
+`--turn-files-row-height` (33px; 44px under `pointer: coarse`, the thumb height the same variable now,
+not a second `min-height` rule), worn by `.turn-files-row` as its **border-box** height so the hairline
+lives inside it and the row that opens the table (no top rule) is not a pixel shorter than the rows
+under it. `.task-progress-body-files .task-progress-body-inner` then caps at
+`calc(round(down, <cap>, var(--turn-files-row-height)))`, with the plain cap declared first for an
+engine without `round()` — the row the cap would cut is not shown at all, and the last row on screen
+is as tall as the rows above it (the `task-progress-body-files` class rides the files body in
+`components/TaskProgressPanel.tsx`; the plan's body keeps the plain cap, its rows are their own
+height). Measured on a static fixture of the card, Chromium **and** WebKit: 8 rows of 44px on the
+phone, 12 of 33px on the desktop, every visible row its full height, the transcript/live card's rows
+unchanged. Pinned by `components/TaskProgressPanel.test.mjs` ("the files panel's cap lands on a whole
+row, so the last visible row is a whole row").
+
 The fold's **second** jitter was not in the card at all. The fold grows the composer band, the band's
 ResizeObserver retargets the spacer curve (`lib/chat-composer-follow.ts`), and the spacer effect
 painted `--chat-composer-inset` on the **chat content region — the transcript's ancestor**. A custom

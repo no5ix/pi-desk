@@ -758,9 +758,11 @@ function TaskProgressPanelBase({
               the running turn's written files as the same rows the finished turn's card wears, in
               this card's width — one card, one measure, so a segment tap moves no edge. Folded in
               the plan panel, the card shows its current step, not the files: the strip's tap is
-              what opens this panel, and it opens it full. */}
+              what opens this panel, and it opens it full. The `task-progress-body-files` class is
+              what the panel's cap rounds to a whole row (app/native-theme.css): the cap is half
+              the viewport, and left alone it lands between two rows and slices the last one. */}
           <div
-            className={`task-progress-body${expanded && mode === "files" ? " is-open" : ""}`}
+            className={`task-progress-body task-progress-body-files${expanded && mode === "files" ? " is-open" : ""}`}
             inert={!(expanded && mode === "files")}
           >
             <div className="task-progress-body-inner">

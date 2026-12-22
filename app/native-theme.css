@@ -9472,6 +9472,22 @@ html.dark {
   }
 }
 
+/* On a **computer** the session name is one scale step smaller (by request: "on the
+   computer device, on the conversation header, the session title font size should be
+   slightly smaller"). 12px → 11px, `--fs-micro` — the scale's 11px floor, under which CJK
+   strokes merge — so the name sits on the same ink size as the project row under it and
+   stays the heavier line by its weight and display face, exactly as the base rule
+   intends. The phone keeps the 12px base: the thumb tier was tuned with it and the
+   request names the computer. Workspace page labels (Tasks, Scheduled, Artifacts,
+   Resources) keep the base: their centred word is the page's heading, not a
+   conversation's name. `:not(.app-topbar-subtitle-row)` keeps the project row answering
+   its own `--topbar-subtitle-size` rule, as the base title rule already does. */
+@media (pointer: fine) {
+  .app-topbar:not(:has(.app-topbar-page-icon)) .app-topbar-title > span:not(.app-topbar-subtitle-row) {
+    font-size: var(--fs-micro);
+  }
+}
+
 .app-topbar[data-compact="true"] .app-topbar-title > small {
   display: none;
 }
@@ -15679,7 +15695,28 @@ html.native-desktop :is(
   border-bottom-left-radius: 0;
   border-bottom-right-radius: 0;
 }
+/* The row's height is ONE number, and the row wears it as its border-box height.
+   The Task Progress card caps its files panel at half the viewport, and that cap is an
+   arbitrary pixel: 384px on a 390x844 phone, 412px in a 1440x900 window. With the row free to
+   settle at whatever the content asks for, the scrollport floor landed between two rows and
+   sliced the last visible one — 32px of a 44px row on the phone, 17px of a 33px row on the
+   desktop — which is "the last row's height should be the same as the other rows, now it's
+   obviously smaller". A declared row height is what lets that cap round down to a whole row
+   (below, on `.task-progress-body-files`), and it makes one row the same box in every host: the
+   transcript's card, the composer's live card, the Task Progress panel.
+
+   `box-sizing: border-box` so the number INCLUDES the hairline: under the content box the row
+   that opens the table (no top rule inside the Task Progress card) measured 32px against the
+   33px of the rows under it, one pixel of the same list. */
+:root {
+  /* 33px is the box the content already asked for: 7px + 7px of padding, the 18px line box of
+     the 12px mono name (the 14px file tile fits inside it), and the hairline. A phone's thumb
+     wants 44px. The panel's cap rounds to this number, so both values live in one place. */
+  --turn-files-row-height: 33px;
+}
 .turn-files-row {
+  box-sizing: border-box;
+  height: var(--turn-files-row-height);
   border-top: var(--hairline) solid var(--separator);
 }
 
@@ -15692,8 +15729,8 @@ html.native-desktop :is(
   align-self: center;
 }
 @media (pointer: coarse) {
-  .turn-files-row {
-    min-height: 44px;
+  :root {
+    --turn-files-row-height: 44px;
   }
 }
 
@@ -18191,6 +18228,20 @@ html.dark .task-progress-mode {
   overscroll-behavior: contain;
   scrollbar-width: thin;
   scrollbar-color: var(--border) transparent;
+}
+/* The files panel ends on a WHOLE row. The cap above is half the viewport less the header, and
+   that number lands between two rows: 384px over 44px rows is 8.7 on a 390x844 phone, 412px over
+   33px rows is 12.5 in a 1440x900 window. The scrollport's floor cut the last visible row to
+   32px / 17px — "the last row's height should be the same as other rows, now it's obvious
+   smaller". Rounding the cap DOWN to a multiple of `--turn-files-row-height` puts the panel's
+   floor on a row boundary: the row the cap cuts off is not shown at all, and the last row on
+   screen is as tall as the rows above it. The plain cap is declared first: an engine without
+   `round()` keeps the old cap rather than nothing.
+   The files panel alone — the plan's rows are their own height and scroll their own way, and a
+   cap rounded to the file row's number would be arithmetic they never asked for. */
+.task-progress-body-files .task-progress-body-inner {
+  max-height: calc(var(--task-progress-card-max-height, calc(var(--app-viewport-height, 100svh) * 0.5)) - 38px);
+  max-height: calc(round(down, calc(var(--task-progress-card-max-height, calc(var(--app-viewport-height, 100svh) * 0.5)) - 38px), var(--turn-files-row-height)));
 }
 .task-progress-body-inner > * {
   opacity: 0;
