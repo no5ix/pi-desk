@@ -7,7 +7,7 @@ import {
   type LoadExtensionsResult,
 } from "@earendil-works/pi-coding-agent";
 import { join } from "node:path";
-import { createSandboxedBashOperations } from "./sandbox/launch.mjs";
+import { createSandboxedBashOperations, runtimeIntegrationEnv } from "./sandbox/launch.mjs";
 import {
   COMMAND_CEILING_MS,
   COMMAND_TIMEOUT_MS,
@@ -64,7 +64,7 @@ export function sanitizeProjectCommandEnvironment(
   baseEnvironment: NodeJS.ProcessEnv,
   platform: NodeJS.Platform = process.platform,
 ): NodeJS.ProcessEnv {
-  const environment = { ...baseEnvironment };
+  const environment = { ...runtimeIntegrationEnv(baseEnvironment) };
   for (const name of Object.keys(environment)) {
     if (isHostRuntimeVariable(name, platform)) delete environment[name];
   }
