@@ -462,7 +462,8 @@ async function launchSessionExecutor(socket, message, connection) {
     retireRecord();
     try { unlinkSync(profilePath); } catch {}
     try { unlinkSync(gitProfilePath); } catch {}
-    try { unlinkSync(transportProfilePath); } catch {}
+    // Keep the transport profile until the runtime's host-owned profile
+    // directory is removed; an in-flight SSH child may still be loading it.
     if (existsSync(execSocket)) { try { unlinkSync(execSocket); } catch {} }
   });
   socket.once('close', () => {
