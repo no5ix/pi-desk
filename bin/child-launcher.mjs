@@ -169,6 +169,12 @@ async function launchSessionExecutor(socket, message, connection) {
       : {},
     foreignRoots: Array.isArray(raw.foreignRoots) ? raw.foreignRoots : [],
     scratch: canonicalScratchRoot,
+    protectedWriteRoots: [
+      canonicalChildProfileDir,
+      canonicalGitHookDir,
+      path.join(canonicalScratchRoot, "delegate-agent"),
+      ...(brokerAgentDir ? [path.join(brokerAgentDir, "pi-web", "sandbox-broker")] : []),
+    ],
   });
   if (!built.ok) {
     writeFrame(socket, { type: "error", message: "session context refused: " + built.errors.join("; ") });
