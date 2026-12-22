@@ -28178,15 +28178,15 @@ html.dark .res-button {
   padding: 8px 10px;
   border: none;
   border-radius: var(--radius-sm);
-  background: var(--bg-panel);
+  background: #e7e7e8;
   color: var(--text);
   font: inherit;
   box-sizing: border-box;
 }
 button.res-arch-node:disabled { cursor: default; }
-button.res-arch-node:not(:disabled):hover { background: var(--bg-hover); }
+button.res-arch-node:not(:disabled):hover { background: color-mix(in srgb, #e7e7e8 88%, #000); }
 button.res-arch-node:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
-.res-arch-node.is-selected { background: var(--bg-selected); }
+.res-arch-node.is-selected { background: #dfdfe0; }
 .res-arch-node--missing { border: var(--hairline) dashed var(--border); background: transparent; }
 .res-arch-node--browser { background: transparent; border: var(--hairline) dashed var(--border); }
 .res-arch-node-head { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }
@@ -28258,7 +28258,7 @@ button.res-arch-node:focus-visible { outline: 2px solid var(--focus-ring); outli
   padding: 2px 6px;
 }
 
-.res-arch-detail { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border-radius: var(--radius-sm); background: var(--bg-panel); }
+.res-arch-detail { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border-radius: var(--radius-sm); background: #e7e7e8; }
 .res-arch-detail-title { font-size: var(--fs-caption); font-weight: var(--fw-semibold); color: var(--text-muted); }
 .res-arch-detail-rows { display: flex; flex-wrap: wrap; gap: 4px 16px; font-family: var(--font-mono); font-size: 11px; font-variant-numeric: tabular-nums; word-break: break-all; }
 .res-arch-detail-rows b { color: var(--text-dim); font-weight: 400; margin-right: 5px; }
@@ -28292,14 +28292,15 @@ button.res-arch-node:focus-visible { outline: 2px solid var(--focus-ring); outli
 
 .res-arch-totals { display: flex; flex-direction: column; gap: 8px; }
 .res-arch-totals-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 6px; }
-.res-arch-total { display: flex; flex-direction: column; gap: 2px; padding: 6px 8px; border-radius: var(--radius-sm); background: var(--bg-panel); }
+.res-arch-total { display: flex; flex-direction: column; gap: 2px; padding: 6px 8px; border-radius: var(--radius-sm); background: #e7e7e8; }
 .res-arch-total b { font-size: var(--fs-caption); font-weight: var(--fw-normal); color: var(--text-dim); }
 .res-arch-total span { font-family: var(--font-mono); font-size: 11px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
-.res-arch-total--app { background: var(--bg-selected); }
+.res-arch-total--app { background: #dfdfe0; }
 .res-arch-total--app span { color: var(--text); }
 
-/* Dark theme: the process-tree boxes sit on their own darker plate (#272728)
-   instead of the shared panel tone, so the borderless cards keep their shape. */
+/* The process-tree boxes sit on their own plate — #e7e7e8 in the light theme,
+   #272728 in the dark one — instead of the shared panel tone, so the
+   borderless cards keep their shape in both themes. */
 html.dark .res-arch-node,
 html.dark .res-arch-detail,
 html.dark .res-arch-total { background: #272728; }
