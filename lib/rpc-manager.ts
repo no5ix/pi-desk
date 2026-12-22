@@ -182,7 +182,7 @@ import {
 } from "./background-tasks/extension";
 import { attachBackgroundTasksBridge, getBackgroundTasksBridge, readBackgroundTaskWatchFacts, releaseBackgroundTasksBridge } from "./background-tasks/bridges";
 import { runWokeByBackgroundTask } from "./background-tasks/completion-gate";
-import { readPermissionSettings, SANDBOX_MODE_STRICT, canonicalPath } from "./sandbox/core.mjs";
+import { readPermissionSettings, canonicalPath } from "./sandbox/core.mjs";
 import { createBrokerReadGuardExtension } from "./sandbox/broker-read-guard";
 import { getSessionExecutorRegistry, sessionSandboxActive } from "./sandbox/session-executor-registry.mjs";
 import { createSessionSandboxToolDefinitions, SESSION_SANDBOX_TOOL_NAMES, type SessionSandboxToolName } from "./sandbox/session-tools";
@@ -6662,7 +6662,7 @@ export async function startRpcSession(
   if (hasPersistedSubagentSnapshot && !subagentResources) {
     throw new Error("Invalid subagent resource snapshot");
   }
-  // ===== per-session sandbox (strict mode only) =================================
+  // ===== per-session Seatbelt executor ==========================================
   // The registry record is host-owned: the id, the workspace, and the configured
   // writable roots come from THIS trusted code path, never from tool arguments.
   // A worker registers its own executor material; subagent children and the
@@ -6673,8 +6673,8 @@ export async function startRpcSession(
   // the spawn records the root in the metadata's rootSessionId, and a resume
   // reads the same field, so spawn and resume land on one executor. A child
   // whose metadata entry exists but fails validation relays to NO executor and
-  // registers no record (fail closed: its in-process tools meet the worker's
-  // no-project-write profile, not some other session's roots).
+  // registers no record. Its shell capability provider then fails closed rather
+  // than borrowing another session's roots.
   const sessionSandboxAvailable = sessionSandboxActive() && !chatWorkspace;
   const sessionSandbox = sessionSandboxAvailable
     ? (() => {
@@ -6694,10 +6694,10 @@ export async function startRpcSession(
       })()
     : null;
   // =============================================================================
-  // The in-process Bash fallback (a user extension that owns the `bash` name,
-  // or a session without the relay) must also cross the session boundary: the
-  // capability routes its spawn through the trusted launcher under the owning
-  // session's profile. No capability, no project-root write - ever.
+  // The host-owned Bash tool and `!` command path cross the session boundary:
+  // their capability routes each spawn through the trusted launcher under the
+  // owning session's profile. If ownership is invalid or no capability is ready,
+  // the command is refused instead of falling back to an unsandboxed spawn.
   const sessionExecution = sessionSandboxAvailable
     ? {
         getCapability: async (): Promise<string> => {
