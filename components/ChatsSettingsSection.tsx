@@ -80,7 +80,7 @@ export function ChatsSettingsSection() {
     && parseToolNameList(toolsDraft).join("\n") !== settings.allowedTools.join("\n");
 
   return (
-    <section className="settings-general-section">
+    <section className="settings-general-section settings-chats-section">
       <h3 className="settings-general-heading">{t("settings.chats")}</h3>
       <p className="settings-general-description">{t("settings.chatsDescription")}</p>
       <div className="settings-chat-options">

@@ -15577,6 +15577,20 @@ html.native-desktop :is(
   border-top: var(--hairline) solid var(--separator);
 }
 
+/* The row's contents ride on the row's centre: the file tile, the name, the
+   stats and the chevron share one axis. `align-self` is spelled per item so a
+   taller row — a phone's touch height — keeps them centred on the row's middle
+   instead of packing them at its top under the hairline. */
+.turn-files-header > *,
+.turn-files-row > * {
+  align-self: center;
+}
+@media (pointer: coarse) {
+  .turn-files-row {
+    min-height: 44px;
+  }
+}
+
 /* The expand/collapse. `grid-template-rows: 0fr → 1fr` with a child that clips is the
    height-to-auto transition every engine here animates; `interpolate-size` and
    `calc-size()` (the newer way) are Chromium-only, so on the desktop's WKWebView and on
@@ -16116,6 +16130,13 @@ html.native-desktop :is(
   line-height: 1.5;
 }
 
+/* Settings › General › Chats outside projects: the heading sat tight under the
+   card above it, so it read as that card's footnote. The section takes a wider
+   gap than the generic one so its own title opens the group. */
+.settings-general-section.settings-chats-section {
+  margin-top: 44px;
+}
+
 /* Settings › General › Chats: stacked label + control rows. */
 .settings-chats-field {
   display: flex;
@@ -16147,18 +16168,17 @@ html.native-desktop :is(
   font-size: var(--fs-small);
 }
 
-/* Settings › General › Automatic Compaction: the thresholds panel and the
-   project-patterns panel are two filled cards in one section, so the second
-   needs the section's own breathing room — at margin-top 0 they read as one
-   cramped card. */
-.settings-chat-options + .settings-chat-options {
-  margin-top: 18px;
-}
-
-/* The Save/Discard row belongs to both cards, so it sits under them with its
-   own breathing room (the generic rule only spaces it after a settings list). */
-.settings-chat-options + .settings-action-group {
-  margin-top: 12px;
+/* Settings › General › Automatic Compaction: the thresholds and the project
+   patterns are one filled card — the hairline between `.settings-chat-option`
+   rows separates "Project patterns" from the thresholds above it, so the whole
+   section reads as one unit — and the Save/Discard row lives inside the card's
+   bottom (the supervisor's card shape), not on the page under it. */
+.settings-auto-compaction-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 14px;
 }
 
 /* The pattern editor's rows: input, source hint, and one filled borderless

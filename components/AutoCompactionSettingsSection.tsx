@@ -151,21 +151,19 @@ export function AutoCompactionSettingsSection({ cwd }: { cwd: string | null }) {
   return <section className="settings-general-section">
     <h3 className="settings-general-heading">Automatic Compaction</h3>
     <p className="settings-general-description">Compact an idle session while it is waiting for a matching execution task. Nothing is written until you press Save.</p>
-    <div className="settings-chat-options">
+    <div className="settings-chat-options settings-auto-compaction-card">
       <div className="settings-chat-option settings-chats-field"><label htmlFor="auto-compact-enabled">Enable automatic compaction</label><AppSelect id="auto-compact-enabled" aria-label="Enable automatic compaction" className="settings-chats-control" value={draft.enabled ? "on" : "off"} disabled={!settings || busy} onValueChange={(v) => { setDraft((d) => ({ ...d, enabled: v === "on" })); setNote(null); }} options={[{value:"on",label:"Enabled"},{value:"off",label:"Disabled"}]} /></div>
       <div className="settings-chat-option settings-chats-field"><label htmlFor="auto-compact-context">Context threshold (%)</label><input id="auto-compact-context" className="settings-chats-control" type="number" min={1} max={100} value={draft.contextThreshold} disabled={!settings || busy} onChange={(e) => { setDraft((d) => ({ ...d, contextThreshold: e.target.value })); setNote(null); }} /></div>
       <div className="settings-chat-option settings-chats-field"><label htmlFor="auto-compact-learning">Learning duration threshold (minutes)</label><input id="auto-compact-learning" className="settings-chats-control" type="number" min={1} step={0.5} value={draft.learningMinutes} disabled={!settings || busy} onChange={(e) => { setDraft((d) => ({ ...d, learningMinutes: e.target.value })); setNote(null); }} /></div>
-    </div>
-    <div className="settings-chat-options">
-      <div className="settings-chat-option settings-chats-field"><label htmlFor="auto-compact-project">Project patterns</label><AppSelect id="auto-compact-project" aria-label="Project patterns" className="settings-chats-control" value={selectedProject} disabled={!settings || busy} onValueChange={setSelectedProject} options={(settings?.projectOptions ?? []).map((p) => ({value:p.id,label:p.label}))} /></div>
+      <div className="settings-chat-option settings-chats-field settings-auto-compaction-patterns"><label htmlFor="auto-compact-project">Project patterns</label><AppSelect id="auto-compact-project" aria-label="Project patterns" className="settings-chats-control" value={selectedProject} disabled={!settings || busy} onValueChange={setSelectedProject} options={(settings?.projectOptions ?? []).map((p) => ({value:p.id,label:p.label}))} /></div>
       <div className="settings-chat-option settings-chats-field">
         {patterns.map((pattern, index) => <div key={`${pattern.value}:${index}`} className="settings-chat-pattern-row"><input className="settings-chats-control" aria-label="Task pattern" value={pattern.value} disabled={busy} onChange={(e) => setPatternAt(index, e.target.value)} /><span className="settings-chats-hint">{pattern.source === "learned" ? "Learned" : "Manual"}</span><button type="button" disabled={busy} onClick={() => setPatterns(patterns.filter((_, i) => i !== index))}>Remove</button></div>)}
         <div className="settings-chat-pattern-row"><input className="settings-chats-control" aria-label="New task pattern" placeholder="e.g. npm run build" value={newPattern} disabled={!selectedProject || busy} onChange={(e)=>setNewPattern(e.target.value)} /><button type="button" disabled={!selectedProject || !newPattern.trim() || busy} onClick={()=>{setPatterns([...patterns,{value:newPattern.trim(),source:"manual"}]);setNewPattern("");}}>Add</button></div>
       </div>
-    </div>
-    <div className="settings-action-group">
-      <ConfigButton className="settings-option-action" variant="primary" disabled={!settings || busy || !dirty} onClick={() => void save()}>{busy ? "Saving…" : "Save"}</ConfigButton>
-      {dirty && <ConfigButton className="settings-option-action" variant="secondary" disabled={busy} onClick={discard}>Discard</ConfigButton>}
+      <div className="settings-auto-compaction-actions">
+        <ConfigButton className="settings-option-action" variant="primary" disabled={!settings || busy || !dirty} onClick={() => void save()}>{busy ? "Saving…" : "Save"}</ConfigButton>
+        {dirty && <ConfigButton className="settings-option-action" variant="secondary" disabled={busy} onClick={discard}>Discard</ConfigButton>}
+      </div>
     </div>
     <p className={error ? "settings-chats-hint settings-general-error" : "settings-chats-hint"} role={error ? "alert" : "status"} aria-live="polite">{status}</p>
   </section>;
