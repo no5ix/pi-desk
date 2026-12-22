@@ -2,10 +2,9 @@
 // Git SSH shim: Git protocol bytes are relayed to a narrowly authorized host transport.
 import net from "node:net";
 const socketPath = process.env.PI_DESK_GIT_TRANSPORT_SOCKET;
-const token = process.env.PI_DESK_GIT_TRANSPORT_TOKEN;
 const sessionCapability = process.env.PI_DESK_GIT_TRANSPORT_SESSION_CAPABILITY;
 const args = process.argv.slice(2);
-if (!socketPath || !token || !sessionCapability) { process.stderr.write("pi-desk Git transport: host broker or session capability is unavailable\n"); process.exit(70); }
+if (!socketPath || !sessionCapability) { process.stderr.write("pi-desk Git transport: host broker or session capability is unavailable\n"); process.exit(70); }
 if (args.some((value) => typeof value !== "string" || value.includes("\0"))) { process.stderr.write("pi-desk Git transport: invalid SSH arguments\n"); process.exit(64); }
 const socket = net.createConnection({ path: socketPath });
 let buffer = "", finished = false, connected = false, stdinEnded = false;
