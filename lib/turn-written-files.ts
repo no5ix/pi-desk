@@ -14,7 +14,7 @@ import { parseUnifiedPatch, type SplitDiffFile } from "./patch";
 /** The session page's "Edited files" cards — the finished turn's card in MessageView and the
  *  live band above the composer in ChatWindow — are hidden by request. The code stays; flipping
  *  this back to true restores both displays. */
-export const SESSION_WRITTEN_FILES_PANEL_ENABLED = false;
+export const SESSION_WRITTEN_FILES_PANEL_ENABLED = true;
 
 export interface WrittenFile {
   /** Resolved absolute path of a file this turn wrote. */
