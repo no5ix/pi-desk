@@ -223,10 +223,43 @@ export function dedupeBackgroundTasksExtensions(base: LoadExtensionsResult): Loa
  * process.env, the extension API surface, or a process-global lookup: a task
  * started by session A is spawned by the trusted launcher under session A's
  * immutable Seatbelt profile, so it cannot write into session B's worktree.
- * Resolves the capability live at each spawn: a retired executor (policy
- * change) invalidates the old capability at the launcher, and the next spawn
- * fails closed with a clear error until the relaunched executor is ready.
+ *
+ * The capability is resolved on the spawn itself: a task child of a retired,
+ * dead, or still-launching executor relaunches the executor and waits for it,
+ * so one unlucky spawn no longer decides the task's fate. See
+ * `resolveSessionTaskSpawnCapability`.
  */
+export async function resolveSessionTaskSpawnCapability(
+  ownerSessionId: string,
+): Promise<string> {
+  const registry = getSessionExecutorRegistry();
+  let capability = registry.getSessionCapability(ownerSessionId);
+  if (capability) return capability;
+  // The synchronous read alone was not stable: the eager launch at session
+  // start is asynchronous (a fast first tool call sees `launching`), a newly
+  // registered session with overlapping roots retires the running executor to
+  // `idle`, and an executor whose lease socket closed is `dead` — none carries
+  // a capability, and a synchronous reader never triggers the relaunch that
+  // every other sandboxed operation performs lazily. bg_run is the only
+  // synchronous capability consumer, so it failed closed while a bash tool
+  // call in the same session would simply have relaunched the executor.
+  // Ensure on the spawn, then read; only a genuine launch failure refuses.
+  try {
+    await registry.ensureSession(ownerSessionId);
+  } catch (error) {
+    throw new Error(
+      `the owning session sandbox executor is not ready; refusing an unsandboxed background task (the executor relaunch failed: ${String(error)})`,
+    );
+  }
+  capability = registry.getSessionCapability(ownerSessionId);
+  if (!capability) {
+    throw new Error(
+      "the owning session sandbox executor is not ready; refusing an unsandboxed background task (the executor answered with no session capability)",
+    );
+  }
+  return capability;
+}
+
 export function createSessionScopedBackgroundTasksExtension(
   entryPath: string,
   ownerSessionId: string,
@@ -241,13 +274,12 @@ export function createSessionScopedBackgroundTasksExtension(
       if (typeof loaded.default !== "function") {
         throw new Error("The bundled background-task extension has no callable default export.");
       }
-      const spawn = (command: string, args: string[], options?: Record<string, unknown>) => {
-        const capability = getSessionExecutorRegistry().getSessionCapability(ownerSessionId);
-        if (!capability) {
-          // Fail closed: no session capability means no OS boundary for this
-          // child, and strict mode never starts an unrestricted task child.
-          throw new Error("the owning session sandbox executor is not ready; refusing an unsandboxed background task");
-        }
+      const spawn = async (command: string, args: string[], options?: Record<string, unknown>) => {
+        // The package awaits this spawn (BackgroundTaskChildProcess | Promise),
+        // so the executor launch completes before the task child starts. Fail
+        // closed: no session capability means no OS boundary for this child,
+        // and strict mode never starts an unrestricted task child.
+        const capability = await resolveSessionTaskSpawnCapability(ownerSessionId);
         return sandboxTaskChildSpawn(command, args, { ...(options ?? {}), sessionCapability: capability });
       };
       await loaded.default(pi, { spawn });

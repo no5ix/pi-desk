@@ -1115,7 +1115,7 @@ export class BackgroundTaskRegistry {
         let committed = false;
         let abortListener;
         try {
-            execution = createReloadableShellExecutionV1({
+            execution = await createReloadableShellExecutionV1({
                 task,
                 identity: this.reloadShellIdentity,
                 lease,
@@ -1316,7 +1316,7 @@ export class BackgroundTaskRegistry {
         let unbindAdmissionCancellation = () => undefined;
         try {
             this.assertTaskAdmissionOpen('a background task', admission);
-            const child = this.spawn(invocation.shell, invocation.args, {
+            const child = await this.spawn(invocation.shell, invocation.args, {
                 cwd: ctx.cwd,
                 detached: this.platform !== 'win32',
                 stdio: ['ignore', 'pipe', 'pipe'],
@@ -1651,7 +1651,7 @@ export class BackgroundTaskRegistry {
         let unbindAdmissionCancellation = () => undefined;
         try {
             this.assertTaskAdmissionOpen('a delegate task', admission);
-            const child = this.spawn(launch.executable, piLaunchArgv(launch, [...request.argv]), {
+            const child = await this.spawn(launch.executable, piLaunchArgv(launch, [...request.argv]), {
                 cwd: ctx.cwd,
                 detached: this.platform !== 'win32',
                 shell: false,
@@ -1872,7 +1872,7 @@ export class BackgroundTaskRegistry {
         let unbindAdmissionCancellation = () => undefined;
         try {
             this.assertTaskAdmissionOpen('an attested Pi task', admission);
-            const captured = attested.spawnAndCapturePi(this.spawn, argv, {
+            const captured = await attested.spawnAndCapturePi(this.spawn, argv, {
                 cwd: ctx.cwd,
                 detached: this.platform !== 'win32',
                 shell: false,

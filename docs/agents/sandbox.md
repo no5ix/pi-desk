@@ -336,6 +336,19 @@ the effective executor policy.
 - **Fail closed**: a missing, dead, or unregistered executor fails the tool call; there is
   never an unsandboxed local fallback, and no model-supplied session id, root, profile or
   temp path is trusted.
+- **Background-task readiness**: the bundled task extension loads inline per session with its
+  spawn bound to the owning session's capability (`createSessionScopedBackgroundTasksExtension`).
+  The capability is resolved **on the spawn and awaited** (`resolveSessionTaskSpawnCapability`):
+  a not-ready executor — still launching from the eager session-start launch, retired by a
+  newly registered overlapping root, or dead with its lease — is relaunched and the spawn waits
+  for it; only a genuine launch failure refuses the task. The package's spawn contract accepts
+  `ChildProcess | Promise<ChildProcess>` and awaits it at every injected site (shell task,
+  delegate child, attested run, reload shell), so one unlucky `bg_run` no longer decides the
+  task's fate. The registry's lease-close handler retires a record only for its **current**
+  lease: a destroyed retired generation's close must not mark a relaunching generation dead,
+  and a launching request whose lease closes rejects fast instead of sitting out the 15 s ack
+  timeout. Pinned by the launch-stability cases in `lib/sandbox/session-executor-registry.test.mjs`
+  and the capability cases in `lib/background-tasks/extension.test.mjs`.
 - **Ownership**: a worker session owns its executor; subagents — **including nested
   subagents** — and the supervisor evaluator resolve to their **root worker** session and share
   its OS permissions. The host writes the resolved root into the subagent metadata's

@@ -856,13 +856,13 @@ export async function sha256File(path: string): Promise<{ byteLength: number; sh
   return { byteLength: bytes.length, sha256: sha256Buffer(bytes) };
 }
 
-export function spawnAndCapturePi(
+export async function spawnAndCapturePi(
   spawnImpl: BackgroundTaskSpawn,
   argv: string[],
   options: SpawnOptions,
   platform: NodeJS.Platform = process.platform,
   launchOverride?: PiLaunchSpec | undefined,
-): { child: BackgroundTaskChildProcess; stdoutChunks: Buffer[]; stderrChunks: Buffer[] } {
+): Promise<{ child: BackgroundTaskChildProcess; stdoutChunks: Buffer[]; stderrChunks: Buffer[] }> {
   const stdoutChunks: Buffer[] = [];
   const stderrChunks: Buffer[] = [];
   const logicalExecutable = argv[0];
@@ -870,7 +870,7 @@ export function spawnAndCapturePi(
   const piArgs = argv.slice(1);
   const launch = launchOverride ?? resolvePiLaunch({ platform });
   assertWindowsCommandLineWithinLimit(launch, piArgs, platform, 'attested-pi-run');
-  const child = spawnImpl(launch.executable, piLaunchArgv(launch, piArgs), options);
+  const child = await spawnImpl(launch.executable, piLaunchArgv(launch, piArgs), options);
   child.stdout?.on('data', (chunk: Buffer | string) => {
     stdoutChunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, 'utf8'));
   });

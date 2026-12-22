@@ -680,7 +680,7 @@ function taskkillDescription(outcome) {
  * Create and spawn the complete live execution retained by the process-global
  * owner. The returned object is structural and survives hot-loaded module copies.
  */
-export function createReloadableShellExecutionV1(options) {
+export async function createReloadableShellExecutionV1(options) {
     const task = options.task;
     const platform = options.platform ?? process.platform;
     const env = options.env ?? process.env;
@@ -697,7 +697,7 @@ export function createReloadableShellExecutionV1(options) {
     const outputStream = createWriteStream(task.outputAbsPath, { flags: 'a', encoding: 'utf8' });
     let child;
     try {
-        child = spawn(options.invocation.shell, [...options.invocation.args], {
+        child = await spawn(options.invocation.shell, [...options.invocation.args], {
             cwd: task.cwd,
             detached: platform !== 'win32',
             stdio: ['ignore', 'pipe', 'pipe'],

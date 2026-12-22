@@ -856,7 +856,7 @@ export interface ReloadableShellExecutionOptions {
     command: string,
     args: string[],
     options: SpawnOptions,
-  ) => ReloadShellProcessV1;
+  ) => ReloadShellProcessV1 | Promise<ReloadShellProcessV1>;
   readonly killProcess?: (pid: number, signal?: NodeJS.Signals | number) => boolean;
   readonly killTree?: (
     pid: number,
@@ -934,9 +934,9 @@ function taskkillDescription(outcome: TaskkillOutcome): string {
  * Create and spawn the complete live execution retained by the process-global
  * owner. The returned object is structural and survives hot-loaded module copies.
  */
-export function createReloadableShellExecutionV1(
+export async function createReloadableShellExecutionV1(
   options: ReloadableShellExecutionOptions,
-): ReloadableShellExecutionV1 {
+): Promise<ReloadableShellExecutionV1> {
   const task = options.task;
   const platform = options.platform ?? process.platform;
   const env = options.env ?? process.env;
@@ -958,7 +958,7 @@ export function createReloadableShellExecutionV1(
   const outputStream = createWriteStream(task.outputAbsPath, { flags: 'a', encoding: 'utf8' });
   let child: ReloadShellProcessV1;
   try {
-    child = spawn(options.invocation.shell, [...options.invocation.args], {
+    child = await spawn(options.invocation.shell, [...options.invocation.args], {
       cwd: task.cwd,
       detached: platform !== 'win32',
       stdio: ['ignore', 'pipe', 'pipe'],
