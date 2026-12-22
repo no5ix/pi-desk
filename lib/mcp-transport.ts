@@ -44,7 +44,7 @@ function serverEnvironment(
   for (const [name, value] of Object.entries(sanitizeProjectCommandEnvironment(baseEnvironment2, platform))) {
     if (value !== undefined) environment[name] = value;
   }
-  for (const [name, value] of Object.entries(configured)) {
+  for (const [name, value] of Object.entries(runtimeIntegrationEnv(configured))) {
     if (platform === "win32") {
       for (const existing of Object.keys(environment)) {
         if (existing.toUpperCase() === name.toUpperCase()) delete environment[existing];
