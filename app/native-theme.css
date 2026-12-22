@@ -28188,7 +28188,7 @@ button.res-arch-node:not(:disabled):hover { background: color-mix(in srgb, #e7e7
 button.res-arch-node:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .res-arch-node.is-selected { background: #dfdfe0; }
 .res-arch-node--missing { border: var(--hairline) dashed var(--border); background: transparent; }
-.res-arch-node--browser { background: transparent; border: var(--hairline) dashed var(--border); }
+.res-arch-node--browser { background: #e7e7e8; border: var(--hairline) dashed var(--border); }
 .res-arch-node-head { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }
 .res-arch-node-title { font-size: var(--fs-body); font-weight: var(--fw-semibold); }
 .res-arch-node-pid { font-family: var(--font-mono); font-size: 10px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
@@ -28304,7 +28304,6 @@ button.res-arch-node:focus-visible { outline: 2px solid var(--focus-ring); outli
 html.dark .res-arch-node,
 html.dark .res-arch-detail,
 html.dark .res-arch-total { background: #272728; }
-html.dark .res-arch-node--browser,
 html.dark .res-arch-node--missing { background: transparent; }
 html.dark .res-arch-node.is-selected,
 html.dark .res-arch-total--app { background: #333335; }
