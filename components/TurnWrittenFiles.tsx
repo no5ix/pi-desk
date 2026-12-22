@@ -7,7 +7,7 @@ import { encodeFilePathForApi, getFileName } from "@/lib/file-paths";
 import type { WrittenFile } from "@/lib/turn-written-files";
 import { getFileIcon } from "./FileIcons";
 
-function LineStats({ added, removed }: { added?: number; removed?: number }) {
+export function LineStats({ added, removed }: { added?: number; removed?: number }) {
   if (added === undefined && removed === undefined) return null;
   return (
     <span className="turn-files-stats">
@@ -55,6 +55,62 @@ function useMissingFiles(filePaths: string[], sessionId?: string): Set<string> {
   return missing;
 }
 
+/** The turn's totals over the files that reported numbers. One place, because the finished
+ *  turn's card and the Task Progress card's files panel count the same files and must not
+ *  drift on the third copy of the reduce. */
+export function sumLineStats(files: WrittenFile[]): { added: number; removed: number; counted: number } {
+  const counted = files.filter((file) => file.added !== undefined || file.removed !== undefined);
+  return {
+    added: counted.reduce((sum, file) => sum + (file.added ?? 0), 0),
+    removed: counted.reduce((sum, file) => sum + (file.removed ?? 0), 0),
+    counted: counted.length,
+  };
+}
+
+/** The card's rows, out of the card. The Task Progress card's "Edited files" panel lists the
+ *  same live files with the same rows, the same missing-file probe and the same context menu:
+ *  the two hosts are one row recipe, never a copy of the markup. It carries the clipping inner
+ *  (`.turn-files-list-inner`) and nothing that animates — the host owns the folding track
+ *  (`.turn-files-list` in this card, `.task-progress-body` in that one). */
+export function TurnWrittenFilesList({ files, sessionId, onOpenFile }: {
+  files: WrittenFile[];
+  /** Opens one file's diff; `sessionId` is the session that wrote it. */
+  onOpenFile?: (filePath: string, sessionId?: string) => void;
+  sessionId?: string;
+}) {
+  const { t } = useI18n();
+  const showFileMenu = useFileContextMenu(onOpenFile
+    ? (filePath: string) => { onOpenFile(filePath, sessionId); }
+    : undefined);
+  const missing = useMissingFiles(files.map((file) => file.filePath), sessionId);
+  return (
+    <div className="turn-files-list-inner">
+      {files.map(({ filePath, added, removed, scripted }) => {
+        const name = getFileName(filePath);
+        const isMissing = missing.has(filePath);
+        return (
+          <button
+            key={filePath}
+            type="button"
+            className={`turn-files-row${isMissing ? " is-missing" : ""}`}
+            title={isMissing ? `${filePath}\n${t("files.notFound")}` : filePath}
+            aria-label={t("chat.openWrittenFile", { name })}
+            onClick={() => onOpenFile?.(filePath, sessionId)}
+            onContextMenu={(event) => showFileMenu(event, { filePath })}
+          >
+            <span className="turn-files-icon">{getFileIcon(name, 14)}</span>
+            <span className="turn-files-name">{name}</span>
+            {scripted && <span className="turn-files-scripted">{t("chat.writtenFileScripted")}</span>}
+            {isMissing && <span className="turn-files-missing">{t("chat.writtenFileMissing")}</span>}
+            <LineStats added={added} removed={removed} />
+            <Chevron className="turn-files-row-chevron" />
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 /**
  * Card under a turn's reply listing the files it actually wrote, with the
  * lines each one gained and lost. A row opens the diff the session made to that
@@ -74,16 +130,10 @@ export function TurnWrittenFiles({ files, onOpenFile, sessionId, defaultExpanded
   defaultExpanded?: boolean;
 }) {
   const { t } = useI18n();
-  const showFileMenu = useFileContextMenu(onOpenFile
-    ? (filePath: string) => { onOpenFile(filePath, sessionId); }
-    : undefined);
   const [expanded, setExpanded] = useState(defaultExpanded);
-  const missing = useMissingFiles(files.map((file) => file.filePath), sessionId);
   if (files.length === 0) return null;
 
-  const counted = files.filter((file) => file.added !== undefined || file.removed !== undefined);
-  const totalAdded = counted.reduce((sum, file) => sum + (file.added ?? 0), 0);
-  const totalRemoved = counted.reduce((sum, file) => sum + (file.removed ?? 0), 0);
+  const totals = sumLineStats(files);
 
   return (
     <div className="turn-files-card" aria-label={t("chat.filesWritten")}>
@@ -100,7 +150,7 @@ export function TurnWrittenFiles({ files, onOpenFile, sessionId, defaultExpanded
         <span className="turn-files-title">
           {files.length === 1 ? t("chat.filesEditedOne") : t("chat.filesEditedMany", { count: files.length })}
         </span>
-        {counted.length > 0 && <LineStats added={totalAdded} removed={totalRemoved} />}
+        {totals.counted > 0 && <LineStats added={totals.added} removed={totals.removed} />}
         <Chevron className="turn-files-chevron" />
       </button>
       {/* The rows stay in the DOM and the list animates: `grid-template-rows: 0fr → 1fr`
@@ -110,30 +160,7 @@ export function TurnWrittenFiles({ files, onOpenFile, sessionId, defaultExpanded
           phone. A collapsed list is `inert`, so its rows leave the tab order and the
           accessibility tree while they are clipped away. */}
       <div className={`turn-files-list${expanded ? " is-open" : ""}`} inert={!expanded}>
-        <div className="turn-files-list-inner">
-          {files.map(({ filePath, added, removed, scripted }) => {
-            const name = getFileName(filePath);
-            const isMissing = missing.has(filePath);
-            return (
-              <button
-                key={filePath}
-                type="button"
-                className={`turn-files-row${isMissing ? " is-missing" : ""}`}
-                title={isMissing ? `${filePath}\n${t("files.notFound")}` : filePath}
-                aria-label={t("chat.openWrittenFile", { name })}
-                onClick={() => onOpenFile?.(filePath, sessionId)}
-                onContextMenu={(event) => showFileMenu(event, { filePath })}
-              >
-                <span className="turn-files-icon">{getFileIcon(name, 14)}</span>
-                <span className="turn-files-name">{name}</span>
-                {scripted && <span className="turn-files-scripted">{t("chat.writtenFileScripted")}</span>}
-                {isMissing && <span className="turn-files-missing">{t("chat.writtenFileMissing")}</span>}
-                <LineStats added={added} removed={removed} />
-                <Chevron className="turn-files-row-chevron" />
-              </button>
-            );
-          })}
-        </div>
+        <TurnWrittenFilesList files={files} sessionId={sessionId} onOpenFile={onOpenFile} />
       </div>
     </div>
   );

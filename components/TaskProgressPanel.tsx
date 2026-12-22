@@ -14,6 +14,8 @@ import {
 import { initialTaskPlanFold, taskPlanFoldStep } from "@/lib/task-tracker/fold";
 import { useElapsedSince } from "@/hooks/useElapsedSince";
 import { GitCommitIcon } from "./git/git-ui";
+import { LineStats, TurnWrittenFilesList, sumLineStats } from "./TurnWrittenFiles";
+import type { WrittenFile } from "@/lib/turn-written-files";
 import { stalledForMs } from "@/lib/chat-run-stall";
 import type { AgentRunStall } from "@/hooks/useAgentSession";
 
@@ -236,6 +238,17 @@ function EditPlanIcon({ className }: { className?: string }) {
   );
 }
 
+/** The strip's files glyph: the "Edited files" card's own header mark — the plate with the
+ *  plus and the minus — so the segment names the panel by the very glyph the panel wears. */
+function FilesGlyph({ className }: { className?: string }) {
+  return (
+    <svg className={className} width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" aria-hidden="true">
+      <rect x="1.5" y="1.5" width="11" height="11" rx="2" />
+      <path d="M7 3.8v4M5 5.8h4M5 10h4" />
+    </svg>
+  );
+}
+
 function PlusIcon({ className }: { className?: string }) {
   return (
     <svg className={className} width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
@@ -356,12 +369,19 @@ function emptyPlanDraft(): TaskPlan {
   };
 }
 
+/** The card's stable empty list reference, for the memo pair: a chat page with the files panel
+ *  switched off (or a test that passes none) must not hand the card a fresh `[]` every token. */
+const EMPTY_FILES: WrittenFile[] = [];
+
 function TaskProgressPanelBase({
   lines,
   subagents = [],
   stall = null,
   runActive = false,
   onOpenGit,
+  files = EMPTY_FILES,
+  filesSessionId,
+  onOpenFile,
 }: {
   lines: string[];
   subagents?: SubagentProgressItem[];
@@ -371,6 +391,12 @@ function TaskProgressPanelBase({
   runActive?: boolean;
   /** The band's git glyph: opens the right panel's Git view on the commits log. */
   onOpenGit?: () => void;
+  /** The running turn's written files — the band's second panel. The chat page keeps this
+   *  reference stable (the live list is memoized at the source), as the memo pair demands. */
+  files?: WrittenFile[];
+  /** The conversation whose rows these are: the diff opens from its window, not the shell's. */
+  filesSessionId?: string;
+  onOpenFile?: (filePath: string, sessionId?: string) => void;
 }) {
   const planKey = lines.join("\n");
   const plan = useMemo(() => parseTaskPlanLines(planKey ? [planKey] : []), [planKey]);
@@ -438,6 +464,18 @@ function TaskProgressPanelBase({
     setExpanded(next);
   };
   const toggleFold = () => setFold(!foldRef.current.expanded);
+  // The band's panel strip: the card is two panels — the conversation's plan, and the files the
+  // running turn wrote — and the strip at the band's head is the switch, the file list's
+  // "Names / Content" recipe in icon-only form. One card of one width carries both, so tapping a
+  // segment moves the content, never the measure, and the switch reads as a slide.
+  const [mode, setMode] = useState<"plan" | "files">("plan");
+  const switchMode = (next: "plan" | "files") => {
+    setMode(next);
+    // The panel the reader switched to is the panel they want to read: it opens on the spot,
+    // written through the fold's own state so the rule's next beat leaves it open.
+    setFold(true);
+  };
+  const filesTotals = mode === "files" ? sumLineStats(files) : null;
   // Task plans are model-authored. The panel is read-only; it never creates or edits task state.
   const canWritePlan = false;
 
@@ -468,6 +506,9 @@ function TaskProgressPanelBase({
   const startEditing = () => {
     setDraft(plan ? { ...plan, tasks: plan.tasks.map((task) => ({ ...task })) } : emptyPlanDraft());
     setEditing(true);
+    // A draft belongs to the plan panel: opening the editor from any state lands the reader on
+    // the plan, never on a draft under the files rows.
+    setMode("plan");
     // A draft behind a folded band is a draft nobody sees, so opening the editor opens the card —
     // through the fold's own state, so the rule's next beat leaves it open.
     setFold(true);
@@ -477,7 +518,7 @@ function TaskProgressPanelBase({
     && (draft?.tasks.every((task) => task.title.trim().length > 0) ?? false);
 
   return (
-    <section className="task-progress-panel" aria-label="Task progress">
+    <section className="task-progress-panel" aria-label={mode === "files" ? "Edited files" : "Task progress"}>
       <div
         className="task-progress-heading-row collapsible-card-header"
         onClick={(event) => {
@@ -486,6 +527,33 @@ function TaskProgressPanelBase({
           toggleFold();
         }}
       >
+        {/* The panel strip takes the glyph's place at the band's head: two icon-only segments —
+            the plan's checked square, the files card's plate — the file list's "Names / Content"
+            strip at the band's 24px plate size. The words stay out: the band carries a meter, a
+            number and the fold, and each segment is a real button with its own `aria-label` and
+            `title`, and the `aria-pressed` the lit plate answers. */}
+        <div className="task-progress-mode" role="group" aria-label="Card panel">
+          <button
+            type="button"
+            className={`task-progress-mode-button task-progress-mode-plan${mode === "plan" ? " is-active" : ""}`}
+            aria-pressed={mode === "plan"}
+            aria-label="Task progress"
+            title="Task progress"
+            onClick={() => switchMode("plan")}
+          >
+            <PlanGlyph />
+          </button>
+          <button
+            type="button"
+            className={`task-progress-mode-button task-progress-mode-files${mode === "files" ? " is-active" : ""}`}
+            aria-pressed={mode === "files"}
+            aria-label="Edited files"
+            title="Edited files"
+            onClick={() => switchMode("files")}
+          >
+            <FilesGlyph />
+          </button>
+        </div>
         <button
           type="button"
           className="task-progress-heading"
@@ -493,27 +561,39 @@ function TaskProgressPanelBase({
           onClick={toggleFold}
         >
           <span className="task-progress-heading-main">
-            <PlanGlyph className="task-progress-heading-icon" />
-            {/* The meter lives in the band, between the words and the count, so the card's
-                one number is a length and a fraction at the same glance. It flexes into the
-                room the title leaves; the label and the count never shrink. */}
-            {progress && (
-              <span className="task-progress-meter" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress.percent} aria-label={`${progress.percent}% complete`}>
-                <span className="task-progress-meter-fill" style={{ width: `${progress.percent}%` }} />
-              </span>
+            {mode === "plan" && (
+              <>
+                {/* The meter lives in the band, between the words and the count, so the card's
+                    one number is a length and a fraction at the same glance. It flexes into the
+                    room the title leaves; the label and the count never shrink. */}
+                {progress && (
+                  <span className="task-progress-meter" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress.percent} aria-label={`${progress.percent}% complete`}>
+                    <span className="task-progress-meter-fill" style={{ width: `${progress.percent}%` }} />
+                  </span>
+                )}
+                {/* The fraction sits on the left, right after the words, in every state: a plan with
+                    no steps is `0/0`, the same number the band carries once steps arrive. The empty
+                    state's words belong to the body, never to the band. */}
+                <span className="task-progress-count">{progress ? `${progress.completed}/${progress.total}` : "0/0"}</span>
+                {/* A stall is the header's number, not a paragraph under it: the seconds since the
+                    run last moved ride right after the fraction, in the danger ink. The phase and
+                    what ends the run stay in the tooltip — the band says how long, the card's Stop
+                    control is the verb. */}
+                {stall && <StallDuration stall={stall} />}
+              </>
             )}
-            {/* The fraction sits on the left, right after the words, in every state: a plan with
-                no steps is `0/0`, the same number the band carries once steps arrive. The empty
-                state's words belong to the body, never to the band. */}
-            <span className="task-progress-count">{progress ? `${progress.completed}/${progress.total}` : "0/0"}</span>
-            {/* A stall is the header's number, not a paragraph under it: the seconds since the
-                run last moved ride right after the fraction, in the danger ink. The phase and
-                what ends the run stay in the tooltip — the band says how long, the card's Stop
-                control is the verb. */}
-            {stall && <StallDuration stall={stall} />}
+            {mode === "files" && (
+              <>
+                {/* The files panel's band number is its count, and the lines gained and lost ride
+                    beside it on the card's own stats plate: the band answers "how many, how big",
+                    the rows under it answer "which". */}
+                <span className="task-progress-count">{files.length === 1 ? "1 file" : `${files.length} files`}</span>
+                {filesTotals && filesTotals.counted > 0 && <LineStats added={filesTotals.added} removed={filesTotals.removed} />}
+              </>
+            )}
           </span>
           <span className="task-progress-heading-meta">
-            {blockedCount > 0 && <span className="task-progress-blocked-count">{blockedCount} blocked</span>}
+            {mode === "plan" && blockedCount > 0 && <span className="task-progress-blocked-count">{blockedCount} blocked</span>}
           </span>
         </button>
         {/* The band's order is the card's own: words, the plan's fraction, then its controls
@@ -580,7 +660,9 @@ function TaskProgressPanelBase({
           type="button"
           className="task-progress-collapse"
           aria-expanded={expanded}
-          aria-label={expanded ? "Collapse task progress" : "Expand task progress"}
+          aria-label={expanded
+            ? (mode === "files" ? "Collapse edited files" : "Collapse task progress")
+            : (mode === "files" ? "Expand edited files" : "Expand task progress")}
           onClick={toggleFold}
         >
           <Chevron className="task-progress-chevron" />
@@ -606,8 +688,8 @@ function TaskProgressPanelBase({
               mid-gesture and the composer spacer chased the flap. */}
           {currentStep && (
             <div
-              className={`task-progress-body task-progress-current-fold${!expanded && runActive ? " is-open" : ""}`}
-              inert={!expanded && runActive ? undefined : true}
+              className={`task-progress-body task-progress-current-fold${!expanded && runActive && mode === "plan" ? " is-open" : ""}`}
+              inert={!expanded && runActive && mode === "plan" ? undefined : true}
             >
               <div className="task-progress-body-inner">
                 <div className="task-progress-current" title={currentStep}>
@@ -620,7 +702,7 @@ function TaskProgressPanelBase({
               </div>
             </div>
           )}
-          <div className={`task-progress-body${expanded && !editing ? " is-open" : ""}`} inert={!expanded || editing}>
+          <div className={`task-progress-body${expanded && !editing && mode === "plan" ? " is-open" : ""}`} inert={!expanded || editing || mode !== "plan"}>
             <div className="task-progress-body-inner">
               {/* Nothing to show is a state with words. The way to start a plan is the header's
                   edit glyph, never a button in this body: the card's verbs live in its band, and
@@ -674,11 +756,33 @@ function TaskProgressPanelBase({
               )}
             </div>
           </div>
+          {/* The "Edited files" panel rides the rows' own cell: the strip's second segment shows
+              the running turn's written files as the same rows the finished turn's card wears, in
+              this card's width — one card, one measure, so a segment tap moves no edge. Folded in
+              the plan panel, the card shows its current step, not the files: the strip's tap is
+              what opens this panel, and it opens it full. */}
+          <div
+            className={`task-progress-body${expanded && mode === "files" ? " is-open" : ""}`}
+            inert={!(expanded && mode === "files")}
+          >
+            <div className="task-progress-body-inner">
+              {files.length === 0 && (
+                <div className="task-progress-empty">
+                  <span className="task-progress-empty-copy">
+                    No files yet. During a running turn the files the agent writes are listed here.
+                  </span>
+                </div>
+              )}
+              {files.length > 0 && (
+                <TurnWrittenFilesList files={files} sessionId={filesSessionId} onOpenFile={onOpenFile} />
+              )}
+            </div>
+          </div>
           {/* The draft rides the rows' own clipped track, and it leaves the tree only once its
               collapse has finished: a reader who folds the card mid-edit watches the boxes close,
               and Cancel closes the fields over the same beat the rows open under them. `inert`
               keeps the clipped fields out of the tab order. */}
-          {editorMounted && draft && (
+          {editorMounted && draft && mode === "plan" && (
             <div className={`task-progress-body${editorOpen ? " is-open" : ""}`} inert={!editorVisible}>
               <div className="task-progress-body-inner">
                 <TaskEditor plan={draft} onChange={(next) => setDraft(next)} onRemoveTask={removeDraftTask} />

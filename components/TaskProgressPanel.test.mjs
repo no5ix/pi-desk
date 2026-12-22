@@ -10,11 +10,17 @@ const jiti = createJiti(import.meta.url, {
 const React = await jiti.import("react");
 const { renderToStaticMarkup } = await jiti.import("react-dom/server");
 const { TaskProgressPanel } = await jiti.import("./TaskProgressPanel.tsx");
+const { I18nProvider } = await jiti.import("@/hooks/useI18n");
 
 const panelSource = readFileSync(new URL("./TaskProgressPanel.tsx", import.meta.url), "utf8");
 const chatWindowSource = readFileSync(new URL("./ChatWindow.tsx", import.meta.url), "utf8");
 
 const render = (props) => renderToStaticMarkup(React.createElement(TaskProgressPanel, props));
+// A render with a `files` list mounts the extracted file rows, and those rows translate. The
+// rows' own tests wrap the provider; the card's do not, because the card itself speaks English.
+const renderWithFiles = (props) => renderToStaticMarkup(
+  React.createElement(I18nProvider, null, React.createElement(TaskProgressPanel, props)),
+);
 
 const planLines = (tasks, title = "Ship the fix") => [JSON.stringify({
   version: 1,
@@ -173,7 +179,9 @@ test("the folded card's current-step strip carries the same staleness badge as t
   // by a class. Conditional mounting on `!expanded && runActive` removed its ~26px in ONE frame
   // exactly when the rows track began animating — the band dipped and the spacer chased it.
   assert.doesNotMatch(panelSource, /!expanded && runActive && currentStep &&/);
-  assert.match(panelSource, /task-progress-current-fold\$\{!expanded && runActive \? " is-open" : ""\}/);
+  // The strip opens only under the plan segment: the files panel's tap must not leave a current-step
+  // strip breathing under the file rows. Mounting stays mode-blind, as the dip rule above demands.
+  assert.match(panelSource, /task-progress-current-fold\$\{!expanded && runActive && mode === "plan" \? " is-open" : ""\}/);
 });
 
 test("the row the agent marked in progress is the dotted row, in its own filled disc", () => {
@@ -345,4 +353,69 @@ test("the fold animates the card's visible height, not the content stacked behin
   const openInnerRule = theme.match(/\.task-progress-body\.is-open \.task-progress-body-inner \{[\s\S]*?\n\}/)?.[0] ?? "";
   assert.match(openInnerRule, /overflow-y: auto;/);
   assert.match(openInnerRule, /overscroll-behavior: contain;/);
+});
+
+test("the band's head is a two-panel strip: the plan and the edited files, icon-only", () => {
+  // The report: the card's header glyph is replaced by two buttons — [task progress] [edited
+  // files] — the file list's "Names / Content" strip in icon-only form.
+  const html = renderWithFiles({
+    lines: planLines([task("a", "in_progress", "Patch the gate")]),
+    files: [{ filePath: "/repo/a.ts", added: 12, removed: 3 }],
+  });
+  assert.match(html, /class="task-progress-mode" role="group" aria-label="Card panel"/);
+  assert.match(html, /class="task-progress-mode-button task-progress-mode-plan is-active" aria-pressed="true" aria-label="Task progress"/);
+  assert.match(html, /class="task-progress-mode-button task-progress-mode-files" aria-pressed="false" aria-label="Edited files"/);
+  // Icon-only, as asked: each segment carries the panel's glyph and no words; the words stay the
+  // button's accessible name and pointer tip.
+  const segments = html.match(/<button[^>]*task-progress-mode-button[\s\S]*?<\/button>/g) ?? [];
+  assert.equal(segments.length, 2, "two segments on the band");
+  for (const segment of segments) {
+    const openTagEnd = segment.indexOf(">");
+    const inner = segment.slice(openTagEnd + 1, segment.lastIndexOf("</button>"));
+    assert.match(inner, /<svg/, "the segment carries the panel's glyph");
+    assert.equal(inner.replace(/<[^>]*>/g, "").trim(), "", "no words painted inside the segment");
+  }
+});
+
+test("the strip is the file list's Names/Content recipe, and its tap opens the panel it shows", () => {
+  const theme = readFileSync(new URL("../app/native-theme.css", import.meta.url), "utf8");
+  const stripRule = theme.match(/\.task-progress-mode \{[\s\S]*?\n\}/)?.[0] ?? "";
+  assert.match(stripRule, /--tab-plate: color-mix\(in srgb, var\(--text\) var\(--tab-plate-strength\), transparent\);/, "the shared plate tokens, as the file list's strip");
+  const buttonRule = theme.match(/\.task-progress-mode-button \{[\s\S]*?\n\}/)?.[0] ?? "";
+  assert.match(buttonRule, /border-radius: 0;/, "the seam between the segments stays square, as the strip's");
+  assert.match(theme, /\.task-progress-mode-button:first-child \{[\s\S]*?border-top-left-radius: var\(--task-progress-mode-radius\);/, "the outside corners round");
+  const activeRule = theme.match(/\.task-progress-mode-button\.is-active \{[\s\S]*?\n\}/)?.[0] ?? "";
+  assert.match(activeRule, /background: var\(--segment-selected\);/, "the lit segment is the raised plate, not an outline");
+  assert.match(activeRule, /box-shadow: var\(--shadow-control\);/);
+  // The tap switches the panel and expands it on the spot — through the fold's own state, so the
+  // fold rule's next beat leaves the panel the reader just chose open.
+  assert.match(panelSource, /const \[mode, setMode\] = useState<"plan" \| "files">\("plan"\);/);
+  const switcher = panelSource.slice(panelSource.indexOf("const switchMode"), panelSource.indexOf("const filesTotals"));
+  assert.ok(switcher.length > 0, "switchMode exists");
+  assert.match(switcher, /setMode\(next\);/);
+  assert.match(switcher, /setFold\(true\);/, "the panel the tap switched to opens immediately");
+});
+
+test("both panels live in one card: one section, one width, the swap carries the files track", () => {
+  // "their panel's width should be the same, so the switching user experience should be smooth"
+  // — the guarantee is structural: the files list is a track of the SAME card's swap, so the
+  // card's measure (its cap, its band, its radius) is shared by definition.
+  const html = renderWithFiles({ lines: planLines([task("a", "in_progress")]), files: [{ filePath: "/repo/a.ts" }] });
+  assert.equal((html.match(/class="task-progress-panel"/g) ?? []).length, 1, "one card, one measure");
+  assert.match(html, /class="task-progress-swap"/);
+  // The files track is mounted beside the plan rows and inert while the plan segment is lit.
+  assert.match(html, /task-progress-body[\s\S]*?inert/);
+  const swapBodies = html.slice(html.indexOf("task-progress-swap"));
+  assert.ok((swapBodies.match(/task-progress-body[ "]/g) ?? []).length >= 3, "plan rows, folded strip and files ride the same cell");
+  // The files rows are the extracted card rows, in the card's own clipped track.
+  assert.match(html, /class="turn-files-list-inner"/);
+});
+
+test("the chat page hands the card the running turn's files on stable identities", () => {
+  assert.match(chatWindowSource, /files=\{SESSION_WRITTEN_FILES_PANEL_ENABLED \? liveWrittenFiles : EMPTY_WRITTEN_FILES\}/);
+  assert.match(chatWindowSource, /filesSessionId=\{historySessionId \?\? undefined\}/);
+  assert.match(chatWindowSource, /onOpenFile=\{handleOpenWrittenFile\}/);
+  assert.match(chatWindowSource, /const handleOpenWrittenFile = useCallback\(/, "the card is memoized; the callback must not move per token");
+  // The standalone live card is the fallback only: it renders when the Task Progress card does not.
+  assert.match(chatWindowSource, /liveWrittenFiles\.length > 0 && !showTaskProgress/);
 });
