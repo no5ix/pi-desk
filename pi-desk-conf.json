@@ -50,7 +50,8 @@
     "pi-web:editor-keybindings": "{\"editor.action.moveLinesDownAction\":[{\"key\":\"shift+alt+j\",\"command\":\"editor.action.moveLinesDownAction\",\"when\":\"editorTextFocus\",\"args\":null}],\"editor.action.moveLinesUpAction\":[{\"key\":\"shift+alt+k\",\"command\":\"editor.action.moveLinesUpAction\",\"when\":\"editorTextFocus\",\"args\":null}],\"pi.markdown.list.toggleBulleted\":[{\"key\":\"shift+alt+n\",\"command\":\"pi.markdown.list.toggleBulleted\",\"when\":null,\"args\":null}],\"pi.markdown.list.toggleNumbered\":[{\"key\":\"shift+alt+m\",\"command\":\"pi.markdown.list.toggleNumbered\",\"when\":null,\"args\":null}],\"editor.action.copyLinesDownAction\":[{\"key\":\"shift+alt+d\",\"command\":\"editor.action.copyLinesDownAction\",\"when\":\"editorTextFocus\",\"args\":null}]}",
     "pi-web:editor-auto-save": "true",
     "pi-thinking-expanded": "false",
-    "pi-locale": "en"
+    "pi-locale": "en",
+    "pi-web:project-view-mode": "grouped"
   },
   "autoCompaction": {
     "enabled": true,
