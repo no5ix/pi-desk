@@ -1258,6 +1258,34 @@
   container: settings-section / inline-size;
 }
 
+/* One fixed gap between settings sections, from one variable.
+   Upstream zeroes the top margin of each column's leading section, which is
+   right side by side in the grid and wrong once a phone stacks the columns:
+   the second column's first section ("Terminal" under "Automatic
+   Compaction") sat flush on the card above it. The boundary of a stacked
+   column is a section gap like any other, so it takes the same fixed
+   distance — no per-pair spacing to tune. Chats keeps its documented wider
+   opening gap at the boundary too. */
+.settings-general {
+  --settings-section-gap: 30px;
+}
+
+.settings-general .settings-general-section {
+  margin-top: var(--settings-section-gap);
+}
+
+.settings-general .settings-general-section:first-of-type {
+  margin-top: 0;
+}
+
+.settings-general-col + .settings-general-col > .settings-general-section:first-of-type {
+  margin-top: var(--settings-section-gap);
+}
+
+.settings-general-col + .settings-general-col > .settings-general-section.settings-chats-section {
+  margin-top: 44px;
+}
+
 @container settings-section (min-width: 760px) {
   .settings-general {
     max-width: none;
@@ -1268,6 +1296,13 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
     align-items: start;
     column-gap: clamp(36px, 5vw, 64px);
+  }
+
+  /* Side by side, each column's leading section starts at the grid's top;
+     the stacked column-boundary gap belongs to the single-column layout only. */
+  .settings-general-col + .settings-general-col > .settings-general-section:first-of-type,
+  .settings-general-col + .settings-general-col > .settings-general-section.settings-chats-section {
+    margin-top: 0;
   }
 }
 
