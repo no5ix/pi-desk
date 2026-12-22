@@ -3983,6 +3983,7 @@ export class AgentSessionWrapper {
               // site that passed 0 here would silently remove the bound.
               defaultTimeoutMs: COMMAND_TIMEOUT_MS,
               ceilingMs: COMMAND_CEILING_MS,
+              sessionCapability: sessionExecution?.getCapability,
             }),
           },
         );
@@ -6674,7 +6675,8 @@ export async function startRpcSession(
   // whose metadata entry exists but fails validation relays to NO executor and
   // registers no record (fail closed: its in-process tools meet the worker's
   // no-project-write profile, not some other session's roots).
-  const sessionSandbox = sessionSandboxActive() && !chatWorkspace
+  const sessionSandboxAvailable = sessionSandboxActive() && !chatWorkspace;
+  const sessionSandbox = sessionSandboxAvailable
     ? (() => {
         const ownSessionId = sessionManager.getSessionId();
         const ownership = readSubagentSandboxOwnership(sessionEntries, options.sandboxOwnerSessionId);
@@ -6696,9 +6698,10 @@ export async function startRpcSession(
   // or a session without the relay) must also cross the session boundary: the
   // capability routes its spawn through the trusted launcher under the owning
   // session's profile. No capability, no project-root write - ever.
-  const sessionExecution = sessionSandbox
+  const sessionExecution = sessionSandboxAvailable
     ? {
         getCapability: async (): Promise<string> => {
+          if (!sessionSandbox) throw new Error("session sandbox ownership is invalid; refusing an unsandboxed command");
           await sessionSandbox.registry.ensureSession(sessionSandbox.ownerSessionId);
           const capability = sessionSandbox.registry.getSessionCapability(sessionSandbox.ownerSessionId);
           if (!capability) throw new Error("the session sandbox executor is not ready; refusing an unsandboxed command");
@@ -6785,12 +6788,9 @@ export async function startRpcSession(
       current?: { resourceLoader: { getSkills(): { skills: { filePath: string; baseDir: string }[] } } };
     } = {};
     const settingsManager = SettingsManager.create(sessionCwd, agentDir);
-    const sandboxPermissions = readPermissionSettings(agentDir);
-    const strictSandboxEnabled = process.env.PI_DESK_SANDBOX === SANDBOX_MODE_STRICT
-      || sandboxPermissions.mode === SANDBOX_MODE_STRICT;
     // The tool-call guard blocks agent-initiated reads while leaving trusted
     // ModelRuntime and MCP host reads of the brokered configuration untouched.
-    const brokerReadGuard = strictSandboxEnabled
+    const brokerReadGuard = sessionSandboxAvailable
       ? createBrokerReadGuardExtension(agentDir)
       : undefined;
     // Here the allow-list is the point: extensions stay loaded, their tools and what
@@ -6808,7 +6808,6 @@ export async function startRpcSession(
       ? undefined
       : await createPiWebBuiltinExtensions({
           agentDir,
-          sessionCapabilityProvider: sessionExecution?.getCapability,
         });
     // A side chat loads only `codemode`, where a normal session loads all three (ADR 0007).
     const sideBuiltins = sideChatTools ? await createSideChatBuiltinExtensions() : [];
@@ -6825,7 +6824,6 @@ export async function startRpcSession(
           cwd: sessionCwd,
           projectTrusted: () => settingsManager.isProjectTrusted(),
           codemode: subagentResources.codemode === true,
-          sessionCapabilityProvider: sessionExecution?.getCapability,
         })
       : undefined;
     // Read once: the skills binding and the loader must agree on whether this child has an exact
@@ -6849,7 +6847,7 @@ export async function startRpcSession(
       // pi-desk owns shell execution: the host bash tool is the implementation behind the
       // `bash` name, so a command in this session carries the installation's default and
       // ceiling. A user extension that owns the name stays in front (preferUserBashExtension).
-      createProjectCommandBashExtension({ cwd: sessionCwd, settings: settingsManager }),
+      createProjectCommandBashExtension({ cwd: sessionCwd, settings: settingsManager, sessionExecution }),
       ...(subagentCodemode ? [subagentCodemode] : []),
       ...(subagentMcp && subagentResources
         ? [...subagentMcp.extensions, createSubagentMcpPolicyExtension(() => subagentResources)]
