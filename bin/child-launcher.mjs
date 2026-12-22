@@ -224,6 +224,8 @@ async function launchSessionExecutor(socket, message, connection) {
     gitProfileText += buildSessionGitSeatbeltLayer(context, gitCommonDir, {
       gitBinaryPaths: await resolveGitBrokerBinaryPaths(gitExecutablePath),
       childLauncherSocketPath: socketPath,
+      sessionSocketPath: execSocket,
+      gitSocketPath,
     });
     writeFileSync(gitProfilePath, gitProfileText, { encoding: "utf8", mode: 0o400, flag: "wx" });
     checkProfileSyntax(gitProfilePath);
