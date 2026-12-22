@@ -1148,7 +1148,9 @@ function handle(socket, gitSession = null) {
             const sshArgs = buildGitHubSshArguments(request, process.env.HOME);
             const sshEnv = {
               PATH: process.env.PATH || "/usr/bin:/bin:/usr/sbin:/sbin",
-              HOME: process.env.HOME,
+              // SSH receives a private per-session HOME. Its only host-home
+              // read is the explicit known_hosts file in the Seatbelt profile.
+              HOME: transportSession.tempDir,
               TMPDIR: transportSession.tempDir,
               TMP: transportSession.tempDir,
               TEMP: transportSession.tempDir,
