@@ -1057,6 +1057,8 @@ function handle(socket, gitSession = null) {
           launchInspectCommand(socket, message, connection, gitSession);
           continue;
         }
+        // Git transport is the only token-gate exception: its unguessable session
+        // capability authorizes only this narrow SSH relay, not other launcher APIs.
         if (message.type !== "git-transport" && !authorizeToken(message.token)) {
           writeFrame(socket, { type: "error", message: "unauthorized child-launch request" });
           socket.end();
