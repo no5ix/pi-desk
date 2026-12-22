@@ -353,7 +353,9 @@ function CommitTab({
         <GitIconButton
           label={t("git.rollbackSelected")}
           onClick={() => {
-            const paths = picked.filter((entry) => !entry.staged && entry.status !== "untracked").map((entry) => entry.path);
+            // Untracked files roll back by deletion: git-service's rollbackFile
+            // unlinks a file that is not in HEAD, so the selection needs no filter here.
+            const paths = picked.filter((entry) => !entry.staged).map((entry) => entry.path);
             if (!paths.length) return;
             void act("rollbackFiles", { filePaths: paths });
           }}
