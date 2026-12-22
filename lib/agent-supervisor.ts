@@ -218,6 +218,37 @@ export function supervisorMarker(
   return null;
 }
 
+/**
+ * Failures of the machine the run executes on, not of the model's provider: Node/OS
+ * filesystem codes (`EPERM: operation not permitted, open '…'`, `ENOSPC:`, `EROFS:`) and
+ * their phrases. `isRetryableAssistantError` speaks only API errors, so it calls a local
+ * denial "not retryable" - and a run killed by a sandbox write refusal, a full disk, or a
+ * crashed extension is NOT a provider refusal: the next recovery prompt reaches the model
+ * perfectly well, and the model is the party that can route around the environment (a
+ * measured session died on `EPERM … pi-desk-conf.json.lock`, the coordinator read the
+ * message as a terminal provider refusal, and the check was dropped with no intervention).
+ * The provider-refusal gate must stay silent for these; they keep the recovery budget.
+ */
+const LOCAL_FAILURE_CODE_PATTERN = /^[A-Z][A-Z0-9_]*:\s/;
+const LOCAL_FAILURE_PHRASES: readonly string[] = [
+  "operation not permitted",
+  "no space left on device",
+  "read-only file system",
+  "too many open files",
+  "file name too long",
+  "structural layout limit",
+];
+
+export function isLocalRunFailure(errorMessage: string): boolean {
+  const message = errorMessage.trim();
+  if (message === "") return false;
+  // Node fs errors open with the bare code ("EPERM: …"); gRPC-style provider codes are
+  // mixed case ("ResourceExhausted") and stay on the provider side of the line.
+  if (LOCAL_FAILURE_CODE_PATTERN.test(message)) return true;
+  const lower = message.toLowerCase();
+  return LOCAL_FAILURE_PHRASES.some((phrase) => lower.includes(phrase));
+}
+
 export function decideSupervision(
   sessionId: string,
   outcome: "done" | "failed" | "aborted",
@@ -246,7 +277,14 @@ export function decideSupervision(
   // each recovery prompt meeting the same 404 - printing its own row and a red error box every
   // minute and leaving the conversation looking "still running" long after the model call had
   // failed (the user: "the session should stop automatically immediately").
+  //
+  // "Not API-retryable" is not the same question as "the provider refused": the classifier
+  // answers nothing about local failures, and a run killed by `EPERM` (a sandbox write denial),
+  // `ENOSPC` (a full disk), or a crashed extension is an environment failure the model can be
+  // told about. Only a message that is neither transient-retryable nor a local failure is the
+  // terminal provider refusal that drops the check (`isLocalRunFailure`).
   if (outcome === "failed" && typeof providerError === "string" && providerError.trim() !== ""
+    && !isLocalRunFailure(providerError)
     && !isRetryableAssistantError({ stopReason: "error", errorMessage: providerError } as never)) {
     supervisorAttempts().delete(sessionId);
     return { kind: "skip", providerRefusal: true };

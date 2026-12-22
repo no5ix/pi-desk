@@ -1648,12 +1648,20 @@ work - while a terminal refusal (404 `model_not_found`, `invalid_request_error`,
 Measured on 01a294df: a prompt to a deleted model 404s in 1 ms, the coordinator's recovery prompt
 met the same 404, and the eight-attempt budget printed a coordinator row and a red error box about
 every minute for eight minutes - the report "the model is unavailable, the session should stop
-automatically immediately, and the Stop button keeps showing, it looks like it's still running". The
-composer-side net is the `message_end` case in `hooks/useAgentSession.ts`: an assistant row ending
+automatically immediately, and the Stop button keeps showing, it looks like it's still running".
+**"Not API-retryable" is not the same question as "the provider refused"**: `isRetryableAssistantError`
+speaks only API errors, so it calls a local failure not-retryable, and the gate once read
+`EPERM: operation not permitted, open '…/pi-desk-conf.json.lock'` - a sandbox write denial that ended
+the run - as a terminal refusal and dropped the check with no row, no evaluator and no recovery
+prompt (the report "the supervisor didn't come out"). `isLocalRunFailure` (the Node/OS fs-code shape
+`^EPERM:`, `^ENOSPC:`, `^EROFS:` plus the disk/permissions phrases) is checked **before** the API
+classifier: a local failure is an environment fact the model can be told about, so it keeps the
+recovery budget. gRPC-style provider codes are mixed case (`ResourceExhausted`) and stay provider-side.
+The composer-side net is the `message_end` case in `hooks/useAgentSession.ts`: an assistant row ending
 `stopReason === "error"` schedules one bounded state verification after `MODEL_ERROR_RECONCILE_MS`
 (500 ms), so a lost `agent_end`/`agent_settled`/`prompt_done` frame cannot leave Stop painted for the
-full 15-second reconcile. Pinned by the refusal cases in `lib/agent-supervisor.test.mjs` and
-`hooks/useAgentSession.model-error-settle.test.mjs`.
+full 15-second reconcile. Pinned by the refusal cases in `lib/agent-supervisor.test.mjs` (including
+the EPERM cases) and `hooks/useAgentSession.model-error-settle.test.mjs`.
 
 **A marker is decided at the run that printed it, never deferred.** A `[PI_SUPERVISOR_COMPLETE]` or
 `[PI_SUPERVISOR_BLOCKED]` final line is a fact about the run that just ended, stated by that run's own
