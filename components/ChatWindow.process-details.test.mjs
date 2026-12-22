@@ -51,7 +51,7 @@ test("a running turn has one Edited files panel, above the composer", () => {
   assert.match(source, /if \(!sessionBusy && !isStreaming\) return EMPTY_WRITTEN_FILES;/);
   // The running turn's files ride the Task Progress card's "Edited files" panel: the band's
   // strip switches between the plan and this list in one card of one width.
-  assert.match(source, /files=\{SESSION_WRITTEN_FILES_PANEL_ENABLED \? liveWrittenFiles : EMPTY_WRITTEN_FILES\}/);
+  assert.match(source, /files=\{liveWrittenFiles\}/);
   assert.match(source, /const turnWrittenFiles = liveTail\s*\?\s*EMPTY_WRITTEN_FILES\s*:\s*getTurnWrittenFiles\(/);
   // The standalone live card is the fallback the card can't host (a side chat, a locked chat):
   // it renders only while the Task Progress card is not shown, so a running turn never shows

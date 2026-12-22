@@ -412,7 +412,7 @@ test("both panels live in one card: one section, one width, the swap carries the
 });
 
 test("the chat page hands the card the running turn's files on stable identities", () => {
-  assert.match(chatWindowSource, /files=\{SESSION_WRITTEN_FILES_PANEL_ENABLED \? liveWrittenFiles : EMPTY_WRITTEN_FILES\}/);
+  assert.match(chatWindowSource, /files=\{liveWrittenFiles\}/);
   assert.match(chatWindowSource, /filesSessionId=\{historySessionId \?\? undefined\}/);
   assert.match(chatWindowSource, /onOpenFile=\{handleOpenWrittenFile\}/);
   assert.match(chatWindowSource, /const handleOpenWrittenFile = useCallback\(/, "the card is memoized; the callback must not move per token");

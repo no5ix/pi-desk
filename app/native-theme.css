@@ -17944,7 +17944,9 @@ html.dark .task-progress-mode {
   border-radius: 0;
   padding: 0;
   background: var(--task-progress-mode-bg);
-  color: var(--text-muted);
+  /* The resting ink is the shallowest the strip carries: muted text thinned toward the
+     card's own surface, so both segments read as quiet glyphs until lit. */
+  color: color-mix(in srgb, var(--text-muted) 70%, transparent);
   cursor: pointer;
   transition: background var(--dur-fast) var(--ease-native), color var(--dur-fast) var(--ease-native), box-shadow var(--dur-fast) var(--ease-native);
 }

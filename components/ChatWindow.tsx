@@ -3147,8 +3147,10 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
                 onOpenGit={onOpenGitCommits}
                 // The band's second panel: the running turn's edited files ride the card's strip.
                 // The live list is memoized at the source, and the open callback is memoized above —
-                // the card is memoized, and per-token identities would defeat the pair.
-                files={SESSION_WRITTEN_FILES_PANEL_ENABLED ? liveWrittenFiles : EMPTY_WRITTEN_FILES}
+                // the card is memoized, and per-token identities would defeat the pair. The panel is
+                // the card's own surface, so it takes the live list directly: the retired standalone
+                // cards stay behind their flag, this one lists the turn's real writes.
+                files={liveWrittenFiles}
                 filesSessionId={historySessionId ?? undefined}
                 onOpenFile={handleOpenWrittenFile}
               />
