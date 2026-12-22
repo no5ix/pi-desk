@@ -51,7 +51,7 @@ interface ModelSelectorProps {
   onSetDefault?: (provider: string, modelId: string) => void;
 }
 
-const MODEL_FILTER_THRESHOLD = 8;
+export const MODEL_FILTER_THRESHOLD = 8;
 const MODEL_OPTION_COLLATOR = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 
 function compareModelOptions(a: ModelSelectorOption, b: ModelSelectorOption): number {
@@ -206,6 +206,8 @@ export function ModelSelectorList({
   onClear,
   defaultValue,
   onSetDefault,
+  filter: controlledFilter,
+  onFilterChange,
 }: {
   options: ModelSelectorOption[];
   value?: { provider: string; modelId: string } | null;
@@ -214,8 +216,15 @@ export function ModelSelectorList({
   onClear?: () => void;
   defaultValue?: { provider: string; modelId: string } | null;
   onSetDefault?: (provider: string, modelId: string) => void;
+  /** Host-controlled filter text: the host draws the field itself (the composer's `+`
+   * model page puts it beside the page heading), so the list draws no box of its own
+   * and every pick and reset goes back through `onFilterChange`. */
+  filter?: string;
+  onFilterChange?: (next: string) => void;
 }) {
-  const [filter, setFilter] = useState("");
+  const [ownFilter, setOwnFilter] = useState("");
+  const filter = controlledFilter ?? ownFilter;
+  const setFilter = controlledFilter === undefined ? setOwnFilter : (onFilterChange ?? (() => {}));
   const sortedOptions = useMemo(() => [...options].sort(compareModelOptions), [options]);
   return (
     <ModelListBody
@@ -223,7 +232,7 @@ export function ModelSelectorList({
       value={value}
       filter={filter}
       setFilter={setFilter}
-      showFilter={sortedOptions.length > MODEL_FILTER_THRESHOLD}
+      showFilter={controlledFilter === undefined && sortedOptions.length > MODEL_FILTER_THRESHOLD}
       onPick={(option) => {
         setFilter("");
         onPick(option.provider, option.modelId);

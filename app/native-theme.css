@@ -15265,6 +15265,35 @@ html.native-desktop :is(
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
+/* The model page's head is a row of its own: the back button keeps its place at the
+   left, and the filter rides beside it on the same row. The field is a surface-muted
+   wash with no border — the panel's surface is the border (the shape the sidebar's
+   search input takes). */
+.composer-plus-page-head--model {
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 0 8px 0 4px;
+}
+.composer-plus-page-head--model .composer-plus-back {
+  position: static;
+  flex: 0 0 auto;
+}
+.composer-plus-model-filter {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 26px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--surface-muted);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: var(--fs-micro);
+  outline: none;
+}
+.composer-plus-model-filter::placeholder {
+  color: var(--text-dim);
+}
 .composer-plus-row {
   display: flex;
   align-items: center;

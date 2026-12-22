@@ -39,7 +39,7 @@ import type { ThinkingLevelChoice } from "@/lib/composer-option-data";
 import type { ToolPreset } from "@/lib/tool-presets";
 import { ComposerReasoningRows } from "./ComposerReasoningRows";
 import { ComposerToolPresetRows } from "./ComposerToolPresetRows";
-import { ModelSelectorList, type ModelSelectorOption } from "./ModelSelector";
+import { MODEL_FILTER_THRESHOLD, ModelSelectorList, type ModelSelectorOption } from "./ModelSelector";
 import { SessionAutomationRows } from "./SessionAutomationMenu";
 import { SendLaterRows } from "./ComposerSendLater";
 import { SideChatPlusIcon } from "./SideChatIcon";
@@ -142,6 +142,9 @@ export function ComposerPlusMenu({
 }: ComposerPlusMenuProps) {
   const { t } = useI18n();
   const [page, setPage] = useState<ComposerPlusPage>("root");
+  // The model page's filter lives in the page heading's row (app/native-theme.css
+  // `.composer-plus-page-head--model`), so its text is the host's, not the list's.
+  const [modelFilter, setModelFilter] = useState("");
   // A caller can open the panel on one page: the pill above the composer is the moment,
   // so pressing it goes to the moment's page. The panel's own `+` press and every close
   // keep the hub as the page, so this never strands the reader on a sub-page.
@@ -151,6 +154,7 @@ export function ComposerPlusMenu({
   const close = () => {
     onOpenChange(() => false);
     setPage("root");
+    setModelFilter("");
   };
   const compactingTitle = t("chat.stopCompaction")
     + (summarizationRetry ? ` · ${t("chat.compactingRetry", { attempt: summarizationRetry.attempt, max: summarizationRetry.maxAttempts })}` : "");
@@ -232,6 +236,7 @@ export function ComposerPlusMenu({
         data-active={attachActive ? "true" : undefined}
         onClick={() => {
           setPage("root");
+          setModelFilter("");
           onOpenChange((v) => !v);
         }}
       >
@@ -343,8 +348,8 @@ export function ComposerPlusMenu({
               </div>
             ) : (
               <>
-                <div className="composer-plus-page-head">
-                  <button type="button" className="composer-menu-row composer-plus-back" onClick={() => setPage("root")}>
+                <div className={`composer-plus-page-head${page === "model" ? " composer-plus-page-head--model" : ""}`}>
+                  <button type="button" className="composer-menu-row composer-plus-back" onClick={() => { setPage("root"); setModelFilter(""); }}>
                     <svg {...ICON} width={14} height={14} aria-hidden="true"><polyline points="15 18 9 12 15 6" /></svg>
                     <span style={{ flex: 1 }}>
                       {page === "model" ? t("chat.composerPlusModel")
@@ -354,6 +359,17 @@ export function ComposerPlusMenu({
                         : t("chat.sessionAutomation")}
                     </span>
                   </button>
+                  {page === "model" && model && model.options.length > MODEL_FILTER_THRESHOLD && (
+                    <input
+                      className="composer-plus-model-filter"
+                      value={modelFilter}
+                      onChange={(event) => setModelFilter(event.target.value)}
+                      placeholder={t("chat.filterModels")}
+                      aria-label={t("chat.filterModels")}
+                      autoComplete="off"
+                      spellCheck={false}
+                    />
+                  )}
                 </div>
                 <div className="composer-plus-list">
                   {page === "model" && model && (
@@ -364,6 +380,8 @@ export function ComposerPlusMenu({
                       emptyLabel={model.emptyLabel}
                       defaultValue={model.defaultValue}
                       onSetDefault={model.onSetDefault}
+                      filter={modelFilter}
+                      onFilterChange={setModelFilter}
                     />
                   )}
                   {page === "reasoning" && reasoning && (
