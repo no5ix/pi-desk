@@ -26,7 +26,7 @@ for (const stream of [process.stdout, process.stderr]) {
   });
 }
 import { parseGitSshArguments, buildGitHubSshArguments } from "../lib/sandbox/git-transport-policy.mjs";
-import { buildSessionSecurityContext, buildSessionSeatbeltLayer, buildSessionGitSeatbeltLayer, ensureSessionTempDir, cleanupSessionTempDir, SESSION_TEMP_ROOT } from "../lib/sandbox/session-context.mjs";
+import { buildSessionSecurityContext, buildSessionSeatbeltLayer, buildSessionGitSeatbeltLayer, buildSessionGitTransportSeatbeltLayer, ensureSessionTempDir, cleanupSessionTempDir, SESSION_TEMP_ROOT } from "../lib/sandbox/session-context.mjs";
 import { validateGitCommand } from "../lib/sandbox/git-command-policy.mjs";
 import { gitBrokerRefusal, gitBrokerAuthorized } from "../lib/sandbox/git-broker-auth.mjs";
 import { validateInspectRequest, INSPECT_MAX_OUTPUT_BYTES, INSPECT_TIMEOUT_MS } from "../lib/sandbox/inspect-command-policy.mjs";
@@ -215,6 +215,7 @@ async function launchSessionExecutor(socket, message, connection) {
   const gitBinaryPaths = await resolveGitBinaryPaths(gitExecutablePath);
   const profilePath = path.join(canonicalChildProfileDir, "session-" + sessionId + "-" + generation + ".sb");
   const gitProfilePath = path.join(canonicalChildProfileDir, "session-git-" + sessionId + "-" + generation + ".sb");
+  const transportProfilePath = path.join(canonicalChildProfileDir, "session-git-transport-" + sessionId + "-" + generation + ".sb");
   const tokenPath = path.join(canonicalChildProfileDir, "session-token-" + sessionId + ".json");
   const sessionCapability = randomBytes(32).toString("hex");
   try {
