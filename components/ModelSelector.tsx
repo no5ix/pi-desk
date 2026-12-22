@@ -122,7 +122,7 @@ function ModelListBody({
   return (
     <>
       {showFilter && (
-        <div style={{ flexShrink: 0, padding: "6px 8px", borderBottom: "var(--hairline) solid var(--border)" }}>
+        <div style={{ flexShrink: 0, padding: "6px 8px" }}>
           <input
             value={filter}
             onChange={(event) => setFilter(event.target.value)}
@@ -139,10 +139,10 @@ function ModelListBody({
               width: "100%",
               minWidth: isMobile ? 0 : 220,
               padding: "5px 8px",
-              border: "var(--hairline) solid var(--border)",
+              border: "none",
               borderRadius: "var(--radius-sm)",
               outline: "none",
-              background: "var(--bg)",
+              background: "var(--surface-muted)",
               color: "var(--text)",
               fontFamily: "var(--font-mono)",
               fontSize: "var(--fs-micro)",
