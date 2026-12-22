@@ -401,7 +401,7 @@ export function spawnRuntimeWorker({ cwd, env = process.env, stdio, detached = f
   }
   if (!plan.plan) {
     const child = spawn(process.execPath, START_ARGS, { cwd, env: runtimeEnv, stdio, detached });
-    return { ok: true, child, sandboxed: false };
+    return { ok: true, child, sandboxed: false, sessionSandboxLauncher: false, profilePath: null };
   }
   if (plan.status && plan.status.inheritedContainer) {
     const probe = plan.status.inheritedContainerProbe ?? {};
