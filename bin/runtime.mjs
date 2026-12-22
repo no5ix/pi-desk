@@ -390,6 +390,7 @@ export function spawnRuntimeWorker({ cwd, env = process.env, stdio, detached = f
   runtimeEnv.PI_DESK_SANDBOX_AGENT_DIR = agentDir;
   delete runtimeEnv.PI_DESK_SANDBOX;
   delete runtimeEnv.PI_DESK_SANDBOX_PROFILE;
+  delete runtimeEnv.PI_DESK_SESSION_SANDBOX_ACTIVE;
   const stdioBase = Array.isArray(stdio)
     ? [...stdio]
     : stdio === "inherit"
