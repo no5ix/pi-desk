@@ -268,7 +268,7 @@ async function launchSessionExecutor(socket, message, connection) {
             childLauncherSocketPath: socketPath,
           });
         writeFileSync(transportProfilePath, transportProfileText, { encoding: "utf8", mode: 0o400, flag: "wx" });
-        checkProfileSyntax(transportProfilePath);
+        checkProfileSyntax(transportProfilePath, "/usr/bin/ssh", ["-V"]);
       } catch (transportError) {
         try { unlinkSync(transportProfilePath); } catch {}
         process.stderr.write("[child-launcher] session SSH transport disabled: "
