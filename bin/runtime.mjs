@@ -367,6 +367,7 @@ export function launcherEnvironment(env = process.env) {
   // advertise a runtime Seatbelt mode/profile.
   delete safe.PI_DESK_SANDBOX;
   delete safe.PI_DESK_SANDBOX_PROFILE;
+  delete safe.PI_DESK_SESSION_SANDBOX_ACTIVE;
   return {
     ...safe,
     ...(typeof env.SSH_AUTH_SOCK === "string" && env.SSH_AUTH_SOCK ? { SSH_AUTH_SOCK: env.SSH_AUTH_SOCK } : {}),
