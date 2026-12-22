@@ -117,7 +117,7 @@ export function PermissionsSettings() {
           placeholder="~/.peekaboo"
         />
         <p className="settings-permissions-description">These paths are writable by the shared Pi runtime, in-process extensions, and all child processes (including session tasks). This is broader than session-only access; add only narrow, trusted tool-state directories. Built-in credential stores and the Pi agent data directory cannot be added. Changes apply after restarting the runtime.</p>
-        <label className="settings-permissions-field-label" htmlFor="permissions-deny-read">Additional denied read paths</label>
+        <label className="settings-permissions-field-label" htmlFor="permissions-deny-read">Session additional denied read paths</label>
         <textarea
           id="permissions-deny-read"
           className="settings-permissions-textarea"
