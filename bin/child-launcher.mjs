@@ -252,7 +252,6 @@ async function launchSessionExecutor(socket, message, connection) {
   try {
     writeFileSync(tokenPath, JSON.stringify({ token: execToken }), { encoding: "utf8", mode: 0o600, flag: "wx" });
     tokenFd = openSync(tokenPath, "r");
-    const scratchHome = path.join(canonicalScratchRoot, "home");
     child = spawn("/usr/bin/sandbox-exec", [
       "-f", profilePath,
       process.execPath, SESSION_EXECUTOR_PATH,
@@ -261,7 +260,10 @@ async function launchSessionExecutor(socket, message, connection) {
       cwd: context.workspace,
       env: {
         PATH: process.env.PATH || "/usr/bin:/bin:/usr/sbin:/sbin",
-        HOME: scratchHome,
+        HOME: context.privateTempDir,
+        TMPDIR: context.privateTempDir,
+        TMP: context.privateTempDir,
+        TEMP: context.privateTempDir,
         PI_DESK_GIT_COMMAND_SOCKET: gitSocketPath,
         PI_DESK_GIT_COMMAND_TOKEN: gitToken,
         PI_DESK_GIT_COMMAND_SCRIPT: GIT_COMMAND_SCRIPT,
