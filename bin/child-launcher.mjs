@@ -234,8 +234,6 @@ async function launchSessionExecutor(socket, message, connection) {
       gitShimPath: path.join(BIN_DIR, "git"),
       gitBinaryPaths,
       gitSocketPath,
-      gitTransportScriptPath,
-      gitTransportScriptRoot: canonicalGitHookDir,
     });
     writeFileSync(profilePath, profileText, { encoding: "utf8", mode: 0o400, flag: "wx" });
     checkProfileSyntax(profilePath);
@@ -246,6 +244,8 @@ async function launchSessionExecutor(socket, message, connection) {
       childLauncherSocketPath: socketPath,
       sessionSocketPath: execSocket,
       gitSocketPath,
+      gitTransportScriptPath,
+      gitTransportScriptRoot: canonicalGitHookDir,
     });
     writeFileSync(gitProfilePath, gitProfileText, { encoding: "utf8", mode: 0o400, flag: "wx" });
     checkProfileSyntax(gitProfilePath);
