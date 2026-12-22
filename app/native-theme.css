@@ -8985,32 +8985,12 @@ html.dark {
   cursor: not-allowed;
 }
 
-/* Session automation's two segmented modes (Deliver steering / follow-up messages): the
-   selection is a surface, not an outline — no border on any state. The idle modes wear a
-   quiet `--bg-hover` fill so each button reads as a distinct control, the selected mode a
-   stronger `--bg-selected` plate with normal text ink. */
-.composer-seg-btn {
-  flex: 1;
-  height: 26px;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: var(--bg-hover);
-  color: var(--text-muted);
-  font-size: var(--fs-micro);
-  cursor: pointer;
-  transition: background var(--dur-fast) var(--ease-native), color var(--dur-fast) var(--ease-native);
-}
-
-.composer-seg-btn:hover {
-  background: color-mix(in srgb, var(--bg-hover) 60%, var(--bg-selected));
-  color: var(--text);
-}
-
-.composer-seg-btn[data-active="true"] {
-  background: var(--bg-selected);
-  color: var(--text);
-  font-weight: var(--fw-medium);
-}
+/* Session automation's two segmented modes (Deliver steering / follow-up messages) reuse
+   the settings' one compact segmented control — `.settings-choice-group` carries the groove
+   and the selected key its raised plate, exactly as the diff's Split / Unified switch does.
+   The menu only makes the two keys fill the row's width. */
+.composer-seg-group { width: 100%; }
+.composer-seg-group > .settings-choice-option { flex: 1; }
 
 /* The `+` is Send's twin at the row's other end: the same disc, the row's first control,
    beside the last line of the text (the row's controls sit at its bottom edge, so a prompt

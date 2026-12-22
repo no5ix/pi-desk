@@ -91,13 +91,14 @@ export function SessionAutomationRows({
       {automation.steeringMode !== null && (
         <div style={{ padding: "6px 12px", borderTop: "var(--hairline) solid var(--border)", marginTop: 4, paddingTop: 10 }}>
           <div style={{ fontSize: "var(--fs-micro)", color: "var(--text-dim)", marginBottom: 4 }}>{t("chat.steeringMode")}</div>
-          <div style={{ display: "flex", gap: 4 }}>
+          <div className="settings-choice-group composer-seg-group" role="radiogroup" aria-label={t("chat.steeringMode")}>
             {(["all", "one-at-a-time"] as const).map((mode) => (
               <button
                 key={mode}
                 type="button"
-                data-active={automation.steeringMode === mode || undefined}
-                className="composer-seg-btn"
+                role="radio"
+                aria-checked={automation.steeringMode === mode}
+                className="settings-choice-option"
                 onClick={() => onSetAutomation({ steeringMode: mode })}
               >
                 {t(`chat.queueMode.${mode}`)}
@@ -109,13 +110,14 @@ export function SessionAutomationRows({
       {automation.followUpMode !== null && (
         <div style={{ padding: "6px 12px 4px", marginBottom: 2 }}>
           <div style={{ fontSize: "var(--fs-micro)", color: "var(--text-dim)", marginBottom: 4 }}>{t("chat.followUpMode")}</div>
-          <div style={{ display: "flex", gap: 4 }}>
+          <div className="settings-choice-group composer-seg-group" role="radiogroup" aria-label={t("chat.followUpMode")}>
             {(["all", "one-at-a-time"] as const).map((mode) => (
               <button
                 key={mode}
                 type="button"
-                data-active={automation.followUpMode === mode || undefined}
-                className="composer-seg-btn"
+                role="radio"
+                aria-checked={automation.followUpMode === mode}
+                className="settings-choice-option"
                 onClick={() => onSetAutomation({ followUpMode: mode })}
               >
                 {t(`chat.queueMode.${mode}`)}
