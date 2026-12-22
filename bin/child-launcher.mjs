@@ -1117,16 +1117,32 @@ function handle(socket, gitSession = null) {
           }
           try {
             if (!process.env.HOME) throw new Error("host HOME is unavailable for SSH host-key verification");
+            if (!process.env.SSH_AUTH_SOCK) throw new Error("host SSH agent is unavailable");
+            if (!transportSession.transportProfilePath) throw new Error("per-session SSH transport profile is unavailable");
             const request = parseGitSshArguments(message.args);
             const sshArgs = buildGitHubSshArguments(request, process.env.HOME);
             const sshEnv = {
-              PATH: process.env.PATH || "/usr/bin:/bin:/usr/sbin:/sbin", HOME: process.env.HOME,
+              PATH: process.env.PATH || "/usr/bin:/bin:/usr/sbin:/sbin",
+              HOME: process.env.HOME,
+              TMPDIR: transportSession.tempDir,
+              TMP: transportSession.tempDir,
+              TEMP: transportSession.tempDir,
               ...(process.env.USER ? { USER: process.env.USER } : {}),
               ...(process.env.LOGNAME ? { LOGNAME: process.env.LOGNAME } : {}),
               ...(process.env.LANG ? { LANG: process.env.LANG } : {}),
-              ...(process.env.SSH_AUTH_SOCK ? { SSH_AUTH_SOCK: process.env.SSH_AUTH_SOCK } : {}),
+              SSH_AUTH_SOCK: process.env.SSH_AUTH_SOCK,
             };
-            child = spawn("/usr/bin/ssh", sshArgs, { cwd, env: sshEnv, detached: true, shell: false, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
+            child = spawn("/usr/bin/sandbox-exec", [
+              "-f", transportSession.transportProfilePath,
+              "/usr/bin/ssh", ...sshArgs,
+            ], {
+              cwd: transportSession.tempDir,
+              env: sshEnv,
+              detached: true,
+              shell: false,
+              windowsHide: true,
+              stdio: ["pipe", "pipe", "pipe"],
+            });
             trackChild(child, { role: "git-transport", sessionId: transportSession.id });
             forwardOutput(child.stdout, socket, "stdout");
             forwardOutput(child.stderr, socket, "stderr");
