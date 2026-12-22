@@ -27,7 +27,7 @@ A session workspace can be nested beneath another session's workspace. The Seatb
 
 Each session automatically receives write access to its own workspace. Settings → Permissions adds only session-scoped writable roots and additional denied-read paths. There are no runtime-wide writable-path exceptions. Built-in sensitive-read protections cover credential stores, the Pi agent's credential files, and .env content. Write protections cover .env, .env.*, *.pem, *.key, and .git/** inside writable project roots.
 
-Every executor receives a private HOME/temporary area under the host-owned scratch root. Session A cannot write to session B's workspace or scratch area. Shared Pi agent state is not an ambient writable root for session executors. The only persistent agent-dir write grant is the owning session's background-task subtree. Credential broker copies and delegated-agent material are denied to session executors.
+Every executor receives a private HOME/temporary area under the host-owned scratch root. Workspaces and configured roots cannot cover the shared scratch root, per-session temp parent, or reserved runtime scratch directories; a specific project path below the shared root is allowed only when it does not overlap those reserved paths. The Pi agent directory must remain outside host-owned scratch. Session A cannot write to session B's workspace or scratch area. Shared Pi agent state is not an ambient writable root for session executors. The only persistent agent-dir write grant is the owning session's background-task subtree. Credential broker copies and delegated-agent material are denied to session executors.
 
 ## Git and process lifecycle
 
