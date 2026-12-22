@@ -470,7 +470,8 @@ async function launchSessionExecutor(socket, message, connection) {
     retireRecord();
     try { unlinkSync(profilePath); } catch {}
     try { unlinkSync(gitProfilePath); } catch {}
-    try { unlinkSync(transportProfilePath); } catch {}
+    // The host runtime removes the containing profile directory on shutdown.
+    // Keeping this file avoids racing an in-flight sandbox-exec profile load.
     if (existsSync(execSocket)) { try { unlinkSync(execSocket); } catch {} }
   });
 }
