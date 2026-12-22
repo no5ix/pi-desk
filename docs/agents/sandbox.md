@@ -16,7 +16,7 @@ The session context canonicalizes the workspace and additional writable roots, v
 
 When a new session registers, the registry compares its writable roots with existing live sessions. Only overlapping executors are retired. Closing an executor lease terminates the executor and its process tree; the next operation launches a new executor with the updated foreign-root snapshot. A permissions change follows the same retire-and-relaunch lifecycle.
 
-Subagents keep logical session identity and direct-parent metadata. Host-written rootSessionId metadata routes descendants (A → C → D) to the root worker A's executor. Descendants do not receive independent executor records or profiles. Background-task shell children and delegate Pi children carry the owning session ID to the host spawn seam, which ensures the session executor and supplies its capability before launching them.
+Subagents keep logical session identity and direct-parent metadata. Host-written rootSessionId metadata routes descendants (A → C → D) to the root worker A's executor. Descendants do not receive independent executor records or profiles. Background-task shell children carry the owning session ID to the host spawn seam, which ensures the session executor and supplies its capability before launching them. Nested delegate Pi children remain disabled on macOS until their credential-bearing agent directory can be isolated from their shell tools; the runtime rejects these launches rather than running them without the session boundary.
 
 ## Seatbelt policy
 
