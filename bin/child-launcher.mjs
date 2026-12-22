@@ -1130,8 +1130,13 @@ function handle(socket, gitSession = null) {
             if (!process.env.HOME) throw new Error("host HOME is unavailable for SSH host-key verification");
             if (!process.env.SSH_AUTH_SOCK) throw new Error("host SSH agent is unavailable");
             if (!transportSession.transportProfilePath) throw new Error("per-session SSH transport profile is unavailable");
-            if (transportSession.transportSshAuthSocket !== process.env.SSH_AUTH_SOCK) {
-              throw new Error("host SSH agent changed; restart the runtime to refresh the session profile");
+            const currentKnownHostsPath = path.join(process.env.HOME, ".ssh", "known_hosts");
+            if (transportSession.transportSshAuthSocket !== process.env.SSH_AUTH_SOCK
+              || transportSession.transportSshAuthSocketRealPath !== canonicalPath(process.env.SSH_AUTH_SOCK)
+              || transportSession.transportHome !== process.env.HOME
+              || transportSession.transportKnownHostsPath !== currentKnownHostsPath
+              || transportSession.transportKnownHostsRealPath !== canonicalPath(currentKnownHostsPath)) {
+              throw new Error("host SSH agent or known-hosts path changed; restart the runtime to refresh the session profile");
             }
             const sshAgentStat = statSync(process.env.SSH_AUTH_SOCK);
             if (!sshAgentStat.isSocket()
