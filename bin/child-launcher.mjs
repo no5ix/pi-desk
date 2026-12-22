@@ -221,7 +221,10 @@ async function launchSessionExecutor(socket, message, connection) {
     checkProfileSyntax(profilePath);
     let gitProfileText = profileText;
     const gitCommonDir = await resolveSessionGitCommonDir(context.workspace, gitExecutablePath) ?? path.join(context.workspace, ".git");
-    gitProfileText += buildSessionGitSeatbeltLayer(context, gitCommonDir, { gitBinaryPaths: await resolveGitBrokerBinaryPaths(gitExecutablePath) });
+    gitProfileText += buildSessionGitSeatbeltLayer(context, gitCommonDir, {
+      gitBinaryPaths: await resolveGitBrokerBinaryPaths(gitExecutablePath),
+      childLauncherSocketPath: socketPath,
+    });
     writeFileSync(gitProfilePath, gitProfileText, { encoding: "utf8", mode: 0o400, flag: "wx" });
     checkProfileSyntax(gitProfilePath);
   } catch (error) {
