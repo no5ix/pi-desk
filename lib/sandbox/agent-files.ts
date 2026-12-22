@@ -55,8 +55,9 @@ const BROKER_FILE_NAMES: Record<string, string> = {
  * host launcher has already written the copy at spawn: an existing copy is returned as
  * is, never rewritten (rewriting an existing file is the EPERM that killed new-session
  * initialization), and a missing copy is null - fail closed, never a write attempt.
- * Only an unsandboxed process that holds an in-memory snapshot (development, tests)
- * writes a copy itself, and only when none exists.
+ * Only a standalone development/test process outside the per-session runtime path
+ * writes a missing copy itself. The host launcher materializes copies before a
+ * session executor starts; runtime and session processes never write them here.
  */
 export function materializeBrokeredFile(agentDir: string, key: keyof BrokeredAgentFiles): string | null {
   const brokered = getBrokeredAgentFiles();
