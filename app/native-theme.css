@@ -17964,9 +17964,10 @@ html.dark .task-progress-mode {
   background: var(--tab-plate-hover);
   color: var(--text);
 }
-/* The active panel changes nothing but its ink: the plate stays the segment's own
-   background, and only the text deepens to `--text` (ask 2026-02). */
+/* The active panel takes the hover's own plate and the deeper ink: the same wash the
+   pointer's answer paints (ask 2026-02), nothing raised, nothing outlined. */
 .task-progress-mode-button.is-active {
+  background: var(--tab-plate-hover);
   color: var(--text);
 }
 .task-progress-mode-button:focus-visible {
