@@ -216,6 +216,9 @@ async function launchSessionExecutor(socket, message, connection) {
   const profilePath = path.join(canonicalChildProfileDir, "session-" + sessionId + "-" + generation + ".sb");
   const gitProfilePath = path.join(canonicalChildProfileDir, "session-git-" + sessionId + "-" + generation + ".sb");
   const transportProfilePath = path.join(canonicalChildProfileDir, "session-git-transport-" + sessionId + "-" + generation + ".sb");
+  let transportSshAuthSocketRealPath = null;
+  let transportKnownHostsPath = null;
+  let transportKnownHostsRealPath = null;
   const tokenPath = path.join(canonicalChildProfileDir, "session-token-" + sessionId + ".json");
   const sessionCapability = randomBytes(32).toString("hex");
   try {
@@ -253,10 +256,13 @@ async function launchSessionExecutor(socket, message, connection) {
     // SSH-agent socket plus known_hosts file are reopened.
     if (process.env.SSH_AUTH_SOCK) {
       try {
+        transportSshAuthSocketRealPath = canonicalPath(process.env.SSH_AUTH_SOCK);
+        transportKnownHostsPath = process.env.HOME ? path.join(process.env.HOME, ".ssh", "known_hosts") : null;
+        transportKnownHostsRealPath = transportKnownHostsPath ? canonicalPath(transportKnownHostsPath) : null;
         const transportProfileText = baseProfile + buildSessionSeatbeltLayer(context)
           + buildSessionGitTransportSeatbeltLayer(context, {
             sshAuthSocket: process.env.SSH_AUTH_SOCK,
-            knownHostsPath: process.env.HOME ? path.join(process.env.HOME, ".ssh", "known_hosts") : null,
+            knownHostsPath: transportKnownHostsPath,
             sessionSocketPath: execSocket,
             gitSocketPath,
             childLauncherSocketPath: socketPath,
@@ -364,6 +370,10 @@ async function launchSessionExecutor(socket, message, connection) {
     gitProfilePath,
     transportProfilePath: existsSync(transportProfilePath) ? transportProfilePath : null,
     transportSshAuthSocket: process.env.SSH_AUTH_SOCK || null,
+    transportSshAuthSocketRealPath,
+    transportHome: process.env.HOME || null,
+    transportKnownHostsPath,
+    transportKnownHostsRealPath,
     gitBinaryPaths,
     gitExecutablePath,
     tempDir,
