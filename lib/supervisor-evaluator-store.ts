@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, statSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 // The .ts specifier is what lets this module's own test file load under
@@ -184,12 +184,132 @@ export function supervisorEvaluatorParentIndex(
 }
 
 /**
+ * The evaluator's pairing, recovered from its own transcript.
+ *
+ * The record file is one record **per worker**, written when a pair is taken. Evaluators created
+ * before the durable record existed (the era of one new evaluator session per block) have no record
+ * at all, and a per-worker file can never express the many evaluators those workers grew: those
+ * rows arrived at the sidebar with no relation and painted a top-level row beside their worker
+ * (the report "the evaluator sessions are displayed on the same level as their worker session").
+ *
+ * The pairing is recoverable from the evaluator's own first message: every inspection brief the
+ * coordinator wrote opens with the read-only-evaluator intro and names the worker on a
+ * `Worker session ID: <id>` line, and the list row already carries the first 500 characters of
+ * that brief — where the line lands in both the current brief (≈89th char) and the older format
+ * (≈341st). When the list preview is cut shorter than the line, the file's head is read, bounded
+ * to one 32 KB window (the brief is the session's **first** entry; an evaluator transcript with
+ * tool results runs to megabytes, so the whole file is never read), and the answer is memoised
+ * per process so each session file is touched at most once.
+ *
+ * The parse demands **both** markers: a real conversation a user happens to have named
+ * "Evaluator …" (several exist on this machine) quotes no coordinator brief and stays a row of
+ * its own, and a self-reference is refused.
+ */
+export const EVALUATOR_BRIEF_HEAD_BYTES = 32 * 1024;
+
+/** A bounded head read: bytes, not the whole (potentially megabyte) transcript. */
+export function readFileHeadSync(filePath: string, maxBytes = EVALUATOR_BRIEF_HEAD_BYTES): string | null {
+  let fd: number | undefined;
+  try {
+    fd = openSync(filePath, "r");
+    const buffer = Buffer.alloc(maxBytes);
+    const bytesRead = readSync(fd, buffer, 0, maxBytes, 0);
+    return buffer.subarray(0, bytesRead).toString("utf8");
+  } catch {
+    return null;
+  } finally {
+    if (fd !== undefined) {
+      try { closeSync(fd); } catch { /* the head read is a lookup, not a transaction */ }
+    }
+  }
+}
+
+// The brief's intro as the coordinator wrote it across formats: the article and any qualifying
+// word ("a temporary, independent, read-only evaluator") move, the role words do not.
+const EVALUATOR_BRIEF_INTRO = /independent, read-only evaluator for a Pi worker session/;
+const EVALUATOR_WORKER_ID_LINE = /Worker session ID:\s*([0-9a-fA-F][0-9a-fA-F-]{7,63})/;
+const EVALUATOR_ROW_NAME_PREFIXES = ["Evaluator", "Supervisor evaluator"] as const;
+
+/** The worker an inspection brief names, or null when the text carries no coordinator brief. */
+export function parseEvaluatorBriefWorkerId(text: string): string | null {
+  if (!text || !EVALUATOR_BRIEF_INTRO.test(text)) return null;
+  const match = EVALUATOR_WORKER_ID_LINE.exec(text);
+  const id = match?.[1]?.trim();
+  return id ? id : null;
+}
+
+/** The memo outlives Next's hot reload, the same reason the session registry does — and it is
+ * replaced when this module is (re)evaluated, because the module's code owns the parse rules: a
+ * rule change in dev (a reload) must re-derive, never answer from the previous rule's nulls. */
+const EVALUATOR_PARENT_MEMO_KEY = "__piEvaluatorParentMemo";
+(globalThis as Record<string, unknown>)[EVALUATOR_PARENT_MEMO_KEY] = new Map<string, string | null>();
+function evaluatorParentMemo(): Map<string, string | null> {
+  const g = globalThis as Record<string, unknown>;
+  let memo = g[EVALUATOR_PARENT_MEMO_KEY] as Map<string, string | null> | undefined;
+  if (!memo) {
+    memo = new Map();
+    g[EVALUATOR_PARENT_MEMO_KEY] = memo;
+  }
+  return memo;
+}
+
+/**
+ * `evaluatorSessionId -> workerSessionId` for evaluator rows the record file cannot name.
+ *
+ * Only rows the record does not already pair, that carry no other relation, and whose name reads
+ * as an evaluator row are considered. A derived pair is a read-time fact about the transcript, so
+ * it never enters the record file (whose one-record-per-worker shape is the escalation reuse
+ * contract); the memo keeps it off the disk for every later poll.
+ */
+export function deriveEvaluatorParents(
+  sessions: readonly { id: string; relation?: unknown; name?: string; path?: string; firstMessage?: string }[],
+  knownParents: ReadonlyMap<string, string>,
+  options: { readHead: (path: string) => string | null; memo: Map<string, string | null>; maxMemo?: number },
+): Map<string, string> {
+  const derived = new Map<string, string>();
+  const maxMemo = options.maxMemo ?? 5000;
+  // The memo is keyed by evaluator id and its entries never expire (the brief is the session's
+  // first entry), so the bound is a clear, not an eviction: a machine with more evaluated
+  // conversations than the bound re-reads heads once per process, which is the same cost as a
+  // first poll.
+  if (options.memo.size > maxMemo) options.memo.clear();
+  for (const session of sessions) {
+    if (session.relation) continue;
+    if (knownParents.has(session.id)) continue;
+    const name = session.name;
+    if (!name || !EVALUATOR_ROW_NAME_PREFIXES.some((prefix) => name.startsWith(prefix))) continue;
+    const cached = options.memo.get(session.id);
+    if (cached !== undefined) {
+      if (cached && cached !== session.id) derived.set(session.id, cached);
+      continue;
+    }
+    let workerId = parseEvaluatorBriefWorkerId(session.firstMessage ?? "");
+    if (!workerId && session.path) workerId = parseEvaluatorBriefWorkerId(options.readHead(session.path) ?? "");
+    if (workerId === session.id) workerId = null;
+    options.memo.set(session.id, workerId);
+    if (workerId) derived.set(session.id, workerId);
+  }
+  return derived;
+}
+
+/** The route's shape: memoised derivation with a real bounded head read. */
+export function deriveEvaluatorParentsForList(
+  sessions: readonly { id: string; relation?: unknown; name?: string; path?: string; firstMessage?: string }[],
+  knownParents: ReadonlyMap<string, string>,
+  readHead: (path: string) => string | null = readFileHeadSync,
+): Map<string, string> {
+  return deriveEvaluatorParents(sessions, knownParents, { readHead, memo: evaluatorParentMemo() });
+}
+
+/**
  * Give every evaluator session its `evaluator` relation, so the sidebar folds the judge under the
  * worker it inspects instead of painting a second top-level row beside it.
  *
  * The pair lives in `<agentDir>/pi-desk/supervisor-evaluators.json` (`lib/supervisor-evaluator-store.ts`),
  * not in the evaluator's own JSONL: pi names that file and writes no parent header, so the record is
- * the only place that knows which conversation a judge belongs to. The record is attached, never
+ * the place that knows which conversation a judge belongs to — and for the pairs that predate the
+ * record, `deriveEvaluatorParentsForList` recovers the same fact from the inspection brief in the
+ * evaluator's own first message, and the caller hands both maps here. The record is attached, never
  * copied into the row: a worker whose row is not in this list leaves the evaluator a row of its own,
  * and `lib/sidebar-session-nodes.ts` resolves a missing ancestor by walking the chain.
  *

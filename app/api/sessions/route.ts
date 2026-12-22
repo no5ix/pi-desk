@@ -16,7 +16,7 @@ import {
 } from "@/lib/runtime-client";
 import { startServerPerf } from "@/lib/perf";
 import { attachScheduledRelations } from "@/lib/scheduled-tasks/run-index";
-import { attachSupervisorEvaluatorRelations } from "@/lib/supervisor-evaluator-store";
+import { attachSupervisorEvaluatorRelations, deriveEvaluatorParentsForList, supervisorEvaluatorParentIndex } from "@/lib/supervisor-evaluator-store";
 import { ensureChatWorkspace, pruneEmptyChatFolders } from "@/lib/chat-workspace";
 import { allowFileRoot } from "@/lib/file-access";
 import { sessionListFirstMessage } from "@/lib/slash-display";
@@ -67,9 +67,16 @@ export async function GET(req: Request) {
       void pruneEmptyChatFolders(undefined, { keep: inUse }).catch(() => undefined);
     }
     perf?.span("scan+projects");
-    const sessions = attachSupervisorEvaluatorRelations(
-      withSubagentDisplayStatus(attachScheduledRelations(mergeSessionLists(persistedSessions, runtimeSessions))),
-    )
+    const merged = withSubagentDisplayStatus(attachScheduledRelations(mergeSessionLists(persistedSessions, runtimeSessions)));
+    // The record file pairs a worker with **its** evaluator; the evaluator rows the record cannot
+    // name (the era before the durable record, and workers that grew one evaluator per block) are
+    // paired by the inspection brief in their own first message, memoised per process. Without
+    // this, those judges paint a top-level row beside the worker they judge.
+    const evaluatorParents = new Map(supervisorEvaluatorParentIndex());
+    for (const [evaluatorId, workerId] of deriveEvaluatorParentsForList(merged, evaluatorParents)) {
+      evaluatorParents.set(evaluatorId, workerId);
+    }
+    const sessions = attachSupervisorEvaluatorRelations(merged, evaluatorParents)
       .map((session) => {
         const firstMessage = sessionListFirstMessage(session.firstMessage);
         return firstMessage === session.firstMessage ? session : { ...session, firstMessage };
