@@ -312,6 +312,9 @@ async function launchSessionExecutor(socket, message, connection) {
   const sessionRecord = {
     id: sessionId,
     capability: sessionCapability,
+    generation,
+    executorPid: child.pid,
+    executorStartedAt: Date.now(),
     profilePath,
     gitProfilePath,
     gitBinaryPaths,
@@ -390,7 +393,7 @@ async function launchSessionExecutor(socket, message, connection) {
   // Hand the executor to the connection's own child lifecycle: lease close,
   // the worker-death monitor, and exit finalization all apply to it.
   connection.adopt(launchChild);
-  active.add(launchChild);
+  trackChild(launchChild, { role: "executor", sessionId });
   const retireRecord = () => {
     ownedGitSocketPaths.delete(gitSocketPath);
     sessionsByCapability.delete(sessionCapability);
@@ -556,8 +559,8 @@ async function launchSessionGitCommand(socket, message, connection, session) {
     stdio: ["pipe", "pipe", "pipe"],
   });
   connection.adopt(child);
-  connection.onExit(() => active.delete(child));
-  active.add(child);
+  connection.onExit(() => untrackChild(child));
+  trackChild(child, { role: "git-command", sessionId: session.id });
   forwardOutput(child.stdout, socket, "stdout", () => connection.onOutput());
   forwardOutput(child.stderr, socket, "stderr", () => connection.onOutput());
   child.once("error", (error) => {
@@ -577,7 +580,7 @@ async function launchSessionWorktreeOperation(socket,message,connection){
  else if(message.type==="worktree-remove"){if(typeof message.path!=="string"||!path.isAbsolute(message.path)){writeFrame(socket,{type:"error",message:"worktree removal requires an absolute path"});socket.end();return}const target=path.resolve(message.path),rel=path.relative(baseDir,target);if(!rel||rel.startsWith("..")||path.isAbsolute(rel)||path.dirname(rel)!=="."||!/^pi-web-agent-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(path.basename(target))){writeFrame(socket,{type:"error",message:"refusing path outside managed subagent worktrees"});socket.end();return}let registered=false;try{const st=lstatSync(target);if(st.isSymbolicLink()||!st.isDirectory()||(typeof process.getuid==="function"&&st.uid!==process.getuid()))throw Error("worktree target is not an owned real directory");const rb=realpathSync(baseDir);if(rb!==baseDir)throw Error("managed worktree base changed after validation");realTarget=realpathSync(target);const rr=path.relative(rb,realTarget);if(!rr||rr.startsWith("..")||path.isAbsolute(rr)||path.dirname(rr)!=="."||!session.worktrees.has(realTarget))throw Error("worktree is not owned by this session capability");const listing=(await execFileAsync(git,["-C",repoRoot,"worktree","list","--porcelain"],{cwd:repoRoot,encoding:"utf8",stdio:"pipe",timeout:5000,maxBuffer:1048576,env:HOST_GIT_ENV})).stdout;registered=[...listing.matchAll(/^worktree (.+)$/gm)].some(m=>{try{return realpathSync(m[1].trim())===realTarget}catch{return false}})}catch(e){writeFrame(socket,{type:"error",message:e instanceof Error?e.message:String(e)});socket.end();return}if(!registered){writeFrame(socket,{type:"error",message:"target is not a registered subagent worktree"});socket.end();return}args=["-C",repoRoot,"worktree","remove","--",target];result=()=>({removed:true,path:target})}
  else{writeFrame(socket,{type:"error",message:"unsupported worktree operation"});socket.end();return}
  const env={PATH:path.dirname(git)+":/usr/bin:/bin:/usr/sbin:/sbin",HOME:session.tempDir,TMPDIR:session.tempDir,TMP:session.tempDir,TEMP:session.tempDir,LANG:"C",GIT_CONFIG_NOSYSTEM:"1",GIT_CONFIG_GLOBAL:"/dev/null",GIT_CONFIG_SYSTEM:"/dev/null",GIT_TERMINAL_PROMPT:"0",GIT_OPTIONAL_LOCKS:"0",GIT_PAGER:"cat",PAGER:"cat",GIT_CONFIG_COUNT:"3",GIT_CONFIG_KEY_0:"core.hooksPath",GIT_CONFIG_VALUE_0:"/dev/null",GIT_CONFIG_KEY_1:"core.fsmonitor",GIT_CONFIG_VALUE_1:"false",GIT_CONFIG_KEY_2:"protocol.ext.allow",GIT_CONFIG_VALUE_2:"never"};
- const child=spawn(git,args,{cwd:repoRoot,env,detached:true,shell:false,windowsHide:true,stdio:["ignore","ignore","pipe"]});let stderr="";child.stderr?.on("data",c=>{stderr=(stderr+String(c)).slice(-16384)});connection.adopt(child);active.add(child);connection.onExit((code,signal)=>{active.delete(child);if(code===0){try{const value=result();if(message.type==="worktree-create")session.worktrees.add(realpathSync(value.path));else if(realTarget)session.worktrees.delete(realTarget);writeFrame(socket,{type:"worktree-result",result:value})}catch(e){writeFrame(socket,{type:"error",message:"worktree verification failed: "+(e instanceof Error?e.message:String(e))})}}else writeFrame(socket,{type:"error",message:stderr.trim()||("Git worktree operation failed"+(signal?" ("+signal+")":""))})});child.once("error",e=>writeFrame(socket,{type:"error",message:"cannot start Git worktree operation: "+e.message}))
+ const child=spawn(git,args,{cwd:repoRoot,env,detached:true,shell:false,windowsHide:true,stdio:["ignore","ignore","pipe"]});let stderr="";child.stderr?.on("data",c=>{stderr=(stderr+String(c)).slice(-16384)});connection.adopt(child);trackChild(child,{role:"git-worktree",sessionId:session.id});connection.onExit((code,signal)=>{untrackChild(child);if(code===0){try{const value=result();if(message.type==="worktree-create")session.worktrees.add(realpathSync(value.path));else if(realTarget)session.worktrees.delete(realTarget);writeFrame(socket,{type:"worktree-result",result:value})}catch(e){writeFrame(socket,{type:"error",message:"worktree verification failed: "+(e instanceof Error?e.message:String(e))})}}else writeFrame(socket,{type:"error",message:stderr.trim()||("Git worktree operation failed"+(signal?" ("+signal+")":""))})});child.once("error",e=>writeFrame(socket,{type:"error",message:"cannot start Git worktree operation: "+e.message}))
 }
 function cleanSessionTemp(socket, message) {
   if (typeof message.dir !== "string") {
@@ -595,6 +598,20 @@ function cleanSessionTemp(socket, message) {
 }
 try { if (existsSync(socketPath)) unlinkSync(socketPath); } catch {}
 const active = new Set();
+// Role attribution for every child this launcher started, keyed by the
+// ChildProcess object: the Resource dashboard's process tree says *what* each
+// child is (an executor, a session task, a brokered Git command, an SSH
+// transport, a worktree operation) and which session owns it. Bookkeeping only:
+// it gates no launch, terminates nothing, and dies with the process.
+const childInfo = new Map();
+function trackChild(child, info) {
+  active.add(child);
+  childInfo.set(child, { ...info, startedAt: Date.now() });
+}
+function untrackChild(child) {
+  active.delete(child);
+  childInfo.delete(child);
+}
 const lingeringGroups = new Set();
 function cleanupFiles() {
   try { unlinkSync(socketPath); } catch {}
@@ -737,6 +754,100 @@ function authorizeToken(candidate) {
   const right = Buffer.from(token);
   return left.length === right.length && timingSafeEqual(left, right);
 }
+// ---------------------------------------------------------------------------
+// Read-only status for the Resource dashboard's process tree.
+//
+// One frame, bounded: the launcher's own counters (a self-measured CPU delta on
+// its own clock - the only honest CPU figure for a process from inside it; the
+// first answer is null, never a made-up number), the executor processes it
+// launched (pid, generation, start time), the task/Git children it tracks, and
+// `ps` counters for **exactly the pids it names** - a bounded `ps -p` list, not
+// a full process-table scan. Nothing here answers a token, a socket path, a
+// profile path, a temp dir, a command line, or any work content.
+// ---------------------------------------------------------------------------
+let launcherLastCpu = null;
+function launcherCpuPercent() {
+  const now = Date.now();
+  const usage = process.cpuUsage();
+  const previous = launcherLastCpu;
+  launcherLastCpu = { at: now, user: usage.user, system: usage.system };
+  if (!previous || now <= previous.at) return null;
+  const cpuMicros = (usage.user - previous.user) + (usage.system - previous.system);
+  if (cpuMicros < 0) return null;
+  return Math.round((cpuMicros / ((now - previous.at) * 10)) * 10) / 10;
+}
+
+function readProcessStats(pids) {
+  const unique = [...new Set(pids)].filter((pid) => Number.isSafeInteger(pid) && pid > 0).slice(0, 256);
+  if (unique.length === 0) return Promise.resolve(new Map());
+  return new Promise((resolve) => {
+    execFile("/bin/ps", ["-o", "pid=,ppid=,pcpu=,rss=,comm=", "-p", unique.join(",")], {
+      encoding: "utf8",
+      timeout: 3000,
+      maxBuffer: 1 << 20,
+    }, (error, stdout) => {
+      // A missing `ps` (or a refused pid) answers an empty map: every consumer
+      // renders those rows' counters as unavailable, never as zero.
+      const out = new Map();
+      if (error) return resolve(out);
+      for (const line of String(stdout).split("\n")) {
+        const match = /^\s*(\d+)\s+(\d+)\s+([\d.]+)\s+(\d+)\s+(.*)$/.exec(line);
+        if (!match) continue;
+        const pid = Number(match[1]);
+        out.set(pid, {
+          pid,
+          ppid: Number(match[2]),
+          cpuPct: Number(match[3]),
+          rssBytes: Number(match[4]) * 1024,
+          comm: String(match[5] ?? "").trim().slice(0, 200),
+        });
+      }
+      resolve(out);
+    });
+  });
+}
+
+async function launcherStatus(socket) {
+  const executors = [];
+  for (const [sessionId, capability] of sessionsById) {
+    const record = sessionsByCapability.get(capability);
+    if (!record) continue;
+    executors.push({
+      sessionId,
+      pid: record.executorPid ?? null,
+      generation: record.generation ?? null,
+      startedAt: record.executorStartedAt ?? null,
+    });
+  }
+  const taskChildren = [];
+  for (const child of active) {
+    const info = childInfo.get(child);
+    if (!info || !child.pid) continue;
+    // The executor row reports the executor process; never list it twice.
+    if (info.role === "executor") continue;
+    taskChildren.push({ pid: child.pid, role: info.role, sessionId: info.sessionId ?? null, startedAt: info.startedAt ?? null });
+  }
+  const stats = await readProcessStats([
+    process.pid, workerPid,
+    ...executors.map((entry) => entry.pid),
+    ...taskChildren.map((entry) => entry.pid),
+  ]);
+  const memory = process.memoryUsage();
+  writeFrame(socket, {
+    type: "launcher-status",
+    pid: process.pid,
+    ppid: process.ppid,
+    workerPid,
+    workerAlive: workerAlive(),
+    uptimeMs: Math.round(process.uptime() * 1000),
+    cpuPct: launcherCpuPercent(),
+    rss: memory.rss,
+    heapUsed: memory.heapUsed,
+    executors: executors.map((entry) => ({ ...entry, ...(stats.get(entry.pid) ?? {}) })),
+    taskChildren: taskChildren.map((entry) => ({ ...entry, ...(stats.get(entry.pid) ?? {}) })),
+  });
+  socket.end();
+}
 function handle(socket, gitSession = null) {
   socket.setEncoding("utf8");
   let buffer = "";
@@ -774,7 +885,7 @@ function handle(socket, gitSession = null) {
     if (normalCompletion || !child) return;
     normalCompletion = true;
     if (exitIdleTimer) clearTimeout(exitIdleTimer);
-    active.delete(child);
+    untrackChild(child);
     if (child.pid && processGroupAlive(child.pid)) {
       lingeringGroups.add(child.pid);
       terminateGroup(child.pid, "SIGTERM");
@@ -870,15 +981,24 @@ function handle(socket, gitSession = null) {
               ...(process.env.SSH_AUTH_SOCK ? { SSH_AUTH_SOCK: process.env.SSH_AUTH_SOCK } : {}),
             };
             child = spawn("/usr/bin/ssh", sshArgs, { cwd, env: sshEnv, detached: true, shell: false, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
-            active.add(child);
+            trackChild(child, { role: "git-transport", sessionId: transportSession.id });
             forwardOutput(child.stdout, socket, "stdout");
             forwardOutput(child.stderr, socket, "stderr");
             child.once("error", (error) => writeFrame(socket, { type: "error", message: error.message }));
-            child.once("close", (code, signal) => { active.delete(child); writeFrame(socket, { type: "exit", code, signal }); socket.end(); });
+            child.once("close", (code, signal) => { untrackChild(child); writeFrame(socket, { type: "exit", code, signal }); socket.end(); });
           } catch (error) {
             writeFrame(socket, { type: "error", message: error instanceof Error ? error.message : String(error) }); socket.end();
           }
           continue;
+        }
+        if (message.type === "status") {
+          // Read-only status for the Resource dashboard's process tree (the token
+          // gate above admitted it). One frame, bounded, no secrets - see launcherStatus.
+          launcherStatus(socket).catch((error) => {
+            writeFrame(socket, { type: "error", message: "launcher status failed: " + (error instanceof Error ? error.message : String(error)) });
+            socket.end();
+          });
+          return;
         }
         if (message.type === "executor") {
           launchSessionExecutor(socket, message, connection).catch(error=>{writeFrame(socket,{type:"error",message:"session executor launch failed: "+(error instanceof Error?error.message:String(error))});socket.end()});
@@ -966,7 +1086,7 @@ function handle(socket, gitSession = null) {
             windowsHide: true,
             stdio: ["pipe", "pipe", "pipe"],
           });
-          active.add(child);
+          trackChild(child, { role: session ? "session-task" : "task", sessionId: session ? session.id : null });
           forwardOutput(child.stdout, socket, "stdout", onChildOutput);
           forwardOutput(child.stderr, socket, "stderr", onChildOutput);
           child.stdout.once("end", () => {

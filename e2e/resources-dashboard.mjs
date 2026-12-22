@@ -12,6 +12,9 @@
  *   - Each chart series is its own path, and a series with a hole is drawn as **two** segments: a
  *     missing sample is a gap, not a slope.
  *   - The pressure banner carries the monitor's level and names the resource that tripped.
+ *   - The architecture section draws the OS processes as boxes, the logical services as chips with
+ *     no pid, the sandbox as a labelled boundary, and an idle executor with no pid and no counters;
+ *     a click on an executor opens its session and generation detail.
  *   - The page paints with the app's tokens, in light and in dark.
  *   - At a phone width the page fits, keeps every card and chart, and stays reachable.
  *   - Closing the page stops its polling.
@@ -90,6 +93,29 @@ const MEASURE = () => {
     segments: (path.getAttribute("d") ?? "").split("M").filter((part) => part.trim().length > 0).length,
     stroke: getComputedStyle(path).stroke,
   }));
+  const arch = {
+    legend: [...document.querySelectorAll(".res-arch-legend-item")].map(text),
+    zoneTitle: text(document.querySelector(".res-arch-zone-title")),
+    nodeTitles: [...document.querySelectorAll(".res-arch-node-title")].map(text),
+    services: [...document.querySelectorAll(".res-arch-service")].map(text),
+    executorCards: [...document.querySelectorAll(".res-arch-executors .res-arch-node")].map((n) => ({
+      pid: text(n.querySelector(".res-arch-node-pid")),
+      status: text(n.querySelector(".res-arch-node .res-status")),
+    })),
+    treeRows: [...document.querySelectorAll(".res-tree-row")].map((row) => ({
+      name: text(row.querySelector(".res-tree-name")),
+      pid: text(row.querySelectorAll(".res-tree-pid")[0]),
+      ppid: text(row.querySelectorAll(".res-tree-pid")[1]),
+      cpu: text(row.querySelectorAll(".res-tree-num")[0]),
+      rss: text(row.querySelectorAll(".res-tree-num")[1]),
+    })),
+    totals: [...document.querySelectorAll(".res-arch-total")].map((el) => ({
+      name: text(el.querySelector("b")),
+      value: text(el.querySelector("span")),
+    })),
+    steps: [...document.querySelectorAll(".res-arch-steps li")].map(text),
+    points: [...document.querySelectorAll(".res-arch-points li")].map(text),
+  };
   const values = [...document.querySelectorAll(".res-metric-value, .res-row-value")];
   return {
     viewport: window.innerWidth,
@@ -137,6 +163,7 @@ const MEASURE = () => {
     pressureClass: document.querySelector(".res-pressure")?.className ?? null,
     pressureReasons: [...document.querySelectorAll(".res-pressure-reason")].map(text),
     meta: text(document.querySelector(".res-meta")),
+    arch,
     cardNotes: [...document.querySelectorAll(".res-card-note")].map(text),
     close: box(document.querySelector(".res-button--stop")),
     rangeSelect: box(document.querySelector(".res-range-select")),
@@ -250,6 +277,49 @@ try {
   check("the runtime's retention rows and the cache rows are tables, not prose",
     desktop.tableRows >= 4, desktop.tableRows);
 
+  // --- the architecture section: processes, services, the sandbox, the totals ---------------
+  check("the architecture legend names the four visual ideas",
+    desktop.arch.legend.length === 4 && desktop.arch.legend.some((l) => /OS process/.test(l)) && desktop.arch.legend.some((l) => /never a PID/.test(l)),
+    desktop.arch.legend);
+  check("the sandbox zone is labelled as the boundary it is",
+    /Seatbelt/.test(desktop.arch.zoneTitle ?? ""), desktop.arch.zoneTitle);
+  check("the diagram boxes are the OS processes",
+    ["Web server", "Pi runtime", "Child launcher"].every((title) => desktop.arch.nodeTitles.includes(title)),
+    desktop.arch.nodeTitles);
+  check("services are chips with names and counts, never a pid",
+    desktop.arch.services.length >= 8 && desktop.arch.services.every((s) => !/pid \d/.test(s)),
+    desktop.arch.services);
+  check("an idle executor prints no pid and no counters",
+    desktop.arch.executorCards.some((c) => /pid —/.test(c.pid ?? "") && /idle/.test(c.status ?? "")),
+    desktop.arch.executorCards);
+  check("the tree links a brokered Git command to the launcher by ppid",
+    desktop.arch.treeRows.some((r) => /Git broker command/.test(r.name ?? "") && r.ppid === "777"),
+    desktop.arch.treeRows);
+  check("the tree's numbers are real figures, not zeros", desktop.arch.treeRows.every((r) => r.cpu !== "0 B" && r.rss !== "0 B"), desktop.arch.treeRows);
+  check("the accounting prints four families and names the application total",
+    desktop.arch.totals.length === 4
+      && /application total/i.test(desktop.arch.totals[3].name ?? "")
+      && desktop.arch.totals[3].value.includes("610 MB"),
+    desktop.arch.totals);
+  check("the lifecycle explains all five stages", desktop.arch.steps.length === 5, desktop.arch.steps.length);
+  check("the isolation notes state the platform rule", desktop.arch.points.some((p) => /macOS-only/.test(p ?? "")), desktop.arch.points);
+
+  // A click on the executor box opens its detail: session, generation, sandbox, work counts.
+  await page.click(".res-arch-executors .res-arch-node");
+  const detail = await page.evaluate(() => {
+    const el = document.querySelector(".res-arch-detail");
+    return {
+      open: Boolean(el),
+      rows: el ? [...el.querySelectorAll(".res-arch-detail-rows span")].map((s) => (s.textContent ?? "").replace(/\s+/g, " ").trim()) : [],
+    };
+  });
+  check("clicking the executor opens its session and generation detail",
+    detail.open
+      && detail.rows.some((r) => r.startsWith("session") && r.includes("aaaaaaaa"))
+      && detail.rows.some((r) => r.startsWith("generation") && r.includes("9f2c1a44"))
+      && detail.rows.some((r) => /commands running1/.test(r)),
+    detail);
+
   // --- pressure: the banner is the monitor's level and names the resource ---------------------
   check("the banner carries the critical band", /Critical/.test(desktop.pressureLevel ?? ""), desktop.pressureLevel);
   check("the banner names the resource that tripped",
@@ -346,6 +416,9 @@ try {
   // when the header's boxes stack.
   check("the phone keeps the stamp on the corner", small.stamp.right >= small.header.right - 2, { stamp: small.stamp, header: small.header });
   check("the phone renders the same unavailable marks", small.figuresByLabel.used === "—", small.figuresByLabel);
+  check("the phone keeps the architecture section: the zone, the tree, the accounting",
+    /Seatbelt/.test(small.arch.zoneTitle ?? "") && small.arch.treeRows.length === desktop.arch.treeRows.length && small.arch.totals.length === 4,
+    { zone: small.arch.zoneTitle, tree: small.arch.treeRows.length, totals: small.arch.totals.length });
 
   // --- Stop stops the polling and keeps the page; Resume starts it; unmount releases it ---------
   const polling = await page.evaluate(async () => {

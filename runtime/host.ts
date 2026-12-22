@@ -64,7 +64,7 @@ import {
   type AgentSessionWrapper,
   type RpcSessionStartOptions,
 } from "../lib/rpc-manager.ts";
-import { getSessionExecutorRegistry } from "../lib/sandbox/session-executor-registry.mjs";
+import { getSessionExecutorRegistry, requestChildLauncherStatus, sessionSandboxActive } from "../lib/sandbox/session-executor-registry.mjs";
 import { getComposerQueueVersion, getPendingComposerMessages } from "../lib/composer-queue.ts";
 import { noteSupervisorSwitchChanged } from "../lib/agent-supervisor.ts";
 import { generateSessionTitle } from "../lib/session-title.ts";
@@ -114,6 +114,8 @@ import {
   type RuntimeMemoryReport,
   type RuntimeMemorySample,
   type RuntimeMethod,
+  type RuntimeProcessExecutor,
+  type RuntimeProcessReport,
   type RuntimeSessionRetention,
   type RuntimeStatus,
 } from "../lib/runtime-protocol.ts";
@@ -284,6 +286,7 @@ export class RuntimeHost {
   private lastIdleSweepAt: number | null = null;
   private lastIdleSweepReleased = 0;
   private idleSweepReleased = 0;
+  private lastProcessCpu: { at: number; user: number; system: number } | null = null;
   private pressureActive = false;
 
   constructor(options: RuntimeHostOptions) {
@@ -1151,6 +1154,132 @@ export class RuntimeHost {
   }
 
   // -------------------------------------------------------------------------
+  // The process report: what the Resource dashboard draws as the tree
+  // -------------------------------------------------------------------------
+
+  /**
+   * The process tree, for the Resource dashboard's architecture view: this
+   * process's own counters, the trusted child launcher's bounded status, and
+   * the per-session executor rows.
+   *
+   * Read-only and shallow by design. It starts no process and opens no
+   * executor lease: the registry's one long-lived RPC connection per executor
+   * answers a status op (no new connection), and the launcher is asked over one
+   * short-lived authenticated status connection. It carries no token, socket
+   * path, profile path, temp dir, command line, or transcript content. The
+   * CPU percent is a delta over this process's own clock between consecutive
+   * reports, so the first answer is `null` — the honest "no interval has been
+   * measured yet" — and every later one is the share of one core used between
+   * the two calls. A `ps`-derived counter names what the OS sees; a null there
+   * is an unavailable figure, never a zero.
+   */
+  async processesReport(): Promise<RuntimeProcessReport> {
+    const now = Date.now();
+    const usage = process.memoryUsage();
+    const cpuPct = this.cpuDelta();
+    // The registry is a `.mjs` module, so the status seams are typed here, at
+    // the one consumer, in the shapes `summarize()`, the executor's `status`
+    // frame, and the launcher's `launcher-status` frame actually answer.
+    type ExecutorSummary = { sessionId: string; state: string; hasLease: boolean; hasRpc: boolean; pending: number; generation: string | null };
+    type ExecutorStatusFrame = { pid: number; ppid: number; uptimeMs: number; cpuPct: number | null; rss: number; heapUsed: number; bashRuns: number; toolRuns: number; shuttingDown: boolean };
+    type LauncherExecutorRow = { sessionId: string; pid: number | null; generation: string | null; startedAt: number | null; ppid?: number; cpuPct?: number; rssBytes?: number; comm?: string };
+    type LauncherChildRow = { pid: number; role: string; sessionId: string | null; startedAt: number | null; ppid?: number; cpuPct?: number; rssBytes?: number; comm?: string };
+    type LauncherStatusFrame = { pid: number; ppid: number; workerPid: number; workerAlive: boolean; uptimeMs: number; cpuPct: number | null; rss: number; heapUsed: number; executors: LauncherExecutorRow[]; taskChildren: LauncherChildRow[] };
+    type LauncherStatusResult = { ok: true; status: LauncherStatusFrame } | { ok: false; reason: string };
+    const registry = getSessionExecutorRegistry() as {
+      queryExecutorStatus(timeoutMs?: number): Promise<Array<{ sessionId: string; frame: ExecutorStatusFrame }>>;
+      listExecutors(): ExecutorSummary[];
+    };
+    const [statuses, launcherResult] = await Promise.all([
+      registry.queryExecutorStatus(1500).catch(() => [] as Array<{ sessionId: string; frame: ExecutorStatusFrame }>),
+      requestChildLauncherStatus(2500) as Promise<LauncherStatusResult>,
+    ]);
+    const statusBySession = new Map<string, ExecutorStatusFrame>(statuses.map((entry) => [entry.sessionId, entry.frame]));
+    const launcherExecutors = launcherResult.ok
+      ? new Map<string, LauncherExecutorRow>(launcherResult.status.executors.map((row) => [row.sessionId, row]))
+      : new Map<string, LauncherExecutorRow>();
+    const executors: RuntimeProcessExecutor[] = registry.listExecutors().slice(0, 100).map((summary) => {
+      const launcherRow = launcherExecutors.get(summary.sessionId) ?? null;
+      const frame = statusBySession.get(summary.sessionId) ?? null;
+      return {
+        sessionId: summary.sessionId,
+        state: summary.state,
+        hasLease: summary.hasLease,
+        hasRpc: summary.hasRpc,
+        pending: summary.pending,
+        generation: summary.generation,
+        pid: frame?.pid ?? launcherRow?.pid ?? null,
+        ppid: frame?.ppid ?? launcherRow?.ppid ?? null,
+        startedAt: launcherRow?.startedAt ?? null,
+        cpuPct: frame?.cpuPct ?? launcherRow?.cpuPct ?? null,
+        selfReported: Boolean(frame),
+        rss: frame?.rss ?? launcherRow?.rssBytes ?? null,
+        heapUsed: frame?.heapUsed ?? null,
+        uptimeMs: frame?.uptimeMs ?? null,
+        bashRuns: frame?.bashRuns ?? null,
+        toolRuns: frame?.toolRuns ?? null,
+        comm: launcherRow?.comm ?? null,
+      };
+    });
+    const launcher = launcherResult.ok
+      ? {
+        pid: launcherResult.status.pid,
+        ppid: launcherResult.status.ppid ?? null,
+        workerPid: launcherResult.status.workerPid,
+        workerAlive: launcherResult.status.workerAlive,
+        uptimeMs: launcherResult.status.uptimeMs,
+        cpuPct: launcherResult.status.cpuPct ?? null,
+        rss: launcherResult.status.rss,
+        heapUsed: launcherResult.status.heapUsed,
+        taskChildren: (launcherResult.status.taskChildren ?? []).slice(0, 200).map((child) => ({
+          pid: child.pid,
+          ppid: child.ppid ?? null,
+          role: String(child.role ?? "task"),
+          sessionId: child.sessionId ?? null,
+          startedAt: child.startedAt ?? null,
+          cpuPct: child.cpuPct ?? null,
+          rss: child.rssBytes ?? null,
+          comm: child.comm ?? null,
+        })),
+      }
+      : null;
+    return {
+      at: now,
+      platform: process.platform,
+      strict: sessionSandboxActive(),
+      runtime: {
+        pid: process.pid,
+        ppid: process.ppid,
+        startedAt: this.options.startedAt,
+        uptimeMs: now - this.options.startedAt,
+        cpuPct,
+        rss: usage.rss,
+        heapUsed: usage.heapUsed,
+      },
+      launcher,
+      launcherUnavailableReason: launcherResult.ok ? null : launcherResult.reason,
+      executors,
+    };
+  }
+
+  /**
+   * CPU percent of one core, from the delta of this process's cumulative
+   * `process.cpuUsage()` counters between consecutive reports. The first call
+   * answers null: a process has no rate to report before a second sample, and
+   * the dashboard prints that as unavailable, not as `0`.
+   */
+  private cpuDelta(): number | null {
+    const now = Date.now();
+    const usage = process.cpuUsage();
+    const previous = this.lastProcessCpu;
+    this.lastProcessCpu = { at: now, user: usage.user, system: usage.system };
+    if (!previous || now <= previous.at) return null;
+    const cpuMicros = (usage.user - previous.user) + (usage.system - previous.system);
+    if (cpuMicros < 0) return null;
+    return Math.round((cpuMicros / ((now - previous.at) * 10)) * 10) / 10;
+  }
+
+  // -------------------------------------------------------------------------
   // Events
   // -------------------------------------------------------------------------
 
@@ -1500,6 +1629,13 @@ export class RuntimeHost {
           limit: number(params.limit, 40),
           samples: number(params.samples, 0),
         });
+      }
+      case "runtime.processes": {
+        // The process-tree report: this process's own counters, the trusted child
+        // launcher's bounded status, and the per-session executor rows. Read-only:
+        // it starts no process, opens no lease beyond one status connection, and
+        // carries no token, socket path, profile path, temp dir, or command text.
+        return this.processesReport();
       }
       case "tasks.snapshots": return getRpcTaskSnapshots();
 
@@ -2075,7 +2211,7 @@ const RUNTIME_METHOD_LIST = [
   "subagent.hasUnsettled", "backgroundTasks.snapshot", "backgroundTasks.detail", "backgroundTasks.logs",
   "backgroundTasks.stop", "backgroundTasks.stopAll", "backgroundTasks.rerun", "backgroundTasks.markSeen",
   "backgroundTasks.running", "debug.sessions", "debug.starting", "debug.lifecycle",
-  "runtime.memory", "runtime.shutdown",
+  "runtime.memory", "runtime.processes", "runtime.shutdown",
 ] as const;
 
 function required(value: unknown, name: string): string {

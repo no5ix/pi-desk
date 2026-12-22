@@ -430,6 +430,26 @@ policy and registry suites do run there — `git-command-policy`, `git-push-pref
 cases, `git-broker-auth`, `session-executor-registry`, `session-tools`,
 `git-transport-policy` — and are the honest in-sandbox subset.
 
+### Observability: the Resource dashboard reads this tree, read-only
+
+The Resource page's architecture section ([resources.md](resources.md)) is a **display-only**
+consumer of this architecture — it changes no launch, lease, rotation, or cleanup semantics:
+
+- The executor answers a bounded, read-only `status` RPC op (pid, uptime, a self-measured
+  `process.cpuUsage()` delta, RSS, heap, live bash/tool run counts, shutdown state). It is an
+  extra RPC client: claiming it never takes the lease and its close never retires the executor.
+- The launcher answers a `launcher-status` frame: its own self-counters, the executor
+  pid/generation/start-time bookkeeping, and every tracked child (task, session-task,
+  git-command, git-transport, git-worktree) with `ps -p` counters read only for pids the launcher
+  itself names — a child that exited between bookkeeping and the read reports no counters.
+- The registry's `summarize()` carries each session's state (`idle` = registered, no process),
+  generation (parsed from the executor's **generation-scoped socket name** — an identity for the
+  page, not a bearer to use), and pid. The runtime exposes all three as the single bounded
+  `runtime.processes` method.
+- The answer carries **no** token, socket path, profile path, temp dir, command line, or profile
+  content. `lib/resource-monitor/process-tree.test.mjs` greps the payload for those shapes, and
+  the web builder never claims Seatbelt on a platform that does not have it.
+
 ## Pi Desk Permissions settings
 
 The runtime reads the Pi Desk-owned permission configuration from

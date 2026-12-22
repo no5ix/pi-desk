@@ -40,6 +40,7 @@ import {
   type RuntimeLeafEntry,
   type RuntimeMethod,
   type RuntimeMemoryReport,
+  type RuntimeProcessReport,
   type RuntimeStatus,
 } from "./runtime-protocol.ts";
 import {
@@ -1408,6 +1409,26 @@ export async function requestRuntimeMemoryReport(options: { limit?: number; samp
       { ...(options.limit === undefined ? {} : { limit: options.limit }), ...(options.samples === undefined ? {} : { samples: options.samples }) },
       { timeoutMs: 8_000, retries: 0 },
     );
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The runtime's process-tree report, over the method it answers (`runtime.processes`).
+ *
+ * The web process has no view of the trusted child launcher or of the per-session
+ * executors: those live in the **runtime** process (the registry) and in the
+ * launcher (the OS processes it supervises). This is the web-side read of the
+ * runtime's own bounded, read-only report — the same pattern as the memory
+ * report above — so the Resource dashboard sees the real process tree without
+ * the web process ever touching a launcher socket, a token, or a process table.
+ * Returns null when the runtime is not answering: the tree is then unavailable,
+ * never a fabricated set of nodes.
+ */
+export async function requestRuntimeProcessReport(): Promise<RuntimeProcessReport | null> {
+  try {
+    return await requestRuntime<RuntimeProcessReport>("runtime.processes", {}, { timeoutMs: 8_000, retries: 0 });
   } catch {
     return null;
   }

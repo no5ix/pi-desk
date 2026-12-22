@@ -46,6 +46,8 @@ const GLYPHS = {
   // The polling switch's pair: two bars stop the timer, the triangle starts it again.
   pause: ["M15 4v16", "M9 4v16"],
   play: ["m6 4 13 8-13 8V4z"],
+  // The tree's expander: a chevron that rotates 90° when its group is open.
+  chevron: ["m9 18 6-6-6-6"],
 } as const;
 
 export type ResourceGlyphName = keyof typeof GLYPHS;

@@ -24,6 +24,7 @@ const read = (path) => readFileSync(join(root, path), "utf8");
 const sidebar = read("components/SessionSidebar.tsx");
 const appShell = read("components/AppShell.tsx");
 const dashboard = read("components/resources/ResourceDashboard.tsx");
+const architecture = read("components/resources/ResourceArchitecture.tsx");
 const sidebarRow = read("components/resources/ResourceSidebarRow.tsx");
 const cards = read("components/resources/ResourceCards.tsx");
 const chart = read("components/resources/ResourceChart.tsx");
@@ -305,18 +306,18 @@ test("the page's styles are the app's tokens, and no literal appearance is writt
   // The app's rule: a `style` prop carries only a value computed at runtime, and its static part
   // lives in a class. Here the whole set of computed values is enumerated, so a literal sneaking in
   // as a `style` value is the failure this pins.
-  const allowed = new Set(["top", "left", "width", "stroke", "background"]);
+  const allowed = new Set(["top", "left", "width", "stroke", "background", "paddingLeft"]);
   const styleProps = [];
-  for (const source of [dashboard, cards, chart, sidebarRow]) {
+  for (const source of [dashboard, cards, chart, sidebarRow, architecture]) {
     for (const match of source.matchAll(/style=\{\{ *([a-zA-Z]+):/g)) styleProps.push(match[1]);
   }
   assert.ok(styleProps.length > 0, "the page does compute a position, a bar's share and a series ink");
   assert.deepEqual(
     [...new Set(styleProps)].filter((name) => !allowed.has(name)),
     [],
-    "a style prop here carries only a measured position, a measured share, or a series token",
+    "a style prop here carries only a measured position, a measured share, a tree depth, or a series token",
   );
-  for (const source of [dashboard, cards, chart, sidebarRow]) {
+  for (const source of [dashboard, cards, chart, sidebarRow, architecture]) {
     assert.ok(!/style=\{\{[^}]*(#[0-9a-fA-F]{3,8}\b|"\d+px"|'\d+px')/.test(source), "no literal colour, no literal size");
   }
   // The series inks are token names handed to the style, never colour literals.
@@ -335,10 +336,53 @@ test("the page's styles are the app's tokens, and no literal appearance is writt
   }
   // Every class the page paints is in the sheet.
   const classes = new Set();
-  for (const source of [dashboard, cards, chart, sidebarRow]) {
+  for (const source of [dashboard, cards, chart, sidebarRow, architecture]) {
     for (const match of source.matchAll(/"(res-[a-z0-9-]+)"/g)) classes.add(match[1]);
     for (const match of source.matchAll(/`res-[a-z0-9-]+/g)) classes.add(match[0].replace(/`/, ""));
   }
   const missing = [...classes].filter((name) => !theme.includes(`.${name}`));
   assert.deepEqual(missing, [], "no class is painted without a rule");
+});
+
+test("the architecture section draws processes, services and the sandbox honestly", () => {
+  // The section is mounted from the snapshot's process tree, and only from it.
+  assert.match(dashboard, /snapshot\.processes \? \(/);
+  assert.match(dashboard, /<ResourceArchitecture section=\{snapshot\.processes\} \/>/);
+
+  // A pid nobody read prints the em-dash, never a number: the one mark, in the one helper.
+  assert.match(architecture, /return pid === null \? UNAVAILABLE_MARK : `\$\{pid\}`;/);
+  // Services are chips, not boxes: the component never prints a pid for a service.
+  const serviceBlock = architecture.slice(architecture.indexOf("function ServiceChips"), architecture.indexOf("function NodeCard"));
+  assert.ok(!/pid/i.test(serviceBlock), "the service chips carry names and counts, never a pid");
+  // The sandbox zone is chosen from the data, not from a wish: strict paints the Seatbelt label,
+  // anything else paints "no OS sandbox here". The label comes from i18n keys, and both exist.
+  assert.match(architecture, /seatbelt \? t\("resources\.arch\.zone\.sandbox"\) : t\("resources\.arch\.zone\.nosandbox"\)/);
+  // CPU sources stay distinguishable: the hover names the source of every process figure.
+  assert.match(architecture, /title=\{`\$\{node\.cpu\.source\}\$\{node\.cpu\.note \? ` · \$\{node\.cpu\.note\}` : ""\}`\}/);
+  // The section opens no timer, no fetch, no observer of its own: it renders from the page's
+  // single polling hook, and its only state is which rows the reader expanded.
+  assert.doesNotMatch(architecture, /setInterval|setTimeout|fetch\(|new ResizeObserver|new EventSource/);
+  assert.match(architecture, /const \[expanded, setExpanded\] = useState<Set<string>>\(\(\) => new Set\(\["runtime", "launcher"\]\)\)/);
+  assert.match(architecture, /const shownRows = useMemo\(\(\) => visibleRows\(rows, expanded\), \[rows, expanded\]\)/);
+  // The expander is a real disclosure control.
+  assert.match(architecture, /aria-expanded=\{open\}/);
+  // Every translated sentence exists in all three locales, including the dynamic families
+  // (roles, statuses, sandboxes, services) the component keys by name.
+  for (const key of [
+    "resources.section.architecture", "resources.section.architecture.note",
+    "resources.arch.legend.process", "resources.arch.legend.service", "resources.arch.legend.sandbox", "resources.arch.legend.rpc",
+    "resources.arch.zone.sandbox", "resources.arch.zone.nosandbox", "resources.arch.zone.note",
+    "resources.arch.executors-title", "resources.arch.executors-empty", "resources.arch.children-title", "resources.arch.children-empty",
+    "resources.lifecycle.title", "resources.lifecycle.note", "resources.isolation.title",
+    "resources.isolation.platform", "resources.totals.note", "resources.tree.endpoint", "resources.tree.cpu.tip",
+  ]) {
+    assert.equal(i18n.split(`"${key}":`).length - 1, 3, `${key} is in en, zh-CN and zh-TW`);
+  }
+  for (const family of ["resources.role.", "resources.status.", "resources.sandbox.", "resources.service."]) {
+    assert.ok(architecture.includes(`\`${family}`), `${family} is keyed by name in the component`);
+    const familyCount = (i18n.match(new RegExp(`"${family.replace(/\./g, "\\.")}`, "g")) ?? []).length;
+    assert.ok(familyCount >= 6 * 3, `${family} keys are in all three locales`);
+  }
+  // The tree's ppid column folds on a phone, and the totals grid stacks: the mobile rules exist.
+  assert.match(theme, /\.res-tree-head \.res-tree-col--ppid,\n  \.res-tree-row \.res-tree-col--ppid \{ display: none; \}/);
 });

@@ -193,6 +193,7 @@ export const RUNTIME_METHODS = [
   "debug.starting",
   "debug.lifecycle",
   "runtime.memory",
+  "runtime.processes",
   "runtime.shutdown",
 ] as const;
 
@@ -643,6 +644,102 @@ export interface RuntimeInterruptedSession {
   at: number;
   /** The last phase the runtime saw, verbatim. */
   phase: string | null;
+}
+
+// ---------------------------------------------------------------------------
+// The process report (`runtime.processes`) - the Resource dashboard's process tree
+// ---------------------------------------------------------------------------
+
+/**
+ * One executor row: the registry's identity and liveness, merged with the
+ * launcher's pid bookkeeping and, when the executor was ready, its own counters.
+ *
+ * Nothing here is a token, a socket path, a profile path, a temp dir, a command
+ * line, or transcript content. The session id is the id the app already puts in
+ * its URLs; the generation is a rotation identity (the same one embedded in the
+ * generation-owned endpoint name), never a bearer.
+ *
+ * A null in `pid`/`cpuPct`/`rss`/`heapUsed`/`uptimeMs` means that source was not
+ * there to answer - the executor is idle (no process launched yet), is mid-
+ * launch, is dead, or `ps` refused the pid. The web layer renders a null as the
+ * unavailable state; it never renders a zero.
+ */
+export interface RuntimeProcessExecutor {
+  sessionId: string;
+  /** Registry state: idle (registered, no process) | launching | ready | dead | released. */
+  state: string;
+  hasLease: boolean;
+  hasRpc: boolean;
+  /** Operations in flight over the registry's RPC connection. */
+  pending: number;
+  generation: string | null;
+  pid: number | null;
+  ppid: number | null;
+  startedAt: number | null;
+  /** Percent of one core. Executor self-delta when ready, else the `ps` lifetime average. */
+  cpuPct: number | null;
+  /** True when `cpuPct`/`rss` are the executor's own counters, false when they are `ps`-derived. */
+  selfReported: boolean;
+  rss: number | null;
+  heapUsed: number | null;
+  uptimeMs: number | null;
+  bashRuns: number | null;
+  toolRuns: number | null;
+  /** The executable `ps` names for the pid (e.g. the node binary); null when `ps` did not answer. */
+  comm: string | null;
+}
+
+/** One task/Git/transport child the trusted launcher tracks, with `ps` counters for its pid. */
+export interface RuntimeProcessChild {
+  pid: number;
+  ppid: number | null;
+  /** executor-supervisor bookkeeping: task | session-task | git-command | git-transport | git-worktree. */
+  role: string;
+  sessionId: string | null;
+  startedAt: number | null;
+  cpuPct: number | null;
+  rss: number | null;
+  comm: string | null;
+}
+
+/**
+ * What `runtime.processes` answers: the runtime's own counters (a self-measured
+ * CPU delta over the runtime's clock between consecutive reports - the first
+ * answer's `cpuPct` is null), the trusted child launcher's status when it runs
+ * (macOS strict mode only), and the per-session executor rows.
+ *
+ * `launcher` is null with a reason whenever the launcher is not running: the
+ * per-session sandbox executor architecture is macOS + `PI_DESK_SANDBOX=strict`
+ * only, so on Linux, Windows, and non-strict macOS runs this report carries the
+ * runtime row alone and the page renders the rest as the unavailable state.
+ */
+export interface RuntimeProcessReport {
+  at: number;
+  platform: string;
+  /** True when the per-session sandbox architecture is live for this process. */
+  strict: boolean;
+  runtime: {
+    pid: number;
+    ppid: number;
+    startedAt: number;
+    uptimeMs: number;
+    cpuPct: number | null;
+    rss: number;
+    heapUsed: number;
+  };
+  launcher: {
+    pid: number;
+    ppid: number | null;
+    workerPid: number;
+    workerAlive: boolean;
+    uptimeMs: number;
+    cpuPct: number | null;
+    rss: number;
+    heapUsed: number;
+    taskChildren: RuntimeProcessChild[];
+  } | null;
+  launcherUnavailableReason: string | null;
+  executors: RuntimeProcessExecutor[];
 }
 
 // ---------------------------------------------------------------------------

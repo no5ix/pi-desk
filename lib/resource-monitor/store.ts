@@ -49,6 +49,14 @@ interface MonitorState {
   /** The machine reading, refreshed on the sample's cadence (a procfs read, on Linux). */
   system: SystemMemoryReading | null;
   systemAt: number;
+  /**
+   * The last sample's cumulative `process.cpuUsage()` counters. The web CPU
+   * percent is the delta between two samples, so the store keeps the previous
+   * pair; the web process's pid is part of the key, because a restarted web
+   * process starts a fresh counter series and the pair from the old process
+   * must never pair with a sample from the new one.
+   */
+  webCpu: { pid: number; at: number; user: number; system: number } | null;
   /** A sample in flight: every request joins it. */
   running: Promise<ResourceSampleResult> | null;
 }
@@ -66,6 +74,7 @@ function state(): MonitorState {
     truncatedBefore: null,
     system: null,
     systemAt: 0,
+    webCpu: null,
     running: null,
   };
   Object.defineProperty(host, STATE_KEY, { value: created, configurable: true, writable: true });
@@ -129,6 +138,12 @@ export async function getResourceSnapshot(options: { force?: boolean; now?: numb
     return result.snapshot;
   }
   const system = await systemReading(now);
+  // The web CPU delta baseline belongs to one web process: after a restart the
+  // cumulative counters start over, so a pair from the old process is not fed
+  // to the new one — the first sample of a new process answers null CPU.
+  const cpuBaseline = current.webCpu && current.webCpu.pid === process.pid
+    ? { at: current.webCpu.at, user: current.webCpu.user, system: current.webCpu.system }
+    : null;
   const run = sampleResources(now, {
     // The retention rows name which sessions hold the runtime's heap. The runtime's **own** sample
     // ring is not asked for: this store keeps the dashboard's history, and the page charts that, so
@@ -137,12 +152,14 @@ export async function getResourceSnapshot(options: { force?: boolean; now?: numb
     runtimeSamples: 0,
     retentionLimit: 12,
     system,
+    webCpu: cpuBaseline,
   });
   current.running = run;
   try {
     const result = await run;
     current.snapshot = result.snapshot;
     current.snapshotAt = result.snapshot.at;
+    current.webCpu = { pid: process.pid, at: result.webCpuSample.at, user: result.webCpuSample.user, system: result.webCpuSample.system };
     pushPoint(result.point, result.snapshot.at);
     return result.snapshot;
   } finally {
@@ -235,6 +252,7 @@ export function getResourceHistory(options: { limit?: number; sinceAt?: number; 
       system: null,
       sseQueuedBytes: null,
       sseConnections: null,
+      appRss: null,
     });
   }
   for (const point of current.history) {
@@ -274,6 +292,7 @@ export function resetResourceMonitor(): void {
   current.truncatedBefore = null;
   current.system = null;
   current.systemAt = 0;
+  current.webCpu = null;
   current.running = null;
 }
 

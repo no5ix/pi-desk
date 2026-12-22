@@ -4,14 +4,19 @@ The page the sidebar's **Resource** row opens — one place to see what this app
 in the process that holds it. It is monitoring and visibility only: it releases nothing, restarts
 nothing, and interrupts no agent work.
 
-**Files:** `lib/resource-monitor/{protocol,thresholds,sample,store,system-memory,client-metrics}.ts`,
+**Files:** `lib/resource-monitor/{protocol,thresholds,sample,store,system-memory,client-metrics,process-info,process-tree}.ts`,
 `app/api/resources/route.ts`, `app/api/resources/history/route.ts`,
-`components/resources/{ResourceDashboard,ResourceCards,ResourceChart,ResourceSidebarRow,ResourceGlyph}.tsx`,
+`components/resources/{ResourceDashboard,ResourceArchitecture,ResourceCards,ResourceChart,ResourceSidebarRow,ResourceGlyph}.tsx`,
 `components/resources/resource-format.ts`, `hooks/useResourceMonitor.ts`,
-`lib/server-memory.ts` (the sampler's ring), `lib/runtime-client.ts` (`requestRuntimeMemoryReport`),
+`lib/server-memory.ts` (the sampler's ring), `lib/runtime-client.ts` (`requestRuntimeMemoryReport`,
+`requestRuntimeProcessReport`), `lib/runtime-protocol.ts` (`RuntimeProcessReport`),
+`runtime/host.ts` (the `runtime.processes` op), `lib/sandbox/session-executor-registry.mjs`
+(`summarize`/`requestStatus`), `bin/child-launcher.mjs` (the `launcher-status` frame),
+`bin/session-executor.mjs` (the executor's bounded `status` op),
 `lib/editor/diff-editor-registry.ts`, the `Resource Management Dashboard` block in
 `app/native-theme.css`, `lib/i18n/locale-plugins.ts`.
 **Checks:** `lib/resource-monitor/resource-monitor.test.mjs`,
+`lib/resource-monitor/process-tree.test.mjs`,
 `components/resources/ResourceDashboard.test.mjs`, `e2e/resources-dashboard.mjs` (the page in
 Chromium over the app's real stylesheets, on a fixed snapshot: the unavailable marks, the two RSS
 figures kept apart, a chart that breaks on a hole, the band, the phone width, both themes, the
@@ -47,6 +52,7 @@ page's polling switch, not a way out of it (see below).
 | Pi runtime process | the runtime's own `runtime.memory` method, over its socket (`requestRuntimeMemoryReport`) | the runtime's own sample ring, 60 s | measured, except `sessions.loadedBytes` (a file-size proxy — estimate) |
 | Connections / caches / watchers | `lib/agent-event-stream.ts`, `lib/page-stream-registry.ts`, `lib/sse-backpressure.ts`, `lib/file-watch-registry.ts`, `lib/terminal-manager.ts`, `lib/cache-registry.ts` buckets | per sample | measured counters; bucket bytes are what each store can name (estimate/partial) |
 | Editor models, diff widgets | `lib/editor/model-registry.ts`, `lib/editor/diff-editor-registry.ts` — **read in the page**, because Monaco's registry is a browser registry | per beat | measured |
+| Process tree (architecture section) | `runtime.processes` (runtime self-counters + the launcher's `launcher-status` + the executors' own `status`), one bounded `ps -axo pid,ppid,pcpu,rss,comm` scan for the web process's ancestry | per sample (15 s), in parallel with the memory report | measured, per source; `ps` CPU is a **lifetime average**, self CPU is a **delta**; an idle executor has no counters at all |
 
 - `heapUsed` ⊂ `heapTotal` ⊂ RSS. Node reports `arrayBuffers` **inside** `external`. The page prints
   each with that note; no code path adds them into a total.
@@ -57,6 +63,48 @@ page's polling switch, not a way out of it (see below).
 - Memory is measured at process level. The per-session rows are the runtime's retention records:
   a loaded transcript's **file size** (the idle cap's own proxy), explicitly labelled an estimate.
   No per-session heap attribution exists.
+
+## The architecture section: what is actually running
+
+The first section the page opens with is a picture of the **processes** this application forms, not
+another meter. `lib/resource-monitor/process-tree.ts` is a pure builder — every I/O read lives in
+`sample.ts` — and it is judged by `lib/resource-monitor/process-tree.test.mjs`. The rules:
+
+- **A node is an OS process; a service is not.** The web server, the gateway/web-launcher chain
+  (read from one bounded `ps -axo` ancestry scan — Windows has no `ps`, so the chain renders as the
+  em-dash with its reason), the Pi runtime, the trusted child launcher, each per-session executor,
+  and each tracked task/Git child are boxes with pids. The Git broker, the scheduler, the MCP host,
+  the session → executor registry, the SSE registries are **dashed chips inside their host's box**
+  with no pid. The Git broker is never its own box.
+- **The sandbox is a boundary, not a box.** The executors and the launcher's children render inside
+  a dashed zone labelled from the data: macOS strict mode says "macOS Seatbelt — one immutable
+  profile per session"; everything else says "no OS sandbox on this platform", with the launcher
+  row as the unavailable state and the launcher's own reason. Seatbelt is never claimed on Linux,
+  Windows, or a non-strict run.
+- **The counters keep their sources apart.** Web/runtime/launcher/ready-executor CPU are
+  self-measured `process.cpuUsage()` **deltas**; the launcher's children and the ancestry rows are
+  `ps` **lifetime averages**; the sources are printed in the hover title, and the first sample of a
+  process answers no rate. A pid `ps` did not answer is an em-dash.
+- **Totals are one-family sums.** `tree*` sums the launcher-named `ps` counters (launcher + live
+  executors + children); `app*` is web + runtime + tree. A family with a missing addend is
+  `unavailable` naming the missing members, never the partial sum. RSS is per-process residents;
+  shared pages count once per process, and the note says so.
+- **The executor row is a lifecycle row.** The registry's `idle` state — a registered session whose
+  executor has not launched — is a row with **no pid and no counters**, labelled that it launches on
+  the session's first sandboxed operation. Selecting an executor opens its detail: session, **generation**,
+  state, sandbox, uptime, live command/tool counts. The generation is a rotation identity, never a
+  bearer; the payload carries no socket paths, no profile paths, no tokens (pinned by a test that
+  greps the JSON for those shapes).
+- **It costs the page one read per cadence.** The runtime's `runtime.processes` method (bounded:
+  100 executors, 200 children) and the single `ps` scan run **in parallel** with the memory report
+  inside the store's sample; the component opens no timer, no fetch, no observer. `store.ts` keeps
+  the previous `process.cpuUsage()` counters **keyed by pid** so a restarted web process starts a
+  fresh delta series, and the history point carries the sample's `appRss`.
+
+The lifecycle (creation → connection → execution → rotation → cleanup, with the generation-owned
+endpoint as the reason cleanup cannot unlink a replacement's socket) and the isolation model
+(per-session immutable profile, sessions as separate OS processes, host-as-coordinator-not-boundary,
+macOS-only) are rendered as compact rows in the same section, in the app's words.
 
 ## A metric is measured, estimated, partial, or absent
 

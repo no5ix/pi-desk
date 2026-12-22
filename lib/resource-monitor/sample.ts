@@ -39,12 +39,14 @@ import { countAgentEventStreams, listAgentEventStreams } from "../agent-event-st
 import { listCachePruners, type CachePruner } from "../cache-registry";
 import { countFileWatches } from "../file-watch-registry";
 import { listPageStreamQueues, listPageStreams } from "../page-stream-registry";
-import { getRuntimeStatus, requestRuntimeMemoryReport } from "../runtime-client";
+import { getRuntimeStatus, requestRuntimeMemoryReport, requestRuntimeProcessReport } from "../runtime-client";
 import { resolveSseBacklogLimitBytes, SSE_HIGH_WATER_MARK_BYTES } from "../sse-backpressure";
 import { getServerMemoryReport, type DebugMemoryBucket, type DebugMemoryReport } from "../server-memory";
 import { getTerminalStats } from "../terminal-manager";
 import type { RuntimeMemoryReport, RuntimeMemorySample } from "../runtime-protocol.ts";
 import { classifyPressure } from "./thresholds.ts";
+import { ancestryRows, labelAncestryRow, scanProcessTable } from "./process-info.ts";
+import { buildProcessTreeSection } from "./process-tree.ts";
 import { readSystemMemory, toSystemMemoryMetric, type SystemMemoryReading } from "./system-memory.ts";
 import type {
   CachesSection,
@@ -551,6 +553,13 @@ export interface ResourceSampleOptions {
   runtimeSamples?: number;
   /** A reading from the caller's cache, so the machine is read on the sample's cadence, not per request. */
   system?: SystemMemoryReading | null;
+  /**
+   * The previous sample's cumulative `process.cpuUsage()` (the store keeps it).
+   * The web CPU percent is a **delta** between two samples — a process has no
+   * rate to report from one reading — so the first sample of a process answers
+   * null, and the store feeds the next sample the number it needs.
+   */
+  webCpu?: { at: number; user: number; system: number } | null;
 }
 
 export interface ResourceSampleResult {
@@ -559,6 +568,8 @@ export interface ResourceSampleResult {
   point: ResourceHistoryPoint;
   /** The runtime's report, for a caller that wants the ring itself. */
   runtimeReport: RuntimeMemoryReport | null;
+  /** This sample's cumulative CPU counters, for the next sample's web CPU delta. */
+  webCpuSample: { at: number; user: number; system: number };
 }
 
 const SYSTEM_UNAVAILABLE_SOURCE = "os.totalmem()";
@@ -593,6 +604,8 @@ export interface HistoryPointInput {
   /** The machine reading, null where the read failed. */
   system: SystemMemoryReading | null;
   connections: ConnectionsSection;
+  /** The application total RSS from the sample's process tree; null when the tree was not read. */
+  appRss?: number | null;
 }
 
 /**
@@ -625,6 +638,7 @@ export function buildHistoryPoint(input: HistoryPointInput): ResourceHistoryPoin
       : null,
     sseQueuedBytes: connections.sseQueuedBytes.value,
     sseConnections: connections.sseConnections.value,
+    appRss: input.appRss ?? null,
   };
 }
 
@@ -650,12 +664,52 @@ export async function sampleResources(
   const systemReading = systemResult.ok ? systemResult.value : null;
   const system = systemResult.ok ? toSystemMemoryMetric(systemResult.value) : unavailableSystem(systemResult.error);
   const connections = connectionsSection(now);
-  const runtimeReport = await requestRuntimeMemoryReport({
-    limit: options.retentionLimit ?? 12,
-    samples: options.runtimeSamples ?? 0,
-  });
+  // The two runtime reads and the one ancestry scan run side by side, on the
+  // sample's cadence: the memory report, the process-tree report (its own
+  // bounded, read-only method), and the single `ps -ax` scan that names this
+  // process's parent chain. No per-component polling and no repeated scans:
+  // the store samples at most once per cadence, whatever the number of tabs.
+  const [runtimeReport, processReport, psRows] = await Promise.all([
+    requestRuntimeMemoryReport({
+      limit: options.retentionLimit ?? 12,
+      samples: options.runtimeSamples ?? 0,
+    }),
+    requestRuntimeProcessReport(),
+    scanProcessTable(),
+  ]);
   const runtime = buildRuntimeSection(runtimeReport);
   const web = webProcessMemory(report, now);
+  const cpuCounters = process.cpuUsage();
+  const webCpuPct = options.webCpu && now > options.webCpu.at
+    ? Math.round((((cpuCounters.user - options.webCpu.user) + (cpuCounters.system - options.webCpu.system)) / ((now - options.webCpu.at) * 10)) * 10) / 10
+    : null;
+  const processes = buildProcessTreeSection({
+    at: now,
+    platform: process.platform,
+    web: {
+      pid: process.pid,
+      ppid: process.ppid,
+      uptimeMs: Math.round(process.uptime() * 1000),
+      rss: report?.rss ?? null,
+      heapUsed: report?.heapUsed ?? null,
+      cpuPct: webCpuPct,
+    },
+    ancestry: psRows
+      ? ancestryRows(psRows, process.pid).map((row) => ({ ...row, label: labelAncestryRow(row) }))
+      : null,
+    ancestryUnavailableReason: psRows === null
+      ? (process.platform === "win32" ? "resources.ancestry.windows" : "resources.ancestry.failed")
+      : null,
+    processReport,
+    counters: {
+      sseConnections: connections.sseConnections.value,
+      fileWatchers: connections.fileWatchers.value,
+      terminals: connections.terminals.value,
+      loadedSessions: runtimeReport?.sessions.loaded ?? null,
+      mcpProcesses: runtimeReport?.resources.mcpProcesses ?? null,
+      backgroundTaskFeeds: runtimeReport?.resources.backgroundTaskFeeds ?? null,
+    },
+  });
   const pressure = classifyPressure({
     web: {
       budgetMb: report?.budgetMb ?? 0,
@@ -699,6 +753,7 @@ export async function sampleResources(
     system,
     web,
     runtime,
+    processes,
     connections,
     caches: cachesSection(report?.buckets ?? [], report?.pressure ?? null, { meterCollected: meter.ok }),
     pressure,
@@ -707,7 +762,14 @@ export async function sampleResources(
     client: { editors: true },
   };
 
-  const point: ResourceHistoryPoint = buildHistoryPoint({ at: now, report, runtimeReport, system: systemReading, connections });
+  const point: ResourceHistoryPoint = buildHistoryPoint({
+    at: now,
+    report,
+    runtimeReport,
+    system: systemReading,
+    connections,
+    appRss: processes.totals.appRss.value,
+  });
 
-  return { snapshot, point, runtimeReport };
+  return { snapshot, point, runtimeReport, webCpuSample: { at: now, user: cpuCounters.user, system: cpuCounters.system } };
 }

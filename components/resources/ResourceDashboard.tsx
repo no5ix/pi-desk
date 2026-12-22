@@ -53,6 +53,7 @@ import {
 } from "@/lib/resource-monitor/protocol.ts";
 import { RESOURCE_STALE_AFTER_MS, useResourceMonitor } from "@/hooks/useResourceMonitor.ts";
 import { ResourceBar, ResourceCardHead, ResourceMetric, ResourceRow, ResourceUnavailable } from "./ResourceCards.tsx";
+import { ResourceArchitecture } from "./ResourceArchitecture.tsx";
 import { ResourceChart, type ChartSeries } from "./ResourceChart.tsx";
 import { formatBytes, formatCount, formatDuration, formatMegabytes, formatTime } from "./resource-format.ts";
 
@@ -328,6 +329,18 @@ export function ResourceDashboard() {
               <span className="res-meta-warn" title={error ? String(error) : undefined}>{t("resources.scope.stale")}</span>
             ) : null}
           </div>
+
+          {/* The architecture: what is actually running — the OS processes, the
+              sandbox boundary, the services inside them, and the accounting. */}
+          {snapshot.processes ? (
+            <Section icon={<ResourceGlyph name="layers" />} title={t("resources.section.architecture")}
+              note={t("resources.section.architecture.note")}>
+            <Card>
+              <ResourceCardHead title={t("resources.card.architecture")} scope={t("resources.card.architecture.scope")} />
+              <ResourceArchitecture section={snapshot.processes} />
+            </Card>
+            </Section>
+          ) : null}
 
           {/* A. Overview */}
           <Section icon={<ResourceGlyph name="activity" />} title={t("resources.section.overview")}

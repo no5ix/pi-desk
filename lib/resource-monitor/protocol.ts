@@ -329,6 +329,13 @@ export interface ResourceHistoryPoint {
   sseQueuedBytes: number | null;
   /** Live SSE connections at the sample; null when one of their registries did not answer. */
   sseConnections: number | null;
+  /**
+   * The application total RSS at the sample (web + runtime + sandbox tree, per
+   * the `processes` section's accounting); null when the sample carried no tree
+   * — a chart gap, never a zero. Not charted by default; kept so the total has
+   * a trend without a second series the page does not draw.
+   */
+  appRss: number | null;
 }
 
 /** The pressure a snapshot carries, classified in one place (see thresholds.ts). */
@@ -361,7 +368,17 @@ export interface PressureState {
   };
 }
 
-/** What `GET /api/resources` answers. */
+/**
+ * What `GET /api/resources` answers.
+ *
+ * `processes` is the architecture section: the OS processes this app runs
+ * (web, gateway chain, Pi runtime, the trusted child launcher, per-session
+ * executors, launcher children) as a flat, ppid-linked list, the logical
+ * services that live *inside* those processes (never drawn as processes), and
+ * the accounting totals with their method stated. A node's CPU/memory is
+ * measured, delta-derived, `ps`-derived, or `unavailable` — never invented, and
+ * the tree is `null` when the runtime is not answering at all.
+ */
 export interface ResourceSnapshotResponse {
   at: number;
   /** This web process's pid/uptime — the dashboard compares it across refreshes and calls a jump
@@ -370,11 +387,149 @@ export interface ResourceSnapshotResponse {
   system: SystemMemory;
   web: ProcessMemory;
   runtime: RuntimeSection;
+  processes: ProcessTreeSection | null;
   connections: ConnectionsSection;
   caches: CachesSection;
   pressure: PressureState;
   /** Metrics the page reads itself because they live in the browser (editor models). */
   client: { editors: boolean };
+}
+
+// ---------------------------------------------------------------------------
+// The process tree (`processes`) — the architecture section's data model
+// ---------------------------------------------------------------------------
+
+/**
+ * What a node is, in one word the page translates. OS processes own the
+ * `web | web-launcher | gateway | runtime | launcher | executor | task | ...`
+ * roles; the page's diagram uses `services` for everything that is *not* a
+ * process, so a logical service can never be rendered as a PID.
+ */
+export type ProcessRole =
+  | "web"
+  | "web-launcher"
+  | "gateway"
+  | "parent"
+  | "runtime"
+  | "launcher"
+  | "executor"
+  | "task"
+  | "session-task"
+  | "git-command"
+  | "git-transport"
+  | "git-worktree"
+  | "unknown";
+
+/**
+ * The lifecycle the page renders. `idle` means the registry has a session's
+ * record and no process (an executor launches lazily, on its first sandboxed
+ * operation); `launching` and `starting` are the transitional states; `stopped`
+ * is a generation that ended (retired by a policy change, released, dead) and
+ * whose cleanup belongs to *its own* generation; `unavailable` is the honest
+ * "the source that names this process did not answer".
+ */
+export type ProcessStatus =
+  | "running"
+  | "starting"
+  | "launching"
+  | "stopping"
+  | "stopped"
+  | "idle"
+  | "unavailable";
+
+/** Which OS boundary the process runs under. Seatbelt is macOS-only — the field never claims it elsewhere. */
+export type SandboxScope = "host" | "seatbelt-worker" | "seatbelt-session" | "seatbelt-task" | "none" | "unknown";
+
+/**
+ * One process. `pid`/`ppid` are real pids when the source answered, `null`
+ * when it did not — the page prints an em-dash and never invents a number.
+ * `source` names where the counters came from, so a `ps` lifetime average is
+ * never read as a live rate.
+ */
+export interface ProcessNode {
+  key: string;
+  role: ProcessRole;
+  pid: number | null;
+  ppid: number | null;
+  status: ProcessStatus;
+  sandbox: SandboxScope;
+  /** The worker session an executor (or a session-scoped task child) belongs to. */
+  sessionId: string | null;
+  /** The rotation identity of an executor generation; not a bearer, never a path. */
+  generation: string | null;
+  /** Percent of one core. Delta-derived (self-measured) or `ps` lifetime average — see `source`. */
+  cpu: Metric;
+  rss: Metric;
+  heapUsed: Metric | null;
+  uptimeMs: Metric | null;
+  /** Live work counts for an executor (commands/tools running, operations in flight). Null fields are not counted. */
+  work: { bashRuns: number | null; toolRuns: number | null; pending: number | null };
+  /** The executable `ps` names for the pid, when it answered (e.g. the node binary). */
+  comm: string | null;
+  startedAt: number | null;
+  /** Source id the page translates: `self` | `runtime-report` | `executor` | `launcher+ps` | `ps` | `unavailable`. */
+  source: string;
+  note: string | null;
+}
+
+/**
+ * A logical service that lives *inside* a process: the Git broker inside the
+ * launcher, the scheduler inside the runtime, the SSE registries inside the web
+ * process. It has a host, a count where one is real, and never a pid.
+ */
+export interface ProcessService {
+  /** The `ProcessNode.key` of the process that hosts it. */
+  host: string;
+  key: string;
+  /** Real live count where the app has one (MCP servers, loaded sessions); null when it does not. */
+  count: Metric | null;
+}
+
+/**
+ * The accounting, kept in comparable families:
+ *
+ * - `web*` is this process's self-measured pair; `runtime*` is the runtime's
+ *   self-measured pair (its own socket, its own counters).
+ * - `tree*` is the **launcher's sandbox tree** — the launcher, the executors
+ *   and their tracked children — summed from one source family (`ps` counters
+ *   for the pids the launcher names).
+ * - `app*` is the application total: web + runtime + tree. RSS is a sum of
+ *   per-process residents; shared pages are counted once per process (the
+ *   note says so). CPU percents are each process's share of one core, summed.
+ *
+ * A family with a missing addend is `unavailable` (the sum of a partial tree is
+ * unknown), never the partial sum — the same rule every other total on this
+ * page follows.
+ */
+export interface ProcessTreeTotals {
+  webCpu: Metric;
+  webRss: Metric;
+  runtimeCpu: Metric;
+  runtimeRss: Metric;
+  treeCpu: Metric;
+  treeRss: Metric;
+  appCpu: Metric;
+  appRss: Metric;
+}
+
+export interface ProcessTreeSection {
+  at: number;
+  /** `process.platform` of the runtime, which is the process the launcher supervises. */
+  platform: string;
+  /** True when the per-session sandbox executor architecture is live (macOS strict mode). */
+  strict: boolean;
+  /** Nodes in discovery order; the page links the tree by `ppid`. */
+  nodes: ProcessNode[];
+  services: ProcessService[];
+  totals: ProcessTreeTotals;
+  launcherAvailable: boolean;
+  launcherUnavailableReason: string | null;
+  /** Why `ps`-derived ancestry rows are missing (e.g. Windows has no `ps`). */
+  processInfoUnavailable: string | null;
+  executorCount: number;
+  childCount: number;
+  /** True when the launcher's rows were cut at a bound, so the totals are a floor. */
+  truncated: boolean;
 }
 
 /** What `GET /api/resources/history` answers. */

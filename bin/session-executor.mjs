@@ -176,10 +176,46 @@ function handle(socket) {
   });
 }
 
+// The Resource dashboard's read of this process. The numbers are the executor's
+// own counters (process.pid/ppid, uptime, cpuUsage, memoryUsage) and the counts
+// of its live work; the CPU percent is a delta over the executor's own clock
+// between consecutive status calls, so the first answer says "unknown" and never
+// a made-up figure. Nothing on this path reads a transcript, a path, a token, or
+// any other session's state.
+const bootedAt = Date.now();
+let lastCpu = null;
+function selfCpuPercent() {
+  const now = Date.now();
+  const usage = process.cpuUsage();
+  const previous = lastCpu;
+  lastCpu = { at: now, user: usage.user, system: usage.system };
+  if (!previous || now <= previous.at) return null;
+  const cpuMicros = (usage.user - previous.user) + (usage.system - previous.system);
+  if (cpuMicros < 0) return null;
+  return Math.round((cpuMicros / ((now - previous.at) * 10)) * 10) / 10;
+}
+
 async function dispatch(socket, message) {
   if (!message || typeof message !== "object") return;
   if (message.op === "ping") {
     socket.write(encodeFrame({ type: "pong", id: message.id }));
+    return;
+  }
+  if (message.op === "status") {
+    const memory = process.memoryUsage();
+    socket.write(encodeFrame({
+      type: "status",
+      id: message.id,
+      pid: process.pid,
+      ppid: process.ppid,
+      uptimeMs: Math.max(0, Date.now() - bootedAt),
+      cpuPct: selfCpuPercent(),
+      rss: memory.rss,
+      heapUsed: memory.heapUsed,
+      bashRuns: active.bash.size,
+      toolRuns: active.tools.size,
+      shuttingDown,
+    }));
     return;
   }
   if (message.op === "cancel") {
