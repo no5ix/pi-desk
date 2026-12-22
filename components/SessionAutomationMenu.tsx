@@ -96,14 +96,9 @@ export function SessionAutomationRows({
               <button
                 key={mode}
                 type="button"
+                data-active={automation.steeringMode === mode || undefined}
+                className="composer-seg-btn"
                 onClick={() => onSetAutomation({ steeringMode: mode })}
-                style={{
-                  flex: 1, height: 26, fontSize: "var(--fs-micro)",
-                  border: "var(--hairline) solid var(--border)", borderRadius: "var(--radius-sm)",
-                  background: automation.steeringMode === mode ? "var(--accent)" : "var(--bg)",
-                  color: automation.steeringMode === mode ? "var(--accent-contrast)" : "var(--text-muted)",
-                  cursor: "pointer",
-                }}
               >
                 {t(`chat.queueMode.${mode}`)}
               </button>
@@ -119,14 +114,9 @@ export function SessionAutomationRows({
               <button
                 key={mode}
                 type="button"
+                data-active={automation.followUpMode === mode || undefined}
+                className="composer-seg-btn"
                 onClick={() => onSetAutomation({ followUpMode: mode })}
-                style={{
-                  flex: 1, height: 26, fontSize: "var(--fs-micro)",
-                  border: "var(--hairline) solid var(--border)", borderRadius: "var(--radius-sm)",
-                  background: automation.followUpMode === mode ? "var(--accent)" : "var(--bg)",
-                  color: automation.followUpMode === mode ? "var(--accent-contrast)" : "var(--text-muted)",
-                  cursor: "pointer",
-                }}
               >
                 {t(`chat.queueMode.${mode}`)}
               </button>
