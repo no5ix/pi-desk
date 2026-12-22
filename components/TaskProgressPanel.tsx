@@ -475,7 +475,7 @@ function TaskProgressPanelBase({
     // written through the fold's own state so the rule's next beat leaves it open.
     setFold(true);
   };
-  const filesTotals = mode === "files" ? sumLineStats(files) : null;
+  const filesTotals = sumLineStats(files);
   // Task plans are model-authored. The panel is read-only; it never creates or edits task state.
   const canWritePlan = false;
 
@@ -561,34 +561,32 @@ function TaskProgressPanelBase({
           onClick={toggleFold}
         >
           <span className="task-progress-heading-main">
-            {mode === "plan" && (
-              <>
-                {/* The meter lives in the band, between the words and the count, so the card's
-                    one number is a length and a fraction at the same glance. It flexes into the
-                    room the title leaves; the label and the count never shrink. */}
-                {progress && (
-                  <span className="task-progress-meter" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress.percent} aria-label={`${progress.percent}% complete`}>
-                    <span className="task-progress-meter-fill" style={{ width: `${progress.percent}%` }} />
-                  </span>
-                )}
-                {/* The fraction sits on the left, right after the words, in every state: a plan with
-                    no steps is `0/0`, the same number the band carries once steps arrive. The empty
-                    state's words belong to the body, never to the band. */}
-                <span className="task-progress-count">{progress ? `${progress.completed}/${progress.total}` : "0/0"}</span>
-                {/* A stall is the header's number, not a paragraph under it: the seconds since the
-                    run last moved ride right after the fraction, in the danger ink. The phase and
-                    what ends the run stay in the tooltip — the band says how long, the card's Stop
-                    control is the verb. */}
-                {stall && <StallDuration stall={stall} />}
-              </>
+            {/* The band speaks for both panels at once, whichever segment is lit: the plan's
+                fraction, its progress bar, then the files' count and lines — `2/5 [bar] 2 files
+                +40 -0`. Tapping a segment moves the body under the band; it never moves what the
+                band says. The bar rides after the fraction it draws, and flexes into the room the
+                band leaves; the numbers never shrink. */}
+            {/* The fraction leads, in every state: a plan with no steps is `0/0`, the same number
+                the band carries once steps arrive. The empty state's words belong to the body,
+                never to the band. */}
+            <span className="task-progress-count">{progress ? `${progress.completed}/${progress.total}` : "0/0"}</span>
+            {progress && (
+              <span className="task-progress-meter" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress.percent} aria-label={`${progress.percent}% complete`}>
+                <span className="task-progress-meter-fill" style={{ width: `${progress.percent}%` }} />
+              </span>
             )}
-            {mode === "files" && (
+            {/* A stall is the header's number, not a paragraph under it: the seconds since the
+                run last moved ride after the bar, in the danger ink. The phase and
+                what ends the run stay in the tooltip — the band says how long, the card's Stop
+                control is the verb. */}
+            {stall && <StallDuration stall={stall} />}
+            {files.length > 0 && (
               <>
                 {/* The files panel's band number is its count, and the lines gained and lost ride
                     beside it on the card's own stats plate: the band answers "how many, how big",
                     the rows under it answer "which". */}
                 <span className="task-progress-count">{files.length === 1 ? "1 file" : `${files.length} files`}</span>
-                {filesTotals && filesTotals.counted > 0 && <LineStats added={filesTotals.added} removed={filesTotals.removed} />}
+                {filesTotals.counted > 0 && <LineStats added={filesTotals.added} removed={filesTotals.removed} />}
               </>
             )}
           </span>

@@ -380,13 +380,13 @@ test("the band's head is a two-panel strip: the plan and the edited files, icon-
 test("the strip is the file list's Names/Content recipe, and its tap opens the panel it shows", () => {
   const theme = readFileSync(new URL("../app/native-theme.css", import.meta.url), "utf8");
   const stripRule = theme.match(/\.task-progress-mode \{[\s\S]*?\n\}/)?.[0] ?? "";
-  assert.match(stripRule, /--tab-plate: color-mix\(in srgb, var\(--text\) var\(--tab-plate-strength\), transparent\);/, "the shared plate tokens, as the file list's strip");
+  assert.match(stripRule, /--task-progress-mode-bg: #d8d8d8;/, "the strip's base plate, the file list's strip at the band's 24px size");
   const buttonRule = theme.match(/\.task-progress-mode-button \{[\s\S]*?\n\}/)?.[0] ?? "";
   assert.match(buttonRule, /border-radius: 0;/, "the seam between the segments stays square, as the strip's");
   assert.match(theme, /\.task-progress-mode-button:first-child \{[\s\S]*?border-top-left-radius: var\(--task-progress-mode-radius\);/, "the outside corners round");
   const activeRule = theme.match(/\.task-progress-mode-button\.is-active \{[\s\S]*?\n\}/)?.[0] ?? "";
-  assert.match(activeRule, /background: var\(--segment-selected\);/, "the lit segment is the raised plate, not an outline");
-  assert.match(activeRule, /box-shadow: var\(--shadow-control\);/);
+  assert.match(activeRule, /background: var\(--tab-plate-hover\);/, "the lit segment wears the hover's own plate — nothing raised, nothing outlined");
+  assert.match(activeRule, /color: var\(--text\);/, "and the deeper ink");
   // The tap switches the panel and expands it on the spot — through the fold's own state, so the
   // fold rule's next beat leaves the panel the reader just chose open.
   assert.match(panelSource, /const \[mode, setMode\] = useState<"plan" \| "files">\("plan"\);/);
@@ -418,4 +418,61 @@ test("the chat page hands the card the running turn's files on stable identities
   assert.match(chatWindowSource, /const handleOpenWrittenFile = useCallback\(/, "the card is memoized; the callback must not move per token");
   // The standalone live card is the fallback only: it renders when the Task Progress card does not.
   assert.match(chatWindowSource, /liveWrittenFiles\.length > 0 && !showTaskProgress/);
+});
+
+test("the band reads both panels at once: fraction, progress bar, file count and lines", () => {
+  // The ask: "no matter which button is active on the `task progress|edited files` panel, the
+  // header should always display the task progress info and the edited files info, the format
+  // should be `2/5  [progress bar]  2 files +40 -0`". The segment tap moves the body under the
+  // band; it never moves what the band says, so the header is mode-blind by construction.
+  const html = renderWithFiles({
+    lines: planLines([
+      task("a", "completed"),
+      task("b", "completed"),
+      task("c", "in_progress"),
+      task("d", "pending"),
+      task("e", "pending"),
+    ]),
+    files: [
+      { filePath: "/repo/measure.mjs", added: 33, removed: 0 },
+      { filePath: "/repo/native-theme.css", added: 7, removed: 0 },
+    ],
+  });
+  assert.match(html, /class="task-progress-meter" role="progressbar"/);
+  const countIndex = html.indexOf(">2/5<");
+  const meterIndex = html.indexOf("task-progress-meter");
+  const filesIndex = html.indexOf("2 files");
+  const filesStats = html.indexOf("turn-files-added\">+40");
+  assert.ok(countIndex > 0 && countIndex < meterIndex, "the fraction leads and the bar draws it: `2/5 [progress bar]`");
+  assert.ok(meterIndex < filesIndex, "the bar comes before the files count");
+  assert.ok(filesIndex < filesStats, "the lines ride right after the count: `2 files +40 −0`");
+  assert.match(html, /class="turn-files-removed">−0</);
+  // Mode-blind: no `mode === ... && (<>` gate around a header segment survives — the header is
+  // computed once, the strip's tap changes only the body under it.
+  assert.equal(panelSource.split('{mode === "files" && (').length - 1, 0, "no files-only header segment is back");
+  assert.equal(panelSource.split("{mode === \"plan\" && (").length - 1, 0, "no plan-only header segment is back");
+});
+
+test("no files: the band carries the plan's numbers alone, no file words", () => {
+  const html = render({ lines: planLines([task("a", "in_progress")]), onSavePlan: () => {} });
+  assert.doesNotMatch(html, /1 file/);
+  assert.match(html, /0\/1/);
+});
+
+test("the files rows rule the card edge to edge, and the first row opens the table under the band", () => {
+  // The report: the rows' dividers stopped short of the card's side borders, and a rule stood
+  // above the first file. `overflow: hidden` clips at the clipper's own padding-box edge, so a
+  // -12px on the row can never reach past the clipping `.turn-files-list-inner` — the bleed
+  // lives on the clipping boxes: the body inner and the list inner take the card's 12px column
+  // back, the row pays its own 12px padding so the ink stays on the column, and the hairlines
+  // land on the card's borders. The first row carries no top rule.
+  const theme = readFileSync(new URL("../app/native-theme.css", import.meta.url), "utf8");
+  const innerRule = theme.match(/\.task-progress-body \.task-progress-body-inner \{[\s\S]*?\n\}/)?.[0] ?? "";
+  assert.match(innerRule, /margin-inline: -12px;/, "the clipped body bleeds to the card's side borders");
+  assert.match(innerRule, /padding-inline: 12px;/, "and the plan panel's ink keeps the card's 12px column");
+  const listRule = theme.match(/\.task-progress-body \.turn-files-list-inner \{[\s\S]*?\n\}/)?.[0] ?? "";
+  assert.match(listRule, /margin-inline: -12px;/, "the clipped list bleeds edge to edge, so the row hairlines span the card");
+  const rowRule = theme.match(/\.task-progress-body \.turn-files-row \{[\s\S]*?\n\}/)?.[0] ?? "";
+  assert.match(rowRule, /padding-inline: 12px;/, "the row's ink keeps the card's 12px column");
+  assert.match(theme, /\.task-progress-body \.turn-files-list-inner > \.turn-files-row:first-child \{\n  border-top: 0;\n\}/, "no rule above the first file");
 });
