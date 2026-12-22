@@ -88,6 +88,8 @@ globalThis.__piDeskTaskChildSpawn = async (command, args, options = {}) => {
 const childLauncherReady = process.platform === "darwin"
   ? await sandboxLaunch.waitForChildLauncher(8000)
   : false;
+if (childLauncherReady) process.env.PI_DESK_SESSION_SANDBOX_ACTIVE = "1";
+else delete process.env.PI_DESK_SESSION_SANDBOX_ACTIVE;
 sandboxLaunch.recordWorkerSandboxStatus(process.env, {
   applied: false,
   sessionSandbox: childLauncherReady ? "host-launcher-ready" : "unavailable",
