@@ -8986,15 +8986,15 @@ html.dark {
 }
 
 /* Session automation's two segmented modes (Deliver steering / follow-up messages): the
-   selection is a surface, not an outline — no border on any state, the selected mode wears
-   the `--bg-selected` plate with normal text ink, and the idle modes are transparent with
-   the hover `--bg-hover` beneath. */
+   selection is a surface, not an outline — no border on any state. The idle modes wear a
+   quiet `--bg-hover` fill so each button reads as a distinct control, the selected mode a
+   stronger `--bg-selected` plate with normal text ink. */
 .composer-seg-btn {
   flex: 1;
   height: 26px;
   border: 0;
   border-radius: var(--radius-sm);
-  background: none;
+  background: var(--bg-hover);
   color: var(--text-muted);
   font-size: var(--fs-micro);
   cursor: pointer;
@@ -9002,7 +9002,7 @@ html.dark {
 }
 
 .composer-seg-btn:hover {
-  background: var(--bg-hover);
+  background: color-mix(in srgb, var(--bg-hover) 60%, var(--bg-selected));
   color: var(--text);
 }
 
