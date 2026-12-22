@@ -237,18 +237,24 @@ export const ATTENTION_COOLDOWN_MS = 10 * 60_000;
 export const COMPLETION_NOTICE_COOLDOWN_MS = 30_000;
 
 /**
- * How long a finished run may wait for the conversation's background work to settle before the app
- * says so anyway. A task that never settles (a server a task started and left running) must not
- * swallow the notice for the task the user asked for; ten minutes is longer than any shell command
- * a conversation starts on purpose and shorter than anyone will wait.
+ * How long a finished run may wait for the conversation's composer tray and the coordinator's loop
+ * before the app says so anyway. The two conditions are the ones the conversation's own running
+ * signal does not count: a prompt queued in the tray that never drains, and a coordinator loop that
+ * never settles.
  *
- * The cap answers exactly one thing: a task that will not settle. It never overrules **a run this
- * conversation is streaming** — that run's own end is the announcement moment the whole design
- * waits for, and speaking over it is the report "the notification pops out earlier even if the
- * session is still running, and it pops out many times for one running session" (measured on
- * 01a29988: the cap tick landed 4 seconds into a run that had just started a new build task, the
- * phone buzzed "the task ended at 00:45" mid-stream, and every later run end re-armed a fresh
- * cap). `quietTick` re-arms the window while a run of the conversation is active, at the cap included.
+ * The cap answers exactly those, and never **the conversation's running signal**: a run this
+ * conversation is streaming, and a background task of its own in flight. The Tasks page marks a
+ * session Running while either is true, and the notice follows the same signal — it is due at the
+ * moment the page moves the session to Recent. Speaking at the cap over a streaming run is the
+ * report "the notification pops out earlier even if the session is still running, and it pops out
+ * many times for one running session" (measured on 01a29988: the cap tick landed 4 seconds into a
+ * run that had just started a new build task, the phone buzzed "the task ended at 00:45" mid-stream,
+ * and every later run end re-armed a fresh cap); speaking at the cap with the tasks running is the
+ * sibling report "when a session is still running or just waiting for a background task, the
+ * notification pops out" — a never-ending task buzzed the user's finished prompt while the Tasks
+ * tab still read "Running · Waiting for background tasks". `quietTick` re-arms the window at the
+ * cap while the conversation's signal says it is running; a task that never settles keeps the
+ * notice for the settlement, exactly as the card keeps the session in Running.
  */
 export const DEFERRED_NOTICE_MAX_WAIT_MS = 10 * 60_000;
 
@@ -943,8 +949,9 @@ export async function quietTick(
   // A run of this conversation, live right now: the announcer's own record (`agent_start`'s
   // noteConversationRunStart) plus the open wrapper's answer for a wrapper restored mid-run.
   const runActive = store.running.has(sessionId) || env.conversationRunning(sessionId);
+  const tasksRunning = Math.max(freshRunning ?? 0, env.backgroundTasksRunning(sessionId)) > 0;
   const working =
-    Math.max(freshRunning ?? 0, env.backgroundTasksRunning(sessionId)) > 0
+    tasksRunning
     || runActive
     || held.request.composerWorkPending === true
     // The coordinator's loop is conversation work: the notice waits for the follow-up run it
@@ -952,11 +959,18 @@ export async function quietTick(
     // swallow it.
     || env.supervisionWorkPending(sessionId);
   const atTheCap = now - held.heldSince >= DEFERRED_NOTICE_MAX_WAIT_MS;
-  // The cap answers a task that never settles — never a run this conversation is streaming.
-  // At the cap with a live run, the notice stays armed: that run's end is the announcement
-  // moment (01a29988: the cap spoke a finished task 4s into a run that had just started a new
-  // build task — the notification popped out mid-stream and repeated on every fresh cap).
-  if (working && (!atTheCap || runActive)) {
+  // The cap answers a stuck composer tray or a stuck supervisor loop — the two things the
+  // conversation's own running signal does not count. It never overrules that signal. The Tasks
+  // page marks a session Running while an agent run is live **or** its background tasks are in
+  // flight, and the notice follows the same signal: it is due at the moment the page moves the
+  // session to Recent, never while the page reads Running. Measured twice on 01a29988: the cap
+  // tick landed 4s into a run that had just started a new build task — "the notification pops out
+  // earlier even if the session is still running, and it pops out many times for one running
+  // session" — and at the cap with the tasks running it spoke a finished task while the page
+  // still read "Running · Waiting for background tasks" (a never-ending task: the user's prompt
+  // buzzed while the job they can see Running goes on). A task that never settles keeps the
+  // notice, exactly as the card keeps the session in Running; the settlement is what speaks it.
+  if (working && (!atTheCap || runActive || tasksRunning)) {
     armQuiet(sessionId, held.overrides);
     return null;
   }
