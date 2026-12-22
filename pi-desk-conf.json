@@ -3,18 +3,20 @@
   "autoCompaction": {
     "enabled": true,
     "contextThreshold": 50,
-    "learningDurationThresholdMs": 300000,
     "projects": {
       "remote:https://github.com/no5ix/sadoyo": {
         "label": "https://github.com/no5ix/sadoyo",
-        "taskPatterns": []
+        "taskPatterns": [
+          {
+            "value": "build.sh"
+          }
+        ]
       },
       "remote:https://github.com/no5ix/auto-toc": {
         "label": "no5ix/auto-toc",
         "taskPatterns": [
           {
-            "value": "sleep",
-            "source": "manual"
+            "value": "sleep"
           }
         ]
       }
