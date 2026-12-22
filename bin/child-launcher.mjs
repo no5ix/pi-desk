@@ -27,7 +27,8 @@ for (const stream of [process.stdout, process.stderr]) {
 import { parseGitSshArguments, buildGitHubSshArguments } from "../lib/sandbox/git-transport-policy.mjs";
 import { buildSessionSecurityContext, buildSessionSeatbeltLayer, buildSessionGitSeatbeltLayer, ensureSessionTempDir, cleanupSessionTempDir, SESSION_TEMP_ROOT } from "../lib/sandbox/session-context.mjs";
 import { validateGitCommand } from "../lib/sandbox/git-command-policy.mjs";
-import { gitBrokerRefusal } from "../lib/sandbox/git-broker-auth.mjs";
+import { gitBrokerRefusal, gitBrokerAuthorized } from "../lib/sandbox/git-broker-auth.mjs";
+import { validateInspectRequest, INSPECT_MAX_OUTPUT_BYTES, INSPECT_TIMEOUT_MS } from "../lib/sandbox/inspect-command-policy.mjs";
 import { pushPreflightBlockMessage } from "../lib/sandbox/git-push-preflight.mjs";
 import { isSafeSessionId } from "../lib/sandbox/session-protocol.mjs";
 import { cleanupStaleSessionGitSockets } from "../lib/sandbox/git-socket-cleanup.mjs";
@@ -569,6 +570,76 @@ async function launchSessionGitCommand(socket, message, connection, session) {
   });
 }
 
+/**
+ * Host-mediated process inspection for the OS-gated binaries (/bin/ps,
+ * /usr/bin/top). macOS refuses execve of entitlement-gated binaries from any
+ * sandboxed process (measured: EPERM at execve under every Seatbelt container,
+ * including a bare (allow default) one - this is AMFI platform policy, not a
+ * Pi Desk rule), so the session's PATH shims route the request here and the
+ * launcher runs the fixed binary unsandboxed, under the session's bearer, with
+ * the strict read-only argument grammar. The binary table and grammar are the
+ * whole surface: no shell, no name from the wire, output byte-capped, bounded
+ * timeout, process-group termination on kill/disconnect.
+ */
+function launchInspectCommand(socket, message, connection, session) {
+  const validated = validateInspectRequest(message.name, message.args);
+  if (!validated.ok) {
+    writeFrame(socket, { type: "error", message: "inspect refused: " + validated.reason });
+    socket.end();
+    return;
+  }
+  const env = {
+    PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
+    LANG: process.env.LANG || "C",
+    TERM: "dumb",
+  };
+  let bytes = 0;
+  let overCap = false;
+  let done = false;
+  const child = spawn(validated.bin, validated.argv, {
+    cwd: session.workspace,
+    env,
+    detached: true,
+    shell: false,
+    windowsHide: true,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  connection.adopt(child);
+  connection.onExit(() => { active.delete(child); clearTimeout(timeoutHandle); });
+  active.add(child);
+  const timeoutHandle = setTimeout(() => {
+    if (done) return;
+    writeFrame(socket, { type: "error", message: "inspect command timed out" });
+    terminate(child, "SIGKILL");
+  }, INSPECT_TIMEOUT_MS);
+  timeoutHandle.unref?.();
+  const forward = (stream, type) => {
+    stream?.on("data", (chunk) => {
+      if (done) return;
+      bytes += chunk.length;
+      if (bytes > INSPECT_MAX_OUTPUT_BYTES) {
+        overCap = true;
+        writeFrame(socket, { type: "error", message: "inspect output exceeded the limit" });
+        terminate(child, "SIGKILL");
+        return;
+      }
+      connection.onOutput();
+      writeFrame(socket, { type, data: chunk.toString("base64") });
+    });
+  };
+  forward(child.stdout, "stdout");
+  forward(child.stderr, "stderr");
+  child.once("error", (error) => {
+    if (done) return;
+    done = true;
+    clearTimeout(timeoutHandle);
+    writeFrame(socket, { type: "error", message: "cannot start inspect command: " + error.message });
+    socket.end();
+  });
+  // The exit frame is answered by the connection's finalizeChild (the adopted
+  // child's single exit writer), exactly like the Git broker path.
+}
+
 async function launchSessionWorktreeOperation(socket,message,connection){
  const session=sessionsByCapability.get(typeof message.sessionCapability==="string"?message.sessionCapability:"");
  if(!session||sessionsById.get(session.id)!==session.capability||sessionsByCapability.get(session.capability)!==session){writeFrame(socket,{type:"error",message:"unauthorized session worktree capability"});socket.end();return}
@@ -854,6 +925,7 @@ function handle(socket, gitSession = null) {
   let child = null;
   let started = false;
   let gitCommandStarted = false;
+  let inspectStarted = false;
   let normalCompletion = false;
   let childExited = false;
   let childExitCode = null;
@@ -941,6 +1013,32 @@ function handle(socket, gitSession = null) {
             writeFrame(socket, { type: "error", message: "git command failed: " + (error instanceof Error ? error.message : String(error)) });
             socket.end();
           });
+          continue;
+        }
+        if (message.type === "inspect") {
+          // Host-mediated process inspection (ps/top). macOS refuses execve of
+          // these entitlement-gated binaries from any sandboxed process (AMFI
+          // EPERM), and no Seatbelt rule widens that. The broker runs the
+          // FIXED binary on the host under a strict read-only argument
+          // grammar, gated by this session's bearer, one command per
+          // connection - the same trust shape as the Git broker.
+          if (!gitSession) {
+            writeFrame(socket, { type: "error", message: "inspect commands require the private session broker socket" });
+            socket.end();
+            return;
+          }
+          if (inspectStarted) {
+            writeFrame(socket, { type: "error", message: "only one inspect command is allowed per broker connection" });
+            socket.end();
+            return;
+          }
+          if (!gitBrokerAuthorized(message?.token, gitSession.gitToken)) {
+            writeFrame(socket, { type: "error", message: "unauthorized inspect request" });
+            socket.end();
+            return;
+          }
+          inspectStarted = true;
+          launchInspectCommand(socket, message, connection, gitSession);
           continue;
         }
         if (!authorizeToken(message.token)) {
@@ -1077,6 +1175,20 @@ function handle(socket, gitSession = null) {
             for (const dir of [childEnv.npm_config_cache, childEnv.XDG_CACHE_HOME, childEnv.XDG_CONFIG_HOME, childEnv.XDG_DATA_HOME]) {
               mkdirSync(dir, { recursive: true, mode: 0o700 });
             }
+            // The session's PATH brokers ride into its task children too, so
+            // every execution path of this session follows the same security
+            // policy: `git` uses the host Git broker and the OS-gated
+            // inspection binaries (ps, top) use the host inspect broker, both
+            // under THIS session's bearer and this session's workspace. The
+            // values are host-owned (session record + fixed constants), never
+            // taken from the request - safeEnvironment strips TOKEN keys, so
+            // they must be re-armed here beside the session they belong to.
+            childEnv.PI_DESK_GIT_COMMAND_SOCKET = session.gitSocketPath;
+            childEnv.PI_DESK_GIT_COMMAND_TOKEN = session.gitToken;
+            childEnv.PI_DESK_GIT_COMMAND_SCRIPT = GIT_COMMAND_SCRIPT;
+            childEnv.PI_DESK_GIT_COMMAND_NODE = process.env.PI_DESK_GIT_COMMAND_NODE || process.execPath;
+            childEnv.PI_DESK_GIT_COMMAND_SHIM_DIR = BIN_DIR;
+            childEnv.PATH = BIN_DIR + ":" + (childEnv.PATH || "/usr/bin:/bin:/usr/sbin:/sbin");
           }
           child = spawn("/usr/bin/sandbox-exec", ["-f", session ? session.profilePath : canonicalProfilePath, message.command, ...message.args], {
             cwd,

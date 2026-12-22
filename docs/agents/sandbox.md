@@ -69,13 +69,46 @@ syntax-gated with `sandbox-exec -f … /usr/bin/true` before the worker spawns.
   (deny-inside-allow precedence: the deny rules are emitted after the allows).
 - **Reads**: broad by design, except the sensitive set — `~/.ssh`, `~/.aws`, `~/.gnupg`,
   `~/.netrc`, `~/.git-credentials`, `~/.pypirc`, `~/.gem/credentials`, `~/.vault-token`,
-  `~/.password-store`, `~/.config/gcloud`, and the agent dir's `auth.json`, `oauth.json`, `models.json`, `mcp.json`,
-  `mcp-auth.json`. `models.json` is brokered for ModelRuntime consumers. The materialized
+  `~/.password-store`, `~/.config/gcloud`, `~/.npmrc`, `~/.docker`, `~/.azure`, `~/.kube`,
+  `~/Library/Keychains`, `~/.terraform.d/credentials.tfrc.json`, `~/.config/gh`, plus the
+  stores added for the read-model completion: `~/.config/git/credentials` (XDG git
+  credential helper), `~/.dockercfg`, `~/.config/containers` (podman authfile),
+  `~/.config/npm`, `~/.config/configstore`, `~/.config/aws-sso`, `~/.aws-sso`, `~/.boto`,
+  `~/.gsutil`, `~/.oci`, `~/.bluemix`, `~/.config/openstack`, `~/.config/doctl`,
+  `~/.config/azure`, `~/.config/pypoetry`, `~/.subversion/auth`, `~/.acme.sh`, `~/.copilot`,
+  `~/.op`, `~/.lastpass`, `~/.huggingface`, `~/.cache/huggingface`, `~/.android/adbkey`,
+  `~/.m2/settings-security.xml` — and the agent dir's `auth.json`, `oauth.json`, `models.json`, `mcp.json`,
+  `mcp-auth.json`. **Content-only enforcement** (`file-read-data`, base and session layer alike):
+  stat/list metadata of a store stays visible — SDKs lstat credential paths during model
+  discovery and `ls ~/.ssh` is an ordinary operation; the bytes are EPERM. `.env` and `.env.*`
+  **contents** are denied recursively by path regex (the common project credential file);
+  a committed `.env.example` template is denied too — path enforcement cannot see content.
+  `*.pem` / `*.key` are deliberately NOT read-denied by name: they are overwhelmingly public
+  certificates and source material, and blanket name denials break the intended broad
+  readability; private-key stores are covered by the entries above. The kernel matches the
+  **resolved** path, so a symlink inside a project pointing at `~/.ssh/id_rsa` lands on the
+  denial (pinned by the seatbelt-proof symlink probes). `models.json` is brokered for ModelRuntime consumers. The materialized
   broker directory is denied to shell/background-task child profiles and additionally blocked
   by the host's agent-tool guard (below). Enabled in-process extensions remain trusted in the
   worker address space; strict-mode MCP stdio processes instead receive only their owning
   session's immutable profile through the trusted launcher. Network is **unrestricted** (documented exfiltration surface);
   the read denials keep the worst paths out of reach.
+- **OS-gated inspection binaries (`ps`, `top`) run host-mediated.** macOS refuses `execve` of
+  entitlement-gated system binaries from **any** sandboxed process: `/bin/ps` carries
+  `com.apple.private.persona-mgmt` + `com.apple.system-task-ports.read`, `/usr/bin/top`
+  carries `com.apple.system-task-ports.read`, and AMFI answers EPERM at execve inside every
+  Seatbelt container, including a bare `(allow default)` one (measured; a script named `ps`
+  execs fine, so it is never a name rule). No Seatbelt profile can widen platform policy.
+  The session's `PATH` shims (`bin/ps`, `bin/top`) route those invocations to the existing
+  per-session broker socket: the bearer gates the request, `lib/sandbox/inspect-command-policy.mjs`
+  validates the fixed binary and a strict **read-only** argument grammar (top's file output
+  `-O`, `-daemon`, and `-watch <pid>` are refused), the launcher spawns the fixed absolute
+  binary unsandboxed with a byte cap and timeout, and the connection answers at most one
+  command. This is not a command allowlist: the session shell executes every command the OS
+  permits (ls/find/grep/cat/head/tail/which/file/stat/lsof/df/du/uptime/vm_stat/sysctl … all
+  run in-sandbox, pinned by the seatbelt-proof command table); only the two OS-gated
+  inspection binaries are brokered, exactly as Git is. The Git shims/broker and the direct Git
+  exec deny are untouched.
 - The runtime socket moves to `<scratch>/sock` (`PI_RUNTIME_SOCKET_DIR`) because the profile
   writes are `/tmp/pi`-rooted and the default `/tmp/pi-desk` is not.
 
