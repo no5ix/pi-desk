@@ -160,10 +160,10 @@ function ModelListBody({
           <div style={{ padding: "8px 12px", color: "var(--text-dim)", fontSize: "var(--fs-caption)", whiteSpace: "nowrap" }}>
             {filter.trim() ? t("chat.noMatchingModels") : "No available models"}
           </div>
-        ) : modelsByProvider.map((group, index) => (
+        ) : modelsByProvider.map((group) => (
           <div key={group.provider}>
             {modelsByProvider.length > 1 && (
-              <div style={{ padding: "6px 12px 4px", borderTop: index > 0 || onClear ? "1px solid var(--border)" : "none", color: "var(--text-dim)", fontSize: "var(--fs-micro)", fontWeight: "var(--fw-semibold)", letterSpacing: 0 }}>
+              <div style={{ padding: "6px 12px 4px", color: "var(--text-dim)", fontSize: "var(--fs-micro)", fontWeight: "var(--fw-semibold)", letterSpacing: 0 }}>
                 {group.label}
               </div>
             )}

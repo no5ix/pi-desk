@@ -360,15 +360,24 @@ export function ComposerPlusMenu({
                     </span>
                   </button>
                   {page === "model" && model && (
-                    <input
-                      className="composer-plus-model-filter"
-                      value={modelFilter}
-                      onChange={(event) => setModelFilter(event.target.value)}
-                      placeholder={t("chat.filterModels")}
-                      aria-label={t("chat.filterModels")}
-                      autoComplete="off"
-                      spellCheck={false}
-                    />
+                    <label className="composer-plus-model-filter">
+                      <span className="composer-plus-model-filter-icon" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16z" />
+                          <path d="m21 21-4.35-4.35" />
+                        </svg>
+                      </span>
+                      <input
+                        className="composer-plus-model-filter-input"
+                        type="text"
+                        value={modelFilter}
+                        onChange={(event) => setModelFilter(event.target.value)}
+                        placeholder={t("chat.filterModels")}
+                        aria-label={t("chat.filterModels")}
+                        autoComplete="off"
+                        spellCheck={false}
+                      />
+                    </label>
                   )}
                 </div>
                 <div className="composer-plus-list">

@@ -6361,8 +6361,10 @@ html:not(.dark) .session-item.is-selected .session-item-time {
    surface of its own (`.sidebar-project-context-menu-filter-input`): the box around
    it is the one the row draws, in the composer's card colour, and `--surface-muted`
    is a white wash — on a panel whose surface is white it washes the field away, and
-   its hairline is the border this box deliberately carries no more. */
-.native-popover input:not([type="checkbox"]):not([type="radio"]):not(.sidebar-project-context-menu-filter-input) {
+   its hairline is the border this box deliberately carries no more. The composer's
+   model-page filter is excluded for the same reason: its own box draws that surface
+   (`.composer-plus-model-filter`). */
+.native-popover input:not([type="checkbox"]):not([type="radio"]):not(.sidebar-project-context-menu-filter-input):not(.composer-plus-model-filter-input) {
   border-color: var(--separator) !important;
   border-radius: var(--radius-md) !important;
   background: var(--surface-muted) !important;
@@ -15246,9 +15248,9 @@ html.native-desktop :is(
   outline-offset: 1px;
 }
 /* The model page's head is a row of its own: the back button keeps its place at the
-   left, and the filter rides beside it on the same row. The field is a surface-muted
-   wash with no border — the panel's surface is the border (the shape the sidebar's
-   search input takes). */
+   left, and the filter rides beside it on the same row, in the branch-list filter's
+   design: a borderless box in the composer's card colour with the search glyph inside,
+   and a transparent field in it — the box draws the surface, never the field. */
 .composer-plus-page-head--model {
   justify-content: flex-start;
   gap: 8px;
@@ -15259,19 +15261,46 @@ html.native-desktop :is(
   flex: 0 0 auto;
 }
 .composer-plus-model-filter {
+  display: flex;
+  align-items: center;
   flex: 1 1 auto;
   min-width: 0;
-  height: 26px;
-  padding: 0 8px;
   border: 0;
   border-radius: var(--radius-sm);
-  background: var(--surface-muted);
+  background: var(--composer-bg);
+}
+.composer-plus-model-filter-icon {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 5px 4px 5px 5px;
+  color: var(--text-dim);
+}
+.composer-plus-model-filter-icon svg {
+  width: 14px;
+  height: 14px;
+}
+.composer-plus-model-filter-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  box-sizing: border-box;
+  height: calc(var(--menu-row-height) - 10px);
+  padding: 0 5px 0 0;
+  border: 0;
+  background: transparent;
+  outline: none;
   color: var(--text);
   font-family: var(--font-mono);
-  font-size: var(--fs-micro);
-  outline: none;
+  font-size: var(--fs-small);
 }
-.composer-plus-model-filter::placeholder {
+.composer-plus-model-filter-input:focus,
+.composer-plus-model-filter-input:focus-visible {
+  outline: none;
+  border: 0;
+  box-shadow: none;
+}
+.composer-plus-model-filter-input::placeholder {
   color: var(--text-dim);
 }
 .composer-plus-row {
