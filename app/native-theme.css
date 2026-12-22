@@ -15362,16 +15362,18 @@ html.native-desktop :is(
 }
 /* The Compacting row's own glyph breathes while a compaction runs — the same 1.6s rhythm
  * as the `+` disc's `composer-plus-breathe`. Inside the menu this glyph is the running
- * compaction, so the breath is LARGE: the glyph grows on the beat (a 1.35 scale) and a wide
- * red disc swells out around it (a spread ring plus a soft bloom), with the ink's own glow
- * at the peak. The first version was a 5px drop-shadow at 55% and it read as a static dot —
- * the ask was a breath the eye catches at the corner of the screen while the menu is open.
- * The ink stays the row's danger red (the glyph never sits on a filled red plate, or it
- * disappears into it). Nothing in the row's layout moves: the scale is a transform and the
- * disc is a box-shadow, so the label's baseline, the row's 38px height and every other row
- * stay exactly where they are while the glyph breathes, and the halo (7px around a 14px
- * glyph inside a row with 8px of padding and 12px of slack above and below) stays inside
- * the panel's clip. */
+ * compaction, so the breath grows the glyph on the beat and swells a red disc around it (a
+ * spread ring plus a soft bloom), with the ink's own glow at the peak. The first version
+ * was a 5px drop-shadow at 55% and it read as a static dot — the ask was a breath the eye
+ * catches at the corner of the screen while the menu is open. The next ask was that the
+ * breath be slightly smaller: the peak came down to a 1.18 scale with a 5px ring, a 12px
+ * bloom and a 4px glow, so the glyph reads as breathing inside its row instead of
+ * stamping a plate behind it. The ink stays the row's danger red (the glyph never sits on
+ * a filled red plate, or it disappears into it). Nothing in the row's layout moves: the
+ * scale is a transform and the disc is a box-shadow, so the label's baseline, the row's
+ * 38px height and every other row stay exactly where they are while the glyph breathes,
+ * and the halo (5px around a 14px glyph inside a row with 8px of padding and 12px of
+ * slack above and below) stays inside the panel's clip. */
 .composer-plus-row-icon[data-breathing="true"] {
   border-radius: 999px;
   animation: composer-plus-row-icon-breathe 1.6s var(--ease-native) infinite;
@@ -15383,20 +15385,20 @@ html.native-desktop :is(
     filter: drop-shadow(0 0 0 color-mix(in srgb, var(--danger) 0%, transparent));
   }
   50% {
-    transform: scale(1.35);
+    transform: scale(1.18);
     box-shadow:
-      0 0 0 7px color-mix(in srgb, var(--danger) 24%, transparent),
-      0 0 16px 3px color-mix(in srgb, var(--danger) 45%, transparent);
-    filter: drop-shadow(0 0 6px color-mix(in srgb, var(--danger) 85%, transparent));
+      0 0 0 5px color-mix(in srgb, var(--danger) 20%, transparent),
+      0 0 12px 2px color-mix(in srgb, var(--danger) 38%, transparent);
+    filter: drop-shadow(0 0 4px color-mix(in srgb, var(--danger) 70%, transparent));
   }
 }
 @media (prefers-reduced-motion: reduce) {
   .composer-plus-row-icon[data-breathing="true"] {
     animation: none;
     box-shadow:
-      0 0 0 5px color-mix(in srgb, var(--danger) 18%, transparent),
-      0 0 12px 2px color-mix(in srgb, var(--danger) 30%, transparent);
-    filter: drop-shadow(0 0 4px color-mix(in srgb, var(--danger) 55%, transparent));
+      0 0 0 4px color-mix(in srgb, var(--danger) 16%, transparent),
+      0 0 10px 2px color-mix(in srgb, var(--danger) 26%, transparent);
+    filter: drop-shadow(0 0 3px color-mix(in srgb, var(--danger) 48%, transparent));
   }
 }
 .composer-plus-row:disabled {
