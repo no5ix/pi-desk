@@ -452,7 +452,6 @@ export interface PiWebBuiltinExtensionsOptions {
   agentDir: string;
   /** Timing overrides for tests. */
   mcpHost?: Pick<McpHostOptions, "idleMs" | "promptWaitMs">;
-  sessionCapabilityProvider?: () => Promise<string>;
 }
 
 export interface PiWebBuiltinExtensions {
@@ -476,7 +475,6 @@ export async function createPiWebBuiltinExtensions(
     agentDir: options.agentDir,
     codemodeAvailable: () => sandbox.available,
     ...(options.mcpHost ? { mcpHost: options.mcpHost } : {}),
-    sessionCapabilityProvider: options.sessionCapabilityProvider,
   });
   return {
     extensions: [
