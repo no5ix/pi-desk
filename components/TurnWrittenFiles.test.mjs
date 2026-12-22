@@ -8,7 +8,7 @@ const jiti = createJiti(import.meta.url, {
 });
 const React = await jiti.import("react");
 const { renderToStaticMarkup } = await jiti.import("react-dom/server");
-const { TurnWrittenFiles } = await jiti.import("./TurnWrittenFiles.tsx");
+const { TurnWrittenFiles, TurnWrittenFilesList } = await jiti.import("./TurnWrittenFiles.tsx");
 const { I18nProvider } = await jiti.import("@/hooks/useI18n");
 
 function render(props) {
@@ -82,4 +82,22 @@ test("the rows stay mounted, and a folded list is clipped, inert and announced",
     "the palette's selected wash over an opaque base — the app's plate recipe, not a half-transparent mix");
   const shared = css.match(/\.turn-files-header,\n\.turn-files-row \{[\s\S]*?\n\}/);
   assert.match(shared[0], /background: transparent;/, "the rows stay transparent on the card, so the band is the header's alone");
+});
+
+test("the extracted list renders the same rows for the Task Progress card's files panel", () => {
+  // The card-in-card extraction: the Task Progress panel's "Edited files" panel hosts these
+  // rows in its own folding track, so the row recipe lives in exactly one place.
+  const html = renderToStaticMarkup(
+    React.createElement(I18nProvider, null, React.createElement(TurnWrittenFilesList, {
+      files: [{ filePath: "/abs/a.ts", added: 4, removed: 1 }],
+      sessionId: "s9",
+      onOpenFile() {},
+    })),
+  );
+  assert.match(html, /<div class="turn-files-list-inner">/, "the host owns the animating track; the list is the clipping inner");
+  assert.match(html, /class="turn-row|class="turn-files-row"/);
+  assert.match(html, /a\.ts/);
+  assert.match(html, /title="\/abs\/a\.ts"/);
+  assert.match(html, /class="turn-files-added">\+4</);
+  assert.doesNotMatch(html, /turn-files-header/, "no header of its own — the Task Progress band is the header");
 });

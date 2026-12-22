@@ -17587,10 +17587,6 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
   align-items: center;
   gap: 9px;
 }
-.task-progress-heading-icon {
-  flex-shrink: 0;
-  color: var(--text-muted, currentColor);
-}
 .task-progress-heading-title {
   flex-shrink: 0;
   overflow: hidden;
@@ -17911,6 +17907,78 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
   outline-offset: -2px;
 }
 
+/* The band's panel strip: the card is two panels — the conversation's plan, and the running
+   turn's edited files — and the switch is the file list's "Names / Content" strip at the band's
+   size, with the panels' own glyphs in place of the words. The same plates, the shared square
+   seam, the lit segment the raised plate and the ink (the `.file-search-mode` recipe), and the
+   24px squares match the band's glyph controls, so the strip costs the header no height. The two
+   panels live in this one card, so the measure never moves under the reader's tap — the switch
+   reads as the content sliding, not as a card being swapped. */
+.task-progress-mode {
+  --tab-plate: color-mix(in srgb, var(--text) var(--tab-plate-strength), transparent);
+  --tab-plate-hover: color-mix(in srgb, var(--text) var(--tab-plate-strength-hover), transparent);
+  --task-progress-mode-h: 24px;
+  --task-progress-mode-radius: 5px;
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+}
+/* A thumb-sized strip on touch, as the file list's takes on the same switch. */
+@media (pointer: coarse) {
+  .task-progress-mode {
+    --task-progress-mode-h: 28px;
+    --task-progress-mode-radius: 6px;
+  }
+}
+.task-progress-mode-button {
+  display: inline-flex;
+  width: var(--task-progress-mode-h);
+  height: var(--task-progress-mode-h);
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  background: var(--tab-plate);
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease-native), color var(--dur-fast) var(--ease-native), box-shadow var(--dur-fast) var(--ease-native);
+}
+/* The two outside corners round and the seam between the segments stays square: one control
+   with a shared edge, exactly as the strip it copies. */
+.task-progress-mode-button:first-child {
+  border-top-left-radius: var(--task-progress-mode-radius);
+  border-bottom-left-radius: var(--task-progress-mode-radius);
+}
+.task-progress-mode-button:last-child {
+  border-top-right-radius: var(--task-progress-mode-radius);
+  border-bottom-right-radius: var(--task-progress-mode-radius);
+}
+.task-progress-mode-button:hover {
+  background: var(--tab-plate-hover);
+  color: var(--text);
+}
+/* The lit panel is the raised plate, the ink and the shadow — the switch's answer, never an
+   outline, as the file list's lit segment. */
+.task-progress-mode-button.is-active {
+  background: var(--segment-selected);
+  box-shadow: var(--shadow-control);
+  color: var(--text);
+}
+.task-progress-mode-button:focus-visible {
+  outline: 2px solid var(--menu-focus-ring);
+  outline-offset: -2px;
+}
+
+/* The files panel's rows stand on the card's own 12px column (`.task-progress-content`), so
+   they take no side padding of their own: a row of the files panel and a row of the plan panel
+   start at the same ink, which is what makes the strip's tap read as one card changing its
+   mind. The card-in-card padding (12 + 12) belongs to the finished turn's own card. */
+.task-progress-body .turn-files-row {
+  padding-inline: 0;
+}
+
 /* The expand/collapse, on the recipe every engine in this app animates:
    `grid-template-rows: 0fr → 1fr` with a child that clips (`interpolate-size` and
    `calc-size()` are Chromium-only, so the collapse would jump on the desktop's
@@ -17997,6 +18065,7 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
 @media (prefers-reduced-motion: reduce) {
   .task-progress-collapse,
   .task-progress-edit,
+  .task-progress-mode-button,
   .task-progress-body,
   .task-progress-body-inner > *,
   .task-progress-item-details,

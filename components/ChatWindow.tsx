@@ -2160,6 +2160,14 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [messages, isStreaming, streamingToolCalls, streamingStore, sessionBusy, toolResultsMap, messageCwd]);
 
+  // One row of the Task Progress card's "Edited files" panel opens that file's diff as the
+  // conversation recorded it. The card is memoized and the page re-renders per token, so the
+  // callback is memoized with it — an inline arrow would hand the card a new prop every delta.
+  const handleOpenWrittenFile = useCallback((filePath: string, writtenIn?: string) => {
+    if (!onOpenFileDiff) return;
+    onOpenFileDiff(filePath, writtenIn ?? session?.id ?? sessionIdRef.current ?? undefined);
+  }, [onOpenFileDiff, session?.id, sessionIdRef]);
+
   // The plan and subagent scans walk the whole loaded window, and the page re-renders on every
   // streamed token. They run on the inputs that prove a plan — the window's messages, the durable
   // seed, the widget's lines — never on a text delta, and the card's `lines`/`subagents` prop
@@ -3137,6 +3145,12 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
                 // conversation leaves its card folded.
                 runActive={sessionBusy}
                 onOpenGit={onOpenGitCommits}
+                // The band's second panel: the running turn's edited files ride the card's strip.
+                // The live list is memoized at the source, and the open callback is memoized above —
+                // the card is memoized, and per-token identities would defeat the pair.
+                files={SESSION_WRITTEN_FILES_PANEL_ENABLED ? liveWrittenFiles : EMPTY_WRITTEN_FILES}
+                filesSessionId={historySessionId ?? undefined}
+                onOpenFile={handleOpenWrittenFile}
               />
             )}
             {aboveEditorWidgets.length > 0 && (
@@ -3169,8 +3183,13 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
             last file gave the whole height back in one frame. The band is what the tail spacer
             measures, so opening the card, closing it, and the count growing inside it moved the
             transcript by the card. The row folds the band's track in both directions and keeps the
-            card mounted while it closes. */}
-        <ComposerPrepareRow open={SESSION_WRITTEN_FILES_PANEL_ENABLED && liveWrittenFiles.length > 0}>
+            card mounted while it closes.
+
+            The Task Progress card's strip hosts the running turn's files now (its "Edited files"
+            panel, one card of one width with the plan), so this standalone card is the fallback for
+            the conversations that card never shows — a side chat, a locked chat — and renders only
+            while `showTaskProgress` is false. One running turn, one file list, in every state. */}
+        <ComposerPrepareRow open={SESSION_WRITTEN_FILES_PANEL_ENABLED && liveWrittenFiles.length > 0 && !showTaskProgress}>
           <div className="chat-live-files">
             <div className="chat-live-files-inner">
               <TurnWrittenFiles
