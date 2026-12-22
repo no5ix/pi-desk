@@ -28178,7 +28178,7 @@ html.dark .res-button {
   padding: 8px 10px;
   border: none;
   border-radius: var(--radius-sm);
-  background: #272728;
+  background: var(--bg-panel);
   color: var(--text);
   font: inherit;
   box-sizing: border-box;
@@ -28258,7 +28258,7 @@ button.res-arch-node:focus-visible { outline: 2px solid var(--focus-ring); outli
   padding: 2px 6px;
 }
 
-.res-arch-detail { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border-radius: var(--radius-sm); background: #272728; }
+.res-arch-detail { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border-radius: var(--radius-sm); background: var(--bg-panel); }
 .res-arch-detail-title { font-size: var(--fs-caption); font-weight: var(--fw-semibold); color: var(--text-muted); }
 .res-arch-detail-rows { display: flex; flex-wrap: wrap; gap: 4px 16px; font-family: var(--font-mono); font-size: 11px; font-variant-numeric: tabular-nums; word-break: break-all; }
 .res-arch-detail-rows b { color: var(--text-dim); font-weight: 400; margin-right: 5px; }
@@ -28292,11 +28292,21 @@ button.res-arch-node:focus-visible { outline: 2px solid var(--focus-ring); outli
 
 .res-arch-totals { display: flex; flex-direction: column; gap: 8px; }
 .res-arch-totals-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 6px; }
-.res-arch-total { display: flex; flex-direction: column; gap: 2px; padding: 6px 8px; border-radius: var(--radius-sm); background: #272728; }
+.res-arch-total { display: flex; flex-direction: column; gap: 2px; padding: 6px 8px; border-radius: var(--radius-sm); background: var(--bg-panel); }
 .res-arch-total b { font-size: var(--fs-caption); font-weight: var(--fw-normal); color: var(--text-dim); }
 .res-arch-total span { font-family: var(--font-mono); font-size: 11px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .res-arch-total--app { background: var(--bg-selected); }
 .res-arch-total--app span { color: var(--text); }
+
+/* Dark theme: the process-tree boxes sit on their own darker plate (#272728)
+   instead of the shared panel tone, so the borderless cards keep their shape. */
+html.dark .res-arch-node,
+html.dark .res-arch-detail,
+html.dark .res-arch-total { background: #272728; }
+html.dark .res-arch-node--browser,
+html.dark .res-arch-node--missing { background: transparent; }
+html.dark .res-arch-node.is-selected,
+html.dark .res-arch-total--app { background: #333335; }
 
 .res-arch-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; }
 .res-arch-col { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
