@@ -39,7 +39,7 @@ import type { ThinkingLevelChoice } from "@/lib/composer-option-data";
 import type { ToolPreset } from "@/lib/tool-presets";
 import { ComposerReasoningRows } from "./ComposerReasoningRows";
 import { ComposerToolPresetRows } from "./ComposerToolPresetRows";
-import { MODEL_FILTER_THRESHOLD, ModelSelectorList, type ModelSelectorOption } from "./ModelSelector";
+import { ModelSelectorList, type ModelSelectorOption } from "./ModelSelector";
 import { SessionAutomationRows } from "./SessionAutomationMenu";
 import { SendLaterRows } from "./ComposerSendLater";
 import { SideChatPlusIcon } from "./SideChatIcon";
@@ -359,7 +359,7 @@ export function ComposerPlusMenu({
                         : t("chat.sessionAutomation")}
                     </span>
                   </button>
-                  {page === "model" && model && model.options.length > MODEL_FILTER_THRESHOLD && (
+                  {page === "model" && model && (
                     <input
                       className="composer-plus-model-filter"
                       value={modelFilter}
