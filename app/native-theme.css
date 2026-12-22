@@ -16212,6 +16212,12 @@ html.native-desktop :is(
 .composer-outbox-prepare {
   margin-inline: 18px;
   min-width: 0;
+  /* The -12px dock is state-gated (`is-open` / `is-closing` — an empty row must not pull the
+   * card up), so the frame the closing ghost unmounts used to hand the card a 12px step: the
+   * band grew 12 in one frame and the steering panel stacked above it jumped 12px (measured:
+   * -12px at 320ms). The transition rides that flip on the band's own curve, and the panel
+   * opens only after the fold settles (components/ChatInput.tsx `COMPOSER_TRAY_FOLD_MS`). */
+  transition: margin-bottom var(--dur-prepare-row) var(--ease-fold);
 }
 .composer-outbox-prepare.is-open,
 .composer-outbox-prepare.is-closing {
@@ -16342,6 +16348,7 @@ html.native-desktop :is(
 }
 @media (prefers-reduced-motion: reduce) {
   .composer-outbox button { transition: none; }
+  .composer-outbox-prepare { transition: none; }
   .composer-outbox-row,
   .composer-outbox-row.is-joining,
   .composer-outbox-row-clip { animation: none; }

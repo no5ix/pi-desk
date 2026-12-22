@@ -629,6 +629,11 @@ export function getUserMessageDraftImages(message: UserMessage): ChatDraftImage[
 /** The band's own opening curve (`composer-prepare-row-open`, 220ms in app/native-theme.css)
  *  plus a couple of frames. A row mounts `joining` only after this stretch. */
 const COMPOSER_BAND_SETTLE_MS = 260;
+/** The tray's fold in full: the row clip (200ms), the band (220ms), the kept ghost (260ms),
+ *  plus the snapshot commit's lag. The steering panel waits this long when the tray is open
+ *  at the open (the `Send now` hand-off folds the tray under the panel that just started rising).
+ *  Measured: rise 18px/frame, then a 13px/frame sink, then a 12px dock step — the jitter. */
+const COMPOSER_TRAY_FOLD_MS = 320;
 
 /**
  * True once `open` has held for the length of the band's opening curve.
@@ -894,8 +899,58 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
   // The two queue bands: a row that mounts while its band is opening rides the band's animation;
   // a row that joins a band already settled fades in on its own (useComposerBandSettled).
   const queuePanelOpen = ((queuedMessages?.steering.length ?? 0) + (queuedMessages?.followUp.length ?? 0)) > 0;
-  const queueBandSettled = useComposerBandSettled(queuePanelOpen);
-  const outboxBandSettled = useComposerBandSettled((queuedMessages?.pending?.length ?? 0) > 0);
+  const pendingOpen = (queuedMessages?.pending?.length ?? 0) > 0;
+  const [queuePanelShown, setQueuePanelShown] = useState(queuePanelOpen);
+  const queueBandOpen = queuePanelOpen && queuePanelShown;
+  const queueBandSettled = useComposerBandSettled(queueBandOpen);
+  const outboxBandSettled = useComposerBandSettled(pendingOpen);
+  // The tray fold's end, as a wall-clock deadline. The steering panel is stacked in flow ABOVE
+  // the tray, so an open-while-folding hand-off moves the panel's box on three clocks: its own
+  // rise, the tray folding under it (the top edge reverses and sinks), and the dock margin the
+  // frame the closing ghost unmounts. The real page hands the two bands in two frames (pi's
+  // `queue_update` grows the panel, the wrapper's snapshot folds the tray ~40ms later), measured:
+  // rise 18px/frame, sink 13px/frame, a 12px one-frame step — the "2 phase" jitter of `Send now`.
+  // The fold is the panel's first phase and the panel's opening the second: one band per moment.
+  const trayFoldEndsAtRef = useRef(0);
+  const trayWasOpenRef = useRef(pendingOpen);
+  useLayoutEffect(() => {
+    if (trayWasOpenRef.current && !pendingOpen) trayFoldEndsAtRef.current = Date.now() + COMPOSER_TRAY_FOLD_MS;
+    trayWasOpenRef.current = pendingOpen;
+  }, [pendingOpen]);
+  useEffect(() => {
+    if (!queuePanelOpen) {
+      setQueuePanelShown(false);
+      return;
+    }
+    const reduced = typeof window !== "undefined"
+      && typeof window.matchMedia === "function"
+      && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    // The hand-off: the steering commit lands while the tray is still open (pi's `queue_update`
+    // arrives before the wrapper's snapshot), and the fold follows a few frames later. Open the
+    // panel over an open, about-to-fold tray and its box rides three clocks — its own rise, the
+    // tray folding under it, the dock step at the fold's end. Let the fold be phase one and the
+    // panel's rise phase two: one band moves per moment. A tray that is closing already (the
+    // commits arrived in the other order) is measured from its own fold deadline; a closed,
+    // settled tray is no clock at all and the panel opens at once.
+    const trayFolding = Date.now() < trayFoldEndsAtRef.current;
+    const wait = reduced
+      ? 0
+      : pendingOpen
+        ? COMPOSER_TRAY_FOLD_MS
+        : trayFolding
+          ? Math.max(0, trayFoldEndsAtRef.current - Date.now())
+          : 0;
+    if (wait === 0) {
+      setQueuePanelShown(true);
+      return;
+    }
+    const timer = setTimeout(() => setQueuePanelShown(true), wait);
+    return () => clearTimeout(timer);
+    // `pendingOpen` is read at the commit that opens the panel — the hand-off's state at that
+    // instant — and re-running on every tray change would restart the wait (queueing a second
+    // prompt mid-rise would re-defer a panel that is already rising). One decision per open.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [queuePanelOpen]);
   // Send Later: the moment this box's Send will schedule for, in ms. `null` is the way
   // the composer always sent — now. It belongs to the box (the dock's card and the
   // editing row's card each arm their own), and it is one-shot: a scheduled send clears it,
@@ -2884,8 +2939,8 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
           />
         )}
         {/* Queued steering / follow-up messages (delivered by pi on upcoming turns) */}
-        <ComposerPrepareRow open={queuePanelOpen} className="composer-queue-prepare">
-          {queuePanelOpen && (
+        <ComposerPrepareRow open={queueBandOpen} className="composer-queue-prepare">
+          {queueBandOpen && (
             <div className="composer-queue-panel">
             <div className="composer-queue-header">
               <span className="composer-queue-count">

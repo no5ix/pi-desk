@@ -684,7 +684,23 @@ A row that mounts **with** the opening band rides the band's curve and takes no 
 the band's 220ms fade times the row's 200ms fade, plus the row's `translateY`, is the "2 phase" jitter
 the steer panel showed when `Send now` opened it. The gate cannot be a CSS rule toggled with the band:
 applying the `animation` property to an existing node starts it that frame, so the class must land
-with the row's mount and stay for its life. Pinned by `e2e/composer-queue-open.mjs`. The closing row
+with the row's mount and stay for its life. Pinned by `e2e/composer-queue-open.mjs`.
+
+The second half of the report was that the panel's appearance is jittery **in the page** while the
+tray's is smooth, and that it is a loading issue, not a pure animation one. It is: the hand-off
+lands in **two commits** (pi's `queue_update` grows the steering panel first, the wrapper's snapshot
+folds the tray ~40ms later), and the panel box is stacked in flow **above** the tray, so its edges
+rode three clocks at once — measured by `e2e/composer-queue-motion.mjs`: rise at 18px/frame, then a
+**sink** at 13px/frame as the tray folded under it, then a **12px one-frame step** the frame the
+closing ghost unmounts (the state-gated `-12px` dock margin flips off). The fix is the Task Progress
+decoupling applied here: **one band moves per moment**. The steering panel opens only after the tray
+fold settles (`COMPOSER_TRAY_FOLD_MS` = 320ms: clip 200 + band 220 + ghost 260 + commit lag, and
+gated when the tray is open at the steering commit — the hand-off order — as well as when it is
+already folding); the `-12px` margin flips on a `margin-bottom` transition over the band's own
+curve, never as a step. Reduced motion opens at once. Pinned by `e2e/composer-queue-motion.mjs`
+(frame-sampled box trajectories: no >24px one-frame step, no rise-then-sink reversal — a
+single-source rise peaks near 21px/frame) and the hand-off cases of
+`components/ChatInput.queue-band-animation.test.mjs`. The closing row
 is a ghost like the closing previews: `aria-hidden`, `pointer-events: none`, and **no controls** — a
 second "Send now" / "edit" / "delete" with the same accessible name would answer a click whose row
 the server already claimed, and would double every role query in `e2e/composer-outbox.mjs`, which is

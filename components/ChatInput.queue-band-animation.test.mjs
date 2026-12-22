@@ -45,6 +45,20 @@ test("the band's settle decides which rows animate, and the class lands at the r
   assert.match(outbox, /composer-outbox-row\$\{closing \? " is-leaving" : ""\}\$\{joining \? " is-joining" : ""\}/);
 });
 
+test("the Send now hand-off folds the tray before the panel opens, and the dock margin rides a curve", () => {
+  assert.match(chatInput, /const COMPOSER_TRAY_FOLD_MS = 320;/,
+    "the panel's rise is phase two: the tray's fold (clip, band, ghost, commit lag) is phase one");
+  assert.match(chatInput, /if \(trayWasOpenRef\.current && !pendingOpen\) trayFoldEndsAtRef\.current = Date\.now\(\) \+ COMPOSER_TRAY_FOLD_MS;/,
+    "a tray that starts folding is a deadline the panel respects");
+  assert.match(chatInput, /: pendingOpen\s*\?\s*COMPOSER_TRAY_FOLD_MS/,
+    "a tray open at the steering commit (pi's queue_update lands first, the snapshot ~40ms later) defers the panel: opening over a tray that is about to fold is the rise-then-sink");
+  assert.match(chatInput, /open=\{queueBandOpen\} className="composer-queue-prepare"/,
+    "the panel's band opens on the serialized flag, not the raw list length");
+  assert.match(css, /\.composer-outbox-prepare \{[\s\S]*?transition: margin-bottom var\(--dur-prepare-row\) var\(--ease-fold\);/,
+    "the -12px dock flips on the band's curve, never as a one-frame 12px step of the panel above");
+  assert.match(css, /\.composer-outbox-prepare \{ transition: none; \}/, "reduce takes the transition too");
+});
+
 test("the resting row carries no animation; only is-joining animates, reduce carries none", () => {
   const queueStart = css.search(/\.composer-queue-row \{\n  display: flex/);
   const queueRule = css.slice(queueStart, css.indexOf("@keyframes composer-queue-row-in"));
