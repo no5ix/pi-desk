@@ -4,27 +4,25 @@ import { useCallback, useEffect, useState } from "react";
 import { AppSelect } from "./AppSelect";
 import { ConfigButton } from "./SettingsUi";
 
-type Pattern = { value: string; source: "learned" | "manual" };
+type Pattern = { value: string };
 type ProjectOption = { id: string; label: string };
 type Settings = {
   enabled: boolean;
   contextThreshold: number;
-  learningDurationThresholdMs: number;
   currentProject: ProjectOption;
   projectOptions: ProjectOption[];
   projects: Record<string, { label: string; taskPatterns: Pattern[] }>;
 };
 
 /** The editable half of the settings as the fields show them, so a half-typed number stays on screen. */
-type Draft = { enabled: boolean; contextThreshold: string; learningMinutes: string };
-const draftOf = (s: { enabled: boolean; contextThreshold: number; learningDurationThresholdMs: number }): Draft => ({
+type Draft = { enabled: boolean; contextThreshold: string };
+const draftOf = (s: { enabled: boolean; contextThreshold: number }): Draft => ({
   enabled: s.enabled,
   contextThreshold: String(s.contextThreshold),
-  learningMinutes: String(s.learningDurationThresholdMs / 60000),
 });
 
 const samePatterns = (a: Pattern[], b: Pattern[]) =>
-  a.length === b.length && a.every((p, i) => p.value === b[i].value && p.source === b[i].source);
+  a.length === b.length && a.every((p, i) => p.value === b[i].value);
 
 /**
  * Settings › General › Automatic Compaction. Every field is held locally: nothing reaches
@@ -33,7 +31,7 @@ const samePatterns = (a: Pattern[], b: Pattern[]) =>
  */
 export function AutoCompactionSettingsSection({ cwd }: { cwd: string | null }) {
   const [settings, setSettings] = useState<Settings | null>(null);
-  const [draft, setDraft] = useState<Draft>(() => draftOf({ enabled: false, contextThreshold: 80, learningDurationThresholdMs: 300000 }));
+  const [draft, setDraft] = useState<Draft>(() => draftOf({ enabled: false, contextThreshold: 80 }));
   const [patternDrafts, setPatternDrafts] = useState<Record<string, Pattern[]>>({});
   const [selectedProject, setSelectedProject] = useState("");
   const [newPattern, setNewPattern] = useState("");
@@ -63,7 +61,6 @@ export function AutoCompactionSettingsSection({ cwd }: { cwd: string | null }) {
   const thresholdsDirty = settings !== null && (
     draft.enabled !== settings.enabled
     || Number(draft.contextThreshold.trim()) !== settings.contextThreshold
-    || Number(draft.learningMinutes.trim()) * 60000 !== settings.learningDurationThresholdMs
   );
   const patternsDirty = selectedProject !== "" && !samePatterns(patterns, savedPatterns);
   const dirty = thresholdsDirty || patternsDirty;
@@ -87,28 +84,18 @@ export function AutoCompactionSettingsSection({ cwd }: { cwd: string | null }) {
       setError("Context threshold must be a whole number from 1 to 100.");
       return;
     }
-    const learningMinutes = Number(draft.learningMinutes.trim());
-    if (!Number.isFinite(learningMinutes) || learningMinutes <= 0) {
-      setError("Learning duration threshold must be a positive number of minutes.");
-      return;
-    }
-    const learningDurationThresholdMs = Math.round(learningMinutes * 60000);
-    if (learningDurationThresholdMs < 1000) {
-      setError("Learning duration threshold is at least 1 second.");
-      return;
-    }
     setBusy(true);
     setError(null);
     setNote(null);
     try {
       let data: Settings | null = null;
       if (thresholdsDirty) {
-        data = await put({ enabled: draft.enabled, contextThreshold, learningDurationThresholdMs });
+        data = await put({ enabled: draft.enabled, contextThreshold });
       }
       if (patternsDirty) {
         data = await put({
           projectId: selectedProject,
-          taskPatterns: patterns.map((p) => ({ value: p.value.trim(), source: p.source })).filter((p) => p.value),
+          taskPatterns: patterns.map((p) => ({ value: p.value.trim() })).filter((p) => p.value),
         });
       }
       if (data) {
@@ -154,11 +141,10 @@ export function AutoCompactionSettingsSection({ cwd }: { cwd: string | null }) {
     <div className="settings-chat-options settings-auto-compaction-card">
       <div className="settings-chat-option settings-chats-field"><label htmlFor="auto-compact-enabled">Enable automatic compaction</label><AppSelect id="auto-compact-enabled" aria-label="Enable automatic compaction" className="settings-chats-control" value={draft.enabled ? "on" : "off"} disabled={!settings || busy} onValueChange={(v) => { setDraft((d) => ({ ...d, enabled: v === "on" })); setNote(null); }} options={[{value:"on",label:"Enabled"},{value:"off",label:"Disabled"}]} /></div>
       <div className="settings-chat-option settings-chats-field"><label htmlFor="auto-compact-context">Context threshold (%)</label><input id="auto-compact-context" className="settings-chats-control" type="number" min={1} max={100} value={draft.contextThreshold} disabled={!settings || busy} onChange={(e) => { setDraft((d) => ({ ...d, contextThreshold: e.target.value })); setNote(null); }} /></div>
-      <div className="settings-chat-option settings-chats-field"><label htmlFor="auto-compact-learning">Learning duration threshold (minutes)</label><input id="auto-compact-learning" className="settings-chats-control" type="number" min={1} step={0.5} value={draft.learningMinutes} disabled={!settings || busy} onChange={(e) => { setDraft((d) => ({ ...d, learningMinutes: e.target.value })); setNote(null); }} /></div>
       <div className="settings-chat-option settings-chats-field settings-auto-compaction-patterns"><label htmlFor="auto-compact-project">Project patterns</label><AppSelect id="auto-compact-project" aria-label="Project patterns" className="settings-chats-control" value={selectedProject} disabled={!settings || busy} onValueChange={setSelectedProject} options={(settings?.projectOptions ?? []).map((p) => ({value:p.id,label:p.label}))} /></div>
       <div className="settings-chat-option settings-chats-field">
-        {patterns.map((pattern, index) => <div key={`${pattern.value}:${index}`} className="settings-chat-pattern-row"><input className="settings-chats-control" aria-label="Task pattern" value={pattern.value} disabled={busy} onChange={(e) => setPatternAt(index, e.target.value)} /><span className="settings-chats-hint">{pattern.source === "learned" ? "Learned" : "Manual"}</span><button type="button" disabled={busy} onClick={() => setPatterns(patterns.filter((_, i) => i !== index))}>Remove</button></div>)}
-        <div className="settings-chat-pattern-row"><input className="settings-chats-control" aria-label="New task pattern" placeholder="e.g. npm run build" value={newPattern} disabled={!selectedProject || busy} onChange={(e)=>setNewPattern(e.target.value)} /><button type="button" disabled={!selectedProject || !newPattern.trim() || busy} onClick={()=>{setPatterns([...patterns,{value:newPattern.trim(),source:"manual"}]);setNewPattern("");}}>Add</button></div>
+        {patterns.map((pattern, index) => <div key={`${pattern.value}:${index}`} className="settings-chat-pattern-row"><input className="settings-chats-control" aria-label="Task pattern" value={pattern.value} disabled={busy} onChange={(e) => setPatternAt(index, e.target.value)} /><button type="button" disabled={busy} onClick={() => setPatterns(patterns.filter((_, i) => i !== index))}>Remove</button></div>)}
+        <div className="settings-chat-pattern-row"><input className="settings-chats-control" aria-label="New task pattern" placeholder="e.g. npm run build" value={newPattern} disabled={!selectedProject || busy} onChange={(e)=>setNewPattern(e.target.value)} /><button type="button" disabled={!selectedProject || !newPattern.trim() || busy} onClick={()=>{setPatterns([...patterns,{value:newPattern.trim()}]);setNewPattern("");}}>Add</button></div>
       </div>
       <div className="settings-auto-compaction-actions">
         <ConfigButton className="settings-option-action" variant="primary" disabled={!settings || busy || !dirty} onClick={() => void save()}>{busy ? "Saving…" : "Save"}</ConfigButton>

@@ -74,7 +74,10 @@ export function noteBackgroundTaskSettlement(input: {
   const previous = current.counts.get(input.sessionId);
   current.counts.set(input.sessionId, { running: input.running, settled: input.settled });
   if (!previous) return;
-  if (input.running < previous.running && input.settled > previous.settled) {
+  // Settled counts are cumulative. A task may start while another finishes inside one
+  // coalesced update, leaving the running count unchanged or higher. Growth in the
+  // settled total is sufficient evidence of at least one completion.
+  if (input.settled > previous.settled) {
     current.settledAt.set(input.sessionId, at);
   }
 }

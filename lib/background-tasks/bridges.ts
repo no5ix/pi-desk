@@ -347,6 +347,14 @@ async function readBackgroundTaskCountsFreshOnce(sessionId: string): Promise<num
       cwd: bridge.cwd,
     });
     noteSupervisedBackgroundTasks(sessionId, result.counts.running);
+    // A fresh registry snapshot can recover a completion whose change frame was missed.
+    // Feed the same cumulative settled count used by the live change-frame path.
+    noteBackgroundTaskSettlement({
+      sessionId,
+      running: result.counts.running,
+      settled: result.counts.completed + result.counts.failed + result.counts.killed,
+      at: observedAt,
+    });
     return result.counts.running;
   } catch {
     return null;

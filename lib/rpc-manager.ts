@@ -42,7 +42,7 @@ import type { SupervisorEvaluatorSettle } from "./supervisor-evaluator-run.ts";
 import { conversationSupervisorEnabled } from "./session-ui-state-shared";
 import { readSessionUiState } from "./session-ui-state";
 import { backgroundTasksRunningCount, listBackgroundTasksRunning } from "./background-tasks/running-index";
-import { matchesTaskPattern, readAutoCompactionConfig, recordLearnedTaskPattern, resolveAutoCompactionProjectId } from "./auto-compaction";
+import { matchesTaskPattern, readAutoCompactionConfig, resolveAutoCompactionProjectId } from "./auto-compaction";
 import {
   agentRunPhase,
   decideAgentRunStall,
@@ -724,9 +724,8 @@ export class AgentSessionWrapper {
   private activeToolEvents = new Map<string, AgentEvent>();
   private autoCompactionInProgress = false;
   private autoCompactionAbortController: AbortController | null = null;
-  private autoCompactionForegroundStarts = new Map<string, { command: string; name: string; startedAt: number }>();
+  private autoCompactionForegroundStarts = new Map<string, { command: string; name: string }>();
   private autoCompactionBackgroundTasks = new Map<string, { command: string; name: string; startTime: number }>();
-  private autoCompactionSeenBackgroundTasks = new Set<string>();
   private pendingUiResponses = new Map<string, PendingUiResponse>();
   private pendingUiRequests = new Map<string, AgentEvent>();
   private activeCustomUis = new Map<string, ActiveCustomUi>();
@@ -1881,12 +1880,10 @@ export class AgentSessionWrapper {
       this.activeToolEvents.set(toolCallId, event);
       if (event.type === "tool_execution_start") {
         const args = event.args as { command?: unknown } | undefined;
-        if (typeof args?.command === "string" && args.command.trim()) this.autoCompactionForegroundStarts.set(toolCallId, { command: args.command, name: typeof event.toolName === "string" ? event.toolName : "", startedAt: Date.now() });
+        if (typeof args?.command === "string" && args.command.trim()) this.autoCompactionForegroundStarts.set(toolCallId, { command: args.command, name: typeof event.toolName === "string" ? event.toolName : "" });
       }
     } else if (event.type === "tool_execution_end") {
-      const started = this.autoCompactionForegroundStarts.get(toolCallId);
       this.autoCompactionForegroundStarts.delete(toolCallId);
-      if (started) recordLearnedTaskPattern(this.cwd, started.command, Date.now() - started.startedAt);
       this.activeToolEvents.delete(toolCallId);
       const nestedPrefix = `${toolCallId}/`;
       for (const id of this.activeToolEvents.keys()) {
@@ -1997,18 +1994,51 @@ export class AgentSessionWrapper {
 
     // The task may finish while the summarization request is in flight. In that
     // case, discard the summary rather than changing context during a new model turn.
-    const taskStillRunning = (): boolean => {
+    const taskStillRunning = async (): Promise<boolean> => {
       const foregroundStillRunning = [...this.autoCompactionForegroundStarts.values()].some((task) =>
-        options.matchesTask(task.command, task.name),
-      );
-      const backgroundStillRunning = [...this.autoCompactionBackgroundTasks.values()].some((task) =>
         options.matchesTask(task.command, task.name),
       );
       // A stale background-task snapshot must not authorize a commit after the
       // agent has resumed model generation. Foreground waits are the only safe
       // streaming window.
       if (this.inner.isStreaming && !foregroundStillRunning) return false;
-      return foregroundStillRunning || backgroundStillRunning;
+      if (foregroundStillRunning) return true;
+
+      // The event-driven map is only a trigger/cache. A completion frame can be
+      // delayed while summarization is in flight, so re-read the extension's
+      // registry immediately before committing the summary. Fail closed if the
+      // bridge disappears, the activation changes, pagination is inconsistent,
+      // or the host cannot provide a complete snapshot.
+      const bridge = getBackgroundTasksBridge(this.sessionId);
+      if (!bridge || !bridge.client.getState().ready) return false;
+      let cursor: string | undefined;
+      let activationId: string | null = null;
+      let revision: number | null = null;
+      let matchingTaskFound = false;
+      for (let page = 0; page < 5; page += 1) {
+        if (getBackgroundTasksBridge(this.sessionId) !== bridge) return false;
+        const result = await bridge.client.list(cursor ? { cursor, limit: 50 } : { limit: 50 });
+        if (getBackgroundTasksBridge(this.sessionId) !== bridge) return false;
+        if (activationId === null) {
+          activationId = result.activationId;
+          revision = result.revision;
+        } else if (result.activationId !== activationId || result.revision !== revision) {
+          return false;
+        }
+        if (result.tasks.some((view) =>
+          view.kind === "shell" &&
+          view.task.isAgent !== true &&
+          view.task.status === "running" &&
+          options.matchesTask(view.task.command, view.task.name ?? ""),
+        )) {
+          matchingTaskFound = true;
+        }
+        cursor = result.nextCursor ?? undefined;
+        if (!cursor) return matchingTaskFound;
+      }
+      // A truncated registry is not proof that no matching task exists, nor a
+      // complete snapshot on which it is safe to commit.
+      return false;
     };
 
     const signal = options.signal;
@@ -2086,7 +2116,7 @@ export class AgentSessionWrapper {
       this.sessionId,
     );
     signal.throwIfAborted();
-    if (!summary.summary.trim() || !taskStillRunning()) return;
+    if (!summary.summary.trim() || !(await taskStillRunning())) return;
 
     const entryId = session.sessionManager.appendCompaction(
       summary.summary,
@@ -2128,11 +2158,6 @@ export class AgentSessionWrapper {
         const command = typeof task.command === "string" ? task.command : "";
         const name = typeof task.name === "string" ? task.name : "";
         if (task.status === "running") running.set(task.id, { command, name, startTime: task.startTime });
-        else if (!this.autoCompactionSeenBackgroundTasks.has(task.id)) {
-          this.autoCompactionSeenBackgroundTasks.add(task.id);
-          const duration = Number.isFinite(task.endTime) && Number.isFinite(task.startTime) ? Number(task.endTime) - task.startTime : 0;
-          if (duration > 0 && command) recordLearnedTaskPattern(this.cwd, command, duration);
-        }
       }
       this.autoCompactionBackgroundTasks = running;
       this.checkAutomaticIdleCompaction();
