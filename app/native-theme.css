@@ -17915,13 +17915,16 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
    panels live in this one card, so the measure never moves under the reader's tap — the switch
    reads as the content sliding, not as a card being swapped. */
 .task-progress-mode {
-  --tab-plate: color-mix(in srgb, var(--text) var(--tab-plate-strength), transparent);
+  --task-progress-mode-bg: #d8d8d8;
   --tab-plate-hover: color-mix(in srgb, var(--text) var(--tab-plate-strength-hover), transparent);
   --task-progress-mode-h: 24px;
   --task-progress-mode-radius: 5px;
   display: inline-flex;
   flex: 0 0 auto;
   align-items: center;
+}
+html.dark .task-progress-mode {
+  --task-progress-mode-bg: #2b2b2d;
 }
 /* A thumb-sized strip on touch, as the file list's takes on the same switch. */
 @media (pointer: coarse) {
@@ -17940,7 +17943,7 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
   border: 0;
   border-radius: 0;
   padding: 0;
-  background: var(--tab-plate);
+  background: var(--task-progress-mode-bg);
   color: var(--text-muted);
   cursor: pointer;
   transition: background var(--dur-fast) var(--ease-native), color var(--dur-fast) var(--ease-native), box-shadow var(--dur-fast) var(--ease-native);
@@ -17959,11 +17962,9 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
   background: var(--tab-plate-hover);
   color: var(--text);
 }
-/* The lit panel is the raised plate, the ink and the shadow — the switch's answer, never an
-   outline, as the file list's lit segment. */
+/* The active panel changes nothing but its ink: the plate stays the segment's own
+   background, and only the text deepens to `--text` (ask 2026-02). */
 .task-progress-mode-button.is-active {
-  background: var(--segment-selected);
-  box-shadow: var(--shadow-control);
   color: var(--text);
 }
 .task-progress-mode-button:focus-visible {
