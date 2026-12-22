@@ -170,6 +170,7 @@ async function launchSessionExecutor(socket, message, connection) {
     foreignRoots: Array.isArray(raw.foreignRoots) ? raw.foreignRoots : [],
     scratch: canonicalScratchRoot,
     protectedWriteRoots: [
+      socketPath,
       canonicalChildProfileDir,
       canonicalGitHookDir,
       path.join(canonicalScratchRoot, "delegate-agent"),
