@@ -22,7 +22,7 @@ function sendStdin(chunk) {
 function endStdin() { if (stdinEnded) return; stdinEnded = true; send({ type: "stdin-end" }); }
 socket.setEncoding("utf8");
 socket.once("connect", () => {
-  connected = true; send({ type: "git-transport", token, sessionCapability, args, cwd: process.cwd() });
+  connected = true; send({ type: "git-transport", sessionCapability, args, cwd: process.cwd() });
   process.stdin.on("data", sendStdin); process.stdin.once("end", endStdin); process.stdin.resume();
 });
 socket.on("data", (chunk) => {
