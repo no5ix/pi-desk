@@ -267,6 +267,7 @@ async function launchSessionExecutor(socket, message, connection) {
         PI_DESK_GIT_COMMAND_SCRIPT: GIT_COMMAND_SCRIPT,
         PI_DESK_GIT_COMMAND_SHIM_DIR: BIN_DIR,
         PI_DESK_GIT_COMMAND_NODE: process.execPath,
+        PI_DESK_SESSION_SANDBOX_ACTIVE: "1",
       },
       detached: true,
       shell: false,
@@ -759,6 +760,7 @@ function safeEnvironment(input, cwd, configuredInput) {
   output.PWD = cwd;
   output.PI_RUNTIME_CWD = cwd;
   output.PI_DESK_SANDBOX_SCRATCH = scratch;
+  output.PI_DESK_SESSION_SANDBOX_ACTIVE = "1";
   delete output.PI_DESK_CHILD_LAUNCH_SOCKET;
   delete output.PI_DESK_CHILD_LAUNCH_TOKEN;
   delete output.PI_DESK_SANDBOX_AGENT_DIR;
