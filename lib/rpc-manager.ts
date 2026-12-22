@@ -3447,6 +3447,22 @@ export class AgentSessionWrapper {
           // Not at acceptance: pi accepts a command that awaits a run of its own after that
           // run settled, and the run's Stop must still keep its push and chime away.
           if (!streamingBehavior) this.lastRunAborted = false;
+          // pi's auto-compaction runs inside prompt()'s _prepareRun, and the SDK fires the
+          // "started" preflight only when the summarization ends: a context-full session's send
+          // hangs this POST for the whole compaction (minutes), the runtime request gives up at
+          // 120 s, the composer restores a prompt that lands all the same, and resending
+          // duplicates it. A compaction that starts while this send waits accepts it early as
+          // queued: the POST answers at once, the composer's bubble stays, and the delivered row
+          // replaces it when the run starts after the compaction.
+          let watchCompactionStart: (() => void) | undefined;
+          if (!streamingBehavior) {
+            watchCompactionStart = this.inner.subscribe((event) => {
+              if (event.type === "compaction_start" && !preflightSettled) {
+                parked = true;
+                acceptPreflight();
+              }
+            });
+          }
           let prompt: Promise<void>;
           try {
             prompt = this.inner.prompt(command.message as string, {
@@ -3516,7 +3532,11 @@ export class AgentSessionWrapper {
             );
           });
 
-          await preflight;
+          try {
+            await preflight;
+          } finally {
+            watchCompactionStart?.();
+          }
           return parked ? { queued: true } : null;
         } finally {
           releaseAdmission();
