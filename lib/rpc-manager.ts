@@ -1994,18 +1994,51 @@ export class AgentSessionWrapper {
 
     // The task may finish while the summarization request is in flight. In that
     // case, discard the summary rather than changing context during a new model turn.
-    const taskStillRunning = (): boolean => {
+    const taskStillRunning = async (): Promise<boolean> => {
       const foregroundStillRunning = [...this.autoCompactionForegroundStarts.values()].some((task) =>
-        options.matchesTask(task.command, task.name),
-      );
-      const backgroundStillRunning = [...this.autoCompactionBackgroundTasks.values()].some((task) =>
         options.matchesTask(task.command, task.name),
       );
       // A stale background-task snapshot must not authorize a commit after the
       // agent has resumed model generation. Foreground waits are the only safe
       // streaming window.
       if (this.inner.isStreaming && !foregroundStillRunning) return false;
-      return foregroundStillRunning || backgroundStillRunning;
+      if (foregroundStillRunning) return true;
+
+      // The event-driven map is only a trigger/cache. A completion frame can be
+      // delayed while summarization is in flight, so re-read the extension's
+      // registry immediately before committing the summary. Fail closed if the
+      // bridge disappears, the activation changes, pagination is inconsistent,
+      // or the host cannot provide a complete snapshot.
+      const bridge = getBackgroundTasksBridge(this.sessionId);
+      if (!bridge || !bridge.client.getState().ready) return false;
+      let cursor: string | undefined;
+      let activationId: string | null = null;
+      let revision: number | null = null;
+      let matchingTaskFound = false;
+      for (let page = 0; page < 5; page += 1) {
+        if (getBackgroundTasksBridge(this.sessionId) !== bridge) return false;
+        const result = await bridge.client.list(cursor ? { cursor, limit: 50 } : { limit: 50 });
+        if (getBackgroundTasksBridge(this.sessionId) !== bridge) return false;
+        if (activationId === null) {
+          activationId = result.activationId;
+          revision = result.revision;
+        } else if (result.activationId !== activationId || result.revision !== revision) {
+          return false;
+        }
+        if (result.tasks.some((view) =>
+          view.kind === "shell" &&
+          view.task.isAgent !== true &&
+          view.task.status === "running" &&
+          options.matchesTask(view.task.command, view.task.name ?? ""),
+        )) {
+          matchingTaskFound = true;
+        }
+        cursor = result.nextCursor ?? undefined;
+        if (!cursor) return matchingTaskFound;
+      }
+      // A truncated registry is not proof that no matching task exists, nor a
+      // complete snapshot on which it is safe to commit.
+      return false;
     };
 
     const signal = options.signal;
@@ -2083,7 +2116,7 @@ export class AgentSessionWrapper {
       this.sessionId,
     );
     signal.throwIfAborted();
-    if (!summary.summary.trim() || !taskStillRunning()) return;
+    if (!summary.summary.trim() || !(await taskStillRunning())) return;
 
     const entryId = session.sessionManager.appendCompaction(
       summary.summary,
