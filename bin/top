@@ -1,0 +1,19 @@
+#!/bin/sh
+# PATH shim: "top ..." in a strict Pi Desk session.
+#
+# /usr/bin/top carries a private entitlement (com.apple.system-task-ports.read)
+# and macOS refuses execve of entitlement-gated binaries from ANY sandboxed
+# process: inside the session's Seatbelt container the exec is EPERM at the
+# platform layer, and no Seatbelt rule can widen it. The read-only inspection
+# runs on the host side of the existing per-session broker: same socket, same
+# bearer token, one command per connection, a fixed binary, and a strict
+# read-only argument grammar (lib/sandbox/inspect-command-policy.mjs) -
+# file-writing (-O), daemon, and process-attaching (-watch) flags are refused.
+#
+# Without a session broker (non-strict session) the real binary is exec'd
+# directly and the OS decides, exactly like an unsandboxed terminal.
+self_dir=$(CDPATH= cd -- "$(dirname -- "$0")" 2>/dev/null && pwd)
+if [ -z "$PI_DESK_GIT_COMMAND_NODE" ] || [ -z "$PI_DESK_GIT_COMMAND_SOCKET" ] || [ ! -f "$self_dir/inspect-command.mjs" ]; then
+  exec /usr/bin/top "$@"
+fi
+exec "$PI_DESK_GIT_COMMAND_NODE" "$self_dir/inspect-command.mjs" top "$@"
