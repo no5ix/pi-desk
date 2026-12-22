@@ -18,7 +18,7 @@ A session workspace can be nested beneath another session's workspace. The Seatb
 - Generic runtime integrations do not inherit a session profile. MCP stdio servers are launched directly by the runtime; plugins and in-process extensions run in the runtime address space; browser automation and integration helpers retain normal host access.
 - Runtime integrations are trusted code. They can access files and credentials available to the macOS account. Do not configure an untrusted MCP server, plugin, or browser helper and expect Seatbelt to contain it.
 - This applies to integrations launched by the shared runtime. macOS Seatbelt restrictions are inherited and cannot be relaxed: if a session-owned command or nested Pi child launches its own helper, that descendant remains under the owning session profile. Global MCP/plugin/browser services should therefore be hosted by the shared runtime.
-- Ordinary project files and other sessions' workspaces remain readable unless an explicit read-deny rule applies. This is write isolation, not project confidentiality.
+- Ordinary project files and other sessions' workspaces remain readable unless an explicit read-deny rule applies; persistent task artifact contents are private to their owning session. This is not general project confidentiality.
 - Network access is unrestricted. Data that a session can read, or a trusted runtime integration can access, may be transmitted externally.
 - Read-only evaluator and chat restrictions are application/tool policy, not separate OS security principals.
 - The trusted launcher, session registry, Git broker, and host-side credential broker are part of the trusted computing base.
