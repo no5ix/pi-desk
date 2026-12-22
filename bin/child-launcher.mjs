@@ -12,7 +12,7 @@
  * profile. Requests cannot supply a profile, shell mode, or alternate root.
  */
 import { spawn, execFile } from "node:child_process";
-import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, copyFileSync, constants as fsConstants, existsSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import path from "node:path";
@@ -35,6 +35,9 @@ import { isSafeSessionId } from "../lib/sandbox/session-protocol.mjs";
 import { cleanupStaleSessionGitSockets } from "../lib/sandbox/git-socket-cleanup.mjs";
 import { checkProfileSyntax, readBrokerSnapshotParts, materializeBrokerSnapshotFiles } from "../lib/sandbox/launch.mjs";
 import { canonicalPath } from "../lib/sandbox/core.mjs";
+
+const GIT_TRANSPORT_SOURCE_PATH = path.join(path.dirname(fileURLToPath(import.meta.url)), "git-transport.mjs");
+let gitTransportScriptPath = GIT_TRANSPORT_SOURCE_PATH;
 
 const [socketPath, workerPidText, childProfileDir, childProfilePathArg, gitHookDirArg, scratchRootArg] = process.argv.slice(2);
 const workerPid = Number(workerPidText);
@@ -72,6 +75,17 @@ try {
   const hookDirStat = statSync(canonicalGitHookDir);
   const hookStat = statSync(path.join(canonicalGitHookDir, "pre-push"));
   if (canonicalGitHookDir !== requestedHookDir || !hookDirStat.isDirectory() || (hookDirStat.mode & 0o077) !== 0 || (typeof process.getuid === "function" && hookDirStat.uid !== process.getuid()) || !hookStat.isFile() || (hookStat.mode & 0o222) !== 0 || (typeof process.getuid === "function" && hookStat.uid !== process.getuid())) throw new Error("Git hook directory ownership or permissions are invalid");
+  // Git transport runs with a session capability and access to the trusted
+  // launcher socket. Snapshot the script into the host-owned hook directory so
+  // a writable project checkout cannot replace code that receives that capability.
+  const trustedTransportPath = path.join(canonicalGitHookDir, "git-transport.mjs");
+  copyFileSync(GIT_TRANSPORT_SOURCE_PATH, trustedTransportPath, fsConstants.COPYFILE_EXCL);
+  chmodSync(trustedTransportPath, 0o400);
+  const transportStat = statSync(trustedTransportPath);
+  if (!transportStat.isFile() || (transportStat.mode & 0o222) !== 0 || (typeof process.getuid === "function" && transportStat.uid !== process.getuid())) {
+    throw new Error("Git transport snapshot ownership or permissions are invalid");
+  }
+  gitTransportScriptPath = trustedTransportPath;
 } catch {
   process.stderr.write("pi-desk child launcher: host-only profile directory is unavailable\n");
   process.exit(70);
@@ -216,6 +230,8 @@ async function launchSessionExecutor(socket, message, connection) {
       gitShimPath: path.join(BIN_DIR, "git"),
       gitBinaryPaths,
       gitSocketPath,
+      gitTransportScriptPath,
+      gitTransportScriptRoot: canonicalGitHookDir,
     });
     writeFileSync(profilePath, profileText, { encoding: "utf8", mode: 0o400, flag: "wx" });
     checkProfileSyntax(profilePath);
@@ -480,7 +496,7 @@ async function launchSessionGitCommand(socket, message, connection, session) {
     GIT_EDITOR: "true",
     GIT_SEQUENCE_EDITOR: "true",
     GIT_MERGE_AUTOEDIT: "no",
-    GIT_SSH_COMMAND: "'" + process.execPath.replace(/'/g, "'\\''") + "' '" + path.join(BIN_DIR, "git-transport.mjs").replace(/'/g, "'\\''") + "'",
+    GIT_SSH_COMMAND: "'" + process.execPath.replace(/'/g, "'\\''") + "' '" + gitTransportScriptPath.replace(/'/g, "'\\''") + "'",
     GIT_SSH_VARIANT: "ssh",
     PI_DESK_GIT_TRANSPORT_SOCKET: socketPath,
     PI_DESK_GIT_TRANSPORT_TOKEN: token,
