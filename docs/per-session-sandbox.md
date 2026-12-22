@@ -31,7 +31,7 @@ Every executor receives a private HOME/temporary area under the host-owned scrat
 
 ## Git and process lifecycle
 
-Session Git operations remain host-mediated. The launcher validates each request against the owning session capability and roots, applies the fixed Git command policy, and uses the session-scoped Git transport capability. Git push policy hooks remain host-created and immutable to the session. OS-gated inspection commands such as ps and top are also mediated by the launcher with a fixed read-only argument grammar.
+Session Git operations remain host-mediated. The launcher validates each request against the owning session capability and roots, applies the fixed Git command policy, and uses the session-scoped Git transport capability. Git push policy hooks remain host-created and immutable to the session. The Git command and hook environment never receives the global launcher token; the SSH relay accepts only the owning session capability, validates the working directory and GitHub SSH argument grammar, and uses a read-only transport-script snapshot from the protected host Git-hook directory. OS-gated inspection commands such as ps and top are also mediated by the launcher with a fixed read-only argument grammar.
 
 The launcher tracks session executors and their descendants. Releasing a session, changing its policy, or retiring an overlapping profile closes the executor lease and terminates its process tree. Generic runtime integration processes are managed by their owning runtime integration and are not enrolled in the session executor lifecycle.
 
