@@ -15259,6 +15259,10 @@ html.native-desktop :is(
 .composer-plus-page-head--model .composer-plus-back {
   position: static;
   flex: 0 0 auto;
+  /* The back button also carries `.composer-menu-row`, whose `width: 100%` made this
+     in-flow, unshrinkable item devour the whole head and collapse the filter beside it
+     to zero width. The glyph and the page name size it; the filter takes the rest. */
+  width: auto;
 }
 .composer-plus-model-filter {
   display: flex;
