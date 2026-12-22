@@ -458,6 +458,7 @@ async function launchSessionExecutor(socket, message, connection) {
     retireRecord();
     try { unlinkSync(profilePath); } catch {}
     try { unlinkSync(gitProfilePath); } catch {}
+    try { unlinkSync(transportProfilePath); } catch {}
     if (existsSync(execSocket)) { try { unlinkSync(execSocket); } catch {} }
   });
 }
