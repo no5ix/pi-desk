@@ -1,19 +1,19 @@
 import { configureHttpDispatcher, readHttpIdleTimeoutMs } from "@/lib/http-dispatcher";
 import { initializeNetworkProxy } from "@/lib/network-proxy";
 import { closeAllAgentEventStreams } from "@/lib/agent-event-stream";
-import { importLegacyCwdConfigOnce } from "@/lib/pi-desk-config/store.ts";
+import { importAgentDirConfigOnce } from "@/lib/pi-desk-config/store.ts";
 import { startScheduledTaskBridge } from "@/lib/scheduled-tasks/runtime-bridge";
 import { restartRelayFromConfig } from "@/lib/relay/runtime";
 import { applyCodemodeWorkerDefault } from "@/lib/codemode-workers";
 import { startServerMemorySampler } from "@/lib/server-memory";
 
 export function registerNodeInstrumentation(): void {
-  // One-way import of the pre-agentDir `pi-desk-conf.json` (it used to live at this
-  // process's cwd). Runs here, before any consumer reads settings, and never from a
-  // plain read - see lib/pi-desk-config/store.ts. It never throws.
-  const cwdConfigImport = importLegacyCwdConfigOnce();
-  if (cwdConfigImport.imported) {
-    console.info("[pi-desk-config] imported the legacy cwd pi-desk-conf.json into the agentDir location");
+  // One-way import of the brief agentDir `pi-desk-conf.json` experiment (the config is
+  // repo-root-tracked config, see lib/pi-desk-config/store.ts). Runs here, before any
+  // consumer reads settings, and never from a plain read. It never throws.
+  const agentDirConfigImport = importAgentDirConfigOnce();
+  if (agentDirConfigImport.imported) {
+    console.info("[pi-desk-config] imported the agentDir pi-desk-conf.json copy back into the repo-root file");
   }
 
   // Meter the process from the start. The server holds a loaded session's whole

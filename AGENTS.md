@@ -296,7 +296,7 @@ lib/
   html-preview.ts      inline HTML/SVG/React preview detection, sandbox, srcdoc bootstrap, React document
   preview-runtime.ts   loads public/preview-runtime/ (bundled React, Sucrase, Tailwind) for React previews
   app-prefs.ts         APP_PREF_KEYS + typed localStorage accessors (SSR/private-mode safe)
-  pi-desk-config/store.ts  the canonical pi-desk-conf.json (user-adjustable preferences): default path <agentDir>/pi-web/ (the cwd fallback died with EPERM under the strict sandbox), cross-process lock, startup-only legacy cwd import (see settings-ui.md)
+  pi-desk-config/store.ts  the canonical pi-desk-conf.json (user-adjustable preferences): repo-root tracked config on purpose (local-model preferences, no secrets), cross-process lock, startup-only import of the brief agentDir copy back (see settings-ui.md)
   desktop-connection.ts useDesktopConnection() — local server health probe for the reconnect banner
   desktop-native.ts    native dialogs, open/reveal path, external links, save/import, window lifecycle
   desktop-notify.ts    native completion notifications (skipped while the window is focused)
@@ -459,6 +459,7 @@ Fork notes:
 
 ### Hard rules
 Each one undid a real regression; the linked note has the reasoning.
+- **`pi-desk-conf.json` stays tracked repo-root config; never move it, never put a secret in it.** The owner runs local AI models only, so the file is versioned beside the code and sessions read and write it (`git status` shows preference edits as ordinary config diffs). Never relocate it to a private directory and never store credentials in it. The strict-sandbox runtime worker has **no project-root write allowance** (launch.mjs SECURITY BOUNDARY: project writes go through per-session executors), so every `updatePiDeskConfigSync` writer must stay a web-process API route — a runtime-side writer dies with `EPERM: ... pi-desk-conf.json.lock`, and one unguarded such write (the retired auto-compaction learning hook) ended a live agent run. Runtime code reads the config freely; it never writes. Pinned by `lib/pi-desk-config/store.test.mjs`. ([settings-ui](docs/agents/settings-ui.md))
 - Never stage a file the task did not touch; never push `main`.
   Section 6 of the notes above is the rule: commit the verified
   work and `git push -u origin <branch>` after every pass.
