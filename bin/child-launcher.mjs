@@ -499,7 +499,6 @@ async function launchSessionGitCommand(socket, message, connection, session) {
     GIT_SSH_COMMAND: "'" + process.execPath.replace(/'/g, "'\\''") + "' '" + gitTransportScriptPath.replace(/'/g, "'\\''") + "'",
     GIT_SSH_VARIANT: "ssh",
     PI_DESK_GIT_TRANSPORT_SOCKET: socketPath,
-    PI_DESK_GIT_TRANSPORT_TOKEN: token,
     // The transport shim runs only as a child of this session's host-side Git
     // command. Bind its launcher request to the same registered session rather
     // than the runtime's startup-time project-root ceiling.
@@ -1058,7 +1057,7 @@ function handle(socket, gitSession = null) {
           launchInspectCommand(socket, message, connection, gitSession);
           continue;
         }
-        if (!authorizeToken(message.token)) {
+        if (message.type !== "git-transport" && !authorizeToken(message.token)) {
           writeFrame(socket, { type: "error", message: "unauthorized child-launch request" });
           socket.end();
           return;
