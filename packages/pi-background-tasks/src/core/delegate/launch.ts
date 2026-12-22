@@ -348,8 +348,8 @@ export function delegateChildEnv(
   input: DelegateChildEnvInput,
   env: NodeJS.ProcessEnv = process.env,
 ): NodeJS.ProcessEnv {
-  if (env.PI_DESK_SANDBOX === 'strict') {
-    throw new Error('Pi Desk strict sandbox does not launch delegated Pi children: they require a credential-bearing agent directory that cannot yet be isolated from their shell tools.');
+  if (env.PI_DESK_SESSION_SANDBOX_ACTIVE === '1') {
+    throw new Error('Pi Desk per-session Seatbelt does not launch delegated Pi children yet: their credential-bearing agent directory cannot be isolated from their shell tools.');
   }
   const out: NodeJS.ProcessEnv = { ...env };
   for (const key of DELEGATE_REMOVED_ENV_KEYS) Reflect.deleteProperty(out, key);
