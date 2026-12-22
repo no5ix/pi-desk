@@ -315,3 +315,30 @@ test('a repeated identical extension status changes nothing', () => {
   h.run({ method: 'setStatus', statusKey: 'task' });
   assert.equal(statuses, cleared, 'clearing a key that is not there changes nothing');
 });
+test('recall hands the queued texts back to the composer with their images', async () => {
+  const restores = [];
+  const { run } = callback('handleRecallQueue', {
+    sendAgentCommand: async (sid, body) => {
+      assert.equal(body.type, 'clear_queue');
+      return { steering: ['look at this'], followUp: [], images: [{ data: 'aGVsbG8=', mimeType: 'image/png' }] };
+    },
+    restoreSubmission: (...args) => restores.push(args),
+  });
+  await run();
+  assert.equal(restores.length, 1);
+  assert.equal(restores[0][0], 'look at this');
+  // The recalled steer returns whole: its image rides with its text into the composer's draft key.
+  assert.equal(restores[0][1][0].data, 'aGVsbG8=');
+  assert.equal(restores[0][1][0].mimeType, 'image/png');
+  assert.equal(restores[0][1][0].previewUrl, 'data:image/png;base64,aGVsbG8=');
+  assert.equal(restores[0][2], 'session-a');
+});
+test('an empty recall restores nothing', async () => {
+  const restores = [];
+  const { run } = callback('handleRecallQueue', {
+    sendAgentCommand: async () => null,
+    restoreSubmission: (...args) => restores.push(args),
+  });
+  await run();
+  assert.equal(restores.length, 0);
+});

@@ -1,4 +1,4 @@
-import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
+import type { AgentMessage as PiAgentMessage, ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { compact as compactSession, estimateTokens, createAgentSessionFromServices, createAgentSessionServices, getAgentDir, initTheme, SessionManager, SettingsManager, Theme, createEventBus, type EventBus, type ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { providerHeadersToRecord } from "@earendil-works/pi-ai/utils/headers";
 import { KeybindingsManager as TuiKeybindingsManager, TUI_KEYBINDINGS } from "@earendil-works/pi-tui";
@@ -2507,6 +2507,33 @@ export class AgentSessionWrapper {
   }
 
   /**
+   * pi's `clearQueue()` answers texts only: the images of a queued steer/follow-up ride the
+   * messages in the agent's own queues, and its clear drops those messages. Read the image blocks
+   * off them **before** the clear, so Recall hands the composer the prompt whole, attachments
+   * included — the SDK keeps the pair in sync (`_queueSteer`/`_queueFollowUp` push both sides).
+   * The queues are private on the SDK's `Agent` (and a structural type cannot name a private
+   * member), so they are read through a cast, like the wrapper's other private SDK reads.
+   */
+  private queuedQueueImages(): Array<{ data: string; mimeType: string }> {
+    const agent = this.inner.agent as unknown as {
+      steeringQueue?: { readonly messages: readonly PiAgentMessage[] };
+      followUpQueue?: { readonly messages: readonly PiAgentMessage[] };
+    } | undefined;
+    const images: Array<{ data: string; mimeType: string }> = [];
+    for (const queue of [agent?.steeringQueue, agent?.followUpQueue]) {
+      for (const message of queue?.messages ?? []) {
+        // Only the reader's queued prompts pair with the texts `clearQueue()` returns; a custom
+        // message steered into the run has no composer row to return to.
+        if (message.role !== "user" || typeof message.content === "string") continue;
+        for (const block of message.content) {
+          if (block.type === "image") images.push({ data: block.data, mimeType: block.mimeType });
+        }
+      }
+    }
+    return images;
+  }
+
+  /**
    * Take every parked prompt back (Recall, Stop), those a flush has not handed to
    * the SDK yet included: their admissions settle, the texts and images return to
    * the composer.
@@ -3759,13 +3786,20 @@ export class AgentSessionWrapper {
         // Full clear only: pi has no single-item dequeue, and clear+requeue
         // races against the agent loop pulling messages mid-flight. Prompts
         // parked during compaction come back too, as the TUI's clearAllQueues().
+        // pi's clearQueue answers texts only and its clear drops the queued
+        // messages with their images, so the images are read off the agent's
+        // queues first: a "Send now"'d steer with a picture recalls whole.
+        const queueImages = this.queuedQueueImages();
         const cleared = this.inner.clearQueue();
-        if (this.parkedDuringCompaction.length === 0) return cleared;
+        if (this.parkedDuringCompaction.length === 0) {
+          return queueImages.length ? { ...cleared, images: queueImages } : cleared;
+        }
         const recalled = this.recallParkedPrompts();
+        const images = [...queueImages, ...(recalled.images ?? [])];
         return {
           steering: [...cleared.steering, ...recalled.steering],
           followUp: [...cleared.followUp, ...recalled.followUp],
-          ...(recalled.images ? { images: recalled.images } : {}),
+          ...(images.length ? { images } : {}),
         };
       }
 

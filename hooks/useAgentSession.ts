@@ -4194,19 +4194,30 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     const sid = sessionIdRef.current;
     if (!sid) return;
     try {
-      const result = await sendAgentCommand<{ steering?: string[]; followUp?: string[] }>(sid, { type: "clear_queue" });
+      const result = await sendAgentCommand<{
+        steering?: string[];
+        followUp?: string[];
+        images?: Array<{ data: string; mimeType: string }>;
+      }>(sid, { type: "clear_queue" });
       // clearQueue also emits an empty queue_update, but that only reaches us
       // while SSE is connected — clear locally so idle recalls update the UI.
       setQueuedMessages(previous => ({ ...previous, steering: [], followUp: [] }));
       const texts = [...(result?.steering ?? []), ...(result?.followUp ?? [])];
-      if (texts.length > 0) {
-        opts.chatInputRef?.current?.prependText(texts.join("\n\n"));
+      // The recalled prompt comes back whole: the same restore a queued row's "Edit" uses, so a
+      // steer recalled from pi's queue lands in the composer with its images, not just its text.
+      const images = result?.images?.map(image => ({
+        data: image.data, mimeType: image.mimeType,
+        previewUrl: `data:${image.mimeType};base64,${image.data}`,
+      }));
+      const text = texts.join("\n\n");
+      if (text.trim() || images?.length) {
+        restoreSubmission(text, images, composerDraftKey);
       }
     } catch (e) {
       console.error("Failed to recall queued messages:", e);
       addNotice({ type: "error", message: "Failed to recall queued messages" });
     }
-  }, [opts.chatInputRef, addNotice]);
+  }, [composerDraftKey, restoreSubmission, addNotice]);
 
   const handleThinkingLevelChange = useCallback(async (level: ThinkingLevelOption) => {
     if (level === "auto") {
