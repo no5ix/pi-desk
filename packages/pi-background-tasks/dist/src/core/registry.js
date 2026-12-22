@@ -1321,6 +1321,7 @@ export class BackgroundTaskRegistry {
                 detached: this.platform !== 'win32',
                 stdio: ['ignore', 'pipe', 'pipe'],
                 env: this.env,
+                sessionId: ctx.sessionId,
                 windowsHide: true,
                 windowsVerbatimArguments: invocation.windowsVerbatimArguments,
             });
@@ -1660,6 +1661,7 @@ export class BackgroundTaskRegistry {
                 // and hashed, with no quoting or command-line length limit in the path.
                 stdio: ['pipe', 'pipe', 'pipe'],
                 env: request.env,
+                sessionId: ctx.sessionId,
                 windowsHide: true,
             });
             this.captureSpawnedChild(task, child);

@@ -38,7 +38,7 @@ const { createRuntimeLogManager } = runtimeLog;
 import { formatInstallStamp, installStampDrift, isInstallDriftActionable, readInstallStamp } from "../lib/runtime-install-stamp.mjs";
 import { formatBytes, formatDuration, memoryEnvSummary } from "../lib/runtime-memory-settings.mjs";
 import { buildWorkerPlan, materializeBrokerSnapshotFiles, openCredentialSnapshot, readWorkerSandboxStatus } from "../lib/sandbox/launch.mjs";
-import { BROKERED_AGENT_FILES, SANDBOX_ENV, SANDBOX_MODE_STRICT, defaultHome, expandHome } from "../lib/sandbox/core.mjs";
+import { defaultHome, expandHome } from "../lib/sandbox/core.mjs";
 
 export const RUNTIME_SUBDIR = "pi-desk";
 export const RUNTIME_DIR_NAME = "runtime";
@@ -330,21 +330,19 @@ function sandboxAgentDir(env) {
 }
 
 /**
- * Spawn the Pi SDK worker. When strict sandbox is requested the child is launched under
- * /usr/bin/sandbox-exec with the generated Seatbelt profile, and the credential snapshot is
- * passed on a dedicated fd that is closed here immediately after spawn - no descendant process
- * inherits it, and the snapshot path is unlinked before the child execs. Returns
- * { ok: false, reason } when strict startup must be refused - the caller MUST NOT start an
- * unsandboxed worker in that case (fail closed).
+ * Spawn the Pi SDK runtime as a normal host process. On macOS, prepare the
+ * trusted sibling launcher and credential snapshot first; that launcher applies
+ * Seatbelt only to per-session executors and their session-owned subprocesses.
+ * The runtime itself and its integrations are never launched through sandbox-exec.
  */
 function workerSafeEnvironment(source) {
   const safe = {};
   for (const [key, value] of Object.entries(source)) {
     // Provider credentials belong in the brokered agent files, not inherited environment.
-    // NODE_OPTIONS can inject arbitrary preload code before the sandbox bootstrap.
+    // NODE_OPTIONS can inject arbitrary preload code before the runtime bootstrap.
     // Match complete underscore-delimited credential markers. A substring match for
     // `PAT` also matches `PATH`, which strips the executable search path from the
-    // strict worker and makes Turbopack's process pool panic when it spawns workers.
+    // runtime and makes Turbopack's process pool panic when it spawns workers.
     if (/(?:^|_)(?:API_KEY|ACCESS_KEY|TOKEN|SECRET|PASSWORD|PASSWD|AUTH|CREDENTIALS?|PRIVATE_KEY|CLIENT_SECRET|COOKIE|PAT)(?:$|_)/i.test(key)) continue;
     if (/^(?:PI_AGENT_HOME|SSH_AUTH_SOCK|GPG_AGENT_INFO|AWS_PROFILE|KUBECONFIG|DOCKER_CONFIG|AZURE_CONFIG_DIR|CLOUDSDK_CONFIG|GOOGLE_APPLICATION_CREDENTIALS|GIT_ASKPASS|SSH_ASKPASS)$/i.test(key)) continue;
     if (key === "NODE_OPTIONS" || key === "PI_DESK_BROKER_FD") continue;
@@ -364,8 +362,13 @@ function workerSafeEnvironment(source) {
  * (measured: an executor wrote into ~/.pi/agent/sessions).
  */
 export function launcherEnvironment(env = process.env) {
+  const safe = workerSafeEnvironment(env);
+  // The trusted launcher owns per-session policy only; it does not inherit or
+  // advertise a runtime Seatbelt mode/profile.
+  delete safe.PI_DESK_SANDBOX;
+  delete safe.PI_DESK_SANDBOX_PROFILE;
   return {
-    ...workerSafeEnvironment(env),
+    ...safe,
     ...(typeof env.SSH_AUTH_SOCK === "string" && env.SSH_AUTH_SOCK ? { SSH_AUTH_SOCK: env.SSH_AUTH_SOCK } : {}),
     ...(typeof env.PI_WEB_WORKTREE_BASE_SUFFIX === "string" ? { PI_WEB_WORKTREE_BASE_SUFFIX: env.PI_WEB_WORKTREE_BASE_SUFFIX } : {}),
     PI_DESK_SANDBOX_AGENT_DIR: env.PI_DESK_SANDBOX_AGENT_DIR
@@ -382,12 +385,17 @@ export function spawnRuntimeWorker({ cwd, env = process.env, stdio, detached = f
     ...(logPath ? { PI_RUNTIME_LOG: logPath } : {}),
     PI_RUNTIME_PROJECT_ROOT: REPO_ROOT,
   };
+  // Host marker for background-task storage and fail-closed environment cleanup;
+  // it does not enable or imply a runtime Seatbelt profile.
+  runtimeEnv.PI_DESK_SANDBOX_AGENT_DIR = agentDir;
+  delete runtimeEnv.PI_DESK_SANDBOX;
+  delete runtimeEnv.PI_DESK_SANDBOX_PROFILE;
   const stdioBase = Array.isArray(stdio)
     ? [...stdio]
     : stdio === "inherit"
       ? ["inherit", "inherit", "inherit"]
       : ["ignore", "pipe", "pipe"];
-  const plan = buildWorkerPlan({ cwd, env: runtimeEnv, baseArgs: START_ARGS, baseStdio: stdioBase });
+  const plan = buildWorkerPlan({ cwd, env: runtimeEnv, agentDir, baseStdio: stdioBase });
   if (!plan.ok) {
     return { ok: false, reason: plan.reason, status: plan.status };
   }
@@ -397,9 +405,9 @@ export function spawnRuntimeWorker({ cwd, env = process.env, stdio, detached = f
   }
   if (plan.status && plan.status.inheritedContainer) {
     const probe = plan.status.inheritedContainerProbe ?? {};
-    console.warn("[pi-web] sandbox: the launcher itself cannot write atomic temps in the agent dir ("
+    console.warn("[pi-web] session launcher: the host process cannot write atomic temps in the agent dir ("
       + String(probe.code ?? "unknown")
-      + "): this launcher runs inside a sandbox container, and the strict worker inherits it — the worker's own profile cannot widen what the parent denies."
+      + "): this host launcher inherits an outer macOS container, and a session executor cannot widen what the parent denies."
       + " Restart the app from a normal terminal after `npm run dev:stop`.");
   }
   let childProfileBootstrapFd;
@@ -429,13 +437,11 @@ export function spawnRuntimeWorker({ cwd, env = process.env, stdio, detached = f
   }
   if (snap) {
     // The brokered copies under <agentDir>/pi-web/sandbox-broker/ are minted HERE,
-    // by the trusted host outside the sandbox, from the same snapshot that travels
-    // on the fd. Inside the sandbox the broker directory is write-denied by design
-    // (the worker only reads its copies), so any code path that needs the bytes as
-    // a file - ModelRuntime authPath/modelsPath, the MCP config reader - must find
-    // host-written files, and a strict worker must never write there itself. A copy
-    // that cannot be written is a strict worker that can never initialize a model
-    // runtime: fail closed, never spawn one.
+    // by the trusted host, from the same snapshot that travels on the fd. Runtime
+    // consumers read these owner-only copies; session executors and ordinary child
+    // processes do not receive the broker fd or private host capabilities. A copy
+    // that cannot be written means the runtime cannot initialize its model/config
+    // consumers, so fail closed before spawning it.
     try {
       materializeBrokerSnapshotFiles(sandboxAgentDir(env), snap.parts);
     } catch (error) {
@@ -455,7 +461,10 @@ export function spawnRuntimeWorker({ cwd, env = process.env, stdio, detached = f
   if (snap) spawnStdio[BROKER_FD_SLOT] = snap.fd;
   let child;
   try {
-    child = spawn(plan.plan.command, plan.plan.args, {
+    // The runtime is deliberately unsandboxed. The trusted child launcher is
+    // started as its sibling below; only session executors it creates receive
+    // their own Seatbelt profiles.
+    child = spawn(process.execPath, START_ARGS, {
       cwd,
       env: { ...plan.plan.env, PI_DESK_BROKER_FD: snap ? String(BROKER_FD_SLOT) : "" },
       stdio: spawnStdio,
@@ -468,7 +477,7 @@ export function spawnRuntimeWorker({ cwd, env = process.env, stdio, detached = f
     try { closeSync(childProfileBootstrapFd); } catch {}
     try { rmSync(plan.plan.childProfileDir, { recursive: true, force: true }); } catch {}
     try { rmSync(plan.plan.gitHookDir, { recursive: true, force: true }); } catch {}
-    return { ok: false, reason: "could not spawn the strict worker: " + (error instanceof Error ? error.message : String(error)), status: plan.status };
+    return { ok: false, reason: "could not spawn the Pi runtime: " + (error instanceof Error ? error.message : String(error)), status: plan.status };
   }
   if (snap) {
     try { closeSync(snap.fd); } catch {}
@@ -477,17 +486,17 @@ export function spawnRuntimeWorker({ cwd, env = process.env, stdio, detached = f
     try { closeSync(childProfileBootstrapFd); } catch {}
     try { rmSync(plan.plan.childProfileDir, { recursive: true, force: true }); } catch {}
     try { rmSync(plan.plan.gitHookDir, { recursive: true, force: true }); } catch {}
-    return { ok: false, reason: "strict worker process did not start", status: plan.status };
+    return { ok: false, reason: "Pi runtime process did not start", status: plan.status };
   }
-  // This launcher process is still outside Seatbelt. Start the child broker as
-  // its sibling (never from the sandboxed worker), using the fixed profile built
-  // from the same policy plus explicit broker-directory denials.
+  // Start the trusted session launcher as a sibling of the normal runtime,
+  // never from inside a session executor. It uses the immutable session base
+  // profile plus explicit broker-directory denials.
   let childLauncher = null;
   let childLauncherLogFd;
   try {
     // Keep the trusted launcher's startup diagnostics in the runtime log. Its
-    // readiness handshake happens in the sandboxed worker, so discarded stderr
-    // made bootstrap, profile-validation, and socket-bind failures indistinguishable.
+    // readiness handshake happens in the runtime, so discarded stderr would make
+    // bootstrap, profile-validation, and socket-bind failures indistinguishable.
     if (logPath && !foregroundOutput) childLauncherLogFd = openSync(logPath, "a");
     const launcherStartMessage = "starting trusted child launcher pid-parent=" + String(child.pid) + " socket=" + plan.plan.childLaunchSocket;
     if (foregroundOutput && logManager) logManager.write("Runtime", "stdout", launcherStartMessage, logPath);
@@ -496,7 +505,6 @@ export function spawnRuntimeWorker({ cwd, env = process.env, stdio, detached = f
       join(REPO_ROOT, "bin", "child-launcher.mjs"),
       plan.plan.childLaunchSocket,
       String(child.pid),
-      JSON.stringify(plan.plan.policy.projectRoots),
       plan.plan.childProfileDir,
       plan.plan.childProfilePath,
       plan.plan.gitHookDir,
@@ -546,8 +554,9 @@ export function spawnRuntimeWorker({ cwd, env = process.env, stdio, detached = f
     ok: true,
     child,
     childLauncher,
-    sandboxed: true,
-    profilePath: plan.plan.profilePath,
+    sandboxed: false,
+    sessionSandboxLauncher: true,
+    profilePath: null,
     status: plan.status,
   };
 }
@@ -571,8 +580,8 @@ function gatewayPortOpen(port, timeoutMs = 300) {
 }
 
 /**
- * Start the gateway as a detached host-side sibling of the sandboxed worker.
- * The gateway owns Next.js and therefore must never inherit the worker's Seatbelt profile.
+ * Start the gateway as a detached host-side sibling of the normal runtime.
+ * The gateway owns Next.js and is not a session executor; it runs with normal host permissions.
  */
 export async function ensureHostGateway({ cwd, env = process.env, logPath, foregroundOutput = false, logManager }) {
   if (env.PI_WEB_DISABLE_GATEWAY === "1") return { started: false, disabled: true };
@@ -687,11 +696,11 @@ export function runtimeLaunchLine(runtime, options = {}) {
   const line = `[pi-web] Pi SDK runtime: ${verb} (pid ${String(runtime?.record?.pid)}, ${String(runtime?.record?.transport)}${scope})`
     + ` · log ${runtimeLogPath(cwd)}${tail}`;
   const sandboxStatus = readWorkerSandboxStatus(sandboxAgentDir(process.env), process.env);
-  const withSandbox = sandboxStatus.mode === "strict"
-    ? (sandboxStatus.applied
-      ? line + ` · sandbox: strict (seatbelt enforced, credentials brokered)`
-      : line + ` · sandbox: strict NOT ENFORCED (${String(sandboxStatus.reason ?? "see status")})`)
-    : line;
+  const withSandbox = sandboxStatus.sessionSandbox === "host-launcher-ready"
+    ? line + " · per-session Seatbelt ready"
+    : sandboxStatus.sessionSandbox === "unavailable"
+      ? line + " · per-session Seatbelt unavailable"
+      : line;
   if (!runtime?.installDrift) return withSandbox;
   return `${withSandbox}\n[pi-web] Pi SDK runtime: an install changed this checkout's tree under the running runtime.`
     + ` It keeps serving the tree it booted from - restart it when you want the new tree: \`npm run runtime:stop\`.`;
@@ -1248,12 +1257,11 @@ async function startForeground(cwd, env = process.env) {
   return { started: true, foreground: true, code: exit };
 }
 
-/** One line naming the worker's sandbox state, from the worker-verified status record. */
+/** One line naming the independent per-session Seatbelt launcher state. */
 function sandboxLine(sandbox) {
-  if (!sandbox || sandbox.mode !== "strict") return "off (PI_DESK_SANDBOX unset)";
-  if (!sandbox.applied) return "strict NOT ENFORCED (" + String(sandbox.reason ?? "see profile") + ")";
-  const checks = Array.isArray(sandbox.checks) ? sandbox.checks.length : 0;
-  return "strict · enforced (" + String(sandbox.verifiedAt ?? "") + ", " + String(checks) + " probes passed)";
+  if (sandbox?.sessionSandbox === "host-launcher-ready") return "ready (per-session Seatbelt)";
+  if (sandbox?.sessionSandbox === "unavailable") return "unavailable";
+  return "not initialized";
 }
 
 function report(args, value) {

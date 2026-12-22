@@ -1,30 +1,51 @@
-# Per-session sandbox security model
+# Per-session Seatbelt security model
 
-The strict macOS sandbox has two distinct layers. The shared Pi runtime worker profile grants **no project/worktree write roots**. A trusted host child launcher creates a separate, host-owned Seatbelt profile for each root worker session; the effective executor policy is the shared base profile plus that session's appended policy layer. Only the session's own workspace and its configured writable roots are granted, while the workspaces and configured writable roots of other live sessions are denied.
+Pi Desk does not sandbox the shared runtime. The Pi SDK runtime, in-process extensions, MCP servers, plugins, browser automation, and their generic helper processes run normally under the macOS account that launched Pi Desk. There is no runtime-wide Seatbelt profile or runtime sandbox switch.
 
-The profile is immutable once applied. When a new live session is registered, the registry checks whether its workspace or configured writable roots overlap an existing session's writable roots in either containment direction. Only affected executors are retired by closing their launcher leases; unrelated sessions keep running. The trusted launcher stops a retired executor and its process tree. The next sandboxed operation lazily starts a replacement with a complete snapshot of the now-live sessions' foreign roots. This can interrupt an in-flight shell command when an overlapping session is opened; that is intentional rather than allowing a stale profile to remain active. A settings change follows the same retire-and-relaunch rule.
+On macOS, the runtime starts a trusted sibling child launcher. The launcher itself is also unsandboxed; it is the host-side authority that creates a separate Seatbelt executor for each registered Pi session. Each executor starts from a private, immutable base profile and appends the owning session's security context. The session's workspace and additional writable roots are granted only to that executor. Its shell commands, background-task commands, delegate Pi children, Git helpers, and other subprocesses are launched beneath the same session profile. A child launch without a valid session capability is refused.
 
-## Nested workspaces and rule order
+## Session ownership and profile lifecycle
 
-A session workspace can be nested beneath another session's workspace. The Seatbelt layer first grants the session's roots, then denies foreign roots. It re-allows only the exact host-validated workspace after those foreign-root denials, so the nested session can write its own checkout without gaining write access to its foreign parent's siblings. Sensitive-file patterns, Git metadata directories and pointer files, and shared session storage are denied again after that narrow re-allow. SBPL rule order is security-critical because the last matching rule wins.
+The session registry owns the workspace, permission settings, foreign roots, executor capability, private temp directory, persistent background-task directory, and process-tree lifecycle. Each session receives write access to only its own agent-dir/background-tasks/sessions/<sessionId> subtree. The shared task-artifact parent is denied, then the exact owning subtree is re-allowed; sibling and unregistered task directories remain write-denied. Subagents keep their logical session identity and direct-parent metadata, but host-written rootSessionId metadata routes descendants (A → C → D) to the root worker A's executor. Descendants do not receive independent executor records or independent OS profiles.
 
-The OS-level regression test for this case is in `lib/sandbox/session-executor.test.mjs`. It must run on macOS outside an enclosing sandbox to prove Seatbelt enforcement; a fake launcher or string/order assertion is not equivalent evidence.
+The profile is immutable once applied. When a new live session is registered, the registry checks whether its workspace or configured writable roots overlap an existing session's writable roots in either containment direction. Only affected executors are retired by closing their launcher leases; unrelated sessions keep running. The trusted launcher terminates a retired executor and its process tree. The next session operation launches a replacement with a complete snapshot of the now-live sessions' foreign roots. A permissions change follows the same retire-and-relaunch rule.
 
-## Subagents and scratch identity
+A session workspace can be nested beneath another session's workspace. The Seatbelt layer grants the session's own roots, denies foreign roots, and re-allows each exact host-validated root owned by that session after those foreign-root denials. Any foreign root nested inside an owned root is denied again. Sensitive-file patterns, Git metadata directories, and shared session storage are denied again after those narrow re-allows. SBPL rule order is security-critical because the last matching rule wins.
 
-A subagent keeps its own logical Pi session and direct-parent metadata. Its sandbox ownership is different: host-written `rootSessionId` metadata routes direct and nested descendants (A → C → D) to the root worker A's executor, including after resume. C and D do not receive independent executor records or independent OS profiles. Invalid ownership metadata fails closed rather than creating a fresh executor.
+## What is and is not isolated
 
-Consequently, shell commands issued by a subagent use the root executor's private `HOME`, `TMPDIR`, `TMP`, and `TEMP` directory. This scratch area is private to the root worker executor, not a per-subagent confidentiality boundary. Logical session identity and sandbox ownership must not be conflated: the child session ID identifies the conversation, while `rootSessionId` selects the executor owner.
-
-## What this boundary does and does not guarantee
-
-- Seatbelt enforces filesystem write restrictions for the executor and its descendants at the OS level.
+- Session executors and session-owned subprocesses receive OS-enforced filesystem restrictions through macOS Seatbelt.
+- Generic runtime integrations do not inherit a session profile. MCP stdio servers are launched directly by the runtime; plugins and in-process extensions run in the runtime address space; browser automation and integration helpers retain normal host access.
+- Runtime integrations are trusted code. They can access files and credentials available to the macOS account. Do not configure an untrusted MCP server, plugin, or browser helper and expect Seatbelt to contain it.
+- This applies to integrations launched by the shared runtime. macOS Seatbelt restrictions are inherited and cannot be relaxed: if a session-owned command or nested Pi child launches its own helper, that descendant remains under the owning session profile. Global MCP/plugin/browser services should therefore be hosted by the shared runtime.
 - Ordinary project files and other sessions' workspaces remain readable unless an explicit read-deny rule applies. This is write isolation, not project confidentiality.
-- Network access is unrestricted. Data that a worker can read may be transmitted externally.
-- Read-only evaluator and chat restrictions are also enforced by application/tool policy; they are not separate OS security principals.
-- Extensions and MCP server code loaded in the worker process are trusted code running inside that process. The sandbox constrains their process, but the design does not isolate hostile in-process code from the worker's own authority.
-- The broker and host launcher are trusted components. Their validation and capabilities are part of the trusted computing base.
+- Network access is unrestricted. Data that a session can read, or a trusted runtime integration can access, may be transmitted externally.
+- Read-only evaluator and chat restrictions are application/tool policy, not separate OS security principals.
+- The trusted launcher, session registry, Git broker, and host-side credential broker are part of the trusted computing base.
+
+## Filesystem policy
+
+Each session automatically receives write access to its own workspace. Settings → Permissions adds only session-scoped writable roots and additional denied-read paths. There are no runtime-wide writable-path exceptions. Built-in sensitive-read protections cover credential stores, the Pi agent's credential files, and .env content. Write protections cover .env, .env.*, *.pem, *.key, and .git/** inside writable project roots.
+
+Every executor receives a private HOME/temporary area under the host-owned scratch root. Session A cannot write to session B's workspace or scratch area. The shared Pi agent session store is protected from session writes. Credential broker copies and delegated-agent material are denied to ordinary session shell children unless an explicit host-mediated workflow grants the required capability.
+
+## Git and process lifecycle
+
+Session Git operations remain host-mediated. The launcher validates each request against the owning session capability and roots, applies the fixed Git command policy, and uses the session-scoped Git transport capability. Git push policy hooks remain host-created and immutable to the session. OS-gated inspection commands such as ps and top are also mediated by the launcher with a fixed read-only argument grammar.
+
+The launcher tracks session executors and their descendants. Releasing a session, changing its policy, or retiring an overlapping profile closes the executor lease and terminates its process tree. Generic runtime integration processes are managed by their owning runtime integration and are not enrolled in the session executor lifecycle.
+
+## Credentials
+
+The runtime's credential snapshot is still passed through a private file descriptor and the broker copies remain owner-only. This keeps credentials out of ordinary child environments and gives the runtime's model/config consumers a consistent brokered view. It is not an OS confidentiality boundary around the unsandboxed runtime: trusted in-process code and unsandboxed integrations have the host account's normal file permissions.
 
 ## Focused verification
 
-Run the focused sandbox and ownership tests on macOS from an unsandboxed test process. In particular, `lib/sandbox/session-executor-registry.test.mjs` covers retirement when a late session registers, and `lib/sandbox/session-executor.test.mjs` exercises the nested-workspace rule ordering through real `sandbox-exec`. Tests run under an enclosing Pi sandbox may fail to spawn `sandbox-exec` with `Operation not permitted`; report that as an environment restriction, not as proof of either success or a code defect. Fake launcher tests prove routing and lifecycle only, not OS enforcement.
+Run the focused sandbox and ownership tests on macOS from an unsandboxed test process:
+
+- lib/sandbox/runtime-strict-boot.test.mjs verifies that the runtime starts unsandboxed while the sibling session launcher becomes ready and credential broker copies are created.
+- lib/sandbox/child-launcher.test.mjs verifies that generic runtime children execute normally, unauthenticated launcher requests are refused, and session-owned subprocesses use their session profiles.
+- lib/sandbox/session-executor-registry.test.mjs covers session registration, capability lifecycle, and retirement when overlapping sessions register.
+- lib/sandbox/session-executor.test.mjs exercises the nested-workspace rule ordering through real sandbox-exec.
+
+A test running under an enclosing Seatbelt container may be unable to spawn sandbox-exec with Operation not permitted; report that as an environment restriction, not as proof of success or a code defect.

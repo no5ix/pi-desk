@@ -1,14 +1,15 @@
 #!/usr/bin/env node
 /**
- * Trusted host-side child launcher.
+ * Trusted host-side per-session launcher.
  *
- * Started by bin/runtime.mjs before/alongside the sandboxed worker. It is the
- * only process allowed to invoke sandbox-exec for worker-owned Bash and task
- * children, avoiding macOS's rejection of nested sandbox-exec calls.
+ * Started by bin/runtime.mjs as a sibling of the normal, unsandboxed runtime.
+ * It is the only process that creates per-session executors and launches
+ * session-owned subprocesses through sandbox-exec. Runtime integrations and
+ * their generic subprocesses never use this service.
  *
- * The socket API is deliberately narrow: every request is launched with one
- * immutable child profile chosen by the host. Requests cannot supply a profile,
- * shell mode, executable environment, or alternate working-directory root.
+ * The socket API is deliberately narrow: a child launch requires a live,
+ * host-issued session capability and always uses that session's immutable
+ * profile. Requests cannot supply a profile, shell mode, or alternate root.
  */
 import { spawn, execFile } from "node:child_process";
 import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
@@ -35,10 +36,8 @@ import { cleanupStaleSessionGitSockets } from "../lib/sandbox/git-socket-cleanup
 import { checkProfileSyntax, readBrokerSnapshotParts, materializeBrokerSnapshotFiles } from "../lib/sandbox/launch.mjs";
 import { canonicalPath } from "../lib/sandbox/core.mjs";
 
-const [socketPath, workerPidText, rootsText, childProfileDir, childProfilePathArg, gitHookDirArg, scratchRootArg] = process.argv.slice(2);
+const [socketPath, workerPidText, childProfileDir, childProfilePathArg, gitHookDirArg, scratchRootArg] = process.argv.slice(2);
 const workerPid = Number(workerPidText);
-let roots = [];
-try { roots = JSON.parse(rootsText || "[]"); } catch {}
 let token = "";
 try {
   const bootstrap = JSON.parse(readFileSync(3, "utf8"));
@@ -46,7 +45,7 @@ try {
 } catch {} finally {
   try { closeSync(3); } catch {}
 }
-if (!socketPath || !token || !childProfileDir || !childProfilePathArg || !Number.isSafeInteger(workerPid) || workerPid <= 0 || !Array.isArray(roots)) {
+if (!socketPath || !token || !childProfileDir || !childProfilePathArg || !Number.isSafeInteger(workerPid) || workerPid <= 0) {
   process.stderr.write("pi-desk child launcher: invalid startup configuration\n");
   process.exit(64);
 }
@@ -77,26 +76,14 @@ try {
   process.stderr.write("pi-desk child launcher: host-only profile directory is unavailable\n");
   process.exit(70);
 }
-const canonicalRoots = roots.map((root) => {
-  // A managed <checkout>-worktrees ceiling is intentionally allowed to be
-  // absent at runtime start; canonicalPath resolves existing prefixes and
-  // preserves the missing suffix. The actual session workspace must exist
-  // and is canonicalized again by buildSessionSecurityContext.
-  try { return canonicalPath(root); } catch { return null; }
-}).filter(Boolean);
-if (canonicalRoots.length === 0) {
-  process.stderr.write("pi-desk child launcher: no approved project roots\n");
-  process.exit(70);
-}
 const canonicalScratchRoot = (() => {
   try { return realpathSync(scratchRootArg); } catch { return null; }
 })();
 // The agent dir whose real credential/config files the broker copies mirror.
-// Passed by the runtime launcher in this process's environment (outside Seatbelt,
-// so it can read the files the sandboxed worker is denied). `broker-refresh`
-// re-snapshots them into <agentDir>/pi-web/sandbox-broker/; the worker keeps
-// READ access to that directory and every write denial, so the refresh always
-// travels through this trusted process, never through a sandboxed one.
+// Passed by the runtime supervisor in this process's environment. The runtime
+// consumes owner-only broker copies; broker-refresh re-snapshots them into
+// <agentDir>/pi-web/sandbox-broker/ through this trusted sibling. Session executors
+// never receive the host broker fd or write capability.
 const brokerAgentDir = (() => {
   const raw = typeof process.env.PI_DESK_SANDBOX_AGENT_DIR === "string" ? process.env.PI_DESK_SANDBOX_AGENT_DIR.trim() : "";
   if (!raw || !path.isAbsolute(raw)) return null;
@@ -275,7 +262,6 @@ async function launchSessionExecutor(socket, message, connection) {
       env: {
         PATH: process.env.PATH || "/usr/bin:/bin:/usr/sbin:/sbin",
         HOME: scratchHome,
-        PI_DESK_SANDBOX: "strict",
         PI_DESK_GIT_COMMAND_SOCKET: gitSocketPath,
         PI_DESK_GIT_COMMAND_TOKEN: gitToken,
         PI_DESK_GIT_COMMAND_SCRIPT: GIT_COMMAND_SCRIPT,
@@ -773,7 +759,6 @@ function safeEnvironment(input, cwd, configuredInput) {
   output.PWD = cwd;
   output.PI_RUNTIME_CWD = cwd;
   output.PI_DESK_SANDBOX_SCRATCH = scratch;
-  output.PI_DESK_SANDBOX = "strict";
   delete output.PI_DESK_CHILD_LAUNCH_SOCKET;
   delete output.PI_DESK_CHILD_LAUNCH_TOKEN;
   delete output.PI_DESK_SANDBOX_AGENT_DIR;
@@ -1134,14 +1119,13 @@ function handle(socket, gitSession = null) {
           socket.end();
           return;
         }
-        // A session capability selects that session's immutable profile and its
-        // private temp dirs (the task inherits the session's OS boundary, not
-        // the shared runtime's). Without one, a task child gets the generic
-        // runtime-child profile, which grants NO project-root writes.
+        // The launcher is exclusively for session-owned subprocesses. Generic
+        // runtime integrations spawn directly from the unsandboxed runtime and
+        // must never be assigned a shared runtime-child profile.
         const sessionCapability = typeof message.sessionCapability === "string" ? message.sessionCapability : null;
         const session = sessionCapability ? sessionsByCapability.get(sessionCapability) : null;
-        if (sessionCapability && !session) {
-          writeFrame(socket, { type: "error", message: "unauthorized session execution capability" });
+        if (!sessionCapability || !session) {
+          writeFrame(socket, { type: "error", message: "a registered session execution capability is required; generic runtime children must spawn directly" });
           socket.end();
           return;
         }
@@ -1150,7 +1134,7 @@ function handle(socket, gitSession = null) {
           socket.end();
           return;
         }
-        const approvedRoots = session ? session.roots : canonicalRoots;
+        const approvedRoots = session.roots;
         if (!approvedRoots.some((root) => inside(root, cwd))) {
           writeFrame(socket, { type: "error", message: "working directory is outside the approved roots for this request" });
           socket.end();
@@ -1190,7 +1174,7 @@ function handle(socket, gitSession = null) {
             childEnv.PI_DESK_GIT_COMMAND_SHIM_DIR = BIN_DIR;
             childEnv.PATH = BIN_DIR + ":" + (childEnv.PATH || "/usr/bin:/bin:/usr/sbin:/sbin");
           }
-          child = spawn("/usr/bin/sandbox-exec", ["-f", session ? session.profilePath : canonicalProfilePath, message.command, ...message.args], {
+          child = spawn("/usr/bin/sandbox-exec", ["-f", session.profilePath, message.command, ...message.args], {
             cwd,
             env: childEnv,
             detached: true,
@@ -1198,7 +1182,7 @@ function handle(socket, gitSession = null) {
             windowsHide: true,
             stdio: ["pipe", "pipe", "pipe"],
           });
-          trackChild(child, { role: session ? "session-task" : "task", sessionId: session ? session.id : null });
+          trackChild(child, { role: "session-task", sessionId: session.id });
           forwardOutput(child.stdout, socket, "stdout", onChildOutput);
           forwardOutput(child.stderr, socket, "stderr", onChildOutput);
           child.stdout.once("end", () => {

@@ -12,10 +12,10 @@ export function hostChildEnv(env) {
                 return out;
         }
         catch {
-            return process.env.PI_DESK_SANDBOX === "strict" ? {} : env;
+            return process.env.PI_DESK_SANDBOX_AGENT_DIR ? { NODE_ENV: process.env.NODE_ENV ?? "production" } : env;
         }
     }
-    return process.env.PI_DESK_SANDBOX === "strict" ? {} : env;
+    return process.env.PI_DESK_SANDBOX_AGENT_DIR ? { NODE_ENV: process.env.NODE_ENV ?? "production" } : env;
 }
 //# sourceMappingURL=host-env.js.map
 

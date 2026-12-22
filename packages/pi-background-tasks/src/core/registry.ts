@@ -168,10 +168,12 @@ export interface BackgroundTaskChildProcess {
   ): unknown;
 }
 
+export type BackgroundTaskSpawnOptions = SpawnOptions & { sessionId?: string };
+
 export type BackgroundTaskSpawn = (
   command: string,
   args: string[],
-  options: SpawnOptions,
+  options: BackgroundTaskSpawnOptions,
 ) => BackgroundTaskChildProcess | Promise<BackgroundTaskChildProcess>;
 
 type KillProcessFn = (pid: number, signal?: NodeJS.Signals | number) => boolean;
@@ -1276,9 +1278,9 @@ export class BackgroundTaskRegistry {
     if (this.runtimeDir) return this.runtimeDir;
     const sessionId = sanitizePathSegment(ctx.sessionId ?? `session-${String(process.pid)}`);
     const runId = `${sessionId}-${String(process.pid)}`;
-    // Pi Desk strict mode stores task artifacts in the explicitly writable agent-dir
-    // background-tasks area. The session id is a path segment, so sessions never
-    // collide; the worker must not create runtime state inside its read-only worktree.
+    // Pi Desk stores task artifacts in the host-managed agent-dir background-tasks
+    // area regardless of runtime mode. The session id is a path segment, so sessions
+    // never collide and no task state is created inside the project worktree.
     const runtimeDirAbs = this.runtimeDirRoot
       ? join(this.runtimeDirRoot, sessionId, runId)
       : join(ctx.cwd, '.pi', 'tasks', runId);
@@ -1758,6 +1760,7 @@ export class BackgroundTaskRegistry {
         detached: this.platform !== 'win32',
         stdio: ['ignore', 'pipe', 'pipe'],
         env: this.env,
+        sessionId: ctx.sessionId,
         windowsHide: true,
         windowsVerbatimArguments: invocation.windowsVerbatimArguments,
       });
@@ -2148,6 +2151,7 @@ export class BackgroundTaskRegistry {
         // and hashed, with no quoting or command-line length limit in the path.
         stdio: ['pipe', 'pipe', 'pipe'],
         env: request.env,
+        sessionId: ctx.sessionId,
         windowsHide: true,
       });
       this.captureSpawnedChild(task, child);

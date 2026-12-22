@@ -26,13 +26,11 @@ import fs from "node:fs";
 
 register(new URL("./resolve-hook.mjs", import.meta.url).href);
 
-// Sandbox bootstrap (strict mode): read the brokered credential snapshot from the private fd,
-// close the fd (no descendant may inherit it), verify the OS really enforces the profile, and
-// record the verified status. Fail closed: a strict worker whose sandbox is not enforced exits
-// before it initializes any extension, any agent session, or the scheduler.
-{const sandboxCore = await import(new URL("../lib/sandbox/core.mjs", import.meta.url).href);
+// Host bootstrap: read the brokered credential snapshot from its private fd, close it
+// before any child can inherit it, and wait for the sibling session launcher. Runtime execution
+// is unrestricted; per-session executors are the only processes launched under Seatbelt.
 const sandboxLaunch = await import(new URL("../lib/sandbox/launch.mjs", import.meta.url).href);
-const strict = process.env[sandboxCore.SANDBOX_ENV] === sandboxCore.SANDBOX_MODE_STRICT;
+const brokerRequired = process.env.PI_DESK_BROKER_REQUIRED === "1";
 const brokerFdRaw = process.env.PI_DESK_BROKER_FD;
 const brokerFd = brokerFdRaw ? Number(brokerFdRaw) : 0;
 if (Number.isInteger(brokerFd) && brokerFd > 0) {
@@ -43,61 +41,65 @@ if (Number.isInteger(brokerFd) && brokerFd > 0) {
     globalThis.__piDeskBrokeredAgentFiles = text.length > 0 ? JSON.parse(text) : {};
   } catch (error) {
     process.stderr.write("pi-desk-runtime: credential snapshot read failed: " + String(error && error.message) + String.fromCharCode(10));
-    if (strict) process.exit(5);
+    if (brokerRequired) process.exit(5);
     globalThis.__piDeskBrokeredAgentFiles = {};
   } finally {
     try { fs.closeSync(brokerFd); } catch {}
     delete process.env.PI_DESK_BROKER_FD;
+    delete process.env.PI_DESK_BROKER_REQUIRED;
   }
-} else if (strict) {
-  process.stderr.write("pi-desk-runtime: strict sandbox requires a credential broker snapshot; refusing startup." + String.fromCharCode(10));
+} else if (brokerRequired) {
+  process.stderr.write("pi-desk-runtime: credential broker snapshot is required; refusing startup." + String.fromCharCode(10));
   process.exit(5);
 }
-// Host seam for the background-tasks extension (vendored): generic task children
-// receive a sanitized environment and a stricter child profile that denies broker
-// files. Explicitly enabled MCP servers are a separate trust decision and inherit
-// the worker profile through the sanitized MCP transport. Nested Pi-agent launches
-// remain refused until their credential access is isolated.
-globalThis.__piDeskAgentChildEnv = (env) => sandboxLaunch.agentChildEnv(env, { includeChildLauncher: true });
+// Host seam for the background-tasks extension (vendored): generic integration
+// children receive the normal host environment. Session-owned shell operations use
+// a separate capability-bearing path and fail closed if their executor is unavailable.
+globalThis.__piDeskAgentChildEnv = (env) => sandboxLaunch.runtimeIntegrationEnv(env);
 globalThis.__piDeskAgentPiChildEnv = sandboxLaunch.agentPiChildEnv;
-globalThis.__piDeskTaskChildSpawn = sandboxLaunch.sandboxTaskChildSpawn;
-if (strict) {
-  const agentDir = process.env.PI_DESK_SANDBOX_AGENT_DIR
-    || sandboxCore.expandHome(process.env.PI_CODING_AGENT_DIR || "")
-    || sandboxCore.defaultHome() + "/.pi/agent";
-  const verdict = sandboxLaunch.verifySandboxSelf(agentDir);
-  const childLauncherReady = verdict.applied
-    ? await sandboxLaunch.waitForChildLauncher(8000)
-    : false;
-  sandboxLaunch.recordWorkerSandboxStatus(process.env, {
-    applied: verdict.applied,
-    checks: verdict.checks,
-    broker: brokerFd > 0 ? "fd" : "none",
-    childLauncher: childLauncherReady ? "ready" : "unavailable",
-    reason: !verdict.applied
-      ? "worker probes failed"
-      : childLauncherReady ? "seatbelt enforced; host child launcher ready" : "host child launcher did not become ready",
-  });
-  if (verdict.applied && childLauncherReady) {
-    process.stdout.write("pi-desk-runtime: sandbox strict enforced (" + String(verdict.checks.length) + " probes passed, credentials brokered: " + (brokerFd > 0 ? "fd" : "none") + ", host child launcher ready)" + String.fromCharCode(10));
-    // The trusted parent launched the child broker as a sibling, outside this
-    // worker's Seatbelt profile. Bash and background tasks use its fixed child
-    // profile; nested Pi-agent delegation remains refused.
+const sessionExecutorRegistry = await import(new URL("../lib/sandbox/session-executor-registry.mjs", import.meta.url).href);
+globalThis.__piDeskTaskChildSpawn = async (command, args, options = {}) => {
+  const baseEnv = { ...process.env, ...(options.env && typeof options.env === 'object' ? options.env : {}) };
+  if (process.platform !== 'darwin') {
+    const spawnOptions = { ...options, env: sandboxLaunch.runtimeIntegrationEnv(baseEnv) };
+    delete spawnOptions.sessionId;
+    return sandboxLaunch.sandboxTaskChildSpawn(command, args, spawnOptions);
   }
-  if (!verdict.applied || !childLauncherReady) {
-    const failed = verdict.checks.filter((c) => !c.enforced).map((c) => c.label).join(", ");
-    const reason = !verdict.applied
-      ? "enforcement probes failed (" + failed + ")"
-      : "trusted host child launcher unavailable";
-    process.stderr.write("pi-desk-runtime: strict sandbox refused startup: " + reason + "." + String.fromCharCode(10));
-    process.exit(4);
+  const sessionId = options.sessionId;
+  if (typeof sessionId !== "string" || !sessionId) {
+    throw new Error("background task has no owning Pi session id; refusing an unrestricted child");
   }
-} else {
-  sandboxLaunch.recordWorkerSandboxStatus(process.env, {
-    applied: false,
-    reason: process.env[sandboxCore.SANDBOX_ENV] ? "mode " + process.env[sandboxCore.SANDBOX_ENV] : "not requested",
-  });
-}
+  const registry = sessionExecutorRegistry.getSessionExecutorRegistry();
+  if (!registry.getSession(sessionId)) {
+    throw new Error("background task session is not registered with the per-session sandbox");
+  }
+  await registry.ensureSession(sessionId);
+  const sessionCapability = registry.getSessionCapability(sessionId);
+  if (!sessionCapability) {
+    throw new Error("background task session executor is unavailable; refusing an unrestricted child");
+  }
+  // Reintroduce only the host's current environment as input to agentChildEnv's
+  // strict allowlist. The extension's own env is layered on top; API secrets and
+  // unrelated host credentials never pass through the session-child allowlist.
+  const spawnOptions = { ...options, env: baseEnv, sessionCapability };
+  delete spawnOptions.sessionId;
+  return sandboxLaunch.sandboxTaskChildSpawn(command, args, spawnOptions);
+};
+const childLauncherReady = process.platform === "darwin"
+  ? await sandboxLaunch.waitForChildLauncher(8000)
+  : false;
+sandboxLaunch.recordWorkerSandboxStatus(process.env, {
+  applied: false,
+  sessionSandbox: childLauncherReady ? "host-launcher-ready" : "unavailable",
+  reason: process.platform !== "darwin"
+    ? "per-session Seatbelt is available only on macOS"
+    : childLauncherReady
+      ? "runtime is unsandboxed; per-session executors use host-launched Seatbelt profiles"
+      : "trusted host child launcher did not become ready",
+});
+if (process.platform === "darwin" && !childLauncherReady) {
+  process.stderr.write("pi-desk-runtime: trusted session launcher unavailable; refusing to start without per-session isolation." + String.fromCharCode(10));
+  process.exit(4);
 }
 
 // The runtime is a service, not a script: `ps` and the supervisor's logs should say what it is.
