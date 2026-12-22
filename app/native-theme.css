@@ -28161,7 +28161,7 @@ html.dark .res-button {
 .res-arch-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: var(--fs-caption); color: var(--text-muted); }
 .res-arch-legend-item { display: inline-flex; align-items: center; gap: 6px; }
 .res-arch-key { flex: none; width: 14px; height: 10px; border-radius: 3px; }
-.res-arch-key--process { border: var(--hairline) solid var(--text-dim); background: var(--bg-panel); }
+.res-arch-key--process { background: var(--bg-panel); }
 .res-arch-key--service { border: var(--hairline) dashed var(--text-dim); }
 .res-arch-key--zone { border: 1px dashed color-mix(in srgb, var(--success) 60%, var(--text-dim)); }
 .res-arch-key--link { height: 0; width: 14px; border-top: 2px solid var(--text-dim); border-radius: 0; }
@@ -28174,7 +28174,7 @@ html.dark .res-button {
   width: 100%;
   text-align: left;
   padding: 8px 10px;
-  border: var(--hairline) solid var(--border);
+  border: none;
   border-radius: var(--radius-sm);
   background: var(--bg-panel);
   color: var(--text);
@@ -28184,9 +28184,9 @@ html.dark .res-button {
 button.res-arch-node:disabled { cursor: default; }
 button.res-arch-node:not(:disabled):hover { background: var(--bg-hover); }
 button.res-arch-node:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
-.res-arch-node.is-selected { border-color: var(--accent); background: var(--bg-selected); }
-.res-arch-node--missing { border-style: dashed; }
-.res-arch-node--browser { background: transparent; border-style: dashed; }
+.res-arch-node.is-selected { background: var(--bg-selected); }
+.res-arch-node--missing { border: var(--hairline) dashed var(--border); background: transparent; }
+.res-arch-node--browser { background: transparent; border: var(--hairline) dashed var(--border); }
 .res-arch-node-head { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }
 .res-arch-node-title { font-size: var(--fs-body); font-weight: var(--fw-semibold); }
 .res-arch-node-pid { font-family: var(--font-mono); font-size: 10px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
@@ -28256,7 +28256,7 @@ button.res-arch-node:focus-visible { outline: 2px solid var(--focus-ring); outli
   padding: 2px 6px;
 }
 
-.res-arch-detail { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border: var(--hairline) solid var(--accent); border-radius: var(--radius-sm); background: var(--bg-panel); }
+.res-arch-detail { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border-radius: var(--radius-sm); background: var(--bg-panel); }
 .res-arch-detail-title { font-size: var(--fs-caption); font-weight: var(--fw-semibold); color: var(--text-muted); }
 .res-arch-detail-rows { display: flex; flex-wrap: wrap; gap: 4px 16px; font-family: var(--font-mono); font-size: 11px; font-variant-numeric: tabular-nums; word-break: break-all; }
 .res-arch-detail-rows b { color: var(--text-dim); font-weight: 400; margin-right: 5px; }
@@ -28290,10 +28290,10 @@ button.res-arch-node:focus-visible { outline: 2px solid var(--focus-ring); outli
 
 .res-arch-totals { display: flex; flex-direction: column; gap: 8px; }
 .res-arch-totals-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 6px; }
-.res-arch-total { display: flex; flex-direction: column; gap: 2px; padding: 6px 8px; border: var(--hairline) solid var(--border); border-radius: var(--radius-sm); }
+.res-arch-total { display: flex; flex-direction: column; gap: 2px; padding: 6px 8px; border-radius: var(--radius-sm); background: var(--bg-panel); }
 .res-arch-total b { font-size: var(--fs-caption); font-weight: var(--fw-normal); color: var(--text-dim); }
 .res-arch-total span { font-family: var(--font-mono); font-size: 11px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
-.res-arch-total--app { border-color: var(--accent); }
+.res-arch-total--app { background: var(--bg-selected); }
 .res-arch-total--app span { color: var(--text); }
 
 .res-arch-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; }
