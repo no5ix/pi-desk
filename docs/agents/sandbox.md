@@ -41,7 +41,7 @@ A session-owned child is different: it must carry a registered session capabilit
 
 ## Git and inspection brokers
 
-Session Git operations remain host-mediated. The launcher validates the session capability, workspace roots, command policy, and Git transport request. It injects a session-scoped Git transport capability and host-created pre-push policy hook. The hook permits branch/tag updates, blocks remote ref deletion, and blocks non-fast-forward updates to existing branches and tag replacement.
+Session Git operations remain host-mediated. The launcher validates the session capability, workspace roots, command policy, and Git transport request. It injects a session-scoped Git transport capability and host-created pre-push policy hook. The Git command and hook environment never receives the global launcher token; the SSH relay accepts only the owning session capability, validates the working directory and GitHub SSH argument grammar, and uses a read-only transport-script snapshot from the protected host Git-hook directory. The hook permits branch/tag updates, blocks remote ref deletion, and blocks non-fast-forward updates to existing branches and tag replacement.
 
 macOS inspection binaries that cannot be exec'd from a Seatbelt process, such as ps and top, use the existing per-session read-only broker. The launcher validates a fixed argument grammar, invokes the fixed absolute binary, applies output/time bounds, and returns one response. This is not a general command allowlist: ordinary shell commands execute inside the session profile.
 
