@@ -1123,7 +1123,12 @@ function handle(socket, gitSession = null) {
             if (transportSession.transportSshAuthSocket !== process.env.SSH_AUTH_SOCK) {
               throw new Error("host SSH agent changed; restart the runtime to refresh the session profile");
             }
-            if (!statSync(process.env.SSH_AUTH_SOCK).isSocket()) throw new Error("host SSH agent path is not a Unix socket");
+            const sshAgentStat = statSync(process.env.SSH_AUTH_SOCK);
+            if (!sshAgentStat.isSocket()
+              || (typeof process.getuid === "function" && sshAgentStat.uid !== process.getuid())
+              || (sshAgentStat.mode & 0o077) !== 0) {
+              throw new Error("host SSH agent socket ownership or permissions are invalid");
+            }
             const request = parseGitSshArguments(message.args);
             const sshArgs = buildGitHubSshArguments(request, process.env.HOME);
             const sshEnv = {
