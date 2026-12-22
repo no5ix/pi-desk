@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
 import { BackgroundTaskRegistry } from '../../src/core/registry.js';
 
-test('strict task runtime artifacts use a session-scoped agent-dir path, not the project root', async () => {
+test('Pi Desk task runtime artifacts use a session-scoped agent-dir path, not the project root', async () => {
   const runtimeRoot = await mkdtemp(join(tmpdir(), 'pi-bg-runtime-root-'));
   const workspace = await mkdtemp(join(tmpdir(), 'pi-bg-workspace-'));
   const makeRegistry = () => new BackgroundTaskRegistry({
@@ -29,7 +29,7 @@ test('strict task runtime artifacts use a session-scoped agent-dir path, not the
     assert.equal(sessionA.display, sessionA.abs);
     assert.equal(sessionB.display, sessionB.abs);
     assert.equal(existsSync(join(workspace, '.pi', 'tasks')), false,
-      'strict mode must not create task artifacts in the read-only worktree');
+      'task artifacts must stay out of the project workspace');
   } finally {
     await rm(runtimeRoot, { recursive: true, force: true });
     await rm(workspace, { recursive: true, force: true });
