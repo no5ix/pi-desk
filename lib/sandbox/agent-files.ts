@@ -64,7 +64,7 @@ export function materializeBrokeredFile(agentDir: string, key: keyof BrokeredAge
   const dir = join(agentDir, BROKER_SUBDIR);
   const filePath = join(dir, BROKER_FILE_NAMES[key]);
   if (existsSync(filePath)) return filePath;
-  if (process.env.PI_DESK_SANDBOX === "strict") return null;
+  if (process.env.PI_DESK_SESSION_SANDBOX_ACTIVE === "1") return null;
   // An absent file in the host snapshot is still an explicit empty file for the
   // sandboxed SDK. Returning null here would make the SDK fall back to the real
   // ~/.pi/agent path, which Seatbelt correctly denies.
