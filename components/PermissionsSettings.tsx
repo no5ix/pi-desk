@@ -6,10 +6,11 @@ import { readJsonOrThrow } from "@/lib/fetch-json";
 interface PermissionSettings {
   mode: "off" | "strict";
   writableRoots: string[];
+  runtimeWritableRoots: string[];
   denyRead: string[];
 }
 
-const DEFAULT_SETTINGS: PermissionSettings = { mode: "off", writableRoots: [], denyRead: [] };
+const DEFAULT_SETTINGS: PermissionSettings = { mode: "off", writableRoots: [], runtimeWritableRoots: [], denyRead: [] };
 
 function pathsFromText(value: string): string[] {
   return [...new Set(value.split("\n").map((item) => item.trim()).filter(Boolean))];
@@ -18,6 +19,7 @@ function pathsFromText(value: string): string[] {
 export function PermissionsSettings() {
   const [settings, setSettings] = useState<PermissionSettings>(DEFAULT_SETTINGS);
   const [writableText, setWritableText] = useState("");
+  const [runtimeWritableText, setRuntimeWritableText] = useState("");
   const [denyReadText, setDenyReadText] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -32,6 +34,7 @@ export function PermissionsSettings() {
         if (cancelled) return;
         setSettings(value);
         setWritableText(value.writableRoots.join("\n"));
+        setRuntimeWritableText(value.runtimeWritableRoots.join("\n"));
         setDenyReadText(value.denyRead.join("\n"));
       })
       .catch((cause) => { if (!cancelled) setError(cause instanceof Error ? cause.message : String(cause)); })
@@ -47,6 +50,7 @@ export function PermissionsSettings() {
       const next = {
         mode: settings.mode,
         writableRoots: pathsFromText(writableText),
+        runtimeWritableRoots: pathsFromText(runtimeWritableText),
         denyRead: pathsFromText(denyReadText),
       };
       const response = await fetch("/api/sandbox/permissions", {
@@ -57,6 +61,7 @@ export function PermissionsSettings() {
       const value = await readJsonOrThrow<PermissionSettings>(response);
       setSettings(value);
       setWritableText(value.writableRoots.join("\n"));
+      setRuntimeWritableText(value.runtimeWritableRoots.join("\n"));
       setDenyReadText(value.denyRead.join("\n"));
       setSaved(true);
     } catch (cause) {
@@ -88,8 +93,8 @@ export function PermissionsSettings() {
 
       <section className="settings-general-section">
         <h3 className="settings-general-heading">Filesystem access</h3>
-        <p className="settings-permissions-description">Each session automatically receives write access to its own workspace, and Pi Desk manages its required agent-data locations. Add any additional writable directories below; this list does not include the automatically granted session workspace. The scratch directory is restricted to /tmp/pi.</p>
-        <label className="settings-permissions-field-label" htmlFor="permissions-writable-roots">Additional writable paths</label>
+        <p className="settings-permissions-description">Each session automatically receives write access to its own workspace. Session paths apply only to that session; runtime paths below apply to the shared runtime and its child processes. Pi Desk manages its required agent-data locations. The scratch directory is restricted to /tmp/pi.</p>
+        <label className="settings-permissions-field-label" htmlFor="permissions-writable-roots">Session additional writable paths</label>
         <textarea
           id="permissions-writable-roots"
           className="settings-permissions-textarea"
@@ -100,6 +105,18 @@ export function PermissionsSettings() {
           onChange={(event) => setWritableText(event.target.value)}
           placeholder="/path/to/another/workspace"
         />
+        <label className="settings-permissions-field-label" htmlFor="permissions-runtime-writable-roots">Runtime additional writable paths</label>
+        <textarea
+          id="permissions-runtime-writable-roots"
+          className="settings-permissions-textarea"
+          rows={5}
+          spellCheck={false}
+          value={runtimeWritableText}
+          disabled={loading || saving}
+          onChange={(event) => setRuntimeWritableText(event.target.value)}
+          placeholder="~/.peekaboo"
+        />
+        <p className="settings-permissions-description">These paths are writable by the shared Pi runtime and its child processes, including in-process extensions and tools launched outside a session executor. Use narrow directories only. Changes apply after restarting the runtime.</p>
         <label className="settings-permissions-field-label" htmlFor="permissions-deny-read">Additional denied read paths</label>
         <textarea
           id="permissions-deny-read"
