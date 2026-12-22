@@ -272,6 +272,7 @@ async function launchSessionExecutor(socket, message, connection) {
   } catch (error) {
     try { unlinkSync(profilePath); } catch {}
     try { unlinkSync(gitProfilePath); } catch {}
+    try { unlinkSync(transportProfilePath); } catch {}
     writeFrame(socket, { type: "error", message: "session profile refused: " + (error instanceof Error ? error.message : String(error)) });
     socket.end();
     return;
@@ -333,6 +334,7 @@ async function launchSessionExecutor(socket, message, connection) {
     try { unlinkSync(tokenPath); } catch {}
     try { unlinkSync(profilePath); } catch {}
     try { unlinkSync(gitProfilePath); } catch {}
+    try { unlinkSync(transportProfilePath); } catch {}
     writeFrame(socket, { type: "error", message: "session executor spawn failed: " + (error instanceof Error ? error.message : String(error)) });
     socket.end();
     return;
@@ -342,6 +344,7 @@ async function launchSessionExecutor(socket, message, connection) {
   if (!child.pid) {
     try { unlinkSync(profilePath); } catch {}
     try { unlinkSync(gitProfilePath); } catch {}
+    try { unlinkSync(transportProfilePath); } catch {}
     writeFrame(socket, { type: "error", message: "session executor did not start" });
     socket.end();
     return;
@@ -359,6 +362,7 @@ async function launchSessionExecutor(socket, message, connection) {
     executorStartedAt: Date.now(),
     profilePath,
     gitProfilePath,
+    transportProfilePath: existsSync(transportProfilePath) ? transportProfilePath : null,
     gitBinaryPaths,
     gitExecutablePath,
     tempDir,
@@ -447,6 +451,7 @@ async function launchSessionExecutor(socket, message, connection) {
     retireRecord();
     try { unlinkSync(profilePath); } catch {}
     try { unlinkSync(gitProfilePath); } catch {}
+    try { unlinkSync(transportProfilePath); } catch {}
     if (existsSync(execSocket)) { try { unlinkSync(execSocket); } catch {} }
   });
   socket.once('close', () => {
