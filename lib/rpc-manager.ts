@@ -42,7 +42,7 @@ import type { SupervisorEvaluatorSettle } from "./supervisor-evaluator-run.ts";
 import { conversationSupervisorEnabled } from "./session-ui-state-shared";
 import { readSessionUiState } from "./session-ui-state";
 import { backgroundTasksRunningCount, listBackgroundTasksRunning } from "./background-tasks/running-index";
-import { matchesTaskPattern, readAutoCompactionConfig, recordLearnedTaskPattern, resolveAutoCompactionProjectId } from "./auto-compaction";
+import { matchesTaskPattern, readAutoCompactionConfig, resolveAutoCompactionProjectId } from "./auto-compaction";
 import {
   agentRunPhase,
   decideAgentRunStall,
@@ -724,9 +724,8 @@ export class AgentSessionWrapper {
   private activeToolEvents = new Map<string, AgentEvent>();
   private autoCompactionInProgress = false;
   private autoCompactionAbortController: AbortController | null = null;
-  private autoCompactionForegroundStarts = new Map<string, { command: string; name: string; startedAt: number }>();
+  private autoCompactionForegroundStarts = new Map<string, { command: string; name: string }>();
   private autoCompactionBackgroundTasks = new Map<string, { command: string; name: string; startTime: number }>();
-  private autoCompactionSeenBackgroundTasks = new Set<string>();
   private pendingUiResponses = new Map<string, PendingUiResponse>();
   private pendingUiRequests = new Map<string, AgentEvent>();
   private activeCustomUis = new Map<string, ActiveCustomUi>();
@@ -1881,12 +1880,10 @@ export class AgentSessionWrapper {
       this.activeToolEvents.set(toolCallId, event);
       if (event.type === "tool_execution_start") {
         const args = event.args as { command?: unknown } | undefined;
-        if (typeof args?.command === "string" && args.command.trim()) this.autoCompactionForegroundStarts.set(toolCallId, { command: args.command, name: typeof event.toolName === "string" ? event.toolName : "", startedAt: Date.now() });
+        if (typeof args?.command === "string" && args.command.trim()) this.autoCompactionForegroundStarts.set(toolCallId, { command: args.command, name: typeof event.toolName === "string" ? event.toolName : "" });
       }
     } else if (event.type === "tool_execution_end") {
-      const started = this.autoCompactionForegroundStarts.get(toolCallId);
       this.autoCompactionForegroundStarts.delete(toolCallId);
-      if (started) recordLearnedTaskPattern(this.cwd, started.command, Date.now() - started.startedAt);
       this.activeToolEvents.delete(toolCallId);
       const nestedPrefix = `${toolCallId}/`;
       for (const id of this.activeToolEvents.keys()) {
@@ -2128,11 +2125,6 @@ export class AgentSessionWrapper {
         const command = typeof task.command === "string" ? task.command : "";
         const name = typeof task.name === "string" ? task.name : "";
         if (task.status === "running") running.set(task.id, { command, name, startTime: task.startTime });
-        else if (!this.autoCompactionSeenBackgroundTasks.has(task.id)) {
-          this.autoCompactionSeenBackgroundTasks.add(task.id);
-          const duration = Number.isFinite(task.endTime) && Number.isFinite(task.startTime) ? Number(task.endTime) - task.startTime : 0;
-          if (duration > 0 && command) recordLearnedTaskPattern(this.cwd, command, duration);
-        }
       }
       this.autoCompactionBackgroundTasks = running;
       this.checkAutomaticIdleCompaction();
