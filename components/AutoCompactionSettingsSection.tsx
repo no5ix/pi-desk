@@ -146,7 +146,7 @@ export function AutoCompactionSettingsSection({ cwd }: { cwd: string | null }) {
       ? error
       : dirty
         ? "Unsaved changes — Save to apply them."
-        : note ?? "Project patterns are stored centrally in the pi-desk repository configuration.";
+        : note ?? "";
 
   return <section className="settings-general-section">
     <h3 className="settings-general-heading">Automatic Compaction</h3>
