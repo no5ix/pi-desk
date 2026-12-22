@@ -9405,6 +9405,29 @@ html.dark {
   max-width: min(78%, 420px);
 }
 
+/* The phone's two-line header sits too high in its band (2026-07, by request: "the session
+   title and all the information under the session title should be moved slightly down —
+   the distance from the header's top border to the title row must equal the distance from
+   the bottom border to the session information"). The bar centres the title block by its
+   **box**, and on a thumb the block's box is not its ink: the project/branch row is 28px
+   tall (the thumb tier's chip plates) around a 13.2px text line, so 7.4px of invisible
+   plate hangs under the visible row. Measured in the 48px band: the title's line begins
+   4.3px below the top border while the info row's text ends 8.7px above the bottom one —
+   the ink reads top-heavy, and the row the reader asked about is the title.
+   The block's centre of ink is 2.2px above the band's centre, so the ink must move 2.2px
+   down. The column centres its box, and `padding-top` is shared by that centring, so it
+   moves the ink by **half** its change: the base 3px + 4.4px = 7.4px lands both gaps on
+   6.5px (title line top 6.5; info text bottom 6.5). The box (49.8px) is then taller than
+   the band by 1.8px — 0.9px at each edge — and the only thing crossing the band's bottom
+   border is the transparent bottom of the chips' 28px hit plates (visible only as a hover
+   plate's rounded edge meeting the border); the title's line box lands 6.5px inside, so
+   no ink is clipped and the one-line header keeps its own centred rule. */
+@media (pointer: coarse) {
+  .app-topbar[data-compact="true"] .app-topbar-title:has(.app-topbar-subtitle-row) {
+    padding-top: 7.4px;
+  }
+}
+
 .app-topbar[data-compact="true"] .app-topbar-title > small {
   display: none;
 }
