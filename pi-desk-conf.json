@@ -54,7 +54,7 @@
   },
   "autoCompaction": {
     "enabled": true,
-    "contextThreshold": 3,
+    "contextThreshold": 60,
     "projects": {
       "remote:https://github.com/no5ix/sadoyo": {
         "label": "https://github.com/no5ix/sadoyo",
