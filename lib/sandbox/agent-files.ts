@@ -49,13 +49,11 @@ const BROKER_FILE_NAMES: Record<string, string> = {
  * The path of the broker copy for the key, or null when this process has no brokered
  * content for it (an unsandboxed process: callers fall back to the real agent-dir file).
  *
- * Under the strict sandbox the broker directory is write-denied to the worker, and the
- * host launcher has already written the copy at spawn: an existing copy is returned as
- * is, never rewritten (rewriting an existing file is the EPERM that killed new-session
- * initialization), and a missing copy is null - fail closed, never a write attempt.
- * Only a standalone development/test process outside the per-session runtime path
- * writes a missing copy itself. The host launcher materializes copies before a
- * session executor starts; runtime and session processes never write them here.
+ * Once the host launcher has started, it has already materialized the broker copy. An
+ * existing copy is returned as-is, never rewritten; a missing copy returns null so the
+ * SDK cannot fall back to the real credential-bearing agent-dir file. Only a standalone
+ * development/test process outside the managed runtime path may create a missing copy.
+ * The shared runtime and session executors never write broker copies here.
  */
 export function materializeBrokeredFile(agentDir: string, key: keyof BrokeredAgentFiles): string | null {
   const brokered = getBrokeredAgentFiles();
