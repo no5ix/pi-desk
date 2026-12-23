@@ -86,6 +86,19 @@ function importLegacyStores(config: PiDeskConfig, configPath: string): void {
       changed = true;
     }
   }
+  // Earlier releases may already have copied the legacy property into the
+  // canonical file and marked the store migration complete. Migrate that
+  // in-place too, including installations that will take the early-return path.
+  if (isRecord(config.autoCompaction)
+    && config.autoCompaction.learningDurationThresholdMs !== undefined) {
+    const autoCompaction = { ...config.autoCompaction };
+    if (autoCompaction.longRunningCommandThresholdMs === undefined) {
+      autoCompaction.longRunningCommandThresholdMs = autoCompaction.learningDurationThresholdMs;
+    }
+    delete autoCompaction.learningDurationThresholdMs;
+    config.autoCompaction = autoCompaction;
+    changed = true;
+  }
   if ((marker?.version as number) >= 3) {
     if (changed) writePrivateFileAtomicSync(configPath, JSON.stringify(config, null, 2) + "\n");
     return;
