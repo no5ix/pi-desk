@@ -4,6 +4,7 @@ import type { ModelContextSettings } from "./ModelContextWindow";
 import { withContextWindowOverride } from "@/lib/model-context";
 import { checkSamplingParams, parseSamplingParamsText, samplingParamsApply, SamplingParamsError, samplingParamsText, syncSamplingParamsText, validSamplingParams, type SamplingParamsField } from "@/lib/model-sampling-params";
 import { isRecord } from "@/lib/is-record";
+import { isOverridesOnly } from "@/lib/model-provider-check";
 import { AppSelect } from "./AppSelect";
 import { ThinkingLevelProbe } from "./ThinkingLevelProbe";
 import { BuiltinModelNotice, BuiltinProviderNotice } from "./BuiltinMatchNotice";
@@ -139,20 +140,12 @@ interface ProviderEntry {
   compat?: Record<string, unknown>;
   models?: ModelEntry[];
   modelOverrides?: Record<string, unknown>;
+  imageModelOverrides?: Record<string, unknown>;
+  classifierModelOverrides?: Record<string, unknown>;
 }
 
 interface ModelsJson {
   providers?: Record<string, ProviderEntry>;
-}
-
-/**
- * An entry holding only model overrides belongs to its built-in provider (a
- * context-window override, M2). An empty `modelOverrides` overrides nothing
- * and pi refuses it, so that entry stays a listed custom provider Save can
- * select to be deleted (upstream #1353).
- */
-function isOverridesOnly(entry: ProviderEntry): boolean {
-  return Object.keys(entry).length === 1 && Object.keys(entry.modelOverrides ?? {}).length > 0;
 }
 
 type ModelTestState =
