@@ -11,12 +11,13 @@
  */
 
 import { existsSync, readFileSync } from "node:fs";
+import { spawn as nodeSpawn } from "node:child_process";
 import { createRequire } from "node:module";
 import { basename, dirname, extname, isAbsolute, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { Extension, ExtensionAPI, InlineExtension, LoadExtensionsResult } from "@earendil-works/pi-coding-agent";
-import { sandboxTaskChildSpawn } from "../sandbox/launch.mjs";
-import { getSessionExecutorRegistry } from "../sandbox/session-executor-registry.mjs";
+import { sandboxTaskChildSpawn, stripRuntimeCoordinates } from "../sandbox/launch.mjs";
+import { getSessionExecutorRegistry, sessionSandboxActive } from "../sandbox/session-executor-registry.mjs";
 
 export const BACKGROUND_TASKS_PACKAGE_NAME = "pi-background-tasks";
 /** The manifest entry that registers the task registry, the tools, the dock and the host interface. */
@@ -158,9 +159,9 @@ export function resolveBackgroundTasksExtension(
   source: Parameters<typeof resolveBackgroundTasksEntryForCwd>[1] = {},
 ): BackgroundTasksExtensionSource {
   if (isBackgroundTasksDisabled(env)) return { entryPath: null, reason: "disabled" };
-  // Strict mode admits only the Pi Desk-owned entrypoint; an environment override is
-  // arbitrary in-process extension code and would bypass the extension trust gate.
-  const override = env.PI_DESK_SANDBOX === "strict" ? undefined : backgroundTasksOverridePath(env);
+  // The development switch points at a working copy of the extension; with no
+  // runtime sandbox to protect, the env override is the documented dev path.
+  const override = backgroundTasksOverridePath(env);
   if (override) return existsSync(override) ? { entryPath: override, reason: null } : { entryPath: null, reason: "not-installed" };
   const installed = resolveBackgroundTasksEntryForCwd(cwd, source);
   return installed ? { entryPath: installed, reason: null } : { entryPath: null, reason: "not-installed" };
@@ -275,10 +276,18 @@ export function createSessionScopedBackgroundTasksExtension(
         throw new Error("The bundled background-task extension has no callable default export.");
       }
       const spawn = async (command: string, args: string[], options?: Record<string, unknown>) => {
-        // The package awaits this spawn (BackgroundTaskChildProcess | Promise),
-        // so the executor launch completes before the task child starts. Fail
-        // closed: no session capability means no OS boundary for this child,
-        // and strict mode never starts an unrestricted task child.
+        // A sandboxed session's task children run under the OWNING session's
+        // immutable Seatbelt profile: the package awaits this spawn (the executor
+        // launch completes before the task child starts), and no capability means
+        // no OS boundary, so the resolution fails closed. With the per-session
+        // policy off (or off-macOS) the task child is a plain runtime child: the
+        // parent env minus the app's Pi runtime coordinates.
+        if (!sessionSandboxActive()) {
+          return nodeSpawn(command, args, {
+            ...(options ?? {}),
+            env: stripRuntimeCoordinates((options as { env?: NodeJS.ProcessEnv } | undefined)?.env ?? process.env),
+          });
+        }
         const capability = await resolveSessionTaskSpawnCapability(ownerSessionId);
         return sandboxTaskChildSpawn(command, args, { ...(options ?? {}), sessionCapability: capability });
       };

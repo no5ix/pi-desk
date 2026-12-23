@@ -355,7 +355,6 @@ function createMcpBuiltins(
     agentDir: string;
     codemodeAvailable: () => boolean;
     mcpHost?: Pick<McpHostOptions, "idleMs" | "promptWaitMs">;
-    sessionCapabilityProvider?: () => Promise<string>;
     gate?: (name: BuiltinExtensionName, factory: ExtensionFactory) => ExtensionFactory;
   },
 ): PiWebBuiltinExtensions {
@@ -375,9 +374,7 @@ function createMcpBuiltins(
       mcp.available && mcpHost
         ? createMcpExtension({
             loadConfig: createMcpExtensionConfigLoader(mcp.internals, options.agentDir),
-            createTransport: mcpHost.wrapTransportFactory(createPiWebMcpTransportFactory(mcp.internals, {
-              sessionCapabilityProvider: options.sessionCapabilityProvider,
-            })),
+            createTransport: mcpHost.wrapTransportFactory(createPiWebMcpTransportFactory(mcp.internals)),
             // The host already waited, and Stop ends its wait. The extension's own wait for
             // servers with `direct` tools, at a session's first prompt, ignores Stop.
             startupWaitMs: 0,
@@ -435,13 +432,11 @@ export async function createSubagentMcpExtensions(options: {
   codemode: boolean;
   /** Timing overrides for tests. */
   mcpHost?: Pick<McpHostOptions, "idleMs" | "promptWaitMs">;
-  sessionCapabilityProvider?: () => Promise<string>;
 }): Promise<PiWebBuiltinExtensions> {
   return createMcpBuiltins(await loadMcpRuntime(), {
     agentDir: options.agentDir,
     codemodeAvailable: () => options.codemode,
     ...(options.mcpHost ? { mcpHost: options.mcpHost } : {}),
-    sessionCapabilityProvider: options.sessionCapabilityProvider,
     gate: (name, factory) => async (pi) => {
       const switches = await readBuiltinExtensionSwitches({
         agentDir: options.agentDir,
@@ -457,7 +452,6 @@ export interface PiWebBuiltinExtensionsOptions {
   agentDir: string;
   /** Timing overrides for tests. */
   mcpHost?: Pick<McpHostOptions, "idleMs" | "promptWaitMs">;
-  sessionCapabilityProvider?: () => Promise<string>;
 }
 
 export interface PiWebBuiltinExtensions {
@@ -481,7 +475,6 @@ export async function createPiWebBuiltinExtensions(
     agentDir: options.agentDir,
     codemodeAvailable: () => sandbox.available,
     ...(options.mcpHost ? { mcpHost: options.mcpHost } : {}),
-    sessionCapabilityProvider: options.sessionCapabilityProvider,
   });
   return {
     extensions: [

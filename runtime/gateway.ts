@@ -1,5 +1,5 @@
 /**
- * A tiny always-on host-side gateway, separate from the sandboxed Pi runtime and Next.js.
+ * A tiny always-on host-side gateway, separate from the Pi runtime and Next.js.
  *
  * Tailscale Serve points at this process. The UI server is started on first authorized
  * request and stopped after its last request/stream has been idle for a short grace period.

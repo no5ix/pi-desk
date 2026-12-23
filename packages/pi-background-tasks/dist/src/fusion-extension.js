@@ -605,10 +605,7 @@ export function registerFusionExtension(pi, deps) {
         }
     }
     async function launchFusionTask(request) {
-        // Fusion launches a nested Pi child. Reject before the orchestrator creates artifacts.
-        if (process.env.PI_DESK_SANDBOX === 'strict') {
-            throw new Error('Fusion child execution is unavailable in strict sandbox mode because nested Pi agents are not supported.');
-        }
+        // Fusion launches a nested Pi child as a normal child of the (unsandboxed) runtime.
         const controller = new AbortController();
         const unlink = linkSignal(request.signal, controller);
         let task;

@@ -559,10 +559,7 @@ export function registerDelegateExtension(
     },
     async execute(toolCallId, params, _signal, _onUpdate, ctx) {
       // Strict Seatbelt mode currently refuses nested Pi agents. Reject before
-      // preparation creates delegate artifacts or materializes brokered files.
-      if (process.env.PI_DESK_SANDBOX === 'strict') {
-        throw new Error('bg_delegate is unavailable in strict sandbox mode because nested Pi agents are not supported.');
-      }
+      // bg_delegate launches a nested Pi child as a normal child of the (unsandboxed) runtime.
       const capability = requireCapability(params.capability);
       const extensionMode = requireExtensionMode(params.extensionMode);
       const autoDeliver = requireAutoDeliver(params.autoDeliver);

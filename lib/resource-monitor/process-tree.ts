@@ -262,7 +262,9 @@ export function buildProcessTreeSection(input: ProcessTreeInput): ProcessTreeSec
       note: "the Pi runtime is not answering",
     });
   } else {
-    const runtimeSandbox: SandboxScope = strict ? "seatbelt-worker" : "none";
+    // The runtime worker is a plain host process: the runtime has no OS sandbox.
+    // Seatbelt confines only the session executors and the launcher's session children.
+    const runtimeSandbox: SandboxScope = "none";
     nodes.push({
       key: RUNTIME_KEY,
       role: "runtime",

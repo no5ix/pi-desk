@@ -1,5 +1,4 @@
 import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync } from "node:fs";
-import { existingBrokeredFile, materializeBrokeredFile } from "./sandbox/agent-files.ts";
 import { dirname, join } from "node:path";
 import { writePrivateFileAtomicSync } from "./atomic-file.ts";
 import { readCanonicalMcpConfig, writeCanonicalMcpConfig } from "./pi-desk-config/mcp.ts";
@@ -105,9 +104,7 @@ export function globalMcpConfigPath(agentDir: string): string {
       if (isRecord(parsed)) writeCanonicalMcpConfig("global", parsed);
     } catch {}
   }
-  const brokered = materializeBrokeredFile(agentDir, "mcp_json")
-    ?? existingBrokeredFile(agentDir, "mcp_json");
-  return brokered ?? join(agentDir, "mcp.json");
+  return join(agentDir, "mcp.json");
 }
 
 export function projectMcpConfigPath(cwd: string): string {

@@ -438,7 +438,7 @@ export type ProcessStatus =
   | "unavailable";
 
 /** Which OS boundary the process runs under. Seatbelt is macOS-only — the field never claims it elsewhere. */
-export type SandboxScope = "host" | "seatbelt-worker" | "seatbelt-session" | "seatbelt-task" | "none" | "unknown";
+export type SandboxScope = "host" | "seatbelt-session" | "seatbelt-task" | "none" | "unknown";
 
 /**
  * One process. `pid`/`ppid` are real pids when the source answered, `null`

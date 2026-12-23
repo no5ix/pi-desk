@@ -7,7 +7,7 @@ import {
   type LoadExtensionsResult,
 } from "@earendil-works/pi-coding-agent";
 import { join } from "node:path";
-import { agentChildEnv, createSandboxedBashOperations } from "./sandbox/launch.mjs";
+import { createSandboxedBashOperations } from "./sandbox/launch.mjs";
 import {
   COMMAND_CEILING_MS,
   COMMAND_TIMEOUT_MS,
@@ -57,16 +57,17 @@ function isHostRuntimeVariable(name: string, platform: NodeJS.Platform): boolean
     || comparableName.startsWith("NEXT_")
     // The browser login password guards this server; commands run on behalf of
     // a project (and the model reading their output) have no use for it.
-    || comparableName === "PI_WEB_PASSWORD";
+    || comparableName === "PI_WEB_PASSWORD"
+    // The retired runtime-sandbox mode variable: a stale value in the user's
+    // shell must not reach shells, MCP servers, or plugins.
+    || comparableName === "PI_DESK_SANDBOX";
 }
 
 export function sanitizeProjectCommandEnvironment(
   baseEnvironment: NodeJS.ProcessEnv,
   platform: NodeJS.Platform = process.platform,
 ): NodeJS.ProcessEnv {
-  const environment = baseEnvironment.PI_DESK_SANDBOX === "strict"
-    ? agentChildEnv(baseEnvironment, { includeChildLauncher: true })
-    : { ...baseEnvironment };
+  const environment = { ...baseEnvironment };
   for (const name of Object.keys(environment)) {
     if (isHostRuntimeVariable(name, platform)) delete environment[name];
   }
@@ -103,7 +104,10 @@ export function createProjectCommandBashOperations(
     ceilingMs = COMMAND_CEILING_MS,
   } = options;
   const localOperations = suppliedLocalOperations ?? (
-    baseEnvironment.PI_DESK_SANDBOX === "strict"
+    // A session sandbox capability routes the shell through the trusted launcher,
+    // under the owning session's Seatbelt profile. No capability: the unsandboxed
+    // runtime's own shell, exactly pi's local bash operations.
+    options.sessionCapability
       ? createSandboxedBashOperations(options.shellPath, options.sessionCapability)
       : createLocalBashOperations({ shellPath: options.shellPath })
   );

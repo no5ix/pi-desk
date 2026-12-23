@@ -378,11 +378,24 @@ test("the architecture section draws processes, services and the sandbox honestl
   ]) {
     assert.equal(i18n.split(`"${key}":`).length - 1, 3, `${key} is in en, zh-CN and zh-TW`);
   }
-  for (const family of ["resources.role.", "resources.status.", "resources.sandbox.", "resources.service."]) {
+  for (const family of ["resources.role.", "resources.status.", "resources.service."]) {
     assert.ok(architecture.includes(`\`${family}`), `${family} is keyed by name in the component`);
     const familyCount = (i18n.match(new RegExp(`"${family.replace(/\./g, "\\.")}`, "g")) ?? []).length;
     assert.ok(familyCount >= 6 * 3, `${family} keys are in all three locales`);
   }
+  // The sandbox family is exactly the SandboxScope union: every scope the
+  // process tree can print has its label in all three locales, and no scope
+  // the tree no longer prints carries a key (the runtime worker is unsandboxed).
+  assert.ok(architecture.includes("`resources.sandbox.${"), "the sandbox family is keyed by name in the component");
+  const protocol = read("lib/resource-monitor/protocol.ts");
+  const scopeUnion = protocol.match(/export type SandboxScope = ([^;]+);/);
+  assert.ok(scopeUnion, "the SandboxScope union is declared in the protocol");
+  const scopes = scopeUnion[1].split("|").map((part) => part.trim().replace(/"/g, "")).filter(Boolean);
+  assert.ok(scopes.length >= 4, "the SandboxScope union names the scopes the tree prints");
+  for (const scope of scopes) {
+    assert.equal(i18n.split(`"resources.sandbox.${scope}":`).length - 1, 3, `resources.sandbox.${scope} is in en, zh-CN and zh-TW`);
+  }
+  assert.ok(!i18n.includes(`"resources.sandbox.seatbelt-worker"`), "no label for a scope the tree no longer prints (the runtime worker is unsandboxed)");
   // The tree's ppid column folds on a phone, and the totals grid stacks: the mobile rules exist.
   assert.match(theme, /\.res-tree-head \.res-tree-col--ppid,\n  \.res-tree-row \.res-tree-col--ppid \{ display: none; \}/);
 });

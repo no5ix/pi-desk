@@ -264,17 +264,8 @@ export default async function backgroundTasksExtension(
     model: ctx.model,
   });
 
-  const strictRuntimeDirRoot = process.env.PI_DESK_SANDBOX === 'strict'
-    ? (process.env.PI_DESK_SANDBOX_AGENT_DIR
-      ? join(process.env.PI_DESK_SANDBOX_AGENT_DIR, 'background-tasks', 'sessions')
-      : undefined)
-    : undefined;
-  if (process.env.PI_DESK_SANDBOX === 'strict' && !strictRuntimeDirRoot) {
-    throw new Error('strict background tasks require the host-provided agent directory; refusing project-root runtime writes');
-  }
   const registry = new BackgroundTaskRegistry({
     spawn: options.spawn,
-    runtimeDirRoot: strictRuntimeDirRoot,
     onChange: () => {
       updateUi();
       hostService.invalidate();

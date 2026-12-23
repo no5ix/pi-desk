@@ -37,8 +37,8 @@ const { createRuntimeLogManager } = runtimeLog;
 
 import { formatInstallStamp, installStampDrift, isInstallDriftActionable, readInstallStamp } from "../lib/runtime-install-stamp.mjs";
 import { formatBytes, formatDuration, memoryEnvSummary } from "../lib/runtime-memory-settings.mjs";
-import { buildWorkerPlan, materializeBrokerSnapshotFiles, openCredentialSnapshot, readWorkerSandboxStatus } from "../lib/sandbox/launch.mjs";
-import { BROKERED_AGENT_FILES, SANDBOX_ENV, SANDBOX_MODE_STRICT, defaultHome, expandHome } from "../lib/sandbox/core.mjs";
+import { initializeSessionSandbox } from "../lib/sandbox/launch.mjs";
+import { defaultHome, expandHome } from "../lib/sandbox/core.mjs";
 
 export const RUNTIME_SUBDIR = "pi-desk";
 export const RUNTIME_DIR_NAME = "runtime";
@@ -321,30 +321,25 @@ const START_ARGS = [
  */
 export const RUNTIME_START_ARGS = START_ARGS;
 
-/** The brokered credential snapshot travels on this fd slot; the worker reads it once and closes it. */
-export const BROKER_FD_SLOT = 5;
-
 function sandboxAgentDir(env) {
   const raw = env.PI_CODING_AGENT_DIR;
   return raw ? expandHome(raw) : join(homedir(), ".pi", "agent");
 }
 
 /**
- * Spawn the Pi SDK worker. When strict sandbox is requested the child is launched under
- * /usr/bin/sandbox-exec with the generated Seatbelt profile, and the credential snapshot is
- * passed on a dedicated fd that is closed here immediately after spawn - no descendant process
- * inherits it, and the snapshot path is unlinked before the child execs. Returns
- * { ok: false, reason } when strict startup must be refused - the caller MUST NOT start an
- * unsandboxed worker in that case (fail closed).
+ * Build the runtime worker's inherited environment: the app's own coordinates
+ * survive, credential-shaped variables and NODE_OPTIONS do not.
  */
 function workerSafeEnvironment(source) {
   const safe = {};
   for (const [key, value] of Object.entries(source)) {
-    // Provider credentials belong in the brokered agent files, not inherited environment.
-    // NODE_OPTIONS can inject arbitrary preload code before the sandbox bootstrap.
-    // Match complete underscore-delimited credential markers. A substring match for
-    // `PAT` also matches `PATH`, which strips the executable search path from the
-    // strict worker and makes Turbopack's process pool panic when it spawns workers.
+    // Provider credentials in the runtime's inherited environment are stripped on
+    // purpose: the app's own auth flows run in the web process, and the runtime
+    // reads agent-dir credential files through the SDK. NODE_OPTIONS can inject
+    // arbitrary preload code before the runtime bootstrap. Match complete
+    // underscore-delimited credential markers; a substring match for `PAT` also
+    // matches `PATH`, which strips the executable search path and makes
+    // Turbopack's process pool panic when it spawns workers.
     if (/(?:^|_)(?:API_KEY|ACCESS_KEY|TOKEN|SECRET|PASSWORD|PASSWD|AUTH|CREDENTIALS?|PRIVATE_KEY|CLIENT_SECRET|COOKIE|PAT)(?:$|_)/i.test(key)) continue;
     if (/^(?:PI_AGENT_HOME|SSH_AUTH_SOCK|GPG_AGENT_INFO|AWS_PROFILE|KUBECONFIG|DOCKER_CONFIG|AZURE_CONFIG_DIR|CLOUDSDK_CONFIG|GOOGLE_APPLICATION_CREDENTIALS|GIT_ASKPASS|SSH_ASKPASS)$/i.test(key)) continue;
     if (key === "NODE_OPTIONS" || key === "PI_DESK_BROKER_FD") continue;
@@ -356,12 +351,10 @@ function workerSafeEnvironment(source) {
 /**
  * Environment for the trusted child launcher. The launcher builds every session
  * executor's Seatbelt layer from process.env.PI_DESK_SANDBOX_AGENT_DIR
- * (shared-session-storage denials, the agent-dir overlap check, broker delegate
- * denials — bin/child-launcher.mjs reads that variable). workerSafeEnvironment
- * alone never carries it: the variable is minted only in buildWorkerPlan's
- * worker env, and the launcher is spawned from this process, not the worker.
- * Without it the session layer silently lost every agent-dir protection
- * (measured: an executor wrote into ~/.pi/agent/sessions).
+ * (shared-session-storage denials, the agent-dir overlap check — bin/child-launcher.mjs
+ * reads that variable). workerSafeEnvironment alone never carries it: the launcher is
+ * spawned from this process, not the worker. Without it the session layer silently
+ * lost every agent-dir protection (measured: an executor wrote into ~/.pi/agent/sessions).
  */
 export function launcherEnvironment(env = process.env) {
   return {
@@ -374,38 +367,52 @@ export function launcherEnvironment(env = process.env) {
   };
 }
 
+/**
+ * Spawn the Pi SDK worker as a plain, UNSANDBOXED process: normal macOS user
+ * permissions for the worker, its MCP servers, plugins, extensions, browsers, and
+ * every subprocess they spawn. There is no runtime Seatbelt profile, no broker fd,
+ * no HOME/TMPDIR remapping, no scratch requirement, and no sandbox verification at
+ * startup.
+ *
+ * When the per-session sandbox policy is on (Settings -> Permissions, macOS only),
+ * this also starts the trusted child launcher as a sibling of the worker. The
+ * launcher is the one process allowed to invoke sandbox-exec, and it is a child of
+ * this unsandboxed host: every session executor it spawns receives exactly its own
+ * session profile (Seatbelt restrictions accumulate through inheritance, so a
+ * launcher that was itself sandboxed could only ever narrow them). The launcher
+ * watches the worker's pid and terminates every executor process tree when it dies.
+ */
 export function spawnRuntimeWorker({ cwd, env = process.env, stdio, detached = false, logPath, logManager }) {
   const foregroundOutput = Array.isArray(stdio) && stdio[1] === "pipe" && stdio[2] === "pipe";
+  const agentDir = sandboxAgentDir(env);
+  const sandbox = initializeSessionSandbox({ cwd, env, agentDir });
+  const plan = sandbox.plan ?? null;
   const runtimeEnv = {
     ...workerSafeEnvironment(env),
     PI_RUNTIME_CWD: cwd,
     ...(logPath ? { PI_RUNTIME_LOG: logPath } : {}),
     PI_RUNTIME_PROJECT_ROOT: REPO_ROOT,
+    ...(plan
+      ? {
+          PI_DESK_CHILD_LAUNCH_SOCKET: plan.socketPath,
+          PI_DESK_CHILD_LAUNCH_TOKEN: plan.token,
+          PI_DESK_SANDBOX_AGENT_DIR: agentDir,
+        }
+      : {}),
   };
-  const stdioBase = Array.isArray(stdio)
-    ? [...stdio]
-    : stdio === "inherit"
-      ? ["inherit", "inherit", "inherit"]
-      : ["ignore", "pipe", "pipe"];
-  const plan = buildWorkerPlan({ cwd, env: runtimeEnv, baseArgs: START_ARGS, baseStdio: stdioBase });
-  if (!plan.ok) {
-    return { ok: false, reason: plan.reason, status: plan.status };
+  const child = spawn(process.execPath, START_ARGS, { cwd, env: runtimeEnv, stdio, detached });
+  if (!sandbox.ok) {
+    const sentence = "[pi-web] session sandbox: unavailable (" + String(sandbox.reason) + "); the runtime starts unsandboxed and sessions run without OS-level session isolation.";
+    if (foregroundOutput && logManager) logManager.write("Runtime", "stderr", sentence, logPath);
+    else if (logPath) appendFileSync(logPath, "\n[runtime] " + sentence + "\n", "utf8");
   }
-  if (!plan.plan) {
-    const child = spawn(process.execPath, START_ARGS, { cwd, env: runtimeEnv, stdio, detached });
-    return { ok: true, child, sandboxed: false };
-  }
-  if (plan.status && plan.status.inheritedContainer) {
-    const probe = plan.status.inheritedContainerProbe ?? {};
-    console.warn("[pi-web] sandbox: the launcher itself cannot write atomic temps in the agent dir ("
-      + String(probe.code ?? "unknown")
-      + "): this launcher runs inside a sandbox container, and the strict worker inherits it — the worker's own profile cannot widen what the parent denies."
-      + " Restart the app from a normal terminal after `npm run dev:stop`.");
+  if (!plan) {
+    return { ok: true, child, sandboxed: false, sessionSandbox: sandbox };
   }
   let childProfileBootstrapFd;
-  const childProfileBootstrapPath = join(plan.plan.childProfileDir, "launcher-bootstrap.json");
+  const childProfileBootstrapPath = join(plan.profileDir, "launcher-bootstrap.json");
   try {
-    writeFileSync(childProfileBootstrapPath, JSON.stringify({ token: plan.plan.childLaunchToken }), { mode: 0o600, flag: "wx" });
+    writeFileSync(childProfileBootstrapPath, JSON.stringify({ token: plan.token }), { mode: 0o600, flag: "wx" });
     childProfileBootstrapFd = openSync(childProfileBootstrapPath, "r");
     unlinkSync(childProfileBootstrapPath);
   } catch (error) {
@@ -413,94 +420,30 @@ export function spawnRuntimeWorker({ cwd, env = process.env, stdio, detached = f
       try { closeSync(childProfileBootstrapFd); } catch {}
     }
     try { unlinkSync(childProfileBootstrapPath); } catch {}
-    try { rmSync(plan.plan.childProfileDir, { recursive: true, force: true }); } catch {}
-    try { rmSync(plan.plan.gitHookDir, { recursive: true, force: true }); } catch {}
-    return {
-      ok: false,
-      reason: "could not secure the host child profile: " + (error instanceof Error ? error.message : String(error)),
-      status: plan.status,
-    };
+    try { rmSync(plan.profileDir, { recursive: true, force: true }); } catch {}
+    try { rmSync(plan.gitHookDir, { recursive: true, force: true }); } catch {}
+    const reason = "could not secure the session launcher bootstrap: " + (error instanceof Error ? error.message : String(error));
+    try { child.kill("SIGTERM"); } catch {}
+    return { ok: false, reason, sessionSandbox: sandbox };
   }
-  let snap = null;
-  try {
-    snap = openCredentialSnapshot(sandboxAgentDir(env));
-  } catch {
-    snap = null;
-  }
-  if (snap) {
-    // The brokered copies under <agentDir>/pi-web/sandbox-broker/ are minted HERE,
-    // by the trusted host outside the sandbox, from the same snapshot that travels
-    // on the fd. Inside the sandbox the broker directory is write-denied by design
-    // (the worker only reads its copies), so any code path that needs the bytes as
-    // a file - ModelRuntime authPath/modelsPath, the MCP config reader - must find
-    // host-written files, and a strict worker must never write there itself. A copy
-    // that cannot be written is a strict worker that can never initialize a model
-    // runtime: fail closed, never spawn one.
-    try {
-      materializeBrokerSnapshotFiles(sandboxAgentDir(env), snap.parts);
-    } catch (error) {
-      try { closeSync(snap.fd); } catch {}
-      try { closeSync(childProfileBootstrapFd); } catch {}
-      try { rmSync(plan.plan.childProfileDir, { recursive: true, force: true }); } catch {}
-      try { rmSync(plan.plan.gitHookDir, { recursive: true, force: true }); } catch {}
-      return {
-        ok: false,
-        reason: "cannot materialize the brokered configuration: " + (error instanceof Error ? error.message : String(error)),
-        status: plan.status,
-      };
-    }
-  }
-  const spawnStdio = [...plan.plan.stdio];
-  while (spawnStdio.length < BROKER_FD_SLOT) spawnStdio.push("ignore");
-  if (snap) spawnStdio[BROKER_FD_SLOT] = snap.fd;
-  let child;
-  try {
-    child = spawn(plan.plan.command, plan.plan.args, {
-      cwd,
-      env: { ...plan.plan.env, PI_DESK_BROKER_FD: snap ? String(BROKER_FD_SLOT) : "" },
-      stdio: spawnStdio,
-      detached,
-    });
-  } catch (error) {
-    if (snap) {
-      try { closeSync(snap.fd); } catch {}
-    }
-    try { closeSync(childProfileBootstrapFd); } catch {}
-    try { rmSync(plan.plan.childProfileDir, { recursive: true, force: true }); } catch {}
-    try { rmSync(plan.plan.gitHookDir, { recursive: true, force: true }); } catch {}
-    return { ok: false, reason: "could not spawn the strict worker: " + (error instanceof Error ? error.message : String(error)), status: plan.status };
-  }
-  if (snap) {
-    try { closeSync(snap.fd); } catch {}
-  }
-  if (!child.pid) {
-    try { closeSync(childProfileBootstrapFd); } catch {}
-    try { rmSync(plan.plan.childProfileDir, { recursive: true, force: true }); } catch {}
-    try { rmSync(plan.plan.gitHookDir, { recursive: true, force: true }); } catch {}
-    return { ok: false, reason: "strict worker process did not start", status: plan.status };
-  }
-  // This launcher process is still outside Seatbelt. Start the child broker as
-  // its sibling (never from the sandboxed worker), using the fixed profile built
-  // from the same policy plus explicit broker-directory denials.
   let childLauncher = null;
   let childLauncherLogFd;
   try {
     // Keep the trusted launcher's startup diagnostics in the runtime log. Its
-    // readiness handshake happens in the sandboxed worker, so discarded stderr
-    // made bootstrap, profile-validation, and socket-bind failures indistinguishable.
+    // readiness handshake happens in the runtime, so discarded stderr made
+    // bootstrap, profile-validation, and socket-bind failures indistinguishable.
     if (logPath && !foregroundOutput) childLauncherLogFd = openSync(logPath, "a");
-    const launcherStartMessage = "starting trusted child launcher pid-parent=" + String(child.pid) + " socket=" + plan.plan.childLaunchSocket;
+    const launcherStartMessage = "starting trusted child launcher pid-parent=" + String(child.pid) + " socket=" + plan.socketPath;
     if (foregroundOutput && logManager) logManager.write("Runtime", "stdout", launcherStartMessage, logPath);
     else if (logPath) appendFileSync(logPath, "\n[runtime] " + launcherStartMessage + "\n", "utf8");
     childLauncher = spawn(process.execPath, [
       join(REPO_ROOT, "bin", "child-launcher.mjs"),
-      plan.plan.childLaunchSocket,
+      plan.socketPath,
       String(child.pid),
-      JSON.stringify(plan.plan.policy.projectRoots),
-      plan.plan.childProfileDir,
-      plan.plan.childProfilePath,
-      plan.plan.gitHookDir,
-      plan.plan.scratch,
+      plan.profileDir,
+      plan.profilePath,
+      plan.gitHookDir,
+      plan.scratch,
     ], {
       cwd,
       env: launcherEnvironment(env),
@@ -518,15 +461,15 @@ export function spawnRuntimeWorker({ cwd, env = process.env, stdio, detached = f
     childLauncher.on("error", (error) => {
       if (foregroundOutput && logManager) logManager.write("ChildLauncher", "stderr", "spawn error: " + String(error?.stack || error?.message || error), childLauncherLogPath(cwd, env));
       else try { appendFileSync(logPath, "\n[runtime] trusted child launcher spawn error: " + String(error?.stack || error?.message || error) + "\n", "utf8"); } catch {}
-      try { rmSync(plan.plan.childProfileDir, { recursive: true, force: true }); } catch {}
-    try { rmSync(plan.plan.gitHookDir, { recursive: true, force: true }); } catch {}
+      try { rmSync(plan.profileDir, { recursive: true, force: true }); } catch {}
+    try { rmSync(plan.gitHookDir, { recursive: true, force: true }); } catch {}
     });
     childLauncher.once("exit", (code, signal) => {
       if (foregroundOutput && logManager) logManager.write("ChildLauncher", "stdout", "exited code=" + String(code) + " signal=" + String(signal), childLauncherLogPath(cwd, env));
       else try { appendFileSync(logPath, "\n[runtime] trusted child launcher exited code=" + String(code) + " signal=" + String(signal) + "\n", "utf8"); } catch {}
       if (code !== 0 || signal) {
-        try { rmSync(plan.plan.childProfileDir, { recursive: true, force: true }); } catch {}
-    try { rmSync(plan.plan.gitHookDir, { recursive: true, force: true }); } catch {}
+        try { rmSync(plan.profileDir, { recursive: true, force: true }); } catch {}
+    try { rmSync(plan.gitHookDir, { recursive: true, force: true }); } catch {}
       }
     });
     childLauncher.unref();
@@ -537,18 +480,17 @@ export function spawnRuntimeWorker({ cwd, env = process.env, stdio, detached = f
     try { closeSync(childProfileBootstrapFd); } catch {}
     if (foregroundOutput && logManager) logManager.write("ChildLauncher", "stderr", "could not start: " + String(error?.stack || error?.message || error), childLauncherLogPath(cwd, env));
     else try { appendFileSync(logPath, "\n[runtime] could not start trusted child launcher: " + String(error?.stack || error?.message || error) + "\n", "utf8"); } catch {}
-    try { rmSync(plan.plan.childProfileDir, { recursive: true, force: true }); } catch {}
-    try { rmSync(plan.plan.gitHookDir, { recursive: true, force: true }); } catch {}
+    try { rmSync(plan.profileDir, { recursive: true, force: true }); } catch {}
+    try { rmSync(plan.gitHookDir, { recursive: true, force: true }); } catch {}
     try { child.kill("SIGTERM"); } catch {}
-    return { ok: false, reason: "could not start the trusted child launcher: " + (error instanceof Error ? error.message : String(error)), status: plan.status };
+    return { ok: false, reason: "could not start the trusted child launcher: " + (error instanceof Error ? error.message : String(error)), sessionSandbox: sandbox };
   }
   return {
     ok: true,
     child,
     childLauncher,
-    sandboxed: true,
-    profilePath: plan.plan.profilePath,
-    status: plan.status,
+    sandboxed: false,
+    sessionSandbox: sandbox,
   };
 }
 
@@ -653,7 +595,7 @@ export async function ensureRuntime(options = {}) {
   } else {
     runtime = await startDetachedRuntime({ cwd, env, logPath, timeoutMs, probe, detached: options.detached !== false });
   }
-  if (runtime?.record && !runtime.sandboxFailed) {
+  if (runtime?.record && !runtime.startFailed) {
     try {
       const gateway = await ensureHostGateway({ cwd, env, logPath });
       if (gateway.started) {
@@ -686,13 +628,7 @@ export function runtimeLaunchLine(runtime, options = {}) {
   const tail = options.tail ?? "";
   const line = `[pi-web] Pi SDK runtime: ${verb} (pid ${String(runtime?.record?.pid)}, ${String(runtime?.record?.transport)}${scope})`
     + ` · log ${runtimeLogPath(cwd)}${tail}`;
-  const sandboxStatus = readWorkerSandboxStatus(sandboxAgentDir(process.env), process.env);
-  const withSandbox = sandboxStatus.mode === "strict"
-    ? (sandboxStatus.applied
-      ? line + ` · sandbox: strict (seatbelt enforced, credentials brokered)`
-      : line + ` · sandbox: strict NOT ENFORCED (${String(sandboxStatus.reason ?? "see status")})`)
-    : line;
-  if (!runtime?.installDrift) return withSandbox;
+  if (!runtime?.installDrift) return line;
   return `${withSandbox}\n[pi-web] Pi SDK runtime: an install changed this checkout's tree under the running runtime.`
     + ` It keeps serving the tree it booted from - restart it when you want the new tree: \`npm run runtime:stop\`.`;
 }
@@ -730,10 +666,10 @@ async function startDetachedRuntime({ cwd, env, logPath, timeoutMs, probe, detac
     stdio: detached ? ["ignore", openSync(logPath, "a"), openSync(logPath, "a")] : "inherit",
   });
   if (!started.ok) {
-    const reason = "strict sandbox refused this runtime start: " + started.reason;
-    appendFileSync(logPath, String.fromCharCode(10) + "--- runtime start refused (sandbox) " + new Date().toISOString() + " (" + reason + ") ---" + String.fromCharCode(10), "utf8");
+    const reason = "the runtime start failed: " + started.reason;
+    appendFileSync(logPath, String.fromCharCode(10) + "--- runtime start refused " + new Date().toISOString() + " (" + reason + ") ---" + String.fromCharCode(10), "utf8");
     process.stderr.write(reason + String.fromCharCode(10));
-    return { started: false, adopted: false, sandboxFailed: started.reason };
+    return { started: false, adopted: false, startFailed: started.reason };
   }
   const child = started.child;
   child.unref();
@@ -895,7 +831,6 @@ export async function runtimeStatus(options = {}) {
     info: status,
     ...(memory ? { memory } : {}),
     supervisor: entry,
-    sandbox: readWorkerSandboxStatus(sandboxAgentDir(env), env),
     logPath: runtimeLogPath(cwd, env),
     nextLogPath: nextServerLogPath(cwd, env),
     endpointPath: runtimeEndpointPath(cwd, env),
@@ -1191,7 +1126,7 @@ async function startForeground(cwd, env = process.env) {
     + " next=" + (nextServerLogPath(cwd, env) || "off"), logPath);
   const started = spawnRuntimeWorker({ cwd, env, logPath, stdio: ["inherit", "pipe", "pipe"], logManager });
   if (!started.ok) {
-    logManager.write("Runtime", "stderr", "strict sandbox refused this runtime start: " + started.reason, logPath);
+    logManager.write("Runtime", "stderr", "runtime start failed: " + started.reason, logPath);
     logManager.close();
     process.exit(4);
   }
@@ -1249,13 +1184,6 @@ async function startForeground(cwd, env = process.env) {
 }
 
 /** One line naming the worker's sandbox state, from the worker-verified status record. */
-function sandboxLine(sandbox) {
-  if (!sandbox || sandbox.mode !== "strict") return "off (PI_DESK_SANDBOX unset)";
-  if (!sandbox.applied) return "strict NOT ENFORCED (" + String(sandbox.reason ?? "see profile") + ")";
-  const checks = Array.isArray(sandbox.checks) ? sandbox.checks.length : 0;
-  return "strict · enforced (" + String(sandbox.verifiedAt ?? "") + ", " + String(checks) + " probes passed)";
-}
-
 function report(args, value) {
   if (args.json) {
     process.stdout.write(`${JSON.stringify(value, null, 2)}\n`);
@@ -1275,7 +1203,6 @@ function report(args, value) {
       `  endpoint     ${value.endpointPath}`,
       `  log          ${value.logPath}`,
       `  next log     ${value.nextLogPath ?? "off (PI_WEB_NEXT_LOG=off)"}`,
-      `  sandbox      ${sandboxLine(value.sandbox)}`,
       `  sessions     ${String(info.sessions ?? 0)} running, ${String(info.agentSessions ?? 0)} loaded`,
       `  mcp children ${String(info.mcpProcesses ?? 0)}, tool calls ${String(info.activeToolCalls ?? 0)}`,
       ...(value.installDrift

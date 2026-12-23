@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Host-side gateway. This process is deliberately started by bin/runtime.mjs,
-// never by the sandboxed Pi worker. It owns the user-facing Next.js process tree.
+// never by the Pi runtime worker. It owns the user-facing Next.js process tree.
 import { startRemoteGateway } from "../runtime/gateway.ts";
 import { combinedRuntimeLogPath, gatewayLogPath, readEndpointRecord, requestRuntime } from "./runtime.mjs";
 import runtimeLog from "./runtime-log.js";

@@ -830,19 +830,6 @@ export class RuntimeHost {
       // `shuttingDown` above is the field that means going away.
       ...(this.options.installStamp ? { installStamp: this.options.installStamp } : {}),
       ...(this.installDrift ? { installDrift: this.installDrift } : {}),
-      // Sandbox identity: mode, the child-env seam the host installed, and the
-      // delegate agent dir children are pointed at. The launcher's status file
-      // carries the enforcement verdict; this is the live process's own answer,
-      // so a child that saw no seam is diagnosable from outside.
-      ...(process.env.PI_DESK_SANDBOX
-        ? {
-            sandbox: {
-              mode: process.env.PI_DESK_SANDBOX,
-              seam: typeof (globalThis as { __piDeskAgentChildEnv?: unknown }).__piDeskAgentChildEnv,
-              delegateAgentDir: process.env.PI_DESK_DELEGATE_AGENT_DIR ?? null,
-            },
-          }
-        : {}),
     };
   }
 

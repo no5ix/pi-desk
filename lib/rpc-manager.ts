@@ -183,7 +183,6 @@ import {
 import { attachBackgroundTasksBridge, getBackgroundTasksBridge, readBackgroundTaskWatchFacts, releaseBackgroundTasksBridge } from "./background-tasks/bridges";
 import { runWokeByBackgroundTask } from "./background-tasks/completion-gate";
 import { readPermissionSettings, SANDBOX_MODE_STRICT, canonicalPath } from "./sandbox/core.mjs";
-import { createBrokerReadGuardExtension } from "./sandbox/broker-read-guard";
 import { getSessionExecutorRegistry, sessionSandboxActive } from "./sandbox/session-executor-registry.mjs";
 import { createSessionSandboxToolDefinitions, SESSION_SANDBOX_TOOL_NAMES, type SessionSandboxToolName } from "./sandbox/session-tools";
 
@@ -6661,7 +6660,7 @@ export async function startRpcSession(
   if (hasPersistedSubagentSnapshot && !subagentResources) {
     throw new Error("Invalid subagent resource snapshot");
   }
-  // ===== per-session sandbox (strict mode only) =================================
+  // ===== per-session sandbox (strict policy; macOS + live launcher) ==========
   // The registry record is host-owned: the id, the workspace, and the configured
   // writable roots come from THIS trusted code path, never from tool arguments.
   // A worker registers its own executor material; subagent children and the
@@ -6672,8 +6671,9 @@ export async function startRpcSession(
   // the spawn records the root in the metadata's rootSessionId, and a resume
   // reads the same field, so spawn and resume land on one executor. A child
   // whose metadata entry exists but fails validation relays to NO executor and
-  // registers no record (fail closed: its in-process tools meet the worker's
-  // no-project-write profile, not some other session's roots).
+  // registers no record (fail closed: its in-process tools run with the
+  // runtime's normal permissions and no relay, not some other session's roots).
+  // The runtime process itself is unsandboxed; this is the only OS boundary.
   const sessionSandbox = sessionSandboxActive() && !chatWorkspace
     ? (() => {
         const ownSessionId = sessionManager.getSessionId();
@@ -6682,6 +6682,8 @@ export async function startRpcSession(
         const ownerSessionId = ownership.state === "owned" ? ownership.ownerSessionId : ownSessionId;
         const registry = getSessionExecutorRegistry();
         const permissionSettings = readPermissionSettings(getAgentDir());
+        // The per-session policy switch: strict mode enforces the Seatbelt profile.
+        if (permissionSettings.mode !== SANDBOX_MODE_STRICT) return null;
         if (ownerSessionId === ownSessionId) {
           registry.registerSession(ownSessionId, {
             workspace: canonicalPath(sessionCwd),
@@ -6785,14 +6787,6 @@ export async function startRpcSession(
       current?: { resourceLoader: { getSkills(): { skills: { filePath: string; baseDir: string }[] } } };
     } = {};
     const settingsManager = SettingsManager.create(sessionCwd, agentDir);
-    const sandboxPermissions = readPermissionSettings(agentDir);
-    const strictSandboxEnabled = process.env.PI_DESK_SANDBOX === SANDBOX_MODE_STRICT
-      || sandboxPermissions.mode === SANDBOX_MODE_STRICT;
-    // The tool-call guard blocks agent-initiated reads while leaving trusted
-    // ModelRuntime and MCP host reads of the brokered configuration untouched.
-    const brokerReadGuard = strictSandboxEnabled
-      ? createBrokerReadGuardExtension(agentDir)
-      : undefined;
     // Here the allow-list is the point: extensions stay loaded, their tools and what
     // the parent did not have stay out of the registry.
     if (sideChatTools) toolsOption = resolveShellTools(selectedToolNames ?? [], settingsManager.getDefaultTools());
@@ -6806,10 +6800,7 @@ export async function startRpcSession(
     // which MCP servers the session connects (ADR 0006).
     const builtins = subagentResources || chatOnly || sideChatTools || isSupervisorEvaluator
       ? undefined
-      : await createPiWebBuiltinExtensions({
-          agentDir,
-          sessionCapabilityProvider: sessionExecution?.getCapability,
-        });
+      : await createPiWebBuiltinExtensions({ agentDir });
     // A side chat loads only `codemode`, where a normal session loads all three (ADR 0007).
     const sideBuiltins = sideChatTools ? await createSideChatBuiltinExtensions() : [];
     const subagentCodemode = subagentResources?.codemode
@@ -6825,7 +6816,6 @@ export async function startRpcSession(
           cwd: sessionCwd,
           projectTrusted: () => settingsManager.isProjectTrusted(),
           codemode: subagentResources.codemode === true,
-          sessionCapabilityProvider: sessionExecution?.getCapability,
         })
       : undefined;
     // Read once: the skills binding and the loader must agree on whether this child has an exact
@@ -6840,7 +6830,6 @@ export async function startRpcSession(
       exactSystemPrompt: subagentExactPrompt,
     }) : undefined;
     const subagentExtensionFactories = [
-      ...(brokerReadGuard ? [brokerReadGuard] : []),
       // A shared runtime already carries the provider, from the parent's own load.
       ...(parentModelRuntime ? [] : [llamaCppExtension]),
       // A background run that stops on a printed tool call is invisible, so the
@@ -6922,7 +6911,6 @@ export async function startRpcSession(
               noContextFiles: true,
               systemPrompt: chatWorkspacePrompt(chatFilesEnabled, { folder: chatFolder, unlocked: chatUnlocked, backgroundTasks: Boolean(backgroundTasksSource.entryPath) }),
               extensionFactories: [
-                ...(brokerReadGuard ? [brokerReadGuard] : []),
                 ...(builtins?.extensions ?? []),
                 // pi-desk owns shell execution: an unlocked chat's `bash` is this tool, with
                 // the installation's default and ceiling; a locked chat's policy withholds it.
@@ -6958,7 +6946,6 @@ export async function startRpcSession(
             }
         : {
             extensionFactories: [
-              ...(brokerReadGuard ? [brokerReadGuard] : []),
               llamaCppExtension,
               ...(builtins?.extensions ?? sideBuiltins),
               createReadOnlyMcpPolicyExtension(),

@@ -259,9 +259,6 @@ const ATTESTED_PI_REMOVED_ENV_KEYS = [
 ] as const;
 
 export function attestedPiChildEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  if (env.PI_DESK_SANDBOX === 'strict') {
-    throw new Error('Pi Desk strict sandbox does not launch attested Pi children until their credential access can be isolated from their shell tools.');
-  }
   const out: NodeJS.ProcessEnv = { ...env };
   for (const key of ATTESTED_PI_REMOVED_ENV_KEYS) Reflect.deleteProperty(out, key);
   return hostPiChildEnv(out);

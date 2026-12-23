@@ -95,3 +95,5 @@ packages/pi-background-tasks/node_modules/
 # migration backups of older locations are generated
 /pi-desk-conf.json.lock
 /pi-desk-conf.json.migrated
+
+.codegraph/

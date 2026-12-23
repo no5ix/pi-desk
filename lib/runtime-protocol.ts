@@ -709,9 +709,11 @@ export interface RuntimeProcessChild {
  * (macOS strict mode only), and the per-session executor rows.
  *
  * `launcher` is null with a reason whenever the launcher is not running: the
- * per-session sandbox executor architecture is macOS + `PI_DESK_SANDBOX=strict`
- * only, so on Linux, Windows, and non-strict macOS runs this report carries the
- * runtime row alone and the page renders the rest as the unavailable state.
+ * per-session sandbox executor architecture is macOS-only and starts only when
+ * the per-session policy is strict (Settings -> Permissions), so on Linux,
+ * Windows, and policy-off macOS runs this report carries the runtime row alone
+ * and the page renders the rest as the unavailable state. `strict` is that
+ * per-session liveness flag; the runtime process itself is never sandboxed.
  */
 export interface RuntimeProcessReport {
   at: number;
@@ -759,6 +761,25 @@ export type RuntimeTransportKind = "unix" | "tcp";
  * does *not* move across `npm ci`, and the receipt's mtime moves for reasons that change nothing, so
  * neither is compared. `lib/runtime-install-stamp.mjs` is the one implementation of reading it.
  */
+/**
+ * options passed to **bin/runtime.mjs** (the launcher script), and forwarded to
+ * **runtime/start.mjs** as `bootstrapRuntime(options)`.
+ *
+ * This is plain data: the web process hands it to `node bin/runtime.mjs` as a JSON
+ * argument (the `pi.runtime.start` method), and the process resolves real paths itself.
+ */
+export interface RuntimeLaunchOptions {
+  port: number;
+  host: string;
+  token: string;
+  endpoint: string;
+  logFile: string;
+  stateFile?: string | undefined;
+  retainState?: boolean | undefined;
+  /** Fingerprint of the install tree this process boots from (see `RuntimeInstallStamp`). */
+  installStamp?: RuntimeInstallStamp | undefined;
+}
+
 export interface RuntimeInstallStamp {
   cwd: string;
   receiptPath: string;
