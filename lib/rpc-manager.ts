@@ -43,6 +43,8 @@ import { conversationSupervisorEnabled } from "./session-ui-state-shared";
 import { readSessionUiState } from "./session-ui-state";
 import { backgroundTasksRunningCount, listBackgroundTasksRunning } from "./background-tasks/running-index";
 import { matchesTaskPattern, readAutoCompactionConfig, resolveAutoCompactionProjectId } from "./auto-compaction";
+import { LongRunningCommandCollector } from "./long-running-command-collector.ts";
+import { getPiDeskConfigPath } from "./pi-desk-config/store.ts";
 import {
   agentRunPhase,
   decideAgentRunStall,
@@ -59,7 +61,7 @@ import {
   type AgentRunLiveness,
   type AgentToolWatch,
 } from "./agent-run-liveness";
-import { COMMAND_CEILING_MS, COMMAND_TIMEOUT_MS, shellToolCallHasBound } from "./command-timeout";
+import { COMMAND_CEILING_MS, COMMAND_TIMEOUT_MS, SHELL_TOOL_NAMES, shellToolCallHasBound } from "./command-timeout";
 import { cacheSessionPath, getLatestModelChange, getLatestResponseModel, getSessionListVersion, invalidateSessionListCache, invalidateSessionManagerCache, invalidateSessionPathCache, readLatestSessionEntryId, readSessionHeader, resolveSessionPath } from "./session-reader";
 import { markSupervisorEvaluatorPolicyInitialized, readSupervisorEvaluatorRecord, resolveSupervisorEvaluatorFile, writeSupervisorEvaluatorRecord } from "./supervisor-evaluator-store.ts";
 import { EVALUATOR_ROW_TITLE_PREFIX, evaluatorTriggerLabel, normalizeEvaluatorRowName } from "./supervisor-evaluator-title.ts";
@@ -225,6 +227,12 @@ function recordRecentRunOutcome(sessionId: string, run: RecentRunOutcome): void 
   }
 }
 
+function foregroundExitCode(event: AgentEvent): number | undefined {
+  if (typeof event.exitCode === "number" && Number.isFinite(event.exitCode)) return event.exitCode;
+  const result = event.result as { details?: { exitCode?: unknown } } | undefined;
+  if (typeof result?.details?.exitCode === "number" && Number.isFinite(result.details.exitCode)) return result.details.exitCode;
+  return event.isError === true ? 1 : undefined;
+}
 export function resetRecentRunOutcomesForTests(): void {
   recentRunOutcomes().clear();
 }
@@ -725,6 +733,7 @@ export class AgentSessionWrapper {
   private autoCompactionAbortController: AbortController | null = null;
   private autoCompactionForegroundStarts = new Map<string, { command: string; name: string }>();
   private autoCompactionBackgroundTasks = new Map<string, { command: string; name: string; startTime: number }>();
+  private longRunningCommandCollector: LongRunningCommandCollector | null = null;
   private pendingUiResponses = new Map<string, PendingUiResponse>();
   private pendingUiRequests = new Map<string, AgentEvent>();
   private activeCustomUis = new Map<string, ActiveCustomUi>();
@@ -1872,16 +1881,45 @@ export class AgentSessionWrapper {
    * top-level tool, and the parent's own update already reports them. A nested
    * end can still arrive after its parent's, and is ignored like the rest.
    */
+  private longRunningCollector(): LongRunningCommandCollector {
+    if (!this.longRunningCommandCollector) {
+      this.longRunningCommandCollector = new LongRunningCommandCollector(this.sessionId, resolveAutoCompactionProjectId(this.cwd).id);
+    }
+    try { this.longRunningCommandCollector.setThresholdMs(readAutoCompactionConfig().longRunningCommandThresholdMs); } catch {}
+    return this.longRunningCommandCollector;
+  }
+  acknowledgeLongRunningCommands(ids: string[]): void { this.longRunningCommandCollector?.acknowledge(ids); }
+  longRunningCommandSnapshot() {
+    return this.longRunningCommandCollector?.snapshot() ?? [];
+  }
   private trackActiveToolEvent(event: AgentEvent): void {
     const toolCallId = event.toolCallId;
-    if (typeof toolCallId !== "string" || isNestedToolExecutionEvent(event)) return;
+    if (typeof toolCallId !== "string") return;
+    if (isNestedToolExecutionEvent(event)) {
+      // Nested calls (codemode / ctx_execute) are real shell executions in their own right:
+      // collect them here, under their unique <parent>/<n> id, without touching the
+      // top-level auto-compaction maps (the parent call has no command of its own).
+      if (event.type === "tool_execution_start") {
+        const args = event.args as { command?: unknown } | undefined;
+        const nestedToolName = typeof event.toolName === "string" ? event.toolName : "";
+        if (SHELL_TOOL_NAMES.has(nestedToolName) && typeof args?.command === "string" && args.command.trim()) this.longRunningCollector().recordForegroundStart(toolCallId, args.command, nestedToolName, Date.now());
+      } else if (event.type === "tool_execution_end") {
+        this.longRunningCollector().recordForegroundEnd(toolCallId, Date.now(), foregroundExitCode(event));
+      }
+      return;
+    }
     if (event.type === "tool_execution_start" || event.type === "tool_execution_update") {
       this.activeToolEvents.set(toolCallId, event);
       if (event.type === "tool_execution_start") {
         const args = event.args as { command?: unknown } | undefined;
-        if (typeof args?.command === "string" && args.command.trim()) this.autoCompactionForegroundStarts.set(toolCallId, { command: args.command, name: typeof event.toolName === "string" ? event.toolName : "" });
+        if (typeof args?.command === "string" && args.command.trim()) {
+          const toolName = typeof event.toolName === "string" ? event.toolName : "";
+          this.autoCompactionForegroundStarts.set(toolCallId, { command: args.command, name: toolName });
+          if (SHELL_TOOL_NAMES.has(toolName)) this.longRunningCollector().recordForegroundStart(toolCallId, args.command, toolName, Date.now());
+        }
       }
     } else if (event.type === "tool_execution_end") {
+      this.longRunningCollector().recordForegroundEnd(toolCallId, Date.now(), foregroundExitCode(event));
       this.autoCompactionForegroundStarts.delete(toolCallId);
       this.activeToolEvents.delete(toolCallId);
       const nestedPrefix = `${toolCallId}/`;
@@ -2140,7 +2178,7 @@ export class AgentSessionWrapper {
     const bridge = getBackgroundTasksBridge(this.sessionId);
     if (!bridge || !this.isAlive()) return;
     try {
-      const tasks: Array<{ kind: string; task: { id: string; command: string; name?: string; status: string; startTime: number; endTime?: number; isAgent?: boolean } }> = [];
+      const tasks: Array<{ kind: string; task: { id: string; command: string; name?: string; status: string; startTime: number; endTime?: number; exitCode?: number | null; isAgent?: boolean } }> = [];
       let cursor: string | undefined;
       for (let page = 0; page < 5; page += 1) {
         const result = await bridge.client.list(cursor ? { cursor, limit: 50 } : { limit: 50 });
@@ -2157,6 +2195,11 @@ export class AgentSessionWrapper {
         const command = typeof task.command === "string" ? task.command : "";
         const name = typeof task.name === "string" ? task.name : "";
         if (task.status === "running") running.set(task.id, { command, name, startTime: task.startTime });
+        if ((task.status === "completed" || task.status === "failed" || task.status === "killed") && typeof task.endTime === "number") {
+          // Capture terminal tasks here, while the list still retains them; a later
+          // snapshot may prune them before any other reader sees the end time.
+          this.longRunningCollector().recordBackground({ id: task.id, command, taskName: name || undefined, startedAt: task.startTime, endedAt: task.endTime, exitCode: task.exitCode, status: task.status });
+        }
       }
       this.autoCompactionBackgroundTasks = running;
       this.checkAutomaticIdleCompaction();
@@ -4049,6 +4092,8 @@ export class AgentSessionWrapper {
 
   destroy(): void {
     if (!this._alive) return;
+    this.longRunningCommandCollector?.clear();
+    this.longRunningCommandCollector = null;
     this.autoCompactionAbortController?.abort();
     this.autoCompactionAbortController = null;
     this._alive = false;
@@ -6688,6 +6733,9 @@ export async function startRpcSession(
           registry.registerSession(ownSessionId, {
             workspace: canonicalPath(sessionCwd),
             permissionSettings,
+            // Shared across sessions, but the Seatbelt grant is limited to this exact
+            // config file and the siblings required for locking and atomic replacement.
+            sharedWritableFiles: [getPiDeskConfigPath()],
           });
         }
         return { ownSessionId, ownerSessionId, registry, permissionSettings };
@@ -7165,6 +7213,9 @@ export async function startRpcSession(
     const canRevive = !subagentResources && !chatOnly && !isSideChat && !isSupervisorEvaluator;
     const supervisorHost: SupervisorHost = {
       sessionId: supervisedSessionId,
+      longRunningCommands: () => supervisorWrapper?.longRunningCommandSnapshot() ?? [],
+      piDeskConfigPath: getPiDeskConfigPath,
+      acknowledgeLongRunningCommands: (ids) => { supervisorWrapper?.acknowledgeLongRunningCommands(ids); },
       supervisorOn: () => conversationSupervisorEnabled(readSessionUiState(), supervisedSessionId),
       backgroundTasksRunning: () => backgroundTasksRunningCount(supervisedSessionId),
       subagentsRunning: () => hasUnsettledSubagentRun(supervisedSessionId),

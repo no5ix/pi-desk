@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { isApiRequestAllowed, hasJsonContentType } from "@/lib/request-security";
 import { readAutoCompactionConfig, resolveAutoCompactionProjectId, writeAutoCompactionConfig } from "@/lib/auto-compaction";
+import { MIN_LONG_RUNNING_COMMAND_THRESHOLD_MS, MAX_LONG_RUNNING_COMMAND_THRESHOLD_MS } from "@/lib/long-running-command-collector";
 import { attachSessionProjectInfo, listSessionSummaries, mergeSessionLists } from "@/lib/session-reader";
 import { getRpcSessionInfos } from "@/lib/runtime-client";
 import { groupByProject } from "@/lib/project-group";
@@ -55,6 +56,7 @@ export async function PUT(req: Request) {
     const patch = body as Record<string, unknown>; const config = readAutoCompactionConfig();
     if ("enabled" in patch) { if (typeof patch.enabled !== "boolean") throw new Error("enabled must be a boolean"); config.enabled = patch.enabled; }
     if ("contextThreshold" in patch) { if (typeof patch.contextThreshold !== "number" || !Number.isFinite(patch.contextThreshold) || patch.contextThreshold < 1 || patch.contextThreshold > 100) throw new Error("contextThreshold must be between 1 and 100"); config.contextThreshold = patch.contextThreshold; }
+    if ("longRunningCommandThresholdMs" in patch) { if (typeof patch.longRunningCommandThresholdMs !== "number" || !Number.isFinite(patch.longRunningCommandThresholdMs) || patch.longRunningCommandThresholdMs < MIN_LONG_RUNNING_COMMAND_THRESHOLD_MS || patch.longRunningCommandThresholdMs > MAX_LONG_RUNNING_COMMAND_THRESHOLD_MS) throw new Error("longRunningCommandThresholdMs must be between " + MIN_LONG_RUNNING_COMMAND_THRESHOLD_MS + " and " + MAX_LONG_RUNNING_COMMAND_THRESHOLD_MS); config.longRunningCommandThresholdMs = Math.round(patch.longRunningCommandThresholdMs); }
     if ("projectId" in patch || "taskPatterns" in patch) {
       if (typeof patch.projectId !== "string" || !patch.projectId.trim() || !Array.isArray(patch.taskPatterns)) throw new Error("projectId and taskPatterns are required");
       if (patch.taskPatterns.length > 100 || patch.taskPatterns.some((item) => !item || typeof item !== "object" || typeof (item as { value?: unknown }).value !== "string")) throw new Error("Invalid taskPatterns");

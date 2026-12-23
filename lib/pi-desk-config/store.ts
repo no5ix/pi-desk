@@ -45,9 +45,12 @@ export interface PiDeskConfig {
  * profile carries NO project roots (lib/sandbox/launch.mjs "SECURITY BOUNDARY" - every project
  * write goes through a per-session executor), so a direct `fs` write from the runtime process
  * dies with `EPERM: ... open '<root>/pi-desk-conf.json.lock'`, and one such unguarded write in
- * the retired auto-compaction learning hook ended a live agent run. Every `updatePiDeskConfigSync`
- * writer therefore lives in the web process (API routes); never add a runtime-side writer, and
- * never move this file into a private location - the repo-root-tracked shape is the owner's rule.
+ * the retired auto-compaction learning hook ended a live agent run. App-managed
+ * `updatePiDeskConfigSync` writes remain in the web process (API routes). Supervised
+ * session agents may also edit this canonical file to learn project task patterns;
+ * each strict session receives an exact-file sandbox grant, never write access to
+ * the config's parent directory. Session agents must coordinate with the sibling
+ * `.lock` file and use same-directory temporary files plus atomic rename.
  * `PI_DESK_CONFIG_PATH` is the escape hatch for a packaged app whose cwd sits in its own bundle.
  */
 export function getPiDeskConfigPath(): string {
@@ -85,6 +88,19 @@ function importLegacyStores(config: PiDeskConfig, configPath: string): void {
       delete config[key];
       changed = true;
     }
+  }
+  // Earlier releases may already have copied the legacy property into the
+  // canonical file and marked the store migration complete. Migrate that
+  // in-place too, including installations that will take the early-return path.
+  if (isRecord(config.autoCompaction)
+    && config.autoCompaction.learningDurationThresholdMs !== undefined) {
+    const autoCompaction = { ...config.autoCompaction };
+    if (autoCompaction.longRunningCommandThresholdMs === undefined) {
+      autoCompaction.longRunningCommandThresholdMs = autoCompaction.learningDurationThresholdMs;
+    }
+    delete autoCompaction.learningDurationThresholdMs;
+    config.autoCompaction = autoCompaction;
+    changed = true;
   }
   if ((marker?.version as number) >= 3) {
     if (changed) writePrivateFileAtomicSync(configPath, JSON.stringify(config, null, 2) + "\n");
@@ -183,11 +199,19 @@ function importLegacyStores(config: PiDeskConfig, configPath: string): void {
   if (autoCompaction) {
     const current = isRecord(config.autoCompaction) ? { ...config.autoCompaction } : {};
     let compactionChanged = false;
-    for (const key of ["enabled", "contextThreshold", "learningDurationThresholdMs"] as const) {
+    for (const key of ["enabled", "contextThreshold"] as const) {
       if (current[key] === undefined && autoCompaction[key] !== undefined) {
         current[key] = autoCompaction[key];
         compactionChanged = true;
       }
+    }
+    // The old UI stored this threshold under learningDurationThresholdMs. The
+    // current collector reads longRunningCommandThresholdMs; migrate the value
+    // without overwriting a value already saved under the current name.
+    if (current.longRunningCommandThresholdMs === undefined
+      && autoCompaction.learningDurationThresholdMs !== undefined) {
+      current.longRunningCommandThresholdMs = autoCompaction.learningDurationThresholdMs;
+      compactionChanged = true;
     }
     const legacyProjects = isRecord(autoCompaction.projects) ? autoCompaction.projects : {};
     const currentProjects = isRecord(current.projects) ? { ...current.projects } : {};
@@ -237,8 +261,8 @@ function importLegacyStores(config: PiDeskConfig, configPath: string): void {
 }
 
 
-/** Read the repository-owned config. Missing user values are resolved by source-code defaults. */
-export function readPiDeskConfigSync(path = getPiDeskConfigPath()): PiDeskConfig {
+/** Read and migrate the repository-owned config. Caller must hold the canonical config lock when migration is enabled. */
+function readPiDeskConfigUnlocked(path: string, migrateCanonical: boolean): PiDeskConfig {
   let config: PiDeskConfig;
   if (!existsSync(path)) {
     config = { version: 1 };
@@ -256,10 +280,45 @@ export function readPiDeskConfigSync(path = getPiDeskConfigPath()): PiDeskConfig
       config = parseConfig(parsed, path);
     }
   }
-  if (path === getPiDeskConfigPath()) {
-    importLegacyStores(config, path);
-  }
+  if (migrateCanonical) importLegacyStores(config, path);
   return config;
+}
+
+function needsCanonicalConfigMigration(config: PiDeskConfig): boolean {
+  return Object.prototype.hasOwnProperty.call(config, "models")
+    || Object.prototype.hasOwnProperty.call(config, "pi")
+    || (isRecord(config.autoCompaction) && config.autoCompaction.learningDurationThresholdMs !== undefined)
+    || (isRecord(config.uiPreferences) && typeof config.uiPreferences["pi-fonts"] === "string");
+}
+
+/**
+ * The v3 marker is written only after legacy stores have been merged into the
+ * canonical file. Read it before the config: observing v3 therefore guarantees
+ * the subsequent atomic config read cannot see the pre-migration file.
+ */
+function legacyStoreMigrationComplete(): boolean {
+  const marker = readLegacyJson(join(getAgentDir(), "pi-desk", "config-migrations.json"));
+  return typeof marker?.version === "number" && marker.version >= 3;
+}
+
+/** Read the repository-owned config. Lock only while a canonical migration may still write. */
+export function readPiDeskConfigSync(path = getPiDeskConfigPath()): PiDeskConfig {
+  if (path !== getPiDeskConfigPath()) return readPiDeskConfigUnlocked(path, false);
+
+  // Ordinary reads are lock-free after migration. Atomic rename keeps each
+  // read internally consistent; writers still serialize all read-modify-writes.
+  if (legacyStoreMigrationComplete()) {
+    const config = readPiDeskConfigUnlocked(path, false);
+    if (!needsCanonicalConfigMigration(config)) return config;
+  }
+
+  mkdirSync(dirname(path), { recursive: true });
+  const release = acquireConfigLock(path);
+  try {
+    return readPiDeskConfigUnlocked(path, true);
+  } finally {
+    release();
+  }
 }
 
 function acquireConfigLock(path: string): () => void {
@@ -312,7 +371,7 @@ export function updatePiDeskConfigSync<T>(
   mkdirSync(dirname(path), { recursive: true });
   const release = acquireConfigLock(path);
   try {
-    const config = readPiDeskConfigSync(path);
+    const config = readPiDeskConfigUnlocked(path, path === getPiDeskConfigPath());
     const result = update(config);
     config.version = 1;
     writePrivateFileAtomicSync(path, JSON.stringify(config, null, 2) + "\n");

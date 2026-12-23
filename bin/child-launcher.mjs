@@ -138,6 +138,7 @@ async function launchSessionExecutor(socket, message, connection) {
     permissionSettings: raw.permissionSettings && typeof raw.permissionSettings === "object"
       ? { writableRoots: raw.permissionSettings.writableRoots, denyRead: raw.permissionSettings.denyRead }
       : {},
+    sharedWritableFiles: Array.isArray(raw.sharedWritableFiles) ? raw.sharedWritableFiles : [],
     foreignRoots: Array.isArray(raw.foreignRoots) ? raw.foreignRoots : [],
     scratch: canonicalScratchRoot,
   });
