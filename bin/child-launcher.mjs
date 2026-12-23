@@ -1068,6 +1068,16 @@ function handle(socket, gitSession = null) {
         socket.destroy();
         return;
       }
+      if (started) {
+        const duplicateMessage = gitSession && message.type === "inspect"
+          ? "only one inspect command is allowed per broker connection"
+          : gitSession && message.type === "git-command"
+            ? "only one Git command is allowed per broker connection"
+            : "only one request is allowed per launcher connection";
+        writeFrame(socket, { type: "error", message: duplicateMessage });
+        socket.end();
+        return;
+      }
       if (!started) {
         started = true;
         if (message.type === "git-command") {
@@ -1250,8 +1260,13 @@ function handle(socket, gitSession = null) {
         // must never be assigned a shared runtime-child profile.
         const sessionCapability = typeof message.sessionCapability === "string" ? message.sessionCapability : null;
         const session = sessionCapability ? sessionsByCapability.get(sessionCapability) : null;
-        if (!sessionCapability || !session) {
+        if (!sessionCapability) {
           writeFrame(socket, { type: "error", message: "a registered session execution capability is required; generic runtime children must spawn directly" });
+          socket.end();
+          return;
+        }
+        if (!session) {
+          writeFrame(socket, { type: "error", message: "unauthorized session execution capability" });
           socket.end();
           return;
         }
