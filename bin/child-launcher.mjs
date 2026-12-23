@@ -258,7 +258,18 @@ async function launchSessionExecutor(socket, message, connection) {
       try {
         transportSshAuthSocketRealPath = canonicalPath(process.env.SSH_AUTH_SOCK);
         transportKnownHostsPath = process.env.HOME ? path.join(process.env.HOME, ".ssh", "known_hosts") : null;
-        transportKnownHostsRealPath = transportKnownHostsPath ? canonicalPath(transportKnownHostsPath) : null;
+        if (!transportKnownHostsPath) throw new Error("host HOME is unavailable for known-hosts verification");
+        const knownHostsStat = lstatSync(transportKnownHostsPath);
+        if (knownHostsStat.isSymbolicLink() || !knownHostsStat.isFile()
+          || (typeof process.getuid === "function" && knownHostsStat.uid !== process.getuid())
+          || (knownHostsStat.mode & 0o022) !== 0) {
+          throw new Error("host known_hosts file ownership or permissions are invalid");
+        }
+        transportKnownHostsRealPath = canonicalPath(transportKnownHostsPath);
+        const sshDirectoryRealPath = canonicalPath(path.dirname(transportKnownHostsPath));
+        if (!insideRoot(sshDirectoryRealPath, transportKnownHostsRealPath)) {
+          throw new Error("host known_hosts file resolves outside the user's .ssh directory");
+        }
         const transportProfileText = baseProfile + buildSessionSeatbeltLayer(context)
           + buildSessionGitTransportSeatbeltLayer(context, {
             sshAuthSocket: process.env.SSH_AUTH_SOCK,
