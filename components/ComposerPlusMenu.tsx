@@ -96,6 +96,8 @@ interface ComposerPlusModel {
   onPick: (provider: string, modelId: string) => void;
   /** The model's name, printed in the hub's row. */
   label: string;
+  /** A switch is in flight: the row locks and spins until the new model lands. */
+  busy?: boolean;
   emptyLabel?: string;
   defaultValue?: { provider: string; modelId: string } | null;
   onSetDefault?: (provider: string, modelId: string) => void;
@@ -316,6 +318,8 @@ export function ComposerPlusMenu({
                 )}
                 {model && (
                   <PlusRow
+                    disabled={model.busy}
+                    busy={model.busy}
                     icon={<svg {...ICON}><rect x="4" y="4" width="16" height="16" rx="2" /><rect x="9" y="9" width="6" height="6" /><line x1="9" y1="1" x2="9" y2="4" /><line x1="15" y1="1" x2="15" y2="4" /><line x1="9" y1="20" x2="9" y2="23" /><line x1="15" y1="20" x2="15" y2="23" /><line x1="20" y1="9" x2="23" y2="9" /><line x1="20" y1="14" x2="23" y2="14" /><line x1="1" y1="9" x2="4" y2="9" /><line x1="1" y1="14" x2="4" y2="14" /></svg>}
                     label={t("chat.composerPlusModel")}
                     value={model.label}
@@ -441,6 +445,7 @@ export function ComposerPlusMenu({
 function PlusRow({
   icon,
   iconBreathing,
+  busy,
   label,
   value,
   active,
@@ -451,6 +456,8 @@ function PlusRow({
   icon: ReactNode;
   /** While a compaction runs, the row's glyph breathes on the `+` disc's rhythm. */
   iconBreathing?: boolean;
+  /** The row's work is in flight (a model switch): locked, spinning, named as switching. */
+  busy?: boolean;
   label: string;
   value?: string;
   active?: boolean;
@@ -466,10 +473,11 @@ function PlusRow({
       data-active={active ? "true" : undefined}
       data-danger={danger ? "true" : undefined}
       disabled={disabled}
-      title={value ? `${label}: ${value}` : label}
+      aria-busy={busy || undefined}
+      title={busy ? `${value ?? label} — Switching model` : value ? `${label}: ${value}` : label}
       onClick={onSelect}
     >
-      <span className="composer-plus-row-icon" data-breathing={iconBreathing ? "true" : undefined} aria-hidden="true">{icon}</span>
+      <span className="composer-plus-row-icon" data-breathing={iconBreathing ? "true" : undefined} data-busy={busy ? "true" : undefined} aria-hidden="true">{icon}</span>
       <span className="composer-plus-row-label">{label}</span>
       {value && <span className="composer-plus-row-value">{value}</span>}
     </button>

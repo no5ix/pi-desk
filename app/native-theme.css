@@ -15427,6 +15427,10 @@ html.native-desktop :is(
   opacity: 0.45;
   cursor: not-allowed;
 }
+/* The Model row's glyph spins while a switch is in flight (components/ComposerPlusMenu). */
+.composer-plus-row-icon[data-busy="true"] {
+  animation: spin 0.8s linear infinite;
+}
 
 
 /* Small controls in the sidebar and topbar whose hover used to be set from JS. */

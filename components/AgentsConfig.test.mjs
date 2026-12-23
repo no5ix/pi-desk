@@ -119,7 +119,9 @@ test("reuses the ChatInput model selector with scoped models", () => {
   assert.match(source, /import \{ ModelSelector \} from "\.\/ModelSelector"/);
   assert.match(composerPlusSource, /import \{ ModelSelectorList[\s\S]*?\} from "\.\/ModelSelector"/);
   assert.match(source, /<ModelSelector[\s\S]*?options=\{modelSelectorOptions\}[\s\S]*?variant="field"/);
-  assert.match(chatInputSource, /<ComposerPlusMenu[\s\S]*?model=\{modelOptions\.length/);
+  // The Model row stays even with an empty catalog (its page says "No available models"),
+  // so the gate is onModelChange alone, not on the options being non-empty.
+  assert.match(chatInputSource, /<ComposerPlusMenu[\s\S]*?model=\{onModelChange \? \{/);
   assert.match(composerPlusSource, /<ModelSelectorList[\s\S]*?options=\{model\.options\}/);
   // The selector filters the list by the typed query; the rows are sorted once
   // for the chip's label and the group order, so the filtered call takes the raw

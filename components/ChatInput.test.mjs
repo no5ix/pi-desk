@@ -16,6 +16,7 @@ const { ChatInput, ModelErrorBanner, ModelScopeWarningBanner, canClearBuiltinCom
 const { isBareMcpCommand } = await jiti.import("@/lib/mcp-command.ts");
 const { composeMessageWithAttachedFiles } = await jiti.import("@/lib/chat-attachments.ts");
 const { ModelSelector } = await jiti.import("./ModelSelector.tsx");
+const { ComposerToolPresetRows } = await jiti.import("./ComposerToolPresetRows.tsx");
 const { clearDraft, getDraft, mergeRestoredSubmissionDraft, mergeRestoredSubmissionText, rekeyDraft, setDraft } = await jiti.import("@/lib/draft-store");
 const { I18nProvider } = await jiti.import("@/hooks/useI18n");
 
@@ -308,11 +309,20 @@ test("keeps the model selector visible when a model error leaves no options", ()
     ),
   );
 
-  // The row is icon-only: the chip's words — the model it holds and the action —
-  // are in title and aria-label, and nothing is printed beside the icon.
-  assert.match(html, /title="No models — No available models"/);
-  assert.match(html, /aria-label="No models — No available models"/);
+  // The error banner still names the problem, and nothing model-shaped is printed
+  // beside the prompt: the model lives in the `+` hub, whose Model row stays even
+  // with an empty catalog (its page says "No available models"), instead of the
+  // row vanishing beside the banner. The hub is closed in static markup, so the
+  // row's wiring is pinned on the source.
+  assert.match(html, /Model error/);
+  assert.match(html, /Invalid models\.json schema/);
   assert.doesNotMatch(html, />No models</);
+  const source = readFileSync(new URL("./ChatInput.tsx", import.meta.url), "utf8");
+  assert.match(source, /model=\{onModelChange \? \{/);
+  assert.doesNotMatch(source, /model=\{modelOptions\.length > 0/);
+  assert.match(source, /label: modelDisplayName \?\? \(modelOptions\.length > 0 \? "Select model" : "No models"\)/);
+  const selectorSource = readFileSync(new URL("./ModelSelector.tsx", import.meta.url), "utf8");
+  assert.match(selectorSource, /filter\.trim\(\) \? t\("chat\.noMatchingModels"\) : "No available models"/);
 });
 
 test("renders the read-only tool preset as the active selection", () => {
@@ -330,9 +340,18 @@ test("renders the read-only tool preset as the active selection", () => {
     ),
   );
 
-  // The button is icon-only; title names the preset, and the settings id is not shown.
-  assert.match(html, /title="Change tool preset: Read-only"/);
+  // The preset is a row of the `+` hub (closed in static markup, so its wiring is
+  // pinned on the source): the hub row names the preset in its value, and the
+  // Tools page marks the preset the session runs with as the selected row.
   assert.doesNotMatch(html, />Read-only<\/span>/);
+  const source = readFileSync(new URL("./ChatInput.tsx", import.meta.url), "utf8");
+  assert.match(source, /tools=\{onToolPresetChange \? \{\s*current: toolPreset \?\? "configured",\s*label: toolPresetLabel,/);
+  assert.match(source, /const rawToolPresetLabel = Object\.entries\(TOOL_PRESET_MAP\)\.find\(\(\[, v\]\) => v === \(toolPreset \?\? "configured"\)\)\?\.\[0\] \?\? "configured"/);
+  assert.match(source, /t\(`chat\.toolPresetName\.\$\{rawToolPresetLabel\}`\)/);
+  const rows = renderWithI18n(React.createElement(ComposerToolPresetRows, { current: "read-only", onPick() {} }));
+  assert.equal(rows.split('aria-selected="true"').length - 1, 1);
+  assert.match(rows, /aria-selected="true"[\s\S]*?<span>Read-only<\/span>/);
+  assert.doesNotMatch(rows, /<span>Read-only<\/span>[\s\S]*?aria-selected="true"/);
 });
 
 test("renders the empty tool preset as Chat only", () => {
@@ -350,8 +369,11 @@ test("renders the empty tool preset as Chat only", () => {
     ),
   );
 
-  assert.match(html, /title="Change tool preset: Chat only"/);
+  // "none" is the "chat-only" label's preset: the Tools page selects that row.
   assert.doesNotMatch(html, />Chat only<\/span>/);
+  const rows = renderWithI18n(React.createElement(ComposerToolPresetRows, { current: "none", onPick() {} }));
+  assert.equal(rows.split('aria-selected="true"').length - 1, 1);
+  assert.match(rows, /aria-selected="true"[\s\S]*?<span>Chat only<\/span>/);
 });
 
 test("renders the compact composer with the standard Send button and no session controls", () => {
@@ -392,13 +414,22 @@ test("shows and locks the optimistic model while a switch is pending", () => {
     ),
   );
 
-  // Icon-only: the optimistic model rides in the title, and the chip stays spinning
-  // and disabled while the switch is pending.
-  assert.match(html, /title="DeepSeek V4 Flash — Switching model"/);
-  assert.match(html, /aria-busy="true"/);
-  assert.match(html, /disabled=""/);
+  // The hub is closed in static markup, so the switch state is pinned on the wiring:
+  // ChatInput threads modelSwitching into the hub's Model row as `busy`, and the row
+  // locks, marks aria-busy, names the model as switching, and spins its glyph until
+  // the new model lands. Nothing model-shaped is printed beside the prompt meanwhile.
   assert.doesNotMatch(html, />DeepSeek V4 Flash</);
-  assert.match(html, /animation:spin 0\.8s linear infinite/);
+  const source = readFileSync(new URL("./ChatInput.tsx", import.meta.url), "utf8");
+  assert.match(source, /onModelChange, modelSwitching,/);
+  assert.match(source, /busy: modelSwitching,/);
+  const plusSource = readFileSync(new URL("./ComposerPlusMenu.tsx", import.meta.url), "utf8");
+  assert.match(plusSource, /disabled=\{model\.busy\}/);
+  assert.match(plusSource, /busy=\{model\.busy\}/);
+  assert.match(plusSource, /aria-busy=\{busy \|\| undefined\}/);
+  assert.match(plusSource, /title=\{busy \? `\$\{value \?\? label\} — Switching model`/);
+  assert.match(plusSource, /data-busy=\{busy \? "true" : undefined\}/);
+  const css = readFileSync(new URL("../app/native-theme.css", import.meta.url), "utf8");
+  assert.match(css, /\.composer-plus-row-icon\[data-busy="true"\] \{\s*animation: spin 0\.8s linear infinite;/);
 });
 
 test("filters model options by name and id", () => {
@@ -703,6 +734,8 @@ test("handleSend lets a handled /mcp through while streaming and sends an unowne
       attachedFilesRef: { current: [] }, composeMessageWithAttachedFiles,
       attachedImages: [],
       onAudioUnlock() {},
+      // No Send Later moment armed: the schedule branch stays out of these cases.
+      sendLaterArmed: false, sendLaterAt: null,
       isStreaming,
       workspaceUnavailable: null,
       offersBuiltinSlashCommandWhileStreaming,
@@ -949,6 +982,8 @@ test("handleSend sends exactly once and routes builtin commands through the pend
       value, attachedImages, isStreaming: false, workspaceUnavailable,
       // The dock card's blank Send gate: the component's value for an idle, docked card.
       canSendBlankPrompt: !workspaceUnavailable,
+      // No Send Later moment armed: the schedule branch stays out of these cases.
+      sendLaterArmed: false, sendLaterAt: null,
       attachedFilesRef: { current: [] }, composeMessageWithAttachedFiles,
       onAudioUnlock() {},
       runBuiltinCommand: async () => {
@@ -1013,18 +1048,22 @@ test("chat-only composer keeps shell, file and session mentions out of the input
   );
 
   assert.match(html, /accept="image\/\*"/);
-  assert.match(html, /aria-label="Attach image"/);
   assert.match(html, /Chat · \/ commands · images &amp; text files/);
   assert.doesNotMatch(html, /@ files/);
   assert.doesNotMatch(html, /# sessions/);
   assert.doesNotMatch(html, />Shell</);
 
   const source = readFileSync(new URL("./ChatInput.tsx", import.meta.url), "utf8");
+  // Attach is the hub's row: the chat (no file tools) labels it "Attach image".
+  assert.match(source, /attachLabel=\{t\(!onAttachFiles \? "chat\.attachImage" : "chat\.attachFiles"\)\}/);
+  const plusSource = readFileSync(new URL("./ComposerPlusMenu.tsx", import.meta.url), "utf8");
+  assert.match(plusSource, /label=\{attachLabel\}/);
   assert.match(source, /const bashMode = !chatOnly && attachedImages\.length === 0/);
   assert.match(source, /if \(chatOnly \|\| !cwd\) \{\s*setAtQuery\(null\)/);
   assert.match(source, /useSessionMentionPalette\(\{ cwd: chatOnly \? null : cwd/);
-  // The chat's rows (what it can do, its folder, the computer switch) come from ChatAccessRows.
-  assert.match(source, /\{chatOnly && \([\s\S]*?<ChatAccessRows[\s\S]*?access=\{chatAccess\}/);
+  // The chat's rows (what it can do, its folder, the computer switch) come from ChatAccessRows,
+  // as the footer of the hub's reasoning page.
+  assert.match(source, /footer: chatOnly \? \([\s\S]*?<ChatAccessRows[\s\S]*?access=\{chatAccess\}/);
   const rows = readFileSync(new URL("./ChatAccessRows.tsx", import.meta.url), "utf8");
   assert.match(rows, /t\("chat\.chatOnlyDescription"\)/);
 });
@@ -1032,13 +1071,18 @@ test("chat-only composer keeps shell, file and session mentions out of the input
 test("only the chat composer offers saving a default model or reasoning level", () => {
   const chatInputSource = readFileSync(new URL("./ChatInput.tsx", import.meta.url), "utf8");
   const agentsConfigSource = readFileSync(new URL("./AgentsConfig.tsx", import.meta.url), "utf8");
-  assert.match(chatInputSource, /<ModelSelector[\s\S]*?defaultValue=\{defaultModel\}[\s\S]*?onSetDefault=\{onSetDefaultModel\}/);
+  // The model list is the hub's Model page now: ChatInput hands the default
+  // wiring to ComposerPlusMenu, which hands it to ModelSelectorList.
+  assert.match(chatInputSource, /model=\{onModelChange \? \{[\s\S]*?defaultValue: defaultModel,[\s\S]*?onSetDefault: onSetDefaultModel,/);
+  const plusSource = readFileSync(new URL("./ComposerPlusMenu.tsx", import.meta.url), "utf8");
+  assert.match(plusSource, /<ModelSelectorList[\s\S]*?defaultValue=\{model\.defaultValue\}[\s\S]*?onSetDefault=\{model\.onSetDefault\}/);
   // "auto" means "use the default", so it never gets a star of its own. The rows are one
   // component now (components/ComposerReasoningRows.tsx), shared by the desktop's reasoning
   // menu and the phone's `+` menu, so the star lives there and ChatInput only wires it up.
   const reasoningRowsSource = readFileSync(new URL("./ComposerReasoningRows.tsx", import.meta.url), "utf8");
   assert.match(reasoningRowsSource, /star=\{onSetDefault && lvl !== "auto"/);
-  assert.match(chatInputSource, /<ComposerReasoningRows[\s\S]*?onSetDefault=\{onSetDefaultThinkingLevel\}/);
+  assert.match(chatInputSource, /reasoning=\{onThinkingLevelChange \? \{[\s\S]*?onSetDefault: onSetDefaultThinkingLevel,/);
+  assert.match(plusSource, /<ComposerReasoningRows[\s\S]*?onSetDefault=\{reasoning\.onSetDefault\}/);
   // A subagent profile's model is not the default for new chats.
   assert.doesNotMatch(agentsConfigSource, /onSetDefault/);
 });
@@ -1134,6 +1178,8 @@ test("reference submission is single-flight and preserves newer drafts", async (
   const context = {
     ...mixed.state, value: "original", attachedImages: mixed.images,
     isStreaming: false, workspaceUnavailable: null, onAudioUnlock() {},
+    // No Send Later moment armed: the schedule branch stays out of these cases.
+    sendLaterArmed: false, sendLaterAt: null, canSendBlankPrompt: true,
     offersBuiltinSlashCommandWhileStreaming, canRunBuiltinSlashCommandWhileStreaming, isBareMcpCommand,
     runBuiltinCommand: async () => false, onBuiltinCommand: null,
     submitResolvedMessage: chatInputCallback("submitResolvedMessage", mixed.state),

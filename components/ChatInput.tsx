@@ -862,7 +862,7 @@ export function ModelScopeWarningBanner({
 }
 
 const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
-  onSend, onSendLater, sendLaterLocale, onAttachFiles, onAbort, subagentsRunning, onAbortSubagents, backgroundTasksRunning = 0, onAbortBackgroundTasks, evaluatorRunning = false, onSteer, onSideChat, onFollowUp, isStreaming, model, modelNames, modelList, modelError, workspaceUnavailable, onRecheckWorkspace, modelScopeWarnings, onDismissModelScopeWarnings, onOpenModelsConfig, onModelChange,
+  onSend, onSendLater, sendLaterLocale, onAttachFiles, onAbort, subagentsRunning, onAbortSubagents, backgroundTasksRunning = 0, onAbortBackgroundTasks, evaluatorRunning = false, onSteer, onSideChat, onFollowUp, isStreaming, model, modelNames, modelList, modelError, workspaceUnavailable, onRecheckWorkspace, modelScopeWarnings, onDismissModelScopeWarnings, onOpenModelsConfig, onModelChange, modelSwitching,
   defaultModel, onSetDefaultModel,
   onCompact, onAbortCompaction, isCompacting, compactError, compactNotice, compactResult, summarizationRetry, toolPreset, onToolPresetChange,
   thinkingLevel, isAutoThinkingSelection = false, onThinkingLevelChange, availableThinkingLevels, thinkingLevelMap,
@@ -3584,11 +3584,14 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
               summarizationRetry={summarizationRetry}
               onAbortCompaction={onAbortCompaction}
               onCompact={canCompactNow ? onCompact : undefined}
-              model={modelOptions.length > 0 && onModelChange ? {
+              // The row stays even with an empty catalog: the hub's Model page then says
+              // "No available models" instead of the row vanishing beside the error banner.
+              model={onModelChange ? {
                 options: modelOptions,
                 value: model,
                 onPick: (provider, modelId) => onModelChange(provider, modelId),
-                label: modelDisplayName ?? "",
+                label: modelDisplayName ?? (modelOptions.length > 0 ? "Select model" : "No models"),
+                busy: modelSwitching,
                 defaultValue: defaultModel,
                 onSetDefault: onSetDefaultModel,
               } : null}
