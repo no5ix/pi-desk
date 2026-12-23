@@ -183,11 +183,19 @@ function importLegacyStores(config: PiDeskConfig, configPath: string): void {
   if (autoCompaction) {
     const current = isRecord(config.autoCompaction) ? { ...config.autoCompaction } : {};
     let compactionChanged = false;
-    for (const key of ["enabled", "contextThreshold", "learningDurationThresholdMs"] as const) {
+    for (const key of ["enabled", "contextThreshold"] as const) {
       if (current[key] === undefined && autoCompaction[key] !== undefined) {
         current[key] = autoCompaction[key];
         compactionChanged = true;
       }
+    }
+    // The old UI stored this threshold under learningDurationThresholdMs. The
+    // current collector reads longRunningCommandThresholdMs; migrate the value
+    // without overwriting a value already saved under the current name.
+    if (current.longRunningCommandThresholdMs === undefined
+      && autoCompaction.learningDurationThresholdMs !== undefined) {
+      current.longRunningCommandThresholdMs = autoCompaction.learningDurationThresholdMs;
+      compactionChanged = true;
     }
     const legacyProjects = isRecord(autoCompaction.projects) ? autoCompaction.projects : {};
     const currentProjects = isRecord(current.projects) ? { ...current.projects } : {};
