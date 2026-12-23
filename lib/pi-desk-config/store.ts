@@ -261,13 +261,13 @@ function importLegacyStores(config: PiDeskConfig, configPath: string): void {
 }
 
 
-/** Read the repository-owned config. Missing user values are resolved by source-code defaults. */
-export function readPiDeskConfigSync(path = getPiDeskConfigPath()): PiDeskConfig {
+/** Read and migrate the repository-owned config. Caller must hold the canonical config lock when migration is enabled. */
+function readPiDeskConfigUnlocked(path: string, migrateCanonical: boolean): PiDeskConfig {
   let config: PiDeskConfig;
   if (!existsSync(path)) {
     config = { version: 1 };
   } else {
-    const content = readFileSync(path, "utf8").replace(/^\uFEFF/, "");
+    const content = readFileSync(path, "utf8").replace(/^\\uFEFF/, "");
     if (!content.trim()) {
       config = { version: 1 };
     } else {
@@ -280,10 +280,19 @@ export function readPiDeskConfigSync(path = getPiDeskConfigPath()): PiDeskConfig
       config = parseConfig(parsed, path);
     }
   }
-  if (path === getPiDeskConfigPath()) {
-    importLegacyStores(config, path);
-  }
+  if (migrateCanonical) importLegacyStores(config, path);
   return config;
+}
+
+/** Read the repository-owned config. Canonical reads lock because they may perform one-time migrations. */
+export function readPiDeskConfigSync(path = getPiDeskConfigPath()): PiDeskConfig {
+  if (path !== getPiDeskConfigPath()) return readPiDeskConfigUnlocked(path, false);
+  const release = acquireConfigLock(path);
+  try {
+    return readPiDeskConfigUnlocked(path, true);
+  } finally {
+    release();
+  }
 }
 
 function acquireConfigLock(path: string): () => void {
@@ -336,7 +345,7 @@ export function updatePiDeskConfigSync<T>(
   mkdirSync(dirname(path), { recursive: true });
   const release = acquireConfigLock(path);
   try {
-    const config = readPiDeskConfigSync(path);
+    const config = readPiDeskConfigUnlocked(path, path === getPiDeskConfigPath());
     const result = update(config);
     config.version = 1;
     writePrivateFileAtomicSync(path, JSON.stringify(config, null, 2) + "\n");

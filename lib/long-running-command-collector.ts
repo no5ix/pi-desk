@@ -9,7 +9,7 @@ export const MAX_LONG_RUNNING_COMMAND_THRESHOLD_MS = 86_400_000;
 export const MAX_LONG_RUNNING_COMMAND_RECORDS = 200;
 export const MAX_LONG_RUNNING_COMMAND_PENDING = 500;
 export const MAX_LONG_RUNNING_COMMAND_LENGTH = 2_000;
-/** Bound supervisor prompt growth while retaining the newest useful observations. */
+/** Bound supervisor prompt growth while preserving FIFO delivery of pending observations. */
 export const MAX_LONG_RUNNING_COMMAND_PROMPT_RECORDS = 20;
 export const MAX_LONG_RUNNING_COMMAND_PROMPT_CHARS = 24_000;
 export type LongRunningCommandSource = "foreground" | "background";
@@ -99,18 +99,17 @@ export function serializeLongRunningCommands(records: LongRunningCommandRecord[]
 export function selectLongRunningCommandRecords(records: LongRunningCommandRecord[]): LongRunningCommandRecord[] {
   const selected: LongRunningCommandRecord[] = [];
   let serializedChars = 0;
-  // Prefer recent observations. Skip an oversized record rather than letting it
-  // prevent smaller, older records from using the remaining prompt budget.
-  for (let index = records.length - 1; index >= 0; index -= 1) {
+  // Deliver the oldest pending observations first. Skip an oversized record
+  // rather than letting it block smaller records later in the queue.
+  for (const record of records) {
     if (selected.length >= MAX_LONG_RUNNING_COMMAND_PROMPT_RECORDS) break;
-    const record = records[index];
     const lineLength = serializeLongRunningCommandRecord(record).length;
     const nextSize = serializedChars + lineLength + (selected.length > 0 ? 1 : 0);
     if (nextSize > MAX_LONG_RUNNING_COMMAND_PROMPT_CHARS) continue;
     selected.push(record);
     serializedChars = nextSize;
   }
-  return selected.reverse();
+  return selected;
 }
 
 export function buildLongRunningCommandsSection(records: LongRunningCommandRecord[], configPath?: string): string {
@@ -120,7 +119,7 @@ export function buildLongRunningCommandsSection(records: LongRunningCommandRecor
   const selected = selectedRecords.map(serializeLongRunningCommandRecord);
   const omittedCount = records.length - selectedRecords.length;
   const omittedNote = omittedCount > 0
-    ? `The prompt includes the most recent records that fit within a ${MAX_LONG_RUNNING_COMMAND_PROMPT_CHARS}-character data budget; ${omittedCount} record(s) remain in the session collector and were not acknowledged or discarded.`
+    ? `The prompt includes the oldest pending records that fit within a ${MAX_LONG_RUNNING_COMMAND_PROMPT_CHARS}-character data budget; ${omittedCount} record(s) remain in the session collector and were not acknowledged or discarded.`
     : "";
   const configLocation = configPath
     ? `The canonical configuration path resolved by the Pi-desk host (including PI_DESK_CONFIG_PATH, if set) is: ${configPath}. Its lock file is ${configPath}.lock.`
