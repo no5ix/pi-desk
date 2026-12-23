@@ -345,7 +345,7 @@ function workerSafeEnvironment(source) {
     // runtime and makes Turbopack's process pool panic when it spawns workers.
     if (/(?:^|_)(?:API_KEY|ACCESS_KEY|TOKEN|SECRET|PASSWORD|PASSWD|AUTH|CREDENTIALS?|PRIVATE_KEY|CLIENT_SECRET|COOKIE|PAT)(?:$|_)/i.test(key)) continue;
     if (/^(?:PI_AGENT_HOME|SSH_AUTH_SOCK|GPG_AGENT_INFO|AWS_PROFILE|KUBECONFIG|DOCKER_CONFIG|AZURE_CONFIG_DIR|CLOUDSDK_CONFIG|GOOGLE_APPLICATION_CREDENTIALS|GIT_ASKPASS|SSH_ASKPASS)$/i.test(key)) continue;
-    if (key === "NODE_OPTIONS" || key === "PI_DESK_BROKER_FD" || key === "PI_DESK_GIT_TRANSPORT_SOCKET" || key === "PI_DESK_GIT_TRANSPORT_SESSION_CAPABILITY") continue;
+    if (key === "NODE_OPTIONS" || key === "PI_DESK_BROKER_FD" || key === "PI_DESK_CHILD_LAUNCH_SOCKET" || key === "PI_DESK_GIT_COMMAND_SOCKET" || key === "PI_DESK_GIT_COMMAND_SCRIPT" || key === "PI_DESK_GIT_COMMAND_NODE" || key === "PI_DESK_GIT_COMMAND_SHIM_DIR" || key === "PI_DESK_GIT_TRANSPORT_SOCKET" || key === "PI_DESK_GIT_TRANSPORT_SESSION_CAPABILITY") continue;
     if (typeof value === "string") safe[key] = value;
   }
   return safe;
