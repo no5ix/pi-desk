@@ -1069,14 +1069,22 @@ function handle(socket, gitSession = null) {
         return;
       }
       if (started) {
-        const duplicateMessage = gitSession && message.type === "inspect"
-          ? "only one inspect command is allowed per broker connection"
-          : gitSession && message.type === "git-command"
-            ? "only one Git command is allowed per broker connection"
-            : "only one request is allowed per launcher connection";
-        writeFrame(socket, { type: "error", message: duplicateMessage });
-        socket.end();
-        return;
+        // One request per connection. A running child's own control frames
+        // (stdin, stdin-end, signal) are that request's continuation and must
+        // keep reaching it, and a duplicate Git command is answered beside the
+        // child below so the first command still reports its own exit. Only a
+        // duplicate REQUEST is refused here, and the socket closes with it.
+        if (gitSession && message.type === "inspect") {
+          writeFrame(socket, { type: "error", message: "only one inspect command is allowed per broker connection" });
+          socket.end();
+          return;
+        }
+        if (message.type === "start" || message.type === "executor" || message.type === "git-transport"
+          || message.type === "worktree-operation" || message.type === "temp-cleanup") {
+          writeFrame(socket, { type: "error", message: "only one request is allowed per launcher connection" });
+          socket.end();
+          return;
+        }
       }
       if (!started) {
         started = true;
