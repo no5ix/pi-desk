@@ -379,6 +379,7 @@ export function launcherEnvironment(env = process.env) {
 }
 
 export function spawnRuntimeWorker({ cwd, env = process.env, stdio, detached = false, logPath, logManager }) {
+  const agentDir = sandboxAgentDir(env);
   const foregroundOutput = Array.isArray(stdio) && stdio[1] === "pipe" && stdio[2] === "pipe";
   const runtimeEnv = {
     ...workerSafeEnvironment(env),
