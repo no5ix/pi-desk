@@ -259,6 +259,13 @@ async function launchSessionExecutor(socket, message, connection) {
         transportSshAuthSocketRealPath = canonicalPath(process.env.SSH_AUTH_SOCK);
         transportKnownHostsPath = process.env.HOME ? path.join(process.env.HOME, ".ssh", "known_hosts") : null;
         if (!transportKnownHostsPath) throw new Error("host HOME is unavailable for known-hosts verification");
+        const sshDirectoryPath = path.dirname(transportKnownHostsPath);
+        const sshDirectoryStat = lstatSync(sshDirectoryPath);
+        if (sshDirectoryStat.isSymbolicLink() || !sshDirectoryStat.isDirectory()
+          || (typeof process.getuid === "function" && sshDirectoryStat.uid !== process.getuid())
+          || (sshDirectoryStat.mode & 0o022) !== 0) {
+          throw new Error("host .ssh directory ownership or permissions are invalid");
+        }
         const knownHostsStat = lstatSync(transportKnownHostsPath);
         if (knownHostsStat.isSymbolicLink() || !knownHostsStat.isFile()
           || (typeof process.getuid === "function" && knownHostsStat.uid !== process.getuid())
