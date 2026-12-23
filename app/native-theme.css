@@ -756,7 +756,10 @@
   gap: 0;
   border: 0;
   border-radius: var(--radius-sm);
-  background: var(--composer-bg);
+  background: #EDEDED;
+}
+html.dark .sidebar-project-context-menu-filter {
+  background: #2B2B2D;
 }
 .sidebar-project-context-menu-filter-icon {
   /* Left, top and bottom carry the same 5px, so the glyph is inset from the box's edge
