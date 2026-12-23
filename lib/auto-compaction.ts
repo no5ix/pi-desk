@@ -4,9 +4,10 @@ import { isRecord } from "./is-record.ts";
 import { getPiDeskConfigPath, readPiDeskConfigSync, updatePiDeskConfigSync } from "./pi-desk-config/store.ts";
 import { DEFAULT_LONG_RUNNING_COMMAND_THRESHOLD_MS, isValidLongRunningCommandThresholdMs, normalizeLongRunningCommandThresholdMs } from "./long-running-command-collector.ts";
 
-export type AutoCompactionPattern = { value: string };
-export type AutoCompactionProject = { label: string; taskPatterns: AutoCompactionPattern[] };
+export type AutoCompactionPattern = { value: string; [key: string]: unknown };
+export type AutoCompactionProject = { label: string; taskPatterns: AutoCompactionPattern[]; [key: string]: unknown };
 export type AutoCompactionConfig = {
+  [key: string]: unknown;
   enabled: boolean;
   contextThreshold: number;
   /** Minimum duration (ms) for a shell execution to be collected for pattern learning. Collection only — never a compaction trigger. */
@@ -49,7 +50,7 @@ function parsePattern(raw: unknown): AutoCompactionPattern | null {
   if (!isRecord(raw) || typeof raw.value !== "string" || !raw.value.trim()) return null;
   // Older config files may contain source: "learned". Preserve existing pattern values,
   // but treat every pattern as user-managed from this version onward.
-  return { value: raw.value.trim() };
+  return { ...raw, value: raw.value.trim() };
 }
 
 export function parseAutoCompactionConfig(raw: unknown): AutoCompactionConfig {
@@ -59,6 +60,7 @@ export function parseAutoCompactionConfig(raw: unknown): AutoCompactionConfig {
     for (const [id, item] of Object.entries(raw.projects)) {
       if (!isRecord(item)) continue;
       projects[id] = {
+        ...item,
         label: typeof item.label === "string" && item.label.trim() ? item.label.trim() : id,
         taskPatterns: Array.isArray(item.taskPatterns)
           ? item.taskPatterns.map(parsePattern).filter((pattern): pattern is AutoCompactionPattern => pattern !== null)
@@ -67,6 +69,7 @@ export function parseAutoCompactionConfig(raw: unknown): AutoCompactionConfig {
     }
   }
   return {
+    ...raw,
     enabled: raw.enabled !== false,
     contextThreshold: typeof raw.contextThreshold === "number" && Number.isFinite(raw.contextThreshold)
       ? Math.min(100, Math.max(1, raw.contextThreshold))
@@ -150,7 +153,7 @@ export function addTaskPatternsToProject(
     added.push(trimmed);
   }
   if (added.length === 0) return { config: normalized, added, changed: false };
-  normalized.projects[projectId] = { label: existing.label, taskPatterns: [...existing.taskPatterns, ...added.map((value) => ({ value }))] };
+  normalized.projects[projectId] = { ...existing, label: existing.label, taskPatterns: [...existing.taskPatterns, ...added.map((value) => ({ value }))] };
   return { config: normalized, added, changed: true };
 }
 
