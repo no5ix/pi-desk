@@ -285,7 +285,6 @@ Code in the root of this repository is under the MIT License in [`LICENSE`](./LI
 Plugins:
 - npm:pi-web-access
 - https://github.com/trotsky1997/pi-lsp-extension
-- npm: pi-peekaboo 
 - npm:context-mode 
 - npm:@ff-labs/pi-fff 
 - npm:@vndv/pi-codegraph 
@@ -295,6 +294,7 @@ MCPs:
 - agent-device
 - playwright
 - chrome-devtools
+- peekaboo
 
 Skills:
 modern-web-guidance 

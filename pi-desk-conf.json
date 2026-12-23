@@ -94,6 +94,9 @@
           },
           "agent-device": {
             "enabled": true
+          },
+          "peekaboo": {
+            "enabled": true
           }
         }
       }
