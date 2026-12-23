@@ -1,7 +1,7 @@
 import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { writePrivateFileAtomicSync } from "./atomic-file.ts";
-import { readCanonicalMcpConfig, writeCanonicalMcpConfig } from "./pi-desk-config/mcp.ts";
+import { mergeExternalGlobalMcpConfig, readCanonicalMcpConfig, writeCanonicalMcpConfig } from "./pi-desk-config/mcp.ts";
 import { stripJsonComments } from "./jsonc";
 import { CONFIG_DIR_NAME, type McpServerConfig } from "@earendil-works/pi-coding-agent";
 import type {
@@ -79,9 +79,20 @@ export type McpConfigReadInternals = Pick<
  * copy too, so the MCP pages keep working under strict mode.
  */
 export function globalMcpConfigPath(agentDir: string): string {
-  const canonical = readCanonicalMcpConfig("global");
+  let canonical = readCanonicalMcpConfig("global");
   const nativePath = join(agentDir, "mcp.json");
   if (canonical) {
+    // Pi CLI writes directly to the native file. Import newly added server names
+    // before projecting the canonical document, or startup would erase them.
+    // Pi-desk remains authoritative for same-name entries and removals made in
+    // its UI; this merge deliberately imports additions, not external deletions.
+    try {
+      if (existsSync(nativePath)) {
+        const parsed: unknown = JSON.parse(stripJsonComments(readFileSync(nativePath, "utf8").replace(/^\\uFEFF/, "")));
+        if (isRecord(parsed)) canonical = mergeExternalGlobalMcpConfig(parsed);
+      }
+    } catch {}
+
     let target = nativePath;
     let symbolicLink = false;
     try {
