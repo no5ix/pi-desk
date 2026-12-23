@@ -80,7 +80,8 @@ export class LongRunningCommandCollector {
     // after its recent-task window, so older IDs cannot legitimately reappear.
     while (this.seenBackgroundTaskIds.size > MAX_LONG_RUNNING_COMMAND_SEEN_BACKGROUND_TASKS) {
       this.seenBackgroundTaskIds.delete(this.seenBackgroundTaskIds.values().next().value as string);
-    }    this.add({ id: "background:" + input.id, sessionId: this.sessionId, projectId: this.projectId, command: truncateCommand(input.command), toolName: "background", ...(input.taskName ? { taskName: input.taskName } : {}), startedAt: input.startedAt, endedAt: input.endedAt, durationMs, ...(typeof input.exitCode === "number" && Number.isFinite(input.exitCode) ? { exitCode: input.exitCode } : {}), source: "background" });
+    }
+    this.add({ id: "background:" + input.id, sessionId: this.sessionId, projectId: this.projectId, command: truncateCommand(input.command), toolName: "background", ...(input.taskName ? { taskName: input.taskName } : {}), startedAt: input.startedAt, endedAt: input.endedAt, durationMs, ...(typeof input.exitCode === "number" && Number.isFinite(input.exitCode) ? { exitCode: input.exitCode } : {}), source: "background" });
   }
   private add(record: LongRunningCommandRecord): void {
     if (this.records.has(record.id)) return;
