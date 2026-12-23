@@ -32,7 +32,7 @@ import {
 } from "@/lib/image-attachments";
 import { compressImageFile, pickImageFiles } from "@/lib/image-compress";
 import {
-  buildEntriesFromFiles, buildAtInsertText, buildSessionMentionText, extractAtQuery, extractHashQuery,
+  buildEntriesFromFiles, buildAtInsertText, buildSessionMentionText, extractHashQuery, nextAtQuery,
   filterFileEntries,
   type AtQueryMatch, type FileIndexEntry,
 } from "@/lib/file-fuzzy";
@@ -1059,6 +1059,8 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
   const [slashActiveIndex, setSlashActiveIndex] = useState(0);
   const [slashMenuMaxHeight, setSlashMenuMaxHeight] = useState<number | null>(null);
   const [atQuery, setAtQuery] = useState<AtQueryMatch | null>(null);
+  /** The file the @ menu just inserted, until the next edit: a backspace into it reopens the menu, as in the TUI. */
+  const pickedFileRef = useRef<AtQueryMatch["folder"]>(undefined);
   const [atMenuOpen, setAtMenuOpen] = useState(false);
   const [atMenuMaxHeight, setAtMenuMaxHeight] = useState<number | null>(null);
   const [atActiveIndex, setAtActiveIndex] = useState(0);
@@ -2030,7 +2032,8 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
     await submitResolvedMessage(prompt, attachedImages, onSend);
   }, [value, attachedImages, workspaceUnavailable, isStreaming, runBuiltinCommand, onSend, onSendLater, sendLaterArmed, sendLaterAt, onAudioUnlock, submitResolvedMessage, canSendBlankPrompt]);
 
-  const slashQuery = !compact && value.startsWith("/") && !/\s/.test(value.slice(1))
+  // `/Users/` from the @ menu starts the draft with a slash while that menu goes on inside it.
+  const slashQuery = !compact && !atQuery?.folder && value.startsWith("/") && !/\s/.test(value.slice(1))
     ? value.slice(1).toLowerCase()
     : null;
 
@@ -2123,7 +2126,15 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
       return;
     }
     const pos = cursor ?? text.length;
-    setAtQuery(extractAtQuery(text.slice(0, pos)));
+    const picked = pickedFileRef.current;
+    if (picked && text.slice(0, pos) === `${picked.before}${picked.inserted} `) {
+      setAtQuery(null);
+      return;
+    }
+    pickedFileRef.current = undefined;
+    setAtQuery((previous) => nextAtQuery(
+      picked ? { start: picked.before.length, query: "", quoted: false, folder: picked } : previous, text, pos,
+    ));
   }, [chatOnly, cwd]);
 
   const atQueryText = atQuery?.query ?? null;
@@ -2212,7 +2223,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
     const cursor = ta?.selectionStart ?? value.length;
     const before = value.slice(0, atQuery.start);
     let after = value.slice(cursor);
-    // Completing inside a quoted token (@"my dir/… with the caret before the
+    // Completing inside a quoted token ("my dir/… with the caret before the
     // closing quote): the replacement carries its own closing quote, so drop
     // the old one right after the caret (mirrors the TUI's applyCompletion).
     if (atQuery.quoted && after.startsWith('"')) {
@@ -2225,7 +2236,9 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
     // setValue alone does not fire onChange — re-derive the token here. Files
     // end with a space (token closes, menu hides); directories end with "/"
     // before the caret (token stays open for drill-down into the directory).
-    setAtQuery(extractAtQuery(newValue.slice(0, newPos)));
+    pickedFileRef.current = entry.isDir ? undefined : { before, inserted: insert.text.trimEnd() };
+    const folder = entry.isDir ? { before, inserted: insert.text.slice(0, insert.cursorOffset) } : undefined;
+    setAtQuery(nextAtQuery(folder ? { ...atQuery, folder } : null, newValue, newPos));
     setHashQuery(extractHashQuery(newValue.slice(0, newPos)));
     requestAnimationFrame(() => {
       const el = textareaRef.current;

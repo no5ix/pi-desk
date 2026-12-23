@@ -207,6 +207,8 @@ export function createProjectCommandBashExtension(options: {
     hidden: true,
     factory: (pi) => {
       const displayDefinition = createBashToolDefinition(options.cwd);
+      // Kept across commands: on Windows pi remembers the shell it found per operations object.
+      let shell: { path: string | undefined; operations: ReturnType<typeof createProjectCommandBashOperations> } | undefined;
       const defaultTimeoutMs = options.defaultTimeoutMs ?? COMMAND_TIMEOUT_MS;
       const ceilingMs = options.ceilingMs ?? COMMAND_CEILING_MS;
       pi.registerTool({
@@ -232,14 +234,19 @@ export function createProjectCommandBashExtension(options: {
         // shell tool it was asked not to have.
         defaultActive: false,
         execute(toolCallId, params, signal, onUpdate, context) {
-          const executionDefinition = createBashToolDefinition(options.cwd, {
-            commandPrefix: options.settings.getShellCommandPrefix(),
+          const path = options.settings.getShellPath();
+          if (!shell || shell.path !== path) shell = {
+            path,
             operations: createProjectCommandBashOperations({
-              shellPath: options.settings.getShellPath(),
+              shellPath: path,
               sessionCapability: options.sessionExecution?.getCapability,
               defaultTimeoutMs,
               ceilingMs,
             }),
+          };
+          const executionDefinition = createBashToolDefinition(options.cwd, {
+            commandPrefix: options.settings.getShellCommandPrefix(),
+            operations: shell.operations,
           });
           return executionDefinition.execute(toolCallId, params, signal, onUpdate, context);
         },
