@@ -9,16 +9,18 @@ type ProjectOption = { id: string; label: string };
 type Settings = {
   enabled: boolean;
   contextThreshold: number;
+  longRunningCommandThresholdMs: number;
   currentProject: ProjectOption;
   projectOptions: ProjectOption[];
   projects: Record<string, { label: string; taskPatterns: Pattern[] }>;
 };
 
 /** The editable half of the settings as the fields show them, so a half-typed number stays on screen. */
-type Draft = { enabled: boolean; contextThreshold: string };
-const draftOf = (s: { enabled: boolean; contextThreshold: number }): Draft => ({
+type Draft = { enabled: boolean; contextThreshold: string; longRunningSeconds: string };
+const draftOf = (s: { enabled: boolean; contextThreshold: number; longRunningCommandThresholdMs?: number }): Draft => ({
   enabled: s.enabled,
   contextThreshold: String(s.contextThreshold),
+  longRunningSeconds: String(Math.round((s.longRunningCommandThresholdMs ?? 300_000) / 1000)),
 });
 
 const samePatterns = (a: Pattern[], b: Pattern[]) =>
@@ -31,7 +33,7 @@ const samePatterns = (a: Pattern[], b: Pattern[]) =>
  */
 export function AutoCompactionSettingsSection({ cwd }: { cwd: string | null }) {
   const [settings, setSettings] = useState<Settings | null>(null);
-  const [draft, setDraft] = useState<Draft>(() => draftOf({ enabled: false, contextThreshold: 80 }));
+  const [draft, setDraft] = useState<Draft>(() => draftOf({ enabled: false, contextThreshold: 80, longRunningCommandThresholdMs: 300_000 }));
   const [patternDrafts, setPatternDrafts] = useState<Record<string, Pattern[]>>({});
   const [selectedProject, setSelectedProject] = useState("");
   const [newPattern, setNewPattern] = useState("");
@@ -61,6 +63,7 @@ export function AutoCompactionSettingsSection({ cwd }: { cwd: string | null }) {
   const thresholdsDirty = settings !== null && (
     draft.enabled !== settings.enabled
     || Number(draft.contextThreshold.trim()) !== settings.contextThreshold
+    || Number(draft.longRunningSeconds.trim()) * 1000 !== settings.longRunningCommandThresholdMs
   );
   const patternsDirty = selectedProject !== "" && !samePatterns(patterns, savedPatterns);
   const dirty = thresholdsDirty || patternsDirty;
@@ -84,13 +87,19 @@ export function AutoCompactionSettingsSection({ cwd }: { cwd: string | null }) {
       setError("Context threshold must be a whole number from 1 to 100.");
       return;
     }
+    const longRunningText = draft.longRunningSeconds.trim();
+    const longRunningSeconds = Number(longRunningText);
+    if (!/^\d+$/.test(longRunningText) || longRunningSeconds < 1 || longRunningSeconds > 86400) {
+      setError("Long-running command threshold must be a whole number of seconds from 1 to 86400.");
+      return;
+    }
     setBusy(true);
     setError(null);
     setNote(null);
     try {
       let data: Settings | null = null;
       if (thresholdsDirty) {
-        data = await put({ enabled: draft.enabled, contextThreshold });
+        data = await put({ enabled: draft.enabled, contextThreshold, longRunningCommandThresholdMs: longRunningSeconds * 1000 });
       }
       if (patternsDirty) {
         data = await put({
@@ -141,6 +150,7 @@ export function AutoCompactionSettingsSection({ cwd }: { cwd: string | null }) {
     <div className="settings-chat-options settings-auto-compaction-card">
       <div className="settings-chat-option settings-chats-field"><label htmlFor="auto-compact-enabled">Enable automatic compaction</label><AppSelect id="auto-compact-enabled" aria-label="Enable automatic compaction" className="settings-chats-control" value={draft.enabled ? "on" : "off"} disabled={!settings || busy} onValueChange={(v) => { setDraft((d) => ({ ...d, enabled: v === "on" })); setNote(null); }} options={[{value:"on",label:"Enabled"},{value:"off",label:"Disabled"}]} /></div>
       <div className="settings-chat-option settings-chats-field"><label htmlFor="auto-compact-context">Context threshold (%)</label><input id="auto-compact-context" className="settings-chats-control" type="number" min={1} max={100} value={draft.contextThreshold} disabled={!settings || busy} onChange={(e) => { setDraft((d) => ({ ...d, contextThreshold: e.target.value })); setNote(null); }} /></div>
+      <div className="settings-chat-option settings-chats-field"><label htmlFor="auto-compact-long-running">Long-running command threshold (seconds)</label><input id="auto-compact-long-running" className="settings-chats-control" type="number" min={1} max={86400} value={draft.longRunningSeconds} disabled={!settings || busy} onChange={(e) => { setDraft((d) => ({ ...d, longRunningSeconds: e.target.value })); setNote(null); }} /><span className="settings-chats-hint">Commands at least this long are collected for Automatic Compaction pattern learning (default 300 seconds). Collection only — not a compaction trigger.</span></div>
       <div className="settings-chat-option settings-chats-field settings-auto-compaction-patterns"><label htmlFor="auto-compact-project">Project patterns</label><AppSelect id="auto-compact-project" aria-label="Project patterns" className="settings-chats-control" value={selectedProject} disabled={!settings || busy} onValueChange={setSelectedProject} options={(settings?.projectOptions ?? []).map((p) => ({value:p.id,label:p.label}))} /></div>
       <div className="settings-chat-option settings-chats-field">
         {patterns.map((pattern, index) => <div key={`${pattern.value}:${index}`} className="settings-chat-pattern-row"><input className="settings-chats-control" aria-label="Task pattern" value={pattern.value} disabled={busy} onChange={(e) => setPatternAt(index, e.target.value)} /><button type="button" disabled={busy} onClick={() => setPatterns(patterns.filter((_, i) => i !== index))}>Remove</button></div>)}

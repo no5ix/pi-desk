@@ -2,18 +2,22 @@ import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
 import { isRecord } from "./is-record.ts";
 import { getPiDeskConfigPath, readPiDeskConfigSync, updatePiDeskConfigSync } from "./pi-desk-config/store.ts";
+import { DEFAULT_LONG_RUNNING_COMMAND_THRESHOLD_MS, isValidLongRunningCommandThresholdMs, normalizeLongRunningCommandThresholdMs } from "./long-running-command-collector.ts";
 
 export type AutoCompactionPattern = { value: string };
 export type AutoCompactionProject = { label: string; taskPatterns: AutoCompactionPattern[] };
 export type AutoCompactionConfig = {
   enabled: boolean;
   contextThreshold: number;
+  /** Minimum duration (ms) for a shell execution to be collected for pattern learning. Collection only — never a compaction trigger. */
+  longRunningCommandThresholdMs: number;
   projects: Record<string, AutoCompactionProject>;
 };
 
 export const DEFAULT_AUTO_COMPACTION_CONFIG: AutoCompactionConfig = {
   enabled: true,
   contextThreshold: 80,
+  longRunningCommandThresholdMs: DEFAULT_LONG_RUNNING_COMMAND_THRESHOLD_MS,
   projects: {},
 };
 
@@ -67,6 +71,9 @@ export function parseAutoCompactionConfig(raw: unknown): AutoCompactionConfig {
     contextThreshold: typeof raw.contextThreshold === "number" && Number.isFinite(raw.contextThreshold)
       ? Math.min(100, Math.max(1, raw.contextThreshold))
       : DEFAULT_AUTO_COMPACTION_CONFIG.contextThreshold,
+    longRunningCommandThresholdMs: isValidLongRunningCommandThresholdMs(raw.longRunningCommandThresholdMs)
+      ? normalizeLongRunningCommandThresholdMs(raw.longRunningCommandThresholdMs)
+      : DEFAULT_LONG_RUNNING_COMMAND_THRESHOLD_MS,
     projects,
   };
 }
@@ -120,5 +127,36 @@ export function resolveAutoCompactionProjectId(cwd: string): { id: string; label
     label: root.split(/[\\/]/).filter(Boolean).at(-1) ?? root,
   };
   projectIdentityCache.set(root, result);
+  return result;
+}
+
+/** Add only genuinely new patterns to one project, preserving everything else. Returns whether anything changed. */
+export function addTaskPatternsToProject(
+  config: AutoCompactionConfig,
+  projectId: string,
+  label: string,
+  values: string[],
+): { config: AutoCompactionConfig; added: string[]; changed: boolean } {
+  const normalized = parseAutoCompactionConfig(config);
+  const existing = normalized.projects[projectId] ?? { label, taskPatterns: [] };
+  const seen = new Set(existing.taskPatterns.map((p) => normalizeTaskPattern(p.value)));
+  const added: string[] = [];
+  for (const value of values) {
+    const trimmed = value.trim();
+    if (!trimmed) continue;
+    const key = normalizeTaskPattern(trimmed);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    added.push(trimmed);
+  }
+  if (added.length === 0) return { config: normalized, added, changed: false };
+  normalized.projects[projectId] = { label: existing.label, taskPatterns: [...existing.taskPatterns, ...added.map((value) => ({ value }))] };
+  return { config: normalized, added, changed: true };
+}
+
+export function writeTaskPatternsForProject(projectId: string, label: string, values: string[], path = autoCompactionConfigPath()): { config: AutoCompactionConfig; added: string[]; changed: boolean } {
+  const current = readAutoCompactionConfig(path);
+  const result = addTaskPatternsToProject(current, projectId, label, values);
+  if (result.changed) writeAutoCompactionConfig(result.config, path);
   return result;
 }
