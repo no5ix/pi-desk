@@ -1279,7 +1279,7 @@ async function startForeground(cwd, env = process.env) {
     if (entry.timer) clearTimeout(entry.timer);
   }
   logManager.close();
-  return { started: true, foreground: true, code: exit };
+  return { started: true, foreground: true, code: exit, sandboxed: false, sessionSandboxLauncher: started.sessionSandboxLauncher === true };
 }
 
 /** One line naming the independent per-session Seatbelt launcher state. */
