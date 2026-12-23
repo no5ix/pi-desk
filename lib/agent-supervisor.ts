@@ -898,6 +898,7 @@ function supervise(host: SupervisorHost): SupervisionEntry {
     existing.backgroundTaskReadSequence = (existing.backgroundTaskReadSequence ?? 0) + 1;
     existing.host = host;
     // Hot reload can carry entries created by the previous module shape.
+    existing.learningBatchIds ??= [];
     existing.blockedTimer ??= null;
     existing.workWaitTimer ??= null;
     existing.followUpSending ??= false;
