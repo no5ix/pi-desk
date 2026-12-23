@@ -22,6 +22,19 @@ export function mergeExternalMcpConfig(
 /** Merge externally added native MCP servers under the canonical config lock. */
 export function mergeExternalGlobalMcpConfig(external: Record<string, unknown>): Record<string, unknown> {
   if (process.env.NODE_TEST_CONTEXT) return external;
+
+  // Avoid taking the config lock and rewriting pi-desk-conf.json on every
+  // ordinary read when the native projection contains no external additions.
+  const snapshot = readPiDeskConfigSync();
+  const snapshotMcp = isRecord(snapshot.mcp) ? snapshot.mcp : {};
+  const snapshotCanonical = isRecord(snapshotMcp.global) ? snapshotMcp.global : {};
+  const snapshotServers = isRecord(snapshotCanonical.mcpServers) ? snapshotCanonical.mcpServers : {};
+  const externalServers = isRecord(external.mcpServers) ? external.mcpServers : {};
+  const hasNewServer = Object.keys(externalServers).some((name) => !Object.hasOwn(snapshotServers, name));
+  const hasNewMetadata = snapshotCanonical.autoEnableCodemode === undefined
+    && typeof external.autoEnableCodemode === "boolean";
+  if (!hasNewServer && !hasNewMetadata) return snapshotCanonical;
+
   return updatePiDeskConfigSync((config) => {
     const mcp = isRecord(config.mcp) ? config.mcp : {};
     const current = isRecord(mcp.global) ? mcp.global : {};
