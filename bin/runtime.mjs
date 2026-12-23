@@ -335,6 +335,21 @@ function sandboxAgentDir(env) {
  * Seatbelt only to per-session executors and their session-owned subprocesses.
  * The runtime itself and its integrations are never launched through sandbox-exec.
  */
+const HOST_OWNED_ENV_KEYS = new Set([
+  "NODE_OPTIONS",
+  "PI_DESK_BROKER_FD",
+  "PI_DESK_BROKER_REQUIRED",
+  "PI_DESK_SESSION_SANDBOX_ACTIVE",
+  "PI_DESK_SANDBOX_PROFILE",
+  "PI_DESK_CHILD_LAUNCH_SOCKET",
+  "PI_DESK_GIT_COMMAND_SOCKET",
+  "PI_DESK_GIT_COMMAND_SCRIPT",
+  "PI_DESK_GIT_COMMAND_NODE",
+  "PI_DESK_GIT_COMMAND_SHIM_DIR",
+  "PI_DESK_GIT_TRANSPORT_SOCKET",
+  "PI_DESK_GIT_TRANSPORT_SESSION_CAPABILITY",
+]);
+
 function workerSafeEnvironment(source) {
   const safe = {};
   for (const [key, value] of Object.entries(source)) {
@@ -345,7 +360,7 @@ function workerSafeEnvironment(source) {
     // runtime and makes Turbopack's process pool panic when it spawns workers.
     if (/(?:^|_)(?:API_KEY|ACCESS_KEY|TOKEN|SECRET|PASSWORD|PASSWD|AUTH|CREDENTIALS?|PRIVATE_KEY|CLIENT_SECRET|COOKIE|PAT)(?:$|_)/i.test(key)) continue;
     if (/^(?:PI_AGENT_HOME|SSH_AUTH_SOCK|GPG_AGENT_INFO|AWS_PROFILE|KUBECONFIG|DOCKER_CONFIG|AZURE_CONFIG_DIR|CLOUDSDK_CONFIG|GOOGLE_APPLICATION_CREDENTIALS|GIT_ASKPASS|SSH_ASKPASS)$/i.test(key)) continue;
-    if (key === "NODE_OPTIONS" || key === "PI_DESK_BROKER_FD" || key === "PI_DESK_BROKER_REQUIRED" || key === "PI_DESK_SESSION_SANDBOX_ACTIVE" || key === "PI_DESK_SANDBOX_PROFILE" || key === "PI_DESK_CHILD_LAUNCH_SOCKET" || key === "PI_DESK_GIT_COMMAND_SOCKET" || key === "PI_DESK_GIT_COMMAND_SCRIPT" || key === "PI_DESK_GIT_COMMAND_NODE" || key === "PI_DESK_GIT_COMMAND_SHIM_DIR" || key === "PI_DESK_GIT_TRANSPORT_SOCKET" || key === "PI_DESK_GIT_TRANSPORT_SESSION_CAPABILITY") continue;
+    if (HOST_OWNED_ENV_KEYS.has(key)) continue;
     if (typeof value === "string") safe[key] = value;
   }
   return safe;
