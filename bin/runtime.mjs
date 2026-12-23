@@ -770,7 +770,14 @@ async function startDetachedRuntime({ cwd, env, logPath, timeoutMs, probe, detac
           updatedAt: Date.now(),
         };
         writeSupervisorState(state, env);
-        return { started: true, adopted: false, record: fresh, pid: child.pid, ...(started.sandboxed ? { sandboxed: true } : {}) };
+        return {
+          started: true,
+          adopted: false,
+          record: fresh,
+          pid: child.pid,
+          sandboxed: started.sandboxed === true,
+          sessionSandboxLauncher: started.sessionSandboxLauncher === true,
+        };
       }
       lastReason = ready.reason;
     }
