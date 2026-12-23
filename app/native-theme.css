@@ -950,7 +950,7 @@
   border: 0;
   border-radius: var(--radius-sm);
   outline: none;
-  background: var(--bg-selected);
+  background: color-mix(in srgb, var(--text) 30%, var(--bg));
   color: var(--text);
   font-family: var(--font-mono);
   font-size: var(--fs-small);
