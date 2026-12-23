@@ -345,7 +345,7 @@ function workerSafeEnvironment(source) {
     // runtime and makes Turbopack's process pool panic when it spawns workers.
     if (/(?:^|_)(?:API_KEY|ACCESS_KEY|TOKEN|SECRET|PASSWORD|PASSWD|AUTH|CREDENTIALS?|PRIVATE_KEY|CLIENT_SECRET|COOKIE|PAT)(?:$|_)/i.test(key)) continue;
     if (/^(?:PI_AGENT_HOME|SSH_AUTH_SOCK|GPG_AGENT_INFO|AWS_PROFILE|KUBECONFIG|DOCKER_CONFIG|AZURE_CONFIG_DIR|CLOUDSDK_CONFIG|GOOGLE_APPLICATION_CREDENTIALS|GIT_ASKPASS|SSH_ASKPASS)$/i.test(key)) continue;
-    if (key === "NODE_OPTIONS" || key === "PI_DESK_BROKER_FD" || key === "PI_DESK_CHILD_LAUNCH_SOCKET" || key === "PI_DESK_GIT_COMMAND_SOCKET" || key === "PI_DESK_GIT_COMMAND_SCRIPT" || key === "PI_DESK_GIT_COMMAND_NODE" || key === "PI_DESK_GIT_COMMAND_SHIM_DIR" || key === "PI_DESK_GIT_TRANSPORT_SOCKET" || key === "PI_DESK_GIT_TRANSPORT_SESSION_CAPABILITY") continue;
+    if (key === "NODE_OPTIONS" || key === "PI_DESK_BROKER_FD" || key === "PI_DESK_BROKER_REQUIRED" || key === "PI_DESK_SESSION_SANDBOX_ACTIVE" || key === "PI_DESK_SANDBOX_PROFILE" || key === "PI_DESK_CHILD_LAUNCH_SOCKET" || key === "PI_DESK_GIT_COMMAND_SOCKET" || key === "PI_DESK_GIT_COMMAND_SCRIPT" || key === "PI_DESK_GIT_COMMAND_NODE" || key === "PI_DESK_GIT_COMMAND_SHIM_DIR" || key === "PI_DESK_GIT_TRANSPORT_SOCKET" || key === "PI_DESK_GIT_TRANSPORT_SESSION_CAPABILITY") continue;
     if (typeof value === "string") safe[key] = value;
   }
   return safe;
@@ -361,7 +361,7 @@ function workerSafeEnvironment(source) {
  * Without it the session layer silently lost every agent-dir protection
  * (measured: an executor wrote into ~/.pi/agent/sessions).
  */
-export function launcherEnvironment(env = process.env) {
+export function launcherEnvironment(env = process.env, agentDir = sandboxAgentDir(env)) {
   const safe = workerSafeEnvironment(env);
   // The trusted launcher owns per-session policy only; it does not inherit or
   // advertise a runtime Seatbelt mode/profile.
@@ -372,9 +372,7 @@ export function launcherEnvironment(env = process.env) {
     ...safe,
     ...(typeof env.SSH_AUTH_SOCK === "string" && env.SSH_AUTH_SOCK ? { SSH_AUTH_SOCK: env.SSH_AUTH_SOCK } : {}),
     ...(typeof env.PI_WEB_WORKTREE_BASE_SUFFIX === "string" ? { PI_WEB_WORKTREE_BASE_SUFFIX: env.PI_WEB_WORKTREE_BASE_SUFFIX } : {}),
-    PI_DESK_SANDBOX_AGENT_DIR: env.PI_DESK_SANDBOX_AGENT_DIR
-      || expandHome(env.PI_CODING_AGENT_DIR || "")
-      || join(defaultHome(), ".pi", "agent"),
+    PI_DESK_SANDBOX_AGENT_DIR: agentDir,
   };
 }
 
@@ -518,7 +516,7 @@ export function spawnRuntimeWorker({ cwd, env = process.env, stdio, detached = f
       plan.plan.scratch,
     ], {
       cwd,
-      env: launcherEnvironment(env),
+      env: launcherEnvironment(env, agentDir),
       detached: true,
       stdio: foregroundOutput
         ? ["ignore", "pipe", "pipe", childProfileBootstrapFd]
