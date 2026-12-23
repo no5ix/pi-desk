@@ -6370,7 +6370,7 @@ html:not(.dark) .session-item.is-selected .session-item-time {
    its hairline is the border this box deliberately carries no more. The composer's
    model-page filter is excluded for the same reason: its own box draws that surface
    (`.composer-plus-model-filter`). */
-.native-popover input:not([type="checkbox"]):not([type="radio"]):not(.sidebar-project-context-menu-filter-input):not(.composer-plus-model-filter-input) {
+.native-popover input:not([type="checkbox"]):not([type="radio"]):not(.sidebar-project-context-menu-filter-input):not(.composer-plus-model-filter-input):not(.sidebar-project-context-menu-form input) {
   border-color: var(--separator) !important;
   border-radius: var(--radius-md) !important;
   background: var(--surface-muted) !important;
