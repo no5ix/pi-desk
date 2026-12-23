@@ -742,8 +742,8 @@ async function startDetachedRuntime({ cwd, env, logPath, timeoutMs, probe, detac
     stdio: detached ? ["ignore", openSync(logPath, "a"), openSync(logPath, "a")] : "inherit",
   });
   if (!started.ok) {
-    const reason = "strict sandbox refused this runtime start: " + started.reason;
-    appendFileSync(logPath, String.fromCharCode(10) + "--- runtime start refused (sandbox) " + new Date().toISOString() + " (" + reason + ") ---" + String.fromCharCode(10), "utf8");
+    const reason = "per-session sandbox setup refused this runtime start: " + started.reason;
+    appendFileSync(logPath, String.fromCharCode(10) + "--- runtime start refused (per-session sandbox setup) " + new Date().toISOString() + " (" + reason + ") ---" + String.fromCharCode(10), "utf8");
     process.stderr.write(reason + String.fromCharCode(10));
     return { started: false, adopted: false, sandboxFailed: started.reason };
   }
