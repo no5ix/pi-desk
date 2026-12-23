@@ -31,6 +31,13 @@
             "--user-data-dir=/Users/lynx/.pi/agent/browsers/chrome-devtools"
           ],
           "enabled": false
+        },
+        "peekaboo": {
+          "command": "/opt/homebrew/bin/peekaboo",
+          "args": [
+            "mcp"
+          ],
+          "enabled": false
         }
       }
     }
@@ -107,6 +114,9 @@
             "enabled": true
           },
           "chrome-devtools": {
+            "enabled": true
+          },
+          "peekaboo": {
             "enabled": true
           }
         }
