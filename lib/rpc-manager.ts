@@ -44,6 +44,7 @@ import { readSessionUiState } from "./session-ui-state";
 import { backgroundTasksRunningCount, listBackgroundTasksRunning } from "./background-tasks/running-index";
 import { matchesTaskPattern, readAutoCompactionConfig, resolveAutoCompactionProjectId } from "./auto-compaction";
 import { LongRunningCommandCollector } from "./long-running-command-collector.ts";
+import { getPiDeskConfigPath } from "./pi-desk-config/store.ts";
 import {
   agentRunPhase,
   decideAgentRunStall,
@@ -6732,6 +6733,9 @@ export async function startRpcSession(
           registry.registerSession(ownSessionId, {
             workspace: canonicalPath(sessionCwd),
             permissionSettings,
+            // Shared across sessions, but the Seatbelt grant is limited to this exact
+            // config file and the siblings required for locking and atomic replacement.
+            sharedWritableFiles: [getPiDeskConfigPath()],
           });
         }
         return { ownSessionId, ownerSessionId, registry, permissionSettings };
@@ -7210,6 +7214,7 @@ export async function startRpcSession(
     const supervisorHost: SupervisorHost = {
       sessionId: supervisedSessionId,
       longRunningCommands: () => supervisorWrapper?.longRunningCommandSnapshot() ?? [],
+      piDeskConfigPath: getPiDeskConfigPath,
       acknowledgeLongRunningCommands: (ids) => { supervisorWrapper?.acknowledgeLongRunningCommands(ids); },
       supervisorOn: () => conversationSupervisorEnabled(readSessionUiState(), supervisedSessionId),
       backgroundTasksRunning: () => backgroundTasksRunningCount(supervisedSessionId),

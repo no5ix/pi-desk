@@ -47,7 +47,7 @@ import {
  * armed behind it is the half that stops the worker re-issuing the same command into the next run.
  */
 
-import { buildLongRunningCommandsSection } from "./long-running-command-collector.ts";
+import { buildLongRunningCommandsSection, selectLongRunningCommandRecords } from "./long-running-command-collector.ts";
 import type { LongRunningCommandRecord } from "./long-running-command-collector.ts";
 export const SUPERVISOR_COMPLETE_MARKER = "[PI_SUPERVISOR_COMPLETE]";
 export const SUPERVISOR_BLOCKED_MARKER = "[PI_SUPERVISOR_BLOCKED]";
@@ -400,6 +400,8 @@ export interface SupervisorHost {
    */
   /** Long-running shell executions collected this session, for the completion prompt's learning section. */
   longRunningCommands?: () => LongRunningCommandRecord[];
+  /** Resolved canonical Pi-desk config path; supplied by the trusted host, never inferred from session cwd. */
+  piDeskConfigPath?: () => string;
   /** Acknowledge exactly the record ids from the learning batch just completed (not later records). */
   acknowledgeLongRunningCommands?: (ids: string[]) => void;
   backgroundTaskProgress?: () => SupervisorBackgroundTaskFacts | null | Promise<SupervisorBackgroundTaskFacts | null>;
@@ -2870,9 +2872,10 @@ function deliverSupervisorFollowUp(
   const host = entry.host;
   const generation = entry.evaluationGeneration;
   const attempt = owed.attempt ?? 1;
-  const learningBatch = host.longRunningCommands?.() ?? [];
-  entry.learningBatchIds = learningBatch.map((record) => record.id);
-  const prompt = buildSupervisorPrompt(attempt, env.maxAttempts(), learningBatch);
+  const learningSnapshot = host.longRunningCommands?.() ?? [];
+  const deliveredLearningBatch = selectLongRunningCommandRecords(learningSnapshot);
+  entry.learningBatchIds = deliveredLearningBatch.map((record) => record.id);
+  const prompt = buildSupervisorPrompt(attempt, env.maxAttempts(), learningSnapshot, host.piDeskConfigPath?.());
   // The send is the intervention: take the number now, and the catch below hands it back
   // when the host refuses the prompt.
   noteSupervisorAttemptDelivery(host.sessionId, attempt);
@@ -2933,7 +2936,7 @@ export function isSupervisorContinuationPrompt(sessionId: string, prompt: unknow
   return supervisionStore().sessions.get(sessionId)?.pendingContinuation?.prompt.trim() === text;
 }
 
-export function buildSupervisorPrompt(attempt: number, maxAttempts: number, longRunningCommands: LongRunningCommandRecord[] = []): string {
+export function buildSupervisorPrompt(attempt: number, maxAttempts: number, longRunningCommands: LongRunningCommandRecord[] = [], piDeskConfigPath?: string): string {
   return [
     "Pi Supervisor: your previous turn ended, but the task has not yet been independently marked complete.",
     "Review the original user request and the work already present in this conversation.",
@@ -2944,6 +2947,6 @@ export function buildSupervisorPrompt(attempt: number, maxAttempts: number, long
     "If progress is impossible without a human decision, finish with this exact marker on its own final line: " + SUPERVISOR_BLOCKED_MARKER + " and explain what is needed.",
     "Do not emit either marker while any requirement remains unfinished.",
     "This is automatic recovery attempt " + String(attempt) + " of " + String(maxAttempts) + ".",
-    ...(longRunningCommands.length > 0 ? [buildLongRunningCommandsSection(longRunningCommands)] : []),
+    ...(longRunningCommands.length > 0 ? [buildLongRunningCommandsSection(longRunningCommands, piDeskConfigPath)] : []),
   ].join("\n\n");
 }
