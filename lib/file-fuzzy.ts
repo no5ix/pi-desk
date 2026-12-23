@@ -83,8 +83,13 @@ export function nextAtQuery(previous: AtQueryMatch | null, text: string, caret: 
   if (folder && beforeCaret.startsWith(folder.before + folder.inserted)) {
     const token = beforeCaret.slice(folder.before.length);
     const quoted = token.startsWith('"');
-    if (quoted ? /^"[^"\n]*$/.test(token) : /^[^\s"]*$/.test(token)) {
-      return { start: folder.before.length, query: quoted ? token.slice(1) : token, quoted, folder };
+    // A caret parked past the closing quote (the textarea's selection
+    // settling at the end of the inserted text, before the caret moves back
+    // inside it) still names the folder: the closing quote is not part of
+    // the path, and the token is re-derived once the caret lands inside.
+    const body = quoted && token.endsWith('"') && token.length > 1 ? token.slice(0, -1) : token;
+    if (quoted ? /^"[^"\n]*$/.test(body) : /^[^\s"]*$/.test(body)) {
+      return { start: folder.before.length, query: quoted ? body.slice(1) : body, quoted, folder };
     }
   }
   return extractAtQuery(beforeCaret);
@@ -239,10 +244,18 @@ export interface AtInsertion {
  * spaces. A path that starts the prompt must not read as a command, so `!date`
  * becomes `./!date` (a shell command otherwise) and `/export`, a file directly
  * under the root, is quoted (a slash command otherwise).
+ *
+ * Pi 1.11.0 has no escaping convention for a path containing a double quote:
+ * `buildCompletionValue()` inserts the path verbatim between quotes and
+ * `findUnclosedQuoteStart()` toggles on every `"`, so `"my "file".txt"` would
+ * close at the inner quote and name a different file. A path with a `"` is
+ * therefore left unquoted — the model copies it verbatim, and the file tools
+ * take a path as given — rather than wrapped in quotes that would mislead it.
  */
 function pathText(path: string, forceQuotes = false): string {
   const text = path.startsWith("!") ? `./${path}` : path;
-  return forceQuotes || /\s/.test(text) || /^\/[^/]+$/.test(text) ? `"${text}"` : text;
+  const needsQuotes = forceQuotes || /\s/.test(text) || /^\/[^/]+$/.test(text);
+  return needsQuotes && !text.includes('"') ? `"${text}"` : text;
 }
 
 /**

@@ -192,6 +192,20 @@ export function createProjectCommandBashOperations(
   };
 }
 
+/**
+ * The operations for one shell path, reused until the path changes: pi
+ * remembers the shell it found per operations object, so rebuilding it per
+ * command would lose the cache on Windows. A prefix change does not go
+ * through here — it is read per execution, from the definition.
+ */
+export function cachedShellOperations(create: (path: string | undefined) => BashOperations) {
+  let cached: { path: string | undefined; operations: BashOperations } | undefined;
+  return (path: string | undefined): BashOperations => {
+    if (!cached || cached.path !== path) cached = { path, operations: create(path) };
+    return cached.operations;
+  };
+}
+
 export function createProjectCommandBashExtension(options: {
   cwd: string;
   settings: ProjectShellSettings;
@@ -208,7 +222,12 @@ export function createProjectCommandBashExtension(options: {
     factory: (pi) => {
       const displayDefinition = createBashToolDefinition(options.cwd);
       // Kept across commands: on Windows pi remembers the shell it found per operations object.
-      let shell: { path: string | undefined; operations: ReturnType<typeof createProjectCommandBashOperations> } | undefined;
+      const shellOperations = cachedShellOperations((path) => createProjectCommandBashOperations({
+        shellPath: path,
+        sessionCapability: options.sessionExecution?.getCapability,
+        defaultTimeoutMs: options.defaultTimeoutMs ?? COMMAND_TIMEOUT_MS,
+        ceilingMs: options.ceilingMs ?? COMMAND_CEILING_MS,
+      }));
       const defaultTimeoutMs = options.defaultTimeoutMs ?? COMMAND_TIMEOUT_MS;
       const ceilingMs = options.ceilingMs ?? COMMAND_CEILING_MS;
       pi.registerTool({
@@ -234,19 +253,9 @@ export function createProjectCommandBashExtension(options: {
         // shell tool it was asked not to have.
         defaultActive: false,
         execute(toolCallId, params, signal, onUpdate, context) {
-          const path = options.settings.getShellPath();
-          if (!shell || shell.path !== path) shell = {
-            path,
-            operations: createProjectCommandBashOperations({
-              shellPath: path,
-              sessionCapability: options.sessionExecution?.getCapability,
-              defaultTimeoutMs,
-              ceilingMs,
-            }),
-          };
           const executionDefinition = createBashToolDefinition(options.cwd, {
             commandPrefix: options.settings.getShellCommandPrefix(),
-            operations: shell.operations,
+            operations: shellOperations(options.settings.getShellPath()),
           });
           return executionDefinition.execute(toolCallId, params, signal, onUpdate, context);
         },
