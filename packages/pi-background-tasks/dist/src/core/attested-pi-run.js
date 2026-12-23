@@ -1,5 +1,5 @@
 import { spawn as nodeSpawn } from 'node:child_process';
-import { hostChildEnv } from './host-env.js';
+import { hostChildEnv, hostPiChildEnv } from './host-env.js';
 import { randomBytes } from 'node:crypto';
 import { readFile, realpath, stat } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
@@ -92,9 +92,6 @@ const ATTESTED_PI_REMOVED_ENV_KEYS = [
     'PI_AUTH_FILE',
 ];
 export function attestedPiChildEnv(env) {
-    if (env.PI_DESK_SANDBOX === 'strict') {
-        throw new Error('Pi Desk strict sandbox does not launch attested Pi children until their credential access can be isolated from their shell tools.');
-    }
     const out = { ...env };
     for (const key of ATTESTED_PI_REMOVED_ENV_KEYS)
         Reflect.deleteProperty(out, key);

@@ -1,5 +1,5 @@
 import { spawn as nodeSpawn } from 'node:child_process';
-import { hostChildEnv } from '../host-env.js';
+import { hostChildEnv, hostPiChildEnv } from '../host-env.js';
 import { createHash } from 'node:crypto';
 import { constants, existsSync } from 'node:fs';
 import { open } from 'node:fs/promises';
@@ -103,9 +103,6 @@ export class FusionChildRunError extends FusionError {
     }
 }
 export function fusionPiChildEnv(env = process.env, provider) {
-    if (env.PI_DESK_SANDBOX === 'strict') {
-        throw new Error('Pi Desk strict sandbox does not launch Fusion Pi children until their credential access can be isolated from their shell tools.');
-    }
     const out = { ...env };
     const removed = new Set(FUSION_CHILD_REMOVED_ENV_KEYS);
     for (const inheritedKey of Object.keys(out)) {

@@ -1,14 +1,21 @@
 #!/usr/bin/env node
 /**
- * Trusted host-side child launcher.
+ * Trusted host-side session launcher.
  *
- * Started by bin/runtime.mjs before/alongside the sandboxed worker. It is the
- * only process allowed to invoke sandbox-exec for worker-owned Bash and task
- * children, avoiding macOS's rejection of nested sandbox-exec calls.
+ * Started by bin/runtime.mjs beside the (unsandboxed) Pi SDK runtime worker. It is
+ * a plain, unsandboxed host process, and the ONLY process allowed to invoke
+ * sandbox-exec: macOS Seatbelt restrictions accumulate through inheritance, so a
+ * launcher that was itself sandboxed could never hand a session executor a profile
+ * that is not a subset of its parent's. Because this launcher is unsandboxed, each
+ * session executor receives exactly its own session profile, and every process the
+ * session spawns (shell, tools, task children) inherits that one profile through the OS.
  *
  * The socket API is deliberately narrow: every request is launched with one
- * immutable child profile chosen by the host. Requests cannot supply a profile,
- * shell mode, executable environment, or alternate working-directory root.
+ * immutable profile the host chose (the session base profile + that session's
+ * layer). Requests cannot supply a profile, shell mode, executable environment,
+ * or alternate working-directory root. The runtime's generic children (MCP servers,
+ * plugins, browsers, plain task shells) are NOT launched here - the runtime runs
+ * unsandboxed and spawns them normally.
  */
 import { spawn, execFile } from "node:child_process";
 import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
@@ -32,13 +39,10 @@ import { validateInspectRequest, INSPECT_MAX_OUTPUT_BYTES, INSPECT_TIMEOUT_MS } 
 import { pushPreflightBlockMessage } from "../lib/sandbox/git-push-preflight.mjs";
 import { isSafeSessionId } from "../lib/sandbox/session-protocol.mjs";
 import { cleanupStaleSessionGitSockets } from "../lib/sandbox/git-socket-cleanup.mjs";
-import { checkProfileSyntax, readBrokerSnapshotParts, materializeBrokerSnapshotFiles } from "../lib/sandbox/launch.mjs";
-import { canonicalPath } from "../lib/sandbox/core.mjs";
+import { checkProfileSyntax } from "../lib/sandbox/launch.mjs";
 
-const [socketPath, workerPidText, rootsText, childProfileDir, childProfilePathArg, gitHookDirArg, scratchRootArg] = process.argv.slice(2);
+const [socketPath, workerPidText, childProfileDir, childProfilePathArg, gitHookDirArg, scratchRootArg] = process.argv.slice(2);
 const workerPid = Number(workerPidText);
-let roots = [];
-try { roots = JSON.parse(rootsText || "[]"); } catch {}
 let token = "";
 try {
   const bootstrap = JSON.parse(readFileSync(3, "utf8"));
@@ -46,7 +50,7 @@ try {
 } catch {} finally {
   try { closeSync(3); } catch {}
 }
-if (!socketPath || !token || !childProfileDir || !childProfilePathArg || !Number.isSafeInteger(workerPid) || workerPid <= 0 || !Array.isArray(roots)) {
+if (!socketPath || !token || !childProfileDir || !childProfilePathArg || !Number.isSafeInteger(workerPid) || workerPid <= 0) {
   process.stderr.write("pi-desk child launcher: invalid startup configuration\n");
   process.exit(64);
 }
@@ -77,56 +81,9 @@ try {
   process.stderr.write("pi-desk child launcher: host-only profile directory is unavailable\n");
   process.exit(70);
 }
-const canonicalRoots = roots.map((root) => {
-  // A managed <checkout>-worktrees ceiling is intentionally allowed to be
-  // absent at runtime start; canonicalPath resolves existing prefixes and
-  // preserves the missing suffix. The actual session workspace must exist
-  // and is canonicalized again by buildSessionSecurityContext.
-  try { return canonicalPath(root); } catch { return null; }
-}).filter(Boolean);
-if (canonicalRoots.length === 0) {
-  process.stderr.write("pi-desk child launcher: no approved project roots\n");
-  process.exit(70);
-}
 const canonicalScratchRoot = (() => {
   try { return realpathSync(scratchRootArg); } catch { return null; }
 })();
-// The agent dir whose real credential/config files the broker copies mirror.
-// Passed by the runtime launcher in this process's environment (outside Seatbelt,
-// so it can read the files the sandboxed worker is denied). `broker-refresh`
-// re-snapshots them into <agentDir>/pi-web/sandbox-broker/; the worker keeps
-// READ access to that directory and every write denial, so the refresh always
-// travels through this trusted process, never through a sandboxed one.
-const brokerAgentDir = (() => {
-  const raw = typeof process.env.PI_DESK_SANDBOX_AGENT_DIR === "string" ? process.env.PI_DESK_SANDBOX_AGENT_DIR.trim() : "";
-  if (!raw || !path.isAbsolute(raw)) return null;
-  try {
-    const resolved = realpathSync(raw);
-    if (!statSync(resolved).isDirectory()) return null;
-    return resolved;
-  } catch {
-    return null;
-  }
-})();
-function refreshBrokerCopies(socket) {
-  if (!brokerAgentDir) {
-    writeFrame(socket, { type: "error", message: "broker refresh is unavailable: the agent dir is not configured for this launcher" });
-    socket.end();
-    return;
-  }
-  try {
-    // Exactly the files the spawn brokered (auth.json, models.json, mcp.json,
-    // mcp-auth.json), re-read from the real agent dir as the host user, and
-    // re-minted with the same 0700/0600 modes. No new data class crosses the
-    // boundary: this is the sanctioned broker channel, kept current.
-    const parts = readBrokerSnapshotParts(brokerAgentDir);
-    materializeBrokerSnapshotFiles(brokerAgentDir, parts);
-    writeFrame(socket, { type: "broker-refreshed", parts });
-  } catch (error) {
-    writeFrame(socket, { type: "error", message: "broker refresh failed: " + (error instanceof Error ? error.message : String(error)) });
-  }
-  socket.end();
-}
 const BIN_DIR = path.dirname(fileURLToPath(import.meta.url));
 const SESSION_EXECUTOR_PATH = path.join(BIN_DIR, "session-executor.mjs");
 const GIT_COMMAND_SCRIPT = path.join(BIN_DIR, "git-command.mjs");
@@ -756,23 +713,13 @@ function safeEnvironment(input, cwd, configuredInput) {
     }
   }
   Object.assign(output, configuredEnvironment(configuredInput));
-  // These values are host-selected and cannot be overridden by a request.
-  const scratch = path.dirname(socketPath);
-  const childHome = path.join(scratch, "home");
-  const childTmp = path.join(scratch, "tmp");
-  mkdirSync(childHome, { recursive: true, mode: 0o700 });
-  mkdirSync(childTmp, { recursive: true, mode: 0o700 });
+  // These values are host-selected and cannot be overridden by a request. A
+  // session-scoped child receives the OWNING SESSION's private temp directory as
+  // HOME/TMPDIR (set by the caller from the session record); its caches live
+  // inside it, which is what the session profile makes writable.
   output.PATH = output.PATH || "/usr/bin:/bin:/usr/sbin:/sbin";
-  output.HOME = childHome;
-  output.TMPDIR = childTmp;
-  output.TMP = childTmp;
-  output.TEMP = childTmp;
-  output.XDG_CACHE_HOME = path.join(childHome, ".cache");
-  output.XDG_CONFIG_HOME = path.join(childHome, ".config");
-  output.XDG_DATA_HOME = path.join(childHome, ".local", "share");
   output.PWD = cwd;
   output.PI_RUNTIME_CWD = cwd;
-  output.PI_DESK_SANDBOX_SCRATCH = scratch;
   output.PI_DESK_SANDBOX = "strict";
   delete output.PI_DESK_CHILD_LAUNCH_SOCKET;
   delete output.PI_DESK_CHILD_LAUNCH_TOKEN;
@@ -1102,14 +1049,6 @@ function handle(socket, gitSession = null) {
           launchSessionExecutor(socket, message, connection).catch(error=>{writeFrame(socket,{type:"error",message:"session executor launch failed: "+(error instanceof Error?error.message:String(error))});socket.end()});
           continue;
         }
-        if (message.type === "broker-refresh") {
-          // Token-authenticated (the gate above): the sandboxed worker asks the
-          // trusted host to re-materialize its broker copies from the real
-          // agent-dir files, so a long-lived worker's model catalog,
-          // credentials and MCP config follow edits made after its spawn.
-          refreshBrokerCopies(socket);
-          return;
-        }
         if (message.type === "worktree-create" || message.type === "worktree-remove") {
           launchSessionWorktreeOperation(socket,message,connection).catch(error=>{writeFrame(socket,{type:"error",message:"worktree operation failed: "+(error instanceof Error?error.message:String(error))});socket.end()});
           continue;
@@ -1134,63 +1073,62 @@ function handle(socket, gitSession = null) {
           socket.end();
           return;
         }
-        // A session capability selects that session's immutable profile and its
-        // private temp dirs (the task inherits the session's OS boundary, not
-        // the shared runtime's). Without one, a task child gets the generic
-        // runtime-child profile, which grants NO project-root writes.
+        // Every task child this launcher starts belongs to a registered session:
+        // the capability selects that session's immutable profile and its private
+        // temp dirs (the task inherits the session's OS boundary). The runtime
+        // itself is unsandboxed and spawns its generic children directly, so a
+        // request without a capability has no boundary to launch under.
         const sessionCapability = typeof message.sessionCapability === "string" ? message.sessionCapability : null;
         const session = sessionCapability ? sessionsByCapability.get(sessionCapability) : null;
-        if (sessionCapability && !session) {
-          writeFrame(socket, { type: "error", message: "unauthorized session execution capability" });
+        if (!session || sessionsById.get(session.id) !== session.capability) {
+          writeFrame(socket, { type: "error", message: sessionCapability ? "unauthorized session execution capability" : "the child launcher serves only registered sessions; the unsandboxed runtime spawns generic children directly" });
           socket.end();
           return;
         }
-        if (message.configuredEnv !== undefined && !session) {
-          writeFrame(socket, { type: "error", message: "configured MCP environment requires a registered session execution capability" });
+        if (message.configuredEnv !== undefined) {
+          writeFrame(socket, { type: "error", message: "configured MCP environment is served by the unsandboxed runtime transport, not the session launcher" });
           socket.end();
           return;
         }
-        const approvedRoots = session ? session.roots : canonicalRoots;
+        const approvedRoots = session.roots;
         if (!approvedRoots.some((root) => inside(root, cwd))) {
           writeFrame(socket, { type: "error", message: "working directory is outside the approved roots for this request" });
           socket.end();
           return;
         }
         try {
-          const childEnv = safeEnvironment(message.env, cwd, message.configuredEnv);
-          if (session) {
-            // The session profile denies the shared scratch home/tmp; a task of
-            // this session gets its private temp dir as HOME and TMPDIR, and
-            // its caches live inside it (all writable under the session layer).
-            childEnv.HOME = session.tempDir;
-            childEnv.TMPDIR = session.tempDir;
-            childEnv.TMP = session.tempDir;
-            childEnv.TEMP = session.tempDir;
-            childEnv.PI_DESK_SANDBOX_SCRATCH = session.tempDir;
-            childEnv.npm_config_cache = path.join(session.tempDir, "npm-cache");
-            childEnv.NPM_CONFIG_CACHE = childEnv.npm_config_cache;
-            childEnv.XDG_CACHE_HOME = path.join(session.tempDir, ".cache");
-            childEnv.XDG_CONFIG_HOME = path.join(session.tempDir, ".config");
-            childEnv.XDG_DATA_HOME = path.join(session.tempDir, ".local", "share");
-            for (const dir of [childEnv.npm_config_cache, childEnv.XDG_CACHE_HOME, childEnv.XDG_CONFIG_HOME, childEnv.XDG_DATA_HOME]) {
-              mkdirSync(dir, { recursive: true, mode: 0o700 });
-            }
-            // The session's PATH brokers ride into its task children too, so
-            // every execution path of this session follows the same security
-            // policy: `git` uses the host Git broker and the OS-gated
-            // inspection binaries (ps, top) use the host inspect broker, both
-            // under THIS session's bearer and this session's workspace. The
-            // values are host-owned (session record + fixed constants), never
-            // taken from the request - safeEnvironment strips TOKEN keys, so
-            // they must be re-armed here beside the session they belong to.
-            childEnv.PI_DESK_GIT_COMMAND_SOCKET = session.gitSocketPath;
-            childEnv.PI_DESK_GIT_COMMAND_TOKEN = session.gitToken;
-            childEnv.PI_DESK_GIT_COMMAND_SCRIPT = GIT_COMMAND_SCRIPT;
-            childEnv.PI_DESK_GIT_COMMAND_NODE = process.env.PI_DESK_GIT_COMMAND_NODE || process.execPath;
-            childEnv.PI_DESK_GIT_COMMAND_SHIM_DIR = BIN_DIR;
-            childEnv.PATH = BIN_DIR + ":" + (childEnv.PATH || "/usr/bin:/bin:/usr/sbin:/sbin");
+          const childEnv = safeEnvironment(message.env, cwd);
+          // The session profile denies the shared scratch; a task of this session
+          // gets its private temp dir as HOME and TMPDIR, and its caches live
+          // inside it (all writable under the session layer).
+          childEnv.HOME = session.tempDir;
+          childEnv.TMPDIR = session.tempDir;
+          childEnv.TMP = session.tempDir;
+          childEnv.TEMP = session.tempDir;
+          childEnv.PI_DESK_SANDBOX_SCRATCH = session.tempDir;
+          childEnv.npm_config_cache = path.join(session.tempDir, "npm-cache");
+          childEnv.NPM_CONFIG_CACHE = childEnv.npm_config_cache;
+          childEnv.XDG_CACHE_HOME = path.join(session.tempDir, ".cache");
+          childEnv.XDG_CONFIG_HOME = path.join(session.tempDir, ".config");
+          childEnv.XDG_DATA_HOME = path.join(session.tempDir, ".local", "share");
+          for (const dir of [childEnv.npm_config_cache, childEnv.XDG_CACHE_HOME, childEnv.XDG_CONFIG_HOME, childEnv.XDG_DATA_HOME]) {
+            mkdirSync(dir, { recursive: true, mode: 0o700 });
           }
-          child = spawn("/usr/bin/sandbox-exec", ["-f", session ? session.profilePath : canonicalProfilePath, message.command, ...message.args], {
+          // The session's PATH brokers ride into its task children too, so
+          // every execution path of this session follows the same security
+          // policy: `git` uses the host Git broker and the OS-gated
+          // inspection binaries (ps, top) use the host inspect broker, both
+          // under THIS session's bearer and this session's workspace. The
+          // values are host-owned (session record + fixed constants), never
+          // taken from the request - safeEnvironment strips TOKEN keys, so
+          // they must be re-armed here beside the session they belong to.
+          childEnv.PI_DESK_GIT_COMMAND_SOCKET = session.gitSocketPath;
+          childEnv.PI_DESK_GIT_COMMAND_TOKEN = session.gitToken;
+          childEnv.PI_DESK_GIT_COMMAND_SCRIPT = GIT_COMMAND_SCRIPT;
+          childEnv.PI_DESK_GIT_COMMAND_NODE = process.env.PI_DESK_GIT_COMMAND_NODE || process.execPath;
+          childEnv.PI_DESK_GIT_COMMAND_SHIM_DIR = BIN_DIR;
+          childEnv.PATH = BIN_DIR + ":" + (childEnv.PATH || "/usr/bin:/bin:/usr/sbin:/sbin");
+          child = spawn("/usr/bin/sandbox-exec", ["-f", session.profilePath, message.command, ...message.args], {
             cwd,
             env: childEnv,
             detached: true,

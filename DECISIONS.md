@@ -3341,3 +3341,44 @@ moved to the explicit `lib/browser-open.cjs` (its `require`/`module.exports` bod
 consumers and the npm `files` list updated). `lib/terminal-manager.ts`'s deferred `require("node-pty")`
 gained a `createRequire` fallback for a module system that injects no `require`, keeping the webpack/
 turbopack external and the CommonJS test harness intact.
+
+## The runtime is unsandboxed; Seatbelt belongs to the conversation (2026-12-22, this task)
+
+**Supersedes** the runtime-worker half of this file's sandbox decisions: the strict-mode
+worker plan, `verifySandboxSelf`, the `sandbox-status.json` line, the credential
+**broker fd** (stdio slot 5), the brokered `auth.json`/`models.json`/`mcp.json` copies,
+the **delegate agent dir**, and `runtimeWritableRoots`. The per-session decisions (base +
+layer profiles, the trusted launcher, the Git broker, foreign-root revocation, session
+temp dirs, capability auth) stand unchanged and win.
+
+**Decision.** No process of the app runs under Seatbelt except the session executors and
+their descendants. `bin/runtime.mjs spawnRuntimeWorker()` starts the Pi SDK runtime
+worker as a plain macOS process; `runtime/start.mjs` has no sandbox bootstrap,
+self-verification, broker read, or global env seams. The trusted child launcher
+(`bin/child-launcher.mjs`) is the only `sandbox-exec` invoker, runs unsandboxed as a
+sibling of the worker, and serves **only registered sessions**: a task-child request
+without a host-registered session capability is refused, and the runtime spawns its own
+generic children directly (`sandboxTaskChildSpawn` with no capability = plain spawn with
+`stripRuntimeCoordinates()` on the environment). MCP stdio servers, plugins, browsers,
+inspect helpers, delegated Pi children, and policy-off background tasks are plain host
+children with a sanitized environment (host runtime coordinates and a stale
+`PI_DESK_SANDBOX` are stripped; HOME/TMPDIR stay normal). The `PI_DESK_SANDBOX` variable
+controls nothing: `sessionSandboxActive()` keys on macOS + `sandbox-exec` present + the
+launcher socket/token, and the per-conversation gate is `pi-desk-permissions.json`
+`mode` (`strict` default, fail closed; `off` is an explicit operator choice).
+`normalizePermissionSettings` drops the legacy `runtimeWritableRoots` key.
+
+**Why.** Seatbelt restrictions accumulate through process inheritance and cannot be
+re-opened in a child. With the worker itself sandboxed, every OS-enforced child (a
+session executor, a task child, the Git broker) had to be launched through the trusted
+launcher, and every capability the worker needed (credentials, MCP config, scratch HOME
+remaps) had to be brokered into the sandbox — the broker fd, the delegate agent dir, the
+HOME/TMPDIR seams, the self-verification probes. That broker layer was the whole cost of
+protecting a process that is the app's own trusted host: the security value lived
+entirely in the per-session profiles. Un-sandboxing the runtime deletes the boundary
+crossings (credential snapshots, materialized copies, fd 5) and leaves one boundary,
+the session, which is what the launcher and the session profiles already enforce. The
+session model is untouched: project writes happen only inside session executors, the
+shared `/tmp/pi` scratch is not a session root, credential *contents* stay denied to
+sessions (including legacy broker/delegate copy paths), and the launcher refuses a
+session whose profile cannot be enforced.

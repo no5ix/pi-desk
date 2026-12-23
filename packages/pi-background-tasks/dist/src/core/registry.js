@@ -1,5 +1,5 @@
 import { spawn as nodeSpawn } from 'node:child_process';
-import { hostChildEnv } from './host-env.js';
+import { hostChildEnv, hostPiChildEnv } from './host-env.js';
 import { randomBytes } from 'node:crypto';
 import { createWriteStream, existsSync } from 'node:fs';
 import { mkdir, realpath, rm, writeFile } from 'node:fs/promises';
@@ -338,7 +338,7 @@ let buffer = "";
 try {
   const childArgs = [...launch.argvPrefix, ...parsed.args];
   assertWindowsLimit("telemetry-wrapper-pi", parsed.args);
-  child = spawn(launch.executable, childArgs, { stdio: ["ignore", "pipe", "pipe"], env: (globalThis.__piDeskAgentPiChildEnv ? globalThis.__piDeskAgentPiChildEnv(process.env) : process.env), shell: false, windowsHide: true });
+  child = spawn(launch.executable, childArgs, { stdio: ["ignore", "pipe", "pipe"], env: hostPiChildEnv(process.env), shell: false, windowsHide: true });
 } catch (error) {
   const message = error && typeof error.message === "string" ? error.message : String(error);
   process.stderr.write("[pi-bg telemetry wrapper error: " + message + "]\\n");

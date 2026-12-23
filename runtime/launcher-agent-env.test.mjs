@@ -1,8 +1,8 @@
 // The trusted child launcher builds every session executor's Seatbelt layer
 // from PI_DESK_SANDBOX_AGENT_DIR (shared-session-storage denials, the agent-dir
-// overlap check, broker delegate denials). workerSafeEnvironment never carries
-// that variable — buildWorkerPlan mints it only in the worker env — so the
-// launcher environment must add it explicitly. Measured without it: a session
+// overlap check, profile/broker delegate denials). workerSafeEnvironment never
+// carries that variable — spawnRuntimeWorker mints it for the launcher env — so
+// launcherEnvironment must add it explicitly. Measured without it: a session
 // executor wrote into ~/.pi/agent/sessions (integration probe).
 import test from "node:test";
 import assert from "node:assert/strict";

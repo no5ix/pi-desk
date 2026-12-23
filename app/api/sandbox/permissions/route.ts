@@ -7,8 +7,6 @@ import {
   PERMISSIONS_FILE_NAME,
   normalizePermissionSettings,
   readPermissionSettings,
-  SANDBOX_MODE_OFF,
-  SANDBOX_MODE_STRICT,
 } from "@/lib/sandbox/core.mjs";
 import { hasJsonContentType, isApiRequestAllowed } from "@/lib/request-security";
 import { mcpRefusalResponse } from "@/lib/mcp-entry-request";
@@ -49,10 +47,12 @@ export async function PUT(req: Request) {
     return mcpRefusalResponse(400, "invalid-request", "Expected a permissions object");
   }
   const input = body as Record<string, unknown>;
-  if (input.mode !== SANDBOX_MODE_OFF && input.mode !== SANDBOX_MODE_STRICT) {
+  // The per-session sandbox policy switch. A legacy `runtimeWritableRoots` key
+  // in a PUT body is dropped by normalization (migration), never rejected.
+  if (input.mode !== undefined && input.mode !== "off" && input.mode !== "strict") {
     return mcpRefusalResponse(400, "invalid-request", "mode must be off or strict");
   }
-  for (const key of ["writableRoots", "runtimeWritableRoots", "denyRead"] as const) {
+  for (const key of ["writableRoots", "denyRead"] as const) {
     if (!Array.isArray(input[key]) || input[key].some((item) => typeof item !== "string" || !item.trim() || item.length > 4096 || item.includes(String.fromCharCode(0)))) {
       return mcpRefusalResponse(400, "invalid-request", key + " must be an array of non-empty strings");
     }

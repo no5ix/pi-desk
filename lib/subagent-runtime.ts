@@ -43,9 +43,9 @@ import { projectTrustReloadOptions } from "./project-trust";
 import { createSubagentCodemodeExtension, createSubagentMcpExtensions } from "./builtin-extensions";
 import { createProjectCommandBashExtension } from "./project-command-env";
 import { createSessionSandboxToolDefinitions } from "./sandbox/session-tools";
-import { getSessionExecutorRegistry, performSessionWorktreeOperation } from "./sandbox/session-executor-registry.mjs";
+import { getSessionExecutorRegistry, performSessionWorktreeOperation, sessionSandboxActive } from "./sandbox/session-executor-registry.mjs";
 import { addWorktree, removeWorktree } from "./worktree";
-import { readPermissionSettings } from "./sandbox/core.mjs";
+import { readPermissionSettings, SANDBOX_MODE_STRICT } from "./sandbox/core.mjs";
 import type { McpHost } from "./mcp-host";
 import { createSubagentMcpPolicyExtension, isReadOnlySelection, isWriteCapableTool } from "./mcp-read-only-policy";
 import { readSessionToolSelection } from "./session-tool-selection";
@@ -749,13 +749,13 @@ async function createSubagentWorktree(
   parentCwd: string,
   branch: string,
 ): Promise<{ path: string; branch: string }> {
-  return process.env.PI_DESK_SANDBOX === "strict"
+  return sessionSandboxActive() && readPermissionSettings(getAgentDir()).mode === SANDBOX_MODE_STRICT
     ? performSessionWorktreeOperation(sessionId, "create", { branch })
     : addWorktree(parentCwd, branch);
 }
 
 async function removeSubagentWorktree(sessionId: string, parentCwd: string, worktreePath: string): Promise<void> {
-  if (process.env.PI_DESK_SANDBOX === "strict") {
+  if (sessionSandboxActive() && readPermissionSettings(getAgentDir()).mode === SANDBOX_MODE_STRICT) {
     await performSessionWorktreeOperation(sessionId, "remove", { path: worktreePath });
   } else {
     await removeWorktree(parentCwd, worktreePath);
@@ -821,7 +821,7 @@ export function createSubagentSandboxToolDefinitions(options: {
   agentDir: string;
   bashOptions?: { commandPrefix?: string | undefined; shellPath?: string | undefined };
 }) {
-  if (process.env.PI_DESK_SANDBOX !== "strict") return undefined;
+  if (!sessionSandboxActive() || readPermissionSettings(options.agentDir).mode !== SANDBOX_MODE_STRICT) return undefined;
   const registry = getSessionExecutorRegistry();
   if (options.cwd !== options.ownerWorkspace) {
     // Preserve roots previously added for sibling/nested subagent worktrees.

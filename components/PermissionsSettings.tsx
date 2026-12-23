@@ -1,25 +1,36 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { AppSelect } from "./AppSelect";
 import { readJsonOrThrow } from "@/lib/fetch-json";
 
 interface PermissionSettings {
   mode: "off" | "strict";
   writableRoots: string[];
-  runtimeWritableRoots: string[];
   denyRead: string[];
 }
 
-const DEFAULT_SETTINGS: PermissionSettings = { mode: "off", writableRoots: [], runtimeWritableRoots: [], denyRead: [] };
+const DEFAULT_SETTINGS: PermissionSettings = { mode: "strict", writableRoots: [], denyRead: [] };
 
 function pathsFromText(value: string): string[] {
   return [...new Set(value.split("\n").map((item) => item.trim()).filter(Boolean))];
 }
 
+/**
+ * The per-session sandbox policy (macOS Seatbelt).
+ *
+ * The Pi SDK runtime, the web server, and everything the runtime starts
+ * (MCP servers, plugins, browsers) run with normal macOS permissions - there
+ * is no runtime sandbox. Every Pi conversation is enforced as its own
+ * Seatbelt sandbox: the conversation and every process it spawns may write
+ * its workspace, its session temp area, and the extra paths below, nothing
+ * else; reads of the denied paths below are refused. The trusted launcher
+ * refuses a sandboxed session when the policy is not enforceable, fail
+ * closed; it never runs the conversation unsandboxed under a weakened policy.
+ */
 export function PermissionsSettings() {
   const [settings, setSettings] = useState<PermissionSettings>(DEFAULT_SETTINGS);
   const [writableText, setWritableText] = useState("");
-  const [runtimeWritableText, setRuntimeWritableText] = useState("");
   const [denyReadText, setDenyReadText] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -32,10 +43,13 @@ export function PermissionsSettings() {
       .then(readJsonOrThrow<PermissionSettings>)
       .then((value) => {
         if (cancelled) return;
-        setSettings(value);
-        setWritableText(value.writableRoots.join("\n"));
-        setRuntimeWritableText(value.runtimeWritableRoots.join("\n"));
-        setDenyReadText(value.denyRead.join("\n"));
+        setSettings({
+          mode: value.mode === "off" ? "off" : "strict",
+          writableRoots: Array.isArray(value.writableRoots) ? value.writableRoots : [],
+          denyRead: Array.isArray(value.denyRead) ? value.denyRead : [],
+        });
+        setWritableText((Array.isArray(value.writableRoots) ? value.writableRoots : []).join("\n"));
+        setDenyReadText((Array.isArray(value.denyRead) ? value.denyRead : []).join("\n"));
       })
       .catch((cause) => { if (!cancelled) setError(cause instanceof Error ? cause.message : String(cause)); })
       .finally(() => { if (!cancelled) setLoading(false); });
@@ -50,7 +64,6 @@ export function PermissionsSettings() {
       const next = {
         mode: settings.mode,
         writableRoots: pathsFromText(writableText),
-        runtimeWritableRoots: pathsFromText(runtimeWritableText),
         denyRead: pathsFromText(denyReadText),
       };
       const response = await fetch("/api/sandbox/permissions", {
@@ -59,9 +72,12 @@ export function PermissionsSettings() {
         body: JSON.stringify(next),
       });
       const value = await readJsonOrThrow<PermissionSettings>(response);
-      setSettings(value);
+      setSettings({
+        mode: value.mode === "off" ? "off" : "strict",
+        writableRoots: Array.isArray(value.writableRoots) ? value.writableRoots : [],
+        denyRead: Array.isArray(value.denyRead) ? value.denyRead : [],
+      });
       setWritableText(value.writableRoots.join("\n"));
-      setRuntimeWritableText(value.runtimeWritableRoots.join("\n"));
       setDenyReadText(value.denyRead.join("\n"));
       setSaved(true);
     } catch (cause) {
@@ -75,77 +91,68 @@ export function PermissionsSettings() {
     <div className="settings-general">
       <h2 className="settings-general-title">Permissions</h2>
       <section className="settings-general-section">
-        <h3 className="settings-general-heading">Sandbox</h3>
-        <p className="settings-permissions-description">Saved to ~/.pi/agent/pi-desk-permissions.json by default, or the configured Pi agent directory.</p>
+        <h3 className="settings-general-heading">Session sandbox</h3>
+        <p className="settings-permissions-description">
+          Saved to ~/.pi/agent/pi-desk-permissions.json (the configured Pi agent directory).
+          The Pi SDK runtime itself is not sandboxed: it and the servers it starts (MCP servers,
+          plugins, browsers) run with normal macOS permissions. The policy below is enforced per
+          conversation by the trusted launcher.
+        </p>
         <label className="settings-permissions-row">
           <span>
-            <strong>Strict Mode: Enforce macOS Seatbelt sandbox</strong>
-            <span className="settings-permissions-description">When enabled, the agent and its child processes run under the configured filesystem restrictions. Changes apply when the runtime next starts.</span>
+            <strong>Enforce per-session sandboxes</strong>
+            <span className="settings-permissions-description">
+              Strict: every conversation runs under its own macOS Seatbelt profile, and every
+              process it spawns inherits it (the launcher refuses a session whose policy cannot
+              be enforced - fail closed). Off: conversations run with normal macOS permissions.
+              This setting never adds a sandbox to the runtime.
+            </span>
           </span>
-          <input
-            type="checkbox"
-            checked={settings.mode === "strict"}
-            disabled={loading || saving}
-            onChange={(event) => setSettings((current) => ({ ...current, mode: event.target.checked ? "strict" : "off" }))}
+          <AppSelect
+            aria-label="Per-session sandbox mode"
+            value={settings.mode}
+            onValueChange={(value) => setSettings((current) => ({ ...current, mode: value === "off" ? "off" : "strict" }))}
+            options={[
+              { value: "strict", label: "Strict (recommended)" },
+              { value: "off", label: "Off" },
+            ]}
           />
         </label>
+        {loading && <p className="settings-permissions-description">Loading permissions…</p>}
       </section>
 
       <section className="settings-general-section">
         <h3 className="settings-general-heading">Filesystem access</h3>
-        <p className="settings-permissions-description">Each session automatically receives write access to its own workspace. Session paths apply only to that session; runtime paths below apply to the shared runtime and its child processes. Pi Desk manages its required agent-data locations. The scratch directory is restricted to /tmp/pi.</p>
+        <p className="settings-permissions-description">
+          Each conversation automatically receives write access to its own workspace and its
+          private temp area. The paths below are added to every conversation&apos;s sandbox;
+          they apply to conversations started after saving. Sensitive credential stores are
+          always content-denied, listed here or not.
+        </p>
         <label className="settings-permissions-field-label" htmlFor="permissions-writable-roots">Session additional writable paths</label>
         <textarea
           id="permissions-writable-roots"
           className="settings-permissions-textarea"
-          rows={5}
-          spellCheck={false}
           value={writableText}
-          disabled={loading || saving}
           onChange={(event) => setWritableText(event.target.value)}
-          placeholder="/path/to/another/workspace"
-        />
-        <label className="settings-permissions-field-label" htmlFor="permissions-runtime-writable-roots">Runtime additional writable paths</label>
-        <textarea
-          id="permissions-runtime-writable-roots"
-          className="settings-permissions-textarea"
-          rows={5}
+          placeholder="/Users/me/Documents/notes"
+          rows={4}
           spellCheck={false}
-          value={runtimeWritableText}
-          disabled={loading || saving}
-          onChange={(event) => setRuntimeWritableText(event.target.value)}
-          placeholder="~/.peekaboo"
         />
-        <p className="settings-permissions-description">These paths are writable by the shared Pi runtime, in-process extensions, and all child processes (including session tasks). This is broader than session-only access; add only narrow, trusted tool-state directories. Built-in credential stores and the Pi agent data directory cannot be added. Changes apply after restarting the runtime.</p>
-        <label className="settings-permissions-field-label" htmlFor="permissions-deny-read">Session additional denied read paths</label>
+        <label className="settings-permissions-field-label" htmlFor="permissions-deny-read">Sensitive read denies</label>
         <textarea
           id="permissions-deny-read"
           className="settings-permissions-textarea"
-          rows={5}
-          spellCheck={false}
           value={denyReadText}
-          disabled={loading || saving}
           onChange={(event) => setDenyReadText(event.target.value)}
-          placeholder="~/.config/example\n~/private"
+          placeholder="~/.ssh"
+          rows={4}
+          spellCheck={false}
         />
-        <p className="settings-permissions-description">Built-in credential protections (SSH, cloud credentials, keychains, Git credentials, and other secret stores) cannot be removed here.</p>
-        <p className="settings-permissions-description">Enabled third-party extensions in the Plugins tab are trusted and load inside the main Pi process, where they may access provider credentials. Disable an extension in Plugins to prevent it from loading. Nested Pi-agent tasks remain disabled in Strict mode because they share access to provider credentials.</p>
-      </section>
-
-      <section className="settings-general-section">
-        <h3 className="settings-general-heading">Execution and network</h3>
-        <div className="settings-permissions-row">
-          <span><strong>Network access</strong><span className="settings-permissions-description">Unrestricted. Network access is not restricted by the Seatbelt profile.</span></span>
-          <span className="settings-permissions-value">Allowed</span>
-        </div>
-        <div className="settings-permissions-row">
-          <span><strong>Shell and child processes</strong><span className="settings-permissions-description">Allowed, with the same inherited Seatbelt restrictions.</span></span>
-          <span className="settings-setting-value">Allowed</span>
-        </div>
       </section>
 
       {error && <p role="alert" className="settings-permissions-error">{error}</p>}
-      {saved && <p role="status" className="settings-permissions-description">Permissions saved. Restart the Pi Desk runtime to apply the new policy.</p>}
+      {saved && <p role="status" className="settings-permissions-description">Permissions saved. Conversations started after the save use them.</p>}
       <div className="settings-permissions-actions">
         <button type="button" className="settings-permissions-save" onClick={() => void save()} disabled={loading || saving}>
           {saving ? "Saving…" : "Save permissions"}
