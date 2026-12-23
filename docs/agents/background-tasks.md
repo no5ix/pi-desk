@@ -508,19 +508,21 @@ conversation the user was waiting on. The rule, all of it in the announcer:
    (`mac not raised (User was denied interaction)`), because the dropped banner is macOS's decision
    and only the sender's complaint says which.
 
-6. **The conversation's supervisor switch is the first gate inside the announcer.** The dot in front
+6. **The conversation's supervisor switch gates a dialog push, never a finished run.** The dot in front
    of the session title (`components/TopbarSupervisorSwitch.tsx`, section "The supervisor dot in
    front of the title" in `docs/agents/fork-ui.md`) is the conversation's own switch, and its state
    lives in the server's session-state file (`set-supervisor` in `lib/session-ui-state.ts`) because
    the switch has to reach the process that announces: a phone that mutes a conversation mutes the
    desktop's Notification Center row too. Off is stored, **on is the absence of a record**
    (`conversationSupervisorEnabled`), and `supervisorEnabled` is an env part the announcer asks
-   before any channel: a finished run and an attention push both return `skipped:
-   "supervisor-off"` and ask nothing of push, ntfy or the Mac. Nothing is claimed in the ledger while
-   the conversation is muted, so switching it back on is not punished by a cooldown for a notice that
-   was never sent. The chat is untouched: prompts, runs, tools, the card and the card's own marks all
-   keep working, because the switch is about being *told*, not about working. A state this process
-   cannot read is read as **on** — a session-state file that will not open is no reason for silence.
+   before a *dialog* push only: an attention push returns `skipped: "supervisor-off"` and asks
+   nothing of push, ntfy or the Mac, while a finished run announces on every channel whatever
+   the switch says. Nothing is claimed in the ledger while a dialog push is muted, so switching
+   it back on is not punished by a cooldown for a notice that was never sent. The chat is
+   untouched: prompts, runs, tools, the card and the card's own marks all keep working, because
+   the switch is about supervision, not about being told a session finished. A state this
+   process cannot read is read as **on** — a session-state file that will not open is no reason
+   for silence.
    Pinned by the supervisor cases in `lib/task-completion-server.test.mjs`.
 
    The same switch is the gate on **same-session supervision** (`lib/agent-supervisor.ts`), and it is

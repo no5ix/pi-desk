@@ -1546,10 +1546,10 @@ row's tier grows the target, never the ink.
 
 **On is the default, and on is the absence of a record.** The state is the **server's**
 (`set-supervisor` in `pi-web-session-state.json`, the file the sidebar's pins live in) because what
-the switch controls is the server's announcement of a finished run: off means no push, no ntfy and no
-Notification Center row for that conversation, and no "waiting for you" push for a dialog it is
-parked on (`lib/task-completion-server.ts`, `skipped: "supervisor-off"`; the whole rule is
-`docs/agents/background-tasks.md` item 6). The chat itself is untouched — prompts, runs, tools, the
+the switch controls is supervision, not the finish news: off means no "waiting for you" push for a
+dialog it is parked on (`lib/task-completion-server.ts`, `skipped: "supervisor-off"`), and a
+finished run still announces on every channel — push, ntfy and Notification Center — whatever
+the switch says. The chat itself is untouched — prompts, runs, tools, the
 task card, the running marks. Until the server has answered, the dot wears `--border`
 (`data-pending`), so a conversation the reader silenced never flashes green on a reload; the dot is
 `aria-pressed`, and the accessible name says only `Supervisor` because the pressed state says the

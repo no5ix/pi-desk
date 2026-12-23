@@ -1126,7 +1126,8 @@ export function noteSupervisedRunEnd(run: SupervisorRunEnd, overrides: Superviso
   if (!supervisorOn(run.host)) {
     // Say it even when nothing was owed: this is the whole reason a conversation gets no check, and a
     // silent no-op is how "why didn't the supervisor come out?" became unauditable. The announcer
-    // (`lib/task-completion-server.ts`) logs its own `supervisor-off` skip for the same reason.
+    // (`lib/task-completion-server.ts`) logs its own `supervisor-off` skip for a dialog push of
+    // the same conversation; a finished run announces regardless.
     // `finishSupervision` is the same teardown every other off-signal uses — a run-end off-signal
     // that cleared only the follow-up timer left the blocked window, the watches and an armed
     // continuation to self-heal through later gates, each with its own log sentence, for a

@@ -125,7 +125,8 @@ export type AnnounceSkip =
   | "background-tasks"
   /** The run is the turn a finished task woke, and nothing of the user's is waiting on it. */
   | "machine-woken"
-  /** The conversation's own supervisor switch (its header dot) is switched off. */
+  /** The conversation's own supervisor switch (its header dot) is switched off, and a dialog
+   *  push was asked for. A finished run is never skipped for this. */
   | "supervisor-off"
   | "unnamed"
   | "no-span"
@@ -207,8 +208,9 @@ export interface CompletionAnnounceEnv {
   /**
    * Whether this conversation's own supervisor switch is on. The conversation header's dot
    * is the switch and the server keeps its state (`lib/session-ui-state.ts`); off means the
-   * app supervises nothing on this conversation's behalf, so no channel is asked about a
-   * finished run and no "waiting for you" push goes out. On is the absence of a record.
+   * app supervises nothing on this conversation's behalf, so no "waiting for you" push
+   * goes out for a dialog it is parked on. A finished run announces regardless. On is
+   * the absence of a record.
    */
   supervisorEnabled: (sessionId: string) => boolean;
   /**
@@ -649,14 +651,10 @@ async function announceFinishedRun(
   const sent = { push: false, ntfy: false, local: false };
   const now = env.now();
 
-  // The conversation's own supervisor switch, its header dot, is the first gate on every
-  // channel: a reader who switched it off asked for this conversation to be quiet, and a
-  // run of it announces nothing on the phone, over ntfy, or in Notification Center. The
-  // ledger is not touched, so switching it back on does not swallow the next finished run.
-  if (!env.supervisorEnabled(sessionId)) {
-    skipAnnouncement("supervisor-off", sessionId, `${sessionId}|supervisor-off`);
-    return { skipped: "supervisor-off", key: `${sessionId}|supervisor-off`, sent };
-  }
+  // A finished run always announces, on every channel, whatever the conversation's
+  // supervisor switch says: the switch governs supervision (checks, follow-ups, the
+  // evaluator), never the news that a session the reader asked for has finished. Only
+  // `announceAttention` — a dialog parked on the user — stays behind the switch.
 
   // A run this process has no numbers for asks the session's own file, so the phone and
   // the Mac read "the task lasted 0h18m13s …" instead of the short sentence. Best effort:

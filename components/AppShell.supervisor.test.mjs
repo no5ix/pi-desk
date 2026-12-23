@@ -257,9 +257,11 @@ test("the state is the server's, per conversation, one stream carries its news, 
   assert.ok(!/new EventSource|openSharedEventStream/.test(hookSource), "never a stream of this dot's own");
   assert.match(hookSource, /setFailed\(!ok\)/, "a flip the server did not accept is reported, not swallowed");
   assert.match(sharedSource, /\| \{ action: "set-supervisor"; ids: string\[\]; supervisor: boolean \}/);
-  // The switch reaches the thing it controls: the server's own announcer.
+  // The switch reaches the thing it controls: the server's own announcer — but only for a
+  // dialog push. A finished run always announces, whatever the switch says.
   assert.match(announcer, /if \(!env\.supervisorEnabled\(sessionId\)\) \{\n\s*skipAnnouncement\("supervisor-off", sessionId, [^\n]*\n\s*return \{ skipped: "supervisor-off"/);
-  assert.equal(announcer.split('skipped: "supervisor-off"').length - 1, 2, "a finished run and an attention push are both gated");
+  assert.equal(announcer.split('skipped: "supervisor-off"').length - 1, 1, "only an attention push is gated; a finished run is not");
+  assert.doesNotMatch(announcer.slice(announcer.indexOf("async function announceFinishedRun"), announcer.indexOf("export async function quietTick")), /supervisorEnabled/, "announceFinishedRun never consults the supervisor switch");
   // And the write that carries the flip is bounded: a request queued behind the page's long-lived
   // streams inside the browser has no server to time it out, and an unbounded one leaves the dot green
   // over a record the runtime never received.
