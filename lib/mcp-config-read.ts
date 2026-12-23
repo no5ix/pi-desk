@@ -86,12 +86,21 @@ export function globalMcpConfigPath(agentDir: string): string {
     // before projecting the canonical document, or startup would erase them.
     // Pi-desk remains authoritative for same-name entries and removals made in
     // its UI; this merge deliberately imports additions, not external deletions.
+    let external: unknown;
     try {
       if (existsSync(nativePath)) {
-        const parsed: unknown = JSON.parse(stripJsonComments(readFileSync(nativePath, "utf8").replace(/^\uFEFF/, "")));
-        if (isRecord(parsed)) canonical = mergeExternalGlobalMcpConfig(parsed);
+        external = JSON.parse(stripJsonComments(readFileSync(nativePath, "utf8").replace(/^\uFEFF/, "")));
       }
     } catch {}
+    if (isRecord(external)) {
+      try {
+        canonical = mergeExternalGlobalMcpConfig(external);
+      } catch {
+        // If the canonical merge cannot be committed, leave the native file
+        // untouched rather than erasing the external addition on projection.
+        return nativePath;
+      }
+    }
 
     let target = nativePath;
     let symbolicLink = false;
