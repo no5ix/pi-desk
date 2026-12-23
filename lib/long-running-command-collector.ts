@@ -37,6 +37,9 @@ interface PendingForeground { command: string; toolName: string; taskName?: stri
 export class LongRunningCommandCollector {
   private readonly records = new Map<string, LongRunningCommandRecord>();
   private readonly pendingForeground = new Map<string, PendingForeground>();
+  // Terminal task snapshots can be repeated by the background-task bridge after acknowledgement.
+  // Keep qualifying IDs for this session so an acknowledged task cannot be learned twice.
+  private readonly seenBackgroundTaskIds = new Set<string>();
   private readonly sessionId: string;
   private readonly projectId: string;
   private thresholdMs: number;
@@ -66,7 +69,8 @@ export class LongRunningCommandCollector {
     if (input.endedAt < input.startedAt) return;
     if (input.status !== "completed" && input.status !== "failed" && input.status !== "killed") return;
     const durationMs = input.endedAt - input.startedAt;
-    if (durationMs < this.thresholdMs) return;
+    if (durationMs < this.thresholdMs || this.seenBackgroundTaskIds.has(input.id)) return;
+    this.seenBackgroundTaskIds.add(input.id);
     this.add({ id: "background:" + input.id, sessionId: this.sessionId, projectId: this.projectId, command: truncateCommand(input.command), toolName: "background", ...(input.taskName ? { taskName: input.taskName } : {}), startedAt: input.startedAt, endedAt: input.endedAt, durationMs, ...(typeof input.exitCode === "number" && Number.isFinite(input.exitCode) ? { exitCode: input.exitCode } : {}), source: "background" });
   }
   private add(record: LongRunningCommandRecord): void {
@@ -79,7 +83,7 @@ export class LongRunningCommandCollector {
   acknowledge(ids: Iterable<string>): void {
     for (const id of ids) this.records.delete(id);
   }
-  clear(): void { this.records.clear(); this.pendingForeground.clear(); }
+  clear(): void { this.records.clear(); this.pendingForeground.clear(); this.seenBackgroundTaskIds.clear(); }
 }
 export function serializeLongRunningCommands(records: LongRunningCommandRecord[]): string {
   // Escape `<` as \u003c so untrusted command text can never contain a literal
