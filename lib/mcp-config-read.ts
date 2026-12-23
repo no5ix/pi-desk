@@ -88,7 +88,7 @@ export function globalMcpConfigPath(agentDir: string): string {
     // its UI; this merge deliberately imports additions, not external deletions.
     try {
       if (existsSync(nativePath)) {
-        const parsed: unknown = JSON.parse(stripJsonComments(readFileSync(nativePath, "utf8").replace(/^\\uFEFF/, "")));
+        const parsed: unknown = JSON.parse(stripJsonComments(readFileSync(nativePath, "utf8").replace(/^\uFEFF/, "")));
         if (isRecord(parsed)) canonical = mergeExternalGlobalMcpConfig(parsed);
       }
     } catch {}
