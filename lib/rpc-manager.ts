@@ -6681,9 +6681,17 @@ export async function startRpcSession(
         const ownSessionId = sessionManager.getSessionId();
         const ownership = readSubagentSandboxOwnership(sessionEntries, options.sandboxOwnerSessionId);
         if (ownership.state === "invalid") return null;
-        const ownerSessionId = ownership.state === "owned" ? ownership.ownerSessionId : ownSessionId;
+        let ownerSessionId = ownership.state === "owned" ? ownership.ownerSessionId : ownSessionId;
         const registry = getSessionExecutorRegistry();
         const permissionSettings = readPermissionSettings(getAgentDir());
+        if (ownerSessionId !== ownSessionId && !registry.getSession(ownerSessionId)) {
+          // A persisted subagent can be reopened after its root worker is gone.
+          // In that case it becomes its own sandbox owner, matching the normal
+          // standalone-resume path. Explicit host-owned relays (for example the
+          // supervisor evaluator) must never silently change owners.
+          if (options.sandboxOwnerSessionId) return null;
+          ownerSessionId = ownSessionId;
+        }
         if (ownerSessionId === ownSessionId) {
           registry.registerSession(ownSessionId, {
             workspace: canonicalPath(sessionCwd),
