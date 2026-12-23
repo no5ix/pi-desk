@@ -8,6 +8,8 @@ export const MIN_LONG_RUNNING_COMMAND_THRESHOLD_MS = 1_000;
 export const MAX_LONG_RUNNING_COMMAND_THRESHOLD_MS = 86_400_000;
 export const MAX_LONG_RUNNING_COMMAND_RECORDS = 200;
 export const MAX_LONG_RUNNING_COMMAND_PENDING = 500;
+// The background-task registry retains at most 100 recent terminal tasks.
+export const MAX_LONG_RUNNING_COMMAND_SEEN_BACKGROUND_TASKS = 200;
 export const MAX_LONG_RUNNING_COMMAND_LENGTH = 2_000;
 /** Bound supervisor prompt growth while preserving FIFO delivery of pending observations. */
 export const MAX_LONG_RUNNING_COMMAND_PROMPT_RECORDS = 20;
@@ -74,7 +76,11 @@ export class LongRunningCommandCollector {
     const durationMs = input.endedAt - input.startedAt;
     if (durationMs < this.thresholdMs || this.seenBackgroundTaskIds.has(input.id)) return;
     this.seenBackgroundTaskIds.add(input.id);
-    this.add({ id: "background:" + input.id, sessionId: this.sessionId, projectId: this.projectId, command: truncateCommand(input.command), toolName: "background", ...(input.taskName ? { taskName: input.taskName } : {}), startedAt: input.startedAt, endedAt: input.endedAt, durationMs, ...(typeof input.exitCode === "number" && Number.isFinite(input.exitCode) ? { exitCode: input.exitCode } : {}), source: "background" });
+    // Keep deduplication bounded; the upstream registry prunes terminal tasks
+    // after its recent-task window, so older IDs cannot legitimately reappear.
+    while (this.seenBackgroundTaskIds.size > MAX_LONG_RUNNING_COMMAND_SEEN_BACKGROUND_TASKS) {
+      this.seenBackgroundTaskIds.delete(this.seenBackgroundTaskIds.values().next().value as string);
+    }    this.add({ id: "background:" + input.id, sessionId: this.sessionId, projectId: this.projectId, command: truncateCommand(input.command), toolName: "background", ...(input.taskName ? { taskName: input.taskName } : {}), startedAt: input.startedAt, endedAt: input.endedAt, durationMs, ...(typeof input.exitCode === "number" && Number.isFinite(input.exitCode) ? { exitCode: input.exitCode } : {}), source: "background" });
   }
   private add(record: LongRunningCommandRecord): void {
     if (this.records.has(record.id)) return;
