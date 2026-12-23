@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
-import { BackgroundTaskRegistry } from '../../src/core/registry.ts';
+import { BackgroundTaskRegistry } from '../../src/core/registry.js';
 
 test('Pi Desk task runtime artifacts use a session-scoped agent-dir path, not the project root', async () => {
   const runtimeRoot = await mkdtemp(join(tmpdir(), 'pi-bg-runtime-root-'));
