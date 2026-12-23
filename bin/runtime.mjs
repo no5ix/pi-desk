@@ -386,6 +386,10 @@ export function spawnRuntimeWorker({ cwd, env = process.env, stdio, detached = f
     PI_RUNTIME_CWD: cwd,
     ...(logPath ? { PI_RUNTIME_LOG: logPath } : {}),
     PI_RUNTIME_PROJECT_ROOT: REPO_ROOT,
+    // SSH_AUTH_SOCK is a local agent endpoint, not a provider secret. Runtime
+    // integrations run as normal host processes and may legitimately use it;
+    // session-owned children receive a strict allowlist that omits this socket.
+    ...(typeof env.SSH_AUTH_SOCK === "string" && env.SSH_AUTH_SOCK ? { SSH_AUTH_SOCK: env.SSH_AUTH_SOCK } : {}),
   };
   // Host marker for background-task storage and fail-closed environment cleanup;
   // it does not enable or imply a runtime Seatbelt profile.
