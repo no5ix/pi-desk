@@ -1,18 +1,16 @@
-// Files the trusted launcher brokers into the sandboxed worker over a private fd.
+// Credential-bearing agent files are brokered into the shared runtime over a private fd.
 //
-// The Seatbelt profile denies the worker (and every descendant, including extensions) direct
-// READS of the credential-bearing agent-dir files (auth.json, models.json, mcp.json,
-// mcp-auth.json). At spawn the launcher reads them as the user, writes a 0600 snapshot, passes
-// the open fd, and unlinks the path; the worker (runtime/start.mjs) parses the payload into
-// globalThis.__piDeskBrokeredAgentFiles and closes the fd, so no child process can inherit it.
+// The trusted launcher reads auth.json, models.json, mcp.json, and mcp-auth.json as the user,
+// writes owner-only broker copies, and passes the same snapshot to runtime/start.mjs over an
+// inherited fd. The unsandboxed shared runtime parses the payload into
+// globalThis.__piDeskBrokeredAgentFiles and closes the fd before loading extensions. Runtime
+// integrations use these brokered copies for SDK configuration; they still execute normally
+// with the macOS account's filesystem permissions.
 //
-// The brokered copies live under <agentDir>/pi-web/sandbox-broker/: the TRUSTED LAUNCHER
-// writes them at spawn, outside the sandbox, from the same snapshot it brokers over the fd
-// (lib/sandbox/launch.mjs materializeBrokerSnapshotFiles). The worker profile allows READING
-// that directory and denies every write (create/data/unlink), so a sandboxed process can load
-// the credentials it was given but can never create, modify, truncate, replace, delete, or
-// add broker state. The real credential files stay OS-denied; the copies carry exactly the
-// brokered content and nothing else.
+// Per-session executor profiles deny direct reads of the real credential files AND the broker
+// copy directory. Session-owned shell/task processes therefore cannot inherit the runtime's
+// credential snapshot. The trusted launcher alone refreshes broker copies; runtime/session
+// processes never write them after the session-sandbox-ready marker is set.
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
