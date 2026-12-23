@@ -368,13 +368,11 @@ function workerSafeEnvironment(source) {
 
 /**
  * Environment for the trusted child launcher. The launcher builds every session
- * executor's Seatbelt layer from process.env.PI_DESK_SANDBOX_AGENT_DIR
- * (shared-session-storage denials, the agent-dir overlap check, broker delegate
- * denials — bin/child-launcher.mjs reads that variable). workerSafeEnvironment
- * alone never carries it: the variable is minted only in buildWorkerPlan's
- * worker env, and the launcher is spawned from this process, not the worker.
- * Without it the session layer silently lost every agent-dir protection
- * (measured: an executor wrote into ~/.pi/agent/sessions).
+ * executor's Seatbelt layer from PI_DESK_SANDBOX_AGENT_DIR (shared-session-storage
+ * denials, the agent-dir overlap check, and broker delegate denials — bin/child-launcher.mjs
+ * reads that variable). workerSafeEnvironment deliberately omits this host-owned path;
+ * spawnRuntimeWorker resolves it once and supplies the same value to the runtime and
+ * trusted launcher. Without it the session layer silently loses agent-dir protections.
  */
 export function launcherEnvironment(env = process.env, agentDir = sandboxAgentDir(env)) {
   const safe = workerSafeEnvironment(env);
