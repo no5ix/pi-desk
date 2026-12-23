@@ -812,7 +812,10 @@ function configuredEnvironment(input) {
       || upper === "PI_WEB_PASSWORD" || upper === "PI_WEB_GATEWAY_OWNED" || upper === "NPM_CONFIG_CACHE"
       || upper.startsWith("PI_DESK_") || upper.startsWith("PI_RUNTIME_") || upper.startsWith("PI_SESSION_")
       || upper.startsWith("XDG_") || upper.startsWith("GIT_CONFIG_")
-      || upper === "GIT_SSH_COMMAND" || upper === "GIT_SSH_VARIANT" || upper === "GIT_TERMINAL_PROMPT";
+      || upper === "GIT_SSH" || upper === "GIT_SSH_COMMAND" || upper === "GIT_SSH_VARIANT"
+      || upper === "GIT_TERMINAL_PROMPT" || upper === "GIT_ASKPASS" || upper === "SSH_AUTH_SOCK"
+      || upper === "SSH_AGENT_PID" || upper === "SSH_ASKPASS" || upper === "SSH_ASKPASS_REQUIRE"
+      || upper === "GPG_AGENT_INFO";
     if (protectedName) throw new Error("MCP configured environment cannot override host-managed variable " + key);
     totalBytes += Buffer.byteLength(key) + Buffer.byteLength(value);
     if (totalBytes > 262_144) throw new Error("MCP configured environment exceeds the size limit");
