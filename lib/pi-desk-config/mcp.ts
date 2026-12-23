@@ -2,6 +2,35 @@ import { resolveAutoCompactionProjectId } from "../auto-compaction.ts";
 import { isRecord } from "../is-record.ts";
 import { readPiDeskConfigSync, updatePiDeskConfigSync } from "./store.ts";
 
+/** Merge Pi CLI changes into the canonical document without replacing Pi-desk-owned values. */
+export function mergeExternalMcpConfig(
+  canonical: Record<string, unknown>,
+  external: Record<string, unknown>,
+): Record<string, unknown> {
+  const merged = { ...canonical };
+  if (isRecord(external.mcpServers)) {
+    const canonicalServers = isRecord(canonical.mcpServers) ? canonical.mcpServers : {};
+    // Canonical entries win same-name conflicts; external additions are retained.
+    merged.mcpServers = { ...external.mcpServers, ...canonicalServers };
+  }
+  if (merged.autoEnableCodemode === undefined && typeof external.autoEnableCodemode === "boolean") {
+    merged.autoEnableCodemode = external.autoEnableCodemode;
+  }
+  return merged;
+}
+
+/** Merge externally added native MCP servers under the canonical config lock. */
+export function mergeExternalGlobalMcpConfig(external: Record<string, unknown>): Record<string, unknown> {
+  if (process.env.NODE_TEST_CONTEXT) return external;
+  return updatePiDeskConfigSync((config) => {
+    const mcp = isRecord(config.mcp) ? config.mcp : {};
+    const current = isRecord(mcp.global) ? mcp.global : {};
+    const merged = mergeExternalMcpConfig(current, external);
+    config.mcp = { ...mcp, global: merged };
+    return merged;
+  });
+}
+
 export function readCanonicalMcpConfig(scope: "global" | "project", cwd?: string): Record<string, unknown> | undefined {
   if (process.env.NODE_TEST_CONTEXT) return undefined;
   const config = readPiDeskConfigSync();
