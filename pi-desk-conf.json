@@ -132,5 +132,12 @@
       "backgroundTaskNoProgressMs": 600000,
       "subagentNoReportMs": 1200000
     }
+  },
+  "notifications": {
+    "ntfy": {
+      "enabled": true,
+      "serverUrl": "https://ntfy.sh",
+      "topic": "pi-task-alert-8f3a91c7d2b64e"
+    }
   }
 }
