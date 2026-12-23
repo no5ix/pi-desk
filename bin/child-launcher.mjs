@@ -31,7 +31,7 @@ for (const stream of [process.stdout, process.stderr]) {
     if (error?.code !== "EPIPE" && error?.code !== "ERR_STREAM_DESTROYED") process.emitWarning(error);
   });
 }
-import { parseGitSshArguments, buildGitHubSshArguments } from "../lib/sandbox/git-transport-policy.mjs";
+import { parseGitSshArguments, buildGitHubSshArguments, validateSshAuthSock } from "../lib/sandbox/git-transport-policy.mjs";
 import { canonicalPath } from "../lib/sandbox/core.mjs";
 import { buildSessionSecurityContext, buildSessionSeatbeltLayer, buildSessionGitSeatbeltLayer, ensureSessionTempDir, cleanupSessionTempDir, SESSION_TEMP_ROOT } from "../lib/sandbox/session-context.mjs";
 import { validateGitCommand } from "../lib/sandbox/git-command-policy.mjs";
@@ -1028,7 +1028,7 @@ function handle(socket, gitSession = null) {
               ...(process.env.USER ? { USER: process.env.USER } : {}),
               ...(process.env.LOGNAME ? { LOGNAME: process.env.LOGNAME } : {}),
               ...(process.env.LANG ? { LANG: process.env.LANG } : {}),
-              ...(process.env.SSH_AUTH_SOCK ? { SSH_AUTH_SOCK: process.env.SSH_AUTH_SOCK } : {}),
+              ...(process.env.SSH_AUTH_SOCK ? { SSH_AUTH_SOCK: validateSshAuthSock(process.env.SSH_AUTH_SOCK, lstatSync) } : {}),
             };
             child = spawn("/usr/bin/ssh", sshArgs, { cwd, env: sshEnv, detached: true, shell: false, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
             trackChild(child, { role: "git-transport", sessionId: transportSession.id });
