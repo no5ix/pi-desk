@@ -694,7 +694,16 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       timestamp: Date.now(),
     };
     const claimedKey = userMessageKey(userMsg);
-    setMessages((prev) => [...prev, { ...userMsg, claimedDeliveryKey: claimedKey } as unknown as AgentMessage]);
+    // A replayed claim frame must not print the prompt a second time: if the tail already
+    // carries this claim, the row is on screen and the slot is open.
+    let appended = false;
+    setMessages((prev) => {
+      const last = prev[prev.length - 1] as AgentMessage & { claimedDeliveryKey?: string } | undefined;
+      if (last?.role === "user" && last.claimedDeliveryKey === claimedKey) return prev;
+      appended = true;
+      return [...prev, { ...userMsg, claimedDeliveryKey: claimedKey } as unknown as AgentMessage];
+    });
+    if (!appended) return;
     // The bubble's slot opens now, unfilled: the delivered copy names the entry it became.
     queueLiveEntryId("");
   }, [queueLiveEntryId]);
@@ -2915,7 +2924,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
             // the rows that streamed above it keep their slots.
             for (let i = prev.length - 1; i >= 0; i -= 1) {
               const row = prev[i] as AgentMessage & { claimedDeliveryKey?: string };
-              if (row?.role === "user" && row.claimedDeliveryKey === deliveredKey) {
+              // Match on the claim marker itself, not the key: the stream's delivered copy
+              // can carry the same prompt in a different content shape (array blocks vs. a
+              // plain string), so a key comparison misses and the delivery appends a second row.
+              if (row?.role === "user" && Boolean(row.claimedDeliveryKey)) {
                 replacedClaimIndex = i;
                 const next = [...prev];
                 next[i] = delivered;
