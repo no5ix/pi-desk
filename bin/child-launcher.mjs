@@ -780,8 +780,6 @@ const SAFE_ENV = new Set([
   "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "npm_config_cache", "NPM_CONFIG_CACHE",
   "PI_SESSION_ID", "PI_SESSION_FILE", "PI_PROVIDER", "PI_MODEL", "PI_REASONING_LEVEL",
   "PI_RUNTIME_CWD", "PI_RUNTIME_PROJECT_ROOT",
-  "PI_DESK_GIT_TRANSPORT_SOCKET", "GIT_SSH_COMMAND", "GIT_SSH_VARIANT", "GIT_TERMINAL_PROMPT",
-  "GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0",
 ]);
 function inside(root, candidate) {
   const relative = path.relative(root, candidate);
@@ -819,8 +817,7 @@ function safeEnvironment(input, cwd, configuredInput) {
   const output = Object.create(null);
   if (input && typeof input === "object" && !Array.isArray(input)) {
     for (const [key, value] of Object.entries(input)) {
-      const gitTransportToken = key === "PI_DESK_GIT_TRANSPORT_TOKEN";
-      if ((SAFE_ENV.has(key) || gitTransportToken) && typeof value === "string" && value.length <= 16_384 && (!key.includes("TOKEN") || gitTransportToken)) {
+      if (SAFE_ENV.has(key) && typeof value === "string" && value.length <= 16_384 && !key.includes("TOKEN")) {
         output[key] = value;
       }
     }
