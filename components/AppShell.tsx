@@ -5005,7 +5005,7 @@ function extensionLanguage(filePath: string, current: string | null | undefined)
       ? selectedSession.name || selectedSession.firstMessage || translate("appshell.untitledTask")
       : showChat
         ? translate(isChatWorkspaceActive ? "sidebar.newChatTitle" : "appshell.newTask")
-        : PRODUCT_NAME;
+        : "";
   // The page's own glyph, in front of its title. The four workspace pages name themselves with
   // one word ("Tasks", "Scheduled", "Artifacts", "Resources") and no project row under it, so the
   // header band is a bare noun; the glyph the reader clicked in the sidebar is what says which page
@@ -5031,7 +5031,7 @@ function extensionLanguage(filePath: string, current: string | null | undefined)
           ? getProjectDisplayName(headerProjectRoot, availableProjectRoots)
           : null)
         ?? activeCwdName
-        ?? translate("appshell.subtitle");
+        ?? (showChat ? translate("appshell.subtitle") : "");
   // The phone's project switcher. The sidebar holds the project list, and on a
   // phone it is a drawer away, so the header's project chip carries the list
   // itself: the same rows, in the sidebar's order, and picking one opens a
