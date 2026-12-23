@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { delegateChildEnv } from '../../src/core/delegate/launch.js';
+import { delegateChildEnv } from '../../src/core/delegate/launch.ts';
 
 test('delegated Pi children fail closed when the per-session Seatbelt boundary is active', () => {
   assert.throws(
