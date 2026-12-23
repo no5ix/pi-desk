@@ -14,7 +14,6 @@
   "packages": [
     "npm:pi-web-access",
     "https://github.com/trotsky1997/pi-lsp-extension",
-    "npm:pi-peekaboo",
     "npm:context-mode",
     "npm:@ff-labs/pi-fff",
     "npm:@vndv/pi-codegraph",
