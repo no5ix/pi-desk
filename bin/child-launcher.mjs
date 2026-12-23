@@ -32,6 +32,7 @@ for (const stream of [process.stdout, process.stderr]) {
   });
 }
 import { parseGitSshArguments, buildGitHubSshArguments } from "../lib/sandbox/git-transport-policy.mjs";
+import { canonicalPath } from "../lib/sandbox/core.mjs";
 import { buildSessionSecurityContext, buildSessionSeatbeltLayer, buildSessionGitSeatbeltLayer, ensureSessionTempDir, cleanupSessionTempDir, SESSION_TEMP_ROOT } from "../lib/sandbox/session-context.mjs";
 import { validateGitCommand } from "../lib/sandbox/git-command-policy.mjs";
 import { gitBrokerRefusal, gitBrokerAuthorized } from "../lib/sandbox/git-broker-auth.mjs";
@@ -169,7 +170,11 @@ async function launchSessionExecutor(socket, message, connection) {
   try {
     tempDir = ensureSessionTempDir(context.privateTempDir);
     context.privateTempDir = tempDir;
-    gitSocketPath = path.join(tempDir, "git-" + generation + ".sock");
+    // macOS bounds a unix socket path at 104 bytes, and the session temp dir is
+    // /private/tmp/pi/sessions/<64-hex key> (89 bytes). The broker socket name
+    // must stay tiny: generation-prefixed hex only ("git-" + 16-hex + .sock is
+    // 115 and the listen fails EINVAL, killing every executor launch).
+    gitSocketPath = path.join(tempDir, generation.slice(0, 8) + ".sock");
     ownedGitSocketPaths.add(gitSocketPath);
     sockDir = path.join(canonicalScratchRoot, "sock");
     mkdirSync(sockDir, { recursive: true, mode: 0o700 });
@@ -1164,6 +1169,12 @@ function handle(socket, gitSession = null) {
         }
       } else if (gitSession && message.type === "git-command") {
         writeFrame(socket, { type: "error", message: "only one Git command is allowed per broker connection" });
+        return;
+      } else if (gitSession && message.type === "inspect") {
+        // The inspect grant is per connection like the Git grant: the first
+        // frame runs under this session's bearer, any later frame on the same
+        // connection is refused by name (never silently dropped).
+        writeFrame(socket, { type: "error", message: "only one inspect command is allowed per broker connection" });
         return;
       } else if (message.type === "stdin" && typeof message.data === "string" && child?.stdin && !child.stdin.destroyed) {
         try { child.stdin.write(Buffer.from(message.data, "base64")); } catch {}
