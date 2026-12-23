@@ -2632,7 +2632,6 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
         const next = [...attachedFilesRef.current, result.file];
         attachedFilesRef.current = next;
         setAttachedFiles(next);
-        setPasteNotice({ draftKey, message: t("chat.longPasteAttached") });
         setHistoryMenuOpen(false);
         setSlashMenuOpen(false);
         setAtMenuOpen(false);
