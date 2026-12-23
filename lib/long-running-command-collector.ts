@@ -123,7 +123,7 @@ export function buildLongRunningCommandsSection(records: LongRunningCommandRecor
     ? `The prompt includes the most recent records that fit within a ${MAX_LONG_RUNNING_COMMAND_PROMPT_CHARS}-character data budget; ${omittedCount} record(s) remain in the session collector and were not acknowledged or discarded.`
     : "";
   const configLocation = configPath
-    ? `The canonical configuration path resolved by the Pi-desk host (including PI_DESK_CONFIG_PATH, if set) is: ${configPath}.`
+    ? `The canonical configuration path resolved by the Pi-desk host (including PI_DESK_CONFIG_PATH, if set) is: ${configPath}. Its lock file is ${configPath}.lock.`
     : "Use the canonical configuration path resolved and supplied by the Pi-desk host; never infer it from the current working directory or the target project.";
   return [
     "LONG-RUNNING COMMANDS COLLECTED DURING THIS SESSION",

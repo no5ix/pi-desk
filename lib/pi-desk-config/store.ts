@@ -45,9 +45,12 @@ export interface PiDeskConfig {
  * profile carries NO project roots (lib/sandbox/launch.mjs "SECURITY BOUNDARY" - every project
  * write goes through a per-session executor), so a direct `fs` write from the runtime process
  * dies with `EPERM: ... open '<root>/pi-desk-conf.json.lock'`, and one such unguarded write in
- * the retired auto-compaction learning hook ended a live agent run. Every `updatePiDeskConfigSync`
- * writer therefore lives in the web process (API routes); never add a runtime-side writer, and
- * never move this file into a private location - the repo-root-tracked shape is the owner's rule.
+ * the retired auto-compaction learning hook ended a live agent run. App-managed
+ * `updatePiDeskConfigSync` writes remain in the web process (API routes). Supervised
+ * session agents may also edit this canonical file to learn project task patterns;
+ * each strict session receives an exact-file sandbox grant, never write access to
+ * the config's parent directory. Session agents must coordinate with the sibling
+ * `.lock` file and use same-directory temporary files plus atomic rename.
  * `PI_DESK_CONFIG_PATH` is the escape hatch for a packaged app whose cwd sits in its own bundle.
  */
 export function getPiDeskConfigPath(): string {
