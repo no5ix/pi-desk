@@ -287,6 +287,7 @@ function readPiDeskConfigUnlocked(path: string, migrateCanonical: boolean): PiDe
 /** Read the repository-owned config. Canonical reads lock because they may perform one-time migrations. */
 export function readPiDeskConfigSync(path = getPiDeskConfigPath()): PiDeskConfig {
   if (path !== getPiDeskConfigPath()) return readPiDeskConfigUnlocked(path, false);
+  mkdirSync(dirname(path), { recursive: true });
   const release = acquireConfigLock(path);
   try {
     return readPiDeskConfigUnlocked(path, true);
