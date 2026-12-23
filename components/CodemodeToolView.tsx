@@ -59,6 +59,16 @@ function CallRow({ call }: { call: CodemodeCallView }) {
   );
 }
 
+/**
+ * React key for a nested call row. The SDK gives every still-running call
+ * the placeholder id `<codemode call id>/?` until it finishes, so concurrent
+ * calls share one id; the position in the full list (not in the shown
+ * slice) is what keeps the keys unique and stable as rows fold and unfold.
+ */
+export function codemodeCallKey(call: Pick<CodemodeCallView, "id">, absoluteIndex: number): string {
+  return `${absoluteIndex}:${call.id}`;
+}
+
 export function CodemodeCallList({ calls, omitted, divider }: {
   calls: readonly CodemodeCallView[];
   /** Earlier calls a progress snapshot did not include. */
@@ -103,7 +113,7 @@ export function CodemodeCallList({ calls, omitted, divider }: {
       )}
       <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 3, minWidth: 0 }}>
         {shown.map((call, index) => (
-          <CallRow key={call.id || `${hidden + index}`} call={call} />
+          <CallRow key={codemodeCallKey(call, hidden + index)} call={call} />
         ))}
       </ul>
       {totalCost !== null && (
