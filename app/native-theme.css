@@ -24599,7 +24599,18 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
      asked to match: its title owns the head. Let the pair be shrinkable and the chip
      ellipsizes inside it, so the message keeps the head in both tabs. */
   flex: 0 1 auto;
-  min-width: 0;
+  /* The pair shrinks, but never below the words it carries. `min-width: 0` let the box
+     fall to ~20px while its content needed ~120px, and a flex box with visible overflow
+     paints what does not fit **outside** itself: with a real stash message — a paragraph,
+     not a title — the box was crushed and the age `3d` printed over the row's Unshelve
+     press, glyph on text. The measured row (a 400-character message, a 32-character
+     branch, a 340px panel head) put the date 8.6px inside the button; at the panel's
+     430px width, 3.1px inside it. `min-content` is the floor: the chip is capped at 16ch
+     and the age is its own width, so the message — which has `min-width: 0` and an
+     ellipsis — absorbs the whole shrink and no word ever lands under a press. Measured
+     with the floor: the date ends 6px clear of the Unshelve plate at every width from
+     430px down to 220px, where the message is the row's short end. */
+  min-width: min-content;
   /* One line, always, and only the chip gives width. A flex item shrinks no further than
      its min-content box, and a wrapping span's min-content is one word, so the pair
      `flex: 0 1 auto` + default wrapping broke the head's words onto two lines (a file
