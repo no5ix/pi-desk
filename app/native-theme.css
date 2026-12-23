@@ -950,10 +950,13 @@
   border: 0;
   border-radius: var(--radius-sm);
   outline: none;
-  background: color-mix(in srgb, var(--text) 30%, var(--bg));
+  background: #EDEDED;
   color: var(--text);
   font-family: var(--font-mono);
   font-size: var(--fs-small);
+}
+html.dark .sidebar-project-context-menu-form input {
+  background: #2B2B2D;
 }
 .sidebar-project-context-menu-confirm-actions {
   display: flex;
