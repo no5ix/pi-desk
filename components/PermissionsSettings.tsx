@@ -93,7 +93,6 @@ export function PermissionsSettings() {
           placeholder="~/.config/example\n~/private"
         />
         <p className="settings-permissions-description">Built-in credential protections (SSH, cloud credentials, keychains, Git credentials, and other secret stores) cannot be removed here.</p>
-        <p className="settings-permissions-description">MCP servers, enabled plugins, and browser automation are trusted runtime integrations. They run outside Seatbelt with your macOS account's normal filesystem permissions; only session-owned Pi executors and their subprocesses receive per-session Seatbelt restrictions.</p>
       </section>
 
       <section className="settings-general-section">
