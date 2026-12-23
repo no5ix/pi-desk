@@ -795,15 +795,15 @@ function inside(root, candidate) {
 function configuredEnvironment(input) {
   if (input === undefined) return Object.create(null);
   if (!input || typeof input !== "object" || Array.isArray(input)) {
-    throw new Error("invalid MCP configured environment");
+    throw new Error("invalid configured child environment");
   }
   const entries = Object.entries(input);
-  if (entries.length > 256) throw new Error("MCP configured environment has too many entries");
+  if (entries.length > 256) throw new Error("configured child environment has too many entries");
   const output = Object.create(null);
   let totalBytes = 0;
   for (const [key, value] of entries) {
     if (!/^[A-Za-z_][A-Za-z0-9_]{0,255}$/.test(key) || typeof value !== "string" || value.includes("\0") || value.length > 16_384) {
-      throw new Error("invalid MCP configured environment entry");
+      throw new Error("invalid configured child environment entry");
     }
     const upper = key.toUpperCase();
     const protectedName = upper === "HOME" || upper === "USER" || upper === "LOGNAME"
@@ -816,9 +816,9 @@ function configuredEnvironment(input) {
       || upper === "GIT_TERMINAL_PROMPT" || upper === "GIT_ASKPASS" || upper === "SSH_AUTH_SOCK"
       || upper === "SSH_AGENT_PID" || upper === "SSH_ASKPASS" || upper === "SSH_ASKPASS_REQUIRE"
       || upper === "GPG_AGENT_INFO";
-    if (protectedName) throw new Error("MCP configured environment cannot override host-managed variable " + key);
+    if (protectedName) throw new Error("configured child environment cannot override host-managed variable " + key);
     totalBytes += Buffer.byteLength(key) + Buffer.byteLength(value);
-    if (totalBytes > 262_144) throw new Error("MCP configured environment exceeds the size limit");
+    if (totalBytes > 262_144) throw new Error("configured child environment exceeds the size limit");
     output[key] = value;
   }
   return output;
