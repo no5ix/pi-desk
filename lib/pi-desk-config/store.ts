@@ -267,7 +267,7 @@ function readPiDeskConfigUnlocked(path: string, migrateCanonical: boolean): PiDe
   if (!existsSync(path)) {
     config = { version: 1 };
   } else {
-    const content = readFileSync(path, "utf8").replace(/^\\uFEFF/, "");
+    const content = readFileSync(path, "utf8").replace(/^\uFEFF/, "");
     if (!content.trim()) {
       config = { version: 1 };
     } else {
@@ -284,9 +284,34 @@ function readPiDeskConfigUnlocked(path: string, migrateCanonical: boolean): PiDe
   return config;
 }
 
-/** Read the repository-owned config. Canonical reads lock because they may perform one-time migrations. */
+function needsCanonicalConfigMigration(config: PiDeskConfig): boolean {
+  return Object.prototype.hasOwnProperty.call(config, "models")
+    || Object.prototype.hasOwnProperty.call(config, "pi")
+    || (isRecord(config.autoCompaction) && config.autoCompaction.learningDurationThresholdMs !== undefined)
+    || (isRecord(config.uiPreferences) && typeof config.uiPreferences["pi-fonts"] === "string");
+}
+
+/**
+ * The v3 marker is written only after legacy stores have been merged into the
+ * canonical file. Read it before the config: observing v3 therefore guarantees
+ * the subsequent atomic config read cannot see the pre-migration file.
+ */
+function legacyStoreMigrationComplete(): boolean {
+  const marker = readLegacyJson(join(getAgentDir(), "pi-desk", "config-migrations.json"));
+  return typeof marker?.version === "number" && marker.version >= 3;
+}
+
+/** Read the repository-owned config. Lock only while a canonical migration may still write. */
 export function readPiDeskConfigSync(path = getPiDeskConfigPath()): PiDeskConfig {
   if (path !== getPiDeskConfigPath()) return readPiDeskConfigUnlocked(path, false);
+
+  // Ordinary reads are lock-free after migration. Atomic rename keeps each
+  // read internally consistent; writers still serialize all read-modify-writes.
+  if (legacyStoreMigrationComplete()) {
+    const config = readPiDeskConfigUnlocked(path, false);
+    if (!needsCanonicalConfigMigration(config)) return config;
+  }
+
   mkdirSync(dirname(path), { recursive: true });
   const release = acquireConfigLock(path);
   try {
