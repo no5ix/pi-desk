@@ -400,8 +400,8 @@ export interface SupervisorHost {
    */
   /** Long-running shell executions collected this session, for the completion prompt's learning section. */
   longRunningCommands?: () => LongRunningCommandRecord[];
-  /** Mark collected commands as learned so a later prompt does not repeat the learning step. */
-  markLongRunningLearned?: () => void;
+  /** Acknowledge exactly the record ids from the learning batch just completed (not later records). */
+  acknowledgeLongRunningCommands?: (ids: string[]) => void;
   backgroundTaskProgress?: () => SupervisorBackgroundTaskFacts | null | Promise<SupervisorBackgroundTaskFacts | null>;
   /**
    * The subagent runs this conversation is waiting on, and how long the oldest has been silent.
@@ -758,6 +758,8 @@ export function resolveSupervisorEnv(overrides: SupervisorEnvOverrides = {}): Su
 
 interface SupervisionEntry {
   host: SupervisorHost;
+  /** Record ids from the most recently delivered learning batch, acknowledged only on verified completion. */
+  learningBatchIds: string[];
   /** The check a finished run owes, kept while the conversation is at work or a prompt is unavailable.
    *  `reviveAttempted` marks the owed episode that already asked its closed conversation to re-open and
    *  was refused: one revive attempt per episode, never repeated while waiting for a reopen.
@@ -924,7 +926,7 @@ function supervise(host: SupervisorHost): SupervisionEntry {
     existing.reviveInFlight = false;
     return existing;
   }
-  const entry: SupervisionEntry = { host, owed: null, timer: null, workWaitTimer: null, followUpSending: false, blockedTimer: null, blockedAt: null, evaluatorRunning: false, blockedGeneration: 0, evaluationGeneration: 0, pendingEvaluations: [], evaluatorAttempts: 0, supervisorAborts: 0, workStops: 0, pendingContinuation: null, closing: false, backgroundTaskWatch: null, backgroundTaskReadSequence: 0, subagentWatch: null, subagentWatches: new Map(), runEnds: 0, continuationTimer: null };
+  const entry: SupervisionEntry = { host, learningBatchIds: [], owed: null, timer: null, workWaitTimer: null, followUpSending: false, blockedTimer: null, blockedAt: null, evaluatorRunning: false, blockedGeneration: 0, evaluationGeneration: 0, pendingEvaluations: [], evaluatorAttempts: 0, supervisorAborts: 0, workStops: 0, pendingContinuation: null, closing: false, backgroundTaskWatch: null, backgroundTaskReadSequence: 0, subagentWatch: null, subagentWatches: new Map(), runEnds: 0, continuationTimer: null };
   store.sessions.set(host.sessionId, entry);
   while (store.sessions.size > MAX_SUPERVISED_SESSIONS) {
     const oldest = store.sessions.keys().next().value as string | undefined;
@@ -1862,7 +1864,8 @@ function evaluateSupervisionOwed(
     cancelWorkWait(entry);
     const decision = decideSupervision(host.sessionId, owed.outcome, text, env.maxAttempts(), owed.providerError);
     if (decision.kind === "complete") {
-      host.markLongRunningLearned?.();
+      host.acknowledgeLongRunningCommands?.(entry.learningBatchIds);
+      entry.learningBatchIds = [];
       entry.evaluatorAttempts = 0;
       cancelBlockedWait(entry);
       env.log(`[supervisor] ${shortSession(host.sessionId)} reported verified completion.`);
@@ -2866,7 +2869,9 @@ function deliverSupervisorFollowUp(
   const host = entry.host;
   const generation = entry.evaluationGeneration;
   const attempt = owed.attempt ?? 1;
-  const prompt = buildSupervisorPrompt(attempt, env.maxAttempts(), host.longRunningCommands?.() ?? []);
+  const learningBatch = host.longRunningCommands?.() ?? [];
+  entry.learningBatchIds = learningBatch.map((record) => record.id);
+  const prompt = buildSupervisorPrompt(attempt, env.maxAttempts(), learningBatch);
   // The send is the intervention: take the number now, and the catch below hands it back
   // when the host refuses the prompt.
   noteSupervisorAttemptDelivery(host.sessionId, attempt);

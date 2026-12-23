@@ -37,7 +37,6 @@ interface PendingForeground { command: string; toolName: string; taskName?: stri
 export class LongRunningCommandCollector {
   private readonly records = new Map<string, LongRunningCommandRecord>();
   private readonly pendingForeground = new Map<string, PendingForeground>();
-  private learned = false;
   private readonly sessionId: string;
   private readonly projectId: string;
   private thresholdMs: number;
@@ -76,12 +75,16 @@ export class LongRunningCommandCollector {
     while (this.records.size > MAX_LONG_RUNNING_COMMAND_RECORDS) this.records.delete(this.records.keys().next().value as string);
   }
   snapshot(): LongRunningCommandRecord[] { return [...this.records.values()].sort((a, b) => a.endedAt - b.endedAt); }
-  markLearned(): void { this.learned = true; }
-  get hasBeenLearned(): boolean { return this.learned; }
-  clear(): void { this.records.clear(); this.pendingForeground.clear(); this.learned = false; }
+  /** Acknowledge exactly these record ids (one delivered learning batch). Records collected later stay pending. */
+  acknowledge(ids: Iterable<string>): void {
+    for (const id of ids) this.records.delete(id);
+  }
+  clear(): void { this.records.clear(); this.pendingForeground.clear(); }
 }
 export function serializeLongRunningCommands(records: LongRunningCommandRecord[]): string {
-  return records.map((record) => JSON.stringify(record)).join("\n");
+  // Escape `<` as \u003c so untrusted command text can never contain a literal
+  // `<collected_commands>` / `</collected_commands>` delimiter. JSON.parse restores `<`.
+  return records.map((record) => JSON.stringify(record).replaceAll("<", "\\u003c")).join("\n");
 }
 export function buildLongRunningCommandsSection(records: LongRunningCommandRecord[]): string {
   if (records.length === 0) return "";

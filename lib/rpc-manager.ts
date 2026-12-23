@@ -60,7 +60,7 @@ import {
   type AgentRunLiveness,
   type AgentToolWatch,
 } from "./agent-run-liveness";
-import { COMMAND_CEILING_MS, COMMAND_TIMEOUT_MS, shellToolCallHasBound } from "./command-timeout";
+import { COMMAND_CEILING_MS, COMMAND_TIMEOUT_MS, SHELL_TOOL_NAMES, shellToolCallHasBound } from "./command-timeout";
 import { cacheSessionPath, getLatestModelChange, getLatestResponseModel, getSessionListVersion, invalidateSessionListCache, invalidateSessionManagerCache, invalidateSessionPathCache, readLatestSessionEntryId, readSessionHeader, resolveSessionPath } from "./session-reader";
 import { markSupervisorEvaluatorPolicyInitialized, readSupervisorEvaluatorRecord, resolveSupervisorEvaluatorFile, writeSupervisorEvaluatorRecord } from "./supervisor-evaluator-store.ts";
 import { EVALUATOR_ROW_TITLE_PREFIX, evaluatorTriggerLabel, normalizeEvaluatorRowName } from "./supervisor-evaluator-title.ts";
@@ -1887,10 +1887,9 @@ export class AgentSessionWrapper {
     try { this.longRunningCommandCollector.setThresholdMs(readAutoCompactionConfig().longRunningCommandThresholdMs); } catch {}
     return this.longRunningCommandCollector;
   }
-  markLongRunningLearned(): void { this.longRunningCommandCollector?.markLearned(); }
+  acknowledgeLongRunningCommands(ids: string[]): void { this.longRunningCommandCollector?.acknowledge(ids); }
   longRunningCommandSnapshot() {
-    const collector = this.longRunningCommandCollector;
-    return collector && !collector.hasBeenLearned ? collector.snapshot() : [];
+    return this.longRunningCommandCollector?.snapshot() ?? [];
   }
   private trackActiveToolEvent(event: AgentEvent): void {
     const toolCallId = event.toolCallId;
@@ -1901,7 +1900,8 @@ export class AgentSessionWrapper {
       // top-level auto-compaction maps (the parent call has no command of its own).
       if (event.type === "tool_execution_start") {
         const args = event.args as { command?: unknown } | undefined;
-        if (typeof args?.command === "string" && args.command.trim()) this.longRunningCollector().recordForegroundStart(toolCallId, args.command, typeof event.toolName === "string" ? event.toolName : "", Date.now());
+        const nestedToolName = typeof event.toolName === "string" ? event.toolName : "";
+        if (SHELL_TOOL_NAMES.has(nestedToolName) && typeof args?.command === "string" && args.command.trim()) this.longRunningCollector().recordForegroundStart(toolCallId, args.command, nestedToolName, Date.now());
       } else if (event.type === "tool_execution_end") {
         this.longRunningCollector().recordForegroundEnd(toolCallId, Date.now(), foregroundExitCode(event));
       }
@@ -1912,8 +1912,9 @@ export class AgentSessionWrapper {
       if (event.type === "tool_execution_start") {
         const args = event.args as { command?: unknown } | undefined;
         if (typeof args?.command === "string" && args.command.trim()) {
-          this.autoCompactionForegroundStarts.set(toolCallId, { command: args.command, name: typeof event.toolName === "string" ? event.toolName : "" });
-          this.longRunningCollector().recordForegroundStart(toolCallId, args.command, typeof event.toolName === "string" ? event.toolName : "", Date.now());
+          const toolName = typeof event.toolName === "string" ? event.toolName : "";
+          this.autoCompactionForegroundStarts.set(toolCallId, { command: args.command, name: toolName });
+          if (SHELL_TOOL_NAMES.has(toolName)) this.longRunningCollector().recordForegroundStart(toolCallId, args.command, toolName, Date.now());
         }
       }
     } else if (event.type === "tool_execution_end") {
@@ -7209,7 +7210,7 @@ export async function startRpcSession(
     const supervisorHost: SupervisorHost = {
       sessionId: supervisedSessionId,
       longRunningCommands: () => supervisorWrapper?.longRunningCommandSnapshot() ?? [],
-      markLongRunningLearned: () => { supervisorWrapper?.markLongRunningLearned(); },
+      acknowledgeLongRunningCommands: (ids) => { supervisorWrapper?.acknowledgeLongRunningCommands(ids); },
       supervisorOn: () => conversationSupervisorEnabled(readSessionUiState(), supervisedSessionId),
       backgroundTasksRunning: () => backgroundTasksRunningCount(supervisedSessionId),
       subagentsRunning: () => hasUnsettledSubagentRun(supervisedSessionId),
