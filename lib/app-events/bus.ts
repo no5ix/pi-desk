@@ -118,11 +118,21 @@ function connect(env: AppEventBusEnv): void {
     if (document.visibilityState === "visible") stream?.reconnect();
   };
   const onOnline = () => stream?.reconnect();
+  // A page restored from the browser's back/forward cache comes back with its
+  // sockets torn down: the EventSource the leader held is dead, and the next
+  // frame may be minutes away. `pageshow` is the restore's own signal (it also
+  // fires on a plain load, where a reconnect is a no-op against a live stream),
+  // so re-arm here too — on a phone, a page left open and returned to is the
+  // ordinary way the stream dies, and a bus that only watches visibility
+  // leaves every topic silent until the next frame happens to arrive.
+  const onPageShow = () => stream?.reconnect();
   document.addEventListener?.("visibilitychange", onVisible);
   window.addEventListener?.("online", onOnline);
+  window.addEventListener?.("pageshow", onPageShow);
   pageListeners = () => {
     document.removeEventListener?.("visibilitychange", onVisible);
     window.removeEventListener?.("online", onOnline);
+    window.removeEventListener?.("pageshow", onPageShow);
   };
 }
 

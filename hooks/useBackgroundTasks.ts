@@ -186,10 +186,15 @@ export function useBackgroundTasks({ sessionId, open }: UseBackgroundTasksOption
     const onVisible = () => {
       if (document.visibilityState === "visible") void fetchSnapshot({ merge: false });
     };
+    // A back/forward-cache restore comes back with stale state and no frame
+    // to correct it; re-read on the restore's own signal, as on visibility.
+    const onPageShow = () => { void fetchSnapshot({ merge: false }); };
     document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("pageshow", onPageShow);
     return () => {
       clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("pageshow", onPageShow);
     };
   }, [fetchSnapshot, open, sessionId]);
 

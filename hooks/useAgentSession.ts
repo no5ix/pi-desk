@@ -39,7 +39,7 @@ import type { ContextUsage, SessionStatsInfo } from "@/lib/pi-types";
 import { mergeSessionStats, type SessionFileStats } from "@/lib/session-stats";
 import { userMessageKey } from "@/lib/prompt-recovery";
 import { isSupervisorNotice } from "@/lib/supervisor-notice";
-import { AgentEventConnection } from "@/lib/agent-event-connection";
+import { AgentEventConnection, SESSION_LEASE_TIMEOUT_MS } from "@/lib/agent-event-connection";
 import { AGENT_EVENT_HEARTBEAT_MS, isNestedToolExecutionEvent, isSystemMessageEvent } from "@/lib/agent-event-wire";
 import { applyToolUpdateDelta, rememberToolUpdateState, type ToolUpdateState } from "@/lib/tool-update-delta";
 import type { PayloadTruncation } from "@/lib/event-payload-limit";
@@ -2118,6 +2118,11 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         const response = await fetch(`/api/agent/${encodeURIComponent(sid)}/lease`, {
           method: "POST",
           cache: "no-store",
+          // A renewal queued behind a starved connection pool never answers;
+          // without a deadline the `renewing` latch above stays set for the
+          // life of the session and the lease never renews again — the page
+          // looks fine while every server-side keep-alive has silently stopped.
+          signal: AbortSignal.timeout(SESSION_LEASE_TIMEOUT_MS),
           // The page's own memory numbers ride on the renewal it already sends
           // (lib/client-memory.ts): the server meters the heap, the page meters
           // its DOM and loaded window. A body the server does not understand
@@ -2152,11 +2157,22 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     const onVisible = () => {
       if (document.visibilityState === "visible") void renewLease();
     };
+    // A restore from the back/forward cache (the phone's ordinary return to a
+    // page left open) comes back with its sockets torn down: the event stream
+    // is dead and the lease is stale, and `visibilitychange` alone does not
+    // reliably re-arm either on every engine. Re-renew and re-maintain here;
+    // both are no-ops against a live connection, so a plain load costs nothing.
+    const onPageShow = () => {
+      void renewLease();
+      maintainEventsConnected(sid);
+    };
     document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("pageshow", onPageShow);
     return () => {
       disposed = true;
       clearInterval(interval);
       document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("pageshow", onPageShow);
       // The page is leaving this session — to another one, to a closed tab, to a
       // closed side chat. Every renewal restarted the server's idle countdown, so
       // the server learns about the leaving here and releases the transcript in

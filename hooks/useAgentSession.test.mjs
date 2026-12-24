@@ -587,6 +587,12 @@ test("keeps the selected session warm while idle and renews its lease", () => {
   assert.match(source, /SESSION_LEASE_RENEW_INTERVAL_MS = 30_000/);
   assert.match(source, /fetch\(`\/api\/agent\/\$\{encodeURIComponent\(sid\)\}\/lease`/);
   assert.match(source, /setInterval\(\(\) => void renewLease\(\), SESSION_LEASE_RENEW_INTERVAL_MS\)/);
+  // A hung renewal must not latch `renewing` for the life of the session, and
+  // a back/forward-cache restore (the phone's ordinary return to a page left
+  // open) re-arms the lease and the stream on `pageshow`, not only visibility.
+  assert.match(source, /signal: AbortSignal\.timeout\(SESSION_LEASE_TIMEOUT_MS\)/);
+  assert.match(source, /window\.addEventListener\("pageshow", onPageShow\)/);
+  assert.match(source, /const onPageShow = \(\) => \{[\s\S]*?void renewLease\(\);[\s\S]*?maintainEventsConnected\(sid\)/);
   assert.match(source, /result\.renewed === 0[\s\S]*?closeEvents\(\)[\s\S]*?maintainEventsConnected\(sid\)/);
   assert.match(source, /if \(sessionPropIdRef\.current === sid\) \{[\s\S]*?cancelEventStreamGrace\(\);[\s\S]*?return;/);
   assert.match(source, /maintainEventsConnected\(sid\)/);
