@@ -236,8 +236,8 @@ aborted tool call, an interrupted reply: `getFinalSplit` answers `answerMessage:
 row at all) had no footer to carry it and lost the list the moment the session stopped. Such a turn
 renders the card as its own row, `.chat-turn-files-tail`, under the turn's blocks and above the
 "Branch in new chat" chip — the same spot a report's card sits — built from the same
-`turnWrittenFiles` the report uses, opened by default, and reading its diffs through
-`historySessionId` like the live card does. A phone shows the chip row (`.chat-branch-tail`)
+`turnWrittenFiles` the report uses, folded by default like every other card, and reading its
+diffs through `historySessionId` like the live card does. A phone shows the chip row (`.chat-branch-tail`)
 exactly as the desktop does, and this row on every width too: a stopped turn's file list is
 worth a row everywhere.
 
@@ -253,6 +253,16 @@ the app's plate recipe (a mostly-opaque `--surface` base with the palette's `--b
 laid over it as a flat gradient — never a `color-mix()` of two colours, which leaves a
 half-transparent layer the page shows through). A hover takes `--bg-hover` over a stronger base,
 so the control answers.
+
+**Every card starts folded, on every device.** `TurnWrittenFiles`'s own `defaultExpanded` default
+is `false`, so the live card above the composer, the finished turn's card in the report's footer
+(the one `MessageView` draws) and the cut-short turn's tail row all fold without any host
+remembering to ask, and no width, device or pointer type is an exception. The header is the
+summary — the count and the line totals — and one click reveals the rows: a turn that opened
+itself pushed 37 rows into the transcript and buried the answer the reader had scrolled to.
+`components/TurnWrittenFiles.open-diff.test.mjs` pins the folded default (folded is clipped and
+`inert`, its rows still mounted), and `e2e/turn-files-animation.mjs` measures the folded card
+**before its first click** on Chromium and WebKit.
 
 The rows are **not** added to and removed from the DOM any more: the list stays mounted inside
 `.turn-files-list` (`display: grid`) whose `grid-template-rows` animates `0fr → 1fr`, with

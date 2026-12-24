@@ -7,8 +7,9 @@ import { I18nProvider } from "../hooks/useI18n";
  * CSS, so the collapse is measured on the markup the transcript draws and not on a
  * hand-written copy of it.
  *
- * The card opens open (a finished turn shows its files). A click on the header folds the
- * rows away and unfolds them, and that is the whole of this fixture: the header band's
+ * The card starts folded, which is the app's own default on every device: the header carries
+ * the count and the totals, and one click reveals the rows. A click on the header unfolds
+ * them and folds them away again, and that is the whole of this fixture: the header band's
  * colour, the height transition, and the rows' fade.
  *
  * `/api/files/*` is answered by the harness (see `e2e/turn-files-animation.mjs`): the

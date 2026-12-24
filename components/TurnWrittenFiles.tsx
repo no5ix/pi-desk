@@ -121,12 +121,19 @@ export function TurnWrittenFilesList({ files, sessionId, onOpenFile }: {
  * paths. Rows whose file has since been removed are marked; clicking one still
  * opens the viewer, which explains it.
  */
-export function TurnWrittenFiles({ files, onOpenFile, sessionId, defaultExpanded = true }: {
+export function TurnWrittenFiles({ files, onOpenFile, sessionId, defaultExpanded = false }: {
   files: WrittenFile[];
   /** Opens one file's diff; `sessionId` is the session that wrote it. */
   onOpenFile?: (filePath: string, sessionId?: string) => void;
   sessionId?: string;
-  /** The live card above the composer opens folded; a finished turn's card opens open. */
+  /**
+   * The card is folded by default, on every device and in every host — the live card
+   * above the composer, a finished turn's card in the report's footer, and the card a
+   * cut-short turn gets under its blocks. The header is the summary (the count and the
+   * line totals), and one click reveals the rows: a 37-file turn must not push 37 rows
+   * into the transcript the reader is reading. A caller that has a reason to start open
+   * passes true.
+   */
   defaultExpanded?: boolean;
 }) {
   const { t } = useI18n();

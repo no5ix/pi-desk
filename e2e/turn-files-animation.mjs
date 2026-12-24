@@ -26,6 +26,9 @@ import { chromium, webkit } from "playwright";
  *  · folding and unfolding animate the list's height, on Chromium and on WebKit;
  *  · the rows fade with the track, so a collapse is one move, not rows snapping;
  *  · folded, the rows are `inert`: clipped away and out of the tab order;
+ *  · the card is **born folded** — the header's count is the summary, so a 37-file turn
+ *    never buries the reply the reader is reading. Measured before the first click, on
+ *    every device width the harness opens;
  *  · `prefers-reduced-motion: reduce` reaches the same two end states with no motion;
  *  · the card's end states are the ones the user reads: header-only folded, all rows open.
  */
@@ -133,59 +136,66 @@ for (const [engine, browserType] of [["chromium", chromium], ["webkit", webkit]]
       await page.waitForTimeout(80);
     }
 
-    const open = await page.evaluate(READ);
-    assert.equal(open.expanded, "true", `${engine}/${theme}: a finished turn's card starts open`);
-    assert.equal(open.rows, 5, `${engine}/${theme}: all five rows render while open (${open.rows})`);
-    assert.equal(open.inert, false, `${engine}/${theme}: open rows are reachable`);
-    assert.equal(open.rowFocusable, true, `${engine}/${theme}: and focusable`);
-    assert.ok(open.listHeight > 0, `${engine}/${theme}: the open list takes its rows' height (${open.listHeight}px, track ${open.track})`);
-
-    // The header is a band, not the first row of the table.
-    const headerAlpha = alphaOf(open.headerBackground);
-    const rowAlpha = alphaOf(open.rowBackground);
-    assert.ok(headerAlpha > 0, `${engine}/${theme}: the header carries a plate (${open.headerBackground})`);
-    assert.ok(headerAlpha > rowAlpha,
-      `${engine}/${theme}: the header's plate is stronger than the rows' (${open.headerBackground} over ${open.rowBackground})`);
-
-    // Fold: sample the track mid-flight, then measure the end state.
-    await page.click(".turn-files-header");
-    await page.waitForTimeout(60);
-    const folding = await page.evaluate(READ);
-    assert.ok(folding.animating.some((name) => name === "CSSTransition:grid-template-rows"),
-      `${engine}/${theme}: a fold is a real height transition (${folding.animating.join(", ")})`);
-    assert.ok(folding.listHeight > 0 && folding.listHeight < open.listHeight,
-      `${engine}/${theme}: the list is between its heights mid-fold (${folding.listHeight}px of ${open.listHeight}px, track ${folding.track})`);
-    assert.ok(folding.rowOpacity < 1, `${engine}/${theme}: the rows fade with the track (${folding.rowOpacity})`);
-
-    await settle(page);
+    // The card's own default, measured before any click: folded, header only, rows mounted
+    // and inert. This is what every device meets — the live card above the composer, the
+    // finished turn's card in the report's footer, and a cut-short turn's card.
     const folded = await page.evaluate(READ);
-    assert.equal(folded.expanded, "false", `${engine}/${theme}: the header says folded`);
+    assert.equal(folded.expanded, "false", `${engine}/${theme}: the card starts folded`);
+    assert.equal(folded.rows, 5, `${engine}/${theme}: the rows stay mounted while folded (${folded.rows})`);
     assert.equal(folded.listHeight, 0, `${engine}/${theme}: the folded list takes no height (${folded.listHeight}px, track ${folded.track})`);
     assert.equal(folded.inert, true, `${engine}/${theme}: a folded list leaves the tab order`);
     assert.equal(folded.rowFocusable, false, `${engine}/${theme}: and its rows cannot be focused`);
     assert.ok(Math.abs(folded.cardHeight - folded.headerHeight) <= 2,
-      `${engine}/${theme}: folded, the card is its header (${folded.cardHeight}px vs ${folded.headerHeight}px, plus the card's hairlines)`);;
-    assert.ok(folded.cardHeight < open.cardHeight, `${engine}/${theme}: folding takes the card's height away`);
+      `${engine}/${theme}: folded, the card is its header (${folded.cardHeight}px vs ${folded.headerHeight}px, plus the card's hairlines)`);
 
-    // Unfold, and the end state is the open one again.
+    // The header is a band, not the first row of the table.
+    const headerAlpha = alphaOf(folded.headerBackground);
+    const rowAlpha = alphaOf(folded.rowBackground);
+    assert.ok(headerAlpha > 0, `${engine}/${theme}: the header carries a plate (${folded.headerBackground})`);
+    assert.ok(headerAlpha > rowAlpha,
+      `${engine}/${theme}: the header's plate is stronger than the rows' (${folded.headerBackground} over ${folded.rowBackground})`);
+
+    // Unfold: sample the track mid-flight, then measure the open end state.
     await page.click(".turn-files-header");
     await page.waitForTimeout(60);
     const unfolding = await page.evaluate(READ);
     assert.ok(unfolding.animating.some((name) => name === "CSSTransition:grid-template-rows"),
-      `${engine}/${theme}: an unfold animates the same way (${unfolding.animating.join(", ")})`);
-    assert.ok(unfolding.listHeight > 0 && unfolding.listHeight < open.listHeight,
-      `${engine}/${theme}: the list is between its heights mid-unfold (${unfolding.listHeight}px of ${open.listHeight}px, track ${unfolding.track})`);
+      `${engine}/${theme}: an unfold is a real height transition (${unfolding.animating.join(", ")})`);
+    assert.ok(unfolding.listHeight > 0, `${engine}/${theme}: the list has height mid-unfold (${unfolding.listHeight}px, track ${unfolding.track})`);
+    assert.ok(unfolding.rowOpacity < 1, `${engine}/${theme}: the rows fade with the track (${unfolding.rowOpacity})`);
+
     await settle(page);
-    const reopened = await page.evaluate(READ);
-    assert.equal(reopened.listHeight, open.listHeight, `${engine}/${theme}: the reopened list is the height it started at`);
-    assert.equal(reopened.rowOpacity, 1, `${engine}/${theme}: the rows end visible (${reopened.rowOpacity})`);
-    assert.equal(reopened.inert, false, `${engine}/${theme}: reopened rows are reachable again`);
+    const open = await page.evaluate(READ);
+    assert.equal(open.expanded, "true", `${engine}/${theme}: the header says open`);
+    assert.ok(unfolding.listHeight < open.listHeight,
+      `${engine}/${theme}: mid-unfold the list sat between its heights (${unfolding.listHeight}px of ${open.listHeight}px)`);
+    assert.equal(open.inert, false, `${engine}/${theme}: open rows are reachable`);
+    assert.equal(open.rowFocusable, true, `${engine}/${theme}: and focusable`);
+    assert.equal(open.rowOpacity, 1, `${engine}/${theme}: the rows end visible (${open.rowOpacity})`);
+    assert.ok(open.cardHeight > folded.cardHeight,
+      `${engine}/${theme}: opening adds the rows' height (${open.cardHeight}px over ${folded.cardHeight}px)`);
+
+    // Fold, and the end state is the folded one the card was born in.
+    await page.click(".turn-files-header");
+    await page.waitForTimeout(60);
+    const folding = await page.evaluate(READ);
+    assert.ok(folding.animating.some((name) => name === "CSSTransition:grid-template-rows"),
+      `${engine}/${theme}: a fold animates the same way (${folding.animating.join(", ")})`);
+    assert.ok(folding.listHeight > 0 && folding.listHeight < open.listHeight,
+      `${engine}/${theme}: the list is between its heights mid-fold (${folding.listHeight}px of ${open.listHeight}px, track ${folding.track})`);
+    assert.ok(folding.rowOpacity < 1, `${engine}/${theme}: the rows fade with the track on the way back (${folding.rowOpacity})`);
+    await settle(page);
+    const refolded = await page.evaluate(READ);
+    assert.equal(refolded.expanded, "false", `${engine}/${theme}: the header says folded again`);
+    assert.equal(refolded.listHeight, 0, `${engine}/${theme}: the folded list takes no height again (${refolded.listHeight}px, track ${refolded.track})`);
+    assert.equal(refolded.inert, true, `${engine}/${theme}: and leaves the tab order`);
+    assert.equal(refolded.rowFocusable, false, `${engine}/${theme}: its rows cannot be focused again`);
+    assert.ok(Math.abs(refolded.cardHeight - folded.cardHeight) <= 1,
+      `${engine}/${theme}: the refolded card is the height it started at (${refolded.cardHeight}px vs ${folded.cardHeight}px)`);
     assert.deepEqual(errors, [], `${engine}/${theme}: the fixture runs clean (${errors.join("; ")})`);
 
     if (engine === "chromium") {
       const card = await page.locator(".turn-files-card");
-      await page.click(".turn-files-header");
-      await settle(page);
       await card.screenshot({ path: `${out}/${theme}-folded.png` });
       await page.click(".turn-files-header");
       await settle(page);
@@ -197,20 +207,24 @@ for (const [engine, browserType] of [["chromium", chromium], ["webkit", webkit]]
   // Reduced motion: the same two end states, with no height transition at all.
   const calm = await browser.newPage({ viewport: { width: 900, height: 700 }, reducedMotion: "reduce" });
   await calm.goto(base);
-  await calm.waitForSelector(".turn-files-list");
+  // `attached`, not `visible`: the card is born folded, so the list is clipped to zero
+  // height and inert until the first click reveals it.
+  await calm.waitForSelector(".turn-files-list", { state: "attached" });
+  assert.equal((await calm.evaluate(READ)).expanded, "false", "reduced motion: the card is born folded here too");
   await calm.click(".turn-files-header");
-  const calmFolding = await calm.evaluate(READ);
-  assert.deepEqual(calmFolding.animating.filter((name) => name === "CSSTransition:grid-template-rows"), [],
-    `reduced motion: nothing animates the height (${calmFolding.animating.join(", ")})`);
-  await calm.waitForTimeout(120);
-  const calmFolded = await calm.evaluate(READ);
-  assert.equal(calmFolded.listHeight, 0, `reduced motion: the folded list is still gone (${calmFolded.listHeight}px)`);
-  assert.equal(calmFolded.inert, true, "reduced motion: and still out of the tab order");
-  await calm.click(".turn-files-header");
+  const calmOpening = await calm.evaluate(READ);
+  assert.deepEqual(calmOpening.animating.filter((name) => name === "CSSTransition:grid-template-rows"), [],
+    `reduced motion: nothing animates the height (${calmOpening.animating.join(", ")})`);
   await calm.waitForTimeout(120);
   const calmOpen = await calm.evaluate(READ);
   assert.ok(calmOpen.listHeight > 0, `reduced motion: opening shows the rows at once (${calmOpen.listHeight}px)`);
   assert.equal(calmOpen.rowOpacity, 1, `reduced motion: the rows are visible, not left faded (${calmOpen.rowOpacity})`);
+  assert.equal(calmOpen.inert, false, "reduced motion: and the open rows are reachable");
+  await calm.click(".turn-files-header");
+  await calm.waitForTimeout(120);
+  const calmFolded = await calm.evaluate(READ);
+  assert.equal(calmFolded.listHeight, 0, `reduced motion: the folded list is still gone (${calmFolded.listHeight}px)`);
+  assert.equal(calmFolded.inert, true, "reduced motion: and still out of the tab order");
   await calm.close();
   await browser.close();
 }

@@ -4,6 +4,7 @@ import test from "node:test";
 
 const source = await readFile(new URL("./ChatWindow.tsx", import.meta.url), "utf8");
 const messageDisplay = await readFile(new URL("../lib/message-display.ts", import.meta.url), "utf8");
+const messageViewSource = await readFile(new URL("./MessageView.tsx", import.meta.url), "utf8");
 
 test("groups the leading segment when the history page starts mid-turn", () => {
   // A turn longer than the initial page loses its anchor, and the old loop
@@ -94,6 +95,19 @@ test("a stopped session keeps its Edited files card", () => {
   const tailCardIndex = source.indexOf('className="chat-turn-files-tail"');
   const composerIndex = source.indexOf("{chatInputElement}");
   assert.ok(tailCardIndex > 0 && tailCardIndex < composerIndex);
+  // Folded like every other card in the chat: the tail card and the report's footer card
+  // pass no defaultExpanded, so the component's folded default is what the reader sees.
+  // A 37-file turn that opened itself pushed 37 rows into the transcript and buried the
+  // answer the reader had scrolled to.
+  assert.doesNotMatch(source, /<TurnWrittenFiles[\s\S]{0,400}?defaultExpanded=\{true\}/, "no chat card starts open");
+  const tailTag = source.slice(tailCardIndex, source.indexOf("/>", tailCardIndex));
+  assert.match(tailTag, /<TurnWrittenFiles/, "the tail row carries the shared card");
+  assert.ok(!tailTag.includes("defaultExpanded"), "the tail card takes the component's folded default");
+  // The finished turn's card lives in the report's footer, which MessageView draws.
+  const footerCardIndex = messageViewSource.indexOf("<TurnWrittenFiles");
+  assert.ok(footerCardIndex > 0, "the report's footer renders the Edited files card");
+  const footerTag = messageViewSource.slice(footerCardIndex, messageViewSource.indexOf("/>", footerCardIndex));
+  assert.ok(!footerTag.includes("defaultExpanded"), "the report's footer card takes the folded default too");
 });
 
 test("the Task Progress plan round-trip keeps the turn's report visible", () => {
