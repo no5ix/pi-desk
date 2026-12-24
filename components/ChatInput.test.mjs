@@ -432,6 +432,20 @@ test("shows and locks the optimistic model while a switch is pending", () => {
   assert.match(css, /\.composer-plus-row-icon\[data-busy="true"\] \{\s*animation: spin 0\.8s linear infinite;/);
 });
 
+test("plus-menu sub-pages slide in the branch menu's design", () => {
+  const plusSource = readFileSync(new URL("./ComposerPlusMenu.tsx", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../app/native-theme.css", import.meta.url), "utf8");
+  // Stacked pages in one clipping box; the hub stays mounted (inert) so it can slide out.
+  assert.match(plusSource, /composer-plus-pages/);
+  assert.match(plusSource, /inert=\{page !== "root"\}/);
+  assert.match(plusSource, /is-sub\$\{subEntered \? "" : " is-entering"\}/);
+  // The opened page is born 16px to the right, unlit, with no transition; the hub
+  // slides 16px left and fades — the new-worktree form's numbers.
+  assert.match(css, /\.composer-plus-page\.is-sub\.is-entering \{[\s\S]*?transform: translateX\(16px\);[\s\S]*?opacity: 0;[\s\S]*?transition: none;/);
+  assert.match(css, /\.composer-plus-pages:not\(\[data-page="root"\]\) \.composer-plus-page\.is-root \{[\s\S]*?transform: translateX\(-16px\);[\s\S]*?opacity: 0;/);
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{[\s\S]*?\.composer-plus-page\.is-sub\.is-entering \{[\s\S]*?transform: none;/);
+});
+
 test("filters model options by name and id", () => {
   const options = [
     { provider: "ollama", modelId: "qwen3:latest", name: "Qwen 3" },

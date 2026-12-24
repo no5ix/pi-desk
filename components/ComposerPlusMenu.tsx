@@ -144,6 +144,20 @@ export function ComposerPlusMenu({
 }: ComposerPlusMenuProps) {
   const { t } = useI18n();
   const [page, setPage] = useState<ComposerPlusPage>("root");
+  // The sub-page is mounted by the click that opens it, so it has no painted
+  // starting box to transition from (the branch menu's new-worktree form,
+  // components/ProjectContextMenu.tsx): its first frame carries `is-entering`
+  // beside the box with no transition, the next frame drops the class, and the
+  // page's own transition carries it in.
+  const [subEntered, setSubEntered] = useState(false);
+  useEffect(() => {
+    if (page === "root") {
+      setSubEntered(false);
+      return;
+    }
+    const frame = window.requestAnimationFrame(() => setSubEntered(true));
+    return () => window.cancelAnimationFrame(frame);
+  }, [page]);
   // The model page's filter lives in the page heading's row (app/native-theme.css
   // `.composer-plus-page-head--model`), so its text is the host's, not the list's.
   const [modelFilter, setModelFilter] = useState("");
@@ -276,8 +290,14 @@ export function ComposerPlusMenu({
               maxHeight: upwardMenuMaxHeightCss(placement.space),
             }}
           >
-            {page === "root" ? (
-              <div className="composer-plus-list" role="menu" aria-label={t("chat.composerPlus")}>
+            {/* The hub and its sub-pages stack in one clipping box, the design of
+                the branch menu's list → new-worktree form (components/ProjectContextMenu.tsx,
+                `.sidebar-project-context-menu-pages`): the hub page is the box's
+                content, the opened page covers it, the hub slides 16px away and
+                fades while the opened page slides in from the right. */}
+            <div className="composer-plus-pages" data-page={page}>
+              <div className="composer-plus-page is-root" inert={page !== "root"}>
+                <div className="composer-plus-list" role="menu" aria-label={t("chat.composerPlus")}>
                 {isCompacting && onAbortCompaction && (
                   <PlusRow
                     danger
@@ -350,8 +370,10 @@ export function ComposerPlusMenu({
                   />
                 )}
               </div>
-            ) : (
-              <>
+              </div>
+              {page !== "root" && (
+                <div className={`composer-plus-page is-sub${subEntered ? "" : " is-entering"}`}>
+
                 <div className={`composer-plus-page-head${page === "model" ? " composer-plus-page-head--model" : ""}`}>
                   <button type="button" className="composer-menu-row composer-plus-back" onClick={() => { setPage("root"); setModelFilter(""); }}>
                     <svg {...ICON} width={14} height={14} aria-hidden="true"><polyline points="15 18 9 12 15 6" /></svg>
@@ -431,8 +453,9 @@ export function ComposerPlusMenu({
                     />
                   )}
                 </div>
-              </>
-            )}
+                </div>
+              )}
+            </div>
           </div>
         );
       })()}
