@@ -44,7 +44,6 @@
   },
   "uiPreferences": {
     "pi-web:new-session-supervisor": null,
-    "pi-theme": "auto",
     "pi-sound-enabled": "true",
     "pi-quote-selection-enabled": "true",
     "pi-sidebar-width": "301",
@@ -106,6 +105,9 @@
         "mcpServers": {
           "playwright": {
             "enabled": false
+          },
+          "peekaboo": {
+            "enabled": true
           }
         }
       }
@@ -120,7 +122,7 @@
             "enabled": true
           },
           "peekaboo": {
-            "enabled": true
+            "enabled": false
           }
         }
       }

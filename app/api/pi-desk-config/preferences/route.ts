@@ -5,7 +5,6 @@ import { hasJsonContentType, isApiRequestAllowed } from "@/lib/request-security"
 export const dynamic = "force-dynamic";
 
 const PERSISTED_KEYS = new Set([
-  "pi-theme",
   "pi-locale",
   "pi-sound-enabled",
   "pi-quote-selection-enabled",

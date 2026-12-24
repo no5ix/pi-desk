@@ -82,6 +82,9 @@ export default function RootLayout({
   try { globalMcpConfigPath(getAgentDir()); } catch {}
   const config = readPiDeskConfigSync();
   const preferences = { ...(config.uiPreferences ?? {}) };
+  // The theme is browser-only (localStorage): a config value from another
+  // machine must never seed this origin’s pi-theme.
+  delete preferences["pi-theme"];
   if (config.appearance?.fonts) preferences["pi-fonts"] = JSON.stringify(config.appearance.fonts);
   const preferencesJson = (JSON.stringify(preferences) ?? "{}").replace(/</g, "\\u003c");
   const preferencesInitScript = `(function(){try{var p=${preferencesJson};Object.keys(p).forEach(function(k){if(typeof p[k]==="string")localStorage.setItem(k,p[k]);else if(p[k]===null)localStorage.removeItem(k)})}catch(e){}})();`;
