@@ -16220,7 +16220,7 @@ html.native-desktop :is(
   min-height: var(--control-h-sm);
   padding: 2px 4px 2px 8px;
   border: 0;
-  border-radius: var(--radius-sm);
+  border-radius: 999px;
   background: var(--bg-selected);
   color: var(--text-muted);
   font-size: var(--fs-small);
@@ -16271,6 +16271,20 @@ html.native-desktop :is(
 .composer-file-action:hover {
   background: var(--bg-hover);
   color: var(--text);
+}
+/* "Insert as text" is the chip's one action, so it carries its own blue-tinted
+ * pill instead of the transparent hover-only plate: on the chip's --bg-selected
+ * fill a transparent button reads as plain text until hovered. */
+.composer-file-as-text {
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--field-accent) 16%, var(--bg-selected));
+  color: var(--field-accent);
+  font-weight: 500;
+}
+.composer-file-as-text:hover {
+  background: color-mix(in srgb, var(--field-accent) 28%, var(--bg-selected));
+  color: var(--field-accent);
 }
 
 .composer-file-action:focus-visible {

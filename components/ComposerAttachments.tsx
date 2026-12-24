@@ -297,7 +297,7 @@ export function AttachedFileChips({
             )}
             <span className="composer-file-chip-size">{formatAttachmentSize(file.size)}</span>
             {onUseAsText && (
-              <button type="button" className="composer-file-action" onClick={() => onUseAsText(file)}>
+              <button type="button" className="composer-file-action composer-file-as-text" onClick={() => onUseAsText(file)}>
                 {t("chat.attachmentAsText")}
               </button>
             )}
