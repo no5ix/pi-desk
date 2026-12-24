@@ -762,13 +762,18 @@ html.dark .sidebar-project-context-menu-filter {
   background: #2B2B2D;
 }
 .sidebar-project-context-menu-filter-icon {
-  /* Left, top and bottom carry the same 5px, so the glyph is inset from the box's edge
-     by the depth the text sits at; the right 4px is the gap to the text, not an inset. */
+  /* The glyph's left inset matches its top/bottom inset on every device: the span
+     stretches to the input's height (--menu-row-height - 10px) and centres the 14px
+     glyph, so the vertical inset is (height - 14px) / 2 — the same value the left
+     padding computes. A fixed 5px left padding matched only the 34px row; on a
+     44px coarse-pointer row the glyph sat 10px from the top/bottom and 5px from
+     the left. The right 4px is the gap to the text, not an inset. */
   flex: 0 0 auto;
+  align-self: stretch;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 5px 4px 5px 5px;
+  padding: 0 4px 0 calc((var(--menu-row-height) - 24px) / 2);
   color: var(--text-dim);
 }
 .sidebar-project-context-menu-filter-icon svg {
@@ -8132,6 +8137,12 @@ html.dark {
   }
   .settings-dialog-header {
     border-bottom: 0;
+    /* Equal inset on every side: the header's 12px padding is the close
+       button's distance to the top, right and bottom borders alike (the
+       button is vertically centred in a header sized by its own height
+       plus this padding), instead of the 4px side padding that left the
+       × flush against the right edge. */
+    padding: 12px;
   }
 }
 
@@ -15296,11 +15307,16 @@ html.native-desktop :is(
   background: var(--composer-bg);
 }
 .composer-plus-model-filter-icon {
+  /* Same inset rule as the branch filter's glyph above: stretch to the input's
+     height (--menu-row-height - 10px) and centre the 14px glyph, so the left
+     padding — (height - 14px) / 2 — equals the top/bottom inset on every device,
+     not just the 34px row. The right 4px is the gap to the text, not an inset. */
   flex: 0 0 auto;
+  align-self: stretch;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 5px 4px 5px 5px;
+  padding: 0 4px 0 calc((var(--menu-row-height) - 24px) / 2);
   color: var(--text-dim);
 }
 .composer-plus-model-filter-icon svg {
@@ -28533,7 +28549,12 @@ html.dark .res-arch-node,
 html.dark .res-arch-detail,
 html.dark .res-arch-total { background: #272728; }
 html.dark .res-arch-node--missing { background: transparent; }
-html.dark .res-arch-node.is-selected,
+/* Hover and selected keep the dark plate's tone: the base hover rule
+   lightens toward #e7e7e8, which on a dark page reads as a light flash
+   on the tapped card (touch keeps :hover after the tap). The selected
+   lift stays a step above the #272728 base, not a bright plate. */
+html.dark button.res-arch-node:not(:disabled):hover,
+html.dark .res-arch-node.is-selected { background: #2c2c2e; }
 html.dark .res-arch-total--app { background: #333335; }
 
 .res-arch-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; }
