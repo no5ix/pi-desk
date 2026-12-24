@@ -32,18 +32,17 @@ test("the Test Mode plate is its own, held until Save, above the Save row", () =
     "the plate is read before the status line and the Save button it sits above");
   assert.match(section, /updateTestPending/,
     "the controls hold their edits in local state, never on a PUT of their own");
-  assert.match(section, /const testDirty = test !== null && (testPending !== null/,
+  assert.match(section, /const testDirty = test !== null && \(testPending !== null/,
     "unsaved Test Mode edits join the dirty state Save answers");
   assert.match(section, /disabled={!loaded || busy || (!dirty && !testDirty)}/,
     "Save is the button that writes them, and it wakes for Test Mode edits");
-  assert.match(section, /fetch("/api/supervisor/test-mode", {[sS]*?method: "PUT"/,
+  assert.match(section, /fetch\("\/api\/supervisor\/test-mode", \{[\s\S]*?method: "PUT"/,
     "the mode writes through Save, and nowhere else");
   assert.ok(!/applyTestTimeout/.test(section), "the threshold has no Apply button of its own");
   assert.ok(!/>Apply</.test(section), "and the plate paints no Apply control");
-  assert.match(section, /setTestPending(null);[sS]{0,80}setTestTimeoutDraft/,
+  assert.match(section, /setTestPending\(null\);[\s\S]{0,80}setTestTimeoutDraft/,
     "Discard takes the rehearsal back, because it was never saved");
-  assert.match(section, /{testOn && (s*
-s*<div className="remote-access-step">/,
+  assert.match(section, /\{testOn && \([\s\S]*?<div className="remote-access-step">/,
     "the threshold field shows only once the mode is on");
 });
 
@@ -74,8 +73,8 @@ test("the controls name the choices the coordinator acts on, and their limits", 
 
 test("the route answers the plate, and the plate's styles are in the fork sheet", () => {
   assert.match(section, /id="supervisor-test-timeout"/, "the interval is editable in Settings");
-  assert.match(route, /testTimeoutMs: settings\.testTimeoutMs/,
-    "the route returns the saved interval used by the overlay");
+  assert.match(route, /return NextResponse\.json\(settings\);/,
+    "the route returns the saved record whole, interval included");
   assert.match(route, /if \(!isApiRequestAllowed\(req\)\)/, "the write is a local-only change of a machine's behaviour");
   for (const selector of [".supervisor-test-mode-block", ".supervisor-test-mode-flag", ".supervisor-test-mode-select"]) {
     assert.ok(css.includes(selector), `${selector} is styled in app/native-theme.css, not inline`);
