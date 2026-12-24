@@ -6579,6 +6579,12 @@ html.dark {
     .settings-choice-group, .config-scope-switch, .file-viewer-mode-switch) > :is(label, button):not(:disabled, [aria-checked="true"], [aria-pressed="true"], :has(input:checked)):hover {
   background: var(--bg-hover);
   color: var(--text);
+  /* Upstream settings.css gives a hovered theme key the ring shadow
+     0 0 0 2px var(--bg) + 0 0 0 4px var(--border), built for the old grid of theme
+     swatch tiles. In this compact segmented strip (Settings > Appearance > Color mode)
+     that ring reads as a highlight border around the hovered key, so the strip clears
+     it; the key's hover is the background plate alone (2026-07, by request). */
+  box-shadow: none;
 }
 :is(.settings-theme-options, .settings-language-options, .settings-send-mode-options,
     .settings-choice-group, .config-scope-switch, .file-viewer-mode-switch) > :is([aria-checked="true"], [aria-pressed="true"], :has(input:checked)) {
