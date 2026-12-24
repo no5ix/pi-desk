@@ -1151,6 +1151,12 @@ export function noteSupervisedRunEnd(run: SupervisorRunEnd, overrides: Superviso
     if (!hadAnything) env.log(`[supervisor] ${shortSession(run.host.sessionId)}: the switch is off, a finished run asks for nothing.`);
     return;
   }
+  // A queued evaluator prompt (armed while the worker was still running) is delivered at this
+  // run-end checkpoint, before the owed check is set: evaluateSupervision below would deliver it
+  // too, but only through its pendingContinuation branch, and a run-end that sets owed first must
+  // not let the owed path win the checkpoint and leave the prompt armed for a quiet moment that
+  // may never come. deliverPendingContinuation's `sending` guard keeps this a single send.
+  if (entry.pendingContinuation) void deliverPendingContinuation(entry, env, "the run just ended");
   // A new worker turn supersedes an older not-yet-due timer. If the older check was already due, however,
   // preserve that readiness and take it as soon as this new turn settles rather than restarting the delay.
   const previousOwed = entry.owed;
@@ -1534,15 +1540,28 @@ async function stopWatchedWork(
     env.log(`[supervisor] ${short}: the evaluator confirmed a blocker in the watched ${label} and this conversation grants no stop of it; nothing is stopped.`);
     return false;
   }
-  try {
-    const refusal = await stop(work.id);
-    if (typeof refusal === "string" && refusal.trim()) {
-      env.log(`[supervisor] ${short}: the ${label} stop was refused: ${refusal.trim()}`);
+  // The trigger's id is stale by the time the verdict lands: the evaluator takes minutes, and in
+  // those minutes the watched task can end on its own (its stop then answers "already terminal")
+  // while a newer task under the same name keeps running. Re-read the facts at verdict time and
+  // stop every still-running task id they name — never only the oldest id the trigger was built from.
+  let ids: string[] = [work.id];
+  if (work.kind === "background_task" && host.backgroundTaskProgress) {
+    try {
+      const fresh = await host.backgroundTaskProgress();
+      if (fresh && Array.isArray(fresh.taskIds) && fresh.taskIds.length > 0) ids = [...new Set(fresh.taskIds)];
+    } catch { /* a failed re-read keeps the trigger's id; the stop below still acts on it */ }
+  }
+  for (const id of ids) {
+    try {
+      const refusal = await stop(id);
+      if (typeof refusal === "string" && refusal.trim()) {
+        env.log(`[supervisor] ${short}: the ${label} stop was refused: ${refusal.trim()}`);
+        return false;
+      }
+    } catch (error) {
+      env.log(`[supervisor] ${short}: the ${label} stop failed: ${error instanceof Error ? error.message : String(error)}`);
       return false;
     }
-  } catch (error) {
-    env.log(`[supervisor] ${short}: the ${label} stop failed: ${error instanceof Error ? error.message : String(error)}`);
-    return false;
   }
   entry.workStops += 1;
   env.log(`[supervisor] ${short}: stopped the ${label} \`${work.label}\` on the evaluator's verdict (${String(entry.workStops)}/${String(env.maxWorkStops())} work stop(s) used)${budgetSpent ? ", past the budget, allowed by Test Mode" : ""}${testStamp(env)}.`);
