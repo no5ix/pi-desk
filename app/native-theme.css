@@ -6603,12 +6603,11 @@ html.dark {
   /* Deeper than the light theme's: the plates here are 7% white over a near-black page,
      so a light line reads as a lit seam and a black one is the deep gray the strip wants. */
   --segment-seam: rgba(0, 0, 0, 0.55);
-  /* A near-black seam here, by request: the deep black groove cut too hard and a
-     white film reads as a lit rule, so the dark theme takes a solid seam a step
-     **lighter** than the resting plate it stands between (#242424) — a barely
-     visible cut, one ink for both strips, the phone's toolbar row and the commit
-     page's Commit / Shelf / Idea Shelf band alike. */
-  --git-tab-seam: #2e2e2e;
+  /* A solid near-black seam here, by request: the deep black groove cut too hard and
+     a white film reads as a lit rule, so the dark theme takes #3c3c3c — a soft gray
+     above the resting plate it stands between — one ink for both strips, the phone's
+     toolbar row and the commit page's Commit / Shelf / Idea Shelf band alike. */
+  --git-tab-seam: #3c3c3c;
   /* The branch row's ahead/behind ink: the panel's green, which over a near-black page is
      a strong micro-text ink (the light theme takes blue, see above). */
   --git-branch-track: var(--success);
@@ -22561,8 +22560,8 @@ html.dark .git-tabs {
 }
 
 /* The border between two segments of a segmented strip: a full-height 1px line in the
-   strip's seam ink — the row's hairline (`--separator`) in the light theme, a
-   step-lighter-than-the-plate near-black in the dark one — on the leading edge of
+   strip's seam ink — the row's hairline (`--separator`) in the light theme, a soft
+   dark gray in the dark one — on the leading edge of
    every segment after the first, so the line runs the whole height of the button and
    meets its top and bottom edges. Both strips are flush rows (gap 0, every segment as
    tall as the row), so the line needs no inset and meets nothing that is rounded.
@@ -22581,9 +22580,9 @@ html.dark .git-tabs {
    the separator alpha, "a dark line on a light plate and a light line on a dark one"):
    on a phone that painted a **light** hairline between the band's plates while the row
    above kept the deep groove, so the two rows divided themselves in opposite directions.
-   In the dark theme that one ink is now the near-black step lighter than the resting
-   plate (by request), on every device: the phone's toolbar row and the commit page's
-   band divide the same soft way. */
+   In the dark theme that one ink is now the soft dark gray (by request), on every
+   device: the phone's toolbar row and the commit page's band divide the same
+   soft way. */
 .git-tabs > .git-tab + .git-tab::before,
 .file-viewer-mode-switch > .file-viewer-mode-button + .file-viewer-mode-button::before {
   content: "";

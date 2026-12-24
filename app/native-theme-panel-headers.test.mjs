@@ -417,7 +417,7 @@ test("the two segmented strips share the seam's geometry and not its ink", () =>
   assert.match(css.slice(gitOverrideStart), /^\.git-tabs > \.git-tab \+ \.git-tab::before \{\s*background: var\(--git-tab-seam\);\s*\}/,
     "the Git strip answers with its own seam ink");
   assert.match(css, /^\s*--git-tab-seam: #d6d6d6;$/m, "the light theme's Git seam is the gray that separates the plates");
-  assert.match(css, /^\s*--git-tab-seam: #2e2e2e;$/m, "the dark theme takes a near-black seam a step lighter than the resting plate, one ink for both Git strips");
+  assert.match(css, /^\s*--git-tab-seam: #3c3c3c;$/m, "the dark theme takes the requested soft dark gray seam, one ink for both Git strips");
 });
 
 test("the Git strips swap the resting plate and the lit plate", () => {
@@ -464,7 +464,7 @@ test("both Git strips' dividers are one ink, in both themes and on a phone", () 
   // The toolbar's Log / Branch / Commit and the commit page's Commit / Shelf / Idea Shelf
   // sit one under the other down the same column, so the line between two presses is one
   // line in both rows, in both themes: both take `--git-tab-seam` (the gray in the light
-  // theme, the near-black step above the plate in the dark one). By request (2026-12). The band briefly
+  // theme, the soft dark gray in the dark one). By request (2026-12). The band briefly
   // overrode it with the app's `--border` — text ink at the separator alpha, so in the
   // dark theme a **light** hairline split the band's plates while the row above it kept
   // the dark groove: two rows, two directions of division. No per-strip override exists,
