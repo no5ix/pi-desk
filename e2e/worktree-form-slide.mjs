@@ -71,6 +71,7 @@ const SAMPLER = () => {
       listTx: tx(list),
       formTx: tx(form),
       entering: form ? form.classList.contains("is-entering") : null,
+      formOpacity: form ? Number(getComputedStyle(form).opacity) : null,
       menuWidth: menu ? Math.round(menu.getBoundingClientRect().width) : null,
       menuHeight: menu ? Math.round(menu.getBoundingClientRect().height) : null,
       pagesWidth: pagesBox ? Math.round(pagesBox.width) : null,
@@ -90,13 +91,26 @@ const browser = await chromium.launch();
 let failures = 0;
 const check = (name, ok) => { console.log(`${ok ? "ok" : "not ok"} - ${name}`); if (!ok) failures += 1; };
 
-async function openPage(context) {
+async function openPage(context, query = "") {
   const page = await context.newPage();
   await page.setViewportSize({ width: 900, height: 700 });
-  await page.goto(address);
+  await page.goto(`${address}${query}`);
   await page.waitForSelector('.sidebar-project-context-menu-pages[data-page="branches"]');
   return page;
 }
+
+const SCROLL_STATE = () => {
+  const list = document.querySelector(".sidebar-project-context-menu-page.is-list");
+  const color = getComputedStyle(list).scrollbarColor;
+  return {
+    color,
+    scrolling: list.classList.contains("is-scrolling"),
+    scrollTop: list.scrollTop,
+    overflow: getComputedStyle(list).overflowY,
+    // The group's own rule: the bar takes no layout (an overlay).
+    width: getComputedStyle(list).scrollbarWidth,
+  };
+};
 
 const main = await browser.newContext();
 const page = await openPage(main);
@@ -129,6 +143,7 @@ check("the form page is born beside the box (is-entering at translateX(100%))", 
 const slidForm = after.filter((s) => s.entering === false && s.formTx > 1 && s.formTx < boxWidth - 1);
 check("the form page slides: frames between the box edge and its place", slidForm.length >= 2);
 check("the form page lands at translateX(0)", Math.abs(settled.formTx) <= 1);
+check("the form page fades in on the way (its words stop being sliced at the box edge)", after[0].formOpacity === 0 && after.some((s) => s.formOpacity > 0 && s.formOpacity < 1) && Math.abs(settled.formOpacity - 1) < 0.01);
 check("the list page slides out to the left and lands at -100%", after.some((s) => s.listTx < -1 && s.listTx > -boxWidth + 1) && Math.abs(settled.listTx + boxWidth) <= 2);
 check("the slid-out list page is inert", settled.listInert === true);
 check("the panel keeps its box: the page switch moves no edge", new Set(after.map((s) => s.menuWidth)).size === 1);
@@ -149,6 +164,24 @@ const formState = await page.evaluate(() => {
 });
 check("the branch field sits on the form page focused, its suggestion list closed", formState.field === true && formState.expanded === "false" && formState.focusedField === true && formState.fieldInForm === true);
 
+// The scrollbar is the file list's: a long list answers `transparent transparent` at
+// rest, the thumb appears with the reader's scroll, and it fades a beat after.
+const longCtx = await browser.newContext();
+const longPage = await openPage(longCtx, "?long=1");
+const atRest = await longPage.evaluate(SCROLL_STATE);
+check("a long list page scrolls, thin, with no bar at rest", atRest.overflow === "auto" && atRest.width === "thin" && !atRest.scrolling && atRest.color.startsWith("rgba(0, 0, 0, 0)"));
+const listBox = await longPage.locator(".sidebar-project-context-menu-page.is-list").boundingBox();
+await longPage.mouse.move(listBox.x + listBox.width / 2, listBox.y + listBox.height / 2);
+await longPage.mouse.wheel(0, 120);
+await longPage.waitForTimeout(50);
+const during = await longPage.evaluate(SCROLL_STATE);
+check("the reader's scroll paints the thumb (is-scrolling, a real colour, the box moved)", during.scrolling === true && during.scrollTop > 0 && !during.color.startsWith("rgba(0, 0, 0, 0)"));
+await longPage.waitForTimeout(1200);
+const faded = await longPage.evaluate(SCROLL_STATE);
+check("the thumb fades a beat after the last scroll", faded.scrolling === false && faded.color.startsWith("rgba(0, 0, 0, 0)") && faded.scrollTop > 0);
+await longPage.close();
+await longCtx.close();
+
 const reduced = await browser.newContext({ reducedMotion: "reduce" });
 const reducedPage = await openPage(reduced);
 await reducedPage.evaluate(SAMPLER);
@@ -157,6 +190,7 @@ await reducedPage.waitForTimeout(400);
 const reducedSamples = await reducedPage.evaluate(() => { window.__run = false; return window.__samples; });
 const reducedSwitch = reducedSamples.slice(Math.max(0, reducedSamples.findIndex((s) => s.page === "new-worktree")));
 check("reduced motion: the form page is placed, not offset", reducedSamples.some((s) => s.page === "new-worktree") && reducedSwitch.every((s) => s.formTx === null || Math.abs(s.formTx) <= 1));
+check("reduced motion: the form page is fully painted", reducedSwitch.every((s) => s.formOpacity === null || s.formOpacity === 1));
 check("reduced motion: the list is at its slid-out place at once", reducedSwitch.every((s) => s.listTx === null || Math.abs(s.listTx + s.pagesWidth) <= 2));
 
 await browser.close();

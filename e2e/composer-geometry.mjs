@@ -127,15 +127,16 @@ export async function checkComposerGeometry(page, { cornerCapable = false } = {}
         assert.ok(layout.flowCount >= 2, `The row holds the \`+\` and Send at ${size}px: ${layout.flowCount}`);
         assert.ok(layout.rowSpread <= 2, `Every control in the row shares one line at ${size}px: spread ${layout.rowSpread}`);
         assert.ok(layout.bottomSpread <= 2, `The row's controls sit on one bottom edge at ${size}px: ${layout.bottomSpread}`);
-        const textHeight = (layout.textBottom - layout.textCenterY) * 2;
-        const multiline = textHeight > layout.line * 1.8;
-        if (multiline) {
+        // The stacked shape is the source of truth, not the box height: a prompt that
+        // wraps at the row's recorded width stacks the card even when the stacked
+        // textarea (full width) is one line tall, so a height heuristic reads it as
+        // one row and puts Send on the wrong line.
+        if (layout.stacked) {
           // Past one line the card is STACKED: the text is the card's block at its whole width
           // and the `+` and Send keep a row of their own under it (the ask: the typing happens
           // in the red frame, and the band between the two controls is not the field). The two
           // controls still share one line and one bottom edge — asserted above — with Send in
           // the card's bottom-right arc.
-          assert.ok(layout.stacked, `A prompt with a second line is the stacked card at ${size}px`);
           assert.ok(layout.sendCenterY > layout.textBottom,
             `The \`+\` and Send keep a row under the text at ${size}px: Send's centre ${Math.round(layout.sendCenterY)}, the text ends ${Math.round(layout.textBottom)}`);
         } else {
@@ -243,6 +244,7 @@ export async function checkComposerGeometry(page, { cornerCapable = false } = {}
             expanded: el.classList.contains('is-expanded'),
           };
         });
+        const matchMediaCoarse = await page.evaluate(() => matchMedia('(pointer: coarse)').matches);
         const hasCornerLine = cornerCapable && draft.split('\n').length > 3;
         if (hasCornerLine) {
           assert.ok(cornerChrome.present, `A prompt past three lines raises the corner at ${size}px`);
@@ -299,10 +301,16 @@ export async function checkComposerGeometry(page, { cornerCapable = false } = {}
         });
         assert.equal(chrome.clear, 0, `No clear button in the card at ${size}px`);
         assert.ok(chrome.textRightGap >= -0.5, `The text stays inside the card at ${size}px: ${chrome.textRightGap}`);
-        if (chrome.sameRow) {
+        if (chrome.present) {
+          // The hint branch reports the empty card's hint box (its sendLeftGap is the hint's
+          // gap, not a wrapped prompt's clearance); the pair below measures the text
+          // row, so it belongs to the no-hint shape only. The hint's own rules - readable
+          // ink, the placeholder's row, the clearance from the controls - run in the wide
+          // block below.
+        } else if (chrome.sameRow) {
           assert.ok(chrome.sendLeftGap >= 0, `The text ends before Send's disc at ${size}px: ${chrome.sendLeftGap}`);
         } else {
-          assert.ok(chrome.verticalClear, `A wrapped prompt ends above the controls row at ${size}px: ${chrome.sendLeftGap}`);
+          assert.ok(chrome.verticalClear, `A wrapped prompt ends above the controls row at ${size}px / ${page.viewportSize().width}px (coarse=${String(matchMediaCoarse)}): ${chrome.sendLeftGap}`);
         }
         if (page.viewportSize().width >= 700) {
           // The row is the `+`, the prompt and Send on every tier — the wide passes

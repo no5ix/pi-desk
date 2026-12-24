@@ -44,7 +44,10 @@ export function useMenuNavigation(
   useEffect(() => {
     if (!open) return;
     const container = containerRef.current;
-    const panel = container?.querySelector<HTMLElement>('[role="menu"], [role="listbox"]') ?? container;
+    // Attach to the ref'd element, not the first [role="menu"] inside it: a menu whose
+  // pages swap (the composer's `+` hub) unmounts that list on the switch, and the
+  // listener died with it, so ArrowDown did nothing on every page but the first.
+  const panel = container;
     if (!panel) return;
     const trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const items = () => Array.from(panel.querySelectorAll<HTMLButtonElement>(

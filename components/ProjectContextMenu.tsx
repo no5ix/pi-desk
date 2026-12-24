@@ -37,6 +37,7 @@ import { measureContext, measureFace } from "@/lib/text-measure";
 import type { HorizontalBox } from "@/lib/composer-panel-placement";
 import { useMenuNavigation } from "@/hooks/useMenuNavigation";
 import { useMenuPlacement } from "@/hooks/useMenuPlacement";
+import { useOverlayScrollbars } from "@/hooks/useOverlayScrollbar";
 import type { MenuAnchor, MenuSide } from "@/lib/menu-placement";
 import { showNativeMenu, type NativeMenuEntry, type NativeMenuPoint } from "@/lib/desktop-menu";
 import type { TranslationParams } from "@/lib/i18n/types";
@@ -605,6 +606,13 @@ export function ProjectContextMenuPanel({
   deferLoadingShape = false,
 }: ProjectContextMenuProps) {
   useMenuNavigation(view !== "new-worktree" && !confirmRemove, menuRef, onClose);
+
+  // The panel scrollbar is the file list overlay scrollbar: no bar at rest, the thumb
+  // painted only while a box moves, faded a beat after its last scroll. The one subtree
+  // listener reveals every scroll box of the panel (the pages, and the panel itself on the
+  // actions page) — hooks/useOverlayScrollbar.ts owns the timing, and the shared
+  // overlay-scrollbar group in app/native-theme.css paints the thumb for the class.
+  useOverlayScrollbars(menuRef);
   const data = branchMenu?.root === projectRoot ? branchMenu : null;
   // The checkout this folder is on, read as soon as the menu data is: the branch rows and the
   // panel's width both hang off it, and a row set built from a later binding is a row set that

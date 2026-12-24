@@ -256,7 +256,8 @@
     .git-tree-scroll, .git-log-scroll, .git-change-list, .git-shelf-list, .git-commit-files-list,
     .git-commit-detail-message, .git-commit-diff, .git-compare-patch, .git-blame-list,
     .git-recent-list, .git-panel-list, .git-panel-file-list, .git-panel-diff,
-    .git-dialog-body, .git-repo-menu, .git-menu, .chat-scroll-container, .chat-gutter-probe) {
+    .git-dialog-body, .git-repo-menu, .git-menu, .chat-scroll-container, .chat-gutter-probe,
+    .sidebar-project-context-menu-page) {
   /* The standard properties are the technology, and they make the thumb an **overlay**: it
      takes no layout, measured 0px reserved in Chromium, which is why no row moves when it
      appears. Engines without them fall through to the 7px legacy bar below, whose footprint
@@ -269,7 +270,8 @@
     .git-tree-scroll, .git-log-scroll, .git-change-list, .git-shelf-list, .git-commit-files-list,
     .git-commit-detail-message, .git-commit-diff, .git-compare-patch, .git-blame-list,
     .git-recent-list, .git-panel-list, .git-panel-file-list, .git-panel-diff,
-    .git-dialog-body, .git-repo-menu, .git-menu, .chat-scroll-container, .chat-gutter-probe).is-scrolling {
+    .git-dialog-body, .git-repo-menu, .git-menu, .chat-scroll-container, .chat-gutter-probe,
+    .sidebar-project-context-menu-page).is-scrolling {
   scrollbar-color: var(--border) transparent;
 }
 
@@ -277,7 +279,8 @@
     .git-tree-scroll, .git-log-scroll, .git-change-list, .git-shelf-list, .git-commit-files-list,
     .git-commit-detail-message, .git-commit-diff, .git-compare-patch, .git-blame-list,
     .git-recent-list, .git-panel-list, .git-panel-file-list, .git-panel-diff,
-    .git-dialog-body, .git-repo-menu, .git-menu, .chat-scroll-container, .chat-gutter-probe)::-webkit-scrollbar {
+    .git-dialog-body, .git-repo-menu, .git-menu, .chat-scroll-container, .chat-gutter-probe,
+    .sidebar-project-context-menu-page)::-webkit-scrollbar {
   width: 7px;
   height: 7px;
 }
@@ -286,7 +289,8 @@
     .git-tree-scroll, .git-log-scroll, .git-change-list, .git-shelf-list, .git-commit-files-list,
     .git-commit-detail-message, .git-commit-diff, .git-compare-patch, .git-blame-list,
     .git-recent-list, .git-panel-list, .git-panel-file-list, .git-panel-diff,
-    .git-dialog-body, .git-repo-menu, .git-menu, .chat-scroll-container, .chat-gutter-probe)::-webkit-scrollbar-thumb {
+    .git-dialog-body, .git-repo-menu, .git-menu, .chat-scroll-container, .chat-gutter-probe,
+    .sidebar-project-context-menu-page)::-webkit-scrollbar-thumb {
   background: transparent;
   border-radius: var(--radius-md);
 }
@@ -295,7 +299,8 @@
     .git-tree-scroll, .git-log-scroll, .git-change-list, .git-shelf-list, .git-commit-files-list,
     .git-commit-detail-message, .git-commit-diff, .git-compare-patch, .git-blame-list,
     .git-recent-list, .git-panel-list, .git-panel-file-list, .git-panel-diff,
-    .git-dialog-body, .git-repo-menu, .git-menu, .chat-scroll-container, .chat-gutter-probe).is-scrolling::-webkit-scrollbar-thumb {
+    .git-dialog-body, .git-repo-menu, .git-menu, .chat-scroll-container, .chat-gutter-probe,
+    .sidebar-project-context-menu-page).is-scrolling::-webkit-scrollbar-thumb {
   background: var(--border);
 }
 
@@ -303,7 +308,8 @@
     .git-tree-scroll, .git-log-scroll, .git-change-list, .git-shelf-list, .git-commit-files-list,
     .git-commit-detail-message, .git-commit-diff, .git-compare-patch, .git-blame-list,
     .git-recent-list, .git-panel-list, .git-panel-file-list, .git-panel-diff,
-    .git-dialog-body, .git-repo-menu, .git-menu, .chat-scroll-container, .chat-gutter-probe).is-scrolling::-webkit-scrollbar-thumb:hover {
+    .git-dialog-body, .git-repo-menu, .git-menu, .chat-scroll-container, .chat-gutter-probe,
+    .sidebar-project-context-menu-page).is-scrolling::-webkit-scrollbar-thumb:hover {
   background: var(--text-dim);
 }
 
@@ -628,8 +634,17 @@
    box to transition from: the first frame carries `is-entering` (beside the box, no
    transition), the next frame drops the class, and the page's own transition carries it
    in. */
+.sidebar-project-context-menu-page.is-form {
+  /* The form words are a short block at the top of a page as tall as the list it replaces:
+     sliding in from the right alone sliced the sentence at the box edge for the whole run
+     (the cut-off form the user reported), so the page fades on the same curve — the slide
+     stays, the words stop being cut. */
+  opacity: 1;
+  transition: transform var(--dur-base) var(--ease-native), opacity var(--dur-base) var(--ease-native);
+}
 .sidebar-project-context-menu-page.is-form.is-entering {
   transform: translateX(100%);
+  opacity: 0;
   transition: none;
 }
 @media (prefers-reduced-motion: reduce) {
@@ -638,6 +653,7 @@
   }
   .sidebar-project-context-menu-page.is-form.is-entering {
     transform: none;
+    opacity: 1;
   }
 }
 /* The probe the width is measured with: one line of text in the rows' own mono face at the
@@ -809,7 +825,7 @@
   gap: 0;
   border: 0;
   border-radius: var(--radius-sm);
-  background: #EDEDED;
+  background: var(--composer-bg);
 }
 html.dark .sidebar-project-context-menu-filter {
   background: #2B2B2D;
@@ -1242,6 +1258,64 @@ html.dark .sidebar-project-context-menu-form input {
   }
 }
 
+/* Pi Desk permissions settings (the base rules; they began life appended to
+   app/settings.css, which is kept byte-identical to upstream, so they live here). */
+.settings-permissions-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 0;
+}
+.settings-permissions-row strong,
+.settings-permissions-row span { display: block; }
+.settings-permissions-description {
+  display: block;
+  margin-top: 4px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.settings-permissions-field-label {
+  display: block;
+  margin: 18px 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.settings-permissions-textarea {
+  display: block;
+  width: 100%;
+  min-height: 104px;
+  resize: vertical;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--input, transparent);
+  color: var(--foreground);
+  padding: 10px 12px;
+  font: 12px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.settings-permissions-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 18px;
+}
+.settings-permissions-save {
+  border: 0;
+  border-radius: 8px;
+  padding: 9px 14px;
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font: inherit;
+  cursor: pointer;
+}
+.settings-permissions-save:disabled { opacity: .5; cursor: not-allowed; }
+.settings-permissions-error { color: var(--destructive); }
+
+.settings-permissions-value {
+  color: var(--muted-foreground);
+  font-size: 12px;
+  white-space: nowrap;
+}
 /* ---- from settings.css --------------------------------------------------- */
 
 /* The permissions tab's Save button ships on `--primary`, a token this theme
@@ -15771,12 +15845,39 @@ html.native-desktop :is(
   background-color: color-mix(in srgb, var(--surface) 96%, transparent);
   background-image: linear-gradient(var(--bg-hover), var(--bg-hover));
 }
+/* Shared surface for the collapsible transcript cards (Edited files and Task progress).
+   (The fork's own base rule: it began life appended to app/globals.css, which is kept
+   byte-identical to upstream, so the rule lives here and the upstream sheet stays clean.) */
+.collapsible-card-header {
+  display: flex;
+  width: 100%;
+  min-height: 36px;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 12px;
+  border: 0;
+  border-radius: var(--radius-lg);
+  background-color: color-mix(in srgb, var(--surface) 88%, transparent);
+  background-image: linear-gradient(color-mix(in srgb, var(--bg-selected) 62%, transparent), color-mix(in srgb, var(--bg-selected) 62%, transparent));
+  color: var(--text);
+  cursor: pointer;
+  text-align: left;
+  transition: background-color var(--dur-fast) var(--ease-native), background-image var(--dur-fast) var(--ease-native);
+}
+.collapsible-card-header:hover {
+  background-color: color-mix(in srgb, var(--surface) 96%, transparent);
+  background-image: linear-gradient(var(--bg-hover), var(--bg-hover));
+}
+.collapsible-card-header:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
 /* The header is the card's top band, so its plate squares off where the rows begin:
    the plate's top corners follow the card's radius and its bottom corners are square,
    otherwise the wash ends as a rounded slab floating above rows that sit transparent on
-   the card's own surface, and the band reads as a separate pill. Upstream's
-   `.collapsible-card-header` (app/globals.css, kept byte-identical) rounds all four
-   corners, so the override is here, in the sheet imported last. One rule covers both
+   the card's own surface, and the band reads as a separate pill. The base
+   `.collapsible-card-header` (above, moved out of app/globals.css, which stays byte-identical
+   to upstream) rounds all four corners, so the override is here, in the sheet imported last. One rule covers both
    cards — the turn's "Edited N files" card and the Task Progress card share the class. */
 .collapsible-card-header {
   border-bottom-left-radius: 0;
@@ -18530,9 +18631,11 @@ html.dark .task-progress-mode {
 }
 .task-progress-editor { display: grid; gap: 9px; margin: 10px 0; }
 /* The status picker carries the same well as the text boxes, and the same 30px height, so the
-   row is one line of equal boxes. (Its text ink is the page's own: a native select paints its
-   options with the OS palette, so only the plate is the app's.) */
-.task-progress-editor select {
+   row is one line of equal boxes. It is the shared AppSelect — the raw OS control is the shape
+   the menu-consistency rule forbids — so its options are app-menu ink like every other choice,
+   and the plate rules below answer the trigger. */
+.task-progress-editor select,
+.task-progress-editor .app-select-trigger {
   min-width: 0;
   height: 30px;
   border: 0;
@@ -18544,10 +18647,12 @@ html.dark .task-progress-mode {
   font-size: var(--fs-caption);
   transition: background var(--dur-fast) var(--ease-native);
 }
-.task-progress-editor select:hover {
+.task-progress-editor select:hover,
+.task-progress-editor .app-select-trigger:hover:not(:disabled) {
   background: color-mix(in srgb, var(--text) 13%, transparent);
 }
-.task-progress-editor select:focus {
+.task-progress-editor select:focus,
+.task-progress-editor .app-select-trigger:focus-visible {
   background: var(--bg-selected);
   outline: 2px solid var(--menu-focus-ring);
   outline-offset: -2px;

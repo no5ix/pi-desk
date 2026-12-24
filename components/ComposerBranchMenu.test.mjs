@@ -134,7 +134,8 @@ test("the filter box is a glyph and a borderless field, in the fork's theme file
     assert.ok(field.includes(declaration), `the input keeps ${declaration}`);
   }
   const icon = rule(".sidebar-project-context-menu-filter-icon {");
-  assert.match(icon, /padding: 5px 4px 5px 5px;/, "the glyph is set in from the box's edge by the same padding on its left, top and bottom");
+  assert.match(icon, /padding: 0 4px 0 calc\(\(var\(--menu-row-height\) - 24px\) \/ 2\);/,
+    "the glyph's left inset is computed from the row's height, so it matches its top/bottom inset on every device: the fixed 5px matched only the 34px row, and a 44px coarse-pointer row put the glyph 10px from the top and 5px from the left");
   assert.match(css, /\.native-popover input:not\(\[type="checkbox"\]\):not\(\[type="radio"\]\):not\(\.sidebar-project-context-menu-filter-input\)/,
     "the popover's input wash skips this field: --surface-muted is a white wash on the panel's own white, which paints the box away");
   assert.match(css, /\.sidebar-project-context-menu-filter:focus-within \{[\s\S]*?outline: 2px solid var\(--accent\);/,
@@ -152,7 +153,11 @@ test("the filter's label is a glyph: the words are the accessible name, not the 
 test("a row's clear removes that branch's worktree, confirmed first, and both lists re-read after", () => {
   // The row's icon asks; the shared action hook owns the git call and the confirm.
   assert.match(chipSource, /onRequestRemove=\{actions\.requestRemove\}/, "the row's clear asks for the removal");
-  assert.match(chipSource, /onConfirmRemove=\{\(removal\) => void actions\.remove\(cwd, removal\)\}/);
+  // The confirm press removes through the hook — asked of the repository main checkout, not
+  // of the folder the removal deletes (a folder git has just taken away answers "not a git
+  // repository", which is the list the panel must not be reading after).
+  assert.match(chipSource, /onConfirmRemove=\{\(removal\) => \{[\s\S]*?void actions\.remove\(menu\?\.projectRoot \?\? cwd, removal\);[\s\S]*?\}\}/,
+    "the confirm press removes through the hook, asked of the folder that outlives the removal");
   // The git call is git's own worktree removal, never a directory delete.
   assert.match(worktreeLibSource, /\["worktree", "remove", \.\.\.\(force \? \["--force"\] : \[\]\), target\.path\]/,
     "`git worktree remove` is the mechanism");
@@ -160,13 +165,13 @@ test("a row's clear removes that branch's worktree, confirmed first, and both li
     "and the repository's own folder is refused at the git boundary");
   // The first press is a question, not a discard: the dirty answer is what escalates.
   assert.match(hookSource, /removeProjectWorktree\(projectRoot, removal\.path, removal\.force\)/);
-  assert.match(hookSource, /if \(result\.outcome === "needs-force"\) \{[\s\S]*?setConfirmRemove\(\{ path: removal\.path, force: true \}\);/,
-    "uncommitted changes are asked about again, with force, before anything goes");
+  assert.match(hookSource, /if \(result\.outcome === "needs-force"\) \{[\s\S]*?setConfirmRemove\(\{ \.\.\.removal, force: true \}\);/,
+    "uncommitted changes are asked about again, with force, before anything goes: the whole removal is re-armed, the branch it carries included");
   const removeBody = hookSource.slice(hookSource.indexOf("const remove = useCallback"), hookSource.indexOf("}, [busy, onWorktreeRemoved]);"));
   assert.match(removeBody, /if \(busy\) return;/, "one removal at a time");
   assert.match(removeBody, /\} catch \(e\) \{\s*setError\(message\(e\)\);/,
     "git's refusal — a folder in use, a folder not empty — is shown in the panel, not swallowed");
-  assert.match(removeBody, /const left = \[result\.trashError, result\.pruneError\][\s\S]*?if \(left\.length\) setError\(left\.join\(" "\)\);/,
+  assert.match(removeBody, /const left = \[result\.trashError, result\.pruneError, branchNote\][\s\S]*?if \(left\.length\) setError\(left\.join\(" "\)\);/,
     "a folder the Trash would not take, or a prune that failed, is said in the panel — and git is never asked again for a worktree it has already deregistered");
   // The folder is part of the removal: git deletes it when it can, the route sends what is
   // left to the system Trash (the app's rule for every removed folder), and git's own

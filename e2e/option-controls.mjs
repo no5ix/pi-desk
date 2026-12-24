@@ -75,7 +75,7 @@ try{
   await page.keyboard.press('Escape');
   const folder=page.getByRole('combobox',{name:'Folder fixture'});await folder.fill('project-b');await page.getByRole('option',{name:'D:/project-b',exact:true}).waitFor();
   await page.keyboard.press('ArrowDown');await page.keyboard.press('Enter');assert.equal(await folder.inputValue(),'D:/project-b');
-  await folder.fill('D:/new-project');assert.equal(await folder.inputValue(),'D:/new-project');assert.equal(await page.getByRole('listbox').count(),0);
+  await folder.fill('D:/new-project');assert.equal(await folder.inputValue(),'D:/new-project');await page.getByRole('listbox').first().waitFor({state:'hidden',timeout:2000});
   await folder.fill('project');await page.getByRole('option',{name:'D:/project-a',exact:true}).click();assert.equal(await folder.inputValue(),'D:/project-a');
   await folder.fill('project');await assertRowGaps(page.locator('.app-combobox-menu .app-menu-option'),'editable suggestions');await folder.press('Escape');
   await page.getByRole('button',{name:'MCP controls',exact:true}).click();
@@ -86,25 +86,31 @@ try{
   await exposure.click();await list.waitFor();await list.screenshot({path:'test-results/ui-send/consistent-mcp-'+theme+'-'+width+'.png'});await page.keyboard.press('Escape');
   await page.getByRole('button',{name:'Menus',exact:true}).click();
   await checkComposerGeometry(page);
-  const tool=page.getByRole('button',{name:'更改工具预设',exact:true});
-  if(!await tool.isVisible())await page.getByRole('button',{name:'更多控件',exact:true}).click();
-  await tool.click();const tools=page.locator('.composer-tool-menu');await tools.waitFor();
+  // The fork keeps the composer's controls in the `+` hub: open it, then the Tools page.
+  const plus=page.getByRole('button',{name:'添加到消息，以及会话设置',exact:true});await plus.click();
+  await page.getByRole('menuitem',{name:/^工具/}).click();
+  const tools=page.locator('.composer-plus-menu');await tools.waitFor();
   const toolRows=tools.locator('.app-option-row');const toolGaps=await assertRowGaps(toolRows,'actual Config');
   await assertChoiceGeometry(tools,toolRows,'actual Config');
   await assertSelectionPill(tools.locator('.app-option-row[data-selected]'));
   await toolRows.nth(1).hover();
-  await page.waitForFunction(()=>getComputedStyle(document.querySelectorAll('.composer-tool-menu .app-option-row')[1]).backgroundColor!=='rgba(0, 0, 0, 0)');
+  await page.waitForFunction(()=>getComputedStyle(document.querySelectorAll('.composer-plus-menu .app-option-row')[1]).backgroundColor!=='rgba(0, 0, 0, 0)');
   const states=await toolRows.evaluateAll(rows=>rows.slice(0,2).map(row=>({selected:row.hasAttribute('data-selected'),color:getComputedStyle(row).backgroundColor,hovered:row.matches(':hover')})));
   assert.equal(states[0].selected,true);assert.equal(states[1].hovered,true);assert.ok(states.every(state=>state.color!=='rgba(0, 0, 0, 0)'));
   await tools.screenshot({path:`test-results/ui-send/menu-gap-config-${theme}-${width}.png`});
+  // The hub focuses a row only when it opens; the page switch leaves focus on the body,
+  // so take the first row first and let ArrowDown walk from there.
+  await toolRows.nth(0).getByRole('option').focus();
   await page.keyboard.press('ArrowDown');await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-selected')==='false'&&document.activeElement.matches(':focus-visible'));
   assert.ok(await page.locator(':focus').evaluate(el=>parseFloat(getComputedStyle(el).outlineWidth)>=2),'keyboard focus must remain visible');
   await page.keyboard.press('Escape');await tools.waitFor({state:'hidden'});
-  const reasoning=page.getByRole('button',{name:'更改推理级别',exact:true});await reasoning.click();
-  const reasoningRows=page.getByRole('listbox').locator('.app-option-row');await assertRowGaps(reasoningRows,'actual reasoning');
-  await assertChoiceGeometry(page.getByRole('listbox'),reasoningRows,'actual reasoning');
-  await assertSelectionPill(page.getByRole('listbox').locator('.app-option-row[data-selected]'));
-  const saveDefault=page.getByRole('listbox').locator('.app-option-row > button:not([role])').first();
+  await plus.click();
+  await page.getByRole('menuitem',{name:/^推理强度/}).click();
+  const reasoningMenu=page.locator('.composer-plus-menu');await reasoningMenu.waitFor();
+  const reasoningRows=reasoningMenu.locator('.app-option-row');await assertRowGaps(reasoningRows,'actual reasoning');
+  await assertChoiceGeometry(reasoningMenu,reasoningRows,'actual reasoning');
+  await assertSelectionPill(reasoningMenu.locator('.app-option-row[data-selected]'));
+  const saveDefault=reasoningMenu.locator('.app-option-row > button:not([role])').first();
   if(await saveDefault.count())assert.equal(await saveDefault.evaluate(el=>parseFloat(getComputedStyle(el).marginTop)),0,'default star must not get row spacing');
   const low=reasoningRows.filter({has:page.getByRole('option',{name:/^low\b/})});
   const star=low.locator('button.app-default-star');await star.hover();
@@ -123,13 +129,15 @@ try{
   await page.keyboard.press('ArrowRight');await page.keyboard.press('Enter');
   await medium.locator('.app-default-star.is-default').waitFor();
   await page.waitForFunction(()=>document.activeElement?.getAttribute('role')==='option','keyboard focus stays in the menu after saving');
-  await page.getByRole('listbox').screenshot({path:`test-results/ui-send/selection-reasoning-${theme}-${width}.png`});
+  await reasoningMenu.screenshot({path:`test-results/ui-send/selection-reasoning-${theme}-${width}.png`});
   await page.keyboard.press('Escape');
   await page.locator('textarea').click();
-  // The composer's model chip is icon-only, so its accessible name carries the
-  // model it points at as well as the action.
-  await page.getByRole('button',{name:/Change model/}).first().click();await assertRowGaps(page.getByRole('listbox').locator('.app-option-row'),'actual model choices');
-  await assertChoiceGeometry(page.getByRole('listbox'),page.getByRole('listbox').locator('.app-option-row'),'actual models');await page.keyboard.press('Escape');
+  // The composer's model row lives in the `+` hub too: open it, then the Model page.
+  await plus.click();
+  await page.getByRole('menuitem',{name:/^模型/}).click();
+  const modelMenu=page.locator('.composer-plus-menu');await modelMenu.waitFor();
+  await assertRowGaps(modelMenu.locator('.app-option-row'),'actual model choices');
+  await assertChoiceGeometry(modelMenu,modelMenu.locator('.app-option-row'),'actual models');await page.keyboard.press('Escape');
   const input=page.locator('textarea');await input.fill('');await input.press('ArrowUp');
   const history=page.locator('.app-suggestion-menu');await history.waitFor();await assertRowGaps(history.locator('button'),'actual input history');
   // History now carries text and images. Check actual row text/restoration too:
@@ -154,10 +162,19 @@ try{
   await page.keyboard.press('ArrowDown');assert.equal(await page.locator(':focus').getAttribute('aria-checked'),'false');
   await page.keyboard.press('Escape');await viewMenu.waitFor({state:'hidden'});
   await page.getByRole('button',{name:'Project worktrees',exact:true}).click();
-  await assertRowGaps(page.locator('.sidebar-project-context-menu-row > [role="menuitem"]'),'extracted worktree rows');
+  await assertRowGaps(page.locator('.sidebar-project-context-menu-page.is-worktrees .sidebar-project-context-menu-row > [role="menuitem"]'),'extracted worktree rows');
+  // The menu's own keydown listener only hears a key from inside the menu, so
+  // take a row first (the fixture mounts it without the click that focuses it).
+  await page.locator('.sidebar-project-context-menu-page.is-worktrees .sidebar-project-context-menu-row > [role="menuitem"]').first().focus();
   await page.keyboard.press('Escape');await page.locator('.sidebar-project-context-menu').waitFor({state:'hidden'});
   await page.getByRole('button',{name:'Project new-worktree',exact:true}).click();
-  const branch=page.getByRole('combobox');await branch.waitFor();await branch.fill('');await branch.click();
+  const branch=page.getByRole('combobox');await branch.waitFor();
+  // The form's field opens its list on typing, not on a click (openOnAutoFocus is off,
+  // so a same-value fill and a click on the already-focused field open nothing): type,
+  // then delete, and the list opens on the full set.
+  await branch.pressSequentially('f', { delay: 30 });
+  await branch.press('Backspace');
+  await page.locator('.app-combobox-menu').waitFor();
   await assertRowGaps(page.locator('.app-combobox-menu [role="option"]'),'extracted worktree suggestions');
   await branch.fill('fea');await branch.press('ArrowDown');await branch.press('Enter');assert.equal(await branch.inputValue(),'feature');
   await branch.press('Enter');assert.equal(await page.evaluate(()=>window.__createdBranch),'feature');

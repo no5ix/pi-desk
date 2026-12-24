@@ -33,6 +33,8 @@ Use this sequence:
 
 A test that could not run is not a passing test. If the environment blocks one check, try an alternative and state the remaining uncertainty. Never delete or weaken an assertion merely to obtain a green run.
 
+**Pre-existing failures are fixed, not reported.** A baseline classification explains a failure; it does not excuse one. Every pre-existing failure an agent meets on the checks it runs is fixed before the task is reported done: verify it reproduces on the base state, fix it in the task commit when it sits on the task surface and in its own commit when it does not, and name it in the final report. A check that cannot run at all is recorded with its exact command and exit evidence; a failure that can run is never left standing for the next agent.
+
 ## Blocked work must not stop execution
 
 When a command, tool, dependency, test, or implementation path fails:

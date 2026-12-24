@@ -13,11 +13,21 @@ import {
 } from "@/lib/task-tracker/plan";
 import { initialTaskPlanFold, taskPlanFoldStep } from "@/lib/task-tracker/fold";
 import { useElapsedSince } from "@/hooks/useElapsedSince";
+import { AppSelect } from "./AppSelect";
 import { GitCommitIcon } from "./git/git-ui";
 import { LineStats, TurnWrittenFilesList, sumLineStats } from "./TurnWrittenFiles";
 import type { WrittenFile } from "@/lib/turn-written-files";
 import { stalledForMs } from "@/lib/chat-run-stall";
 import type { AgentRunStall } from "@/hooks/useAgentSession";
+
+/** The retired manual editor offers its status choices on the shared app-menu picker
+ *  (AppSelect): the raw OS control is the shape the menu-consistency rule forbids. */
+const TASK_STATUS_OPTIONS = [
+  { value: "pending", label: "Upcoming" },
+  { value: "in_progress", label: "In progress" },
+  { value: "completed", label: "Completed" },
+  { value: "blocked", label: "Blocked" },
+] as const;
 
 /** The same chevron the turn's "Edited files" header uses: it points right folded
  *  and turns a quarter turn when the card opens, so the motion is the control's answer. */
@@ -341,12 +351,12 @@ function TaskEditor({ plan, onChange, onRemoveTask }: { plan: TaskPlan; onChange
           <Field icon={<TaskFieldIcon className="task-progress-field-icon" />}>
             <input aria-label="Task title" placeholder="Task title" value={task.title} maxLength={240} onChange={(event) => updateTask(task.id, { title: event.target.value })} />
           </Field>
-          <select aria-label="Task status" value={task.status} onChange={(event) => updateTask(task.id, { status: event.target.value as TaskStatus })}>
-            <option value="pending">Upcoming</option>
-            <option value="in_progress">In progress</option>
-            <option value="completed">Completed</option>
-            <option value="blocked">Blocked</option>
-          </select>
+          <AppSelect
+            aria-label="Task status"
+            value={task.status}
+            options={TASK_STATUS_OPTIONS}
+            onValueChange={(value) => updateTask(task.id, { status: value as TaskStatus })}
+          />
           <button type="button" className="task-progress-editor-remove" onClick={() => onRemoveTask(task.id)} aria-label="Remove task" title="Remove task"><CloseIcon /></button>
           <Field className="task-progress-editor-description" icon={<DetailFieldIcon className="task-progress-field-icon" />}>
             <input aria-label="Task description" placeholder="Optional detail" value={task.description ?? ""} maxLength={500} onChange={(event) => updateTask(task.id, { description: event.target.value })} />

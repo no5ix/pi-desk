@@ -324,7 +324,8 @@ leases is a conversation whose notices and marks are decided from "nothing runni
 
 **The extension ends a shell task at the shell's exit, and a detached build outlives it.** The
 running chip, the sidebar mark and the card are faithful mirrors of the extension's `counts`;
-when they say *completed* while an `npm test` keeps building, the extension finalized the task
+when they say *completed* while a full-suite `npm test` (CI's command, which agents never run)
+keeps building, the extension finalized the task
 because its shell exited 0 — `pi-background-tasks` captures `ownedPosixProcessGroupId` at spawn
 but does not consult it at finalization. Reading that group at close (keep the task running
 while members remain) is the extension's fix, not pi-desk's: the app has no signal that the

@@ -16,11 +16,17 @@ import { ProjectContextMenuPanel } from "@/components/ProjectContextMenu.tsx";
 const t = (key, params) => (params ? `${key}(${Object.values(params).join(",")})` : key);
 
 const ROOT = "/repo";
+// `?long=1` puts the list past the panel's cap, the shape the scrollbar question is asked
+// against: forty names, a page that must scroll.
+const LONG = new URL(window.location.href).searchParams.get("long") === "1";
+// Flat names (no slash): the panel groups branches by prefix and collapses a big group,
+// and a collapsed header is 26px, not forty rows.
+const MANY = Array.from({ length: 40 }, (_, index) => `long-list-${String(index).padStart(2, "0")}`);
 const LOADED = {
   root: ROOT,
   isGit: true,
-  branches: ["main", "fix/first-click-delayed-scroll", "fix/heading-scroll-offset"],
-  remoteBranches: ["claude/revert-readme-video-intro", "claude/github-readme-video-intro-303e64"],
+  branches: LONG ? ["main", "fix/first-click-delayed-scroll"] : ["main", "fix/first-click-delayed-scroll", "fix/heading-scroll-offset"],
+  remoteBranches: LONG ? MANY : ["claude/revert-readme-video-intro", "claude/github-readme-video-intro-303e64"],
   worktrees: [{ path: ROOT, branch: "main", isMain: true }],
   loaded: true,
 };
@@ -31,7 +37,7 @@ function Panel() {
   const [baseBranch, setBaseBranch] = useState(null);
   const menuRef = useRef(null);
   return (
-    <div style={{ padding: 12 }}>
+    <div style={{ padding: 12 }} data-long={String(LONG)} data-rows={String(LOADED.remoteBranches.length)}>
       <ProjectContextMenuPanel
         menuRef={menuRef}
         projectRoot={ROOT}
