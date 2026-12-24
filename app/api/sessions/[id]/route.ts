@@ -352,9 +352,13 @@ export async function DELETE(
     const targetPathKey = sessionPathKey(filePath);
     const dir = dirname(filePath);
     // Deleting a session also deletes every persisted or live subagent below it.
+    // The runtime's live sessions are part of the cascade's census, but a
+    // runtime that is not answering is not a reason to keep the file: the disk
+    // scan below still finds every persisted child, and the list route answers
+    // the same outage with the disk list alone.
     const sessions = mergeSessionLists(
       await listAllSessions({ force: true }),
-      await getRpcSessionInfos({ includeTransient: true }),
+      await getRpcSessionInfos({ includeTransient: true }).catch(() => []),
     );
     const childrenByParent = new Map<string, string[]>();
     for (const session of sessions) {

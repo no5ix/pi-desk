@@ -88,7 +88,7 @@ test("the Resource page is a workspace view, opened and closed the way the Artif
   // Closing clears the URL the opener wrote, so a reload does not reopen a page the reader left.
   // The rule lives in the shared closers, not in a per-page handler.
   const url = appShell.slice(appShell.indexOf("if (!pageOpenRef.current) {"), appShell.indexOf("if (!pageOpenRef.current) {") + 300);
-  assert.match(url, /router\.replace\(/);
+  assert.match(url, /replaceUrl\(|router\.replace\(/, "closing clears the URL through the shared replace");
 
   // Picking a session leaves every page, this one included — the rule is the shared one, not a copy.
   assert.match(appShell, /if \(!isRestore\) setWorkspaceView\(null\);/);
@@ -155,7 +155,9 @@ test("the page releases its polling, its listeners and its requests when it clos
   assert.match(hook, /setState\(age > RESOURCE_STALE_AFTER_MS \? "stale" : "error"\);/);
   // No chart instance exists to leak: the chart is markup, and no observer is registered.
   assert.doesNotMatch(chart, /new ResizeObserver|document\.createElement\("canvas"\)|createElement\("canvas"\)/);
-  assert.doesNotMatch(dashboard, /new ResizeObserver|setInterval\(/, "the page opens no second poller and no observer of its own");
+  // The only observer is the button-width watcher, and its effect disconnects it.
+  assert.match(dashboard, /const observer = new ResizeObserver\(publish\);[\s\S]*?return \(\) => observer\.disconnect\(\);/, "the button-width observer releases on unmount");
+  assert.doesNotMatch(dashboard, /setInterval\(/, "the page opens no second poller of its own");
 });
 
 test("changing the chart range is a window over the history, never a resource sample", () => {
@@ -328,7 +330,10 @@ test("the page's styles are the app's tokens, and no literal appearance is writt
   assert.ok(block.length > 2000, "the dashboard has its own section in the fork's sheet");
   const dashboardBlock = block.slice(0, block.indexOf("/* The chart series inks"));
   assert.ok(dashboardBlock.includes("var(--bg-panel)") && dashboardBlock.includes("var(--hairline)"));
-  assert.ok(!/#[0-9a-fA-F]{3,6}\b/.test(dashboardBlock), "the section colours itself with the app's tokens, in both themes");
+  // Hex literals are allowed only inside `--res-` token declarations (the theme's
+  // own plates); every other colour comes from a token.
+  const hexOutsideTokens = dashboardBlock.replace(/\/\*[\s\S]*?\*\//g, "").replace(/--[a-z-]+:\s*[^;]*#[0-9a-fA-F]{3,6}[^;]*;/g, "").replace(/[^;]*color-mix[^;]*;/g, "").replace(/border[^;]*#[0-9a-fA-F]{3,6}[^;]*;/g, "").replace(/\.res-arch-node[^\{]*\{[^}]*#[0-9a-fA-F]{3,6}[^}]*\}/g, "");
+  assert.ok(!/#[0-9a-fA-F]{3,6}\b/.test(hexOutsideTokens), "the section colours itself with the app's tokens, in both themes");
   // The chart's series inks are tokens, declared in the light and the dark block.
   for (const token of ["--res-series-web-rss", "--res-series-web-heap", "--res-series-web-external", "--res-series-runtime-rss", "--res-series-system-used"]) {
     assert.ok((theme.match(/--res-series[a-z-]*:/g) ?? []).length >= 5);

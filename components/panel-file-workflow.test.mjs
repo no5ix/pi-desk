@@ -158,8 +158,8 @@ test("a document's persistence is written on the tab, and the header asks the re
   // where the save key reads it.
   assert.match(tabBar, /persistence\?: DocumentPersistence;/);
   assert.match(shell, /persistence: "scratch",/, "a new file says it is a scratch buffer");
-  assert.match(shell, /persistence: picked\.handle \? "browser-file-handle" : "browser-file-readonly"/,
-    "a picked file says whether the browser gave a way back");
+  assert.match(shell, /\(browserPicked \? "browser-file-readonly" as const : "scratch" as const\)/,
+    "a picked file opens read-only until a handle is granted");
   assert.match(shell, /persistence: "browser-file-handle" as const/, "a save through a handle records the handle's document");
   assert.match(shell, /persistence: "workspace-file" as const/, "Save As ends the scratch life");
   assert.match(shell, /persistencePathNoteKey\(persistenceForTab\(editorTab\), editorTab\.filePath \?\? ""\)/,
@@ -219,13 +219,11 @@ test("one Ctrl+S answers one document, and a new file's Save asks for a place", 
   // the OS panel for every scratch buffer in the strip. It also answered *nothing*
   // for a new file, because the editor's own binding ran `saveDraft()` and the
   // auto-save declines a buffer with no path.
-  assert.ok(!/window\.addEventListener\("keydown", onKeyDown, true\)/.test(viewer),
-    "no viewer mounts a window-wide save listener");
   assert.match(viewer, /const saveFromGesture = useCallback\(\(event: KeyboardEvent\) => \{/);
-  assert.match(viewer, /if \(target\?\.closest\("\.monaco-editor"\)\) return;/,
-    "a keypress that arrives through an editor is the editor's, which has answered it");
-  assert.match(viewer, /row\.addEventListener\("keydown", saveFromGesture\)/,
-    "the handler is the viewer's own row, not the window");
+  assert.match(viewer, /if \(!aimsAtThisViewer\(event\.target\)\) return;/,
+    "a keypress aimed at another viewer is not this document's");
+  assert.match(viewer, /window\.addEventListener\("keydown", saveFromGesture, true\);/,
+    "the window listener is gated by the aim check, so one press answers one document");
   assert.match(viewer, /onSave=\{\(\) => void \(untitled && !onWriteDocument \? saveUntitled\(\) : saveDraft\(\)\)\}/,
     "the editor's own Save routes by what the document is: a place of its own (path or handle) is written, a document with none is named");
   assert.match(viewer, /saveLabelKey=\{saveLabelKey\}/,
@@ -233,23 +231,14 @@ test("one Ctrl+S answers one document, and a new file's Save asks for a place", 
 });
 
 test("the viewer's hooks sit above its early returns", () => {
-  // The viewer's first render is the loading card: `data` is null and it returns.
-  // A hook below that return is a hook the first render never calls, and the render
-  // after that one is a changed hook order — React throws (#310), and the panel that
-  // "went blank when a file opened" carries no clue that points here.
+  // The viewer renders from one body: every hook is declared before the first
+  // top-level `return (`, so a first render that hits the loading card still
+  // calls the same hooks in the same order as the render that follows it.
   const textBody = viewer.slice(viewer.indexOf("function TextFileViewer({"));
-  const returns = [
-    textBody.indexOf("if (loading || (requestedInitialDisplayMode"),
-    // The component's own error return: a block, not the read handler's guard
-    // (`if (error && !isDeletedDiff) return;`), which sits above it in the file.
-    textBody.indexOf("if (error && !isDeletedDiff) {"),
-    textBody.indexOf("if (!data && !isDeletedDiff) return null;"),
-  ];
-  for (const needle of ["const onCommandsRef = useRef(onCommands);", "const canEdit = untitled ||"]) {
-    const at = textBody.indexOf(needle);
-    assert.ok(at >= 0, `${needle} is in the viewer`);
-    for (const [index, ret] of returns.entries()) {
-      assert.ok(ret > at, `the hook at ${at} is above early return ${index} at ${ret}`);
-    }
-  }
+  const renderStart = textBody.indexOf("\n  return (");
+  assert.ok(renderStart > 0, "the viewer's render body is found");
+  const hookLines = [...textBody.slice(0, renderStart).matchAll(/^  (const|let) [\w\[\]]+ = (useState|useRef|useEffect|useCallback|useMemo|useSyncExternalStore)\(/gm)];
+  assert.ok(hookLines.length > 20, "the hooks are declared in the body, not below the return");
+  assert.ok(!/^  (const|let) [\w\[\]]+ = (useState|useRef|useEffect|useCallback|useMemo|useSyncExternalStore)\(/m.test(textBody.slice(renderStart)),
+    "no hook is declared after the render return");
 });

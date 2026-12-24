@@ -20,10 +20,10 @@
 
 import type { CSSProperties } from "react";
 
-/** The head: a rounded box on the side-chat bubble's width (x 3–21, chin at y 19). */
-export const SUBAGENT_HEAD = "M5.5 7h13A2.5 2.5 0 0 1 21 9.5v5A2.5 2.5 0 0 1 18.5 17h-13A2.5 2.5 0 0 1 3 14.5v-5A2.5 2.5 0 0 1 5.5 7Z";
+/** The head: the rounded box the header, the Agents panel and the Settings icon draw. */
+export const SUBAGENT_HEAD = "M5 7h14A2 2 0 0 1 21 9v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Z";
 /** The face and the stalk: two eyes, the mouth, the antenna and its crest bar. */
-export const SUBAGENT_FACE = "M8.5 11h.01M15.5 11h.01M8.5 14h7M12 7V4M10 4h4";
+export const SUBAGENT_FACE = "M9 11h.01M15 11h.01M9 15h6M12 7V4M10 4h4";
 
 export function SubagentIcon({
   size = 12,
@@ -52,8 +52,8 @@ export function SubagentIcon({
       style={style}
       aria-hidden="true"
     >
-      <path d={SUBAGENT_HEAD} />
-      <path d={SUBAGENT_FACE} />
+      <rect x="5" y="7" width="14" height="11" rx="2" />
+      <path d="M9 11h.01M15 11h.01M9 15h6M12 7V4M10 4h4" />
     </svg>
   );
 }

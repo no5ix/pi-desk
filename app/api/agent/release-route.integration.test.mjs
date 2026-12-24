@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { createJiti } from "jiti";
+import { withRuntimeHost } from "../../../runtime/host-harness.mjs";
 
 const jiti = createJiti(import.meta.url, {
   alias: { "@": process.cwd() },
@@ -16,15 +17,15 @@ const MINUTE = 60_000;
 // server learns about the *leaving* only from POST /api/agent/[id]/release.
 // Without it, switching from a 100 MB transcript to another session leaves the
 // first one loaded for a full idle timeout, and a few switches fill the heap.
+// The route reaches the wrapper through the runtime client, so the test boots
+// the runtime's host in this process and starts the session through the client.
 test("leaving a session shortens its countdown to the release grace, and a return restores it", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "pi-web-agent-release-"));
   const previousDir = process.env.PI_CODING_AGENT_DIR;
   const previousTimeout = process.env.PI_WEB_IDLE_TIMEOUT_MS;
   process.env.PI_CODING_AGENT_DIR = dir;
   delete process.env.PI_WEB_IDLE_TIMEOUT_MS;
-  let session;
   t.after(async () => {
-    await session?.shutdown();
     if (previousDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
     else process.env.PI_CODING_AGENT_DIR = previousDir;
     if (previousTimeout === undefined) delete process.env.PI_WEB_IDLE_TIMEOUT_MS;
@@ -35,12 +36,16 @@ test("leaving a session shortens its countdown to the release grace, and a retur
   await mkdir(cwd);
   await writeFile(join(dir, "settings.json"), "{}");
 
-  const { getRpcSession, startRpcSession, SESSION_IDLE_TIMEOUT_MS, resolveReleaseGraceMs } =
-    await jiti.import("../../../lib/rpc-manager.ts");
+  const runtime = await withRuntimeHost(t, { agentDir: dir });
+  const { startRpcSession } = await jiti.import("../../../lib/runtime-client.ts");
+  const { getRpcSession, SESSION_IDLE_TIMEOUT_MS, resolveReleaseGraceMs } = await jiti.import("../../../lib/rpc-manager.ts");
   const { POST } = await jiti.import("./[id]/release/route.ts");
+  const { POST: renewPost } = await jiti.import("./[id]/lease/route.ts");
   const started = await startRpcSession("__new__agent-release", "", cwd, {});
-  session = started.session;
   const id = started.realSessionId;
+  const session = getRpcSession(id);
+  assert.ok(session, "the host started a wrapper for the session");
+  t.after(async () => { await session.shutdown().catch(() => undefined); });
 
   let now = Date.now();
   t.mock.method(Date, "now", () => now);
@@ -53,12 +58,21 @@ test("leaving a session shortens its countdown to the release grace, and a retur
     return { status: response.status, body: await response.json() };
   };
   const renew = async (sessionId) => {
-    const { POST: renewPost } = await jiti.import("./[id]/lease/route.ts");
     const response = await renewPost(
       new Request(`http://localhost/api/agent/${encodeURIComponent(sessionId)}/lease`, { method: "POST" }),
       { params: Promise.resolve({ id: sessionId }) },
     );
     return response.json();
+  };
+  // A release or renewal travels the runtime client as a fire-and-forget
+  // request, so the countdown lands a tick after the route answers: wait for it.
+  const untilIdle = async (expected) => {
+    for (let i = 0; i < 200; i += 1) {
+      const current = idle();
+      if (current.lastResetAt === expected.lastResetAt && current.nextCheckAt === expected.nextCheckAt) return current;
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    return idle();
   };
 
   const graceMs = resolveReleaseGraceMs();
@@ -70,7 +84,7 @@ test("leaving a session shortens its countdown to the release grace, and a retur
   assert.equal(released.status, 200);
   assert.deepEqual(released.body, { success: true, released: true, running: false });
   assert.deepEqual(
-    { lastResetAt: idle().lastResetAt, nextCheckAt: idle().nextCheckAt },
+    { lastResetAt: (await untilIdle({ lastResetAt: now, nextCheckAt: now + graceMs })).lastResetAt, nextCheckAt: idle().nextCheckAt },
     { lastResetAt: now, nextCheckAt: now + graceMs },
     "the transcript is released seconds after the page left, not ten minutes",
   );
@@ -80,7 +94,7 @@ test("leaving a session shortens its countdown to the release grace, and a retur
   now += 1_000;
   await renew(id);
   assert.deepEqual(
-    { lastResetAt: idle().lastResetAt, nextCheckAt: idle().nextCheckAt },
+    { lastResetAt: (await untilIdle({ lastResetAt: now, nextCheckAt: now + SESSION_IDLE_TIMEOUT_MS })).lastResetAt, nextCheckAt: idle().nextCheckAt },
     { lastResetAt: now, nextCheckAt: now + SESSION_IDLE_TIMEOUT_MS },
   );
 
@@ -95,9 +109,7 @@ test("a release with an event stream attached is not a release: another page is 
   const dir = await mkdtemp(join(tmpdir(), "pi-web-agent-release-watched-"));
   const previousDir = process.env.PI_CODING_AGENT_DIR;
   process.env.PI_CODING_AGENT_DIR = dir;
-  let session;
   t.after(async () => {
-    await session?.shutdown();
     if (previousDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
     else process.env.PI_CODING_AGENT_DIR = previousDir;
     await rm(dir, { recursive: true, force: true });
@@ -106,7 +118,9 @@ test("a release with an event stream attached is not a release: another page is 
   await mkdir(cwd);
   await writeFile(join(dir, "settings.json"), "{}");
 
-  const { startRpcSession, SESSION_IDLE_TIMEOUT_MS } = await jiti.import("../../../lib/rpc-manager.ts");
+  await withRuntimeHost(t, { agentDir: dir });
+  const { startRpcSession, openRuntimeEventStream } = await jiti.import("../../../lib/runtime-client.ts");
+  const { getRpcSession, SESSION_IDLE_TIMEOUT_MS } = await jiti.import("../../../lib/rpc-manager.ts");
   const { POST } = await jiti.import("./[id]/release/route.ts");
   // The idle deadline is the wrapper's own creation deadline (`idleLastResetAt + timeout`),
   // so the clock is armed before the session starts: a start that lands in the millisecond
@@ -114,10 +128,16 @@ test("a release with an event stream attached is not a release: another page is 
   const now = Date.now();
   t.mock.method(Date, "now", () => now);
   const started = await startRpcSession("__new__agent-release-watched", "", cwd, {});
-  session = started.session;
   const id = started.realSessionId;
-  const unsubscribe = session.onEvent(() => {});
-  t.after(() => unsubscribe());
+  const session = getRpcSession(id);
+  assert.ok(session, "the host started a wrapper for the session");
+  t.after(async () => { await session.shutdown().catch(() => undefined); });
+  // A page watching is a counted browser stream, which is what the client's
+  // stream count reads: the subscribe round trip alone does not count.
+  const watching = await openRuntimeEventStream(id);
+  assert.ok(watching, "the event stream opened");
+  const releaseStream = watching.addStream();
+  t.after(() => releaseStream());
 
   const response = await POST(
     new Request(`http://localhost/api/agent/${encodeURIComponent(id)}/release`, { method: "POST" }),

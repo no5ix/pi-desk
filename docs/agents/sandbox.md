@@ -221,33 +221,31 @@ the session can neither read nor write, and applied with `sandbox-exec -f`.
 (`lib/rpc-manager.ts`): with `mode: off` no executor is registered and the session
 runs with the runtime's normal permissions.
 
-- **Immutable context** (`lib/sandbox/session-context.mjs`): the canonicalized
-  workspace, Settings `writableRoots` / `denyRead`, a private temp dir
-  `/tmp/pi/sessions/<id>` (0700, owner-checked, the process `TMPDIR`), write denials
-  for every **foreign** session root (granted roots re-denied last — defense in depth
-  for a foreign workspace nested inside an allowed root), a write-only denial for the
-  shared `~/.pi/agent/sessions` tree, and the project deny set. SBPL is deny-priority
-  for file operations, so allowances never override these denials.
-- **Tool relay** (`lib/sandbox/session-tools.ts`): `read`, `write`, `edit`, `grep`,
-  `find`, `ls` are pi's own tool definitions whose execution moves whole-call to the
-  owning session's executor over the NDJSON RPC of `lib/sandbox/session-protocol.mjs`;
-  the implementation graph is vendored into `lib/sandbox/vendor/session-tools.bundle.mjs`
-  by `scripts/build-session-tools.mjs` (run `npm run session-tools` after an SDK bump).
-  `bash` keeps pi's implementation and the project-command environment in the runtime
-  and delegates only the spawn, which lands inside the same session profile.
-- **Fail closed**: a missing, dead, or unregistered executor fails the tool call; there
-  is never an unsandboxed local fallback, and no model-supplied session id, root,
-  profile or temp path is trusted.
-- **Background-task readiness**: the bundled task extension loads inline per session
-  with its spawn bound to the owning session's capability
-  (`createSessionScopedBackgroundTasksExtension`). The capability is resolved **on the
-  spawn and awaited** (`resolveSessionTaskSpawnCapability`): a not-ready executor —
-  still launching from the eager session-start launch, retired by a newly registered
-  overlapping root, or dead with its lease — is relaunched and the spawn waits for it;
-  only a genuine launch failure refuses the task. With the policy off the task child is
-  a plain runtime child (coordinate-stripped env). Pinned by the launch-stability cases
-  in `lib/sandbox/session-executor-registry.test.mjs` and the capability cases in
-  `lib/background-tasks/extension.test.mjs`.
+- **Immutable context** (`lib/sandbox/session-context.mjs`): the canonicalized workspace,
+  Settings `writableRoots` / `denyRead`, a private temp dir `/tmp/pi/sessions/<id>` (0700,
+  owner-checked, the process `TMPDIR`), write denials for every **foreign** session root
+  (the base child profile allows no project roots; the session layer grants only the owning
+  session's roots and re-denies foreign roots last — defense in depth for a foreign workspace
+  nested inside an allowed root — while reads remain open by design). A foreign root that
+  **encloses** one of the session's own roots (Session B's workspace inside Session A's) is denied
+  *before* the allowances instead, because last-match-wins would otherwise let the parent's denial
+  swallow that root and leave the inner session unable to write its own workspace; both directions
+  are pinned by `lib/sandbox/session-context.test.mjs` and `lib/sandbox/nested-workspace.test.mjs`),
+  a write-only denial for the
+  shared `~/.pi/agent/sessions` tree (SDK persistence stays readable but executor writes are
+  blocked), and the project deny set. Reads across workspaces and session temp directories remain
+  open; only built-in credential protections and explicit Settings `denyRead` entries block reads.
+  SBPL is deny-priority for file operations, so allowances never override these denials.
+- **Tool relay** (`lib/sandbox/session-tools.ts`): `read`, `write`, `edit`, `grep`, `find`,
+  `ls` are pi's own tool definitions whose execution moves whole-call to the owning session's
+  executor over the NDJSON RPC of `lib/sandbox/session-protocol.mjs`; the implementation graph
+  is vendored into `lib/sandbox/vendor/session-tools.bundle.mjs` by
+  `scripts/build-session-tools.mjs` (run `npm run session-tools` after an SDK bump). `bash`
+  keeps pi's implementation and the project-command environment in the runtime and delegates
+  only the spawn, which lands inside the same session profile.
+- **Fail closed**: a missing, dead, or unregistered executor fails the tool call; there is
+  never an unsandboxed local fallback, and no model-supplied session id, root, profile or
+  temp path is trusted.
 - **Ownership**: a worker session owns its executor; subagents — **including nested
   subagents** — and the supervisor evaluator resolve to their **root worker** session
   and share its OS permissions. The host writes the resolved root into the subagent

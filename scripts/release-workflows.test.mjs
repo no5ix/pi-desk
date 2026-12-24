@@ -1,3 +1,6 @@
+import { scrubGitShimFromPath } from "./test-git.mjs";
+scrubGitShimFromPath();
+
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";

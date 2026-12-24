@@ -1495,6 +1495,20 @@ export function listBackgroundTasksRunning(): BgRunningMirror["sessions"] {
   return state().bgRunning.sessions;
 }
 
+/**
+ * Test seam, production-inert: replace the background-tasks running mirror the
+ * way a runtime `background_tasks_changed` frame would, and notify the same
+ * listeners. Suites that drive the routes through this file need a way to seed
+ * the mirror the runtime owns; nothing in the app calls this.
+ */
+export function setBackgroundTasksRunningForTests(sessions: BgRunningMirror["sessions"]): void {
+  const current = state();
+  current.bgRunning = { sessions };
+  for (const listener of [...current.bgRunningListeners]) {
+    try { listener(current.bgRunning.sessions); } catch { /* a page stream ended */ }
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Scheduled tasks
 //

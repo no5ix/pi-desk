@@ -21,7 +21,7 @@ const theme = fs.readFileSync("app/native-theme.css", "utf8");
 
 await test("Edit is a display mode, offered only for a text file that is not binary", () => {
   assert.match(state, /export type FileViewerDisplayMode = "source" \| "preview" \| "diff" \| "edit"/);
-  assert.match(viewer, /edit: "Edit",/, "the mode switch names it");
+  assert.match(viewer, /DISPLAY_MODE_LABEL_KEYS[\s\S]*?edit: "i18n\.edit"/, "the mode switch names it");
   // The extension rule is for a file; a temp file has no path, so no extension
   // can qualify it — and refusing to edit an empty `Untitled-1` is the bug.
   // A comparison is a reading view: a tab labelled `a ↔ b` that offered Edit opened a
@@ -65,7 +65,7 @@ await test("the save is a PUT to the file API, against the disk time the file wa
   // `baseMtime` rides along for a server that has not learned the rule, in the rounded
   // `stat.mtime` shape that rule keeps working.
   assert.match(viewer,
-    /body: JSON\.stringify\(\{[\s\S]*?content: buffer,[\s\S]*?baseVersion: base\?\.version \?\? undefined,[\s\S]*?baseMtime:[\s\S]*?allowOverwrite: overwrite,[\s\S]*?\}\)/,
+    /body: JSON\.stringify\(\{[\s\S]*?content,[\s\S]*?baseVersion: base\?\.version \?\? undefined,[\s\S]*?baseMtime: base && base\.mtimeMs > 0[\s\S]*?allowOverwrite: overwrite,[\s\S]*?\}\)/,
     "the write carries the buffer, the version it was read at, the legacy time, and the explicit overwrite");
   // A save states the disk's new content before the draft is cleared. Clearing
   // the draft first gave the editor one render in which its value was the older
@@ -83,7 +83,7 @@ await test("the save is a PUT to the file API, against the disk time the file wa
   // is the stale read that used to become the base of the next save (the false conflict).
   // A server whose answer carries no version cannot re-base the machine, so that one read
   // is taken as authoritative.
-  assert.match(viewer, /void fetchContent\(filePath, \{ authoritative: !settledBase\?\.version \}\);/,
+  assert.match(viewer, /void fetchContent\(filePath, \{[\s\S]*?diskIsUnversioned: !settledBase\?\.version/,
     "the buffer is re-read after a save, and the read cannot move the base backwards");
 });
 
@@ -122,7 +122,7 @@ await test("Cmd and Ctrl+S save while the file is open in the editor", async () 
 });
 
 await test("a change on disk never overwrites what the user typed", () => {
-  assert.match(viewer, /if \(draftRef\.current !== null\) \{\s*setExternalChange\(true\);\s*return;\s*\}/);
+  assert.match(viewer, /if \(draftRef\.current !== null\) \{[\s\S]*?setExternalChange\(true\);[\s\S]*?return;/);
   assert.match(viewer, /t\("files\.editorExternalChange"\)/);
   assert.match(viewer, /t\("files\.editorReload"\)/, "the reload is offered, not applied");
   // A save over a change the watcher saw is the user's explicit choice.

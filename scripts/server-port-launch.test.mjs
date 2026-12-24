@@ -40,6 +40,15 @@ const LAUNCHER_FILES = [
   // Node's ESM resolver - `Cannot find module …/bin/runtime.mjs` - which is exactly the loader stack
   // the "no installed dependencies" test exists to catch, arriving for the wrong reason.
   "bin/runtime.mjs",
+  "bin/runtime-log.js",
+  // The runtime supervisor's sandbox import closure, walked by relative import:
+  // leave one out and the fixture dies in the loader for the wrong reason.
+  "lib/sandbox/launch.mjs",
+  "lib/sandbox/core.mjs",
+  "lib/sandbox/seatbelt.mjs",
+  "lib/sandbox/child-launch-client.mjs",
+  "lib/sandbox/session-executor-registry.mjs",
+  "lib/sandbox/session-protocol.mjs",
   // Every launcher requires the Next-log helper at module scope (bin/server-log.js): the
   // child's stdio plan, the tee, the rotation. Same rule as bin/runtime.mjs above - leave it
   // out and every launcher test dies in the loader for the wrong reason.
@@ -99,8 +108,10 @@ function npm(dir, script, spelling) {
 }
 
 function nextArgv(result) {
-  const line = result.stdout.split("\n").find((text) => text.startsWith("NEXT_ARGV="));
-  return line ? JSON.parse(line.slice("NEXT_ARGV=".length)) : undefined;
+  // The launcher prefixes Next's lines with a timestamp and an [INFO] tag, so
+  // NEXT_ARGV= no longer opens its line.
+  const line = result.stdout.split("\n").find((text) => text.includes("NEXT_ARGV="));
+  return line ? JSON.parse(line.slice(line.indexOf("NEXT_ARGV=") + "NEXT_ARGV=".length)) : undefined;
 }
 
 function portFlags(argv) {

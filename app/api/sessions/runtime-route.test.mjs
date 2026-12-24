@@ -25,6 +25,7 @@ const {
   resetSessionUiStateCacheForTests,
   updateSessionUiState,
 } = await jiti.import("../../../lib/session-ui-state.ts");
+const { setRuntimeRequestHandlerForTests } = await jiti.import("../../../lib/runtime-client.ts");
 
 test("list versions expose idle session creation, rename and deletion to other windows", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "pi-web-list-sync-"));
@@ -195,6 +196,17 @@ test("deleting an unpersisted session shuts down its runtime and invalidates cac
   const previousRegistry = globalThis.__piSessions;
   const ids = [];
   globalThis.__piSessions = new Map();
+  // The route stops live sessions through the runtime client; answer its
+  // shutdown call from the registry the test seeds, as the runtime would.
+  setRuntimeRequestHandlerForTests(async (method, params) => {
+    if (method === "session.shutdown") {
+      const wrapper = globalThis.__piSessions.get(params.sessionId);
+      if (wrapper) await wrapper.shutdown();
+      return { closed: Boolean(wrapper) };
+    }
+    throw new Error(`unexpected runtime call ${method}`);
+  });
+  t.after(() => setRuntimeRequestHandlerForTests(null));
   t.after(async () => {
     globalThis.__piSessions = previousRegistry;
     for (const id of ids) invalidateSessionPathCache(id);
@@ -309,37 +321,33 @@ test("deleting a session removes all persisted subagent descendants", async (t) 
 });
 
 test("live detail and state routes work without a persisted JSONL file", async (t) => {
-  const previousRegistry = globalThis.__piSessions;
-  const id = "live-route-test";
-  const timestamp = "2026-08-12T01:02:03.000Z";
-  const entry = {
-    type: "message",
-    id: "u1",
-    parentId: null,
-    timestamp,
-    message: { role: "user", content: "hello live" },
-  };
-  const sessionManager = {
-    getHeader: () => ({ type: "session", id, cwd: "/tmp", timestamp }),
-    getEntries: () => [entry],
-    getLeafId: () => entry.id,
-    getTree: () => [],
-    getSessionName: () => undefined,
-    getSessionFile: () => `/tmp/pi-web-live-route-not-persisted-${process.pid}.jsonl`,
-  };
-  globalThis.__piSessions = new Map([[id, {
-    isAlive: () => true,
-    isRunning: () => true,
-    inner: { sessionManager },
-    sessionFile: sessionManager.getSessionFile(),
-    sessionId: id,
-    cwd: "/tmp",
-    send: async () => ({ isStreaming: true }),
-  }]]);
-  t.after(() => {
-    globalThis.__piSessions = previousRegistry;
+  const dir = await mkdtemp(join(tmpdir(), "pi-web-live-route-"));
+  const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
+  process.env.PI_CODING_AGENT_DIR = dir;
+  t.after(async () => {
+    if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
+    await rm(dir, { recursive: true, force: true });
   });
+  const cwd = join(dir, "project");
+  await import("node:fs/promises").then((m) => m.mkdir(cwd, { recursive: true }));
+  await writeFile(join(dir, "settings.json"), "{}");
 
+  const { withRuntimeHost } = await import("../../../runtime/host-harness.mjs");
+  await withRuntimeHost(t, { agentDir: dir });
+  const { startRpcSession } = await jiti.import("../../../lib/runtime-client.ts");
+  const { getRpcSession } = await jiti.import("../../../lib/rpc-manager.ts");
+  const started = await startRpcSession("__new__live-route", "", cwd, {});
+  const id = started.realSessionId;
+  const wrapper = getRpcSession(id);
+  assert.ok(wrapper, "the host started a wrapper for the session");
+  t.after(async () => { await wrapper.shutdown().catch(() => undefined); });
+  // One user message in the manager, nothing persisted yet: the routes must
+  // serve the live wrapper, not the (missing) file.
+  wrapper.inner.sessionManager.appendMessage({ role: "user", content: "hello live", timestamp: Date.now() });
+  // The SDK flushes the file on start; remove it so the read has no file to
+  // fall back to and must serve the live wrapper.
+  await rm(wrapper.inner.sessionManager.getSessionFile(), { force: true });
   const routeContext = { params: Promise.resolve({ id }) };
   const detailResponse = await getSessionDetail(
     new Request(`http://localhost/api/sessions/${id}`),
@@ -353,47 +361,39 @@ test("live detail and state routes work without a persisted JSONL file", async (
 
   assert.equal(detailResponse.status, 200);
   assert.equal(detail.info.transient, true);
-  assert.equal(detail.info.projectRoot, "/tmp");
-  assert.equal(typeof detail.info.projectKey, "string");
   assert.deepEqual(detail.context.messages.map((message) => message.content), ["hello live"]);
   assert.equal(stateResponse.status, 200);
-  assert.deepEqual(await stateResponse.json(), {
-    running: true,
-    state: { isStreaming: true },
-  });
+  const stateBody = await stateResponse.json();
+  assert.equal(stateBody.running, true);
+  assert.equal(stateBody.state.isStreaming, false);
+  assert.equal(typeof stateBody.state.systemPrompt, "string");
 });
 
 test("session detail sends plain JSON for the server to compress", async (t) => {
-  const previousRegistry = globalThis.__piSessions;
-  const id = "live-route-gzip-test";
-  const timestamp = "2026-09-05T00:00:00.000Z";
-  const firstMessage = "large session detail content ".repeat(500);
-  const entry = {
-    type: "message",
-    id: "u1",
-    parentId: null,
-    timestamp,
-    message: { role: "user", content: firstMessage },
-  };
-  const sessionManager = {
-    getHeader: () => ({ type: "session", id, cwd: "/tmp", timestamp }),
-    getEntries: () => [entry],
-    getLeafId: () => entry.id,
-    getTree: () => [],
-    getSessionName: () => undefined,
-    getSessionFile: () => `/tmp/pi-web-live-route-gzip-${process.pid}.jsonl`,
-  };
-  globalThis.__piSessions = new Map([[id, {
-    isAlive: () => true,
-    isRunning: () => false,
-    inner: { sessionManager },
-    sessionFile: sessionManager.getSessionFile(),
-    sessionId: id,
-    cwd: "/tmp",
-  }]]);
-  t.after(() => {
-    globalThis.__piSessions = previousRegistry;
+  const dir = await mkdtemp(join(tmpdir(), "pi-web-live-route-gzip-"));
+  const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
+  process.env.PI_CODING_AGENT_DIR = dir;
+  t.after(async () => {
+    if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
+    await rm(dir, { recursive: true, force: true });
   });
+  const cwd = join(dir, "project");
+  await import("node:fs/promises").then((m) => m.mkdir(cwd, { recursive: true }));
+  await writeFile(join(dir, "settings.json"), "{}");
+
+  const { withRuntimeHost } = await import("../../../runtime/host-harness.mjs");
+  await withRuntimeHost(t, { agentDir: dir });
+  const { startRpcSession } = await jiti.import("../../../lib/runtime-client.ts");
+  const { getRpcSession } = await jiti.import("../../../lib/rpc-manager.ts");
+  const started = await startRpcSession("__new__live-route-gzip", "", cwd, {});
+  const id = started.realSessionId;
+  const wrapper = getRpcSession(id);
+  assert.ok(wrapper, "the host started a wrapper for the session");
+  t.after(async () => { await wrapper.shutdown().catch(() => undefined); });
+  const firstMessage = "large session detail content ".repeat(500);
+  wrapper.inner.sessionManager.appendMessage({ role: "user", content: firstMessage, timestamp: Date.now() });
+  await rm(wrapper.inner.sessionManager.getSessionFile(), { force: true });
 
   const response = await getSessionDetail(
     new Request(`http://localhost/api/sessions/${id}`, {

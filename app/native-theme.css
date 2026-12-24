@@ -13551,12 +13551,17 @@ html.dark .scheduled-back {
   outline-offset: 2px;
 }
 
+/* Muted accent tint, not the raw --accent: the token is pale in dark
+   themes and deep in light ones, so a full-strength fill reads too bright
+   on dark pages and too dark on light ones. Mixed over the panel surface
+   it stays mid-tone in both, with --text legible on the tint. */
 .scheduled-button--primary {
-  background: var(--accent);
-  color: var(--accent-contrast);
+  background: color-mix(in srgb, var(--accent) 22%, var(--bg-panel));
+  color: var(--text);
 }
 
-.scheduled-button--primary:hover:not(:disabled) { background: var(--accent-hover); }
+.scheduled-button--primary:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 32%, var(--bg-panel)); }
+.scheduled-button--primary:active:not(:disabled) { background: color-mix(in srgb, var(--accent) 38%, var(--bg-panel)); }
 
 .scheduled-button--danger { color: var(--danger); }
 
@@ -28098,6 +28103,7 @@ button.workspace-search-file-head:hover {
    ========================================================================== */
 
 .res-view {
+  --res-arch-total-bg: #dfdfe0;
   position: absolute;
   inset: 0;
   z-index: var(--z-sticky);
@@ -28198,6 +28204,8 @@ button.workspace-search-file-head:hover {
    The press step is the same plate lit, derived from the one hex, so the group has a single
    colour in every theme. `--bg-hover`/`--bg-selected` are translucent overlays, so on the dark
    plate they cannot be the press: they would replace the fill with the page under it. */
+html.dark .res-view { --res-arch-total-bg: #333335; }
+
 html.dark .res-range-select,
 html.dark .res-button {
   --res-control-bg: #313131;
@@ -28668,17 +28676,17 @@ html.dark .res-button {
   padding: 8px 10px;
   border: none;
   border-radius: var(--radius-sm);
-  background: #e7e7e8;
+  background: var(--res-control-bg);
   color: var(--text);
   font: inherit;
   box-sizing: border-box;
 }
 button.res-arch-node:disabled { cursor: default; }
-button.res-arch-node:not(:disabled):hover { background: color-mix(in srgb, #e7e7e8 88%, #000); }
+button.res-arch-node:not(:disabled):hover { background: color-mix(in srgb, var(--res-control-bg) 88%, #000); }
 button.res-arch-node:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .res-arch-node.is-selected { background: #dfdfe0; }
 .res-arch-node--missing { border: var(--hairline) dashed var(--border); background: transparent; }
-.res-arch-node--browser { background: #e7e7e8; border: var(--hairline) dashed var(--border); }
+.res-arch-node--browser { background: var(--res-control-bg); border: var(--hairline) dashed var(--border); }
 .res-arch-node-head { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }
 .res-arch-node-title { font-size: var(--fs-body); font-weight: var(--fw-semibold); }
 .res-arch-node-pid { font-family: var(--font-mono); font-size: 10px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
@@ -28748,7 +28756,7 @@ button.res-arch-node:focus-visible { outline: 2px solid var(--focus-ring); outli
   padding: 2px 6px;
 }
 
-.res-arch-detail { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border-radius: var(--radius-sm); background: #e7e7e8; }
+.res-arch-detail { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border-radius: var(--radius-sm); background: var(--res-control-bg); }
 .res-arch-detail-title { font-size: var(--fs-caption); font-weight: var(--fw-semibold); color: var(--text-muted); }
 .res-arch-detail-rows { display: flex; flex-wrap: wrap; gap: 4px 16px; font-family: var(--font-mono); font-size: 11px; font-variant-numeric: tabular-nums; word-break: break-all; }
 .res-arch-detail-rows b { color: var(--text-dim); font-weight: 400; margin-right: 5px; }
@@ -28782,13 +28790,13 @@ button.res-arch-node:focus-visible { outline: 2px solid var(--focus-ring); outli
 
 .res-arch-totals { display: flex; flex-direction: column; gap: 8px; }
 .res-arch-totals-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 6px; }
-.res-arch-total { display: flex; flex-direction: column; gap: 2px; padding: 6px 8px; border-radius: var(--radius-sm); background: #e7e7e8; }
+.res-arch-total { display: flex; flex-direction: column; gap: 2px; padding: 6px 8px; border-radius: var(--radius-sm); background: var(--res-control-bg); }
 .res-arch-total b { font-size: var(--fs-caption); font-weight: var(--fw-normal); color: var(--text-dim); }
 .res-arch-total span { font-family: var(--font-mono); font-size: 11px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
-.res-arch-total--app { background: #dfdfe0; }
+.res-arch-total--app { background: var(--res-arch-total-bg); }
 .res-arch-total--app span { color: var(--text); }
 
-/* The process-tree boxes sit on their own plate — #e7e7e8 in the light theme,
+/* The process-tree boxes sit on their own plate — var(--res-control-bg) in the light theme,
    #272728 in the dark one — instead of the shared panel tone, so the
    borderless cards keep their shape in both themes. */
 html.dark .res-arch-node,
@@ -28796,12 +28804,12 @@ html.dark .res-arch-detail,
 html.dark .res-arch-total { background: #272728; }
 html.dark .res-arch-node--missing { background: transparent; }
 /* Hover and selected keep the dark plate's tone: the base hover rule
-   lightens toward #e7e7e8, which on a dark page reads as a light flash
+   lightens toward var(--res-control-bg), which on a dark page reads as a light flash
    on the tapped card (touch keeps :hover after the tap). The selected
    lift stays a step above the #272728 base, not a bright plate. */
 html.dark button.res-arch-node:not(:disabled):hover,
 html.dark .res-arch-node.is-selected { background: #2c2c2e; }
-html.dark .res-arch-total--app { background: #333335; }
+html.dark .res-arch-total--app { background: var(--res-arch-total-bg); }
 
 .res-arch-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; }
 .res-arch-col { display: flex; flex-direction: column; gap: 6px; min-width: 0; }

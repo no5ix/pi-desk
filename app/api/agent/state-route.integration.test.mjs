@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { createJiti } from "jiti";
+import { withRuntimeHost } from "../../../runtime/host-harness.mjs";
 
 const jiti = createJiti(import.meta.url, {
   alias: { "@": process.cwd() },
@@ -27,12 +28,15 @@ test("status reads of a session's state leave out its system prompt (#1302)", as
   await writeFile(join(cwd, "AGENTS.md"), `# Notes\n\n${"- a project rule the agent must follow\n".repeat(8_000)}`);
   await writeFile(join(dir, "settings.json"), "{}");
 
+  await withRuntimeHost(t, { agentDir: dir });
   const { agentStatusUrl } = await jiti.import("../../../lib/agent-client.ts");
-  const { startRpcSession } = await jiti.import("../../../lib/rpc-manager.ts");
+  const { startRpcSession } = await jiti.import("../../../lib/runtime-client.ts");
+  const { getRpcSession } = await jiti.import("../../../lib/rpc-manager.ts");
   const { GET } = await jiti.import("./[id]/route.ts");
   const started = await startRpcSession("__new__agent-state", "", cwd, {});
-  session = started.session;
   const realSessionId = started.realSessionId;
+  session = getRpcSession(realSessionId);
+  assert.ok(session, "the host started a wrapper for the session");
 
   const read = async (path) => {
     const response = await GET(new Request(`http://localhost${path}`), { params: Promise.resolve({ id: realSessionId }) });

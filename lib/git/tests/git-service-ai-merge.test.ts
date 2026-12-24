@@ -1,3 +1,6 @@
+import { scrubGitShimFromPath } from "../../../scripts/test-git.mjs";
+scrubGitShimFromPath();
+
 /**
  * `AI Merge`'s git half (`mergeWithAgentHandoff`).
  *

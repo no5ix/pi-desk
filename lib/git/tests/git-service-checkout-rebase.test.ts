@@ -1,3 +1,6 @@
+import { scrubGitShimFromPath } from "../../../scripts/test-git.mjs";
+scrubGitShimFromPath();
+
 /**
  * The branch menu's `Checkout and rebase onto the current branch`, in both of its
  * forms: the plain pair (`checkoutAndRebase`) and the pair that hands a stopped

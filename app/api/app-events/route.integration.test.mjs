@@ -27,12 +27,12 @@ const jiti = createJiti(import.meta.url, {
 });
 
 const { GET } = await jiti.import("./route.ts");
-const { recordBackgroundTasksRunning, clearBackgroundTasksRunning } = await jiti.import("../../../lib/background-tasks/running-index.ts");
+const { setBackgroundTasksRunningForTests, listBackgroundTasksRunning } = await jiti.import("../../../lib/runtime-client.ts");
 const { emitScheduledTaskEvent } = await jiti.import("../../../lib/scheduled-tasks/index.ts");
 const { listPageStreams } = await jiti.import("../../../lib/page-stream-registry.ts");
 
 test.after(() => {
-  clearBackgroundTasksRunning("app-events-test-session");
+  setBackgroundTasksRunningForTests({});
   if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
   else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
   rmSync(base, { recursive: true, force: true });
@@ -102,14 +102,17 @@ test("one response carries the app-wide topics, each with a snapshot", async () 
   const controller = new AbortController();
   const response = await openEvents(null, controller.signal);
   const reader = readerOf(response);
-  const frames = await framesFrom(reader, 3);
+  const frames = await framesFrom(reader, 4);
   controller.abort();
 
   assert.equal(response.headers.get("content-type"), "text/event-stream");
   assert.match(response.headers.get("cache-control"), /no-transform/, "a gzipper with no per-chunk flush would hold every frame");
 
   const topics = frames.map((frame) => frame.topic);
-  assert.deepEqual([...new Set(topics)].sort(), ["backgroundTasks", "running", "scheduled"]);
+  assert.deepEqual([...new Set(topics)].sort(), ["backgroundTasks", "running", "runtime", "scheduled"]);
+  const runtime = frames.find((frame) => frame.topic === "runtime");
+  assert.equal(runtime.type, "runtime");
+  assert.equal(typeof runtime.state, "string", "the runtime topic snapshots the connection state");
   const running = frames.find((frame) => frame.topic === "running");
   assert.equal(running.type, "running");
   assert.ok(Array.isArray(running.runningSessionIds), "the running topic snapshots the running set");
@@ -127,7 +130,7 @@ test("a publisher's change arrives on the shared connection, stamped with its to
   const reader = readerOf(response);
   await framesFrom(reader, 3, 4000);
 
-  recordBackgroundTasksRunning("app-events-test-session", { running: 2 });
+  setBackgroundTasksRunningForTests({ "app-events-test-session": { running: 2, unseenFailed: 0, observedAt: 1000 } });
   emitScheduledTaskEvent({ type: "task_changed", taskId: "app-events-test-task" });
 
   const frames = await framesFrom(reader, 2, 4000);
@@ -139,7 +142,7 @@ test("a publisher's change arrives on the shared connection, stamped with its to
   assert.equal(scheduled.taskId, "app-events-test-task");
 
   controller.abort();
-  clearBackgroundTasksRunning("app-events-test-session");
+  setBackgroundTasksRunningForTests({});
 });
 
 test("?topics= publishes a subset, and a topic nobody asked for stays silent", async () => {
@@ -161,7 +164,7 @@ test("the client going away releases every publisher and the page's stream count
   const controller = new AbortController();
   const response = await openEvents(null, controller.signal);
   const reader = readerOf(response);
-  await framesFrom(reader, 3, 4000);
+  await framesFrom(reader, 4, 4000);
   const during = listPageStreams().filter((stream) => stream.kind === "app-events").length;
   assert.equal(during, before + 1, "the bus is one connection of the page's pool, and the Debug panel counts it");
 
@@ -172,7 +175,7 @@ test("the client going away releases every publisher and the page's stream count
   }
   assert.equal(listPageStreams().filter((stream) => stream.kind === "app-events").length, before);
 
-  const publisher = recordBackgroundTasksRunning("app-events-test-session", { running: 5 });
-  assert.equal(publisher, true, "the index still works for the next client");
-  clearBackgroundTasksRunning("app-events-test-session");
+  setBackgroundTasksRunningForTests({ "app-events-test-session": { running: 5, unseenFailed: 0, observedAt: 2000 } });
+  assert.deepEqual(listBackgroundTasksRunning(), { "app-events-test-session": { running: 5, unseenFailed: 0, observedAt: 2000 } }, "the mirror still works for the next client");
+  setBackgroundTasksRunningForTests({});
 });

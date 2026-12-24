@@ -9,6 +9,11 @@ import { createJiti } from "jiti";
  * running has no tasks — the panel is told so, in a shape it can render, and nothing is invented.
  */
 const jiti = createJiti(import.meta.url, { alias: { "@": process.cwd() }, interopDefault: true, moduleCache: false });
+// The routes answer over the runtime client, so the snapshot for a conversation
+// that is not running comes from the host's service, not a local registry.
+const { startRuntimeHost } = await import("../../../runtime/host-harness.mjs");
+const runtime = await startRuntimeHost({});
+test.after(async () => { await runtime.stop(); });
 const { GET, POST } = await jiti.import("./route.ts");
 const { GET: GET_TASK } = await jiti.import("./task/route.ts");
 const { GET: GET_EVENTS } = await jiti.import("./events/route.ts");

@@ -1,3 +1,6 @@
+import { scrubGitShimFromPath } from "../../../scripts/test-git.mjs";
+scrubGitShimFromPath();
+
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { realpathSync } from "node:fs";

@@ -144,11 +144,10 @@ test("the sidebar gives its search field a seam above the Chats header (pic: Cha
 });
 
 test("a phone's Settings list separates rows under the label, iOS-style (pic: the settings rows)", () => {
-  assert.match(declared(".settings-phone-home-item", "border-bottom").join("\n"), /border-bottom: 0/, "no line under the icon: upstream's full-width border is named zero");
-  assert.ok(cssNoComments.includes(".settings-phone-home-item:not(:last-child)::after"), "the separator belongs to the row and stops with the group");
-  const after = declarations(".settings-phone-home-item:not(:last-child)::after");
-  assert.match(after.join("\n"), /left: 52px/, "it starts at the label's first letter: 18px of padding + a 20px icon + the 14px gap");
-  assert.match(after.join("\n"), /background: var\(--separator\)/, "a row separator, the token the app uses inside a surface");
+  // No divider lines at all: the rows' height carries the separation, and the
+  // upstream `border-bottom` is zeroed here.
+  assert.match(declared(".settings-phone-home-item", "border-bottom").join("\n"), /border-bottom: 0/, "no line under the icon: upstream's border is zeroed");
+  assert.ok(!cssNoComments.includes(".settings-phone-home-item:not(:last-child)::after"), "no separator rule is drawn");
 });
 
 test("the keyboard leaves the composer's row alone", () => {
@@ -195,7 +194,7 @@ test("a tool call's band stands off the page, its clock is readable, and a phone
   assert.match(tint(".tool-call-card"), /background: rgba\(34, 197, 94, 0\.0[89]\d?\)/, "a normal call is a band, not a wash");
   assert.match(tint(".tool-call-card.is-error"), /background: rgba\(248, 113, 113, 0\.1\)/, "a failed one carries its own depth");
   assert.match(tint(".tool-call-card.is-aborted"), /background: rgba\(148, 163, 184, 0\.11\)/, "and an aborted one");
-  assert.match(messageView, /className=\{`tool-call-card\$\{isError \? " is-error" : aborted \? " is-aborted" : ""\}`\}/, "the card carries the class the stylesheet needs");
+  assert.match(messageView, /className=\{`tool-call-card\$\{isError \? " is-error" : aborted \? " is-aborted" : pending \? " is-pending" : ""\}`\}/, "the card carries the class the stylesheet needs");
   assert.ok(!/background: isError\s*\n?\s*\? "rgba\(248,113,113,0\.05\)"/.test(messageView), "the inline 5% wash is gone from the card");
 
   // The clock beside a reply's model: 10px was a dot; the row shares the app's 12px glyph.

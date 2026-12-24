@@ -1,3 +1,6 @@
+import { scrubGitShimFromPath } from "../../../scripts/test-git.mjs";
+scrubGitShimFromPath();
+
 // The Git panel's work, end to end, on a real repository.
 //
 // These run the command table (`lib/git/commands.ts`) against temporary git

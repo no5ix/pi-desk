@@ -13,7 +13,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
 
-const editor = fs.readFileSync("components/CodeEditor.tsx", "utf8");
+const editor = fs.readFileSync("components/monaco-worker-environment.ts", "utf8");
 const workerFile = "components/editor-worker.js";
 
 await test("the worker request names a file that exists with that exact extension", () => {

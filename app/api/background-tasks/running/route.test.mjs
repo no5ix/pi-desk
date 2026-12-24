@@ -14,10 +14,18 @@ import { createJiti } from "jiti";
 const jiti = createJiti(import.meta.url, { alias: { "@": process.cwd() }, interopDefault: true });
 const { GET: GET_RUNNING } = await jiti.import("./route.ts");
 const { GET: GET_EVENTS } = await jiti.import("./events/route.ts");
-const {
-  clearAllBackgroundTasksRunning,
-  recordBackgroundTasksRunning,
-} = await jiti.import("@/lib/background-tasks/running-index.ts");
+// The routes read the runtime client's mirror (the runtime owns the counts); the
+// seam seeds it the way a runtime frame would.
+const { setBackgroundTasksRunningForTests } = await jiti.import("@/lib/runtime-client.ts");
+const clearAllBackgroundTasksRunning = () => {
+  globalThis.__bgRunningSeed = {};
+  setBackgroundTasksRunningForTests({});
+};
+const recordBackgroundTasksRunning = (sessionId, entry) => {
+  const current = (globalThis.__bgRunningSeed ??= {});
+  current[sessionId] = entry;
+  setBackgroundTasksRunningForTests({ ...current });
+};
 
 test("the running route answers with the extension's counts, and nothing else", async () => {
   clearAllBackgroundTasksRunning();
@@ -35,8 +43,9 @@ test("the running route answers with the extension's counts, and nothing else", 
   }, "the map is the index, with no task rows and no invented fields");
 
   // A conversation whose work finished and was seen is not in the map at all: its row's mark and
-  // the composer's disc have to go with it.
-  recordBackgroundTasksRunning("session-a", { running: 0, unseenFailed: 0, observedAt: 2000 });
+  // the composer's disc have to go with it. The runtime prunes the map before it sends it, so
+  // the seed here is the pruned answer, not a zeroed entry.
+  setBackgroundTasksRunningForTests({ "session-b": { running: 0, unseenFailed: 1, observedAt: 1001 } });
   const after = await GET_RUNNING();
   assert.deepEqual(Object.keys((await after.json()).sessions), ["session-b"]);
   clearAllBackgroundTasksRunning();

@@ -36,12 +36,24 @@ export async function assertOwnerOnlyMode(path, expected = 0o600) {
   assert.ok(info.isFile());
 }
 
+/** True when `candidate` is `ancestor` or inside it. */
+function isInside(candidate, ancestor) {
+  const rel = relative(resolve(ancestor), resolve(candidate));
+  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+}
+
 export async function fixtureDir(prefix) {
   const temp = resolve(tmpdir());
-  const relativeToHome = relative(resolve(homedir()), temp);
-  const inProfile = !relativeToHome.startsWith("..") && !isAbsolute(relativeToHome);
-  // Ancestor-scanning trust tests must not inherit the developer's ~/.agents/skills.
-  const base = inProfile ? resolve("test-results", "fixtures") : temp;
+  const home = resolve(homedir());
+  // Ancestor-scanning trust tests must not inherit trust-requiring resources from
+  // any ancestor: the developer's ~/.agents/skills, and the checkout itself (this
+  // repo's own .pi/mcp.json and .pi/skills make every folder under it
+  // trust-requiring). The system temp directory is usable only when it sits
+  // outside both; otherwise fall back to ~/.cache, whose ancestors hold no
+  // trust-requiring resources either (~/.agents/skills is excluded by the SDK's
+  // own user-skills check).
+  const usableTemp = !isInside(temp, home) && !isInside(temp, resolve(process.cwd()));
+  const base = usableTemp ? temp : join(home, ".cache", "pi-web-fixtures");
   await mkdir(base, { recursive: true });
   return mkdtemp(join(base, prefix));
 }

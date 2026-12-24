@@ -49,6 +49,24 @@ export interface AppEventSource {
   open(send: (payload: Record<string, unknown>) => void): () => void;
 }
 
+/**
+ * The runtime-client subscribes answer with the current value synchronously, so a
+ * publisher that also pushes its own snapshot would send the same frame twice.
+ * The first delivery is the snapshot the publisher sends itself; later ones are
+ * changes. The other subscribes (scheduled events, ui-state, live sessions) do
+ * not fire on subscribe, so their publishers keep the explicit snapshot alone.
+ */
+function skipFirstDelivery<T>(handler: (value: T) => void): (value: T) => void {
+  let first = true;
+  return (value) => {
+    if (first) {
+      first = false;
+      return;
+    }
+    handler(value);
+  };
+}
+
 export const appEventSources: Record<AppEventTopic, AppEventSource> = {
   // The runtime connection - the process the sessions, the tool calls and the MCP children live
   // in. A page must be able to say "reconnecting to the runtime" (the agent is still running)
@@ -57,7 +75,7 @@ export const appEventSources: Record<AppEventTopic, AppEventSource> = {
   runtime: {
     topic: "runtime",
     open(send) {
-      const unsubscribe = subscribeRuntimeStatus((status) => send({ type: "runtime", ...status }));
+      const unsubscribe = subscribeRuntimeStatus(skipFirstDelivery((status) => send({ type: "runtime", ...status })));
       send({ type: "runtime", ...getRuntimeStatus() });
       return unsubscribe;
     },
@@ -68,14 +86,14 @@ export const appEventSources: Record<AppEventTopic, AppEventSource> = {
   running: {
     topic: "running",
     open(send) {
-      const unsubscribeRunning = subscribeRunningSessions((ids) => {
+      const unsubscribeRunning = subscribeRunningSessions(skipFirstDelivery((ids) => {
         send({
           type: "running",
           runningSessionIds: ids,
           sessionListVersion: getSessionListVersion(),
           sessionUiStateRevision: getSessionUiStateRevision(),
         });
-      });
+      }));
       const unsubscribeUiState = subscribeSessionUiStateChange(() => {
         send({ type: "ui-state", sessionUiStateRevision: getSessionUiStateRevision() });
       });
@@ -119,7 +137,7 @@ export const appEventSources: Record<AppEventTopic, AppEventSource> = {
   backgroundTasks: {
     topic: "backgroundTasks",
     open(send) {
-      const unsubscribe = subscribeBackgroundTasksRunning((map) => send({ type: "running", sessions: map }));
+      const unsubscribe = subscribeBackgroundTasksRunning(skipFirstDelivery((map) => send({ type: "running", sessions: map })));
       send({ type: "running", sessions: listBackgroundTasksRunning() });
       return unsubscribe;
     },

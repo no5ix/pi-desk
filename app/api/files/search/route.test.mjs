@@ -1,3 +1,6 @@
+import { scrubGitShimFromPath } from "../../../../scripts/test-git.mjs";
+scrubGitShimFromPath();
+
 // The workspace search and replace route. What it reads is the security boundary
 // — the file API's allow-list, links resolved before the read, `.git` and
 // credential stores out of the answer, targets that cannot climb out of the

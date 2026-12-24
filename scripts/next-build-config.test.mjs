@@ -1,3 +1,6 @@
+import { scrubGitShimFromPath } from "./test-git.mjs";
+scrubGitShimFromPath();
+
 // The build configuration's promises, written from the failures they prevent.
 //
 // 1. A web build (`npm run build`, distDir `.next`) must not type check the generated

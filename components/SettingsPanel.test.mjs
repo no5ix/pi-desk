@@ -17,6 +17,7 @@ const { englishMessages: enMessages, forkLocalePlugins } = await jiti.import("..
 const zhMessages = Object.fromEntries(forkLocalePlugins.map(({ id, messages }) => [id, messages]))["zh-CN"];
 const loginSource = (await readFile(new URL("../app/login/page.tsx", import.meta.url), "utf8")).replace(/\r\n/g, "\n");
 const stackedDialogSource = (await readFile(new URL("../lib/stacked-dialog.ts", import.meta.url), "utf8")).replace(/\r\n/g, "\n");
+const logoutButtonSource = (await readFile(new URL("./WebAuthLogoutButton.tsx", import.meta.url), "utf8")).replace(/\r\n/g, "\n");
 
 test("opens one settings panel from a single sidebar settings entry", () => {
   assert.match(shellSource, /<SettingsPanel/);
@@ -46,8 +47,9 @@ test("keeps one settings surface per concern — no desktop tab duplicating Gene
   assert.doesNotMatch(panelSource, /id: "desktop"/);
   assert.match(panelSource, /<AppUpdatesSection onBusyChange=/);
   assert.match(panelSource, /<DesktopAppSection \/>/);
-  assert.match(panelSource, /settings-general-about/);
-  assert.match(panelSource, /PRODUCT_NAME/);
+  // The General footer tagline was removed from Settings.
+  assert.doesNotMatch(panelSource, /settings-general-about/);
+  assert.doesNotMatch(panelSource, /appSettings\.tagline/);
 });
 
 test("Settings › MCP works without a project, and only project sections fall back to General", () => {
@@ -247,10 +249,23 @@ test("keeps password authentication to one login field and one settings action",
   assert.doesNotMatch(loginSource, /type="(?:text|email)"/);
   assert.match(loginSource, /autoComplete="current-password"/);
   assert.match(loginSource, /safeLoginDestination\(destination, window\.location\.origin\)/);
-  assert.match(panelSource, /fetch\("\/api\/web-auth", \{ method: "DELETE" \}\)/);
-  assert.match(panelSource, /t\("auth\.logOut"\)/);
+  // Log out lives in the sidebar header now, not in Settings.
+  assert.doesNotMatch(panelSource, /auth\.logOut|\/api\/web-auth/);
+  assert.match(logoutButtonSource, /fetch\("\/api\/web-auth", \{ method: "DELETE" \}\)/);
+  assert.match(logoutButtonSource, /t\("auth\.logOut"\)/);
+  assert.match(shellSource, /onClick=\{openSettingsAtLastSection\}[\s\S]*?<WebAuthLogoutButton \/>[\s\S]*?onClick=\{handleSidebarToggle\}/);
   assert.match(loginSource, /className="web-login-composer"[\s\S]*?type="password"[\s\S]*?<button type="submit"/);
   assert.match(globalCssSource, /\.web-login-composer \{[\s\S]*?display: flex;[\s\S]*?border-radius: 14px/);
+});
+
+test("the sidebar Log out button is icon-only, the settings icon's size, and gated on web auth", () => {
+  assert.match(logoutButtonSource, /if \(!webAuthEnabled\) return null;/);
+  assert.match(logoutButtonSource, /className="sidebar-chrome-button"/);
+  assert.match(logoutButtonSource, /<svg width="14" height="14"/);
+  assert.match(logoutButtonSource, /aria-label=\{label\}/);
+  assert.match(logoutButtonSource, /window\.location\.replace\("\/login"\)/);
+  // Icon only: the button's sole child is the svg, no visible label text.
+  assert.match(logoutButtonSource, />\s*<svg[\s\S]*?<\/svg>\s*<\/button>/);
 });
 
 test("a phone's Settings is full screen: the fork's card sizing stops at the phone breakpoint (P1)", () => {

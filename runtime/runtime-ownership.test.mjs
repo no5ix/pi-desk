@@ -46,6 +46,11 @@ function runtimeEnv(agentDir, projectRoot) {
     PI_RUNTIME_CWD: projectRoot,
     PI_RUNTIME_PROJECT_ROOT: projectRoot,
     PI_RUNTIME_LOG: join(agentDir, "runtime.log"),
+    // The default state directory lives under /tmp, which a strict session's
+    // Seatbelt profile denies socket binds in. The test's own fixture is the
+    // only place a runtime it starts may listen.
+    PI_RUNTIME_STATE_DIR: join(agentDir, "runtime-state"),
+    PI_RUNTIME_SOCKET_DIR: join(agentDir, "runtime-sockets"),
   };
 }
 
@@ -169,8 +174,10 @@ test("a record that does not match the socket is named, and the client is not le
     cwd: foreignRoot,
     transport: live.endpoint.transport,
     socketPath: live.endpoint.socketPath,
-    host: null,
-    port: null,
+    // A long socket path makes the runtime answer on TCP; the record must carry
+    // the address it actually listens on, or it fails endpoint validation.
+    host: live.endpoint.host,
+    port: live.endpoint.port,
     token: "not-the-token-the-runtime-uses",
     startedAt: Date.now(),
     heartbeatAt: Date.now(),

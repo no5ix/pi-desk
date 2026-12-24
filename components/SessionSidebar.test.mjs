@@ -273,7 +273,7 @@ test("the Chats header shows its menu and add buttons only on hover, like Projec
 
 test("chats can be pinned and archived, ordered by recency with no date groups", () => {
   // Pins first, then the unread results, then the running chats, then recency.
-  assert.match(source, /const chatPreviewState = \{ pinnedIds: pinnedChats, unreadIds: unreadSessionIds, runningIds: liveSessionIds \};/);
+  assert.match(source, /const chatPreviewState = \{[\s\S]*?pinnedIds: pinnedChats,[\s\S]*?unreadIds: unreadSessionIds,[\s\S]*?runningIds: liveSessionIds,[\s\S]*?sendLaterIds: sendLaterSessionIds/);
   // "Running" is work in flight, not only a live agent turn: the tier set is the server's running
   // list unioned with the conversations whose background tasks have not finished, so a conversation
   // a task is running in leads with the running rows instead of sitting in the recency band.
@@ -448,7 +448,7 @@ test("an open project leads with its pins, then every unread result, then every 
   // the five rows so all of them fit.
   assert.match(
     source,
-    /const previewPredicates: PreviewPredicates<SessionTreeNode> = \{\s*isPinned: \(node\) => pinnedSessions\.has\(node\.session\.id\),\s*isUnread: \(node\) => treeHasUnreadSession\(node, group\.unreadIds\),\s*isRunning: \(node\) => treeHasRunningSession\(node, group\.runningIds\),\s*\};/,
+    /const previewPredicates: PreviewPredicates<SessionTreeNode> = \{\s*isPinned: \(node\) => pinnedSessions\.has\(node\.session\.id\),\s*isUnread: \(node\) => treeHasUnreadSession\(node, group\.unreadIds\),\s*isRunning: \(node\) => treeHasRunningSession\(node, group\.runningIds\),[\s\S]*?\};/,
   );
   assert.match(source, /const groupTree = previewOrder\(unarchivedGroupTree, previewPredicates\);/);
   assert.match(
@@ -538,7 +538,7 @@ test("a project's sessions are pinned through the server's state, not this brows
   // A pin made in another window arrives: the running frames carry the state's
   // revision, and the sidebar hands it to the hook.
   assert.match(source, /noteRevision\(data\.sessionUiStateRevision\);/);
-  assert.match(source, /\}, \[loadSessions, noteRevision\]\);/);
+  assert.match(source, /\}, \[loadSessions, noteRevision, initialSummaryInFlight\]\);/);
   // The server refused a pin: the user hears it in their own language.
   assert.match(source, /appNotify\.error\(\{ message: t\("sidebar\.uiStateFailed", \{ error: message \}\) \}\);/);
   // The native menu and the DOM menu both offer it. The row marks a pin by
@@ -553,7 +553,7 @@ test("a project's sessions are pinned through the server's state, not this brows
   // gains one weight notch; the unpinned ones step back a quarter tone. No pin
   // yellow on a session title: that hue belongs to a pinned project's folder icon.
   assert.match(theme, /\.session-item-title:not\(\.is-pinned\) \{\s*color: color-mix\(in srgb, var\(--text\) 76%, transparent\) !important;/);
-  assert.match(theme, /\.session-item-title\.is-pinned \{\s*font-weight: var\(--fw-medium\) !important;\s*\}/);
+  assert.match(theme, /\.session-item-title\.is-pinned \{\s*font-weight: 430 !important;\s*\}/);
   assert.doesNotMatch(theme, /\.session-item-title[^{]*\{[^}]*#cdc12c/);
   assert.doesNotMatch(theme, /\.session-item-pin \{/);
 });
@@ -569,7 +569,7 @@ test("a subagent run's row wears its parent's pin — title, glyph and weight to
   //    hardest thing on a stepped-back row.
   // `pinnedInk` starts at the pinned set of the family's root and is inherited
   // down the tree, so a run under a run follows the same ink.
-  assert.match(source, /className=\{`session-item\$\{isSelected \? " is-selected" : ""\}\$\{isRunning \? " is-running" : ""\}\$\{isUnread \? " is-unread" : ""\}\$\{isSubagentChild \? " is-subagent-child" : ""\}\$\{isSideChat \? " is-side-chat" : ""\}\$\{pinnedInk \? " is-pinned" : ""\}`\}/);
+  assert.match(source, /className=\{`session-item\$\{isSelected \? " is-selected" : ""\}[\s\S]*?\$\{pinnedInk \? " is-pinned" : ""\}/);
   assert.match(source, /pinnedInk=\{pinnedInk\}/, "the tree hands the family's ink to every row below");
   assert.match(source, /pinnedInk=\{pinnedChats\.has\(id\)\}/, "the chats list starts it from the pinned set");
   assert.match(source, /pinnedInk=\{pinnedSessions\.has\(node\.session\.id\)\}/, "the project tree does too");
@@ -582,11 +582,11 @@ test("a subagent run's row wears its parent's pin — title, glyph and weight to
   const theme = (await readFile(new URL("../app/native-theme.css", import.meta.url), "utf8")).replace(/\r\n/g, "\n");
   // One --child-ink carries the row: 64% unpinned (a step past the plain 76%),
   // full var(--text) under a pinned parent.
-  assert.match(theme, /\.session-item\.is-subagent-child,\s*\.session-item\.is-side-chat \{\s*--child-ink: color-mix\(in srgb, var\(--text\) 64%, transparent\);\s*\}/);
-  assert.match(theme, /\.session-item\.is-subagent-child\.is-pinned,\s*\.session-item\.is-side-chat\.is-pinned \{\s*--child-ink: var\(--text\);\s*\}/);
+  assert.match(theme, /\.session-item\.is-subagent-child,[\s\S]*?\.session-item\.is-side-chat \{\s*--child-ink: color-mix\(in srgb, var\(--text\) 64%, transparent\);\s*\}/);
+  assert.match(theme, /\.session-item\.is-subagent-child\.is-pinned,[\s\S]*?\.session-item\.is-side-chat\.is-pinned \{\s*--child-ink: var\(--text\);\s*\}/);
   // Both rules are three classes deep, so they outrank `.session-item-title:not(.is-pinned)`.
-  assert.match(theme, /\.session-item\.is-subagent-child \.session-item-title,\s*\.session-item\.is-side-chat \.session-item-title \{\s*color: var\(--child-ink\) !important;/);
-  assert.match(theme, /\.session-item\.is-subagent-child \.session-item-child-glyph,\s*\.session-item\.is-side-chat \.session-item-child-glyph \{\s*color: var\(--child-ink\);\s*\}/);
+  assert.match(theme, /\.session-item\.is-subagent-child \.session-item-title,[\s\S]*?\.session-item\.is-side-chat \.session-item-title \{\s*color: var\(--child-ink\) !important;/);
+  assert.match(theme, /\.session-item\.is-subagent-child \.session-item-child-glyph,[\s\S]*?\.session-item\.is-side-chat \.session-item-child-glyph \{\s*color: var\(--child-ink\);\s*\}/);
 });
 
 test("projects can be pinned above the others from both project menus (S2)", async () => {
@@ -635,7 +635,7 @@ test("a side chat row carries the composer's side-chat glyph", () => {
   assert.match(source, /isSideChat=\{node\.session\.relation\?\.kind === "side"\}/,
     "the row knows it is a side chat");
   const icons = sessionItemSource.slice(
-    sessionItemSource.indexOf("{isRunning ? ("),
+    sessionItemSource.indexOf("{session.sendLater ? ("),
     sessionItemSource.indexOf(") : isFork ? (") > -1 ? sessionItemSource.indexOf(") : isFork ? (") : sessionItemSource.indexOf("{title}</span>"),
   );
   assert.ok(icons.includes(") : isSideChat ? ("), "the side-chat case is in the leading-icon chain");

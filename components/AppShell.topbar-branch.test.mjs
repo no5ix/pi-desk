@@ -19,7 +19,7 @@ const hook = readFileSync(new URL("../hooks/useProjectBranch.ts", import.meta.ur
 test("the title and the project line keep their positions in the title block", () => {
   const block = appShell.match(/<div className="app-topbar-title"[\s\S]*?<\/div>/);
   assert.ok(block, "topbar title block found");
-  assert.match(block[0], /<span title=\{topBarTitle\}>\{topBarTitle\}<\/span>/, "the title stays the first span child, and its tip is its own");
+  assert.match(block[0], /<span[\s\S]*?title=\{topBarTitle\}[\s\S]*?\{topBarTitle\}<\/span>/, "the title stays the first span child, and its tip is its own");
   assert.ok(!/<div className="app-topbar-title"[^>]*\stitle=/.test(block[0]),
     "the title block carries no title attribute: hovering the project, branch, runs, tasks, clock\n    or context chip must not pop the conversation title (a nameless session's title is its whole prompt)");
   assert.match(block[0], /className="app-topbar-subtitle-row"/, "the project line is a row inside the title block");
@@ -119,7 +119,7 @@ test("the project label opens the same tip with the folder it points at", () => 
     "and the glyph asks nothing beyond the folder: a worktree folder carrying an ordinary branch is still a worktree (the user's main-bak)");
   assert.match(gitIcons, /m6 14 1\.5-2\.9/,
     "the sidebar's folder shape, so the header, the project tree and the branch list's project glyph are one drawing in one file");
-  assert.match(css, /\.app-topbar-project-hit,\n\.app-topbar-branch-hit,\n\.app-topbar-context-hit \{/,
+  assert.match(css, /\.app-topbar-project-hit,[\s\S]*?\.app-topbar-branch-hit,[\s\S]*?\.app-topbar-context-hit \{/,
     "all three header controls share one styling block — a new chip joins the family, it does not grow its own");
 });
 
@@ -188,7 +188,7 @@ test("the hydration render shows no branch, so React keeps the tree", () => {
   // fails on a title block that does open with its own row.
   assert.match(appShell, /<div className="app-topbar-title">\n\s*(?:\{?\/\*[^]*?\*\/\}?\s*)?<span className="app-topbar-title-line">/,
     "the title block opens with the title's **own row**: the supervisor dot rides the name's line, never the bar's vertical centre");
-  assert.match(appShell, /<span className="app-topbar-title-line">[\s\S]*?<span title=\{topBarTitle\}>\{topBarTitle\}<\/span>/,
+  assert.match(appShell, /<span className="app-topbar-title-line">[\s\S]*?<span[\s\S]*?title=\{topBarTitle\}[\s\S]*?\{topBarTitle\}<\/span>/,
     "the title stays the row's label: e2e/title-feedback reads it as `.app-topbar-title-line > span`");
   assert.match(appShell, /<span className="app-topbar-subtitle-row">\n\s*(?:\{?\/\*[^]*?\*\/\}?\s*)?\{topBarProjectIcon \? \(/);
 });
@@ -257,7 +257,7 @@ test("the family chip counts subagents and side chats apart, in one button", () 
   // ten pixels from all three, so one delegate read as two different things.
   const head = /<rect x="5" y="7" width="14" height="11" rx="2" \/>\s*<path d="M9 11h\.01M15 11h\.01M9 15h6M12 7V4M10 4h4" \/>/;
   assert.match(counter, head, "the head the sidebar's row, the Agents panel and the Settings icon already use");
-  for (const file of ["./SessionSidebar.tsx", "./AgentSessionPanel.tsx", "./SettingsPanel.tsx"]) {
+  for (const file of ["./SubagentIcon.tsx", "./AgentSessionPanel.tsx", "./SettingsPanel.tsx"]) {
     const source = readFileSync(new URL(file, import.meta.url), "utf8").replace(/\s+/g, " ");
     assert.ok(head.test(source), `${file} draws the same head, so the header is not the odd one`);
   }
@@ -455,11 +455,11 @@ test("the Agents panel opens under the count it belongs to, and centres on a pho
 });
 
 test("the session stats card fills the conversation column", () => {
-  const block = appShell.match(/if \(activeTopPanel === "system" \|\| activeTopPanel === "tools" \|\| activeTopPanel === "session"\) \{[\s\S]*?\n      \}/);
+  const block = appShell.match(/if \(activeTopPanel === "system" \|\| activeTopPanel === "tools" \|\| activeTopPanel === "session" \|\| activeTopPanel === "firstPrompt"\) \{[\s\S]*?\n      \}/);
   assert.ok(block, "the read-only cards' placement branch exists");
   assert.match(block[0], /: "fill",/,
     "the stats card takes the column's whole width: three columns of numbers want the horizontal space the conversation has");
-  assert.match(block[0], /activeTopPanel === "system" \? SYSTEM_PROMPT_PANEL_WIDTH\s*\n\s*: activeTopPanel === "tools" \? TOOLS_PANEL_WIDTH/,
+  assert.match(block[0], /\(activeTopPanel === "system" \|\| activeTopPanel === "firstPrompt"\) \? SYSTEM_PROMPT_PANEL_WIDTH\s*\n\s*: activeTopPanel === "tools" \? TOOLS_PANEL_WIDTH/,
     "the prompt is prose and the tool list is two panes: both keep a reading width of their own");
   assert.match(appShell, /gridTemplateColumns: isMobile \|\| topPanelPos\.width < SESSION_STATS_STACK_WIDTH[\s\S]{0,500}?\? "minmax\(0, 1fr\)"\s*\n\s*: "minmax\(280px, 1fr\) minmax\(150px, max-content\) minmax\(190px, max-content\)"/,
     "the numbers columns size to their content and hug the card's right edge; below the module's floor the card stacks into one column, and that column's floor is 0 — a `1fr` track is `minmax(auto, 1fr)`, so one long model id in a cost row widened the card past a phone and grew it a horizontal scrollbar");

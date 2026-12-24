@@ -1,3 +1,6 @@
+import { scrubGitShimFromPath } from "../../../scripts/test-git.mjs";
+scrubGitShimFromPath();
+
 // Ported from Branchshift's src/test/git/repoRegistry.test.ts: the suites that already
 // cover this backend. mocha's global describe/it become node:test imports.
 import { describe, it } from "node:test";

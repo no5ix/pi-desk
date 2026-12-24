@@ -629,7 +629,7 @@ export function runtimeLaunchLine(runtime, options = {}) {
   const line = `[pi-web] Pi SDK runtime: ${verb} (pid ${String(runtime?.record?.pid)}, ${String(runtime?.record?.transport)}${scope})`
     + ` · log ${runtimeLogPath(cwd)}${tail}`;
   if (!runtime?.installDrift) return line;
-  return `${withSandbox}\n[pi-web] Pi SDK runtime: an install changed this checkout's tree under the running runtime.`
+  return `${line}\n[pi-web] Pi SDK runtime: an install changed this checkout's tree under the running runtime.`
     + ` It keeps serving the tree it booted from - restart it when you want the new tree: \`npm run runtime:stop\`.`;
 }
 

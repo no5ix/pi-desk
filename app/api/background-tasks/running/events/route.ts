@@ -37,9 +37,15 @@ export async function GET(request: Request) {
         return writer.sendJson(data);
       };
 
-      // Subscribe before the snapshot, so a change in the gap is not lost. A duplicate frame is
-      // harmless: the client sets the same map.
+      // Subscribe before the snapshot, so a change in the gap is not lost. The
+      // subscribe answers with the current map synchronously, so its first
+      // delivery is the snapshot sent below; only later deliveries are changes.
+      let firstDelivery = true;
       const nextUnsubscribe = subscribeBackgroundTasksRunning((sessions) => {
+        if (firstDelivery) {
+          firstDelivery = false;
+          return;
+        }
         encode({ type: "running", sessions });
       });
       if (closed) nextUnsubscribe();
