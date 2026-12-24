@@ -303,6 +303,23 @@ export function MonacoDiffView({
   const releaseDiffEditorRef = useRef<(() => void) | null>(null);
   const monacoRef = useRef<MonacoModule | null>(null);
   const modelsRef = useRef<DiffModel[] | null>(null);
+  // Pairs handed over by a swap, released on a macrotask. Monaco retires the
+  // old view model the same way (`setTimeout(..., 0)` in `setDiffModel`), and
+  // disposing a pair's models before that races the asynchronous diff worker:
+  // a render can still be asking the old pair for its result after its models
+  // have been disposed, producing "no diff result available" on a fast
+  // refresh. A pair in this list is never the widget's current pair, so it is
+  // safe to release once the macrotask lands; the unmount cleanup releases
+  // whatever is still waiting here.
+  const retiredPairsRef = useRef<DiffModel[][]>([]);
+  const retirePair = (pair: DiffModel[]) => {
+    retiredPairsRef.current.push(pair);
+    setTimeout(() => {
+      const at = retiredPairsRef.current.indexOf(pair);
+      if (at >= 0) retiredPairsRef.current.splice(at, 1);
+      disposeDiffModels(pair);
+    }, 0);
+  };
   /**
    * The right side's text as this widget last reported it, and the flag that marks a
    * programmatic write to the pair.
@@ -417,6 +434,8 @@ export function MonacoDiffView({
       // Diff tab opened, and re-opening the same file's Diff tab asked for the
       // URI the leak still held.
       disposeDiffModels(modelsRef.current ?? []);
+      for (const pair of retiredPairsRef.current) disposeDiffModels(pair);
+      retiredPairsRef.current = [];
       modelsRef.current = null;
     };
     // `sideBySide` and `themeId` arrive through updateOptions / setTheme below; neither is
@@ -454,57 +473,70 @@ export function MonacoDiffView({
         return;
       }
     }
-    // Keep the pair for this file and update its models in place. Replacing and immediately
-    // disposing a pair races Monaco's asynchronous diff worker: a render can still be
-    // asking the old pair for its result after its models have been disposed, producing
-    // "no diff result available" during a fast refresh or edit.
-    if (current) {
-      const [currentOriginal, currentModified] = current;
+    // A pair is created as a unit. A side that got registered is released and
+    // the widget stays on the pair it already had, so a failure never leaves
+    // one document of a half-built pair in the registry and never tears the
+    // pane down around a live widget. With a fresh pair id per swap this is
+    // unreachable in practice: the URI is never one the registry holds.
+    const createPair = (): DiffModel[] | null => {
+      const pairId = ++modelPairSeq;
+      const created: DiffModel[] = [];
+      for (const side of ["original", "modified"] as const) {
+        const sidePath = side === "modified" ? (modifiedPath ?? filePath) : filePath;
+        const sideLanguage = side === "modified" ? modifiedLanguage : language;
+        try {
+          // Guarded at the one place the pair's documents are born: the worker's diff
+          // lags the text, so a keystroke that deletes lines leaves the widget's change
+          // gutter naming lines the document has given up (`monaco-diff-models.ts`).
+          created.push(guardDiffModelLineReads(monaco.editor.createModel(
+            side === "original" ? original : modified,
+            sideLanguage,
+            monaco.Uri.parse(diffModelUri(sidePath, side, pairId)),
+          )));
+        } catch {
+          disposeDiffModels(created);
+          return null;
+        }
+      }
+      return created;
+    };
+    const handOverPair = (created: DiffModel[]) => {
+      modelsRef.current = created;
       applyingRef.current = true;
       try {
-        if (currentOriginal.getValue() !== original) currentOriginal.setValue(original);
-        if (currentModified.getValue() !== modified) currentModified.setValue(modified);
+        editor.setModel({ original: created[0], modified: created[1] });
       } finally {
         applyingRef.current = false;
       }
+      // The pair's right document is now the widget's own text, whatever it was
+      // before: the recognition above answers to this value and to nothing older.
       selfReportedRef.current = modified;
-      return;
-    }
-
-    const pairId = ++modelPairSeq;
-    const created: DiffModel[] = [];
-    for (const side of ["original", "modified"] as const) {
-      const sidePath = side === "modified" ? (modifiedPath ?? filePath) : filePath;
-      const sideLanguage = side === "modified" ? modifiedLanguage : language;
-      try {
-        // Guarded at the one place the pair's documents are born: the worker's diff
-        // lags the text, so a keystroke that deletes lines leaves the widget's change
-        // gutter naming lines the document has given up (`monaco-diff-models.ts`).
-        created.push(guardDiffModelLineReads(monaco.editor.createModel(
-          side === "original" ? original : modified,
-          sideLanguage,
-          monaco.Uri.parse(diffModelUri(sidePath, side, pairId)),
-        )));
-      } catch {
-        // A pair is created as a unit. A side that got registered is released and
-        // the widget stays on the pair it already had, so a failure never leaves
-        // one document of a half-built pair in the registry and never tears the
-        // pane down around a live widget. With a fresh pair id per swap this is
-        // unreachable in practice: the URI is never one the registry holds.
-        disposeDiffModels(created);
+    };
+    // An external change — the agent edited the file, the watcher refetched
+    // it, the diff answer moved — hands the widget a fresh pair, never a
+    // `setValue` on the live one. `setValue` destroys the models' decorations,
+    // and Monaco's unchanged-region state transfer reads those decoration
+    // ranges to decide what stays collapsed: with none left it treats the
+    // whole file as visible and expands every identical stretch on the next
+    // recompute. A fresh pair carries no region state, so
+    // `hideUnchangedRegions` collapses from scratch and the update the reader
+    // sees is the edit, not a re-paint of the whole file. The retired pair is
+    // released on a macrotask, after Monaco has retired the old view model.
+    if (current) {
+      const [currentOriginal, currentModified] = current;
+      if (currentOriginal.getValue() === original && currentModified.getValue() === modified) {
+        selfReportedRef.current = modified;
         return;
       }
+      const created = createPair();
+      if (!created) return;
+      handOverPair(created);
+      retirePair(current);
+      return;
     }
-    modelsRef.current = created;
-    applyingRef.current = true;
-    try {
-      editor.setModel({ original: created[0], modified: created[1] });
-    } finally {
-      applyingRef.current = false;
-    }
-    // The pair's right document is now the widget's own text, whatever it was
-    // before: the recognition above answers to this value and to nothing older.
-    selfReportedRef.current = modified;
+    const created = createPair();
+    if (!created) return;
+    handOverPair(created);
   }, [original, modified, filePath, modifiedPath, language, modifiedLanguage, ready, editable]);
 
   // The right column's keystrokes, handed to the viewer as the buffer's words.

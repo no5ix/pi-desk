@@ -95,7 +95,7 @@ test("the pair survives the buffer's round trip, and the baseline does not move"
 
   const widget = await read("./MonacoDiffView.tsx");
   // The widget recognises its own text on the way back and lets only the baseline move.
-  const swap = widget.match(/const current = modelsRef\.current;[\s\S]*?const previous = modelsRef\.current \?\? \[\];/);
+  const swap = widget.match(/const current = modelsRef\.current;[\s\S]*?const createPair = \(\): DiffModel\[\] \| null =>/);
   assert.ok(swap, "the model effect answers the round trip before it rebuilds anything");
   assert.match(swap[0], /if \(modified === \(selfReportedRef\.current \?\? currentModified\.getValue\(\)\)\) \{/);
   assert.match(swap[0], /if \(currentOriginal\.getValue\(\) !== original\) currentOriginal\.setValue\(original\);\s*\n\s*\} finally \{/);
