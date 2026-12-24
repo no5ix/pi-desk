@@ -162,16 +162,32 @@ test("the gutter probe measures the conversation's own scrollbar, not the engine
     /className="chat-gutter-probe pointer-events-none absolute left-0 top-0 h-px w-24 overflow-y-scroll opacity-0"/,
     "the gutter probe must carry the class that gives it the conversation's scrollbar styling",
   );
-  const groups = [
-    /\.chat-scroll-container, \.chat-gutter-probe\) \{/,
-    /\.chat-scroll-container, \.chat-gutter-probe\)\.is-scrolling \{/,
-    /\.chat-scroll-container, \.chat-gutter-probe\)::-webkit-scrollbar \{/,
-    /\.chat-scroll-container, \.chat-gutter-probe\)::-webkit-scrollbar-thumb \{/,
-    /\.chat-scroll-container, \.chat-gutter-probe\)\.is-scrolling::-webkit-scrollbar-thumb \{/,
-    /\.chat-scroll-container, \.chat-gutter-probe\)\.is-scrolling::-webkit-scrollbar-thumb:hover \{/,
+  // Every rule that gives the conversation its bar must give it to the probe too. The
+  // family is one `:is(...)` list, so the check is membership, not the list's exact shape:
+  // the probe rides every one of these rules, and a later commit may add members after it
+  // (it has: `.sidebar-project-context-menu-page`). Pinning the probe as the list's last
+  // selector made this fail the day the family grew, which is a rule about punctuation, not
+  // about the measurement.
+  const tails = [
+    "",
+    ".is-scrolling",
+    "::-webkit-scrollbar",
+    "::-webkit-scrollbar-thumb",
+    ".is-scrolling::-webkit-scrollbar-thumb",
+    ".is-scrolling::-webkit-scrollbar-thumb:hover",
   ];
-  for (const group of groups) {
-    assert.match(nativeThemeCss, group, "every rule that shapes the conversation's bar must shape the probe's bar");
+  for (const tail of tails) {
+    let at = -1;
+    let matched = 0;
+    while ((at = nativeThemeCss.indexOf(".chat-scroll-container,", at + 1)) >= 0) {
+      const listEnd = nativeThemeCss.indexOf(")", at);
+      const ruleBody = nativeThemeCss.indexOf("{", at);
+      if (listEnd < 0 || (ruleBody >= 0 && ruleBody < listEnd)) continue;
+      if (!nativeThemeCss.slice(at, listEnd).includes(".chat-gutter-probe")) continue;
+      if (nativeThemeCss.slice(listEnd + 1, ruleBody).trim() === tail) matched += 1;
+    }
+    assert.ok(matched > 0,
+      `every rule that shapes the conversation's bar must shape the probe's bar (${tail || "the base state"})`);
   }
   // The thin bar is the declaration that makes the reserved width 0 in Chromium; a probe outside
   // the family never sees it.
