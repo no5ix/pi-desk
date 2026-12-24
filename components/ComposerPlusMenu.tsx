@@ -376,7 +376,6 @@ export function ComposerPlusMenu({
                         type="text"
                         value={modelFilter}
                         onChange={(event) => setModelFilter(event.target.value)}
-                        placeholder={t("chat.filterModels")}
                         aria-label={t("chat.filterModels")}
                         autoComplete="off"
                         spellCheck={false}

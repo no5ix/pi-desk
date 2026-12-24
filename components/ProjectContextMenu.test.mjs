@@ -621,3 +621,29 @@ test("the branch panel does not paint a shape the list resizes, and sizes by the
   assert.ok(MENU_SKELETON_REVEAL_MS > 0 && MENU_SKELETON_REVEAL_MS < 400,
     "the reveal is a beat, timed in code: `prefers-reduced-motion` must not be able to strand the panel invisible");
 });
+
+test("both picker search glyphs sit the same distance from the left, top and bottom on every device", async () => {
+  // The input is --menu-row-height - 10px tall (34px desktop, 44px coarse
+  // pointer), so a fixed 5px left padding matched the centred glyph's
+  // top/bottom inset only on the 34px row: on a 44px row the glyph sat 10px
+  // from the top/bottom and 5px from the left. Each icon stretches to the
+  // input's height and centres the 14px glyph, and its left padding computes
+  // the same (height - 14px) / 2, so the three insets agree at any row height.
+  for (const selector of [".sidebar-project-context-menu-filter-icon", ".composer-plus-model-filter-icon"]) {
+    const at = cssSource.indexOf(selector + " {");
+    assert.ok(at >= 0, selector + " has a rule");
+    const rule = cssSource.slice(at, cssSource.indexOf("}", at));
+    assert.match(rule, /align-self: stretch;/, selector + " stretches to the input's height");
+    assert.match(rule, /padding: 0 4px 0 calc\(\(var\(--menu-row-height\) - 24px\) \/ 2\);/,
+      selector + "'s left inset is (height - 14px) / 2, not a fixed 5px");
+    assert.doesNotMatch(rule, /padding: 5px 4px 5px 5px;/, selector + " keeps no fixed 5px inset");
+  }
+  // The model picker's field shows no "Filter models…" placeholder: the
+  // search glyph says what it is, and the aria-label keeps the name.
+  const plusSource = await readFile(new URL("./ComposerPlusMenu.tsx", import.meta.url), "utf8");
+  const filterInput = plusSource.slice(plusSource.indexOf('className="composer-plus-model-filter-input"'));
+  assert.doesNotMatch(filterInput.slice(0, filterInput.indexOf("/>")), /placeholder=/,
+    "the model filter input carries no placeholder text");
+  assert.match(filterInput.slice(0, filterInput.indexOf("/>")), /aria-label=\{t\("chat\.filterModels"\)\}/,
+    "the model filter input keeps its accessible name");
+});
