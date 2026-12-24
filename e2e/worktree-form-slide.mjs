@@ -1,0 +1,165 @@
+import assert from "node:assert/strict";
+import { build } from "esbuild";
+import { mkdir, readFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { chromium } from "playwright";
+
+/**
+ * The composer branch panel's create-worktree transition, measured in a browser.
+ *
+ * Clicking the create-worktree icon on a branch row swapped the branch list for the
+ * new-worktree form in one frame: the list vanished and the form appeared. The request is
+ * the background task card's navigation (the `.bg-tasks-pages` shape of
+ * components/BackgroundTasksPanel.tsx): the opened page slides in from the right and the
+ * list slides out to the left inside one clipping box, the list page keeps the panel's box
+ * for the way back, and the field takes focus. Every frame from the click is sampled; under
+ * prefers-reduced-motion the pages land where they belong with no slide.
+ */
+const out = "test-results/worktree-form-slide";
+await mkdir(out, { recursive: true });
+await build({
+  entryPoints: ["e2e/worktree-form-slide.fixture.jsx"],
+  bundle: true,
+  platform: "browser",
+  outfile: `${out}/fixture.js`,
+  jsx: "automatic",
+  alias: { "@": process.cwd() },
+  define: { "process.env.NODE_ENV": '"production"' },
+  logLevel: "warning",
+});
+const js = await readFile(`${out}/fixture.js`);
+const css = (await Promise.all(["app/globals.css", "app/settings.css", "app/native-theme.css"]
+  .map((path) => readFile(path, "utf8")))).map((text) => text.replace(/^@import[^;]*;/gm, "")).join("\n");
+
+function serve() {
+  const server = createServer((req, res) => {
+    if (req.url === "/fixture.js") {
+      res.setHeader("Content-Type", "text/javascript");
+      res.end(js);
+      return;
+    }
+    if (req.url === "/styles.css") {
+      res.setHeader("Content-Type", "text/css");
+      res.end(css);
+      return;
+    }
+    res.setHeader("Content-Type", "text/html");
+    res.end(`<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="/styles.css"></head>
+<body style="margin:0;background:var(--bg)"><div id="root"></div><script src="/fixture.js"></script></body></html>`);
+  });
+  return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(server)));
+}
+
+const SAMPLER = () => {
+  window.__samples = [];
+  window.__run = true;
+  const tx = (el) => {
+    if (!el) return null;
+    const value = getComputedStyle(el).transform;
+    if (value === "none") return 0;
+    return new DOMMatrixReadOnly(value).m41;
+  };
+  const tick = () => {
+    if (!window.__run) return;
+    const pages = document.querySelector(".sidebar-project-context-menu-pages");
+    const list = pages ? pages.querySelector(".sidebar-project-context-menu-page.is-list") : null;
+    const form = pages ? pages.querySelector(".sidebar-project-context-menu-page.is-form") : null;
+    const menu = document.querySelector(".sidebar-project-context-menu");
+    const pagesBox = pages ? pages.getBoundingClientRect() : null;
+    window.__samples.push({
+      page: pages ? pages.dataset.page : null,
+      listTx: tx(list),
+      formTx: tx(form),
+      entering: form ? form.classList.contains("is-entering") : null,
+      menuWidth: menu ? Math.round(menu.getBoundingClientRect().width) : null,
+      menuHeight: menu ? Math.round(menu.getBoundingClientRect().height) : null,
+      pagesWidth: pagesBox ? Math.round(pagesBox.width) : null,
+      listRows: pages ? pages.querySelectorAll(".is-list .sidebar-project-context-menu-row, .is-list .sidebar-project-context-menu-branch-group").length : 0,
+      listInert: list ? list.hasAttribute("inert") : null,
+    });
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+};
+
+const CREATE_ICON = ".sidebar-project-context-menu-row--branch .sidebar-project-context-menu-branch-actions button.sidebar-project-context-menu-branch-action:last-child";
+
+const server = await serve();
+const address = `http://127.0.0.1:${server.address().port}/`;
+const browser = await chromium.launch();
+let failures = 0;
+const check = (name, ok) => { console.log(`${ok ? "ok" : "not ok"} - ${name}`); if (!ok) failures += 1; };
+
+async function openPage(context) {
+  const page = await context.newPage();
+  await page.setViewportSize({ width: 900, height: 700 });
+  await page.goto(address);
+  await page.waitForSelector('.sidebar-project-context-menu-pages[data-page="branches"]');
+  return page;
+}
+
+const main = await browser.newContext();
+const page = await openPage(main);
+
+const before = await page.evaluate(() => {
+  const pages = document.querySelector(".sidebar-project-context-menu-pages");
+  const list = pages.querySelector(".is-list");
+  return {
+    page: pages.dataset.page,
+    form: Boolean(pages.querySelector(".is-form")),
+    listInert: list.hasAttribute("inert"),
+    overflowX: getComputedStyle(pages).overflowX,
+  };
+});
+check("the branch page sits in a clipping pages box", before.page === "branches" && !before.form && !before.listInert && before.overflowX === "hidden");
+
+await page.evaluate(SAMPLER);
+await page.click(CREATE_ICON);
+await page.waitForTimeout(700);
+const samples = await page.evaluate(() => { window.__run = false; return window.__samples; });
+
+const switchIndex = samples.findIndex((s) => s.page === "new-worktree");
+check("the panel switched pages", switchIndex >= 0);
+const after = samples.slice(switchIndex);
+const settled = after[after.length - 1];
+const boxWidth = settled.pagesWidth;
+
+check("the list page keeps its rows for the slide-out (no instant unmount)", after[0].listRows >= 3 && settled.listRows >= 3);
+check("the form page is born beside the box (is-entering at translateX(100%))", after[0].entering === true && Math.abs(after[0].formTx - boxWidth) <= 2);
+const slidForm = after.filter((s) => s.entering === false && s.formTx > 1 && s.formTx < boxWidth - 1);
+check("the form page slides: frames between the box edge and its place", slidForm.length >= 2);
+check("the form page lands at translateX(0)", Math.abs(settled.formTx) <= 1);
+check("the list page slides out to the left and lands at -100%", after.some((s) => s.listTx < -1 && s.listTx > -boxWidth + 1) && Math.abs(settled.listTx + boxWidth) <= 2);
+check("the slid-out list page is inert", settled.listInert === true);
+check("the panel keeps its box: the page switch moves no edge", new Set(after.map((s) => s.menuWidth)).size === 1);
+check("the panel keeps its height: the list page is the box content", new Set(after.map((s) => s.menuHeight)).size === 1);
+
+const formState = await page.evaluate(() => {
+  const form = document.querySelector(".sidebar-project-context-menu-page.is-form");
+  const field = form ? form.querySelector('input[aria-label="sidebar.branchName"]') : null;
+  const active = document.activeElement;
+  return {
+    field: Boolean(field),
+    expanded: field ? field.getAttribute("aria-expanded") : null,
+    // The panel focuses the field for the reader (AppCombobox openOnAutoFocus=false): the name
+    // can be typed at once, and the field must not open its branch suggestions over the form.
+    focusedField: active === field,
+    fieldInForm: Boolean(field && field.closest(".sidebar-project-context-menu-page.is-form")),
+  };
+});
+check("the branch field sits on the form page focused, its suggestion list closed", formState.field === true && formState.expanded === "false" && formState.focusedField === true && formState.fieldInForm === true);
+
+const reduced = await browser.newContext({ reducedMotion: "reduce" });
+const reducedPage = await openPage(reduced);
+await reducedPage.evaluate(SAMPLER);
+await reducedPage.click(CREATE_ICON);
+await reducedPage.waitForTimeout(400);
+const reducedSamples = await reducedPage.evaluate(() => { window.__run = false; return window.__samples; });
+const reducedSwitch = reducedSamples.slice(Math.max(0, reducedSamples.findIndex((s) => s.page === "new-worktree")));
+check("reduced motion: the form page is placed, not offset", reducedSamples.some((s) => s.page === "new-worktree") && reducedSwitch.every((s) => s.formTx === null || Math.abs(s.formTx) <= 1));
+check("reduced motion: the list is at its slid-out place at once", reducedSwitch.every((s) => s.listTx === null || Math.abs(s.listTx + s.pagesWidth) <= 2));
+
+await browser.close();
+server.close();
+assert.equal(failures, 0, `${failures} check(s) failed`);
+console.log("worktree-form-slide: all checks passed");

@@ -587,6 +587,59 @@
   min-width: 240px;
   max-width: min(420px, calc(100vw - 16px));
 }
+
+/* Two pages stacked in one box that clips, the background task card's navigation
+   (`.bg-tasks-pages`, components/BackgroundTasksPanel.tsx) on the branch menu's own
+   surface: the list page the menu opens on, and the page its create-worktree action
+   opens — the worktrees list, then the new-worktree form. The opened page comes in from
+   the right and the list slides out to the left; each page is exactly the box, so a
+   slid-out page cannot draw rows beside the visible one. The list page is the box's
+   content — the only page in flow — so the panel keeps the list's height (and its
+   placement) while the opened page covers it. */
+.sidebar-project-context-menu--pages {
+  display: flex;
+  flex-direction: column;
+}
+.sidebar-project-context-menu-pages {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+.sidebar-project-context-menu-page {
+  position: absolute;
+  inset: 0;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  transform: translateX(0);
+  transition: transform var(--dur-base) var(--ease-native);
+}
+.sidebar-project-context-menu-page.is-list {
+  position: relative;
+  flex: 1 1 auto;
+}
+.sidebar-project-context-menu-pages[data-page="worktrees"] .sidebar-project-context-menu-page.is-list,
+.sidebar-project-context-menu-pages[data-page="new-worktree"] .sidebar-project-context-menu-page.is-list {
+  transform: translateX(-100%);
+}
+/* The form page is mounted by the click that opens it, so it has no painted starting
+   box to transition from: the first frame carries `is-entering` (beside the box, no
+   transition), the next frame drops the class, and the page's own transition carries it
+   in. */
+.sidebar-project-context-menu-page.is-form.is-entering {
+  transform: translateX(100%);
+  transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .sidebar-project-context-menu-page {
+    transition: none;
+  }
+  .sidebar-project-context-menu-page.is-form.is-entering {
+    transform: none;
+  }
+}
 /* The probe the width is measured with: one line of text in the rows' own mono face at the
    rows' size, filled by that same layout effect. Out of the flow, zero high, invisible — it
    takes part in no layout and paints on nothing. */

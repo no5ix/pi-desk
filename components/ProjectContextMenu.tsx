@@ -16,7 +16,7 @@
 
 import { AppCombobox } from "./AppCombobox";
 import { BranchIcon, ProjectFolderIcon, WorktreeIcon } from "./GitIcons";
-import type { CSSProperties, RefObject } from "react";
+import type { CSSProperties, ReactNode, RefObject } from "react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { useRef } from "react";
 import { createPortal } from "react-dom";
@@ -662,6 +662,23 @@ export function ProjectContextMenuPanel({
   }, [focusOnShowRef, hiddenPanel, loadingShape, menuRef]);
 
   /**
+   * The new-worktree form page slides in the way the task card's detail page does
+   * (components/BackgroundTasksPanel.tsx). It is mounted by the click that opens it, so it
+   * has no painted starting box to transition from: the first frame carries `is-entering`
+   * (beside the box, no transition), the next frame drops the class, and the page's own
+   * transform transition carries it in.
+   */
+  const [formEntered, setFormEntered] = useState(false);
+  useEffect(() => {
+    if (view !== "new-worktree") {
+      setFormEntered(false);
+      return;
+    }
+    const frame = window.requestAnimationFrame(() => setFormEntered(true));
+    return () => window.cancelAnimationFrame(frame);
+  }, [view]);
+
+  /**
    * Every branch row the project has, built once for the render — the list on screen and the
    * width measurement below both read this, so neither can disagree about the row set.
    */
@@ -1058,6 +1075,16 @@ export function ProjectContextMenuPanel({
   };
 
   let body;
+  // The branch menu stacks its pages in one clipping box: the list it opens on, the
+  // worktrees list, and the new-worktree form a row's create-worktree action opens. The
+  // opened page slides in from the right and the list slides out to the left, the design
+  // of the background task card's list/detail (components/BackgroundTasksPanel.tsx,
+  // `.bg-tasks-pages`): each page is exactly the box, the list page is the box's content
+  // and keeps the panel's height, and the opened page covers the box.
+  let branchPages = false;
+  let branchesBody: ReactNode = null;
+  let worktreesBody: ReactNode = null;
+  let formBody: ReactNode = null;
   if (archived) {
     body = (
       <>
@@ -1108,7 +1135,9 @@ export function ProjectContextMenuPanel({
         )}
       </>
     );
-  } else if (view === "branches") {
+  } else {
+    branchPages = true;
+    const renderBranchesPage = () => {
     // The list a project can have: 4 branches, or ninety. The filter box is what
     // makes the long case usable, so it appears once the list is long enough to
     // need it (and the menu stays a plain list for a small repository).
@@ -1136,7 +1165,7 @@ export function ProjectContextMenuPanel({
       { expandAll: needle.length > 0 },
     );
     // The labels the list can show are computed above, with the panel's width.
-    body = (
+    return (
       <>
         {/* The page's title, and at its trailing edge the one action that is not a
             branch: `git fetch --prune`. It is a corner icon, not the list's first row —
@@ -1239,8 +1268,11 @@ export function ProjectContextMenuPanel({
         {errorHint}
       </>
     );
-  } else if (view === "worktrees") {
-    body = (
+    };
+    branchesBody = renderBranchesPage();
+
+    if (view === "worktrees") {
+      worktreesBody = (
       <>
         {/* No "Project actions" step back: the menu is closed by Escape, a click
             outside, or the row's own action. A page of a menu is not a screen. */}
@@ -1293,8 +1325,11 @@ export function ProjectContextMenuPanel({
         )}
         {errorHint}
       </>
-    );
-  } else {
+      );
+    }
+
+    if (view === "new-worktree") {
+      const renderFormPage = () => {
     const branchOptions = data?.branches ?? [];
     const canCreate = !worktreeBusy && newBranch.trim().length > 0;
     // The folder git will create, read straight off the name being typed:
@@ -1303,7 +1338,7 @@ export function ProjectContextMenuPanel({
     // they want. `projectRoot` is the repository's main checkout, which is what the
     // menu's own read answers with (a linked worktree answers with the repository).
     const folder = worktreePathForBranch(data?.projectRoot ?? projectRoot, newBranch, worktreeDirNameForBranch);
-    body = (
+    return (
       <>
         {/* No "Switch worktree" heading and no step back: the sentence below names
             the branch and the folder, which is the whole page, and Escape, Cancel or
@@ -1366,12 +1401,15 @@ export function ProjectContextMenuPanel({
         {errorHint}
       </>
     );
+      };
+      formBody = renderFormPage();
+    }
   }
 
   return (
     <div
       ref={menuRef}
-      className={`sidebar-project-context-menu native-popover app-menu${closing ? " is-closing" : ""}${view === "actions" ? "" : " sidebar-project-context-menu--wide"}`}
+      className={`sidebar-project-context-menu native-popover app-menu${closing ? " is-closing" : ""}${view === "actions" ? "" : " sidebar-project-context-menu--wide"}${branchPages ? " sidebar-project-context-menu--pages" : ""}`}
       data-loading={hiddenPanel && !closing ? "true" : undefined}
       style={{
         top: position.top,
@@ -1384,11 +1422,37 @@ export function ProjectContextMenuPanel({
           : MENU_MAX_HEIGHT_CSS,
         ...(maxWidth ? { maxWidth } : null),
         ...(minWidth ? { minWidth } : null),
-        overflowY: "auto",
+        // The pages box clips the slide inside the card, so the panel itself does not
+        // scroll: each page scrolls its own rows. The boxless pages (the actions menu)
+        // keep the panel's own scroll.
+        ...(branchPages ? { overflow: "hidden" } : { overflowY: "auto" }),
       }}
       role="menu"
     >
-      {body}
+      {branchPages ? (
+        <div className="sidebar-project-context-menu-pages" data-page={view}>
+          <div
+            className="sidebar-project-context-menu-page is-list"
+            role="presentation"
+            inert={view !== "branches"}
+          >
+            {branchesBody}
+          </div>
+          {view === "worktrees" && (
+            <div className="sidebar-project-context-menu-page is-worktrees" role="presentation">
+              {worktreesBody}
+            </div>
+          )}
+          {view === "new-worktree" && (
+            <div
+              className={`sidebar-project-context-menu-page is-form${formEntered ? "" : " is-entering"}`}
+              role="presentation"
+            >
+              {formBody}
+            </div>
+          )}
+        </div>
+      ) : body}
     </div>
   );
 }
