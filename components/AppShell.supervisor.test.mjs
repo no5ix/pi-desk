@@ -277,7 +277,7 @@ test("every locale names the switch and says what each state does", () => {
   }
 });
 
-test("a conversation with no id answers from the browser's standing choice, and the choice lands in the record at birth", () => {
+test("a conversation with no id answers from the browser's in-memory choice, and the choice lands in the record at birth", () => {
   // The new-session page's dot. Supervision is a server record keyed by a session id, so before the
   // first prompt there is no id to write — and the answer to that must not be "no click". The dot
   // reads and writes `lib/new-session-supervisor.ts` (settled at once: a local answer needs no server,
@@ -285,33 +285,34 @@ test("a conversation with no id answers from the browser's standing choice, and 
   // route writes the real record with the id, before any run of that conversation can end.
   assert.match(hookSource, /export function useNewSessionSupervisor\(/, "the no-id half of the switch is a hook of its own");
   assert.match(hookSource, /const \[enabled, setEnabled\] = useState\(NEW_SESSION_SUPERVISOR_DEFAULT\);/,
-    "the page's first paint is the default, so a server render and the browser agree (every localStorage pref is read after mount)");
-  assert.match(hookSource, /const flippedRef = useRef\(false\);\n(?:\s*\/[^\n]*\n)*\s*useLayoutEffect\(\(\) => \{\n\s*if \(!newSessionDraftKey\) return;/,
-    "the standing choice is resolved before the first paint, for the fresh composer this page is answering for (the dot's ink is the Send disc's ink, so a page that reads as off never paints green first)");
-  assert.match(hookSource, /const hasSavedText = hasStoredDraftContent\(key\);/, "a saved prompt is known on the mount tick (words are localStorage)");
-  assert.match(hookSource, /hasStoredDraftAttachments\(key\)/, "a saved screenshot or attached file is known one step later (bytes are IndexedDB)");
-  assert.match(hookSource, /setEnabled\(resolveNewSessionSupervisor\(key, hasSavedText \|\| hasSavedAttachments\)\);/,
-    "a page that opens onto nothing resolves to the default (on), clearing the switch-off the draft that is gone left behind");
-  assert.match(hookSource, /flippedRef\.current = true;/, "a flip the reader made stands against the byte store's late answer");
+    "the page's first paint is the default (on), so a server render and the browser agree");
+  assert.match(hookSource, /const lastKeyRef = useRef<string \| null \| undefined>\(undefined\);\n\s*\/\/ A new composer key is a new page[\s\S]*?useLayoutEffect\(\(\) => \{\n\s*if \(lastKeyRef\.current !== newSessionDraftKey\) \{\n\s*lastKeyRef\.current = newSessionDraftKey;\n\s*setEnabled\(NEW_SESSION_SUPERVISOR_DEFAULT\);\n\s*clearNewSessionSupervisorChoice\(\);/,
+    "a new composer key resets the switch to on and forgets the in-memory choice, before the first paint");
+  assert.match(hookSource, /useEffect\(\(\) => \(\) => clearNewSessionSupervisorChoice\(\), \[\]\);/,
+    "the dot unmounts when a page overlay opens, and the choice is forgotten with it");
+  assert.doesNotMatch(hookSource, /hasStoredDraft|resolveNewSessionSupervisor/,
+    "nothing is adopted from a saved draft: a page always opens on");
   assert.match(hookSource, /writeNewSessionSupervisor\(next\)/);
   assert.match(hookSource, /const enabled = sessionId === null\n\s*\? nextConversation\.enabled\n\s*: conversationSupervisorEnabled\(state, sessionId\);/,
-    "one switch, two answers: the record for a conversation that has an id, the standing choice for one that does not");
+    "one switch, two answers: the record for a conversation that has an id, the in-memory choice for one that does not");
   assert.match(hookSource, /const synced = sessionId === null \? true : serverSynced;/,
     "a local answer is settled the moment it is read, so the new-session dot paints real ink, never the 'reading' blank");
   assert.match(hookSource, /const saving = sessionId === null \? false : serverSaving;/);
   assert.match(hookSource, /if \(sessionId === null\) return Promise\.resolve\(nextConversation\.toggle\(\)\);/,
     "and its click writes nothing to a server that has no id to key a record by");
 
-  assert.match(prefSource, /getPref\(APP_PREF_KEYS\.newSessionSupervisor\) === "false" \? false : NEW_SESSION_SUPERVISOR_DEFAULT/,
-    "on is the default, and only the one stored word mutes a conversation");
-  assert.match(prefSource, /removePref\(APP_PREF_KEYS\.newSessionSupervisor\)/,
-    "on is the absence of a record in the browser exactly as on the server");
-  assert.match(prefSource, /export function resolveNewSessionSupervisor\(draftKey: string, hasSavedDraft: boolean\): boolean \{\n\s*if \(hasSavedDraft\) return readNewSessionSupervisor\(\);\n\s*if \(resolvedDraftKeys\.has\(draftKey\)\) return readNewSessionSupervisor\(\);\n\s*rememberResolvedDraftKey\(draftKey\);\n\s*clearNewSessionSupervisorChoice\(\);\n\s*return NEW_SESSION_SUPERVISOR_DEFAULT;/,
-    "a saved draft keeps the choice made for it; a page opened with nothing saved clears the stale choice and is on; a composer this page already resolved keeps the reader's own flip (the dot unmounts under a page overlay)");
-  assert.match(prefsSource, /newSessionSupervisor: "pi-web:new-session-supervisor"/, "the pref key is in the app's one key list");
-  assert.match(prefSource, /const RESOLVED_DRAFT_KEYS_MAX = \d+;/,
-    "the resolved-composer guard is bounded: a page mints a composer id of its own every time it opens, so an unbounded set is a string leak in a shell left open for days");
-
+  assert.match(prefSource, /let current: boolean \| null = null;/,
+    "the choice lives in memory only: one module slot, no pref, no pi-desk-conf.json");
+  assert.match(prefSource, /return current \?\? NEW_SESSION_SUPERVISOR_DEFAULT;/,
+    "on is the default, and only a flipped choice mutes a conversation");
+  assert.match(prefSource, /writeNewSessionSupervisor\(enabled: boolean\): void \{\n\s*current = enabled;/,
+    "a flip records the current page's choice in memory");
+  assert.match(prefSource, /clearNewSessionSupervisorChoice\(\): void \{\n\s*current = null;/,
+    "forgetting the choice returns the next page to on");
+  assert.doesNotMatch(prefSource, /app-prefs|getPref|setPref|removePref/,
+    "the choice is never persisted: no pref, no conf entry");
+  assert.doesNotMatch(prefsSource, /newSessionSupervisor|pi-web:new-session-supervisor/,
+    "the key is gone from the app's one key list");
   assert.match(agentSessionSource, /const supervisor = readNewSessionSupervisor\(\);/, "read at the instant the session is created, not cached in component state");
   assert.match(agentSessionSource, /\.\.\.\(supervisor \? \{\} : \{ supervisor: false \}\)/, "only the off choice travels: on is the absence of a record");
   assert.match(routeSource, /supervisor: requestedSupervisor, \.\.\.promptCommand/, "the field is taken out of the command forwarded to the session");

@@ -43,7 +43,6 @@
     }
   },
   "uiPreferences": {
-    "pi-web:new-session-supervisor": "false",
     "pi-sound-enabled": "true",
     "pi-quote-selection-enabled": "true",
     "pi-sidebar-width": "301",

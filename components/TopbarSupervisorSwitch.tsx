@@ -42,13 +42,14 @@ import { useI18n } from "@/hooks/useI18n";
  * The dot is **for a conversation the reader is in the middle of, and for one they are about to
  * start**. On the new-session page there is no session id — the server's supervision record is keyed by
  * that id, so there is nothing to write before the first prompt — and the dot switches the **browser's
- * standing choice** for the conversation about to be born (`lib/new-session-supervisor.ts`): it is
+ * in-memory choice** for the conversation about to be born (`lib/new-session-supervisor.ts`): it is
  * clickable from the moment the page opens, it is settled at once (a local answer needs no server), and
  * `hooks/useAgentSession.ts` hands the choice to `/api/agent/new`, which writes the real record for the
  * id the moment it exists. The dot is never inert: a reader who switched the supervisor off does not
- * want to start a supervised conversation because a prompt has not been sent yet. That standing choice
- * belongs to a **draft**, so the page names the composer it is answering for (`newSessionDraftKey`): a
- * page that opens with no saved prompt and no attachment has no switch-off to carry and is **on**.
+ * want to start a supervised conversation because a prompt has not been sent yet. The choice is
+ * ephemeral -- never persisted, always on by default -- so the page names the composer it is
+ * answering for (`newSessionDraftKey`) and leaving the page forgets the switch-off: a page that
+ * comes back is **on**.
  * A page (Settings,
  * Artifacts, Scheduled) names no conversation at all, so the dot is not rendered there.
  *

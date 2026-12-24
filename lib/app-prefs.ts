@@ -123,15 +123,6 @@ export const APP_PREF_KEYS = {
    * (`components/CodeEditor.tsx`). Same shape as `public/offline-recovery.js`.
    */
   editorStaleReload: "pi-web:editor-stale-reload",
-  /**
-   * The supervisor for the conversation this browser is about to start: the new-session page's dot,
-   * flipped before any prompt exists. Supervision is a **server** record keyed by a session id
-   * (`lib/session-ui-state.ts`), so before the first prompt there is no id to write it for; this is
-   * the reader's standing choice for the conversation that is about to be born, and `lib/new-session-supervisor.ts`
-   * carries it into the record at the moment `/api/agent/new` names the id. Only "off" is stored:
-   * on is the absence of a record here exactly as on the server.
-   */
-  newSessionSupervisor: "pi-web:new-session-supervisor",
   thinkingExpanded: "pi-thinking-expanded",
   toolPreset: "pi-tool-preset",
 } as const;
@@ -158,7 +149,6 @@ export const PERSISTED_APP_PREF_KEYS: ReadonlySet<string> = new Set([
   "pi-web:editor-settings",
   "pi-web:editor-keybindings",
   "pi-web:editor-auto-save",
-  "pi-web:new-session-supervisor",
   "pi-thinking-expanded",
   "pi-tool-preset"
 ]);

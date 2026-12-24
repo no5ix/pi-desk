@@ -3,8 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { lastAppEventFrame, subscribeAppEvent } from "@/lib/app-events/bus";
 import { conversationSupervisorEnabled, type SessionUiStateRequest } from "@/lib/session-ui-state-shared";
-import { NEW_SESSION_SUPERVISOR_DEFAULT, resolveNewSessionSupervisor, writeNewSessionSupervisor } from "@/lib/new-session-supervisor";
-import { hasStoredDraftAttachments, hasStoredDraftContent } from "@/lib/draft-store";
+import { NEW_SESSION_SUPERVISOR_DEFAULT, clearNewSessionSupervisorChoice, writeNewSessionSupervisor } from "@/lib/new-session-supervisor";
 import { useSessionUiState } from "./useSessionUiState";
 
 /** The `running` topic's frame, as this tab hears it. */
@@ -43,56 +42,41 @@ export interface ConversationSupervisorApi {
 /**
  * The new-session page's half of the switch: the choice for a conversation that has **no id yet**.
  *
- * Supervision is a per-conversation record on the server, keyed by a session id, and the new-session
- * page has no id to key it by — so this is the browser's standing answer for the conversation it is
- * about to start. It is known at once (no server round trip, so never `pending`, `saving` or `failed`),
- * it survives a reload, and `hooks/useAgentSession.ts` hands it to `/api/agent/new`, which writes the
- * real record as soon as it names the id. Reading is deferred one step (an effect, after mount) so a
- * server render and the browser's first paint agree — the same reason every `localStorage` pref in
- * `lib/app-prefs.ts` is read after mount.
+ * Supervision is a per-conversation record on the server, keyed by a session id, and the
+ * new-session page has no id to key it by -- so this is the browser's answer for the
+ * conversation it is about to start, kept in memory only (`lib/new-session-supervisor.ts`):
+ * never a pref, never `pi-desk-conf.json`. It is known at once (no server round trip, so never
+ * `pending`, `saving` or `failed`), and `hooks/useAgentSession.ts` hands it to `/api/agent/new`,
+ * which writes the real record as soon as it names the id.
  *
- * The stored choice is the reader's answer **about a draft they left**: the dot switched off while a
- * prompt sat in the box is a choice about that prompt. So the page is told which composer it is
- * answering for (`newSessionDraftKey`), and the choice is adopted only when that composer opens onto
- * a saved prompt or attachment. A page that opens onto nothing has no such choice, is **on** (the
- * app's default), and the stale switch-off of the draft that is gone is cleared — so the dot, the
- * Send disc's ink and the field that mints the conversation all read one record and say the same
- * thing. A flip the reader makes after the page opened always stands: the dot unmounts when a page
- * overlay opens, and a remount never re-decides a key this page has already resolved.
+ * Supervision is always on for a new session: the dot opens on, and a switch-off is a choice
+ * about the composer on screen, nothing more. Leaving the page forgets it -- the dot unmounts
+ * when a page overlay opens and when another session is picked, and a fresh composer key is a
+ * fresh page -- so switching to another session or a page such as Scheduled and back always
+ * finds the switch on. Only a session actually started from this page carries the switch-off
+ * into its record.
  */
 export function useNewSessionSupervisor(
   newSessionDraftKey: string | null = null,
 ): { enabled: boolean; toggle: () => boolean } {
   const [enabled, setEnabled] = useState(NEW_SESSION_SUPERVISOR_DEFAULT);
-  const flippedRef = useRef(false);
-  // The words are read in a **layout** effect, before the first paint: the dot's ink is also the
-  // composer's Send ink, so a page that opens onto a saved prompt with the supervisor off must not
-  // paint one frame of green first.
+  const lastKeyRef = useRef<string | null | undefined>(undefined);
+  // A new composer key is a new page: the switch opens on and the in-memory choice is
+  // forgotten, so a switch-off made on a page the reader has left cannot leak into this one.
+  // The reset runs in a layout effect, before the first paint, so the dot's ink (which is
+  // also the composer's Send ink) never paints a frame of the previous page's choice.
   useLayoutEffect(() => {
-    if (!newSessionDraftKey) return;
-    const key = newSessionDraftKey;
-    let active = true;
-    // Words are synchronous (memory, else the stored copy), so a page that opens onto a saved prompt
-    // adopts its choice on this tick. The bytes are IndexedDB, so a draft that is only a screenshot
-    // is answered one step later — and only then is a page found empty allowed to clear the choice,
-    // never before the pictures are known.
-    const hasSavedText = hasStoredDraftContent(key);
-    if (hasSavedText && !flippedRef.current) setEnabled(resolveNewSessionSupervisor(key, true));
-    void hasStoredDraftAttachments(key)
-      .then((hasSavedAttachments) => {
-        if (!active || flippedRef.current) return;
-        setEnabled(resolveNewSessionSupervisor(key, hasSavedText || hasSavedAttachments));
-      })
-      .catch(() => {
-        // A byte store that will not open (private mode, a blocked API) says nothing about the draft.
-      });
-    return () => {
-      active = false;
-    };
+    if (lastKeyRef.current !== newSessionDraftKey) {
+      lastKeyRef.current = newSessionDraftKey;
+      setEnabled(NEW_SESSION_SUPERVISOR_DEFAULT);
+      clearNewSessionSupervisorChoice();
+    }
   }, [newSessionDraftKey]);
+  // The dot unmounts when a page overlay opens: forget the choice with it, so the page that
+  // comes back opens on.
+  useEffect(() => () => clearNewSessionSupervisorChoice(), []);
   const toggle = useCallback(() => {
     const next = !enabled;
-    flippedRef.current = true;
     setEnabled(next);
     writeNewSessionSupervisor(next);
     return next;
@@ -126,11 +110,11 @@ export function useNewSessionSupervisor(
  * With **no conversation** (`sessionId === null`, the new-session page) the switch is not inert: a reader
  * who switched the supervisor off does not want to start a supervised conversation just because the
  * session id is not minted yet. The dot then reads and writes `useNewSessionSupervisor()` — the
- * browser's standing choice for the conversation about to be born — and nothing is POSTed, because there
- * is no id to write a record for. Once the conversation exists the dot is back to the server's record
- * for that id, which `/api/agent/new` seeded from this same choice. The page hands over its fresh
- * composer's key (`newSessionDraftKey`) so the standing choice is read for the draft it belongs to:
- * a page with no saved prompt and no attachment has no such choice and is on.
+ * browser's in-memory choice for the conversation about to be born, never persisted — and nothing
+ * is POSTed, because there is no id to write a record for. Once the conversation exists the dot is
+ * back to the server's record for that id, which `/api/agent/new` seeded from this same choice. The
+ * page hands over its fresh composer's key (`newSessionDraftKey`) so a new page always opens on:
+ * leaving the new-session page forgets the switch-off.
  */
 export function useConversationSupervisor(
   sessionId: string | null,
