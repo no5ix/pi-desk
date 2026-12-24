@@ -202,6 +202,11 @@ check("the reader's scroll paints the thumb (is-scrolling, a real colour, the bo
 await longPage.waitForTimeout(1200);
 const faded = await longPage.evaluate(SCROLL_STATE);
 check("the thumb fades a beat after the last scroll", faded.scrolling === false && faded.color.startsWith("rgba(0, 0, 0, 0)") && faded.scrollTop > 0);
+const longBeforeHeight = await longPage.evaluate(() => document.querySelector(".sidebar-project-context-menu").getBoundingClientRect().height);
+await longPage.click(CREATE_ICON);
+await longPage.waitForTimeout(700);
+const longFormHeight = await longPage.evaluate(() => document.querySelector(".sidebar-project-context-menu").getBoundingClientRect().height);
+check("the form page shrinks the panel to its own height (no empty room under the buttons)", longFormHeight < longBeforeHeight - 40);
 await longPage.close();
 await longCtx.close();
 

@@ -601,7 +601,8 @@
    the right and the list slides out to the left; each page is exactly the box, so a
    slid-out page cannot draw rows beside the visible one. The list page is the box's
    content — the only page in flow — so the panel keeps the list's height (and its
-   placement) while the opened page covers it. */
+   placement) while the opened page covers it; the form page takes over as the content
+   when it opens, so the panel shrinks to the form instead of leaving empty room. */
 .sidebar-project-context-menu--pages {
   display: flex;
   flex-direction: column;
@@ -632,16 +633,25 @@
 .sidebar-project-context-menu-pages[data-page="worktrees"] .sidebar-project-context-menu-page.is-list {
   transform: translateX(-100%);
 }
-/* Branch list -> the create-worktree form: the form is a short sentence block at the top
-   of a page as tall as the page it covers, and a full slide sliced those words at the
-   clip edge for the whole run — the cut-off page (the user's "some parts are cut off",
-   reported twice). The covered page slides 16px away and fades; the form arrives on the
-   same short slide. The words travel 16px and never cross the box edge, so every frame
-   of the transition paints the whole sentence. */
+/* Branch list -> the create-worktree form: the form is a short sentence block, and a
+   full slide sliced those words at the clip edge for the whole run — the cut-off page
+   (the user's "some parts are cut off", reported twice). The covered page slides 16px
+   away and fades; the form arrives on the same short slide. The words travel 16px and
+   never cross the box edge, so every frame of the transition paints the whole sentence.
+   The form page is the box's content while it is open (the list goes absolute), so the
+   panel shrinks to the form's own height instead of keeping the branch list's height
+   as empty room under the buttons. */
 .sidebar-project-context-menu-pages[data-page="new-worktree"] .sidebar-project-context-menu-page.is-list,
 .sidebar-project-context-menu-pages[data-page="new-worktree"] .sidebar-project-context-menu-page.is-worktrees {
   transform: translateX(-16px);
   opacity: 0;
+}
+.sidebar-project-context-menu-pages[data-page="new-worktree"] .sidebar-project-context-menu-page.is-list {
+  position: absolute;
+}
+.sidebar-project-context-menu-pages[data-page="new-worktree"] .sidebar-project-context-menu-page.is-form {
+  position: relative;
+  flex: 1 1 auto;
 }
 /* The form page is mounted by the click that opens it, so it has no painted starting
    box to transition from: the first frame carries `is-entering` (a short slide away and
