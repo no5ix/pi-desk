@@ -10,10 +10,14 @@ import { chromium } from "playwright";
  * Clicking the create-worktree icon on a branch row swapped the branch list for the
  * new-worktree form in one frame: the list vanished and the form appeared. The request is
  * the background task card's navigation (the `.bg-tasks-pages` shape of
- * components/BackgroundTasksPanel.tsx): the opened page slides in from the right and the
- * list slides out to the left inside one clipping box, the list page keeps the panel's box
- * for the way back, and the field takes focus. Every frame from the click is sampled; under
- * prefers-reduced-motion the pages land where they belong with no slide.
+ * components/BackgroundTasksPanel.tsx): the opened page comes in and the list slides away
+ * inside one clipping box, the list page keeps the panel's box for the way back, and the
+ * field takes focus. The form's own hand-over is a short slide and a crossfade, not the
+ * worktree list's full-width push: the form's words are a short block at the top of a tall
+ * page, and the full slide sliced them at the clip edge for the whole run (the user's
+ * "pic2 … some parts are cut off", reported twice). Every frame from the click is sampled,
+ * each frame's form text is measured inside the box, and under prefers-reduced-motion the
+ * pages land where they belong with no slide.
  */
 const out = "test-results/worktree-form-slide";
 await mkdir(out, { recursive: true });
@@ -66,12 +70,30 @@ const SAMPLER = () => {
     const form = pages ? pages.querySelector(".sidebar-project-context-menu-page.is-form") : null;
     const menu = document.querySelector(".sidebar-project-context-menu");
     const pagesBox = pages ? pages.getBoundingClientRect() : null;
+    // The user's complaint is the sentence sliced at the panel's edge mid-slide. The
+    // block's own rect tracks the page (a full-width block runs to the padding), so the
+    // sweep measures the text: a Range around each text node, every frame, inside the box.
+    const clipOk = (() => {
+      if (!form || !pagesBox) return null;
+      const nodes = form.querySelectorAll(".sidebar-project-context-menu-worktree-sentence, .sidebar-project-context-menu-worktree-path");
+      if (nodes.length === 0) return null;
+      for (const node of nodes) {
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        const r = range.getBoundingClientRect();
+        if (r.width === 0) continue;
+        if (r.left < pagesBox.left - 0.5 || r.right > pagesBox.right + 0.5) return false;
+      }
+      return true;
+    })();
     window.__samples.push({
       page: pages ? pages.dataset.page : null,
       listTx: tx(list),
+      listOpacity: list ? Number(getComputedStyle(list).opacity) : null,
       formTx: tx(form),
       entering: form ? form.classList.contains("is-entering") : null,
       formOpacity: form ? Number(getComputedStyle(form).opacity) : null,
+      clipOk,
       menuWidth: menu ? Math.round(menu.getBoundingClientRect().width) : null,
       menuHeight: menu ? Math.round(menu.getBoundingClientRect().height) : null,
       pagesWidth: pagesBox ? Math.round(pagesBox.width) : null,
@@ -136,15 +158,16 @@ const switchIndex = samples.findIndex((s) => s.page === "new-worktree");
 check("the panel switched pages", switchIndex >= 0);
 const after = samples.slice(switchIndex);
 const settled = after[after.length - 1];
-const boxWidth = settled.pagesWidth;
 
 check("the list page keeps its rows for the slide-out (no instant unmount)", after[0].listRows >= 3 && settled.listRows >= 3);
-check("the form page is born beside the box (is-entering at translateX(100%))", after[0].entering === true && Math.abs(after[0].formTx - boxWidth) <= 2);
-const slidForm = after.filter((s) => s.entering === false && s.formTx > 1 && s.formTx < boxWidth - 1);
-check("the form page slides: frames between the box edge and its place", slidForm.length >= 2);
+check("the form page is born a short slide away, unlit (is-entering at translateX(16px))", after[0].entering === true && Math.abs(after[0].formTx - 16) <= 1 && after[0].formOpacity === 0);
+const slidForm = after.filter((s) => s.entering === false && s.formTx > 0.5 && s.formTx < 15.5);
+check("the form page slides: frames between its start and its place", slidForm.length >= 2);
 check("the form page lands at translateX(0)", Math.abs(settled.formTx) <= 1);
 check("the form page fades in on the way (its words stop being sliced at the box edge)", after[0].formOpacity === 0 && after.some((s) => s.formOpacity > 0 && s.formOpacity < 1) && Math.abs(settled.formOpacity - 1) < 0.01);
-check("the list page slides out to the left and lands at -100%", after.some((s) => s.listTx < -1 && s.listTx > -boxWidth + 1) && Math.abs(settled.listTx + boxWidth) <= 2);
+check("the list page slides a short way left and fades to nothing", after.some((s) => s.listTx < -0.5 && s.listTx > -15.5) && Math.abs(settled.listTx + 16) <= 1 && Math.abs(settled.listOpacity) < 0.01);
+const clipFrames = after.filter((s) => s.clipOk !== null);
+check("no frame slices the form's words at the panel edge (the reported cut-off page)", clipFrames.length >= 3 && clipFrames.every((s) => s.clipOk === true));
 check("the slid-out list page is inert", settled.listInert === true);
 check("the panel keeps its box: the page switch moves no edge", new Set(after.map((s) => s.menuWidth)).size === 1);
 check("the panel keeps its height: the list page is the box content", new Set(after.map((s) => s.menuHeight)).size === 1);
@@ -191,7 +214,9 @@ const reducedSamples = await reducedPage.evaluate(() => { window.__run = false; 
 const reducedSwitch = reducedSamples.slice(Math.max(0, reducedSamples.findIndex((s) => s.page === "new-worktree")));
 check("reduced motion: the form page is placed, not offset", reducedSamples.some((s) => s.page === "new-worktree") && reducedSwitch.every((s) => s.formTx === null || Math.abs(s.formTx) <= 1));
 check("reduced motion: the form page is fully painted", reducedSwitch.every((s) => s.formOpacity === null || s.formOpacity === 1));
-check("reduced motion: the list is at its slid-out place at once", reducedSwitch.every((s) => s.listTx === null || Math.abs(s.listTx + s.pagesWidth) <= 2));
+check("reduced motion: the list is at its slid-out place at once", reducedSwitch.every((s) => s.listTx === null || Math.abs(s.listTx + 16) <= 1));
+const reducedClip = reducedSamples.filter((s) => s.clipOk !== null);
+check("reduced motion: no frame slices the form's words", reducedClip.every((s) => s.clipOk === true));
 
 await browser.close();
 server.close();

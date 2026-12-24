@@ -620,30 +620,35 @@
   min-height: 0;
   overflow-y: auto;
   transform: translateX(0);
-  transition: transform var(--dur-base) var(--ease-native);
+  opacity: 1;
+  transition: transform var(--dur-base) var(--ease-native), opacity var(--dur-base) var(--ease-native);
 }
 .sidebar-project-context-menu-page.is-list {
   position: relative;
   flex: 1 1 auto;
 }
-.sidebar-project-context-menu-pages[data-page="worktrees"] .sidebar-project-context-menu-page.is-list,
-.sidebar-project-context-menu-pages[data-page="new-worktree"] .sidebar-project-context-menu-page.is-list {
+/* Branch list -> worktree list: both pages fill the box, so this is the task card's
+   two-page push, full width. */
+.sidebar-project-context-menu-pages[data-page="worktrees"] .sidebar-project-context-menu-page.is-list {
   transform: translateX(-100%);
 }
-/* The form page is mounted by the click that opens it, so it has no painted starting
-   box to transition from: the first frame carries `is-entering` (beside the box, no
-   transition), the next frame drops the class, and the page's own transition carries it
-   in. */
-.sidebar-project-context-menu-page.is-form {
-  /* The form words are a short block at the top of a page as tall as the list it replaces:
-     sliding in from the right alone sliced the sentence at the box edge for the whole run
-     (the cut-off form the user reported), so the page fades on the same curve — the slide
-     stays, the words stop being cut. */
-  opacity: 1;
-  transition: transform var(--dur-base) var(--ease-native), opacity var(--dur-base) var(--ease-native);
+/* Branch list -> the create-worktree form: the form is a short sentence block at the top
+   of a page as tall as the page it covers, and a full slide sliced those words at the
+   clip edge for the whole run — the cut-off page (the user's "some parts are cut off",
+   reported twice). The covered page slides 16px away and fades; the form arrives on the
+   same short slide. The words travel 16px and never cross the box edge, so every frame
+   of the transition paints the whole sentence. */
+.sidebar-project-context-menu-pages[data-page="new-worktree"] .sidebar-project-context-menu-page.is-list,
+.sidebar-project-context-menu-pages[data-page="new-worktree"] .sidebar-project-context-menu-page.is-worktrees {
+  transform: translateX(-16px);
+  opacity: 0;
 }
+/* The form page is mounted by the click that opens it, so it has no painted starting
+   box to transition from: the first frame carries `is-entering` (a short slide away and
+   unlit, no transition), the next frame drops the class, and the page's own transition
+   carries it in. */
 .sidebar-project-context-menu-page.is-form.is-entering {
-  transform: translateX(100%);
+  transform: translateX(16px);
   opacity: 0;
   transition: none;
 }

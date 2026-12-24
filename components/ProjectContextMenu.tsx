@@ -671,10 +671,13 @@ export function ProjectContextMenuPanel({
 
   /**
    * The new-worktree form page slides in the way the task card's detail page does
-   * (components/BackgroundTasksPanel.tsx). It is mounted by the click that opens it, so it
-   * has no painted starting box to transition from: the first frame carries `is-entering`
-   * (beside the box, no transition), the next frame drops the class, and the page's own
-   * transform transition carries it in.
+   * (components/BackgroundTasksPanel.tsx), a short slide and a crossfade rather than the
+   * worktree list's full-width push: the form's words are a short block at the top of a
+   * tall page, and the full slide sliced them at the clip edge for the whole run. It is
+   * mounted by the click that opens it, so it has no painted starting box to transition
+   * from: the first frame carries `is-entering` (a short slide away, unlit, no
+   * transition), the next frame drops the class, and the page's own transition carries it
+   * in.
    */
   const [formEntered, setFormEntered] = useState(false);
   useEffect(() => {
@@ -684,6 +687,18 @@ export function ProjectContextMenuPanel({
     }
     const frame = window.requestAnimationFrame(() => setFormEntered(true));
     return () => window.cancelAnimationFrame(frame);
+  }, [view]);
+
+  /**
+   * The worktrees page stays mounted while the form opens on top of it, so the page
+   * behind the form can fade out with the list (the crossfade needs pages to fade); it
+   * is dropped as the panel returns to the branch list. Opening the form straight from
+   * the branch footer mounts no worktrees page.
+   */
+  const [worktreesMounted, setWorktreesMounted] = useState(view === "worktrees");
+  useEffect(() => {
+    if (view === "worktrees") setWorktreesMounted(true);
+    else if (view === "branches" || view === "actions") setWorktreesMounted(false);
   }, [view]);
 
   /**
@@ -1446,8 +1461,12 @@ export function ProjectContextMenuPanel({
           >
             {branchesBody}
           </div>
-          {view === "worktrees" && (
-            <div className="sidebar-project-context-menu-page is-worktrees" role="presentation">
+          {worktreesMounted && (
+            <div
+              className="sidebar-project-context-menu-page is-worktrees"
+              role="presentation"
+              inert={view !== "worktrees"}
+            >
               {worktreesBody}
             </div>
           )}
