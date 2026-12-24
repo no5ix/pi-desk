@@ -16558,6 +16558,12 @@ html.native-desktop :is(
    rows separates "Project patterns" from the thresholds above it, so the whole
    section reads as one unit — and the Save/Discard row lives inside the card's
    bottom (the supervisor's card shape), not on the page under it. */
+/* The pattern rows sit under the Project patterns select as one group, so
+   they take no hairline above the new-pattern input. */
+.settings-chat-option.settings-auto-compaction-pattern-rows {
+  border-top: 0;
+}
+
 .settings-auto-compaction-actions {
   display: flex;
   flex-wrap: wrap;
