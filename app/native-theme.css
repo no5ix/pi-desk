@@ -16274,17 +16274,20 @@ html.native-desktop :is(
 }
 /* "Insert as text" is the chip's one action, so it carries its own blue-tinted
  * pill instead of the transparent hover-only plate: on the chip's --bg-selected
- * fill a transparent button reads as plain text until hovered. */
+ * fill a transparent button reads as plain text until hovered. The text uses
+ * --menu-selection-color (not --field-accent): that token is the blue tuned
+ * for legible text on a surface in both themes (#3b6cf6 light, #6b93ff dark),
+ * while #007BFE sits too close to the tinted pill behind it. */
 .composer-file-as-text {
   padding: 3px 8px;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--field-accent) 16%, var(--bg-selected));
-  color: var(--field-accent);
+  background: color-mix(in srgb, var(--menu-selection-color) 22%, var(--bg-selected));
+  color: var(--menu-selection-color);
   font-weight: 500;
 }
 .composer-file-as-text:hover {
-  background: color-mix(in srgb, var(--field-accent) 28%, var(--bg-selected));
-  color: var(--field-accent);
+  background: color-mix(in srgb, var(--menu-selection-color) 32%, var(--bg-selected));
+  color: var(--menu-selection-color);
 }
 
 .composer-file-action:focus-visible {
