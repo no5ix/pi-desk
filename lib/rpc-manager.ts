@@ -6182,6 +6182,26 @@ function sentinelQueues(): Map<string, Promise<unknown>> {
   globals[SENTINEL_QUEUES_KEY] = created;
   return created;
 }
+const sentinelCleanupWorkers = new WeakSet<AgentSessionWrapper>();
+function attachSentinelCleanup(worker: AgentSessionWrapper, workerSessionId: string, sentinel: AgentSessionWrapper): void {
+  if (sentinelCleanupWorkers.has(worker)) return;
+  sentinelCleanupWorkers.add(worker);
+  worker.onDestroy(() => {
+    const liveReplacement = getLiveRpcSession(workerSessionId);
+    if (liveReplacement && liveReplacement !== worker) {
+      // The same persisted worker was reopened before the old wrapper finished
+      // disposing. Transfer cleanup ownership rather than shutting down the
+      // Sentinel the replacement may already be using.
+      attachSentinelCleanup(liveReplacement, workerSessionId, sentinel);
+      return;
+    }
+    if (sentinelSessions().get(workerSessionId)?.session !== sentinel) return;
+    sentinelSessions().delete(workerSessionId);
+    void sentinel.shutdown().catch((error) => {
+      console.error("[pi-web] failed to release Sentinel session:", error instanceof Error ? error.message : error);
+    });
+  });
+}
 function enqueueSentinelRequest<T>(workerSessionId: string, work: () => Promise<T>): Promise<T> {
   const queues = sentinelQueues();
   const previous = queues.get(workerSessionId) ?? Promise.resolve();
@@ -6266,18 +6286,6 @@ async function requestSentinelPermission(
         if (readyTimer) clearTimeout(readyTimer);
       }
       sentinelSessions().set(workerSessionId, { session: sentinel });
-      // A worker wrapper can be evicted while its persisted conversation remains.
-      // Release the in-memory Sentinel with it; the stored session id lets the
-      // next worker wrapper reopen the same persistent reviewer without keeping
-      // an orphaned model session resident.
-      worker.onDestroy(() => {
-        const current = sentinelSessions().get(workerSessionId)?.session;
-        if (current !== sentinel) return;
-        sentinelSessions().delete(workerSessionId);
-        void sentinel.shutdown().catch((error) => {
-          console.error("[pi-web] failed to release Sentinel session:", error instanceof Error ? error.message : error);
-        });
-      });
       writeSentinelRecord(workerSessionId, {
         sentinelSessionId: sentinel.sessionId,
         sessionFile: sentinel.sessionFile || null,
@@ -6288,6 +6296,17 @@ async function requestSentinelPermission(
         invalidateSessionListCache();
       }
     }
+
+    // The wrapper may have been closed while the persistent Sentinel was
+    // starting. Never keep or authorize a reviewer for a stale worker.
+    if (getLiveRpcSession(workerSessionId) !== worker || !worker.isAlive() || worker.cwd !== workerCwd) {
+      if (sentinel) {
+        if (sentinelSessions().get(workerSessionId)?.session === sentinel) sentinelSessions().delete(workerSessionId);
+        await sentinel.shutdown().catch(() => undefined);
+      }
+      return { decision: "deny", reason: "The owning worker session changed or exited during Sentinel startup.", requestId: decisionRequestId };
+    }
+    attachSentinelCleanup(worker, workerSessionId, sentinel);
 
     const prompt = [
       "You are Pi Desk Sentinel, an independent Bash permission reviewer. You do not execute commands. You have only read-only file inspection tools scoped to the owning worker session; never modify files.",
