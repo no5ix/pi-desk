@@ -1014,6 +1014,7 @@ function handle(socket, gitSession = null) {
             && Object.entries(message.env).every(([key, value]) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(key) && typeof value === "string" && value.length <= 32_768)
           );
           const validShape = session
+            && session.id === message.sessionId
             && validEnv
             && message.decision === "approve"
             && typeof message.requestId === "string" && message.requestId.length > 0 && message.requestId.length <= 128
@@ -1061,18 +1062,22 @@ function handle(socket, gitSession = null) {
             childEnv.HOME = process.env.HOME || childEnv.HOME || "";
             delete childEnv.PI_DESK_SANDBOX;
             delete childEnv.PI_DESK_SANDBOX_SCRATCH;
-            // An approved invocation is deliberately host-executed. Do not expose
-            // the session Git broker bearer to it; remove the session shim directory
-            // so commands use the host's ordinary Git rather than a shim requiring
-            // that bearer in the child environment.
-            delete childEnv.PI_DESK_GIT_COMMAND_SOCKET;
-            delete childEnv.PI_DESK_GIT_COMMAND_TOKEN;
-            delete childEnv.PI_DESK_GIT_COMMAND_SCRIPT;
-            delete childEnv.PI_DESK_GIT_COMMAND_NODE;
-            delete childEnv.PI_DESK_GIT_COMMAND_SHIM_DIR;
+            // Sentinel changes the filesystem execution context, not the Git
+            // governance boundary. Keep this session's authenticated broker in
+            // front of the host PATH so ordinary Git commands still pass through
+            // validateGitCommand(), push preflight, and protected-ref policy.
+            // These values come only from the launcher-owned session record.
+            if (!session.gitSocketPath || !session.gitToken) {
+              throw new Error("the owning session Git broker is unavailable; refusing approved Bash");
+            }
+            childEnv.PI_DESK_GIT_COMMAND_SOCKET = session.gitSocketPath;
+            childEnv.PI_DESK_GIT_COMMAND_TOKEN = session.gitToken;
+            childEnv.PI_DESK_GIT_COMMAND_SCRIPT = GIT_COMMAND_SCRIPT;
+            childEnv.PI_DESK_GIT_COMMAND_NODE = process.execPath;
+            childEnv.PI_DESK_GIT_COMMAND_SHIM_DIR = BIN_DIR;
             const hostPath = process.env.PATH || "/usr/bin:/bin:/usr/sbin:/sbin";
-            childEnv.PATH = hostPath.split(path.delimiter)
-              .filter((entry) => path.resolve(entry || cwd) !== path.resolve(BIN_DIR))
+            childEnv.PATH = [BIN_DIR, ...hostPath.split(path.delimiter)
+              .filter((entry) => path.resolve(entry || cwd) !== path.resolve(BIN_DIR))]
               .join(path.delimiter);
             const approvedChild = spawn(shellPath, ["-c", message.command], {
               cwd,
