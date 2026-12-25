@@ -50,6 +50,33 @@ test("the history pair the view cache stores is written together, never apart", 
     "the eviction path never claims older history without a cursor to fetch it with");
 });
 
+test("a kept window's snapshot stores the window's own history pair, never the fresh tail's", async () => {
+  // A read that keeps the reader's window (an unchanged revision, or a live tail the file has
+  // not reached yet) stores `messagesRef.current` — the wide window the reader paged in — but
+  // `d.context` is only the fresh tail. Writing the tail's entry ids and history pair beside
+  // the wide window restored, on the next visit, a cursor naming a row already loaded: every
+  // scroll-up fetched the page above that row and prepended rows the window already held,
+  // growing the rendered window on duplicates until it hit the cap and the sentinel vanished
+  // with older history still unfetched. A reload dropped the in-memory snapshot, which is why
+  // it was the only thing that fixed it.
+  const source = (await readFile(sourceUrl, "utf8")).replace(/\r\n/g, "\n");
+  const write = functionSlice(source,
+    'if (d.treeFormat === "summary" && d.snapshotRevision) {',
+    "if (d.wrapperRebuilt) {");
+  assert.match(write, /const keptWindow = keepLiveWindow;/,
+    "the summary write asks whether this read kept the reader's window");
+  assert.match(write, /messages: keptWindow \? messagesRef\.current : d\.context\.messages,/,
+    "a kept window stores the window the reader is looking at");
+  assert.match(write, /entryIds: keptWindow \? entryIdsRef\.current : \(d\.context\.entryIds \?\? \[\]\),/,
+    "and its entry ids, parallel to those messages");
+  assert.match(write, /\.\.\.\(keptWindow\n\s*\?\s*cachedHistoryFlags\(\)/,
+    "and its history pair, written together through the pairing");
+  assert.doesNotMatch(write, /messages: persistedMessages,/,
+    "the fresh tail's pair must never ride beside the reader's window");
+  assert.doesNotMatch(write, /loadedEntryIds: d\.context\.entryIds/,
+    "the loaded-entry list names the stored window, not the fresh tail");
+});
+
 test("the published history cursor names a row the window holds, never the fetch watermark", async () => {
   // `before=X` asks for the ancestors strictly before X. The sliding window's watermark is the
   // oldest row ever fetched, and after a head eviction it sits above the kept head: publishing it

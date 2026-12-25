@@ -1619,21 +1619,34 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // overwritten by the file's, and a live session simply answers without this field.
       if (d.contextUsage) setContextUsage(d.contextUsage);
       if (d.treeFormat === "summary" && d.snapshotRevision) {
+        // A snapshot must describe the window it stores. When this read kept the
+        // reader's window (an unchanged revision, or a live tail the file has not
+        // reached yet), `persistedMessages` is that wider window, but `d.context`
+        // is only the fresh tail: storing the tail's entry ids and history pair
+        // beside the wide window restored a conversation whose cursor named a row
+        // already loaded. The next scroll-up fetched the page above that row and
+        // prepended rows the window already held, growing the rendered window on
+        // duplicates until it hit the cap and the sentinel vanished with older
+        // history still unfetched — "scroll up many times, nothing loads", fixed
+        // only by a reload, which drops the in-memory snapshot. Keep the window
+        // and the pair together, as the freshness branch above already does.
+        const keptWindow = keepLiveWindow;
         setSessionViewSnapshot({
           sessionId: sid,
           revision: d.snapshotRevision,
-          messages: persistedMessages,
-          entryIds: d.context.entryIds ?? [],
+          messages: keptWindow ? messagesRef.current : d.context.messages,
+          entryIds: keptWindow ? entryIdsRef.current : (d.context.entryIds ?? []),
           leafId: d.leafId,
-          oldestEntryId: d.context.oldestEntryId,
-          hasMore: d.context.hasMore,
+          ...(keptWindow
+            ? cachedHistoryFlags()
+            : { oldestEntryId: d.context.oldestEntryId, hasMore: d.context.hasMore }),
           summaryTree: d.tree,
           thinkingLevel: d.context.thinkingLevel,
           model: d.context.model,
           stats: d.stats,
           totalActiveMs: d.totalActiveMs,
           taskPlan: d.taskPlan ?? null,
-          loadedEntryIds: d.context.entryIds ?? [],
+          loadedEntryIds: keptWindow ? entryIdsRef.current : (d.context.entryIds ?? []),
         });
       }
       if (d.wrapperRebuilt) {
