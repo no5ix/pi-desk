@@ -43,7 +43,7 @@ export type SessionSandboxToolDeps = {
   ownerSessionId: string;
   cwd: string;
   /** Trusted runtime callback; absence means out-of-sandbox commands fail closed. */
-  requestSentinelApproval?: (request: { command: string; cwd: string; env?: Record<string, string>; analysis: ReturnType<typeof analyzeBashCommand>; signal?: AbortSignal }) => Promise<{ decision: "approve" | "deny"; reason?: string }>;
+  requestSentinelApproval?: (request: { command: string; cwd: string; env?: Record<string, string>; analysis: ReturnType<typeof analyzeBashCommand>; signal?: AbortSignal }) => Promise<{ decision: "approve" | "deny"; reason?: string; requestId?: string }>;
   names?: readonly SessionSandboxToolName[];
   readOptions?: { autoResizeImages?: boolean };
   bashOptions?: { commandPrefix?: string | undefined; shellPath?: string | undefined };
@@ -118,6 +118,7 @@ export function createRelayBashOperations(deps: SessionSandboxToolDeps): BashOpe
           onData,
           signal,
           shellPath: deps.bashOptions?.shellPath,
+          requestId: verdict.requestId,
         });
         return { exitCode: result.exitCode };
       }
