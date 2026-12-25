@@ -6214,7 +6214,7 @@ async function requestSentinelPermission(
     const taskContext = workerBranch.map(sentinelText).filter(Boolean).at(-1)?.slice(0, 12_000) ?? "(No user task context was available.)";
     const workerModel = getLatestModelChange(workerBranch) ?? getLatestResponseModel(workerBranch);
     const workerCwd = worker.cwd;
-    if (!workerCwd) return { decision: "deny", reason: "The worker project directory is unavailable." };
+    if (!workerCwd) return { decision: "deny", reason: "The worker project directory is unavailable.", requestId: decisionRequestId };
 
     let sentinel = sentinelSessions().get(workerSessionId)?.session;
     if (sentinel && !sentinel.isAlive()) {
