@@ -44,7 +44,7 @@ type ProjectCommandBashOperationsOptions = {
    * model's `timeout` or from `defaultTimeoutMs`. `0` removes the ceiling.
    */
   ceilingMs?: number;
-  /** Resolves the owning session's sandbox capability for a host-launched shell. */
+  /** Legacy capability fallback when no complete host-owned Bash relay is supplied. */
   sessionCapability?: () => Promise<string>;
 };
 
@@ -104,9 +104,9 @@ export function createProjectCommandBashOperations(
     ceilingMs = COMMAND_CEILING_MS,
   } = options;
   const localOperations = suppliedLocalOperations ?? (
-    // A session sandbox capability routes the shell through the trusted launcher,
-    // under the owning session's Seatbelt profile. No capability: the unsandboxed
-    // runtime's own shell, exactly pi's local bash operations.
+    // A session sandbox capability routes the shell through the trusted launcher
+    // under the owning session's Seatbelt profile. No capability means the
+    // unsandboxed runtime's own shell, exactly pi's local bash operations.
     options.sessionCapability
       ? createSandboxedBashOperations(options.shellPath, options.sessionCapability)
       : createLocalBashOperations({ shellPath: options.shellPath })
@@ -209,7 +209,7 @@ export function cachedShellOperations(create: (path: string | undefined) => Bash
 export function createProjectCommandBashExtension(options: {
   cwd: string;
   settings: ProjectShellSettings;
-  /** Host-owned session sandbox access; a command is launched under its capability. */
+  /** Host-owned session access; operations can enforce Sentinel approval and trusted launch. */
   sessionExecution?: {
     getCapability(): Promise<string>;
     /** Complete host-owned Bash relay, including Sentinel authorization. */
