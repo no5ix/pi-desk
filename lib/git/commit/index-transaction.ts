@@ -45,7 +45,17 @@ export class IndexTransaction {
     try {
       await this.excludeStagedPaths(excludedStagedPaths);
       if (workingTreePaths.size > 0) {
-        await this.git.buffer(["add", "-A", "--", ...workingTreePaths]);
+        // `-f` is for the paths the reader named, never a sweep: a selected
+        // file may be tracked under an ignored directory (`.pi/mcp.json` with
+        // `/.pi/` in `.gitignore`, force-added once and modified since).
+        // Without `-f`, `git add -A -- <path>` updates the index for that
+        // tracked file but still exits 1 with the ignored-file hint, and the
+        // catch below reads the exit as a failure and restores the index —
+        // the commit of a file the reader can see in the change list is
+        // refused. Selections come from `git status -uall`, so ignored
+        // untracked files are never among these paths; `-f` only keeps the
+        // explicitly named ones from tripping the ignore rule.
+        await this.git.buffer(["add", "-f", "-A", "--", ...workingTreePaths]);
       }
     } catch (error) {
       await this.restoreFullIndex(snapshot, error);

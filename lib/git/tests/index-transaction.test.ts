@@ -347,4 +347,42 @@ describe("IndexTransaction", () => {
 
     assert.deepStrictEqual(await rawIndex(repo), indexBefore);
   });
+
+  it("prepares a tracked file under an ignored directory", async () => {
+    // `.pi/mcp.json` with `/.pi/` in `.gitignore`: force-added once, then
+    // modified. `git add -A -- .pi/mcp.json` updates the index for the
+    // tracked file but exits 1 with the ignored-file hint, which used to
+    // read as a prepare failure and restore the index. The selection is a
+    // file `git status` shows as modified, so the commit must go through.
+    const repo = await createRepo();
+    await commitFiles(repo, { ".gitignore": "/.pi/\n" });
+    await fs.mkdir(path.join(repo.rootPath, ".pi"), { recursive: true });
+    await repo.writeFile(".pi/mcp.json", "{}\n");
+    await repo.git("add", "-f", "--", ".pi/mcp.json");
+    await repo.git("commit", "-m", "track mcp.json");
+    await repo.writeFile(".pi/mcp.json", "{\"mcpServers\":{}}\n");
+
+    await new IndexTransaction(repo.executor).withPreparedIndex(
+      [selection(".pi/mcp.json", { includeWorkingTree: true })],
+      async () => {
+        assert.deepStrictEqual(await indexPaths(repo), [
+          ".gitignore",
+          ".pi/mcp.json",
+        ]);
+        assert.strictEqual(
+          await repo.git("show", ":.pi/mcp.json"),
+          "{\"mcpServers\":{}}\n",
+        );
+        await repo.git("commit", "-m", "update mcp.json");
+      },
+    );
+
+    assert.strictEqual(
+      await repo.git("show", "HEAD:.pi/mcp.json"),
+      "{\"mcpServers\":{}}\n",
+    );
+    // The prepared index is left as the commit made it: nothing staged or
+    // unstaged is left behind for the reader to rediscover.
+    assert.strictEqual(await repo.git("status", "--porcelain=v1"), "");
+  });
 });
