@@ -18,6 +18,7 @@ const zhMessages = Object.fromEntries(forkLocalePlugins.map(({ id, messages }) =
 const loginSource = (await readFile(new URL("../app/login/page.tsx", import.meta.url), "utf8")).replace(/\r\n/g, "\n");
 const stackedDialogSource = (await readFile(new URL("../lib/stacked-dialog.ts", import.meta.url), "utf8")).replace(/\r\n/g, "\n");
 const logoutButtonSource = (await readFile(new URL("./WebAuthLogoutButton.tsx", import.meta.url), "utf8")).replace(/\r\n/g, "\n");
+const subagentIconSource = (await readFile(new URL("./SubagentIcon.tsx", import.meta.url), "utf8")).replace(/\r\n/g, "\n");
 
 test("opens one settings panel from a single sidebar settings entry", () => {
   assert.match(shellSource, /<SettingsPanel/);
@@ -235,7 +236,11 @@ test("labels agent profiles as sub-agents", () => {
 test("uses the child-session robot glyph for the sub-agents tab", () => {
   const robotGlyph = /<rect x="5" y="7" width="14" height="11" rx="2" \/>\s*<path d="M9 11h\.01M15 11h\.01M9 15h6M12 7V4M10 4h4" \/>/;
   assert.match(panelSource, robotGlyph);
-  assert.match(sidebarSource, robotGlyph);
+  // The sidebar draws the same head through the shared SubagentIcon component,
+  // not an inline copy.
+  assert.match(subagentIconSource, robotGlyph);
+  assert.match(sidebarSource, /import \{ SubagentIcon \} from ".\/SubagentIcon";/);
+  assert.match(sidebarSource, /<SubagentIcon[^>]*className="session-item-child-glyph"/);
   assert.match(panelSource, /section === "agents"[\s\S]*?className="settings-section-icon is-agent"/);
   assert.match(cssSource, /\.settings-section-icon\.is-agent \{[\s\S]*?transform: scale\(1\.25\)/);
 });
@@ -254,7 +259,7 @@ test("keeps password authentication to one login field and one settings action",
   assert.match(logoutButtonSource, /fetch\("\/api\/web-auth", \{ method: "DELETE" \}\)/);
   assert.match(logoutButtonSource, /t\("auth\.logOut"\)/);
   assert.match(shellSource, /onClick=\{openSettingsAtLastSection\}[\s\S]*?<WebAuthLogoutButton \/>[\s\S]*?onClick=\{handleSidebarToggle\}/);
-  assert.match(loginSource, /className="web-login-composer"[\s\S]*?type="password"[\s\S]*?<button type="submit"/);
+  assert.match(loginSource, /className="web-login-composer"[\s\S]*?type="password"[\s\S]*?<button\n\s*type="submit"/);
   assert.match(globalCssSource, /\.web-login-composer \{[\s\S]*?display: flex;[\s\S]*?border-radius: 14px/);
 });
 
