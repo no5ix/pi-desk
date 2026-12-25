@@ -3,7 +3,7 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
-import { ensureRuntime, runtimeLaunchLine, openNextServerLog, LOG_MAX_BYTES, LOG_KEEP_BYTES } from "../bin/runtime.mjs";
+import { ensureRuntime, runtimeLaunchLine, openNextServerLog, LOG_MAX_BYTES, LOG_KEEP_BYTES, trackDevServerChild, armDevServerRecordCleanup } from "../bin/runtime.mjs";
 
 const require = createRequire(import.meta.url);
 const { getHelpText, parseLaunchOptions } = require("../bin/pi-web-options.js");
@@ -117,8 +117,10 @@ function startNext() {
   if (plan.mode === "tee") {
     attachNextLogTee(child, createNextLogWriter(serverLog, { maxBytes: LOG_MAX_BYTES, keepBytes: LOG_KEEP_BYTES }));
   }
+  trackDevServerChild(pkgDir, child, { port, launcher: "web-dev.mjs" });
   return child;
 }
+armDevServerRecordCleanup(pkgDir);
 const child = startNext();
 
 // Only when the child's stdout is a stream this process can read: with the log declined and

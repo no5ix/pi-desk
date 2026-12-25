@@ -18,7 +18,7 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
-import { ensureRuntime, runtimeLaunchLine, stopRuntime, openNextServerLog, LOG_MAX_BYTES, LOG_KEEP_BYTES } from "../bin/runtime.mjs";
+import { ensureRuntime, runtimeLaunchLine, stopRuntime, openNextServerLog, LOG_MAX_BYTES, LOG_KEEP_BYTES, trackDevServerChild, armDevServerRecordCleanup } from "../bin/runtime.mjs";
 import { applyTailscaleDevHostname } from "../bin/tailscale-dev-origin.mjs";
 
 const require = createRequire(import.meta.url);
@@ -171,8 +171,11 @@ function startNext() {
   if (plan.mode === "tee") {
     attachNextLogTee(child, createNextLogWriter(serverLog, { maxBytes: LOG_MAX_BYTES, keepBytes: LOG_KEEP_BYTES }));
   }
+  // `npm run dev:stop` stops this child through this record; a restart overwrites it.
+  trackDevServerChild(pkgDir, child, { port, launcher: "dev-server.mjs" });
   return child;
 }
+armDevServerRecordCleanup(pkgDir);
 const lifecycle = wireChildProcessLifecycle(startNext(), process, undefined, console.error, { restart: startNext });
 // The child exists and is supervised: from this call it owns shutdown, and a
 // signal that arrived during the runtime start takes effect now.

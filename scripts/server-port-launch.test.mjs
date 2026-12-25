@@ -53,6 +53,8 @@ const LAUNCHER_FILES = [
   // child's stdio plan, the tee, the rotation. Same rule as bin/runtime.mjs above - leave it
   // out and every launcher test dies in the loader for the wrong reason.
   "bin/server-log.js",
+  // dev-server.mjs and lan-server.mjs import the Tailscale hostname helper at module scope.
+  "bin/tailscale-dev-origin.mjs",
   "lib/runtime-install-stamp.mjs",
   "lib/runtime-memory-settings.mjs",
   "scripts/dev-server.mjs",

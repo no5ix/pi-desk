@@ -75,9 +75,11 @@ background task all leave it running. The task ends with:
 - Read the launcher's own line, because it says what the task owns: `Pi SDK runtime: started (pid …)`
   is this task's runtime; `Pi SDK runtime: adopted the runtime already running for this checkout
   (pid …)` is the user's daemon and is **not** the task's to stop.
-- Stop the runtime this task started with `npm run runtime:stop` (`npm run dev:stop` is the same
-  command): it asks that checkout's runtime over its own socket, which flushes its sessions and
-  stops its MCP children.
+- Stop the runtime this task started with `npm run runtime:stop`: it asks that checkout's runtime
+  over its own socket, which flushes its sessions and stops its MCP children. `npm run dev:stop`
+  (`node bin/runtime.mjs dev-stop`) does that too, and first stops the Next.js server this
+  checkout's launcher started (via the dev-server record the launcher writes), so the port is
+  freed as well.
 - Never stop an adopted runtime, never `pkill`/`killall` a runtime, never delete an endpoint record
   or unlink a socket. Only the supervisor stops a runtime, only its own checkout's, over its own
   socket with its token; a removed address strands the clients of a live runtime, and an adopted

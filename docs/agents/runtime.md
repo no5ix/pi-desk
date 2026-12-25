@@ -83,11 +83,17 @@ The rule follows the launcher's own line, which is the only statement of who own
   launchers, `npm run ci:safe`, and the install guard deliberately never stop an adopted runtime, and
   an agent that stops one ends the agent sessions of everyone using the app.
 
-Stopping is `npm run runtime:stop` / `npm run dev:stop` / `node bin/runtime.mjs stop`, run in the
+Stopping the runtime is `npm run runtime:stop` / `node bin/runtime.mjs stop`, run in the
 checkout that owns the runtime: `stop` reads this checkout's endpoint record, probes it, and posts
 `/shutdown` over its socket with its token, so the runtime flushes and closes its sessions, stops its
 MCP children, writes `runtime-state.json`, and removes its own record. `npm run runtime:status` then
 prints `Pi SDK runtime: not running (…)`, and that is the verification an agent puts in its report.
+`npm run dev:stop` (`node bin/runtime.mjs dev-stop`) stops the Next.js server first and the runtime
+second: the launcher records its `next` child's pid in `dev-server-<key>.json` beside the endpoint
+record (rewritten on every restart, cleared on exit), and `dev-stop` signals the launcher, whose
+supervised shutdown reaches the server `next dev` forks. Only when the launcher is already gone is
+the recorded child signalled directly, and a pid whose command line does not name the launcher is
+refused, never signalled.
 
 ### The launcher's own shutdown: Next's process tree, and the start-up window
 

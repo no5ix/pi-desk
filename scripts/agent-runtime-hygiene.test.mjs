@@ -110,8 +110,10 @@ test("the runtime doc states an agent's teardown beside the detachment that caus
     "an adopted runtime is somebody else's daemon");
   assert.match(doc, /an agent that stops one ends the agent sessions of everyone using the app/,
     "the cost of stopping a user's runtime is stated");
-  assert.match(doc, /Stopping is `npm run runtime:stop` \/ `npm run dev:stop` \/ `node bin\/runtime\.mjs stop`/,
-    "the stop commands are named, with the tool beneath them");
+  assert.match(doc, /Stopping the runtime is `npm run runtime:stop` \/ `node bin\/runtime\.mjs stop`/,
+    "the runtime stop commands are named, with the tool beneath them");
+  assert.match(doc, /`npm run dev:stop` \(`node bin\/runtime\.mjs dev-stop`\) stops the Next\.js server first and the runtime\nsecond/,
+    "dev:stop is the two-process stop, not a runtime:stop alias");
   assert.match(doc, /Nothing else is a stop\./, "kill-by-name, record removal, and socket unlink are refused");
   assert.match(doc, /prints `Pi SDK runtime: not running \(…\)`, and that is the verification an agent puts in its report/,
     "runtime:status is the verification the report carries");

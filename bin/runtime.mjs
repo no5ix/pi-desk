@@ -23,7 +23,7 @@
 // Logs are files under the runtime state directory, not a pipe: a detached process's pipe is a
 // broken-pipe death sentence the moment its parent goes away.
 
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import http from "node:http";
 import net from "node:net";
@@ -172,6 +172,56 @@ export function openNextServerLog(cwd, env = process.env) {
 
 export function readEndpointRecord(cwd, env = process.env) {
   return readJson(runtimeEndpointPath(cwd, env));
+}
+
+/**
+ * The dev-server record: which launcher owns the `next` child for this checkout, and which
+ * pid that child has. `npm run dev:stop` reads it to stop the Next.js server the launcher
+ * started, not only the runtime. Keyed by checkout like the endpoint record, so one
+ * checkout's stop never reaches another's server. The launcher writes it on every spawn
+ * (a restart replaces the child) and clears it on exit; a stale record left by a killed
+ * launcher is cleaned by the stop itself.
+ */
+export function devServerRecordPath(cwd, env = process.env) {
+  return join(runtimeStateDir(env), `dev-server-${runtimeKeyFor(cwd)}.json`);
+}
+
+export function readDevServerRecord(cwd, env = process.env) {
+  return readJson(devServerRecordPath(cwd, env));
+}
+
+export function writeDevServerRecord(cwd, record, env = process.env) {
+  return writeJson(devServerRecordPath(cwd, env), record);
+}
+
+/** Remove the record, but only when it still names this launcher: a restart writes a fresh
+ *  record for the new child, and an old child's cleanup must not erase it. */
+export function clearDevServerRecord(cwd, env = process.env, launcherPid = undefined) {
+  const record = readDevServerRecord(cwd, env);
+  if (!record) return false;
+  if (launcherPid !== undefined && record.launcherPid !== launcherPid) return false;
+  try {
+    unlinkSync(devServerRecordPath(cwd, env));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Record a freshly spawned Next.js child, and arm the exit cleanup once per launcher. */
+export function trackDevServerChild(cwd, child, info = {}, env = process.env) {
+  if (typeof child?.pid !== "number" || child.pid <= 0) return;
+  writeDevServerRecord(cwd, {
+    launcherPid: process.pid,
+    pid: child.pid,
+    port: info.port ?? null,
+    launcher: info.launcher ?? "dev-server.mjs",
+    startedAt: Date.now(),
+  }, env);
+}
+
+export function armDevServerRecordCleanup(cwd, env = process.env) {
+  process.on("exit", () => clearDevServerRecord(cwd, env, process.pid));
 }
 
 export function readSupervisorState(env = process.env) {
@@ -745,6 +795,116 @@ export async function stopRuntime(options = {}) {
   }
 }
 
+/** Poll until the pid is gone or the deadline passes. */
+async function waitForPidDeath(pid, deadlineMs) {
+  const deadline = Date.now() + Math.max(1, deadlineMs);
+  while (pidAlive(pid)) {
+    if (Date.now() >= deadline) return false;
+    await sleep(50);
+  }
+  return true;
+}
+
+/**
+ * Is this pid still the launcher the record names? A pid is reused, and a stop aimed at a
+ * reused pid reaches a stranger. The launcher's command line names its script
+ * (`scripts/dev-server.mjs`); a pid whose command line does not name it is not signalled.
+ * When the check itself cannot run (no `ps`, no `/proc`), the pid-alive gate is all there
+ * is, and the stop proceeds on it alone.
+ */
+function devServerIdentityMatches(pid, launcher) {
+  if (!launcher) return true;
+  const name = launcher.split(/[\\/]/).pop();
+  try {
+    if (process.platform === "linux") {
+      const args = String(readFileSync(`/proc/${pid}/cmdline`, "utf8")).split("\0");
+      return args.some((arg) => arg.endsWith(name));
+    }
+    const command = execFileSync("ps", ["-p", String(pid), "-o", "command="], { encoding: "utf8" }).trim();
+    // An empty answer means the process is already gone: nothing to refuse.
+    return command === "" || command.includes(name);
+  } catch (error) {
+    return error?.code === "ENOENT";
+  }
+}
+
+/** SIGTERM, then SIGKILL, to a Next.js child and (POSIX) the process group it leads, so the
+ *  server `next dev` forks under the CLI dies with it. */
+async function killNextChildTree(pid, graceMs) {
+  const signal = (name) => {
+    if (process.platform !== "win32") {
+      try {
+        process.kill(-pid, name);
+        return;
+      } catch {
+        // The group is gone; the child itself is the last thing to try.
+      }
+    }
+    try {
+      process.kill(pid, name);
+    } catch {
+      // Already gone.
+    }
+  };
+  signal("SIGTERM");
+  if (await waitForPidDeath(pid, graceMs)) return true;
+  signal("SIGKILL");
+  return waitForPidDeath(pid, 2_000);
+}
+
+/**
+ * Stop the Next.js server this checkout's launcher started. The launcher is signalled
+ * first, because its own supervised shutdown (bin/process-lifecycle.js) owns the ladder
+ * that reaches the server `next dev` forks: SIGTERM to the launcher is the same stop as
+ * Ctrl-C in its terminal. Only when the launcher is already gone (killed, not stopped)
+ * is the recorded child signalled directly. The runtime is untouched here; `dev-stop`
+ * asks for both.
+ */
+export async function stopDevServer(options = {}) {
+  const cwd = options.cwd ?? process.cwd();
+  const env = options.env ?? process.env;
+  const graceMs = options.graceMs ?? 10_000;
+  const record = readDevServerRecord(cwd, env);
+  if (!record) return { stopped: false, reason: "no dev-server record for this project" };
+  const launcherPid = record.launcherPid;
+  const childPid = record.pid;
+  const launcherAlive = typeof launcherPid === "number" && pidAlive(launcherPid);
+  const childAlive = typeof childPid === "number" && pidAlive(childPid);
+  if (!launcherAlive && !childAlive) {
+    clearDevServerRecord(cwd, env);
+    return { stopped: false, reason: "dev server already stopped; removed the stale record" };
+  }
+  if (launcherAlive) {
+    if (!devServerIdentityMatches(launcherPid, record.launcher)) {
+      return { stopped: false, refused: true, reason: `record names pid ${launcherPid} but it is not a ${record.launcher ?? "dev-server"} launcher (pid reused?)` };
+    }
+    try {
+      process.kill(launcherPid, "SIGTERM");
+    } catch {
+      // Raced with the launcher's own exit; the child check below decides.
+    }
+    if (await waitForPidDeath(launcherPid, graceMs)) {
+      if (childAlive && pidAlive(childPid)) await killNextChildTree(childPid, graceMs);
+      clearDevServerRecord(cwd, env);
+      const stopped = !pidAlive(childPid);
+      return { stopped, ...(stopped ? {} : { stillAlive: true }), pid: childPid, launcherPid };
+    }
+    try {
+      process.kill(launcherPid, "SIGKILL");
+    } catch {
+      // Already gone.
+    }
+    await waitForPidDeath(launcherPid, 2_000);
+    if (pidAlive(childPid)) await killNextChildTree(childPid, graceMs);
+    clearDevServerRecord(cwd, env);
+    const stopped = !pidAlive(launcherPid) && !pidAlive(childPid);
+    return { stopped, ...(stopped ? {} : { stillAlive: true }), pid: childPid, launcherPid };
+  }
+  const childStopped = await killNextChildTree(childPid, graceMs);
+  clearDevServerRecord(cwd, env);
+  return { stopped: childStopped, ...(childStopped ? {} : { stillAlive: true }), pid: childPid, launcherPid };
+}
+
 async function removeEndpointFiles(record, env, cwd = process.cwd()) {
   const key = runtimeKeyFor(cwd);
   const path = runtimeEndpointPath(cwd, env);
@@ -1080,6 +1240,24 @@ async function main() {
     report(args, await stopRuntime({ cwd, reason: args.reason }));
     return;
   }
+  if (command === "dev-stop") {
+    // `npm run dev:stop`: the dev server first (its launcher stops the Next.js child it
+    // spawned), then the runtime. Both are attempted even when the first was already gone.
+    const next = await stopDevServer({ cwd });
+    const runtime = await stopRuntime({ cwd, reason: args.reason ?? "dev stop" });
+    if (args.json) {
+      report(args, { devServer: next, runtime });
+    } else {
+      process.stdout.write(next.stopped
+        ? `Next.js server: stopped (pid ${String(next.pid)})\n`
+        : `Next.js server: not stopped (${next.reason})\n`);
+      process.stdout.write(runtime.stopped
+        ? `Pi SDK runtime: stopped (pid ${String(runtime.pid)})\n`
+        : `Pi SDK runtime: not stopped (${runtime.reason})\n`);
+    }
+    if (next.refused || next.stillAlive) process.exitCode = 1;
+    return;
+  }
   if (command === "status") {
     report(args, await runtimeStatus({ cwd, json: args.json }));
     return;
@@ -1097,7 +1275,8 @@ async function main() {
     return;
   }
   process.stderr.write(
-    "usage: node bin/runtime.mjs <start|stop|status|memory|restart> [--cwd path] [--mode dev|prod] [--foreground|--bg] [--json]\n"
+    "usage: node bin/runtime.mjs <start|stop|dev-stop|status|memory|restart> [--cwd path] [--mode dev|prod] [--foreground|--bg] [--json]\n"
+    + "  dev-stop  stop the Next.js server this checkout's launcher started, then the runtime\n"
     + "  status   whether the runtime is live, its record, and with --json its memory report\n"
     + "  memory   the runtime's memory report: heap/RSS, the loaded sessions and why each is\n"
     + "           retained, the replay window, the idempotency cache, the trend. --limit N rows,\n"

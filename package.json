@@ -48,7 +48,7 @@
     "runtime:stop": "node bin/runtime.mjs stop",
     "runtime:service": "node bin/runtime-service.mjs",
     "ci:safe": "node scripts/reinstall-deps.mjs",
-    "dev:stop": "node bin/runtime.mjs stop",
+    "dev:stop": "node bin/runtime.mjs dev-stop",
     "dev:lan": "node scripts/lan-server.mjs dev",
     "build": "node scripts/patch-monaco-clipboard.mjs && next build --webpack",
     "start": "node scripts/start-server.mjs",

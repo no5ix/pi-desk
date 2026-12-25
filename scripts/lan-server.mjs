@@ -6,7 +6,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { ensureRuntime, runtimeLaunchLine, openNextServerLog, LOG_MAX_BYTES, LOG_KEEP_BYTES } from "../bin/runtime.mjs";
+import { ensureRuntime, runtimeLaunchLine, openNextServerLog, LOG_MAX_BYTES, LOG_KEEP_BYTES, trackDevServerChild, armDevServerRecordCleanup } from "../bin/runtime.mjs";
 import { applyTailscaleDevHostname } from "../bin/tailscale-dev-origin.mjs";
 
 const require = createRequire(import.meta.url);
@@ -113,8 +113,10 @@ function startNext() {
   if (plan.mode === "tee") {
     attachNextLogTee(child, createNextLogWriter(serverLog, { maxBytes: LOG_MAX_BYTES, keepBytes: LOG_KEEP_BYTES }));
   }
+  trackDevServerChild(root, child, { port, launcher: "lan-server.mjs" });
   return child;
 }
+armDevServerRecordCleanup(root);
 // A server that asks to restart gets a new process on the same port, up to the
 // restart budget (bin/process-lifecycle.js).
 wireChildProcessLifecycle(startNext(), process, undefined, console.error, { restart: startNext });
