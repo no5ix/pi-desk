@@ -6910,10 +6910,10 @@ export async function startRpcSession(
       })()
     : null;
   // =============================================================================
-  // The in-process Bash fallback (a user extension that owns the `bash` name,
-  // or a session without the relay) must also cross the session boundary: the
-  // capability routes its spawn through the trusted launcher under the owning
-  // session's profile. No capability, no project-root write - ever.
+  // The project Bash extension receives the same host-owned relay as the
+  // built-in replacement tool. Ordinary commands execute in the owning session
+  // executor; only a validated Sentinel approval reaches the unsandboxed launcher.
+  // The legacy capability remains as a fail-closed fallback for other callers.
   const sessionExecution = sessionSandbox
     ? {
         getCapability: async (): Promise<string> => {
