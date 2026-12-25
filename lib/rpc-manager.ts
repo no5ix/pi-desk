@@ -6289,7 +6289,8 @@ async function requestSentinelPermission(
     ].join("\n");
 
     const judge = sentinel;
-    return await runSentinelDecisionTurn(
+    try { judge.inner.setSessionName("Sentinel · Evaluating"); } catch {}
+    const verdict = await runSentinelDecisionTurn(
       {
         isRunning: () => judge.isRunning(),
         entries: () => judge.inner.sessionManager.getEntries() as unknown[],
@@ -6302,6 +6303,11 @@ async function requestSentinelPermission(
         runSettles: () => armSupervisorEvaluatorSettle(judge.sessionId),
       },
     );
+    const status = request.signal?.aborted || /timed out|cancelled|could not complete|did not settle/i.test(verdict.reason)
+      ? "Error"
+      : verdict.decision === "approve" ? "Approved" : "Denied";
+    try { judge.inner.setSessionName(`Sentinel · ${status}`); } catch {}
+    return verdict;
     } finally {
       worker.setSentinelWaiting(false);
     }
