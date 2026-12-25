@@ -96,7 +96,7 @@ function relayToolCall(
  * and the default/ceiling timeouts. Only the actual spawn crosses into the
  * session executor, so the command runs under the session's OS profile.
  */
-function createRelayBashOperations(deps: SessionSandboxToolDeps): BashOperations {
+export function createRelayBashOperations(deps: SessionSandboxToolDeps): BashOperations {
   const sessionSpawn: BashOperations = {
     async exec(command, cwd, { onData, signal, timeout, env }) {
       const registry = getSessionExecutorRegistry();
