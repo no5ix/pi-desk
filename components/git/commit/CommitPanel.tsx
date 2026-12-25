@@ -88,6 +88,11 @@ interface Props {
   onOpenFileDiff: (options: { label: string; filePath: string; staged: boolean }) => void;
 }
 
+/** The Recent fold's own length, from `.git-recent-fold`'s `grid-template-rows` transition
+ *  in `app/native-theme.css`: the list unmounts exactly this long after it closes, so the
+ *  collapse is the animation and not a jump. Keep the two numbers together. */
+const RECENT_FOLD_MS = 220;
+
 export function CommitPanel({
   target,
   refreshToken,
@@ -171,9 +176,55 @@ function CommitTab({
   const [amend, setAmend] = useState(false);
   const [amendMessage, setAmendMessage] = useState<string | null>(null);
   const [showRecent, setShowRecent] = useState(false);
+  // The fold's two states, as the Task Progress card keeps them: `recentMounted` keeps the
+  // list in the tree while it closes, `recentOpen` is the class the grid transition reads.
+  // Unmounting on the toggle made the panel jump shut; mounting it on the toggle made it
+  // pop open at whatever height the still-empty list had, then grow again when the read
+  // landed — the jitter. The list is also prefetched on mount (below), so the open
+  // animates once, against the final rows.
+  const [recentMounted, setRecentMounted] = useState(false);
+  const [recentOpen, setRecentOpen] = useState(false);
   const [recent, setRecent] = useState<string[]>([]);
+  const recentTargetRef = useRef<string | null>(null);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const messageRef = useRef<HTMLTextAreaElement | null>(null);
+
+  // Prefetch the recent messages when the Commit tab mounts, so the Recent press only
+  // folds the list open — the same reason the working-tree read runs on mount. A press
+  // that fetched on click opened on the empty state and re-grew when git answered.
+  // One read per target; switching repositories reads that repository's messages.
+  useEffect(() => {
+    const key = JSON.stringify(target);
+    if (recentTargetRef.current === key) return;
+    recentTargetRef.current = key;
+    let cancelled = false;
+    void gitCommand<string[]>(target, "getRecentCommitMessages", { count: 20 })
+      .then((messages) => { if (!cancelled) setRecent(messages); })
+      .catch(() => { if (!cancelled) setRecent([]); });
+    return () => { cancelled = true; };
+  }, [target]);
+
+  useEffect(() => {
+    if (showRecent) {
+      if (!recentMounted) {
+        setRecentMounted(true);
+        const openFrame = requestAnimationFrame(() => setRecentOpen(true));
+        return () => cancelAnimationFrame(openFrame);
+      }
+      setRecentOpen(true);
+      return;
+    }
+    setRecentOpen(false);
+    if (!recentMounted) return;
+    // The delay exists so the collapse is seen. A reduced-motion reader gets no
+    // transition at all, so the list leaves at once rather than sitting closed.
+    const fold = setTimeout(
+      () => setRecentMounted(false),
+      typeof window !== "undefined" && typeof window.matchMedia === "function"
+        && window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : RECENT_FOLD_MS,
+    );
+    return () => clearTimeout(fold);
+  }, [showRecent, recentMounted]);
 
   const files = changes.data ?? [];
   const groups = useMemo(() => {
@@ -501,36 +552,34 @@ function CommitTab({
           <button
             type="button"
             className="git-inline-button"
-            onClick={() => {
-              setShowRecent((value) => !value);
-              if (!recent.length) {
-                void gitCommand<string[]>(target, "getRecentCommitMessages", { count: 20 })
-                  .then(setRecent)
-                  .catch(() => setRecent([]));
-              }
-            }}
+            aria-expanded={showRecent}
+            onClick={() => setShowRecent((value) => !value)}
           >
             {t("git.recentMessages")}
           </button>
         </div>
-        {showRecent ? (
-          <div className="git-recent-list" role="listbox" aria-label={t("git.recentMessages")}>
-            {recent.length === 0 ? <div className="git-state git-state-empty">{t("git.recentEmpty")}</div> : null}
-            {recent.map((entry, index) => (
-              <button
-                key={`${index}-${entry.slice(0, 12)}`}
-                type="button"
-                role="option"
-                className="git-recent-row"
-                onClick={() => {
-                  setMessage(entry);
-                  setShowRecent(false);
-                  messageRef.current?.focus();
-                }}
-              >
-                {entry.split("\n")[0]}
-              </button>
-            ))}
+        {recentMounted ? (
+          <div className={`git-recent-fold${recentOpen ? " is-open" : ""}`}>
+            <div className="git-recent-fold-inner">
+              <div className="git-recent-list" role="listbox" aria-label={t("git.recentMessages")}>
+                {recent.length === 0 ? <div className="git-state git-state-empty">{t("git.recentEmpty")}</div> : null}
+                {recent.map((entry, index) => (
+                  <button
+                    key={`${index}-${entry.slice(0, 12)}`}
+                    type="button"
+                    role="option"
+                    className="git-recent-row"
+                    onClick={() => {
+                      setMessage(entry);
+                      setShowRecent(false);
+                      messageRef.current?.focus();
+                    }}
+                  >
+                    {entry.split("\n")[0]}
+                  </button>
+                ))}
+              </div>
+            </div>
           </div>
         ) : null}
         <textarea
