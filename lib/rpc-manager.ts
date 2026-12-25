@@ -188,7 +188,7 @@ import { attachBackgroundTasksBridge, getBackgroundTasksBridge, readBackgroundTa
 import { runWokeByBackgroundTask } from "./background-tasks/completion-gate";
 import { readPermissionSettings, SANDBOX_MODE_STRICT, canonicalPath } from "./sandbox/core.mjs";
 import { getSessionExecutorRegistry, sessionSandboxActive } from "./sandbox/session-executor-registry.mjs";
-import { createSessionSandboxToolDefinitions, SESSION_SANDBOX_TOOL_NAMES, type SessionSandboxToolName } from "./sandbox/session-tools";
+import { createRelayBashOperations, createSessionSandboxToolDefinitions, SESSION_SANDBOX_TOOL_NAMES, type SessionSandboxToolName } from "./sandbox/session-tools";
 
 // ============================================================================
 // Types
@@ -6922,6 +6922,12 @@ export async function startRpcSession(
           if (!capability) throw new Error("the session sandbox executor is not ready; refusing an unsandboxed command");
           return capability;
         },
+        operations: (shellPath: string | undefined) => createRelayBashOperations({
+          ownerSessionId: sessionSandbox.ownerSessionId,
+          cwd: sessionCwd,
+          requestSentinelApproval: (request) => requestSentinelPermission(sessionSandbox.ownerSessionId, request),
+          bashOptions: { shellPath },
+        }),
       }
     : undefined;
   // A child runs on its parent's model runtime, as at spawn (lib/subagent-runtime.ts): the
