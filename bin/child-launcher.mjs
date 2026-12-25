@@ -1097,19 +1097,29 @@ function handle(socket, gitSession = null) {
             if (deniedGitExecutables.length === 0) {
               throw new Error("the configured Git executable could not be identified; refusing approved Bash");
             }
+            const gitShimLexicalPath = path.resolve(BIN_DIR, "git");
+            const gitShimCanonicalPath = canonicalPath(gitShimLexicalPath);
+            if (!existsSync(gitShimCanonicalPath) || !statSync(gitShimCanonicalPath).isFile()) {
+              throw new Error("the trusted session Git shim is unavailable; refusing approved Bash");
+            }
             gitGuardProfilePath = path.join(canonicalChildProfileDir, "sentinel-git-" + session.id + "-" + randomBytes(8).toString("hex") + ".sb");
             const gitGuardProfile = [
               "(version 1)",
               "(allow default)",
-              // Cover alternate Git installations as well as the host-resolved
-              // executable and helpers; the trusted broker runs Git outside this
-              // invocation's profile.
-              '(deny process-exec (regex ".*/git(-[^/]*)?$"))',
-              // The PATH entry is a trusted shell shim named "git"; allow that
-              // exact file after the broad basename denial. It only forwards
-              // argv to the authenticated host broker and never execs Git itself.
-              "(allow process-exec " + sbplLiteral(path.join(BIN_DIR, "git")) + ")",
+              // Block direct execution and reading/copying of Git binaries, including
+              // alternate installations and helper executables. The trusted broker
+              // invokes Git outside this profile.
+              '(deny process-exec (regex "^.*/git[^/]*$"))',
+              '(deny file-read* (regex "^.*/git[^/]*$"))',
+              ...deniedGitExecutables.map((candidate) => "(deny file-read* " + sbplLiteral(candidate) + ")"),
               ...deniedGitExecutables.map((candidate) => "(deny process-exec " + sbplLiteral(candidate) + ")"),
+              // This is the sole exception: the immutable shim forwards argv to
+              // this session's authenticated host broker. It must remain readable
+              // and executable, but cannot be replaced or modified by the command.
+              "(allow file-read* " + sbplLiteral(gitShimCanonicalPath) + ")",
+              "(allow process-exec " + sbplLiteral(gitShimCanonicalPath) + ")",
+              "(deny file-write* " + sbplLiteral(gitShimLexicalPath) + ")",
+              "(deny file-write* " + sbplLiteral(gitShimCanonicalPath) + ")",
               "",
             ].join("\n");
             writeFileSync(gitGuardProfilePath, gitGuardProfile, { encoding: "utf8", mode: 0o400, flag: "wx" });
