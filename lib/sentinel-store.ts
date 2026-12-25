@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 
@@ -60,15 +60,9 @@ export function writeSentinelRecord(
     writeFileSync(temporary, JSON.stringify(Object.fromEntries(records)), { encoding: "utf8", mode: 0o600, flag: "wx" });
     renameSync(temporary, filePath);
   } finally {
-    try { const { unlinkSync } = awaitlessFs(); unlinkSync(temporary); } catch {}
+    try { unlinkSync(temporary); } catch {}
   }
 }
-
-function awaitlessFs() {
-  // Kept as a tiny helper so the cleanup path does not add a second fs import.
-  return { unlinkSync: requireUnlinkSync };
-}
-import { unlinkSync as requireUnlinkSync } from "node:fs";
 
 /** Attach persisted Sentinel parentage without changing any stronger existing relation. */
 export function attachSentinelRelations<T extends { id: string; relation?: unknown }>(
