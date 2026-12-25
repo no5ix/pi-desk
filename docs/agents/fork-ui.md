@@ -2814,7 +2814,12 @@ tip ("… is already checked out in another worktree — open that worktree") an
 title ("… is checked out in a worktree — work in that folder", `sidebar.openWorktreeForBranchTitle`).
 `switchBranch` resolves to `{ branch, worktreePath }`: the native path reopens the DOM menu
 at the same point only when **both** are null, because a worktree move is a success with
-nothing to report.
+nothing to report. A switch refused because a dirty file differs between the branches
+(`pi-desk-conf.json` is the usual one) is not a silent no-op: `switchBranch` in
+`lib/worktree.ts` rewrites git's refusal into one line naming the files
+(`checkoutOverwriteRefusal`), and the branches page paints the error under its title row
+and scrolls to it — at the foot of a long list it sat below the fold, and the click read
+as nothing happening. The app never discards the dirty files to force the switch.
 
 Above a list longer than `BRANCH_FILTER_THRESHOLD` (6 branches) the branch page carries a
 filter box in the page's title row (`.sidebar-project-context-menu-heading--row`): the page's

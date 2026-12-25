@@ -575,8 +575,12 @@ export async function switchBranch(cwd: string, branch: string): Promise<{ branc
     }
   } catch (error) {
     // extractGitError passes through plain Error messages (no stderr), so the
-    // "not found" / "ambiguous" errors above surface unchanged.
-    throw new Error(extractGitError(error));
+    // "not found" / "ambiguous" errors above surface unchanged. A checkout
+    // refused over dirty files is rewritten by checkoutOverwriteRefusal: the
+    // raw stderr is three lines of git boilerplate, and the row the reader
+    // pressed needs the files and the way out, not the verbatim refusal.
+    const message = extractGitError(error);
+    throw new Error(checkoutOverwriteRefusal(message, trimmed) ?? message);
   }
 
   invalidateProjectCache();
@@ -869,4 +873,32 @@ function extractGitError(error: unknown): string {
   const stderr = (error as { stderr?: string }).stderr;
   if (typeof stderr === "string" && stderr.trim()) return stderr.trim();
   return errorMessage(error);
+}
+
+/**
+ * The one-line form of git's "would be overwritten by checkout" refusal, naming
+ * the files that block the switch. Git's stderr lists them indented under the
+ * refusal (tracked changes) or quoted in the refusal itself (untracked files);
+ * both shapes are read here. Returns null for any other failure, which keeps
+ * git's own words. A refused switch must never look like a click that did
+ * nothing: the branch menu shows this at the top of the page, and the files
+ * named are the ones the reader has to commit or stash first.
+ */
+export function checkoutOverwriteRefusal(stderr: string, branch: string): string | null {
+  if (!/would be overwritten by (checkout|merge)/.test(stderr)) return null;
+  const files: string[] = [];
+  let listing = false;
+  for (const line of stderr.split("\n")) {
+    if (/following files would be overwritten/.test(line)) { listing = true; continue; }
+    if (listing) {
+      const name = line.trim();
+      if (name && !/^(Please|Aborting|error:)/.test(name)) { files.push(name); continue; }
+      listing = false;
+    }
+    for (const match of line.matchAll(/'([^']+)' would be overwritten by (checkout|merge)/g)) {
+      if (!files.includes(match[1])) files.push(match[1]);
+    }
+  }
+  const named = files.length ? `: ${files.join(", ")}` : "";
+  return `Cannot switch to ${branch}: uncommitted changes${named} would be overwritten. Commit or stash them first.`;
 }

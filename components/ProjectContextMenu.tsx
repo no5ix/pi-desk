@@ -833,6 +833,13 @@ export function ProjectContextMenuPanel({
   const defaultCollapsedRef = useRef<Set<string>>(new Set());
   /** The off-flow span the width is measured with. */
   const measureRef = useRef<HTMLSpanElement | null>(null);
+  /** The branches page's own scroller: an error lands under the title row, so
+   *  the page is taken back to the top to meet it — a list scrolled to a row
+   *  near the bottom would otherwise keep the refusal out of view. */
+  const branchesPageRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (worktreeError) branchesPageRef.current?.scrollTo({ top: 0 });
+  }, [worktreeError]);
   const toggleBranchGroup = useCallback((prefix: string) => {
     setCollapsedGroups((current) => {
       const next = new Set(current ?? defaultCollapsedRef.current);
@@ -1250,6 +1257,11 @@ export function ProjectContextMenuPanel({
             </button>
           )}
         </div>
+        {/* A refused switch (dirty files git would overwrite, a branch that is
+            gone) is read where the reader's eyes already are: under the title
+            row, before the list. At the foot of a long list it sat below the
+            fold, and the click read as nothing happening. */}
+        {errorHint}
         {/* The branch list arrives a moment after the menu opens. Showing a short
             "…" line and growing into the list afterwards moves the menu (the
             placement is recomputed from the measured height) — the composer chip
@@ -1288,7 +1300,6 @@ export function ProjectContextMenuPanel({
                 "Worktrees…" popup. */}
           </>
         )}
-        {errorHint}
       </>
     );
     };
@@ -1455,6 +1466,7 @@ export function ProjectContextMenuPanel({
       {branchPages ? (
         <div className="sidebar-project-context-menu-pages" data-page={view}>
           <div
+            ref={branchesPageRef}
             className="sidebar-project-context-menu-page is-list"
             role="presentation"
             inert={view !== "branches"}

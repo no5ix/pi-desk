@@ -579,6 +579,17 @@ test("git errors are shown on the page that caused them", () => {
   }
 });
 
+test("a refused branch switch reads above the list, not below its fold", () => {
+  // The branches page is a long scrollable list; an error at its foot sat
+  // below the fold and the click read as nothing happening.
+  const html = render({ view: "branches", worktreeError: "Cannot switch to test/2-for-full-test: uncommitted changes: pi-desk-conf.json would be overwritten. Commit or stash them first." });
+  const errorAt = html.indexOf('role="alert"');
+  const firstRowAt = html.indexOf("sidebar-project-context-menu-row--branch");
+  assert.ok(errorAt >= 0, "the refusal is rendered");
+  assert.ok(firstRowAt >= 0, "the branch list is rendered");
+  assert.ok(errorAt < firstRowAt, "the refusal precedes the first branch row");
+});
+
 test("the composer chip wires the branch and worktree pages, the sidebar does not", async () => {
   const sidebar = await readFile(new URL("./SessionSidebar.tsx", import.meta.url), "utf8");
   const chip = await readFile(new URL("./ComposerBranchMenu.tsx", import.meta.url), "utf8");
