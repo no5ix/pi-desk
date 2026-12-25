@@ -855,6 +855,7 @@ export class AgentSessionWrapper {
   private backgroundTasksReleased = false;
   // The MCP wait of the prompt being admitted; Stop ends it.
   private mcpPromptWait: { controller: AbortController; done: Promise<void> } | null = null;
+  private waitingForSentinel = false;
   private unsubscribe: (() => void) | null = null;
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
   // Last time a listener was attached or left, or a command/event reset the idle timer.
@@ -1173,6 +1174,16 @@ export class AgentSessionWrapper {
   }
 
   /**
+   * Runtime-owned permission wait. This is separate from MCP connection waits:
+   * it is visible as its own phase and is never stall-eligible.
+   */
+  setSentinelWaiting(waiting: boolean): void {
+    if (this.waitingForSentinel === waiting) return;
+    this.waitingForSentinel = waiting;
+    this.emit({ type: "sentinel_wait", waiting });
+  }
+
+  /**
    * The flags liveness is decided from. Read live, never cached: a phase is a moment,
    * and the phases are the difference between a run that is working and one that is stuck.
    */
@@ -1187,6 +1198,7 @@ export class AgentSessionWrapper {
       runningTools: this.activeToolEvents.size,
       awaitingInput: this.isAwaitingInput(),
       waitingForMcp: this.mcpPromptWait !== null,
+      waitingForSentinel: this.waitingForSentinel,
     };
   }
 
