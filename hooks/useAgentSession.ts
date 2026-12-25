@@ -1764,7 +1764,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       const res = await fetchWithRetry(url, {
         timeoutMs: PANEL_READ_TIMEOUT_MS,
         retryTimeoutMs: PANEL_READ_TIMEOUT_MS,
-        init: { signal: options?.signal },
+        signal: options?.signal,
         shouldRetry: isCurrent,
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);

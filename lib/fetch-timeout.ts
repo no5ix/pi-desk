@@ -131,11 +131,17 @@ export async function fetchWithDeadline(
   const { signal, message = defaultRequestTimeoutMessage(timeoutMs), fetchImpl } = options;
   const controller = new AbortController();
   // The caller's signal is forwarded by hand, not with `AbortSignal.any()`, which Safari
-  // supports only from 17.4 (this app supports 16.2).
+  // supports only from 17.4 (this app supports 16.2). A caller may hand it over in `init`
+  // (the shape a bare `fetch` takes) or in `options` — both are the caller's, and the
+  // deadline's own signal replaces `init.signal` below, so a signal taken only from
+  // `options` silently dropped the `init` one: the paging read's abort on a session switch
+  // or unmount did nothing, and the request ran to the deadline and reported a timeout
+  // for a cancel the caller had already asked for. Forward every distinct caller signal.
+  const callerSignals = [...new Set([signal, init.signal].filter((s): s is AbortSignal => Boolean(s)))];
   const forwardAbort = () => controller.abort();
-  if (signal) {
-    if (signal.aborted) controller.abort();
-    else signal.addEventListener("abort", forwardAbort, { once: true });
+  for (const callerSignal of callerSignals) {
+    if (callerSignal.aborted) controller.abort();
+    else callerSignal.addEventListener("abort", forwardAbort, { once: true });
   }
   let timer: ReturnType<typeof setTimeout> | undefined;
   // The deadline rejects the race itself, so a request that ignores its signal cannot
@@ -163,7 +169,7 @@ export async function fetchWithDeadline(
     // Cleared on every path, so a tree that lists a hundred folders leaves no timers
     // behind — in the browser, and in a test process that must be able to exit.
     if (timer !== undefined) clearTimeout(timer);
-    signal?.removeEventListener("abort", forwardAbort);
+    for (const callerSignal of callerSignals) callerSignal.removeEventListener("abort", forwardAbort);
   }
 }
 
@@ -221,6 +227,8 @@ export async function fetchWithRetry(
     timeoutMs?: number;
     retryTimeoutMs?: number;
     init?: RequestInit;
+    /** The caller's cancellation, forwarded to both attempts. An aborted caller is never retried. */
+    signal?: AbortSignal;
     shouldRetry?: () => boolean;
   } = {},
 ): Promise<Response> {
@@ -228,12 +236,14 @@ export async function fetchWithRetry(
     timeoutMs = DEFAULT_FETCH_TIMEOUT_MS,
     retryTimeoutMs = DEFAULT_FETCH_RETRY_TIMEOUT_MS,
     init = {},
+    signal,
     shouldRetry,
   } = options;
   try {
-    return await fetchWithDeadline(url, timeoutMs, init);
+    return await fetchWithDeadline(url, timeoutMs, init, { signal });
   } catch (error) {
+    if (signal?.aborted) throw error;
     if (shouldRetry && !shouldRetry()) throw error;
-    return fetchWithDeadline(url, retryTimeoutMs, init);
+    return fetchWithDeadline(url, retryTimeoutMs, init, { signal });
   }
 }

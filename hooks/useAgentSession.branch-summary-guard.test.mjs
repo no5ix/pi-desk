@@ -74,10 +74,10 @@ test("a summary running for the current session still locks its branch switches"
 });
 
 test("send, branch switch and the lock banner all scope the summary to the current session", () => {
-  const sendSource = sourceText.slice(
-    sourceText.indexOf("  const handleSend = useCallback"),
-    sourceText.indexOf("  const handleSend = useCallback") + 600,
-  );
+  const sendStart = sourceText.indexOf("  const handleSend = useCallback");
+  // The whole handleSend body, not a fixed character count: the `source` parameter's comment
+  // pushed the guard past a 600-char window, so the test failed on the window, not the guard.
+  const sendSource = sourceText.slice(sendStart, sourceText.indexOf("\n  const ", sendStart + 1));
   assert.match(sendSource, /if \(agentRunningRef\.current \|\| bashRunningRef\.current \|\| branchSummaryHolds\(branchSummarySessionIdRef\.current, sessionIdRef\.current\)\) \{/);
   assert.match(branchSummaryText, /const branchSummaryPending = branchSummaryHolds\(branchSummarySessionId, sessionId\);/);
   assert.match(sourceText, /useBranchSummary\(\{\s*sessionId: session\?\.id \?\? null,/);
