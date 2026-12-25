@@ -100,7 +100,7 @@ function createRelayBashOperations(deps: SessionSandboxToolDeps): BashOperations
   const sessionSpawn: BashOperations = {
     async exec(command, cwd, { onData, signal, timeout, env }) {
       const registry = getSessionExecutorRegistry();
-      const analysis = analyzeBashCommand({ command, cwd });
+      const analysis = analyzeBashCommand({ command, cwd, workspaceRoots: registry.getSessionWritableRoots(deps.ownerSessionId) });
       if (analysis.requiresSentinel) {
         if (!deps.requestSentinelApproval) {
           throw new Error("Sentinel approval is required for this command, but no Sentinel evaluator is available; nothing was executed");
