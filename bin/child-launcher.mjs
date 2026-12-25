@@ -1038,8 +1038,8 @@ function handle(socket, gitSession = null) {
             socket.end();
             return;
           }
-          if (!insideRoot(session.workspace, cwd)) {
-            writeFrame(socket, { type: "error", message: "approved Bash working directory must remain inside the owning session workspace" });
+          if (!session.roots.some((root) => inside(root, cwd))) {
+            writeFrame(socket, { type: "error", message: "approved Bash working directory must remain inside the owning session roots" });
             socket.end();
             return;
           }
