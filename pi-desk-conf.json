@@ -67,6 +67,12 @@
         "taskPatterns": [
           {
             "value": "build.sh"
+          },
+          {
+            "value": "build.sh --test"
+          },
+          {
+            "value": "build.sh --test-suite"
           }
         ]
       },
