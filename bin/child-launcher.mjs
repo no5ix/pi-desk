@@ -1127,8 +1127,6 @@ function handle(socket, gitSession = null) {
               "(allow process-exec " + sbplLiteral(gitShimCanonicalPath) + ")",
               "(deny file-write* " + sbplLiteral(gitShimLexicalPath) + ")",
               "(deny file-write* " + sbplLiteral(gitShimCanonicalPath) + ")",
-              "(deny file-write* " + sbplLiteral(gitCommandScriptLexicalPath) + ")",
-              "(deny file-write* " + sbplLiteral(gitCommandScriptCanonicalPath) + ")",
               "",
             ].join("\n");
             writeFileSync(gitGuardProfilePath, gitGuardProfile, { encoding: "utf8", mode: 0o400, flag: "wx" });
