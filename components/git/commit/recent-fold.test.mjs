@@ -13,8 +13,16 @@ const css = await readFile(new URL("../../../app/native-theme.css", import.meta.
 test("the Recent press only toggles the fold; the messages are prefetched on mount", () => {
   assert.ok(panel.includes('aria-expanded={showRecent}'));
   assert.ok(!panel.includes('getRecentCommitMessages", { count: 20 })\n                  .then(setRecent)'), "the click no longer fetches");
-  assert.ok(panel.includes('useEffect(() => {\n    const key = JSON.stringify(target);'), "the prefetch is keyed by target");
+  // Through useGitQuery, not a hand-rolled effect: a `cancelled` flag plus a
+  // fetched-this-target guard dropped the only fetch on the effect's re-run and
+  // left the panel on "no recent messages" forever.
+  assert.ok(panel.includes('useGitQuery<string[]>(target, "getRecentCommitMessages", { count: 20 }, { deps: [refreshToken, reloadToken] })'), "the prefetch goes through useGitQuery");
+  assert.ok(!panel.includes('recentTargetRef'), "no hand-rolled fetch guard remains");
   assert.ok(panel.includes('recentMounted') && panel.includes('recentOpen'), "the fold keeps mounted/open states");
+});
+
+test("the recent panel has no border", () => {
+  assert.match(css, /\.git-recent-list \{[^}]*border: 0;/);
 });
 
 test("the fold is a 220ms grid-rows transition and unmounts after it", () => {

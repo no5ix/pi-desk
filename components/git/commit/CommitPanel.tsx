@@ -184,25 +184,20 @@ function CommitTab({
   // animates once, against the final rows.
   const [recentMounted, setRecentMounted] = useState(false);
   const [recentOpen, setRecentOpen] = useState(false);
-  const [recent, setRecent] = useState<string[]>([]);
-  const recentTargetRef = useRef<string | null>(null);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const messageRef = useRef<HTMLTextAreaElement | null>(null);
 
   // Prefetch the recent messages when the Commit tab mounts, so the Recent press only
   // folds the list open — the same reason the working-tree read runs on mount. A press
   // that fetched on click opened on the empty state and re-grew when git answered.
-  // One read per target; switching repositories reads that repository's messages.
-  useEffect(() => {
-    const key = JSON.stringify(target);
-    if (recentTargetRef.current === key) return;
-    recentTargetRef.current = key;
-    let cancelled = false;
-    void gitCommand<string[]>(target, "getRecentCommitMessages", { count: 20 })
-      .then((messages) => { if (!cancelled) setRecent(messages); })
-      .catch(() => { if (!cancelled) setRecent([]); });
-    return () => { cancelled = true; };
-  }, [target]);
+  // This goes through `useGitQuery`, not a hand-rolled effect: its request counter
+  // survives the effect's re-run (StrictMode, a hidden view coming back) where a
+  // `cancelled` flag plus a "already fetched this target" guard dropped the only
+  // fetch and left the panel on "no recent messages" forever. The same refresh
+  // bumps that re-read the working tree re-read these, so a commit made here
+  // shows up in the list the next time it opens.
+  const recentQuery = useGitQuery<string[]>(target, "getRecentCommitMessages", { count: 20 }, { deps: [refreshToken, reloadToken] });
+  const recent = recentQuery.data ?? [];
 
   useEffect(() => {
     if (showRecent) {

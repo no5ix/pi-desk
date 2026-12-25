@@ -24769,7 +24769,9 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
 .git-recent-list {
   max-height: 168px;
   overflow-y: auto;
-  border: 1px solid var(--border);
+  /* Borderless, like the rest of the Commit page: the list is a stack of messages
+     separated by hairlines, not a framed box. */
+  border: 0;
   border-radius: var(--radius-sm);
   background: var(--bg);
 }
