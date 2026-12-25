@@ -6308,11 +6308,20 @@ async function requestSentinelPermission(
         runSettles: () => armSupervisorEvaluatorSettle(judge.sessionId),
       },
     );
-    const status = request.signal?.aborted || /timed out|cancelled|could not complete|did not settle/i.test(verdict.reason)
+    // Do not let a decision outlive the worker request that caused it. The
+    // worker may have exited or been replaced while Sentinel was evaluating.
+    const currentWorker = getLiveRpcSession(workerSessionId);
+    const workerStillOwnsRequest = currentWorker === worker && worker.isAlive() && worker.cwd === workerCwd;
+    const finalVerdict = request.signal?.aborted
+      ? { decision: "deny" as const, reason: "The permission request was cancelled." }
+      : !workerStillOwnsRequest
+        ? { decision: "deny" as const, reason: "The owning worker session changed or exited during Sentinel review." }
+        : verdict;
+    const status = request.signal?.aborted || /timed out|cancelled|could not complete|did not settle/i.test(finalVerdict.reason)
       ? "Error"
-      : verdict.decision === "approve" ? "Approved" : "Denied";
+      : finalVerdict.decision === "approve" ? "Approved" : "Denied";
     try { judge.inner.setSessionName(`Sentinel · ${status}`); } catch {}
-    return { ...verdict, requestId: decisionRequestId };
+    return { ...finalVerdict, requestId: decisionRequestId };
     } finally {
       worker.setSentinelWaiting(false);
     }
