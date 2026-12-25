@@ -64,7 +64,7 @@ import {
 import { COMMAND_CEILING_MS, COMMAND_TIMEOUT_MS, SHELL_TOOL_NAMES, shellToolCallHasBound } from "./command-timeout";
 import { cacheSessionPath, getLatestModelChange, getLatestResponseModel, getSessionListVersion, invalidateSessionListCache, invalidateSessionManagerCache, invalidateSessionPathCache, readLatestSessionEntryId, readSessionHeader, resolveSessionPath } from "./session-reader";
 import { markSupervisorEvaluatorPolicyInitialized, readSupervisorEvaluatorRecord, resolveSupervisorEvaluatorFile, writeSupervisorEvaluatorRecord } from "./supervisor-evaluator-store.ts";
-import { readSentinelRecord, writeSentinelRecord } from "./sentinel-store.ts";
+import { readSentinelRecord, readSentinelRecords, writeSentinelRecord } from "./sentinel-store.ts";
 import { runSentinelDecisionTurn } from "./sentinel-decision.mjs";
 import { EVALUATOR_ROW_TITLE_PREFIX, evaluatorTriggerLabel, normalizeEvaluatorRowName } from "./supervisor-evaluator-title.ts";
 import { computeLiveSessionTotalActiveMs } from "./session-timing";
@@ -6803,7 +6803,12 @@ export async function startRpcSession(
 ): Promise<{ session: AgentSessionWrapper; realSessionId: string }> {
   const { initialModel, allowInitialModelFallback, thinkingLevel } = options;
   const isSupervisorEvaluator = options.internalRole === "supervisor-evaluator";
-  const isSentinel = options.internalRole === "sentinel";
+  const persistedSentinelRecord = options.internalRole === undefined
+    ? [...readSentinelRecords().values()].find((record) => record.sentinelSessionId === sessionId)
+    : undefined;
+  const isSentinel = options.internalRole === "sentinel" || Boolean(persistedSentinelRecord);
+  const internalRole = isSentinel ? "sentinel" as const : options.internalRole;
+  const sandboxOwnerSessionId = options.sandboxOwnerSessionId ?? persistedSentinelRecord?.workerSessionId;
   const requestedToolNames = options.toolNames === undefined
     ? undefined
     : validateSessionToolSelection(options.toolNames);
@@ -6884,7 +6889,7 @@ export async function startRpcSession(
   const sessionSandbox = sessionSandboxActive() && !chatWorkspace
     ? (() => {
         const ownSessionId = sessionManager.getSessionId();
-        const ownership = readSubagentSandboxOwnership(sessionEntries, options.sandboxOwnerSessionId);
+        const ownership = readSubagentSandboxOwnership(sessionEntries, sandboxOwnerSessionId);
         if (ownership.state === "invalid") return null;
         const ownerSessionId = ownership.state === "owned" ? ownership.ownerSessionId : ownSessionId;
         const registry = getSessionExecutorRegistry();
@@ -7472,7 +7477,7 @@ export async function startRpcSession(
       evaluate: (trigger) => runSupervisorEvaluator(supervisedSessionId, trigger),
       // The host's role, stated for the coordinator's own gates: an evaluator conversation is a session
       // the app opened for its own machinery, and a worker's due check must never wake it.
-      ...(options.internalRole ? { internalRole: options.internalRole } : {}),
+      ...(internalRole ? { internalRole } : {}),
       // A due run-end check that finds this conversation's wrapper gone re-opens it **in this process**,
       // so the follow-up goes out on schedule and not at the reader's next click: the coordinator lives
       // in the Pi SDK runtime, the process that owns `globalThis.__piSessions`, so the revive is a
