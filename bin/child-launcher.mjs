@@ -1024,7 +1024,7 @@ function handle(socket, gitSession = null) {
             && typeof message.cwd === "string" && path.isAbsolute(message.cwd)
             && typeof message.nonce === "string" && /^[a-f0-9]{64}$/.test(message.nonce)
             && Number.isSafeInteger(message.expiresAt) && message.expiresAt > now && message.expiresAt <= now + 60_000
-            && (message.timeout === null || message.timeout === undefined || (Number.isFinite(message.timeout) && message.timeout >= 0 && message.timeout <= 24 * 60 * 60_000));
+            && (message.timeout === null || message.timeout === undefined || (Number.isSafeInteger(message.timeout) && message.timeout >= 0 && message.timeout <= 2_147_483_647));
           if (!validShape || sentinelAuthorizationNonces.has(message.nonce)) {
             writeFrame(socket, { type: "error", message: "invalid, expired, or replayed Sentinel authorization" });
             socket.end();
