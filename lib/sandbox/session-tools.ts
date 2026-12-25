@@ -91,10 +91,10 @@ function relayToolCall(
 
 /**
  * bash keeps pi's execute() in the runtime (truncation, the full-output file,
- * PI_* environment, onUpdate streaming, cancellation), and pi-desk's project
- * command wrapper keeps its environment sanitizer, the agent-bin PATH entry,
- * and the default/ceiling timeouts. Only the actual spawn crosses into the
- * session executor, so the command runs under the session's OS profile.
+ * PI_* environment, onUpdate streaming, and cancellation). Ordinary commands
+ * spawn in the owning session executor; Sentinel-approved commands spawn once
+ * through the trusted host launcher without the Seatbelt profile. The project
+ * command wrapper continues to own environment sanitization and timeouts.
  */
 export function createRelayBashOperations(deps: SessionSandboxToolDeps): BashOperations {
   const sessionSpawn: BashOperations = {
