@@ -6232,7 +6232,7 @@ async function requestSentinelPermission(
         reopenFile ?? "",
         workerCwd,
         {
-          toolNames: SENTINEL_TOOL_NAMES,
+          toolNames: [...SENTINEL_TOOL_NAMES],
           ...(workerModel ? { initialModel: workerModel } : {}),
           allowInitialModelFallback: true,
           internalRole: "sentinel",
