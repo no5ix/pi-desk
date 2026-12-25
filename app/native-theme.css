@@ -28868,3 +28868,25 @@ html.dark .res-arch-total--app { background: var(--res-arch-total-bg); }
   outline: 2px solid var(--focus-ring) !important;
   outline-offset: 2px;
 }
+
+/* The login password field. Its base rules live in app/globals.css, which is
+   byte-identical to upstream, so the fork's shape is an override here (imported
+   last). The field is a borderless plate: no outline at rest, and no accent
+   ring or border when it is clicked — the plate's own background is the whole
+   separation from the page, the same --composer-bg the chat composer uses. */
+.web-login-composer {
+  border: none;
+  background: var(--composer-bg);
+  box-shadow: none;
+}
+
+.web-login-composer:focus-within {
+  border: none;
+  background: var(--composer-bg);
+  box-shadow: none;
+}
+
+.web-login-form input:focus {
+  outline: none;
+  box-shadow: none;
+}

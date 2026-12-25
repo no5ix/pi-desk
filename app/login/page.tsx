@@ -54,11 +54,11 @@ function LoginForm() {
             {/* The brand is never translated, and `translate="no"` / `notranslate` plus
                 `<meta name="google" content="notranslate">` say so. A translation tool or a
                 heading-anchor extension that ignores all three rewrites this element — measured
-                as `id="Pi-Web"`, its slug of the text it found — and the page is server-rendered,
+                as `id="Pi-Desk"`, its slug of the text it found — and the page is server-rendered,
                 so React reports the foreign attribute as a hydration mismatch it will not patch.
                 Nothing in the app reads an id here, so this element opts out of the comparison;
                 the page's real strings stay covered. */}
-            <h1 suppressHydrationWarning>Pi Web</h1>
+            <h1 suppressHydrationWarning>Pi Desk</h1>
             <p>{t("auth.prompt")}</p>
           </div>
         </header>
@@ -76,12 +76,16 @@ function LoginForm() {
               required
               disabled={busy}
             />
-            <button type="submit" disabled={busy || !password}>
+            <button
+              type="submit"
+              disabled={busy || !password}
+              aria-label={busy ? t("auth.loggingIn") : t("auth.logIn")}
+              title={busy ? t("auth.loggingIn") : t("auth.logIn")}
+            >
               <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <line x1="2" y1="7" x2="11" y2="7" />
                 <polyline points="7.5 3 12 7 7.5 11" />
               </svg>
-              {busy ? t("auth.loggingIn") : t("auth.logIn")}
             </button>
           </div>
           <p className="web-login-error" role="alert" aria-live="polite">{error}</p>
