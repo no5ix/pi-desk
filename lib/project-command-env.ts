@@ -210,7 +210,11 @@ export function createProjectCommandBashExtension(options: {
   cwd: string;
   settings: ProjectShellSettings;
   /** Host-owned session sandbox access; a command is launched under its capability. */
-  sessionExecution?: { getCapability(): Promise<string> };
+  sessionExecution?: {
+    getCapability(): Promise<string>;
+    /** Complete host-owned Bash relay, including Sentinel authorization. */
+    operations?: (shellPath: string | undefined) => BashOperations;
+  };
   /** Timeout for a command that asked for none, in ms; `0` leaves pi's no-default behaviour. */
   defaultTimeoutMs?: number;
   /** The longest one command may hold the run, in ms; `0` removes the ceiling. */
@@ -222,12 +226,14 @@ export function createProjectCommandBashExtension(options: {
     factory: (pi) => {
       const displayDefinition = createBashToolDefinition(options.cwd);
       // Kept across commands: on Windows pi remembers the shell it found per operations object.
-      const shellOperations = cachedShellOperations((path) => createProjectCommandBashOperations({
-        shellPath: path,
-        sessionCapability: options.sessionExecution?.getCapability,
-        defaultTimeoutMs: options.defaultTimeoutMs ?? COMMAND_TIMEOUT_MS,
-        ceilingMs: options.ceilingMs ?? COMMAND_CEILING_MS,
-      }));
+      const shellOperations = cachedShellOperations((path) => options.sessionExecution?.operations
+        ? options.sessionExecution.operations(path)
+        : createProjectCommandBashOperations({
+            shellPath: path,
+            sessionCapability: options.sessionExecution?.getCapability,
+            defaultTimeoutMs: options.defaultTimeoutMs ?? COMMAND_TIMEOUT_MS,
+            ceilingMs: options.ceilingMs ?? COMMAND_CEILING_MS,
+          }));
       const defaultTimeoutMs = options.defaultTimeoutMs ?? COMMAND_TIMEOUT_MS;
       const ceilingMs = options.ceilingMs ?? COMMAND_CEILING_MS;
       pi.registerTool({
