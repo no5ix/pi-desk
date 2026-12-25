@@ -1070,7 +1070,7 @@ function handle(socket, gitSession = null) {
             delete childEnv.PI_DESK_GIT_COMMAND_SCRIPT;
             delete childEnv.PI_DESK_GIT_COMMAND_NODE;
             delete childEnv.PI_DESK_GIT_COMMAND_SHIM_DIR;
-            const hostPath = childEnv.PATH || process.env.PATH || "/usr/bin:/bin:/usr/sbin:/sbin";
+            const hostPath = process.env.PATH || "/usr/bin:/bin:/usr/sbin:/sbin";
             childEnv.PATH = hostPath.split(path.delimiter)
               .filter((entry) => path.resolve(entry || cwd) !== path.resolve(BIN_DIR))
               .join(path.delimiter);
