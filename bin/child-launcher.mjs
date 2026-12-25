@@ -1101,6 +1101,10 @@ function handle(socket, gitSession = null) {
             const gitGuardProfile = [
               "(version 1)",
               "(allow default)",
+              // Cover alternate Git installations as well as the host-resolved
+              // executable and helpers; the trusted broker runs Git outside this
+              // invocation's profile.
+              '(deny process-exec (regex ".*/git(-[^/]*)?$"))',
               ...deniedGitExecutables.map((candidate) => "(deny process-exec " + sbplLiteral(candidate) + ")"),
               "",
             ].join("\n");
