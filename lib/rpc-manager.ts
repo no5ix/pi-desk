@@ -1,6 +1,7 @@
 import type { AgentMessage as PiAgentMessage, ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { compact as compactSession, estimateTokens, createAgentSessionFromServices, createAgentSessionServices, getAgentDir, initTheme, SessionManager, SettingsManager, Theme, createEventBus, type EventBus, type ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { providerHeadersToRecord } from "@earendil-works/pi-ai/utils/headers";
+import { isLocalProviderModel } from "./local-provider-model.ts";
 import { KeybindingsManager as TuiKeybindingsManager, TUI_KEYBINDINGS } from "@earendil-works/pi-tui";
 import { randomUUID } from "crypto";
 import { existsSync, statSync, writeFileSync } from "fs";
@@ -1256,6 +1257,22 @@ export class AgentSessionWrapper {
    */
   isSupervisorAbortable(): boolean {
     return this._alive && !this.closing && this.isRunning();
+  }
+
+  /**
+   * Whether this conversation's model is served by a model server the operator runs (loopback, a
+   * private/Tailscale address, a known local server with no endpoint recorded). The supervisor reads it
+   * live at each escalation, because the model can change mid-conversation: the evaluator escalation
+   * budget is exempt for a local server, where one evaluator inspection of a large transcript measures
+   * minutes and the budget would be spent by the clock, and applies to a hosted API, where it is seconds.
+   *
+   * The endpoint of the model the session is on is the fact; no network read and no credential lookup is
+   * involved, so a supervision decision never waits on a provider. A session with no model answers remote.
+   */
+  isModelLocal(): boolean {
+    const session = this.inner as AgentSession;
+    const model = session.routedModel?.model ?? session.model;
+    return isLocalProviderModel(model ? { provider: model.provider, baseUrl: model.baseUrl } : null);
   }
 
   /**
@@ -7274,6 +7291,10 @@ export async function startRpcSession(
       canAbort: () => supervisorWrapper !== null
         && supervisorWrapper.isAlive()
         && supervisorWrapper.isSupervisorAbortable(),
+      // The escalation budget's exemption is granted from the conversation's own model endpoint, so a
+      // worker running on a local model server is never left unsupervised by a budget tuned for hosted
+      // round-trips, and a hosted conversation keeps it. No grant means remote.
+      isLocalModel: () => supervisorWrapper?.isModelLocal() ?? false,
       abort: (reason) => supervisorWrapper?.abortRunForSupervisor(reason),
       // The two work thresholds' stops. A silent task or a child that will not report leaves the worker with
       // no run of its own — it is waiting — so this is the only thing the verdict can act on.

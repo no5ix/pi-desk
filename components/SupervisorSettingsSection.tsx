@@ -40,6 +40,9 @@ const FIELDS: { key: keyof Values; label: string; description: string }[] = [
   { key: "subagentNoReportMs", label: "No report from a Subagent", description: "Set a positive delay to enable automatic evaluator assistance while a subagent of this conversation has sent no report back for that long — including a child that finished while the worker never took its result. Use 0 to leave subagents alone." },
 ];
 const MAX_SECONDS = 86400;
+/** The evaluator escalation budget: the same bounds the route and the saved record accept. */
+const MAX_ATTEMPTS = 1000;
+const DEFAULT_ATTEMPTS = 38;
 const asSeconds = (value: number) => String(Math.round(value / 1000));
 const draftOf = (values: Values) =>
   Object.fromEntries(KEYS.map((key) => [key, asSeconds(values[key])])) as Record<keyof Values, string>;
@@ -57,6 +60,11 @@ export function SupervisorSettingsSection() {
   const [testPending, setTestPending] = useState<TestState | null>(null);
   const [testTimeoutDraft, setTestTimeoutDraft] = useState("5");
   const [testError, setTestError] = useState<string | null>(null);
+  // The evaluator escalation budget: a count, not an interval, so it lives beside the thresholds and
+  // is written through its own route. The draft is the reader's number; the saved value is the server's.
+  const [maxAttempts, setMaxAttempts] = useState<number | null>(null);
+  const [attemptsDraft, setAttemptsDraft] = useState(String(DEFAULT_ATTEMPTS));
+  const [attemptsError, setAttemptsError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -87,12 +95,29 @@ export function SupervisorSettingsSection() {
       setTest(TEST_OFF);
       setTestError("Test Mode settings could not be read" + (cause instanceof Error ? " (" + cause.message + ")" : "") + "; the plate shows Off.");
     });
+    // The escalation budget is read beside the thresholds. A read that fails shows the shipped number
+    // and says so: a silent default would let the reader save a value they never chose.
+    void fetch("/api/supervisor/limits").then(async (response) => {
+      if (!response.ok) throw new Error("HTTP " + response.status);
+      return response.json() as Promise<{ maxAttempts: number }>;
+    }).then((data) => {
+      if (cancelled) return;
+      setMaxAttempts(data.maxAttempts);
+      setAttemptsDraft(String(data.maxAttempts));
+    }).catch((cause) => {
+      if (cancelled) return;
+      setMaxAttempts(DEFAULT_ATTEMPTS);
+      setAttemptsDraft(String(DEFAULT_ATTEMPTS));
+      setAttemptsError("The escalation budget could not be read"
+        + (cause instanceof Error ? " (" + cause.message + ")" : "") + "; the row shows the shipped 38.");
+    });
     return () => { cancelled = true; };
   }, []);
 
   const loaded = values !== null;
   const saved = useMemo(() => (values ? draftOf(values) : null), [values]);
-  const dirty = saved !== null && KEYS.some((key) => draft[key] !== saved[key]);
+  const attemptsDirty = maxAttempts !== null && attemptsDraft.trim() !== String(maxAttempts);
+  const dirty = (saved !== null && KEYS.some((key) => draft[key] !== saved[key])) || attemptsDirty;
 
   /** Unsaved Test Mode edits: a held local state or a threshold number the server has not been given. */
   const testDirty = test !== null && (testPending !== null
@@ -107,6 +132,8 @@ export function SupervisorSettingsSection() {
   function discard() {
     if (!saved) return;
     setDraft(saved);
+    setAttemptsDraft(maxAttempts === null ? String(DEFAULT_ATTEMPTS) : String(maxAttempts));
+    setAttemptsError(null);
     setNote(null);
     setError(null);
     if (test !== null) {
@@ -142,10 +169,20 @@ export function SupervisorSettingsSection() {
       }
       testTimeoutMs = seconds * 1000;
     }
+    let maxAttemptsValue: number | null = null;
+    if (maxAttempts !== null && attemptsDirty) {
+      const value = Number(attemptsDraft.trim());
+      if (!/^[0-9]+$/.test(attemptsDraft.trim()) || !Number.isInteger(value) || value < 1 || value > MAX_ATTEMPTS) {
+        setAttemptsError(`Enter a whole number of escalations from 1 to ${MAX_ATTEMPTS}.`);
+        return;
+      }
+      maxAttemptsValue = value;
+    }
     setBusy(true);
     setError(null);
     setNote(null);
     setTestError(null);
+    setAttemptsError(null);
     try {
       if (dirty) {
         const body = Object.fromEntries(KEYS.map((key) => [key, Number(draft[key]) * 1000]));
@@ -160,6 +197,19 @@ export function SupervisorSettingsSection() {
         setValues(next);
         setDraft(draftOf(next));
         setNote("Saved. Active sessions pick the thresholds up on their next watchdog check.");
+      }
+      if (maxAttemptsValue !== null) {
+        const response = await fetch("/api/supervisor/limits", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ maxAttempts: maxAttemptsValue }),
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(typeof data?.error === "string" ? data.error : "HTTP " + response.status);
+        const savedAttempts = typeof data?.maxAttempts === "number" ? data.maxAttempts : maxAttemptsValue;
+        setMaxAttempts(savedAttempts);
+        setAttemptsDraft(String(savedAttempts));
+        setNote("Saved. The supervisor applies the escalation budget from its next escalation.");
       }
       if (testTimeoutMs !== null) {
         const response = await fetch("/api/supervisor/test-mode", {
@@ -236,6 +286,33 @@ export function SupervisorSettingsSection() {
             </span>
           </label>
         ))}
+        <label className="remote-access-step">
+          <span className="settings-option-title">Evaluator escalation limit</span>
+          <span className="settings-option-hint">
+            How many times one conversation may be sent to an evaluator for judgement while it is stuck
+            or blocked. A conversation whose model is served by a local model server is exempt: one
+            inspection of a large transcript costs it minutes, so this budget of hosted round-trips would
+            be spent by the clock and the worker would be left unsupervised.
+          </span>
+          <span className="supervisor-timeout-field">
+            <input
+              id="supervisor-max-attempts"
+              className="mcp-add-input"
+              type="number"
+              min={1}
+              max={MAX_ATTEMPTS}
+              step={1}
+              inputMode="numeric"
+              value={attemptsDraft}
+              disabled={maxAttempts === null || busy}
+              onChange={(event) => { setAttemptsDraft(event.target.value); setNote(null); setAttemptsError(null); }}
+            />
+            <span className="supervisor-timeout-unit">escalations</span>
+          </span>
+          {attemptsError && (
+            <span className="settings-option-hint settings-general-error" role="status">{attemptsError}</span>
+          )}
+        </label>
         <div className="supervisor-test-mode-block">
           <span className="supervisor-test-mode-head">
             <span className="settings-option-title">Test Mode</span>

@@ -693,6 +693,22 @@ Each one undid a real regression; the linked note has the reasoning.
   the stall-retry / expiry cases in `lib/agent-supervisor.test.mjs`.
   ([fork-ui](docs/agents/fork-ui.md))
 
+- **The evaluator escalation budget is 38, it belongs to Settings, and a conversation served by a local
+  model server is exempt from it.** `supervisorMaxAttempts()` answers, in order: the operator's
+  `PI_WEB_SUPERVISOR_MAX_ATTEMPTS` kill switch, the number saved in Settings › Pi Supervisor
+  (`supervisor.limits.maxAttempts`, written only by `/api/supervisor/limits`), then
+  `DEFAULT_SUPERVISOR_MAX_ATTEMPTS = 38`. The old 8 were spent by the clock, not by judgement, on
+  this machine's loopback model server — one evaluator inspection of a large transcript measures
+  minutes — and a budget that runs out is a hung worker left unsupervised. The exemption is granted by
+  the wiring in `lib/rpc-manager.ts` from the conversation's **own model endpoint**
+  (`isLocalProviderModel`: loopback, private/Tailscale, or a known local server with no endpoint
+  recorded) and read at each escalation, so a model change mid-conversation changes the rule; a host that
+  grants no capability is **remote** and keeps the budget. Never assume locality (an assumed local endpoint
+  mutes supervision on a hosted conversation) and never add a second budget. Pinned by
+  `lib/local-provider-model.test.mjs`, the exemption and budget cases in
+  `lib/agent-supervisor.test.mjs`, `lib/supervisor-settings.test.mjs`,
+  `app/api/supervisor/limits/route.test.mjs` and `components/SupervisorSettingsSection.test.mjs`.
+
 - **The supervisor's continuation is delivered once: an accepted send is measured by the user entry it
   produces, and a checkpoint that finds the armed instruction already in the transcript consumes it — never
   sends it again.** `host.send` resolves at prompt admission, and the accepted send's user entry lands in the

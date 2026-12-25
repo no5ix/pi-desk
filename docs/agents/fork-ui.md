@@ -1995,6 +1995,16 @@ three rules are it:
   conversation is **still running** hands the condition to that retry. A **released** wrapper is the
   reader's conversation: its expiry takes the armed record back and lets `closeClosingEntry` close the
   entry, so the retry never pins a conversation the reader left.
+  The budget the retry is bounded by is the reader's own: `DEFAULT_SUPERVISOR_MAX_ATTEMPTS` is
+  38, Settings › Pi Supervisor carries the number (`supervisor.limits.maxAttempts`, one row,
+  written only by `/api/supervisor/limits`), `PI_WEB_SUPERVISOR_MAX_ATTEMPTS` overrides
+  it from the environment, and a conversation whose model endpoint is a model server the operator runs is
+  **exempt** — `isLocalProviderModel` reads the endpoint (loopback, private/Tailscale, a known
+  local server with no endpoint), the grant arrives through `SupervisorHost.isLocalModel` wired in
+  `lib/rpc-manager.ts`, and it is read at each escalation so a model switch changes the rule. One
+  inspection of a large transcript costs a local server minutes, so a budget counted in hosted
+  round-trips is spent by the clock there; a host with no grant is remote and keeps the budget, and the
+  runtime log names the exemption when an escalation goes past the number.
 
 Pinned by `lib/supervisor-evaluator-run.test.mjs` (its slow-inspection cases measure a run that settles
 after one bound and a run that never settles at all), whose fake session ends its run only when the test

@@ -1,5 +1,6 @@
 import { isRetryableAssistantError } from "@earendil-works/pi-ai/compat";
 import {
+  getSupervisorLimitsSync,
   getSupervisorTestSettingsSync,
   getSupervisorTimeoutsForTestSync,
   type SupervisorTestIntervention,
@@ -51,7 +52,9 @@ import { buildLongRunningCommandsSection, selectLongRunningCommandRecords } from
 import type { LongRunningCommandRecord } from "./long-running-command-collector.ts";
 export const SUPERVISOR_COMPLETE_MARKER = "[PI_SUPERVISOR_COMPLETE]";
 export const SUPERVISOR_BLOCKED_MARKER = "[PI_SUPERVISOR_BLOCKED]";
-export const DEFAULT_SUPERVISOR_MAX_ATTEMPTS = 8;
+export const DEFAULT_SUPERVISOR_MAX_ATTEMPTS = 38;
+/** The ceiling the reader's Settings number and the environment kill switch are clamped into. */
+const MAX_ATTEMPTS_SETTING = 1000;
 /**
  * Runs the coordinator may end per conversation. One: a kill that did not unstick the worker is the
  * reader's problem, not a second kill, and a loop that keeps re-ending a re-issued command is worse than
@@ -105,10 +108,18 @@ export function supervisorEnabled(env: NodeJS.ProcessEnv = process.env): boolean
   return env.PI_WEB_SUPERVISOR !== "0" && env.PI_WEB_SUPERVISOR !== "false";
 }
 
+/**
+ * The evaluator escalation budget: `PI_WEB_SUPERVISOR_MAX_ATTEMPTS` is the operator's kill switch, the
+ * number saved in Settings › Pi Supervisor is the reader's, and the default is the shipped one. A
+ * conversation whose model is served by a local model server is exempt from the budget in
+ * `runSupervisorEvaluator`, so this answers the budget for the conversations it applies to.
+ */
 export function supervisorMaxAttempts(env: NodeJS.ProcessEnv = process.env): number {
   const value = Number(env.PI_WEB_SUPERVISOR_MAX_ATTEMPTS);
-  return Number.isInteger(value) && value > 0 && value <= 20
-    ? value
+  if (Number.isInteger(value) && value > 0 && value <= MAX_ATTEMPTS_SETTING) return value;
+  const saved = getSupervisorLimitsSync().maxAttempts;
+  return Number.isInteger(saved) && saved > 0 && saved <= MAX_ATTEMPTS_SETTING
+    ? saved
     : DEFAULT_SUPERVISOR_MAX_ATTEMPTS;
 }
 
@@ -439,6 +450,14 @@ export interface SupervisorHost {
    * has unwound; a rejection goes to the log and the armed continuation is taken back.
    */
   abort?: (reason: string) => void | Promise<void>;
+  /**
+   * Whether **this conversation's** model is served by a model server the operator runs (loopback,
+   * private/Tailscale, a known local server). Granted by the wiring in `lib/rpc-manager.ts` from the
+   * session's own model endpoint, and never assumed: a host that omits it is treated as remote, so the
+   * evaluator escalation budget applies. A local server spends minutes on one evaluator inspection, so
+   * the budget is exempt there — see `isLocalProviderModel`.
+   */
+  isLocalModel?: () => boolean;
   /**
    * Stop **this conversation's background task**, by the exact id the trigger named.
    *
@@ -1025,6 +1044,12 @@ function canSend(host: SupervisorHost): boolean {
  * with no `canAbort` at all is a conversation the wiring has not armed (a chat, a side chat, a subagent
  * run, a test host), and the coordinator never stops it.
  */
+/** The local-model exemption, read defensively: no capability, a throwing host, a chat with no model — all remote. */
+function isLocalModelHost(host: SupervisorHost): boolean {
+  if (!host.isLocalModel) return false;
+  try { return host.isLocalModel() === true; } catch { return false; }
+}
+
 function canAbort(host: SupervisorHost): boolean {
   if (!host.canAbort || !host.abort) return false;
   try {
@@ -2604,11 +2629,21 @@ function runSupervisorEvaluator(
     return;
   }
   const recurringWorkTrigger = trigger.kind === "background_task" || trigger.kind === "subagent_silent";
-  if (!recurringWorkTrigger && entry.evaluatorAttempts >= env.maxAttempts()) {
+  // The escalation budget counts evaluator round-trips, and a round-trip is seconds on a hosted API. On
+  // a model server the operator runs it is minutes (measured: 15m26s and 26m for one inspection of a
+  // 3.9 MB transcript), so the budget is spent by the clock and the supervisor goes silent on a worker
+  // that is still stuck. A conversation served locally is exempt; a hosted one keeps the budget.
+  const budgetApplies = !recurringWorkTrigger && !isLocalModelHost(entry.host);
+  if (budgetApplies && entry.evaluatorAttempts >= env.maxAttempts()) {
     env.log(`[supervisor] ${shortSession(entry.host.sessionId)} reached the evaluator escalation limit (${String(env.maxAttempts())}).`);
     return;
   }
   if (!recurringWorkTrigger) entry.evaluatorAttempts += 1;
+  if (!recurringWorkTrigger && isLocalModelHost(entry.host) && entry.evaluatorAttempts >= env.maxAttempts()) {
+    // Past the budget and still escalating: the log says why, so the runtime log never reads as a loop
+    // that ignores its own limit.
+    env.log(`[supervisor] ${shortSession(entry.host.sessionId)}: the conversation runs on a local model server, so the evaluator escalation limit (${String(env.maxAttempts())}) does not apply — attempt ${String(entry.evaluatorAttempts)}.`);
+  }
   entry.evaluatorRunning = true;
   const evaluationGeneration = entry.evaluationGeneration;
   const host = entry.host;
