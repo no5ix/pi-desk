@@ -6249,6 +6249,9 @@ async function requestSentinelPermission(
             readyTimer.unref?.();
           }),
         ]);
+      } catch (error) {
+        try { sentinel.inner.setSessionName("Sentinel · Error"); } catch {}
+        throw error;
       } finally {
         if (readyTimer) clearTimeout(readyTimer);
       }
