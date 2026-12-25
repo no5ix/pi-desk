@@ -42,6 +42,7 @@ import { pushPreflightBlockMessage } from "../lib/sandbox/git-push-preflight.mjs
 import { isSafeSessionId } from "../lib/sandbox/session-protocol.mjs";
 import { cleanupStaleSessionGitSockets } from "../lib/sandbox/git-socket-cleanup.mjs";
 import { checkProfileSyntax } from "../lib/sandbox/launch.mjs";
+import { sbplLiteral } from "../lib/sandbox/seatbelt.mjs";
 
 const [socketPath, workerPidText, childProfileDir, childProfilePathArg, gitHookDirArg, scratchRootArg] = process.argv.slice(2);
 const workerPid = Number(workerPidText);
@@ -1057,6 +1058,7 @@ function handle(socket, gitSession = null) {
             socket.end();
             return;
           }
+          let gitGuardProfilePath;
           try {
             const childEnv = safeEnvironment(message.env, cwd);
             childEnv.HOME = process.env.HOME || childEnv.HOME || "";
@@ -1079,7 +1081,32 @@ function handle(socket, gitSession = null) {
             childEnv.PATH = [BIN_DIR, ...hostPath.split(path.delimiter)
               .filter((entry) => path.resolve(entry || cwd) !== path.resolve(BIN_DIR))]
               .join(path.delimiter);
-            const approvedChild = spawn(shellPath, ["-c", message.command], {
+            // Approved Bash is unrestricted for ordinary filesystem work, but
+            // it must not be able to invoke the configured host Git executable
+            // directly. The narrow Seatbelt guard denies process-exec for this
+            // session's Git binaries while allowing the PATH shim (which brokers
+            // argv to the trusted host and retains protected-ref enforcement).
+            const deniedGitExecutables = [...new Set([session.gitExecutablePath, ...(session.gitBinaryPaths ?? [])]
+              .filter((candidate) => typeof candidate === "string" && path.isAbsolute(candidate))
+              .flatMap((candidate) => {
+                try {
+                  const resolved = realpathSync(candidate);
+                  return statSync(resolved).isFile() ? [candidate, resolved] : [];
+                } catch { return []; }
+              }))];
+            if (deniedGitExecutables.length === 0) {
+              throw new Error("the configured Git executable could not be identified; refusing approved Bash");
+            }
+            gitGuardProfilePath = path.join(canonicalChildProfileDir, "sentinel-git-" + session.id + "-" + randomBytes(8).toString("hex") + ".sb");
+            const gitGuardProfile = [
+              "(version 1)",
+              "(allow default)",
+              ...deniedGitExecutables.map((candidate) => "(deny process-exec " + sbplLiteral(candidate) + ")"),
+              "",
+            ].join("\n");
+            writeFileSync(gitGuardProfilePath, gitGuardProfile, { encoding: "utf8", mode: 0o400, flag: "wx" });
+            checkProfileSyntax(gitGuardProfilePath);
+            const approvedChild = spawn("/usr/bin/sandbox-exec", ["-f", gitGuardProfilePath, shellPath, "-c", message.command], {
               cwd,
               env: childEnv,
               detached: true,
@@ -1094,12 +1121,14 @@ function handle(socket, gitSession = null) {
             forwardOutput(approvedChild.stdout, socket, "stdout", () => connection.onOutput());
             forwardOutput(approvedChild.stderr, socket, "stderr", () => connection.onOutput());
             approvedChild.once("error", (error) => writeFrame(socket, { type: "error", message: "cannot start Sentinel-approved Bash: " + error.message }));
+            approvedChild.once("exit", () => { try { unlinkSync(gitGuardProfilePath); } catch {} });
             if (message.timeout > 0) {
               const timer = setTimeout(() => terminate(approvedChild), message.timeout);
               timer.unref?.();
               approvedChild.once("exit", () => clearTimeout(timer));
             }
           } catch (error) {
+            if (gitGuardProfilePath) { try { unlinkSync(gitGuardProfilePath); } catch {} }
             writeFrame(socket, { type: "error", message: "Sentinel-approved Bash spawn failed: " + (error instanceof Error ? error.message : String(error)) });
             socket.end();
           }
