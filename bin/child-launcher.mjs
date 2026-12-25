@@ -1151,14 +1151,13 @@ function handle(socket, gitSession = null) {
             approvedChild.once("error", (error) => {
               writeFrame(socket, { type: "error", message: "cannot start Sentinel-approved Bash: " + error.message });
             });
-            // The client waits for an explicit terminal frame. Use "close", not
-            // "exit", so all stdout/stderr has drained before reporting completion.
-            approvedChild.once("close", (code, signal) => {
+            // handle()'s connection.adopt() owns terminal framing and the
+            // short post-exit output-drain window. This close handler only cleans
+            // resources; sending another exit frame here would duplicate it.
+            approvedChild.once("close", () => {
               untrackChild(approvedChild);
               if (approvedTimeout) clearTimeout(approvedTimeout);
               try { unlinkSync(gitGuardProfilePath); } catch {}
-              writeFrame(socket, { type: "exit", code, signal });
-              socket.end();
             });
             if (message.timeout > 0) {
               approvedTimeout = setTimeout(() => terminate(approvedChild), message.timeout);
