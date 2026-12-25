@@ -1147,12 +1147,22 @@ function handle(socket, gitSession = null) {
             connection.onExit(() => untrackChild(approvedChild));
             forwardOutput(approvedChild.stdout, socket, "stdout", () => connection.onOutput());
             forwardOutput(approvedChild.stderr, socket, "stderr", () => connection.onOutput());
-            approvedChild.once("error", (error) => writeFrame(socket, { type: "error", message: "cannot start Sentinel-approved Bash: " + error.message }));
-            approvedChild.once("exit", () => { try { unlinkSync(gitGuardProfilePath); } catch {} });
+            let approvedTimeout;
+            approvedChild.once("error", (error) => {
+              writeFrame(socket, { type: "error", message: "cannot start Sentinel-approved Bash: " + error.message });
+            });
+            // The client waits for an explicit terminal frame. Use "close", not
+            // "exit", so all stdout/stderr has drained before reporting completion.
+            approvedChild.once("close", (code, signal) => {
+              untrackChild(approvedChild);
+              if (approvedTimeout) clearTimeout(approvedTimeout);
+              try { unlinkSync(gitGuardProfilePath); } catch {}
+              writeFrame(socket, { type: "exit", code, signal });
+              socket.end();
+            });
             if (message.timeout > 0) {
-              const timer = setTimeout(() => terminate(approvedChild), message.timeout);
-              timer.unref?.();
-              approvedChild.once("exit", () => clearTimeout(timer));
+              approvedTimeout = setTimeout(() => terminate(approvedChild), message.timeout);
+              approvedTimeout.unref?.();
             }
           } catch (error) {
             if (gitGuardProfilePath) { try { unlinkSync(gitGuardProfilePath); } catch {} }
