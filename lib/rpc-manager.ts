@@ -6160,6 +6160,7 @@ const SUPERVISOR_EVALUATOR_TIMEOUT_MS = 5 * 60_000;
  */
 const SUPERVISOR_EVALUATOR_RUN_TIMEOUT_MS = 10 * 60_000;
 const SUPERVISOR_EVALUATOR_TOOL_NAMES = [...PRESET_READ_ONLY];
+const SENTINEL_TOOL_NAMES = ["read", "grep", "find", "ls"] as const;
 
 /** One persistent, tool-less Sentinel session per worker. Requests are serialized per worker. */
 interface PersistentSentinel { session: AgentSessionWrapper; }
@@ -6231,7 +6232,7 @@ async function requestSentinelPermission(
         reopenFile ?? "",
         workerCwd,
         {
-          toolNames: SUPERVISOR_EVALUATOR_TOOL_NAMES,
+          toolNames: SENTINEL_TOOL_NAMES,
           ...(workerModel ? { initialModel: workerModel } : {}),
           allowInitialModelFallback: true,
           internalRole: "sentinel",
@@ -7305,9 +7306,11 @@ export async function startRpcSession(
           ownerSessionId: sessionSandbox.ownerSessionId,
           cwd: sessionCwd,
           requestSentinelApproval: (request) => requestSentinelPermission(sessionSandbox.ownerSessionId, request),
-          names: isSupervisorEvaluator || isSentinel
-            ? SUPERVISOR_EVALUATOR_TOOL_NAMES.filter((name) => (SESSION_SANDBOX_TOOL_NAMES as readonly string[]).includes(name)) as SessionSandboxToolName[]
-            : undefined,
+          names: isSentinel
+            ? SENTINEL_TOOL_NAMES
+            : isSupervisorEvaluator
+              ? SUPERVISOR_EVALUATOR_TOOL_NAMES.filter((name) => (SESSION_SANDBOX_TOOL_NAMES as readonly string[]).includes(name)) as SessionSandboxToolName[]
+              : undefined,
           readOptions: { autoResizeImages: settingsManager.getImageAutoResize() },
           bashOptions: {
             commandPrefix: settingsManager.getShellCommandPrefix(),
@@ -7340,9 +7343,11 @@ export async function startRpcSession(
     if (!subagentResources && !chatOnly) {
       const initialToolNames = inner.getActiveToolNames();
       const chatRestricted = chatWorkspace && !chatUnlocked;
-      const activeToolNames = isSupervisorEvaluator || isSentinel
-        ? SUPERVISOR_EVALUATOR_TOOL_NAMES.filter((name) => (SESSION_SANDBOX_TOOL_NAMES as readonly string[]).includes(name) && inner.getAllTools().some((tool) => tool.name === name))
-        : resolveActiveToolNames(
+      const activeToolNames = isSentinel
+        ? SENTINEL_TOOL_NAMES.filter((name) => inner.getAllTools().some((tool) => tool.name === name))
+        : isSupervisorEvaluator
+          ? SUPERVISOR_EVALUATOR_TOOL_NAMES.filter((name) => inner.getAllTools().some((tool) => tool.name === name))
+          : resolveActiveToolNames(
             inner,
             chatRestricted
               ? chatFolder ? [...CHAT_FOLDER_TOOL_NAMES] : [CHAT_READ_TOOL_NAME]
