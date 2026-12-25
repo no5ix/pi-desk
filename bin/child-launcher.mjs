@@ -1077,8 +1077,11 @@ function handle(socket, gitSession = null) {
             childEnv.PI_DESK_GIT_COMMAND_SCRIPT = GIT_COMMAND_SCRIPT;
             childEnv.PI_DESK_GIT_COMMAND_NODE = process.execPath;
             childEnv.PI_DESK_GIT_COMMAND_SHIM_DIR = BIN_DIR;
-            const hostPath = process.env.PATH || "/usr/bin:/bin:/usr/sbin:/sbin";
-            childEnv.PATH = [BIN_DIR, ...hostPath.split(path.delimiter)
+            // Preserve the sanitized per-command PATH (including the agent bin
+            // directory and toolchain paths); only prepend the broker shim and
+            // remove duplicate entries for its directory.
+            const approvedPath = childEnv.PATH || process.env.PATH || "/usr/bin:/bin:/usr/sbin:/sbin";
+            childEnv.PATH = [BIN_DIR, ...approvedPath.split(path.delimiter)
               .filter((entry) => path.resolve(entry || cwd) !== path.resolve(BIN_DIR))]
               .join(path.delimiter);
             // Approved Bash is unrestricted for ordinary filesystem work, but
