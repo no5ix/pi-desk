@@ -683,6 +683,14 @@ export interface SupervisorEnv {
 export type SupervisorEnvOverrides = Partial<SupervisorEnv>;
 
 export const SUPERVISION_FOLLOW_UP_DELAY_MS = 30_000;
+/**
+ * How long a stalled run whose evaluation produced no verdict waits before the evaluator is asked again.
+ * The stall notice fires once per run, so without this a single timed-out or unread evaluation leaves a
+ * hung run unsupervised for the rest of its life (measured: a model request silent for 3h12m, the
+ * evaluator's BLOCKED verdict written and never read). The retry is bounded by the same escalation limit
+ * as every other evaluation, so a conversation whose evaluator never answers is asked finitely often.
+ */
+export const STALL_EVALUATION_RETRY_MS = 60_000;
 /** A check owed to a conversation whose work never settles is nobody's business after half an hour. */
 export const SUPERVISION_MAX_WAIT_MS = 30 * 60_000;
 /**
@@ -775,6 +783,8 @@ interface SupervisionEntry {
   /** Prevent a quiet event and a retry timer from sending the same follow-up concurrently. */
   followUpSending: boolean;
   blockedTimer: SupervisorTimer | null;
+  /** A stalled evaluation that produced no verdict re-asks the evaluator on this timer. */
+  stallRetryTimer: SupervisorTimer | null;
   blockedAt: number | null;
   /** Prevent overlapping evaluator sessions for one worker. */
   evaluatorRunning: boolean;
@@ -902,6 +912,7 @@ function supervise(host: SupervisorHost): SupervisionEntry {
     // Hot reload can carry entries created by the previous module shape.
     existing.learningBatchIds ??= [];
     existing.blockedTimer ??= null;
+    existing.stallRetryTimer ??= null;
     existing.workWaitTimer ??= null;
     existing.followUpSending ??= false;
     existing.blockedAt ??= null;
@@ -929,7 +940,7 @@ function supervise(host: SupervisorHost): SupervisionEntry {
     existing.reviveInFlight = false;
     return existing;
   }
-  const entry: SupervisionEntry = { host, learningBatchIds: [], owed: null, timer: null, workWaitTimer: null, followUpSending: false, blockedTimer: null, blockedAt: null, evaluatorRunning: false, blockedGeneration: 0, evaluationGeneration: 0, pendingEvaluations: [], evaluatorAttempts: 0, supervisorAborts: 0, workStops: 0, pendingContinuation: null, closing: false, backgroundTaskWatch: null, backgroundTaskReadSequence: 0, subagentWatch: null, subagentWatches: new Map(), runEnds: 0, continuationTimer: null };
+  const entry: SupervisionEntry = { host, learningBatchIds: [], owed: null, timer: null, workWaitTimer: null, followUpSending: false, blockedTimer: null, stallRetryTimer: null, blockedAt: null, evaluatorRunning: false, blockedGeneration: 0, evaluationGeneration: 0, pendingEvaluations: [], evaluatorAttempts: 0, supervisorAborts: 0, workStops: 0, pendingContinuation: null, closing: false, backgroundTaskWatch: null, backgroundTaskReadSequence: 0, subagentWatch: null, subagentWatches: new Map(), runEnds: 0, continuationTimer: null };
   store.sessions.set(host.sessionId, entry);
   while (store.sessions.size > MAX_SUPERVISED_SESSIONS) {
     const oldest = store.sessions.keys().next().value as string | undefined;
@@ -1061,6 +1072,29 @@ function cancelBlockedWait(entry: SupervisionEntry): void {
   entry.blockedAt = null;
 }
 
+function cancelStallRetry(entry: SupervisionEntry): void {
+  entry.stallRetryTimer?.cancel();
+  entry.stallRetryTimer = null;
+}
+
+/**
+ * Re-ask the evaluator about a stalled run whose evaluation produced no verdict. The stall notice is a
+ * one-shot per run, so this timer is the only path that can escalate the same silence again; without it a
+ * timed-out inspection (or a verdict written just past the wait) strands the run until the reader presses
+ * Stop. Bounded by `evaluatorAttempts` inside `runSupervisorEvaluator`, like every escalation.
+ */
+function scheduleStallRetry(entry: SupervisionEntry, trigger: SupervisorEvaluationTrigger, env: SupervisorEnv): void {
+  cancelStallRetry(entry);
+  entry.stallRetryTimer = env.schedule(STALL_EVALUATION_RETRY_MS, () => {
+    entry.stallRetryTimer = null;
+    if (!entry.host.isRunning()) return;
+    if (entry.pendingContinuation?.reason === "the evaluator's instruction") return;
+    if (entry.evaluatorRunning) return;
+    env.log(`[supervisor] ${shortSession(entry.host.sessionId)}: re-asking the evaluator about the stalled run (the previous evaluation produced no verdict).`);
+    runSupervisorEvaluator(entry, trigger, env);
+  });
+}
+
 export function noteSupervisedUserInput(sessionId: string): void {
   const entry = supervisionStore().sessions.get(sessionId);
   if (!entry) return;
@@ -1087,6 +1121,7 @@ function finishSupervision(entry: SupervisionEntry, env: SupervisorEnv, reason: 
   cancelFollowUp(entry);
   cancelWorkWait(entry);
   cancelBlockedWait(entry);
+  cancelStallRetry(entry);
   cancelWorkWatches(entry);
   entry.evaluationGeneration = (entry.evaluationGeneration ?? 0) + 1;
   entry.pendingEvaluations = [];
@@ -1330,7 +1365,7 @@ export function releaseSupervisedSession(sessionId: string): boolean {
   // supervisor never came out ("the switch is on, the session finished, and nothing was ever asked"). A
   // fired timer against a closed conversation re-arms the owed check (its host cannot take a prompt), and
   // `registerSupervisedHost` is the checkpoint that reclaims what remains.
-  if (entry.blockedTimer || entry.workWaitTimer || entry.evaluatorRunning || entry.pendingContinuation || entry.pendingEvaluations.length
+  if (entry.blockedTimer || entry.stallRetryTimer || entry.workWaitTimer || entry.evaluatorRunning || entry.pendingContinuation || entry.pendingEvaluations.length
     || entry.backgroundTaskWatch?.timer || (entry.subagentWatches?.size ?? 0) > 0 || entry.owed !== null || entry.timer !== null) {
     entry.closing = true;
     return true;
@@ -1351,7 +1386,7 @@ export function releaseSupervisedSession(sessionId: string): boolean {
  */
 function closeClosingEntry(entry: SupervisionEntry): void {
   if (!entry.closing) return;
-  if (entry.pendingContinuation || entry.blockedTimer || entry.workWaitTimer || entry.evaluatorRunning || entry.pendingEvaluations.length
+  if (entry.pendingContinuation || entry.blockedTimer || entry.stallRetryTimer || entry.workWaitTimer || entry.evaluatorRunning || entry.pendingEvaluations.length
     || entry.backgroundTaskWatch?.timer || (entry.subagentWatches?.size ?? 0) > 0 || entry.owed !== null || entry.timer !== null) return;
   entry.closing = false;
   const store = supervisionStore();
@@ -1612,6 +1647,17 @@ function armContinuationExpiry(
     entry.pendingContinuation = null;
     resumeWorkWatchAfterIntervention(entry, env, pending.watchTrigger);
     env.log(`[supervisor] ${shortSession(entry.host.sessionId)}: the continuation the coordinator armed reached its expiry with no conversation able to take it; it is taken back, and the conversation is the reader's.`);
+    // Taking an armed instruction back is the right end for a conversation the reader closed. It is the
+    // wrong end for a conversation that is still hung: an armed instruction is the evaluator's next step
+    // for exactly that hang, and a hung run produces no quiet checkpoint, so dropping the instruction on
+    // the expiry ended the supervision of the one conversation that needed it (measured: an evaluator's
+    // BLOCKED verdict taken back at the 30-minute expiry while the worker sat in a model request for the
+    // rest of the afternoon). Hand the condition back to the evaluator on the retry clock - and only for a conversation that is
+    // still live here: a released wrapper is the conversation the reader took back (`releaseSupervisedSession` keeps the
+    // entry for exactly the length of the armed record, and `closeClosingEntry` must be able to close it).
+    if (pending.watchTrigger?.kind === "stalled" && !entry.closing && entry.host.isRunning()) {
+      scheduleStallRetry(entry, pending.watchTrigger, env);
+    }
     closeClosingEntry(entry);
   });
 }
@@ -2596,8 +2642,12 @@ function runSupervisorEvaluator(
       if (result.kind === "none") {
         // No verdict. The coordinator has nothing to act on and invents nothing: the worker keeps its run,
         // no prompt goes to it, and the reader's question ("the coordinator sent a prompt the evaluator
-        // never wrote") is answered here in the log, with the evaluator's own session beside it.
+        // never wrote") is answered here in the log, with the evaluator's own session beside it. A stalled
+        // run is different from every other trigger in one respect: its notice fires once per run, so a
+        // no-verdict here would otherwise end supervision of a run that is still hung. Re-ask on a timer;
+        // the escalation limit bounds how often.
         env.log(`[supervisor] ${shortSession(host.sessionId)}: the evaluation produced no verdict (${result.reason}); nothing is sent to the worker and nothing is ended.`);
+        if (trigger.kind === "stalled" && target.host.isRunning()) scheduleStallRetry(target, trigger, env);
         return;
       }
       if (result.kind === "continue") {

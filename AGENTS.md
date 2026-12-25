@@ -678,6 +678,21 @@ Each one undid a real regression; the linked note has the reasoning.
   prompt provided by evaluator is different from the prompt sent by coordinator". Pinned by
   `lib/supervisor-evaluator-run.test.mjs` and the stop cases in `lib/agent-supervisor.test.mjs`.
   ([fork-ui](docs/agents/fork-ui.md))
+- **An evaluator's inspection is bounded by a total cap, not one settle round, and a stalled run is
+  escalated again after a no-verdict.** A local model reading a 3.9 MB worker transcript took 15m26s
+  (`01a2ae2e`) and 26m (`01a2acde`) for one inspection: the protocol's single 600 s settle bound abandoned
+  both mid-inspection and answered `{ kind: "none" }`, so each evaluator's `BLOCKED` verdict — written
+  minutes later, with its own next step for the worker — was never read, while the worker sat in one model
+  request for 3h12m (`01a2acd0`). `awaitSettle` re-arms the settle report while the run is in flight up to
+  `maxWaitMs` (six rounds), and a round that ends with the run over **reads** the verdict it wrote. The
+  liveness notice is one-shot per run, so a no-verdict re-asks on `STALL_EVALUATION_RETRY_MS`
+  (`scheduleStallRetry`), bounded by `evaluatorAttempts`, and the expiry of an armed instruction on a
+  **live hung** run hands the condition back to that retry — taking it back with nothing behind it is what
+  ended supervision of a hung run. Never re-arm for a released wrapper: `closeClosingEntry` must close the
+  entry the reader left. Pinned by the slow-inspection cases in `lib/supervisor-evaluator-run.test.mjs` and
+  the stall-retry / expiry cases in `lib/agent-supervisor.test.mjs`.
+  ([fork-ui](docs/agents/fork-ui.md))
+
 - **The supervisor's continuation is delivered once: an accepted send is measured by the user entry it
   produces, and a checkpoint that finds the armed instruction already in the transcript consumes it — never
   sends it again.** `host.send` resolves at prompt admission, and the accepted send's user entry lands in the

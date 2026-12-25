@@ -57,8 +57,16 @@ export interface SupervisorEvaluatorRunDeps {
   /** Arm the settle report of this evaluator's run. Armed **before** the brief is sent, so a run that ends
    *  while the prompt is being admitted is not missed. */
   runSettles: (session: SupervisorEvaluatorSession) => SupervisorEvaluatorSettle;
-  /** How long one phase (a run already in flight, the admission, the inspection) may take. */
+  /** How long one round of waiting for a settle report may take before the wait is re-armed. */
   timeoutMs?: number;
+  /**
+   * How long one phase (a run already in flight, the inspection) may take in total. An inspection is a
+   * session like any other: a slow local model reading a large worker transcript legitimately outlives
+   * one round (measured: 26 minutes for six reads), so a round that runs out re-arms the wait instead of
+   * discarding the escalation. Only the total cap is a bound that ends in no verdict. Defaults to six
+   * rounds of `timeoutMs`.
+   */
+  maxWaitMs?: number;
   /** Called once the fresh evaluation prompt has been admitted by the evaluator session. */
   onPromptSent?: () => void;
   log?: (line: string) => void;
@@ -87,13 +95,8 @@ function withDeadline<T>(work: Promise<T>, timeoutMs: number, label: string): Pr
   });
 }
 
-/**
- * Wait for an armed settle report, bounded.
- *
- * Returns whether the report arrived. `false` is never a verdict: it is the absence of one, and the caller
- * turns it into `{ kind: "none" }`.
- */
-async function awaitSettleReport(
+/** One round of waiting for an armed settle report. */
+async function awaitSettleRound(
   arm: SupervisorEvaluatorSettle,
   timeoutMs: number,
   label: string,
@@ -107,6 +110,34 @@ async function awaitSettleReport(
     return false;
   } finally {
     arm.cancel();
+  }
+}
+
+/**
+ * Wait for the evaluator's run to settle, re-arming the settle report as often as the run outlives one
+ * round. A round that runs out while the run is still in flight is not a verdict and not an ending: the
+ * inspection is still the one this escalation is waiting on, so the wait continues. `true` means the run
+ * is over — the report arrived, or the run ended just past a round's bound, in which case the caller
+ * reads the verdict the run wrote. `false` only when the run is still in flight at the total cap.
+ */
+async function awaitSettle(
+  session: SupervisorEvaluatorSession,
+  deps: SupervisorEvaluatorRunDeps,
+  timeoutMs: number,
+  maxWaitMs: number,
+  label: string,
+  log: (line: string) => void,
+  firstArm?: SupervisorEvaluatorSettle,
+): Promise<boolean> {
+  const startedAt = Date.now();
+  let nextArm = firstArm;
+  for (;;) {
+    const arm = nextArm ?? deps.runSettles(session);
+    nextArm = undefined;
+    if (await awaitSettleRound(arm, timeoutMs, label, log)) return true;
+    if (!session.isRunning()) return true;
+    if (Date.now() - startedAt >= maxWaitMs) return false;
+    log(`[supervisor] the evaluator is still inspecting (${label}); waiting again.`);
   }
 }
 
@@ -126,12 +157,14 @@ export async function runSupervisorEvaluationTurn(
   const timeoutMs = deps.timeoutMs && deps.timeoutMs > 0
     ? deps.timeoutMs
     : DEFAULT_SUPERVISOR_EVALUATOR_RUN_TIMEOUT_MS;
+  const maxWaitMs = deps.maxWaitMs && deps.maxWaitMs > 0
+    ? deps.maxWaitMs
+    : timeoutMs * 6;
 
   // 1. A run in flight belongs to an earlier escalation, and its answer is not this one's.
   if (session.isRunning()) {
-    const arm = deps.runSettles(session);
-    if (!await awaitSettleReport(arm, timeoutMs, "the inspection already in flight", log)) {
-      return { kind: "none", reason: "The evaluator's inspection that was already running never settled, so this escalation got no verdict." };
+    if (!await awaitSettle(session, deps, timeoutMs, maxWaitMs, "the inspection already in flight", log)) {
+      return { kind: "none", reason: `The evaluator's inspection that was already running never settled within ${formatBound(maxWaitMs)}, so this escalation got no verdict.` };
     }
     if (session.isRunning()) {
       // A run that starts inside its own settle report is a retry of that inspection. It answers the same
@@ -153,10 +186,10 @@ export async function runSupervisorEvaluationTurn(
     return { kind: "none", reason: `The evaluator's inspection could not be started: ${reason(error)}` };
   }
 
-  if (!await awaitSettleReport(arm, timeoutMs, "the inspection to end", log)) {
+  if (!await awaitSettle(session, deps, timeoutMs, maxWaitMs, "the inspection to end", log, arm)) {
     return {
       kind: "none",
-      reason: `The evaluator's inspection never ended within ${formatBound(timeoutMs)}, so its answer was not read.`,
+      reason: `The evaluator's inspection never ended within ${formatBound(maxWaitMs)}, so its answer was not read.`,
     };
   }
 
