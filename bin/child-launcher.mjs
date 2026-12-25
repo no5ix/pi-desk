@@ -1061,15 +1061,19 @@ function handle(socket, gitSession = null) {
             childEnv.HOME = process.env.HOME || childEnv.HOME || "";
             delete childEnv.PI_DESK_SANDBOX;
             delete childEnv.PI_DESK_SANDBOX_SCRATCH;
-            // Preserve the owning session's Git broker even for an approved host
-            // invocation. This keeps protected-ref policy and SSH transport behavior
-            // consistent; the broker bearer is host-owned, never request-supplied.
-            childEnv.PI_DESK_GIT_COMMAND_SOCKET = session.gitSocketPath;
-            childEnv.PI_DESK_GIT_COMMAND_TOKEN = session.gitToken;
-            childEnv.PI_DESK_GIT_COMMAND_SCRIPT = GIT_COMMAND_SCRIPT;
-            childEnv.PI_DESK_GIT_COMMAND_NODE = process.env.PI_DESK_GIT_COMMAND_NODE || process.execPath;
-            childEnv.PI_DESK_GIT_COMMAND_SHIM_DIR = BIN_DIR;
-            childEnv.PATH = BIN_DIR + ":" + (childEnv.PATH || "/usr/bin:/bin:/usr/sbin:/sbin");
+            // An approved invocation is deliberately host-executed. Do not expose
+            // the session Git broker bearer to it; remove the session shim directory
+            // so commands use the host's ordinary Git rather than a shim requiring
+            // that bearer in the child environment.
+            delete childEnv.PI_DESK_GIT_COMMAND_SOCKET;
+            delete childEnv.PI_DESK_GIT_COMMAND_TOKEN;
+            delete childEnv.PI_DESK_GIT_COMMAND_SCRIPT;
+            delete childEnv.PI_DESK_GIT_COMMAND_NODE;
+            delete childEnv.PI_DESK_GIT_COMMAND_SHIM_DIR;
+            const hostPath = childEnv.PATH || process.env.PATH || "/usr/bin:/bin:/usr/sbin:/sbin";
+            childEnv.PATH = hostPath.split(path.delimiter)
+              .filter((entry) => path.resolve(entry || cwd) !== path.resolve(BIN_DIR))
+              .join(path.delimiter);
             const approvedChild = spawn(shellPath, ["-c", message.command], {
               cwd,
               env: childEnv,
