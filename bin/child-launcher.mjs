@@ -1106,11 +1106,12 @@ function handle(socket, gitSession = null) {
             const gitGuardProfile = [
               "(version 1)",
               "(allow default)",
-              // Block direct execution and reading/copying of Git binaries, including
-              // alternate installations and helper executables. The trusted broker
-              // invokes Git outside this profile.
+              // Block direct execution of Git binaries (including helpers and
+              // alternate installations), plus reading/copying the host-resolved
+              // Git executable and helper paths. The trusted broker invokes Git
+              // outside this profile; avoid a broad file-read regex because it
+              // would also deny directory listings such as ~/.config/git.
               '(deny process-exec (regex "^.*/git[^/]*$"))',
-              '(deny file-read* (regex "^.*/git[^/]*$"))',
               ...deniedGitExecutables.map((candidate) => "(deny file-read* " + sbplLiteral(candidate) + ")"),
               ...deniedGitExecutables.map((candidate) => "(deny process-exec " + sbplLiteral(candidate) + ")"),
               // This is the sole exception: the immutable shim forwards argv to
