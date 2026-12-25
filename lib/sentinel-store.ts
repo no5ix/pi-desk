@@ -75,6 +75,6 @@ export function attachSentinelRelations<T extends { id: string; relation?: unkno
   return sessions.map((session) => {
     const parentSessionId = parents.get(session.id);
     if (!parentSessionId || session.relation) return session;
-    return { ...session, relation: { kind: "sentinel" as const, parentSessionId } };
+    return { ...session, relation: { kind: "sentinel" as const, parentSessionId } } as T;
   });
 }
