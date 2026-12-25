@@ -6239,7 +6239,18 @@ async function requestSentinelPermission(
         },
       );
       sentinel = started.session;
-      await sentinel.waitUntilReady();
+      let readyTimer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([
+          sentinel.waitUntilReady(),
+          new Promise<never>((_resolve, reject) => {
+            readyTimer = setTimeout(() => reject(new Error("Sentinel session startup timed out")), SUPERVISOR_EVALUATOR_RUN_TIMEOUT_MS);
+            readyTimer.unref?.();
+          }),
+        ]);
+      } finally {
+        if (readyTimer) clearTimeout(readyTimer);
+      }
       sentinelSessions().set(workerSessionId, { session: sentinel });
       writeSentinelRecord(workerSessionId, {
         sentinelSessionId: sentinel.sessionId,
