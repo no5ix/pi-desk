@@ -6206,6 +6206,8 @@ async function requestSentinelPermission(
     const worker = getLiveRpcSession(workerSessionId);
     if (!worker || !worker.isAlive()) return { decision: "deny", reason: "The owning worker session is unavailable." };
     if (request.signal?.aborted) return { decision: "deny", reason: "The permission request was cancelled." };
+    worker.setSentinelWaiting(true);
+    try {
     const workerBranch = worker.inner.sessionManager.getBranch() as unknown as SessionEntry[];
     const taskContext = workerBranch.map(sentinelText).filter(Boolean).at(-1)?.slice(0, 12_000) ?? "(No user task context was available.)";
     const workerModel = getLatestModelChange(workerBranch) ?? getLatestResponseModel(workerBranch);
@@ -6287,6 +6289,9 @@ async function requestSentinelPermission(
         runSettles: () => armSupervisorEvaluatorSettle(judge.sessionId),
       },
     );
+    } finally {
+      worker.setSentinelWaiting(false);
+    }
   });
 }
 
