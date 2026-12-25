@@ -1010,7 +1010,7 @@ function handle(socket, gitSession = null) {
           for (const [nonce, expiry] of sentinelAuthorizationNonces) if (expiry <= now) sentinelAuthorizationNonces.delete(nonce);
           const validShape = session
             && typeof message.requestId === "string" && message.requestId.length > 0 && message.requestId.length <= 128
-            && typeof message.command === "string" && message.command.length > 0 && message.command.length <= 1_000_000 && !message.command.includes("\\0")
+            && typeof message.command === "string" && message.command.length > 0 && message.command.length <= 1_000_000 && !message.command.includes("\0")
             && typeof message.shellPath === "string" && path.isAbsolute(message.shellPath)
             && typeof message.cwd === "string" && path.isAbsolute(message.cwd)
             && typeof message.nonce === "string" && /^[a-f0-9]{64}$/.test(message.nonce)
