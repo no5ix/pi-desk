@@ -5,12 +5,23 @@ import test from "node:test";
 
 const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
 const source = readFileSync(new URL("./lan-server.mjs", import.meta.url), "utf8");
+const devServerSource = readFileSync(new URL("./dev-server.mjs", import.meta.url), "utf8");
 
 test("the LAN scripts start Next through the launcher that marks the server as exposed", () => {
   assert.equal(pkg.scripts["dev:lan"], "node scripts/lan-server.mjs dev");
   assert.equal(pkg.scripts["start:lan"], "node scripts/lan-server.mjs start");
   assert.match(source, /PI_WEB_HOSTNAME: HOSTNAME/);
   assert.match(source, /HOSTNAME = "0\.0\.0\.0"/);
+});
+
+test("dev:lan resolves the Tailscale MagicDNS hostname into allowedDevOrigins", () => {
+  // next.config.ts only adds a *.ts.net origin from PI_WEB_TAILSCALE_HOSTNAME,
+  // so the 0.0.0.0 launcher must resolve it before Next evaluates the config,
+  // exactly as the loopback dev launcher does. Without it Next 16 blocks
+  // /_next/hmr from the ts.net URL and the page cannot hydrate.
+  assert.match(source, /import \{ applyTailscaleDevHostname \} from "\.\.\/bin\/tailscale-dev-origin\.mjs"/);
+  assert.match(source, /if \(mode === "dev"\) \{[\s\S]*?await applyTailscaleDevHostname\(env\)/);
+  assert.match(devServerSource, /await applyTailscaleDevHostname\(env\)/);
 });
 
 test("the launcher refuses to listen beyond loopback without a password", () => {

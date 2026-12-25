@@ -19,6 +19,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
 import { ensureRuntime, runtimeLaunchLine, stopRuntime, openNextServerLog, LOG_MAX_BYTES, LOG_KEEP_BYTES } from "../bin/runtime.mjs";
+import { applyTailscaleDevHostname } from "../bin/tailscale-dev-origin.mjs";
 
 const require = createRequire(import.meta.url);
 const { getNextNodeArgs } = require("../bin/pi-web-node-args.js");
@@ -122,19 +123,7 @@ applyDevDistDir(env, port);
 // Resolve the current MagicDNS hostname before Next evaluates next.config.ts.
 // The Tailscale status helper already knows the platform-specific CLI locations;
 // no extra daemon or long-lived process is introduced. Tailscale is optional.
-try {
-  const { createJiti } = require("jiti");
-  const { resolveTailscaleDevHostname } = await createJiti(import.meta.url, {
-    interopDefault: true,
-    moduleCache: false,
-  }).import("../lib/tailscale-dev-origin.ts");
-  const hostname = await resolveTailscaleDevHostname();
-  if (hostname) env.PI_WEB_TAILSCALE_HOSTNAME = hostname;
-  else delete env.PI_WEB_TAILSCALE_HOSTNAME;
-} catch {
-  // Keep local development working if the optional resolver is unavailable.
-  delete env.PI_WEB_TAILSCALE_HOSTNAME;
-}
+await applyTailscaleDevHostname(env);
 
 // The server's own log on disk, opened before the child exists so a spawn failure is written
 // to a file that already has a name. bin/server-log.js decides the shape (fd for a detached

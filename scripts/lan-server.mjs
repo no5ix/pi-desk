@@ -7,6 +7,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { ensureRuntime, runtimeLaunchLine, openNextServerLog, LOG_MAX_BYTES, LOG_KEEP_BYTES } from "../bin/runtime.mjs";
+import { applyTailscaleDevHostname } from "../bin/tailscale-dev-origin.mjs";
 
 const require = createRequire(import.meta.url);
 const { checkNetworkExposure } = require("../bin/network-exposure-warning.js");
@@ -88,6 +89,13 @@ const keepAlive = mode === "start" ? keepAliveArgs(process.env) : [];
 // One heap ceiling for every way of starting the server, dev included:
 // `next dev` on its own gives the server child half of physical RAM.
 const env = { ...process.env, PI_WEB_HOSTNAME: HOSTNAME };
+if (mode === "dev") {
+  // Bind 0.0.0.0 is reachable through Tailscale's MagicDNS name, but Next 16
+  // blocks cross-origin dev resources (HMR) unless next.config.ts adds it
+  // to allowedDevOrigins. Resolve it before Next evaluates the config;
+  // allowedDevOrigins has no effect for `start`, so skip the probe there.
+  await applyTailscaleDevHostname(env);
+}
 applyServerMemoryEnv(env, mode);
 if (mode === "dev") {
   applyDevEnvDefaults(env);
