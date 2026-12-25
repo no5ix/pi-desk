@@ -17,6 +17,7 @@ import {
 import { startServerPerf } from "@/lib/perf";
 import { attachScheduledRelations } from "@/lib/scheduled-tasks/run-index";
 import { attachSupervisorEvaluatorRelations, deriveEvaluatorParentsForList, supervisorEvaluatorParentIndex } from "@/lib/supervisor-evaluator-store";
+import { attachSentinelRelations } from "@/lib/sentinel-store";
 import { ensureChatWorkspace, pruneEmptyChatFolders } from "@/lib/chat-workspace";
 import { allowFileRoot } from "@/lib/file-access";
 import { sessionListFirstMessage } from "@/lib/slash-display";
@@ -76,7 +77,7 @@ export async function GET(req: Request) {
     for (const [evaluatorId, workerId] of deriveEvaluatorParentsForList(merged, evaluatorParents)) {
       evaluatorParents.set(evaluatorId, workerId);
     }
-    const sessions = attachSupervisorEvaluatorRelations(merged, evaluatorParents)
+    const sessions = attachSentinelRelations(attachSupervisorEvaluatorRelations(merged, evaluatorParents))
       .map((session) => {
         const firstMessage = sessionListFirstMessage(session.firstMessage);
         return firstMessage === session.firstMessage ? session : { ...session, firstMessage };
