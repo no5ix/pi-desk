@@ -31,6 +31,7 @@ import {
 import { getSessionExecutorRegistry } from "./session-executor-registry.mjs";
 import { createProjectCommandBashOperations } from "../project-command-env.ts";
 import { COMMAND_CEILING_MS, COMMAND_TIMEOUT_MS } from "../command-timeout.ts";
+import { analyzeBashCommand } from "./sentinel-command-analysis.mjs";
 
 export const SESSION_SANDBOX_TOOL_NAMES = ["read", "write", "edit", "grep", "find", "ls", "bash"] as const;
 export type SessionSandboxToolName = (typeof SESSION_SANDBOX_TOOL_NAMES)[number];
@@ -41,6 +42,8 @@ export type SessionSandboxToolDeps = {
    *  is the owning worker's id - host code, never a model argument. */
   ownerSessionId: string;
   cwd: string;
+  /** Trusted runtime callback; absence means out-of-sandbox commands fail closed. */
+  requestSentinelApproval?: (request: { command: string; cwd: string; env?: Record<string, string>; analysis: ReturnType<typeof analyzeBashCommand>; signal?: AbortSignal }) => Promise<{ decision: "approve" | "deny"; reason?: string }>;
   names?: readonly SessionSandboxToolName[];
   readOptions?: { autoResizeImages?: boolean };
   bashOptions?: { commandPrefix?: string | undefined; shellPath?: string | undefined };
@@ -97,6 +100,27 @@ function createRelayBashOperations(deps: SessionSandboxToolDeps): BashOperations
   const sessionSpawn: BashOperations = {
     async exec(command, cwd, { onData, signal, timeout, env }) {
       const registry = getSessionExecutorRegistry();
+      const analysis = analyzeBashCommand({ command, cwd });
+      if (analysis.requiresSentinel) {
+        if (!deps.requestSentinelApproval) {
+          throw new Error("Sentinel approval is required for this command, but no Sentinel evaluator is available; nothing was executed");
+        }
+        const verdict = await deps.requestSentinelApproval({ command, cwd, env, analysis, signal });
+        if (signal?.aborted) throw new Error("Sentinel permission request was cancelled");
+        if (verdict?.decision !== "approve") {
+          throw new Error(verdict?.reason || "Sentinel denied this Bash invocation; nothing was executed");
+        }
+        const result = await registry.runApprovedBash(deps.ownerSessionId, {
+          command,
+          cwd,
+          env,
+          timeout,
+          onData,
+          signal,
+          shellPath: deps.bashOptions?.shellPath,
+        });
+        return { exitCode: result.exitCode };
+      }
       const result = await registry.runBash(deps.ownerSessionId, {
         command,
         cwd,
