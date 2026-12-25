@@ -1099,8 +1099,11 @@ function handle(socket, gitSession = null) {
             }
             const gitShimLexicalPath = path.resolve(BIN_DIR, "git");
             const gitShimCanonicalPath = canonicalPath(gitShimLexicalPath);
-            if (!existsSync(gitShimCanonicalPath) || !statSync(gitShimCanonicalPath).isFile()) {
-              throw new Error("the trusted session Git shim is unavailable; refusing approved Bash");
+            const gitCommandScriptLexicalPath = path.resolve(GIT_COMMAND_SCRIPT);
+            const gitCommandScriptCanonicalPath = canonicalPath(gitCommandScriptLexicalPath);
+            if (!existsSync(gitShimCanonicalPath) || !statSync(gitShimCanonicalPath).isFile()
+              || !existsSync(gitCommandScriptCanonicalPath) || !statSync(gitCommandScriptCanonicalPath).isFile()) {
+              throw new Error("the trusted session Git broker shim is unavailable; refusing approved Bash");
             }
             gitGuardProfilePath = path.join(canonicalChildProfileDir, "sentinel-git-" + session.id + "-" + randomBytes(8).toString("hex") + ".sb");
             const gitGuardProfile = [
@@ -1121,6 +1124,8 @@ function handle(socket, gitSession = null) {
               "(allow process-exec " + sbplLiteral(gitShimCanonicalPath) + ")",
               "(deny file-write* " + sbplLiteral(gitShimLexicalPath) + ")",
               "(deny file-write* " + sbplLiteral(gitShimCanonicalPath) + ")",
+              "(deny file-write* " + sbplLiteral(gitCommandScriptLexicalPath) + ")",
+              "(deny file-write* " + sbplLiteral(gitCommandScriptCanonicalPath) + ")",
               "",
             ].join("\n");
             writeFileSync(gitGuardProfilePath, gitGuardProfile, { encoding: "utf8", mode: 0o400, flag: "wx" });
