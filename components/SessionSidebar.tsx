@@ -671,7 +671,7 @@ function SessionSidebarBase({ selectedSessionId, onSelectSession, onNewSession, 
       // is intentionally silent even if an older client marked them unread.
       const unreadEligibleIds = new Set(
         data.sessions
-          .filter((session) => session.relation?.kind !== "subagent")
+          .filter((session) => session.relation?.kind !== "subagent" && session.relation?.kind !== "sentinel")
           .map((session) => session.id),
       );
       setUnreadSessionIds((prev) => {
@@ -1328,7 +1328,7 @@ function SessionSidebarBase({ selectedSessionId, onSelectSession, onNewSession, 
     const ids: string[] = [];
     let kept = 0;
     for (const session of allSessions) {
-      if (session.transient || session.relation?.kind === "subagent" || session.relation?.kind === "evaluator" || session.relation?.kind === "scheduled") continue;
+      if (session.transient || session.relation?.kind === "subagent" || session.relation?.kind === "evaluator" || session.relation?.kind === "sentinel" || session.relation?.kind === "scheduled") continue;
       if (session.workspaceKind === "chat" || isChatCwd(session.cwd)) continue;
       if ((session.projectRoot || session.cwd) !== projectRoot) continue;
       if (runningSessionIds.has(session.id)) kept += 1;
