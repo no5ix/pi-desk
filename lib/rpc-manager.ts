@@ -6304,19 +6304,30 @@ async function requestSentinelPermission(
 
     const judge = sentinel;
     try { judge.inner.setSessionName("Sentinel · Evaluating"); } catch {}
-    const verdict = await runSentinelDecisionTurn(
-      {
-        isRunning: () => judge.isRunning(),
-        entries: () => judge.inner.sessionManager.getEntries() as unknown[],
-        sendPrompt: (message) => judge.send({ type: "prompt", message }),
-      },
-      prompt,
-      {
-        timeoutMs: SUPERVISOR_EVALUATOR_RUN_TIMEOUT_MS,
-        signal: request.signal,
-        runSettles: () => armSupervisorEvaluatorSettle(judge.sessionId),
-      },
-    );
+    let verdict: { decision: "approve" | "deny"; reason: string };
+    try {
+      verdict = await runSentinelDecisionTurn(
+        {
+          isRunning: () => judge.isRunning(),
+          entries: () => judge.inner.sessionManager.getEntries() as unknown[],
+          sendPrompt: (message) => judge.send({ type: "prompt", message }),
+        },
+        prompt,
+        {
+          timeoutMs: SUPERVISOR_EVALUATOR_RUN_TIMEOUT_MS,
+          signal: request.signal,
+          runSettles: () => armSupervisorEvaluatorSettle(judge.sessionId),
+        },
+      );
+    } catch (error) {
+      try { judge.inner.setSessionName("Sentinel · Error"); } catch {}
+      const detail = error instanceof Error ? error.message : String(error);
+      return {
+        decision: "deny",
+        reason: ("Sentinel review failed: " + detail).slice(0, 1000),
+        requestId: decisionRequestId,
+      };
+    }
     // Do not let a decision outlive the worker request that caused it. The
     // worker may have exited or been replaced while Sentinel was evaluating.
     const currentWorker = getLiveRpcSession(workerSessionId);
