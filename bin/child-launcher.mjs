@@ -21,7 +21,7 @@ import { spawn, execFile } from "node:child_process";
 import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import { verifySentinelAuthorization } from "../lib/sandbox/sentinel-authorization.mjs";
+import { consumeSentinelAuthorizationNonce, verifySentinelAuthorization } from "../lib/sandbox/sentinel-authorization.mjs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -1044,7 +1044,11 @@ function handle(socket, gitSession = null) {
             return;
           }
           // Consume before spawn. Even a spawn error cannot make this approval reusable.
-          sentinelAuthorizationNonces.set(message.nonce, message.expiresAt);
+          if (!consumeSentinelAuthorizationNonce(sentinelAuthorizationNonces, message.nonce, message.expiresAt, now)) {
+            writeFrame(socket, { type: "error", message: "Sentinel authorization nonce was already consumed or expired" });
+            socket.end();
+            return;
+          }
           try {
             const childEnv = safeEnvironment(message.env, cwd);
             childEnv.HOME = process.env.HOME || childEnv.HOME || "";
