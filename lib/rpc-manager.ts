@@ -6266,6 +6266,18 @@ async function requestSentinelPermission(
         if (readyTimer) clearTimeout(readyTimer);
       }
       sentinelSessions().set(workerSessionId, { session: sentinel });
+      // A worker wrapper can be evicted while its persisted conversation remains.
+      // Release the in-memory Sentinel with it; the stored session id lets the
+      // next worker wrapper reopen the same persistent reviewer without keeping
+      // an orphaned model session resident.
+      worker.onDestroy(() => {
+        const current = sentinelSessions().get(workerSessionId)?.session;
+        if (current !== sentinel) return;
+        sentinelSessions().delete(workerSessionId);
+        void sentinel.shutdown().catch((error) => {
+          console.error("[pi-web] failed to release Sentinel session:", error instanceof Error ? error.message : error);
+        });
+      });
       writeSentinelRecord(workerSessionId, {
         sentinelSessionId: sentinel.sessionId,
         sessionFile: sentinel.sessionFile || null,
