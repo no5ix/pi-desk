@@ -1105,6 +1105,10 @@ function handle(socket, gitSession = null) {
               // executable and helpers; the trusted broker runs Git outside this
               // invocation's profile.
               '(deny process-exec (regex ".*/git(-[^/]*)?$"))',
+              // The PATH entry is a trusted shell shim named "git"; allow that
+              // exact file after the broad basename denial. It only forwards
+              // argv to the authenticated host broker and never execs Git itself.
+              "(allow process-exec " + sbplLiteral(path.join(BIN_DIR, "git")) + ")",
               ...deniedGitExecutables.map((candidate) => "(deny process-exec " + sbplLiteral(candidate) + ")"),
               "",
             ].join("\n");
