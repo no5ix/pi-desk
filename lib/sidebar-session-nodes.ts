@@ -1,8 +1,8 @@
 /**
  * The session rows of a sidebar project group, as a tree (#237).
  *
- * Only subagent runs and side chats nest under the session that started them, and
- * the supervisor's evaluator nests under the worker it judges; a fork is a row of
+ * Subagent runs, side chats, the supervisor evaluator, and the permission Sentinel
+ * nest under the worker or session that owns them; a fork is a row of
  * its own beside its source, so folding the source never hides it. A fork's own
  * subagents nest under the fork.
  */
@@ -52,16 +52,16 @@ export function treeHasSendLaterSession(node: SessionTreeNode, sendLaterIds: Rea
 
 /** How many sessions are collapsed under this row, of every kind.
  *
- * The row's fold toggle counts subagent runs, side chats and the supervisor's
- * evaluator together and leads with the family's own mark (`FamilyStackIcon`). */
+ * The row's fold toggle counts subagent runs, side chats, the supervisor's
+ * evaluator, and the Sentinel together and leads with the family's own mark (`FamilyStackIcon`). */
 export function countTreeDescendants(node: SessionTreeNode): number {
   return node.children.reduce((total, child) => total + 1 + countTreeDescendants(child), 0);
 }
 
 /** How many of this row's collapsed sessions are live right now.
  *
- * Every kind counts — a delegated subagent run, a side chat the reader drives, and the
- * supervisor's evaluator reading the worker — because the mark is the family's own, and what
+ * Every kind counts — a delegated subagent run, a side chat the reader drives, the supervisor evaluator,
+ * and the Sentinel reviewing a permission request — because the mark is the family's own, and what
  * it says is "work is going under this row": the head breathes on the same 1.6s cycle as the
  * header's running bucket and the composer's Stop (`.agent-status-icon--pulse`).
  *
@@ -73,7 +73,7 @@ export function countTreeDescendants(node: SessionTreeNode): number {
  *
  * Nested runs count: a run under a run is still the family's live work, and the folded row says
  * what it holds. A subagent's own file status answers for a run the runtime no longer reports
- * (`running` / `queued`); a side chat and an evaluator have no status of their own, so only the
+ * (`running` / `queued`); a side chat, evaluator, and Sentinel have no subagent status of their own, so only the
  * live set answers for them. The parent's own run is never one of its children's. */
 export function countRunningFamilySessions(
   node: SessionTreeNode,
@@ -102,8 +102,8 @@ export function buildSessionTree(sessions: SessionInfo[]): SessionTreeNode[] {
     byId.set(s.id, { session: s, children: [] });
   }
 
-  // Only subagent runs, side chats and the supervisor's evaluator nest under
-  // their parent (#237): a fork
+  // Subagent runs, side chats, the supervisor evaluator, and Sentinel sessions nest
+  // under their parent (#237): a fork
   // is a row of its own beside its source, marked with the fork glyph, so
   // folding the source never hides it. Build the parent chains of those only,
   // so a missing ancestor still resolves to the nearest one that is listed.
