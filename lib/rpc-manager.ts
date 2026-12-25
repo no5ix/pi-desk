@@ -6231,10 +6231,11 @@ async function requestSentinelPermission(
         reopenFile ?? "",
         workerCwd,
         {
-          toolNames: [],
+          toolNames: SUPERVISOR_EVALUATOR_TOOL_NAMES,
           ...(workerModel ? { initialModel: workerModel } : {}),
           allowInitialModelFallback: true,
           internalRole: "sentinel",
+          sandboxOwnerSessionId: workerSessionId,
         },
       );
       sentinel = started.session;
@@ -6869,7 +6870,7 @@ export async function startRpcSession(
   // registers no record (fail closed: its in-process tools run with the
   // runtime's normal permissions and no relay, not some other session's roots).
   // The runtime process itself is unsandboxed; this is the only OS boundary.
-  const sessionSandbox = sessionSandboxActive() && !chatWorkspace && !isSentinel
+  const sessionSandbox = sessionSandboxActive() && !chatWorkspace
     ? (() => {
         const ownSessionId = sessionManager.getSessionId();
         const ownership = readSubagentSandboxOwnership(sessionEntries, options.sandboxOwnerSessionId);
@@ -7288,7 +7289,7 @@ export async function startRpcSession(
           ownerSessionId: sessionSandbox.ownerSessionId,
           cwd: sessionCwd,
           requestSentinelApproval: (request) => requestSentinelPermission(sessionSandbox.ownerSessionId, request),
-          names: isSupervisorEvaluator
+          names: isSupervisorEvaluator || isSentinel
             ? SUPERVISOR_EVALUATOR_TOOL_NAMES.filter((name) => (SESSION_SANDBOX_TOOL_NAMES as readonly string[]).includes(name)) as SessionSandboxToolName[]
             : undefined,
           readOptions: { autoResizeImages: settingsManager.getImageAutoResize() },
