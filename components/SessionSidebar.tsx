@@ -3081,6 +3081,7 @@ function SessionItem({
 
   const displayFirstMessage = skillExpansionToCommand(session.firstMessage) ?? session.firstMessage;
   const title = sideTitle ?? (session.name || displayFirstMessage.slice(0, 50) || session.id.slice(0, 12));
+  const sentinelStatus = isSentinelChild ? (isRunning ? "evaluating" : session.relation?.kind === "sentinel" ? session.relation.status ?? "idle" : "idle") : null;
 
   const startRename = useCallback(() => {
     if (session.transient) return;
@@ -3286,7 +3287,7 @@ function SessionItem({
   return (
     <div
       ref={rowRef}
-      className={`session-item${isSelected ? " is-selected" : ""}${isRunning ? " is-running" : ""}${isUnread ? " is-unread" : ""}${isSubagentChild ? " is-subagent-child" : ""}${isEvaluatorChild ? " is-evaluator-child" : ""}${isSideChat ? " is-side-chat" : ""}${pinnedInk ? " is-pinned" : ""}${session.sendLater ? " is-send-later" : ""}${session.sendLater?.paused ? " is-send-later-paused" : ""}`}
+      className={`session-item${isSelected ? " is-selected" : ""}${isRunning ? " is-running" : ""}${isUnread ? " is-unread" : ""}${isSubagentChild ? " is-subagent-child" : ""}${isEvaluatorChild ? " is-evaluator-child" : ""}${isSentinelChild ? " is-sentinel-child" : ""}${isSideChat ? " is-side-chat" : ""}${pinnedInk ? " is-pinned" : ""}${session.sendLater ? " is-send-later" : ""}${session.sendLater?.paused ? " is-send-later-paused" : ""}`}
       data-sidebar-tree-row
       tabIndex={0}
       role="treeitem"
@@ -3447,6 +3448,7 @@ function SessionItem({
               pin?.pinned ? t("sidebar.pinned") : null,
               isSideChat ? t("sideChat.title") : null,
               isEvaluatorChild ? t("sidebar.evaluatorRow") : null,
+              isSentinelChild ? t("sidebar.sentinelRow") : null,
               isFork ? (forkSourceTitle ? t("sidebar.forkedFrom", { title: forkSourceTitle }) : t("sidebar.forkRow")) : null,
               backgroundTasksRunning > 0 ? t("backgroundTasks.rowRunning", { count: backgroundTasksRunning }) : null,
             ].filter(Boolean).join("\n")}
@@ -3464,6 +3466,11 @@ function SessionItem({
           >
             {title}
           </span>
+          {sentinelStatus && (
+            <span className={"session-item-sentinel-status is-" + sentinelStatus} title={t("sidebar.sentinelRow") + ": " + t("sidebar.sentinel" + sentinelStatus[0].toUpperCase() + sentinelStatus.slice(1))}>
+              {t("sidebar.sentinel" + sentinelStatus[0].toUpperCase() + sentinelStatus.slice(1))}
+            </span>
+          )}
           {subtitle && (
             <span className="session-item-project" title={subtitle}>
               {subtitle}

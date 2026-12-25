@@ -2022,6 +2022,12 @@ export const zhTWLocale: LocalePlugin = {
     "sidebar.familyRunning": "{running} 執行中",
     "sidebar.forkRow": "分叉對話",
     "sidebar.evaluatorRow": "評估器",
+    "sidebar.sentinelRow": "哨兵",
+    "sidebar.sentinelIdle": "閒置",
+    "sidebar.sentinelEvaluating": "評估中",
+    "sidebar.sentinelApproved": "已批准",
+    "sidebar.sentinelDenied": "已拒絕",
+    "sidebar.sentinelError": "錯誤",
     "sidebar.forkedFrom": "分叉自「{title}」",
     "files.explorer": "檔案瀏覽器",
     // Kept by the fork: upstream dropped these keys, fork components still use them.

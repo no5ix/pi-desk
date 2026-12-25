@@ -457,7 +457,7 @@ export interface SessionInfo {
      *  row folds under the worker exactly like a subagent run instead of standing beside it. */
     | { kind: "evaluator"; parentSessionId: string }
     /** The worker's persistent Sentinel (lib/sentinel-store.ts). Attached by /api/sessions; folds under the worker. */
-    | { kind: "sentinel"; parentSessionId: string };
+    | { kind: "sentinel"; parentSessionId: string; status?: "idle" | "evaluating" | "approved" | "denied" | "error" };
   /** Main repo root shared by all worktrees of this cwd (cwd itself for non-git dirs).
    *  Always set by the server; optional because the client builds transient
    *  SessionInfo objects before the first refresh. Fall back to cwd. */

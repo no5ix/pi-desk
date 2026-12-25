@@ -2029,6 +2029,12 @@ export const enLocale: LocalePlugin = {
     "sidebar.familyRunning": "{running} running",
     "sidebar.forkRow": "Fork",
     "sidebar.evaluatorRow": "Evaluator",
+    "sidebar.sentinelRow": "Sentinel",
+    "sidebar.sentinelIdle": "idle",
+    "sidebar.sentinelEvaluating": "evaluating",
+    "sidebar.sentinelApproved": "approved",
+    "sidebar.sentinelDenied": "denied",
+    "sidebar.sentinelError": "error",
     "sidebar.forkedFrom": "Forked from “{title}”",
     "files.explorer": "Explorer",
     // Kept by the fork: upstream dropped these keys, fork components still use them.

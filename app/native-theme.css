@@ -16433,6 +16433,7 @@ html.native-desktop :is(
   color: var(--child-ink) !important;
 }
 
+.session-item.is-sentinel-child .session-item-child-glyph,
 .session-item.is-subagent-child .session-item-child-glyph,
 .session-item.is-evaluator-child .session-item-child-glyph,
 .session-item.is-side-chat .session-item-child-glyph {
@@ -28890,3 +28891,14 @@ html.dark .res-arch-total--app { background: var(--res-arch-total-bg); }
   outline: none;
   box-shadow: none;
 }
+
+/* Sentinel child row status: idle / evaluating / approved / denied / error. */
+.session-item-sentinel-status {
+  flex-shrink: 0;
+  font-size: var(--fs-caption, 11px);
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+.session-item-sentinel-status.is-evaluating { color: var(--accent); }
+.session-item-sentinel-status.is-approved { color: var(--success, var(--text-muted)); }
+.session-item-sentinel-status.is-denied, .session-item-sentinel-status.is-error { color: var(--danger, var(--text-muted)); }

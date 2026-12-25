@@ -11,6 +11,7 @@ import { randomUUID } from "node:crypto";
 import { createSentinelAuthorization } from "./sandbox/sentinel-authorization.mjs";
 import { getChildLauncherToken } from "./sandbox/launch.mjs";
 import { buildSentinelBrief, SENTINEL_SYSTEM_PROMPT } from "./sentinel-prompt.ts";
+import { recordSentinelDecision } from "./sentinel-store.ts";
 import { runSentinelDecisionTurn } from "./sentinel-run.ts";
 import type { SentinelSessionLike } from "./sentinel-run.ts";
 
@@ -67,15 +68,17 @@ async function evaluate(input: SentinelRequestInput, requestId: string): Promise
       features: input.features, taskContext: input.taskContext,
     }), { timeoutMs, signal: input.signal });
     if (outcome.kind === "cancelled") return { kind: "denied", reason: "cancelled", requestId };
-    if (outcome.kind === "timeout") return { kind: "denied", reason: "sentinel-timeout", requestId };
-    if (outcome.kind === "invalid") return { kind: "denied", reason: "sentinel-invalid-response:" + outcome.reason, requestId };
-    if (outcome.decision.decision === "deny") return { kind: "denied", reason: outcome.decision.reason, requestId };
+    if (outcome.kind === "timeout") { try { recordSentinelDecision(input.workerSessionId, "error", "sentinel-timeout"); } catch {} return { kind: "denied", reason: "sentinel-timeout", requestId }; }
+
+    if (outcome.kind === "invalid") { try { recordSentinelDecision(input.workerSessionId, "error", "sentinel-invalid-response:" + outcome.reason); } catch {} return { kind: "denied", reason: "sentinel-invalid-response:" + outcome.reason, requestId }; }
+    if (outcome.decision.decision === "deny") { try { recordSentinelDecision(input.workerSessionId, "deny", outcome.decision.reason); } catch {} return { kind: "denied", reason: outcome.decision.reason, requestId }; }
     const key = getChildLauncherToken();
     if (!key) return { kind: "unavailable", reason: "launcher-token-unavailable", requestId };
     const authorization = createSentinelAuthorization({
       key, requestId, sessionId: input.workerSessionId, command: input.command, cwd: input.cwd,
       env: input.env ?? {}, ttlMs: Math.min(60_000, Math.max(1_000, timeoutMs)),
     });
+    try { recordSentinelDecision(input.workerSessionId, "approve", outcome.decision.reason); } catch {}
     return { kind: "approved", authorization: authorization as unknown as Record<string, unknown>, requestId };
   } catch (error) {
     return { kind: "unavailable", reason: "sentinel-error:" + (error instanceof Error ? error.message : String(error)), requestId };
