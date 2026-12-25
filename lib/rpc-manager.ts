@@ -7341,7 +7341,7 @@ export async function startRpcSession(
       const initialToolNames = inner.getActiveToolNames();
       const chatRestricted = chatWorkspace && !chatUnlocked;
       const activeToolNames = isSupervisorEvaluator || isSentinel
-        ? SUPERVISOR_EVALUATOR_TOOL_NAMES.filter((name) => inner.getAllTools().some((tool) => tool.name === name))
+        ? SUPERVISOR_EVALUATOR_TOOL_NAMES.filter((name) => (SESSION_SANDBOX_TOOL_NAMES as readonly string[]).includes(name) && inner.getAllTools().some((tool) => tool.name === name))
         : resolveActiveToolNames(
             inner,
             chatRestricted
