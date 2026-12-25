@@ -1008,7 +1008,13 @@ function handle(socket, gitSession = null) {
           const session = sessionsByCapability.get(sessionCapability);
           const now = Date.now();
           for (const [nonce, expiry] of sentinelAuthorizationNonces) if (expiry <= now) sentinelAuthorizationNonces.delete(nonce);
+          const validEnv = message.env === undefined || (
+            message.env !== null && typeof message.env === "object" && !Array.isArray(message.env)
+            && Object.entries(message.env).length <= 512
+            && Object.entries(message.env).every(([key, value]) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(key) && typeof value === "string" && value.length <= 32_768)
+          );
           const validShape = session
+            && validEnv
             && message.decision === "approve"
             && typeof message.requestId === "string" && message.requestId.length > 0 && message.requestId.length <= 128
             && typeof message.command === "string" && message.command.length > 0 && message.command.length <= 1_000_000 && !message.command.includes("\0")
