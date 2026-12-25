@@ -6204,6 +6204,15 @@ async function requestSentinelPermission(
   request: { command: string; cwd: string; env?: Record<string, string>; analysis: { complete: boolean; reasons: string[]; paths: string[] }; signal?: AbortSignal },
 ): Promise<{ decision: "approve" | "deny"; reason: string; requestId: string }> {
   const decisionRequestId = randomUUID();
+  // Sentinel must see the entire command it is authorizing. Never approve a
+  // truncated preview while the launcher would execute the full payload.
+  if (request.command.length > 20_000) {
+    return Promise.resolve({
+      decision: "deny",
+      reason: "The Bash command is too long for Sentinel to review in full; nothing was executed.",
+      requestId: decisionRequestId,
+    });
+  }
   return enqueueSentinelRequest(workerSessionId, async () => {
     const worker = getLiveRpcSession(workerSessionId);
     if (!worker || !worker.isAlive()) return { decision: "deny", reason: "The owning worker session is unavailable.", requestId: decisionRequestId };
@@ -6281,7 +6290,7 @@ async function requestSentinelPermission(
       taskContext,
       "",
       "EXACT COMMAND (untrusted):",
-      request.command.slice(0, 20_000),
+      request.command,
       "",
       "WORKING DIRECTORY:",
       request.cwd,
