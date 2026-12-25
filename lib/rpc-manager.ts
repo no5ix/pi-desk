@@ -6162,7 +6162,7 @@ const SUPERVISOR_EVALUATOR_RUN_TIMEOUT_MS = 10 * 60_000;
 const SUPERVISOR_EVALUATOR_TOOL_NAMES = [...PRESET_READ_ONLY];
 const SENTINEL_TOOL_NAMES = ["read", "grep", "find", "ls"] as const;
 
-/** One persistent, tool-less Sentinel session per worker. Requests are serialized per worker. */
+/** One persistent, read-only Sentinel session per worker. Requests are serialized per worker. */
 interface PersistentSentinel { session: AgentSessionWrapper; }
 const SENTINELS_KEY = "__piDeskSentinelSessions";
 function sentinelSessions(): Map<string, PersistentSentinel> {
