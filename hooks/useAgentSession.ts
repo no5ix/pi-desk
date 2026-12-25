@@ -34,7 +34,7 @@ import type { TaskPlan } from "@/lib/task-tracker/plan";
 import { clearDraft, getDraft, historyEditDraftKey, rekeyDraft, restoreDraftSubmission } from "@/lib/draft-store";
 import { getPreferredToolPreset, setPreferredToolPreset } from "@/lib/tool-preset-preference";
 import { readNewSessionSupervisor } from "@/lib/new-session-supervisor";
-import { CONFIGURED_TOOL_PRESET, getPresetFromToolNames, getPresetFromTools, getToolNamesForPreset, type ToolEntry, type ToolPreset } from "@/lib/tool-presets";
+import { CONFIGURED_TOOL_PRESET, getPresetFromToolNames, getPresetFromTools, getToolNamesForPreset, type ConcreteToolPreset, type ToolEntry, type ToolPreset } from "@/lib/tool-presets";
 import type { ContextUsage, SessionStatsInfo } from "@/lib/pi-types";
 import { mergeSessionStats, type SessionFileStats } from "@/lib/session-stats";
 import { userMessageKey } from "@/lib/prompt-recovery";
@@ -3480,7 +3480,20 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         if (!sid) throw new Error("Unable to create a session for the prompt");
         targetSessionId = sid;
       }
+      // The Scheduled page names this task by the conversation's actual tools, not a safe
+      // default the reader never chose: a pinned preset travels as-is, and `configured`
+      // is resolved from the live tool list — pi's `defaultTools`, read back through
+      // `get_tools`. A read that answers nothing leaves the preset absent, and the task
+      // keeps its safe `read-only` default instead of guessing.
+      let sendLaterToolPreset: ConcreteToolPreset | undefined;
+      if (toolPreset !== CONFIGURED_TOOL_PRESET) {
+        sendLaterToolPreset = toolPreset;
+      } else if (targetSessionId) {
+        const liveTools = await loadTools(targetSessionId);
+        if (liveTools) sendLaterToolPreset = getPresetFromTools(liveTools);
+      }
       const createdTask = await createSendLaterTask(buildSendLaterTaskInput({
+        ...(sendLaterToolPreset ? { toolPreset: sendLaterToolPreset } : {}),
         prompt: message,
         ...(images?.length ? { images: images.map(({ data, mimeType }) => ({ data, mimeType })) } : {}),
         cwd: cwdForTask,
@@ -3540,7 +3553,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       }
       restoreSubmission(message, images, sendDraftKey, atMs);
     }
-  }, [addNotice, branchSummarySessionIdRef, composerDraftKey, displayModel, displayThinkingLevel, editDraftKey, editEntryId, ensureNewSession, isNew, newSessionCwd, promoteNewSession, restoreSubmission, session, setEdit, t]);
+  }, [addNotice, branchSummarySessionIdRef, composerDraftKey, displayModel, displayThinkingLevel, editDraftKey, editEntryId, ensureNewSession, isNew, loadTools, newSessionCwd, promoteNewSession, restoreSubmission, session, setEdit, t, toolPreset]);
 
   const executeBash = useCallback(async (command: string, excludeFromContext: boolean) => {
     if (agentRunningRef.current || bashRunningRef.current) return;
