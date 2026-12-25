@@ -70,7 +70,7 @@ export const APP_PREF_KEYS = {
    */
   deviceCopyIdentity: "pi-web:device-copy-identity",
   diffViewMode: "pi-diff-view-mode",
-  /** Tasks page layout: "calendar" or the list (anything else). */
+  /** Tasks page layout: "calendar" or the list (anything else). Browser-local only: deliberately absent from PERSISTED_APP_PREF_KEYS, so it is never synced to pi-desk-conf.json. */
   tasksMode: "pi-web:tasks-mode",
   /** Tasks calendar range: "week" or "month". */
   tasksCalendarView: "pi-web:tasks-calendar-view",
@@ -142,7 +142,6 @@ export const PERSISTED_APP_PREF_KEYS: ReadonlySet<string> = new Set([
   "pi-desktop-close-quits",
   "pi-desktop-notify-on-complete",
   "pi-diff-view-mode",
-  "pi-web:tasks-mode",
   "pi-web:tasks-calendar-view",
   "pi-web:tasks-calendar-hidden",
   "pi-web:markdown-editing",

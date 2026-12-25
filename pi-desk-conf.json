@@ -49,7 +49,6 @@
     "pi-right-panel-width": "905",
     "pi-web:file-tree-show-generated": "0",
     "pi-diff-view-mode": "split",
-    "pi-web:tasks-mode": "list",
     "pi-web:tasks-calendar-view": "month",
     "pi-web:editor-settings": "{\"version\":1,\"global\":{\"editor.wordWrap\":\"on\",\"editor.wordWrapColumn\":40,\"editor.wrappingStrategy\":\"simple\",\"editor.fontSize\":13},\"language\":{},\"files\":{}}",
     "pi-web:editor-keybindings": "{\"editor.action.moveLinesDownAction\":[{\"key\":\"shift+alt+j\",\"command\":\"editor.action.moveLinesDownAction\",\"when\":\"editorTextFocus\",\"args\":null}],\"editor.action.moveLinesUpAction\":[{\"key\":\"shift+alt+k\",\"command\":\"editor.action.moveLinesUpAction\",\"when\":\"editorTextFocus\",\"args\":null}],\"pi.markdown.list.toggleBulleted\":[{\"key\":\"shift+alt+n\",\"command\":\"pi.markdown.list.toggleBulleted\",\"when\":null,\"args\":null}],\"pi.markdown.list.toggleNumbered\":[{\"key\":\"shift+alt+m\",\"command\":\"pi.markdown.list.toggleNumbered\",\"when\":null,\"args\":null}],\"editor.action.copyLinesDownAction\":[{\"key\":\"shift+alt+d\",\"command\":\"editor.action.copyLinesDownAction\",\"when\":\"editorTextFocus\",\"args\":null}]}",

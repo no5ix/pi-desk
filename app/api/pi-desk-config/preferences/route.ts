@@ -16,7 +16,6 @@ const PERSISTED_KEYS = new Set([
   "pi-desktop-close-quits",
   "pi-desktop-notify-on-complete",
   "pi-diff-view-mode",
-  "pi-web:tasks-mode",
   "pi-web:tasks-calendar-view",
   "pi-web:tasks-calendar-hidden",
   "pi-web:markdown-editing",
