@@ -789,7 +789,8 @@ export async function stopRuntime(options = {}) {
   }
   try {
     const answer = await requestRuntime(record, "POST", "/shutdown", { reason: options.reason ?? "supervisor stop" }, 20_000);
-    return { stopped: true, runtimeId: answer?.runtimeId, pid: answer?.pid };
+    // The shutdown answer names the runtime, not its pid; the record this stop probed is the pid.
+    return { stopped: true, runtimeId: answer?.runtimeId, pid: answer?.pid ?? record.pid };
   } catch (error) {
     return { stopped: false, reason: error instanceof Error ? error.message : String(error) };
   }
