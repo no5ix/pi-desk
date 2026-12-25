@@ -352,7 +352,7 @@ export interface SupervisorHost {
    * `lib/supervisor-evaluator-run.ts`, and a worker's due check waking its own judge is the supervisor
    * supervising the supervisor.
    */
-  internalRole?: "supervisor-evaluator";
+  internalRole?: "supervisor-evaluator" | "sentinel";
   /** The conversation's supervisor switch, read live from the server's state. */
   supervisorOn: () => boolean;
   /** Background tasks the extension says this conversation is running right now. */
