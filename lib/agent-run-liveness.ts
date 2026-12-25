@@ -87,6 +87,8 @@ export interface AgentRunFlags {
   awaitingInput: boolean;
   /** A prompt is waiting for its MCP servers to connect (lib/mcp-host.ts). */
   waitingForMcp: boolean;
+  /** A Bash invocation is waiting on a Sentinel decision (lib/sentinel.ts). */
+  waitingForSentinel: boolean;
 }
 
 /** The phase a set of wrapper flags describes. */
@@ -97,6 +99,7 @@ export function agentRunPhase(flags: AgentRunFlags): AgentRunPhase {
   if (flags.runningTools > 0) return "tool";
   if (flags.compacting) return "compaction";
   if (flags.retrying) return "retry_backoff";
+  if (flags.waitingForSentinel) return "sentinel_wait";
   if (flags.waitingForMcp) return "mcp_wait";
   if (flags.streaming) return "waiting_model";
   return "prompt_admission";

@@ -41,6 +41,12 @@ import { pushPreflightBlockMessage } from "../lib/sandbox/git-push-preflight.mjs
 import { isSafeSessionId } from "../lib/sandbox/session-protocol.mjs";
 import { cleanupStaleSessionGitSockets } from "../lib/sandbox/git-socket-cleanup.mjs";
 import { checkProfileSyntax } from "../lib/sandbox/launch.mjs";
+import { SentinelAuthorizationConsumer } from "../lib/sandbox/sentinel-authorization.mjs";
+
+// Sentinel-approved unsandboxed Bash invocations: single-use authorizations
+// created only by the runtime after a Sentinel approval. Consumed atomically
+// (synchronously) before any spawn.
+const sentinelAuthorizations = new SentinelAuthorizationConsumer();
 
 const [socketPath, workerPidText, childProfileDir, childProfilePathArg, gitHookDirArg, scratchRootArg] = process.argv.slice(2);
 const workerPid = Number(workerPidText);
@@ -1062,6 +1068,75 @@ function handle(socket, gitSession = null) {
         if (message.type === "temp-cleanup") {
           cleanSessionTemp(socket, message);
           return;
+        }
+        if (message.type === "approved-bash") {
+          // Sentinel-approved Bash: the ONLY unsandboxed Bash path. The
+          // runtime signs an authorization bound to request, session,
+          // command/cwd/env digest and expiry; the worker never sees the
+          // signing key (the launcher token). Verification + consumption
+          // happen synchronously before spawn, so a replay, a modified
+          // command, or a second concurrent consumer all fail closed.
+          const auth = message.authorization;
+          const expected = {
+            requestId: message.requestId,
+            sessionId: message.sessionId,
+            command: message.command,
+            cwd: message.cwd,
+            env: message.env,
+          };
+          const verdict = sentinelAuthorizations.verifyAndConsume(token, auth, expected);
+          if (!verdict.ok) {
+            writeFrame(socket, { type: "error", message: "sentinel authorization refused: " + verdict.reason });
+            socket.end();
+            return;
+          }
+          if (!sessionsById.has(message.sessionId)) {
+            writeFrame(socket, { type: "error", message: "sentinel authorization refused: unknown session" });
+            socket.end();
+            return;
+          }
+          let cwd;
+          try { cwd = realpathSync(message.cwd); } catch {
+            writeFrame(socket, { type: "error", message: "working directory does not exist" });
+            socket.end();
+            return;
+          }
+          if (typeof message.command !== "string" || !message.command || message.command.includes("\0")) {
+            writeFrame(socket, { type: "error", message: "invalid approved-bash command" });
+            socket.end();
+            return;
+          }
+          const shellPath = typeof message.shellPath === "string" && message.shellPath ? message.shellPath : "/bin/sh";
+          const env = {};
+          if (message.env && typeof message.env === "object" && !Array.isArray(message.env)) {
+            for (const [k, v] of Object.entries(message.env)) if (typeof v === "string" && v.length <= 16384) env[k] = v;
+          }
+          env.PWD = cwd;
+          delete env.PI_DESK_CHILD_LAUNCH_SOCKET;
+          delete env.PI_DESK_CHILD_LAUNCH_TOKEN;
+          try {
+            child = spawn(shellPath, ["-c", message.command], { cwd, env, detached: true, shell: false, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
+            trackChild(child, { role: "sentinel-approved-bash", sessionId: message.sessionId });
+            forwardOutput(child.stdout, socket, "stdout", onChildOutput);
+            forwardOutput(child.stderr, socket, "stderr", onChildOutput);
+            child.once("error", (error) => writeFrame(socket, { type: "error", message: error.message }));
+            child.once("exit", (code, signal) => {
+              childExited = true;
+              childExitCode = code;
+              childExitSignal = signal;
+              if (child.stdout.readableEnded && child.stderr.readableEnded) finalizeChild();
+              else armExitIdleTimer();
+            });
+            child.once("close", (code, signal) => {
+              if (code !== null) childExitCode = code;
+              if (signal) childExitSignal = signal;
+              finalizeChild();
+            });
+          } catch (error) {
+            writeFrame(socket, { type: "error", message: error instanceof Error ? error.message : String(error) });
+            socket.end();
+          }
+          continue;
         }
         if (message.type !== "start") {
           writeFrame(socket, { type: "error", message: "unsupported child-launch request" }); socket.end(); return;

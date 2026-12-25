@@ -96,6 +96,7 @@ import { useMenuPlacement } from "@/hooks/useMenuPlacement";
 import { usePopTransition, useShownWhileClosing } from "@/hooks/usePopTransition";
 import { SideChatPlusIcon } from "./SideChatIcon";
 import { EvaluatorIcon } from "./EvaluatorIcon";
+import { SentinelIcon } from "./SentinelIcon";
 import { SubagentIcon } from "./SubagentIcon";
 import { FamilyStackIcon } from "./FamilyStackIcon";
 import { BackgroundTasksIcon } from "./BackgroundTasksIcon";
@@ -2777,6 +2778,7 @@ function SessionFamilyItem({
           session={node.session}
           isSubagentChild={Boolean(node.session.relation?.kind === "subagent")}
           isEvaluatorChild={node.session.relation?.kind === "evaluator"}
+          isSentinelChild={node.session.relation?.kind === "sentinel"}
           isSideChat={node.session.relation?.kind === "side"}
           pinnedInk={pinnedInk}
           isSelected={familySessions
@@ -2968,6 +2970,7 @@ function SessionItem({
   onToggleCollapse,
   isSubagentChild = false,
   isEvaluatorChild = false,
+  isSentinelChild = false,
   isSideChat = false,
   pinnedInk = false,
   isFork = false,
@@ -3001,6 +3004,7 @@ function SessionItem({
   /** The supervisor's evaluator of this row's worker: a nested row like a subagent run, with the
    *  shield glyph, named `Evaluator · blocked` / `Evaluator · stalled` at its birth. */
   isEvaluatorChild?: boolean;
+  isSentinelChild?: boolean;
   /** A side chat forked off a session: the composer's side-chat glyph, not the
    *  plain chat bubble, so the numbered "Side chat 2" row is recognisable. */
   isSideChat?: boolean;
@@ -3384,6 +3388,10 @@ function SessionItem({
             </span>
           ) : isUnread ? (
             <UnreadSessionIndicator />
+          ) : isSentinelChild ? (
+            /* The worker's Sentinel: nested under the conversation it gates, marked with the
+               keyhole shield - it judges permission requests, not progress. */
+            <SentinelIcon size={12} stroke="currentColor" className="session-item-child-glyph" style={{ flexShrink: 0 }} />
           ) : isEvaluatorChild ? (
             /* The worker's judge: nested under the conversation it inspects, and marked with the
                shield-and-check of components/EvaluatorIcon.tsx — the robot is a run the session

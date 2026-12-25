@@ -31,11 +31,11 @@ export function sideChatTitle(session: Pick<SessionInfo, "id" | "name">, untitle
 }
 
 /** Relation kinds that hide a session as a family member instead of a sidebar row. */
-export type HiddenRelationKind = "subagent" | "side" | "evaluator";
+export type HiddenRelationKind = "subagent" | "side" | "evaluator" | "sentinel";
 export type HiddenRelation = Extract<SessionInfo["relation"], { kind: HiddenRelationKind }>;
 
 export function isHiddenRelation(relation: SessionInfo["relation"]): relation is HiddenRelation {
-  return relation?.kind === "subagent" || relation?.kind === "side" || relation?.kind === "evaluator";
+  return relation?.kind === "subagent" || relation?.kind === "side" || relation?.kind === "evaluator" || relation?.kind === "sentinel";
 }
 
 export interface SessionFamily {

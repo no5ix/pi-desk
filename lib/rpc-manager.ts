@@ -64,6 +64,10 @@ import {
 import { COMMAND_CEILING_MS, COMMAND_TIMEOUT_MS, SHELL_TOOL_NAMES, shellToolCallHasBound } from "./command-timeout";
 import { cacheSessionPath, getLatestModelChange, getLatestResponseModel, getSessionListVersion, invalidateSessionListCache, invalidateSessionManagerCache, invalidateSessionPathCache, readLatestSessionEntryId, readSessionHeader, resolveSessionPath } from "./session-reader";
 import { markSupervisorEvaluatorPolicyInitialized, readSupervisorEvaluatorRecord, resolveSupervisorEvaluatorFile, writeSupervisorEvaluatorRecord } from "./supervisor-evaluator-store.ts";
+import { readSentinelRecord, writeSentinelRecord } from "./sentinel-store.ts";
+import { registerSentinelProvider, isWorkerWaitingForSentinel } from "./sentinel.ts";
+import type { SentinelSessionLike } from "./sentinel-run.ts";
+import { SENTINEL_SYSTEM_PROMPT } from "./sentinel-prompt.ts";
 import { EVALUATOR_ROW_TITLE_PREFIX, evaluatorTriggerLabel, normalizeEvaluatorRowName } from "./supervisor-evaluator-title.ts";
 import { computeLiveSessionTotalActiveMs } from "./session-timing";
 import { realPathOrResolved } from "./paths";
@@ -587,7 +591,7 @@ export interface RpcSessionStartOptions {
    */
   parentModelRuntime?: ModelRuntime;
   /** Internal runtime session that must not enter normal task supervision. */
-  internalRole?: "supervisor-evaluator";
+  internalRole?: "supervisor-evaluator" | "sentinel";
   /**
    * The worker session whose sandbox executor performs this session's filesystem
    * and shell operations (the supervisor's evaluator shares the worker's OS
@@ -1187,6 +1191,7 @@ export class AgentSessionWrapper {
       runningTools: this.activeToolEvents.size,
       awaitingInput: this.isAwaitingInput(),
       waitingForMcp: this.mcpPromptWait !== null,
+      waitingForSentinel: isWorkerWaitingForSentinel(this.sessionId),
     };
   }
 
@@ -6167,6 +6172,42 @@ function supervisorEvaluatorSessions(): Map<string, PersistentSupervisorEvaluato
   return created;
 }
 
+/** One persistent Sentinel session per worker (lib/sentinel-store.ts). */
+const SENTINEL_SESSIONS_KEY = "__piWebSentinels";
+function sentinelSessions(): Map<string, AgentSessionWrapper> {
+  const globals = globalThis as Record<string, unknown>;
+  if (!(globals[SENTINEL_SESSIONS_KEY] instanceof Map)) globals[SENTINEL_SESSIONS_KEY] = new Map();
+  return globals[SENTINEL_SESSIONS_KEY] as Map<string, AgentSessionWrapper>;
+}
+
+async function ensureSentinelSession(workerSessionId: string): Promise<SentinelSessionLike> {
+  // A Sentinel never gets a Sentinel of its own: refuse ids that are
+  // themselves Sentinel sessions, and workers whose record names this id.
+  if (workerSessionId.startsWith("__sentinel__")) throw new Error("a Sentinel cannot authorize its own commands");
+  const cached = sentinelSessions().get(workerSessionId);
+  if (cached?.isAlive()) {
+    return { sessionId: cached.sessionId, isRunning: () => cached.isRunning(), entries: () => cached.inner.sessionManager.getEntries() as unknown[], sendPrompt: (message) => cached.send({ type: "prompt", message }) };
+  }
+  const worker = getLiveRpcSession(workerSessionId);
+  const cwd = worker ? worker.inner.sessionManager.getCwd() : undefined;
+  if (!cwd) throw new Error("sentinel unavailable: worker session is not live");
+  const record = readSentinelRecord(workerSessionId);
+  const reopenFile = record?.sessionFile && existsSync(record.sessionFile) ? record.sessionFile : "";
+  const started = await startRpcSession(record?.sentinelSessionId ?? `__sentinel__${randomUUID()}`, reopenFile, cwd, {
+    toolNames: [...PRESET_READ_ONLY],
+    internalRole: "sentinel" as const,
+  });
+  await started.session.waitUntilReady();
+  sentinelSessions().set(workerSessionId, started.session);
+  writeSentinelRecord(workerSessionId, {
+    sentinelSessionId: started.session.sessionId,
+    sessionFile: started.session.sessionFile || null,
+    updatedAt: Date.now(),
+  });
+  return { sessionId: started.session.sessionId, isRunning: () => started.session.isRunning(), entries: () => started.session.inner.sessionManager.getEntries() as unknown[], sendPrompt: (message) => started.session.send({ type: "prompt", message }) };
+}
+registerSentinelProvider(ensureSentinelSession);
+
 /**
  * The settle reports an evaluation protocol is waiting on, keyed by the **evaluator's** session id.
  *
@@ -6642,6 +6683,7 @@ export async function startRpcSession(
 ): Promise<{ session: AgentSessionWrapper; realSessionId: string }> {
   const { initialModel, allowInitialModelFallback, thinkingLevel } = options;
   const isSupervisorEvaluator = options.internalRole === "supervisor-evaluator";
+  const isSentinel = options.internalRole === "sentinel";
   const requestedToolNames = options.toolNames === undefined
     ? undefined
     : validateSessionToolSelection(options.toolNames);
@@ -7137,7 +7179,9 @@ export async function startRpcSession(
       ? createSessionSandboxToolDefinitions({
           ownerSessionId: sessionSandbox.ownerSessionId,
           cwd: sessionCwd,
-          names: isSupervisorEvaluator
+          names: isSentinel
+            ? PRESET_READ_ONLY.filter((name) => (SESSION_SANDBOX_TOOL_NAMES as readonly string[]).includes(name)) as SessionSandboxToolName[]
+            : isSupervisorEvaluator
             ? SUPERVISOR_EVALUATOR_TOOL_NAMES.filter((name) => (SESSION_SANDBOX_TOOL_NAMES as readonly string[]).includes(name)) as SessionSandboxToolName[]
             : undefined,
           readOptions: { autoResizeImages: settingsManager.getImageAutoResize() },
@@ -7172,7 +7216,9 @@ export async function startRpcSession(
     if (!subagentResources && !chatOnly) {
       const initialToolNames = inner.getActiveToolNames();
       const chatRestricted = chatWorkspace && !chatUnlocked;
-      const activeToolNames = isSupervisorEvaluator
+      const activeToolNames = isSentinel
+        ? PRESET_READ_ONLY.filter((name) => inner.getAllTools().some((tool) => tool.name === name))
+        : isSupervisorEvaluator
         ? SUPERVISOR_EVALUATOR_TOOL_NAMES.filter((name) => inner.getAllTools().some((tool) => tool.name === name))
         : resolveActiveToolNames(
             inner,
@@ -7210,7 +7256,7 @@ export async function startRpcSession(
     // The conversations supervision acts on. The same gate registers the host with the coordinator and
     // grants it the revive seam, so a conversation the coordinator never watches (a chat, a side chat, a
     // subagent run, the supervisor's own evaluator) is also never woken by a due check.
-    const canRevive = !subagentResources && !chatOnly && !isSideChat && !isSupervisorEvaluator;
+    const canRevive = !subagentResources && !chatOnly && !isSideChat && !isSupervisorEvaluator && !isSentinel;
     const supervisorHost: SupervisorHost = {
       sessionId: supervisedSessionId,
       longRunningCommands: () => supervisorWrapper?.longRunningCommandSnapshot() ?? [],
@@ -7310,6 +7356,7 @@ export async function startRpcSession(
       // The host's role, stated for the coordinator's own gates: an evaluator conversation is a session
       // the app opened for its own machinery, and a worker's due check must never wake it.
       ...(isSupervisorEvaluator ? { internalRole: "supervisor-evaluator" as const } : {}),
+      ...(isSentinel ? { internalRole: "sentinel" as const } : {}),
       // A due run-end check that finds this conversation's wrapper gone re-opens it **in this process**,
       // so the follow-up goes out on schedule and not at the reader's next click: the coordinator lives
       // in the Pi SDK runtime, the process that owns `globalThis.__piSessions`, so the revive is a
@@ -7436,7 +7483,7 @@ export async function startRpcSession(
           console.error("[pi-web] failed to send attention push:", error instanceof Error ? error.message : error);
         });
       },
-      suppressCompletionNotifications: Boolean(subagentResources) || isSideChat || isSupervisorEvaluator,
+      suppressCompletionNotifications: Boolean(subagentResources) || isSideChat || isSupervisorEvaluator || isSentinel,
       ...(subagentResources
         ? { onDirectTurnSettled: (aborted: boolean) => SUBAGENT_CONTROLLER.settleDirectTurn(inner.sessionId, aborted) }
         : {}),

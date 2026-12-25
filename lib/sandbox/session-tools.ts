@@ -96,6 +96,36 @@ function relayToolCall(
 function createRelayBashOperations(deps: SessionSandboxToolDeps): BashOperations {
   const sessionSpawn: BashOperations = {
     async exec(command, cwd, { onData, signal, timeout, env }) {
+      // Pre-execution Sentinel routing (lib/sentinel.ts): classify BEFORE
+      // anything runs. Workspace-local commands stay in the sandbox
+      // executor; anything reaching outside it asks Sentinel first and
+      // runs unsandboxed only on a launcher-verified authorization. A
+      // denial, timeout, or Sentinel failure fails closed - never a
+      // sandboxed retry, never a second execution mode by model choice.
+      // Sentinel sessions themselves never reach here: they carry no bash
+      // tool (internalRole "sentinel", read-only preset only).
+      const { classifyBashCommand } = await import("./sentinel-classifier.mjs");
+      const classification = classifyBashCommand(command, { cwd });
+      if (classification.route === "sentinel") {
+        const { requestSentinelApproval } = await import("../sentinel.ts");
+        const approval = await requestSentinelApproval({
+          workerSessionId: deps.ownerSessionId, command, cwd,
+          env: env as Record<string, string> | undefined,
+          analysisReason: classification.reason, analysisComplete: classification.analysisComplete,
+          features: (classification.features ?? []) as string[], signal,
+        });
+        if (approval.kind !== "approved") {
+          throw new Error("Sentinel denied unsandboxed execution: " + approval.reason);
+        }
+        const { runSentinelApprovedBash } = await import("./sentinel-approved-launch.mjs");
+        const result = await runSentinelApprovedBash({
+          sessionId: deps.ownerSessionId, requestId: approval.requestId,
+          authorization: approval.authorization, command, cwd,
+          env: env as Record<string, string> | undefined,
+          shellPath: deps.bashOptions?.shellPath, signal, timeoutMs: timeout, onData,
+        });
+        return { exitCode: result.exitCode };
+      }
       const registry = getSessionExecutorRegistry();
       const result = await registry.runBash(deps.ownerSessionId, {
         command,

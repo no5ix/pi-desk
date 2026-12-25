@@ -352,7 +352,7 @@ export interface SupervisorHost {
    * `lib/supervisor-evaluator-run.ts`, and a worker's due check waking its own judge is the supervisor
    * supervising the supervisor.
    */
-  internalRole?: "supervisor-evaluator";
+  internalRole?: "supervisor-evaluator" | "sentinel";
   /** The conversation's supervisor switch, read live from the server's state. */
   supervisorOn: () => boolean;
   /** Background tasks the extension says this conversation is running right now. */
@@ -1953,7 +1953,7 @@ function evaluateSupervisionOwed(
       // safety net for a lifecycle event that never arrives, not a recurring retry loop.
       if (entry.closing
         && host.revive
-        && host.internalRole !== "supervisor-evaluator"
+        && host.internalRole !== "supervisor-evaluator" && host.internalRole !== "sentinel"
         && !entry.reviveInFlight
         && !owed.reviveAttempted) {
         reviveClosedConversation(entry, env, blockedOwed);
