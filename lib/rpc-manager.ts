@@ -6259,7 +6259,7 @@ async function requestSentinelPermission(
         updatedAt: Date.now(),
       });
       if (!reopenFile) {
-        try { sentinel.inner.setSessionName("Sentinel"); } catch {}
+        try { sentinel.inner.setSessionName("Sentinel · Idle"); } catch {}
         invalidateSessionListCache();
       }
     }
