@@ -21,6 +21,7 @@ import { spawn, execFile } from "node:child_process";
 import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { randomBytes, timingSafeEqual } from "node:crypto";
+import { verifySentinelAuthorization } from "../lib/sandbox/sentinel-authorization.mjs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -98,6 +99,9 @@ const sessionsById = new Map();
 // Worktree ownership belongs to the logical worker session, not its ephemeral
 // executor capability: policy changes retire and replace executors mid-session.
 const worktreesBySessionId = new Map();
+// One-use nonces for runtime-signed Sentinel approvals. The runtime is the only
+// holder of the launcher token; the sandboxed executor never receives it.
+const sentinelAuthorizationNonces = new Map();
 function insideRoot(root, target) {
   if (target === root) return true;
   return target.startsWith(root + path.sep);
@@ -998,6 +1002,79 @@ function handle(socket, gitSession = null) {
           writeFrame(socket, { type: "error", message: "unauthorized child-launch request" });
           socket.end();
           return;
+        }
+        if (message.type === "sentinel-approved-bash") {
+          const sessionCapability = typeof message.sessionCapability === "string" ? message.sessionCapability : "";
+          const session = sessionsByCapability.get(sessionCapability);
+          const now = Date.now();
+          for (const [nonce, expiry] of sentinelAuthorizationNonces) if (expiry <= now) sentinelAuthorizationNonces.delete(nonce);
+          const validShape = session
+            && typeof message.requestId === "string" && message.requestId.length > 0 && message.requestId.length <= 128
+            && typeof message.command === "string" && message.command.length > 0 && message.command.length <= 1_000_000 && !message.command.includes("\\0")
+            && typeof message.shellPath === "string" && path.isAbsolute(message.shellPath)
+            && typeof message.cwd === "string" && path.isAbsolute(message.cwd)
+            && typeof message.nonce === "string" && /^[a-f0-9]{64}$/.test(message.nonce)
+            && Number.isSafeInteger(message.expiresAt) && message.expiresAt > now && message.expiresAt <= now + 60_000
+            && (message.timeout === null || message.timeout === undefined || (Number.isFinite(message.timeout) && message.timeout >= 0 && message.timeout <= 24 * 60 * 60_000));
+          if (!validShape || sentinelAuthorizationNonces.has(message.nonce)) {
+            writeFrame(socket, { type: "error", message: "invalid, expired, or replayed Sentinel authorization" });
+            socket.end();
+            return;
+          }
+          if (!verifySentinelAuthorization(token, message, message.signature)) {
+            writeFrame(socket, { type: "error", message: "Sentinel authorization signature is invalid" });
+            socket.end();
+            return;
+          }
+          let cwd;
+          let shellPath;
+          try {
+            cwd = realpathSync(message.cwd);
+            shellPath = realpathSync(message.shellPath);
+            const shellStat = statSync(shellPath);
+            if (!shellStat.isFile() || (shellStat.mode & 0o111) === 0) throw new Error("shell is not executable");
+          } catch {
+            writeFrame(socket, { type: "error", message: "approved Bash working directory or shell is unavailable" });
+            socket.end();
+            return;
+          }
+          if (!insideRoot(session.workspace, cwd)) {
+            writeFrame(socket, { type: "error", message: "approved Bash working directory must remain inside the owning session workspace" });
+            socket.end();
+            return;
+          }
+          // Consume before spawn. Even a spawn error cannot make this approval reusable.
+          sentinelAuthorizationNonces.set(message.nonce, message.expiresAt);
+          try {
+            const childEnv = safeEnvironment(message.env, cwd);
+            childEnv.HOME = process.env.HOME || childEnv.HOME || "";
+            delete childEnv.PI_DESK_SANDBOX;
+            delete childEnv.PI_DESK_SANDBOX_SCRATCH;
+            const approvedChild = spawn(shellPath, ["-c", message.command], {
+              cwd,
+              env: childEnv,
+              detached: true,
+              shell: false,
+              windowsHide: true,
+              stdio: ["pipe", "pipe", "pipe"],
+            });
+            child = approvedChild;
+            connection.adopt(approvedChild);
+            trackChild(approvedChild, { role: "sentinel-approved-bash", sessionId: session.id });
+            connection.onExit(() => untrackChild(approvedChild));
+            forwardOutput(approvedChild.stdout, socket, "stdout", () => connection.onOutput());
+            forwardOutput(approvedChild.stderr, socket, "stderr", () => connection.onOutput());
+            approvedChild.once("error", (error) => writeFrame(socket, { type: "error", message: "cannot start Sentinel-approved Bash: " + error.message }));
+            if (message.timeout > 0) {
+              const timer = setTimeout(() => terminate(approvedChild), message.timeout);
+              timer.unref?.();
+              approvedChild.once("exit", () => clearTimeout(timer));
+            }
+          } catch (error) {
+            writeFrame(socket, { type: "error", message: "Sentinel-approved Bash spawn failed: " + (error instanceof Error ? error.message : String(error)) });
+            socket.end();
+          }
+          continue;
         }
         if (message.type === "git-transport") {
           let cwd;
