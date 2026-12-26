@@ -1128,9 +1128,11 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
                       onSwitchRepository?.(repo.rootPath);
                     }}
                   >
+                    <span className="composer-plus-row-icon" aria-hidden="true">
+                      {repo.isWorktree ? <WorktreeIcon size={16} /> : <ProjectFolderIcon size={16} />}
+                    </span>
                     <span className="git-repo-row-name">{repo.label}</span>
                     <span className="git-repo-row-branch">
-                      {repo.isWorktree ? <WorktreeIcon size={12} /> : null}
                       {repo.branch ?? t("git.detached")}
                     </span>
                   </button>
