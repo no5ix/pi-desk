@@ -70,7 +70,7 @@ test("the branch chip opens on the side the loaded list fits on", async () => {
   // (560 against its 420 cap) put the panel's top where no content lives, and the
   // measured placement moved the visible panel when the list landed.
   assert.match(chip, /menuExpectedHeight\(visibleViewportBox\(\)\.height\)/);
-  assert.match(hook, /const capFloor = firstRef\.current \|\| options\.growing\s*\?\s*menuExpectedHeight\(box\.height, MENU_MAX_HEIGHT_PX\)/,
+  assert.match(hook, /const capFloor = firstRef\.current \|\| growing\s*\?\s*menuExpectedHeight\(box\.height, MENU_MAX_HEIGHT_PX\)/,
     "the placement is bought for the settled height while the menu is born and while its list is in flight, not for the shape it is born at");
   assert.match(menu, /useMenuPlacement\(anchor, menuRef, \{[\s\S]*?growing: loadingShape,/, 
     "the panel tells the hook its list is in flight: live in the app, the skeleton frame sat 343px from where the list landed");

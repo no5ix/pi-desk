@@ -14,6 +14,7 @@ import test from "node:test";
 const read = (rel) => readFile(new URL(`../${rel}`, import.meta.url), "utf8");
 const explorer = await read("components/FileExplorer.tsx");
 const shell = await read("components/AppShell.tsx");
+const filesMenu = await read("components/FileListProjectMenu.tsx");
 const css = await read("app/native-theme.css");
 const prefs = await read("lib/app-prefs.ts");
 const en = await read("lib/i18n/messages/en.ts");
@@ -46,7 +47,8 @@ await test("the switch for the folders the app hides by convention is in the tre
   // states the menu it opens, the row states the mode it is in.
   assert.match(shell, /aria-haspopup="menu"/, "the toolbar button says it opens a menu");
   assert.match(shell, /aria-expanded=\{filesProjectMenu\.open\}/, "and says when it is open");
-  assert.match(shell, /label: translate\("files\.showGenerated"\),\n\s*checked: fileTreeShowGenerated,/, "the row carries the mode as a checked `menuitemcheckbox`");
+  assert.match(filesMenu, /role="menuitemcheckbox"\s*\n\s*aria-checked=\{showGenerated\}/, "the row carries the mode as a checked `menuitemcheckbox`");
+  assert.match(filesMenu, /\{t\("files\.showGenerated"\)\}/, "and the row names it");
   assert.match(shell, /showHidden=\{fileTreeShowGenerated\}/, "and the tree is the one that asks for them");
   assert.match(explorer, /fetchEntries\(node\.fullPath, showHidden, false, \{ deadlineMessage: t\("files\.listTimeout"\) \}\)/, "an opened folder is listed with the same mode as the root");
   // The root is listed with the same mode, and a forced refresh (the tree's own

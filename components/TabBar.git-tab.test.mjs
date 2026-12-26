@@ -67,7 +67,7 @@ test("picking a tab puts the Git view away, in both directions", async () => {
     "a split column follows the same rule as the panel's own strip");
   assert.match(shell, /onSelectTab=\{handleSelectPanelTab\}/);
   assert.match(shell, /onCloseTab=\{handleClosePanelTab\}/);
-  const select = shell.match(/const handleSelectPanelTab = useCallback\(\(tabId: string\) => \{[\s\S]*?\}, \[handleGitPanelToggle\]\);/);
+  const select = shell.match(/const handleSelectPanelTab = useCallback\(\(tabId: string\) => \{[\s\S]*?\}, \[handleGitPanelToggle, setActiveFileTabId\]\);/);
   assert.ok(select, "the panel's tab picker is one named handler");
   assert.match(select[0], /if \(tabId === GIT_PANEL_TAB_ID\) \{[\s\S]*?handleGitPanelToggle\(\);[\s\S]*?return;/,
     "a record that names the Git view as the active tab presses the strip's button");

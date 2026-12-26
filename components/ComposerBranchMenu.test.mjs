@@ -226,7 +226,7 @@ test("on a phone the panel is a sheet under the conversation header, not a box u
 
   // One implementation: the panel forwards to the hook, and the hook asks placement.
   assert.match(pickerSource, /pinToTop: pinToTop \?\? undefined,/, "the panel forwards the pin");
-  assert.match(placementHookSource, /pinToTop: options\.pinToTop/, "the hook passes it to placement");
+  assert.match(placementHookSource, /topLimit, pinToTop \},/, "the hook passes it to placement");
   assert.match(placementSource, /options\.pinToTop\s*\?\s*floor\s*:\s*Math\.max\(floor, Math\.min\(above, lowestTop\)\)/,
     "pinned, the panel's top edge is the chrome above it; unpinned, it is clamped into the visible box");
 

@@ -14,7 +14,7 @@ test("new-session startup pins the model the composer displays", () => {
   assert.match(ensureSource, /const selectedModel = selectedModelOverride \?\? newSessionDefaultModel;/);
   assert.match(ensureSource, /newSessionModelOverrideRef\.current === selectedModelOverride/);
   assert.match(ensureSource, /if \(!selectedModelOverride\) setNewSessionDefaultModel\(result\.model\)/);
-  assert.match(ensureSource, /newSessionDefaultModel, toolPreset/);
+  assert.match(ensureSource, /const toolNames = chatWorkspace \? \[\] : getToolNamesForPreset\(toolPreset\);/);
   assert.match(ensureSource, /provider: selectedModel.provider, modelId: selectedModel.modelId/);
   assert.match(ensureSource, /const selectedThinkingLevel = thinkingLevelOverrideRef\.current;/);
   assert.doesNotMatch(ensureSource, /thinkingLevel !== "auto"/);
