@@ -77,6 +77,7 @@ import {
   createOlderPageLock,
   olderPageOutcome,
   planOlderAsk,
+  historyPageRetryDelay,
   type OlderPageLock,
 } from "@/lib/history-page-control";
 import { sessionVisibleCounts } from "@/lib/scroll-memory";
@@ -957,6 +958,7 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [loadingNewer, setLoadingNewer] = useState(false);
   const newerRetryUntilRef = useRef(0);
+  const newerNoProgressRef = useRef(0);
   const [newerSentinelEl, setNewerSentinelEl] = useState<HTMLDivElement | null>(null);
   const restoreStartedRef = useRef(false);
   const pendingScrollRestoreRef = useRef(pendingScrollRestore);
@@ -1471,7 +1473,9 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
       result = await loadNewerMessages({ tail: 200 });
     } finally {
       const landed = Boolean(result && typeof result === "object" && "messages" in result && Array.isArray(result.messages) && result.messages.length > 0);
-      newerRetryUntilRef.current = landed ? 0 : Date.now() + 1200;
+      if (landed) newerNoProgressRef.current = 0;
+      else newerNoProgressRef.current += 1;
+      newerRetryUntilRef.current = landed ? 0 : Date.now() + historyPageRetryDelay(newerNoProgressRef.current);
       emitHistoryPaginationDiagnostic({
         phase: "request-settled",
         sessionId: sid,
