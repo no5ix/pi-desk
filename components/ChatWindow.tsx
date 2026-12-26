@@ -956,6 +956,7 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
   // The row's own "loading…" news, so a click on the sentinel is answered on screen.
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [loadingNewer, setLoadingNewer] = useState(false);
+  const newerRetryUntilRef = useRef(0);
   const [newerSentinelEl, setNewerSentinelEl] = useState<HTMLDivElement | null>(null);
   const restoreStartedRef = useRef(false);
   const pendingScrollRestoreRef = useRef(pendingScrollRestore);
@@ -1448,7 +1449,7 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
 
   const loadNewerPage = useCallback(async () => {
     const sid = session?.id ?? sessionIdRef.current;
-    if (!sid || !hasLaterMessages || !historyAfterCursor || loadingNewer || sessionBusy) return;
+    if (!sid || !hasLaterMessages || !historyAfterCursor || loadingNewer || sessionBusy || Date.now() < newerRetryUntilRef.current) return;
     // Older and newer requests share one paging right: their state merges into the same
     // bounded window, so concurrent opposite-edge updates could otherwise race retention.
     const lock = olderPageLockRef.current;
@@ -1470,6 +1471,7 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
       result = await loadNewerMessages({ tail: 200 });
     } finally {
       const landed = Boolean(result && typeof result === "object" && "messages" in result && Array.isArray(result.messages) && result.messages.length > 0);
+      newerRetryUntilRef.current = landed ? 0 : Date.now() + 1200;
       emitHistoryPaginationDiagnostic({
         phase: "request-settled",
         sessionId: sid,
