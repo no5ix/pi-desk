@@ -956,6 +956,7 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
   // The row's own "loading…" news, so a click on the sentinel is answered on screen.
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [loadingNewer, setLoadingNewer] = useState(false);
+  const [newerSentinelEl, setNewerSentinelEl] = useState<HTMLDivElement | null>(null);
   const restoreStartedRef = useRef(false);
   const pendingScrollRestoreRef = useRef(pendingScrollRestore);
   pendingScrollRestoreRef.current = pendingScrollRestore;
@@ -1462,6 +1463,15 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
       setOlderSettleSeq((seq) => seq + 1);
     }
   }, [hasLaterMessages, historyAfterCursor, loadingNewer, loadNewerMessages, session, sessionBusy, sessionIdRef]);
+
+  useEffect(() => {
+    if (!newerSentinelEl || !hasLaterMessages || !scrollContainerRef.current) return;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) void loadNewerPage();
+    }, { root: scrollContainerRef.current, rootMargin: "180px 0px" });
+    observer.observe(newerSentinelEl);
+    return () => observer.disconnect();
+  }, [hasLaterMessages, loadNewerPage, newerSentinelEl, scrollContainerRef]);
 
   // IntersectionObserver on the sentinel div at the top of the message list. The
   // sentinel is state, so the observer is pointed at the element that is on screen,
@@ -3022,6 +3032,7 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
 
             {hasLaterMessages && (
               <div
+                ref={setNewerSentinelEl}
                 className="chat-load-earlier py-3 text-center text-xs text-text-muted"
                 role="button"
                 tabIndex={0}
