@@ -6387,7 +6387,7 @@ async function requestSentinelPermission(
         await Promise.race([sentinel.waitUntilReady(), startupFailure]);
       } catch (error) {
         if (sentinel) {
-          try { sentinel.inner.setSessionName("Sentinel · Error"); } catch {}
+          try { sentinel.inner.setSessionName("Sentinel"); } catch {}
           // A reviewer that never became ready is not registered in sentinelSessions()
           // and therefore cannot be reached by the normal worker-destroy cleanup.
           // Cleanup must not extend the already-expired startup deadline.
@@ -6421,7 +6421,7 @@ async function requestSentinelPermission(
         console.error("[pi-web] failed to persist Sentinel session relationship:", error instanceof Error ? error.message : error);
       }
       if (!reopenFile) {
-        try { sentinel.inner.setSessionName("Sentinel · Idle"); } catch {}
+        try { sentinel.inner.setSessionName("Sentinel"); } catch {}
         invalidateSessionListCache();
       }
     }
@@ -6454,7 +6454,7 @@ async function requestSentinelPermission(
     }, { includePolicy });
 
     const judge = sentinel;
-    try { judge.inner.setSessionName("Sentinel · Evaluating"); } catch {}
+    try { judge.inner.setSessionName("Sentinel"); } catch {}
     // Session names are part of the sidebar's cached session list. The initial
     // Sentinel creation invalidates that list, but every later status transition
     // must do so as well or the UI can keep showing a stale Denied title after
@@ -6497,11 +6497,7 @@ async function requestSentinelPermission(
       : !workerStillOwnsRequest
         ? { decision: "deny" as const, reason: "The owning worker session changed or exited during Sentinel review." }
         : verdict;
-    const status = request.signal?.aborted || /timed out|cancelled|could not complete|did not settle/i.test(finalVerdict.reason)
-      ? "Error"
-      : finalVerdict.decision === "approve" ? "Approved" : "Denied";
-    try { judge.inner.setSessionName(`Sentinel · ${status}`); } catch {}
-    invalidateSessionListCache();
+    try { judge.inner.setSessionName("Sentinel"); } catch {}
     return { ...finalVerdict, requestId: decisionRequestId };
     } finally {
       worker.setSentinelWaiting(false);
