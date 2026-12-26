@@ -1025,7 +1025,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const cachedHistoryFlags = useCallback(() => ({
     oldestEntryId: historyCursorRef.current,
     hasMore: hasEarlierMessagesRef.current && Boolean(historyCursorRef.current),
-    newestEntryId: historyAfterCursorRef.current ?? newestRetainedEntryId(entryIdsRef.current),
+    newestEntryId: newestRetainedEntryId(entryIdsRef.current),
     hasLater: hasLaterMessagesRef.current && Boolean(historyAfterCursorRef.current),
     branchToken: historyBranchTokenRef.current ?? undefined,
   }), []);
@@ -1043,6 +1043,14 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
    * A slot with no known id is the empty string: the row has no entry to fetch
    * deferred content from, so its card shows what the message carries inline.
    */
+  // Keep the forward cursor attached to the newest addressed row. Live streaming can
+  // append rows while the reader is paging older history; a stale after-cursor would replay
+  // those rows when the reader later moves forward.
+  useEffect(() => {
+    const newest = newestRetainedEntryId(entryIds);
+    if (newest && newest !== historyAfterCursorRef.current) setHistoryAfterCursor(newest);
+  }, [entryIds]);
+
   useEffect(() => {
     const queue = pendingEntryIdsRef.current;
     const deficit = messages.length - entryIds.length;
