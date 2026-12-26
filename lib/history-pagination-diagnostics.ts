@@ -4,6 +4,7 @@
  */
 export interface HistoryPaginationDiagnostic {
   phase: "request-start" | "request-settled";
+  direction?: "older" | "newer";
   sessionId: string;
   leafId: string | null;
   requestId: number;
