@@ -104,7 +104,7 @@ export function createSessionHistoryTool(
       const snapshot = retrieveActiveSessionHistory(entries, { sessionId: targetSessionId });
       const delta = getSessionHistoryDelta(snapshot, {
         branchVersion: params.known_branch_version,
-        afterEntryId: params.after_entry_id ?? undefined,
+        afterEntryId: params.after_entry_id,
         pendingEntryId: params.pending_entry_id,
         pendingEntryOffset: params.pending_entry_offset,
       });
