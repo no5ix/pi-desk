@@ -2344,7 +2344,6 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
               highlightedPaths={highlightedPaths}
               gitStatusByPath={gitStatusByPath}
               changedDirectoryPaths={changedDirectoryPaths}
-              showHidden={showHidden}
               dropTargetPath={dropTargetPath}
               onDropFiles={handleDropFiles}
               onDropTargetChange={handleDropTargetChange}
