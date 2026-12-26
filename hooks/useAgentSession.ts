@@ -1849,7 +1849,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         throw new Error("The session history response did not match the requested page.");
       }
       if (!sessionHookMountedRef.current) return false;
-      if (!isCurrent()) return false;
+      if (!isCurrent()) {
+        if (isPage) historyWindowDirectionRef.current = "newer";
+        return false;
+      }
       // A "before" request prepends history; it is not a new tail message.
       // Keep the message-length layout effect from pulling the reader back to
       // the bottom before the browser delivers its pending scroll event.
