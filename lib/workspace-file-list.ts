@@ -16,7 +16,11 @@ import fs from "fs";
 import path from "path";
 import { execFile } from "child_process";
 import { promisify } from "util";
-import { isHiddenOutsideGit } from "./file-tree-visibility";
+
+// Outside a Git work tree there is no generated-name heuristic (see
+// lib/file-tree-visibility.ts): every entry is listed except the two names
+// that are never worth listing, whatever a repository says about them.
+const ALWAYS_HIDDEN_NAMES = new Set([".git", ".DS_Store"]);
 
 const execFileAsync = promisify(execFile);
 
@@ -65,9 +69,9 @@ function listWithWalk(cwd: string): WorkspaceFileListing {
       continue;
     }
     for (const d of dirents) {
-      // The file tree's name list, only for this non-git fallback. Git repos
-      // rely on .gitignore instead (matches the TUI's fd behavior).
-      if (isHiddenOutsideGit(d.name)) continue;
+      // Only the always-hidden names, for this non-git fallback. Git repos
+      // rely on .gitignore instead.
+      if (ALWAYS_HIDDEN_NAMES.has(d.name)) continue;
       const childRel = rel ? `${rel}/${d.name}` : d.name;
       if (d.isDirectory()) {
         if (depth + 1 <= MAX_WALK_DEPTH) {
