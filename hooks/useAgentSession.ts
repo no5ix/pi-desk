@@ -115,6 +115,8 @@ export interface SessionData {
     entryIds: string[];
     oldestEntryId: string | null;
     hasMore: boolean;
+    hasLater?: boolean;
+    newestEntryId?: string | null;
     thinkingLevel: string;
     model: { provider: string; modelId: string } | null;
   };
@@ -709,6 +711,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   }, [queueLiveEntryId]);
   const [historyCursor, setHistoryCursor] = useState<string | null>(null);
   const [hasEarlierMessages, setHasEarlierMessages] = useState(false);
+  const [historyAfterCursor, setHistoryAfterCursor] = useState<string | null>(null);
+  const [hasLaterMessages, setHasLaterMessages] = useState(false);
   // The streamed reply lives outside React state: a chunk updates only the components that
   // subscribe to the part of it they show (StreamingReply, and the boolean selectors ChatWindow
   // asks for), not the hook body, the transcript loop and the composer. Chunks that land between
@@ -961,6 +965,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const activeLeafIdRef = useRef<string | null>(null);
   const historyCursorRef = useRef<string | null>(null);
   const hasEarlierMessagesRef = useRef(false);
+  const historyAfterCursorRef = useRef<string | null>(null);
+  const hasLaterMessagesRef = useRef(false);
 
   sessionPropIdRef.current = session?.id ?? null;
   dataRef.current = data;
@@ -970,6 +976,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   activeLeafIdRef.current = activeLeafId;
   historyCursorRef.current = historyCursor;
   hasEarlierMessagesRef.current = hasEarlierMessages;
+  historyAfterCursorRef.current = historyAfterCursor;
+  hasLaterMessagesRef.current = hasLaterMessages;
 
   /**
    * The history pair as the view cache and the freshness check store it, written together and
@@ -1741,14 +1749,15 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     loadFlightsRef.current.delete(`force:${sid}`);
   };
 
-  const loadContext = useCallback(async (sid: string, leafId: string | null, before?: string | null, options?: { tail?: number; signal?: AbortSignal; onLanded?: (rows: number, pageBytes: number) => void }) => {
+  const loadContext = useCallback(async (sid: string, leafId: string | null, before?: string | null, options?: { tail?: number; signal?: AbortSignal; after?: string | null; onLanded?: (rows: number, pageBytes: number) => void }) => {
     // Two staleness counters, because these are two unrelated reads wearing one name.
     //
     // A page (`before` set) *prepends* older rows; a read without it *replaces* the window (a
     // leaf switch, a view refresh). They shared one counter, so an unrelated replacement read
     // made an in-flight page stale and threw its rows away — and a discarded page changes no
     // state, so the row that asked for it never re-armed: the reader's scroll-up met silence.
-    const isPage = Boolean(before);
+    const after = options?.after ?? null;
+    const isPage = Boolean(before || after);
     const requestId = isPage ? ++contextPageIdRef.current : ++contextLoadIdRef.current;
     const sessionGeneration = sessionGenerationRef.current;
     const isCurrent = () => (
@@ -1763,6 +1772,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // Page upward: ask the server for the `tail` ancestors preceding `before`,
       // then prepend them. Omitting `before` fetches the most-recent `tail`.
       if (before) params.set("before", before);
+      if (after) params.set("after", after);
       if (options?.tail) params.set("tail", String(options.tail));
       const url = `/api/sessions/${encodeURIComponent(sid)}/context?${params}`;
       // Bounded, headers *and* body, like every read that drives a visible loading state.
@@ -1783,16 +1793,19 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const d = await readJsonWithDeadline<{
         context: SessionData["context"];
-        page: { sessionId: string; leafId: string | null; before: string | null; cursor: string | null; hasMore: boolean };
+        page: { sessionId: string; leafId: string | null; before: string | null; after: string | null; cursor: string | null; nextCursor: string | null; hasMore: boolean; hasLater: boolean };
       }>(res, PANEL_READ_TIMEOUT_MS);
       // The response cursor and branch identity are authoritative. Refuse a page that belongs
       // to another session/leaf or whose metadata disagrees with the actual context.
       if (
         d.page?.sessionId !== sid
         || d.page.before !== (before ?? null)
+        || d.page.after !== (after ?? null)
         || (leafId !== null && d.page.leafId !== leafId)
         || d.page.cursor !== (d.context.oldestEntryId ?? null)
+        || d.page.nextCursor !== (d.context.newestEntryId ?? null)
         || d.page.hasMore !== (d.context.hasMore === true)
+        || d.page.hasLater !== (d.context.hasLater === true)
       ) {
         throw new Error("The session history response did not match the requested page.");
       }
@@ -1801,7 +1814,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // A "before" request prepends history; it is not a new tail message.
       // Keep the message-length layout effect from pulling the reader back to
       // the bottom before the browser delivers its pending scroll event.
-      if (before) isNearBottomRef.current = false;
+      if (before || after) isNearBottomRef.current = false;
       // A replacement read (no `before`) that carries **no rows** is not the file's word about a
       // session that has them, and it must not be written as if it were. Measured: the runtime's
       // context view answered a live 1,200-entry session with
@@ -1821,15 +1834,17 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // `canRenderOlderSentinel` refuses to draw (`lib/history-page-control.ts:228`). The
       // eviction effect republishes the cursor from the retained window; this write keeps the same
       // rule as the settle it reports.
-      setHistoryCursor(before && d.context.messages.length === 0
+      if (!after) setHistoryCursor(before && d.context.messages.length === 0
         ? (historyCursorRef.current ?? d.context.oldestEntryId)
         : d.context.oldestEntryId);
+      if (after || !before) setHistoryAfterCursor(d.context.newestEntryId ?? null);
+      if (after || !before) setHasLaterMessages(d.context.hasLater === true);
       // The page's own bound on history (lib/chat-lazy-load.ts): the rendered window
       // follows the loaded count, so a loaded row is a kept row, and rows past the cap
       // are rows the reader reaches by search, not by scrolling forever. The sentinel
       // disappears at the cap; a spinner that loads pages the window will not show is
       // the alternative.
-      setHasEarlierMessages(before
+      if (!after) setHasEarlierMessages(before
         ? hasEarlierAfterPrepend(messagesRef.current.length + d.context.messages.length, d.context.hasMore)
         : d.context.hasMore);
       setData((prev) => {
@@ -1840,6 +1855,12 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           entryIds: [...d.context.entryIds, ...prev.context.entryIds],
           oldestEntryId: d.context.oldestEntryId,
           hasMore: d.context.hasMore,
+        } : after ? {
+          ...prev.context,
+          messages: [...prev.context.messages, ...d.context.messages],
+          entryIds: [...prev.context.entryIds, ...d.context.entryIds],
+          hasLater: d.context.hasLater,
+          newestEntryId: d.context.newestEntryId,
         } : d.context;
         return { ...prev, context };
       });
@@ -1859,6 +1880,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           const pageBytes = d.context.messages.reduce((sum, message) => sum + estimatePayloadBytes.current(message), 0);
           options?.onLanded?.(d.context.messages.length, pageBytes);
         }
+      } else if (after) {
+        setMessages((prev) => [...prev, ...d.context.messages]);
+        setEntryIds((prev) => [...prev, ...(d.context.entryIds ?? [])]);
       } else {
         setMessages(d.context.messages);
         setEntryIds(d.context.entryIds ?? []);
@@ -4799,7 +4823,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
 
   return {
     // State
-    data, loading, error, activeLeafId, messages, activeToolResults, entryIds, historySessionId, historyCursor, hasEarlierMessages, streamingStore,
+    data, loading, error, activeLeafId, messages, activeToolResults, entryIds, historySessionId, historyCursor, hasEarlierMessages, historyAfterCursor, hasLaterMessages, streamingStore,
     agentRunning, modelNames, modelList, modelError, modelScopeWarnings: visibleModelScopeWarnings, modelThinkingLevels, modelThinkingLevelMaps, newSessionModel, toolPreset, thinkingLevel,
     retryInfo, contextUsage, systemPrompt, forkingEntryId, retryLoad, dismissModelScopeWarnings,
     taskPlanSeed,
