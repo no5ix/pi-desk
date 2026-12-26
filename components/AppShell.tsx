@@ -4990,6 +4990,19 @@ function extensionLanguage(filePath: string, current: string | null | undefined)
     ? null
     : newSessionCwd ?? visibleProjectCwd;
   const composerProjectIdentity = useProjectIdentity(composerProjectCwd);
+  // The New Session composer must offer every project the shell knows, not only
+  // session-derived roots. Folders explicitly added with Open Folder have no
+  // session yet, so they are absent from availableProjectRoots until a session
+  // is created; omitting addedProjectRoots made the project chip appear inert
+  // (its options were empty and its button was disabled).
+  const composerProjectOptions = useMemo(
+    () => mergeProjectRoots(
+      composerProjectIdentity.projectRoot ? [composerProjectIdentity.projectRoot] : [],
+      addedProjectRoots,
+      availableProjectRoots,
+    ),
+    [composerProjectIdentity.projectRoot, addedProjectRoots, availableProjectRoots],
+  );
   // The fresh composer's folder is the project's remembered checkout (see
   // handleNewSession), so whatever page the reader lands on, its project root
   // names what to remember. The worktree picker, a branch switch that moves the
@@ -6278,7 +6291,7 @@ function extensionLanguage(filePath: string, current: string | null | undefined)
               onSelectProject={desktopMode && !isChatWorkspaceActive
                 ? handleComposerProjectSelect
                 : undefined}
-              projectOptions={selectedSession || isChatWorkspaceActive ? NO_PROJECT_OPTIONS : availableProjectRoots}
+              projectOptions={selectedSession || isChatWorkspaceActive ? NO_PROJECT_OPTIONS : composerProjectOptions}
               onProjectChange={selectedSession || isChatWorkspaceActive ? undefined : handleProjectChangeFromComposer}
               onBranchChipCwd={!isChatWorkspaceActive && !selectedSession && !pageOpen ? newSessionCwd ?? activeCwd : null}
               composerProjectRoot={composerProjectIdentity.projectRoot}
