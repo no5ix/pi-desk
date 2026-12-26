@@ -6300,11 +6300,19 @@ async function requestSentinelPermission(
         if (abortStartup) request.signal?.removeEventListener("abort", abortStartup);
       }
       sentinelSessions().set(workerSessionId, { session: sentinel });
-      writeSentinelRecord(workerSessionId, {
-        sentinelSessionId: sentinel.sessionId,
-        sessionFile: sentinel.sessionFile || null,
-        updatedAt: Date.now(),
-      });
+      try {
+        writeSentinelRecord(workerSessionId, {
+          sentinelSessionId: sentinel.sessionId,
+          sessionFile: sentinel.sessionFile || null,
+          updatedAt: Date.now(),
+        });
+      } catch (error) {
+        // The in-memory reviewer is still usable. Persistence is only needed to
+        // reopen its transcript after a runtime restart; letting a disk/index
+        // failure abort here would strand the just-started reviewer before its
+        // worker-destroy cleanup is attached below.
+        console.error("[pi-web] failed to persist Sentinel session relationship:", error instanceof Error ? error.message : error);
+      }
       if (!reopenFile) {
         try { sentinel.inner.setSessionName("Sentinel · Idle"); } catch {}
         invalidateSessionListCache();
