@@ -138,12 +138,18 @@ async function awaitSettle(
     const arm = nextArm ?? deps.runSettles(session);
     nextArm = undefined;
     const settled = await awaitSettleRound(arm, timeoutMs, label, log);
-    const running = session.isRunning();
-    if (settled && (!requireIdle || !running)) return true;
-    if (!running) return true;
+    if (settled && !requireIdle) return true;
     if (settled && requireIdle) {
-      log(`[supervisor] the evaluator reported a settle for ${label}, but its session is still running; waiting for the idle transition.`);
+      // A settle callback can precede the SDK's isRunning() transition. Poll
+      // the state briefly instead of waiting for a second settle event from
+      // the same run, which may never be emitted.
+      log(`[supervisor] the evaluator reported a settle for ${label}; confirming the session is idle.`);
+      while (session.isRunning() && Date.now() - startedAt < maxWaitMs) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      if (!session.isRunning()) return true;
     }
+    if (!session.isRunning()) return true;
     if (Date.now() - startedAt >= maxWaitMs) return false;
     log(`[supervisor] the evaluator is still inspecting (${label}); waiting again.`);
   }
