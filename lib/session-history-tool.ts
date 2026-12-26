@@ -71,7 +71,7 @@ export function createSessionHistoryTool(
       after_entry_id: Type.Optional(Type.Union([Type.String(), Type.Null()], { description: "next_cursor.after_entry_id returned by the previous call." })),
       pending_entry_id: Type.Optional(Type.String({ description: "next_cursor.pending_entry_id when continuing a partially returned entry." })),
       pending_entry_offset: Type.Optional(Type.Integer({ minimum: 0, description: "UTF-16 code-unit offset from next_cursor.pending_entry_offset when continuing a partially returned entry." })),
-      max_chars: Type.Optional(Type.Integer({ minimum: 256, maximum: 16_000, description: "Maximum combined user-message characters to return. Defaults to 12,000." })),
+      max_chars: Type.Optional(Type.Integer({ minimum: 256, maximum: 16_000, description: "Maximum combined compaction-summary and user-message characters to return. Defaults to 12,000." })),
     }),
     async execute(_toolCallId, params) {
       const targetSessionId = (params.session_id?.trim() || defaultSessionId).trim();
