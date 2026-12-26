@@ -6600,10 +6600,10 @@ function noteSupervisorEvaluatorSettleArms(evaluatorSessionId: string): void {
  */
 
 /**
- * Run an independent, read-only evaluator over the worker's transcript. Omitting model and
+ * Run an independent, read-only evaluator over the worker's current state. Omitting model and
  * thinkingLevel deliberately selects the configured defaults; the explicit read-only preset
- * matches the scheduled-task default. The worker's transcript is read from its session JSONL,
- * rather than copied into this prompt.
+ * matches the scheduled-task default. User intent is retrieved through get_session_history;
+ * the session file is opened only for trusted session metadata such as the worker's model and cwd.
  */
 async function runSupervisorEvaluator(
   workerSessionId: string,
