@@ -4,7 +4,7 @@ import { isSupervisorContinuationPrompt } from "./agent-supervisor.ts";
 export interface SessionHistoryMessage {
   id: string;
   text: string;
-  timestamp?: number;
+  timestamp?: number | string;
 }
 
 export interface SessionHistorySnapshot {
@@ -65,7 +65,11 @@ export function retrieveActiveSessionHistory(
     }
     const text = humanUserText(entry, options.sessionId);
     if (!text || !id) continue;
-    const timestamp = typeof row?.timestamp === "number" && Number.isFinite(row.timestamp) ? row.timestamp : undefined;
+    const timestamp = typeof row?.timestamp === "number" && Number.isFinite(row.timestamp)
+      ? row.timestamp
+      : typeof row?.timestamp === "string" && row.timestamp.length > 0
+        ? row.timestamp
+        : undefined;
     messages.push({ id, text, ...(timestamp === undefined ? {} : { timestamp }) });
   }
 
