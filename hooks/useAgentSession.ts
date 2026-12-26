@@ -1781,7 +1781,21 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         shouldRetry: isCurrent,
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const d = await readJsonWithDeadline<{ context: SessionData["context"] }>(res, PANEL_READ_TIMEOUT_MS) as { context: SessionData["context"] };
+      const d = await readJsonWithDeadline<{
+        context: SessionData["context"];
+        page: { sessionId: string; leafId: string | null; before: string | null; cursor: string | null; hasMore: boolean };
+      }>(res, PANEL_READ_TIMEOUT_MS);
+      // The response cursor and branch identity are authoritative. Refuse a page that belongs
+      // to another session/leaf or whose metadata disagrees with the actual context.
+      if (
+        d.page?.sessionId !== sid
+        || d.page.before !== (before ?? null)
+        || (leafId !== null && d.page.leafId !== leafId)
+        || d.page.cursor !== (d.context.oldestEntryId ?? null)
+        || d.page.hasMore !== (d.context.hasMore === true)
+      ) {
+        throw new Error("The session history response did not match the requested page.");
+      }
       if (!sessionHookMountedRef.current) return false;
       if (!isCurrent()) return false;
       // A "before" request prepends history; it is not a new tail message.
