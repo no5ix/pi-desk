@@ -130,14 +130,20 @@ async function awaitSettle(
   label: string,
   log: (line: string) => void,
   firstArm?: SupervisorEvaluatorSettle,
+  requireIdle = false,
 ): Promise<boolean> {
   const startedAt = Date.now();
   let nextArm = firstArm;
   for (;;) {
     const arm = nextArm ?? deps.runSettles(session);
     nextArm = undefined;
-    if (await awaitSettleRound(arm, timeoutMs, label, log)) return true;
-    if (!session.isRunning()) return true;
+    const settled = await awaitSettleRound(arm, timeoutMs, label, log);
+    const running = session.isRunning();
+    if (settled && (!requireIdle || !running)) return true;
+    if (!running) return true;
+    if (settled && requireIdle) {
+      log(`[supervisor] the evaluator reported a settle for ${label}, but its session is still running; waiting for the idle transition.`);
+    }
     if (Date.now() - startedAt >= maxWaitMs) return false;
     log(`[supervisor] the evaluator is still inspecting (${label}); waiting again.`);
   }
@@ -188,7 +194,7 @@ export async function runSupervisorEvaluationTurn(
     return { kind: "none", reason: `The evaluator's inspection could not be started: ${reason(error)}` };
   }
 
-  if (!await awaitSettle(session, deps, timeoutMs, maxWaitMs, "the inspection to end", log, arm)) {
+  if (!await awaitSettle(session, deps, timeoutMs, maxWaitMs, "the inspection to end", log, arm, true)) {
     return {
       kind: "none",
       reason: `The evaluator's inspection never ended within ${formatBound(maxWaitMs)}, so its answer was not read.`,
