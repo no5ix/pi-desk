@@ -12,4 +12,4 @@ Approved Bash runs outside the worker's restrictive file-write profile, but a na
 
 Both the built-in Bash tool and the project Bash extension use the same Sentinel-aware relay. The runtime process and MCP servers remain unsandboxed; per-session worker isolation remains independent.
 
-Timeout: `PI_WEB_SENTINEL_TIMEOUT_MS` (default 120 seconds).
+Timeout: `PI_WEB_SENTINEL_TIMEOUT_MS` in milliseconds (default 600,000 ms / 10 minutes). The same bound applies to Sentinel startup and each review; invalid, non-positive, or timer-overflow values fall back to the default.
