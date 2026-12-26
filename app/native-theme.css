@@ -22494,7 +22494,7 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
    width is the rows' width and its cap is the screen, so a name reads whole. */
 .git-repo-menu {
   position: fixed;
-  z-index: 70;
+  z-index: var(--z-popover);
   width: max-content;
   max-width: calc(100vw - 16px);
   max-height: min(70vh, 420px);
@@ -28981,3 +28981,21 @@ html.dark .res-arch-total--app { background: var(--res-arch-total-bg); }
   outline: none;
   box-shadow: none;
 }
+
+
+/* Single-panel project menus resize to the active page instead of cascading. */
+.git-repo-menu {
+  interpolate-size: allow-keywords;
+  transition: width 150ms ease, height 150ms ease;
+}
+.git-repo-menu-content { display: flex; flex-direction: column; min-width: 0; }
+.git-repo-menu-page-header { min-height: 32px; text-transform: none; letter-spacing: 0; font-size: var(--fs-small); }
+.git-repo-menu-back {
+  display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center;
+  width: 26px; height: 26px; margin: -3px 2px -3px -4px; padding: 0;
+  border: 0; border-radius: var(--radius-sm); background: transparent;
+  color: var(--text-muted); cursor: pointer;
+}
+.git-repo-menu-back:hover { background: var(--bg-hover); color: var(--text); }
+.git-repo-menu-back:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+@media (prefers-reduced-motion: reduce) { .git-repo-menu { transition: none; } }
