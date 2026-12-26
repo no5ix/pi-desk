@@ -1009,6 +1009,8 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
     lastAskCursorRef.current = null;
     setLoadingOlder(false);
     setLoadingNewer(false);
+    newerRetryUntilRef.current = 0;
+    newerNoProgressRef.current = 0;
     prevScrollDistanceRef.current = null;
     scrollAnchorRef.current = null;
     setPendingSearchScroll(null);
