@@ -215,7 +215,6 @@ import {
 import { closeEditorDocumentsNotIn, reportEditorDocumentText } from "@/lib/editor/model-registry";
 import type { IndentSetting } from "@/lib/editor/document-settings";
 import {
-  mergeProjectRoots,
   orderProjectMenuRoots,
   readAddedProjects,
   removeAddedProject,
@@ -4922,40 +4921,17 @@ function extensionLanguage(filePath: string, current: string | null | undefined)
   ]);
 
   /**
-   * The projects the menu lists: the folder the workbench is in, the folders the
-   * user opened (persisted), and the projects the sidebar knows from the sessions
-   * on disk — deduped by canonical path. A display name is never the key: a
-   * workspace of linked worktrees is a list of rows that all read `pi-desk`, and
-   * `getProjectDisplayName` is given the whole merged list so those rows grow
-   * parent segments and stay tellable apart.
-   */
-  const projectMenuRoots = useMemo(
-    () => mergeProjectRoots(
-      panelCwd ? [panelCwd] : [],
-      addedProjectRoots,
-      availableProjectRoots,
-    ),
-    [addedProjectRoots, availableProjectRoots, panelCwd],
-  );
-
-  /**
-   * The file list's `Open Project/Folder` menu: a folder from this computer,
-   * then every project the app knows (the current one carries the check), then
-   * the tree's own filter switch. The rows replace the project the file list
-   * shows, which is what the button is for.
-   */
-  /**
-   * The rows the file list menu's Projects level draws (the new GitViewWorktree
-   * UI, 2026-01, by request): the merged list under the sidebar's display names.
-   * The path is the identity, so it is the row's tip; the name is the label, and
-   * a row that reads `pi-desk` twice is the row that says which.
+   * The file list's Projects submenu mirrors the left sidebar exactly. The
+   * current file-list folder, remembered external folders, and worktrees are
+   * separate navigation targets and must not become project rows unless the
+   * sidebar itself includes them.
    */
   const filesProjectMenuRows = useMemo(
-    () => projectMenuRoots.map((root) => ({
+    () => availableProjectRoots.map((root) => ({
       path: root,
-      name: getProjectDisplayName(root, projectMenuRoots) ?? getFileName(root) ?? root,
+      name: getProjectDisplayName(root, availableProjectRoots) ?? getFileName(root) ?? root,
     })),
-    [projectMenuRoots],
+    [availableProjectRoots],
   );
   /**
    * A file menu that asks the Git panel for a file's history. It opens the panel and
