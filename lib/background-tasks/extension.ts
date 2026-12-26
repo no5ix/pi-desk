@@ -256,13 +256,16 @@ export async function resolveSessionTaskSpawnCapability(
 export function createPreflightedBackgroundTasksExtension(
   entryPath: string,
   ownerSessionId: string,
-  beforeSpawn?: (command: string, cwd: string, signal?: AbortSignal, env?: NodeJS.ProcessEnv) => Promise<void>,
+  beforeSpawn: (command: string, cwd: string, signal?: AbortSignal, env?: NodeJS.ProcessEnv) => Promise<void>,
   useSessionSandbox = true,
 ): InlineExtension {
   return {
     name: "pi-desk-session-background-tasks",
     hidden: true,
     factory: async (pi: ExtensionAPI) => {
+      if (typeof beforeSpawn !== "function") {
+        throw new Error("Host Sentinel preflight is required for this background-task extension; refusing to load without it.");
+      }
       const loaded = await import(pathToFileURL(entryPath).href) as {
         default?: (api: ExtensionAPI, options?: { spawn?: (command: string, args: string[], options?: Record<string, unknown>) => unknown; beforeSpawn?: (command: string, cwd: string, signal?: AbortSignal, env?: NodeJS.ProcessEnv) => Promise<void> }) => Promise<void> | void;
       };
@@ -284,7 +287,7 @@ export function createPreflightedBackgroundTasksExtension(
       };
       await loaded.default(pi, {
         spawn,
-        beforeSpawn: beforeSpawn ? async (command, cwd, signal, env) => beforeSpawn(command, cwd, signal, env) : undefined,
+        beforeSpawn: async (command, cwd, signal, env) => beforeSpawn(command, cwd, signal, env),
       });
     },
   };
