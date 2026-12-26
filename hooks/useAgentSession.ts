@@ -1100,6 +1100,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         if (retained) nextCursor = retained;
       }
     }
+    let byteBudgetExceeded = false;
     if (nextMessages.length > 0) {
       const byBytes = trimLoadedWindowByBytes(nextMessages, nextEntryIds, estimatePayloadBytes.current, {
         visibleCount,
@@ -1107,6 +1108,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         keepEntryIds: keepIds,
         direction,
       });
+      byteBudgetExceeded = byBytes.over;
       if (byBytes.evicted > 0) {
         evicted += byBytes.evicted;
         nextMessages = byBytes.messages;
@@ -1115,7 +1117,11 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         if (retained) nextCursor = retained;
       }
     }
-    if (evicted === 0) { historyWindowDirectionRef.current = "newer"; return; }
+    stillOverBudget = nextMessages.length > loadedWindowCap(visibleCount) || byteBudgetExceeded;
+    if (evicted === 0) {
+      if (!stillOverBudget) historyWindowDirectionRef.current = "newer";
+      return;
+    }
     // Publish the cursor once, after both count- and byte-based trimming have
     // finished. It must describe the final retained window, never an intermediate one.
     if (nextCursor) {
@@ -1129,7 +1135,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     // "older exists" back after the server answered `hasMore: false` (the real end
     // of the branch), and it used to make that claim with no cursor at all.
     if (direction === "newer") setHasEarlierMessages(Boolean(nextCursor ?? historyCursorRef.current));
-    historyWindowDirectionRef.current = "newer";
+    historyWindowDirectionRef.current = stillOverBudget ? direction : "newer";
   }, [messages, entryIds, loadedWindow]);
 
   if (!eventConnectionRef.current) {
