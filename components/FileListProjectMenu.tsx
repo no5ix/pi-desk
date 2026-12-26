@@ -6,6 +6,7 @@
  */
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { createPortal } from "react-dom";
 import { useI18n } from "@/hooks/useI18n";
 import { popClass } from "@/hooks/usePopTransition";
 import type { AnchoredMenuPos } from "@/hooks/useAnchoredMenu";
@@ -139,7 +140,7 @@ export function FileListProjectMenu({
   );
   const projectName = projectRows.find((project) => project.path === subProject)?.name ?? subProject?.split("/").pop() ?? subProject ?? "";
 
-  return (
+  return createPortal(
     <div ref={menuRef} className="file-list-project-menu-host">
       <div ref={panelRef} className={`native-popover app-menu git-repo-menu file-list-project-menu${popClass(closing)}`}
         role="menu"
@@ -169,10 +170,10 @@ export function FileListProjectMenu({
             </>
           ) : (
             <>
-              <div className="git-repo-menu-header git-repo-menu-page-header">
-                <button type="button" className="git-repo-menu-back" aria-label="Back" onClick={back}>{backIcon}</button>
+              <button type="button" className="git-repo-menu-page-title" onClick={back}>
+                {backIcon}
                 <span>{page === "recent" ? t("files.recentExternalFolders") : page === "projects" ? t("files.projectsMenu") : projectName}</span>
-              </div>
+              </button>
               {page === "recent" ? (
                 <>
                   {visibleRecents.map((path) => (
@@ -210,6 +211,7 @@ export function FileListProjectMenu({
           )}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
