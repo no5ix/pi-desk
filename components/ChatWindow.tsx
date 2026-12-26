@@ -77,7 +77,6 @@ import {
   createOlderPageLock,
   olderPageOutcome,
   planOlderAsk,
-  OLDER_PAGE_NO_PROGRESS_AUTO_ASKS,
   type OlderPageLock,
 } from "@/lib/history-page-control";
 import { sessionVisibleCounts } from "@/lib/scroll-memory";
@@ -1345,7 +1344,6 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
       now,
       latch: olderAskRef.current,
       noProgress: noProgressRef.current,
-      noProgressBudget: OLDER_PAGE_NO_PROGRESS_AUTO_ASKS,
     });
 
     if (decision.action === "reveal") {
@@ -1400,7 +1398,10 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
         // automatically. Dropping the latch here made every re-check immediately retry, while
         // the old no-progress budget eventually disabled automatic pagination altogether.
         if (!settled.progress) olderAskRef.current = { token: oldestId, at: Date.now() };
-        noProgressRef.current = settled.progress ? 0 : noProgressRef.current + 1;
+        // The cursor-settle effect below owns no-progress accounting. Counting here as well
+        // double-incremented every unchanged-cursor result and made the retry backoff grow
+        // twice as fast as the number of failed page attempts.
+        if (settled.progress) noProgressRef.current = 0;
       })
       .finally(() => {
         // A request whose right was reclaimed is a straggler. In particular, it must not clear
