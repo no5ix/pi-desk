@@ -169,6 +169,11 @@ import {
   SIDEBAR_MIN_WIDTH,
 } from "@/lib/panel-layout";
 import { PANEL_GIT_TAB_ID, type PanelGitTab } from "@/lib/panel-workspace";
+import {
+  forgetNewSessionWorktreePath,
+  rememberNewSessionWorktree,
+  resolveNewSessionWorktree,
+} from "@/lib/new-session-worktree-memory";
 import { usePanelWorkspace } from "@/hooks/usePanelWorkspace";
 import { useOverlayScrollbarScroll } from "@/hooks/useOverlayScrollbar";
 import type { BlockingExtensionUiRequest, CacheWarmingInfo, ExtensionStatusItem, LeafChangeOptions, SessionInfo, SessionTreeNode, SessionWorkspaceKind } from "@/lib/types";
@@ -2180,19 +2185,27 @@ export function AppShell() {
   ) => {
     const resolvedWorkspaceKind = workspaceKind
       ?? (chatWorkspaceCwd && cwd === chatWorkspaceCwd ? "chat" : newSessionWorkspaceKind);
+    // The project's "+" names the project; the checkout inside it is the reader's
+    // last choice (`lib/new-session-worktree-memory.ts`). A linked worktree is not
+    // a new project, so opening a fresh composer for the project root lands on the
+    // checkout the composer last stood on — and a reader who explicitly chose the
+    // primary checkout had the root recorded, so this stays exactly there.
+    const effectiveCwd = resolvedWorkspaceKind === "project"
+      ? (resolveNewSessionWorktree(cwd) ?? cwd)
+      : cwd;
     setWorkspaceView(null);
     invalidateWorkspaceRestore();
     setNewSessionWorkspaceKind(resolvedWorkspaceKind);
     // "New task" is an explicit reset. A cwd-based blank-task draft would
     // otherwise be reloaded immediately when the composer remounts (legacy
     // key scheme kept for drafts written by older builds).
-    clearDraft(`new:${cwd}`);
-    const draftKey = `new:${sessionId}:${cwd}`;
-    rekeyDraft(parkedNewSessionDraftKey(cwd), draftKey);
+    clearDraft(`new:${effectiveCwd}`);
+    const draftKey = `new:${sessionId}:${effectiveCwd}`;
+    rekeyDraft(parkedNewSessionDraftKey(effectiveCwd), draftKey);
     activeNewSessionDraftKeyRef.current = draftKey;
     setNewSessionDraftId(sessionId);
     setSelectedSession(null);
-    setNewSessionCwd(cwd);
+    setNewSessionCwd(effectiveCwd);
     // A second click in the same cwd must still create a clean composer. The
     // cwd-derived session identity alone cannot distinguish those blank tasks.
     setSessionKey((key) => key + 1);
@@ -2210,7 +2223,7 @@ export function AppShell() {
     // A chat is a conversation, and the panel is not one of its parts: a new chat
     // leaves the panel's tabs, folder, file list and open state where they are.
     if (isMobile) setSidebarOpen(false);
-    replaceUrl(`?cwd=${encodeURIComponent(cwd)}`);
+    replaceUrl(`?cwd=${encodeURIComponent(effectiveCwd)}`);
   }, [chatWorkspaceCwd, invalidateWorkspaceRestore, replaceUrl, isMobile, newSessionWorkspaceKind]);
 
   // The sidebar's project roots, kept for the shell's own pickers. The list is
@@ -2268,6 +2281,10 @@ export function AppShell() {
 
   const handleComposerWorktreeRemoved = useCallback((path: string, fallbackRoot: string | null) => {
     invalidateProjectBranch(path);
+    // A deleted checkout must not stay remembered: the project's next "+" has to
+    // land on a folder that exists (the sidebar and Git-panel removals clear the
+    // record inside `removeProjectWorktree`).
+    forgetNewSessionWorktreePath(path);
     // The composer was looking at the folder that just went away, so it moves to
     // the project's main checkout — a composer pointed at a deleted folder is a
     // composer that cannot start a session.
@@ -4969,6 +4986,18 @@ function extensionLanguage(filePath: string, current: string | null | undefined)
     ? null
     : newSessionCwd ?? visibleProjectCwd;
   const composerProjectIdentity = useProjectIdentity(composerProjectCwd);
+  // The fresh composer's folder is the project's remembered checkout (see
+  // handleNewSession), so whatever page the reader lands on, its project root
+  // names what to remember. The worktree picker, a branch switch that moves the
+  // composer to a new worktree, a worktree removal's fallback to the primary
+  // checkout and an explicit root pick all converge on this one write, keyed by
+  // the root the identity read names — and only git projects have a root to key.
+  useEffect(() => {
+    if (!composerProjectCwd) return;
+    const root = composerProjectIdentity.projectRoot;
+    if (!root) return;
+    rememberNewSessionWorktree(root, composerProjectCwd);
+  }, [composerProjectCwd, composerProjectIdentity.projectRoot]);
   const headerProjectRoot = isChatWorkspaceActive || pageOpen
     ? null
     : selectedSession?.projectRoot ?? composerProjectIdentity.projectRoot ?? visibleProjectCwd ?? null;

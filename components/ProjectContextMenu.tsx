@@ -30,6 +30,7 @@ import {
   type BranchRow,
 } from "@/lib/branch-tree";
 import { worktreeDirNameForBranch } from "@/lib/worktree-folder";
+import { forgetNewSessionWorktreePath } from "@/lib/new-session-worktree-memory";
 import { shortenPath } from "@/lib/display-path";
 import { isImeComposing } from "@/lib/ime";
 import { MENU_MAX_HEIGHT_CSS } from "@/lib/menu-placement";
@@ -328,6 +329,9 @@ export async function removeProjectWorktree(projectRoot: string, path: string, f
   });
   const data = await readError(res);
   if (res.ok) {
+    // The new-session page must stop remembering a checkout that no longer
+    // exists: the project's "+" opens where a folder is.
+    forgetNewSessionWorktreePath(path);
     return {
       outcome: "removed",
       trashError: typeof data.trashError === "string" ? data.trashError : null,
