@@ -1446,14 +1446,22 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
   }, [historyCursor, olderSettleSeq]);
 
   const loadNewerPage = useCallback(async () => {
-    if (!hasLaterMessages || !historyAfterCursor || loadingNewer || sessionBusy) return;
+    const sid = session?.id ?? sessionIdRef.current;
+    if (!sid || !hasLaterMessages || !historyAfterCursor || loadingNewer || sessionBusy) return;
+    // Older and newer requests share one paging right: their state merges into the same
+    // bounded window, so concurrent opposite-edge updates could otherwise race retention.
+    const lock = olderPageLockRef.current;
+    const owner = lock?.claim(sid);
+    if (!owner) return;
     setLoadingNewer(true);
     try {
       await loadNewerMessages({ tail: 200 });
     } finally {
+      lock?.release(owner);
       setLoadingNewer(false);
+      setOlderSettleSeq((seq) => seq + 1);
     }
-  }, [hasLaterMessages, historyAfterCursor, loadingNewer, loadNewerMessages, sessionBusy]);
+  }, [hasLaterMessages, historyAfterCursor, loadingNewer, loadNewerMessages, session, sessionBusy, sessionIdRef]);
 
   // IntersectionObserver on the sentinel div at the top of the message list. The
   // sentinel is state, so the observer is pointed at the element that is on screen,
