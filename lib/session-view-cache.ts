@@ -26,6 +26,8 @@ export interface SessionViewSnapshot {
 	hasMore: boolean;
 	/** Newest retained entry when a forward page has been loaded. */
 	newestEntryId?: string | null;
+	/** Active-branch fingerprint that the cached cursors belong to. */
+	branchToken?: string;
 	/** Whether the active branch has rows newer than this retained window. */
 	hasLater?: boolean;
 	/** Turns before `oldestEntryId` (the server's `turnsBefore`). */
