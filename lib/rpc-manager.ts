@@ -6440,7 +6440,7 @@ async function requestSentinelPermission(
 
     // The persistent Sentinel transcript already carries its policy after the first
     // review. Reopened transcripts are inspected too, so runtime restarts do not
-    // cause the full policy to be resent. Legacy full prompts count as initialized.
+    // cause the full policy to be resent. Older policy markers are upgraded once.
     const includePolicy = !sentinelPolicyInitialized(sentinel.inner.sessionManager.getEntries() as unknown[]);
     const prompt = buildSentinelReviewPrompt({
       requestId: decisionRequestId,
