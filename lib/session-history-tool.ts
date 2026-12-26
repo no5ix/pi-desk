@@ -76,10 +76,10 @@ export function createSessionHistoryTool(
     async execute(_toolCallId, params) {
       const targetSessionId = (params.session_id?.trim() || defaultSessionId).trim();
       if (!validSessionId(targetSessionId)) {
-        return { content: [{ type: "text", text: "Invalid session ID. No session was read." }], isError: true };
+        return { content: [{ type: "text", text: "Invalid session ID. No session was read." }], details: undefined, isError: true };
       }
       if (targetSessionId !== defaultSessionId) {
-        return { content: [{ type: "text", text: "This reviewer is only authorized to read its owning worker session. No other session was read." }], isError: true };
+        return { content: [{ type: "text", text: "This reviewer is only authorized to read its owning worker session. No other session was read." }], details: undefined, isError: true };
       }
       const liveEntries = getLiveEntries?.(targetSessionId);
       let entries: readonly unknown[];
@@ -91,11 +91,11 @@ export function createSessionHistoryTool(
         const { openSessionManager, readSessionHeader, resolveSessionPath } = await import("./session-reader.ts");
         const filePath = await resolveSessionPath(targetSessionId);
         if (!filePath) {
-          return { content: [{ type: "text", text: "The requested session ID was not found in the session catalogue." }], isError: true };
+          return { content: [{ type: "text", text: "The requested session ID was not found in the session catalogue." }], details: undefined, isError: true };
         }
         const header = readSessionHeader(filePath);
         if (!header || header.id !== targetSessionId) {
-          return { content: [{ type: "text", text: "The session identity could not be verified. No history was returned." }], isError: true };
+          return { content: [{ type: "text", text: "The session identity could not be verified. No history was returned." }], details: undefined, isError: true };
         }
         // Reuse the bounded, fingerprinted read-only session-manager cache. Repeated
         // Sentinel/evaluator delta calls should not parse a large JSONL transcript again.
