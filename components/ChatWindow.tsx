@@ -1480,7 +1480,7 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
         cursor: historyAfterCursor,
         loadedCount: messages.length,
         visibleCount,
-        outcome: landed ? "loaded" : "empty",
+        outcome: landed ? "loaded" : result === false ? "stale" : result ? "empty" : "failed",
         progress: landed,
         returnedCount: landed && typeof result === "object" && "messages" in result && Array.isArray(result.messages) ? result.messages.length : 0,
         nextCursor: historyAfterCursor,
