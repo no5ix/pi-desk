@@ -49,20 +49,25 @@ export async function GET(
       if (!view) {
         return NextResponse.json({ error: "Session not found" }, { status: 404 });
       }
-      return NextResponse.json({ context: view.noticesContext, tail, before: before ?? null });
+      const context = view.noticesContext as { oldestEntryId?: string | null; hasMore?: boolean };
+      return NextResponse.json({
+        context: view.noticesContext, tail, before: before ?? null,
+        page: { sessionId: id, leafId: view.leafId, before: before ?? null, cursor: context.oldestEntryId ?? null, hasMore: context.hasMore === true },
+      });
     }
 
     const sm = openSessionManager(filePath!);
     // `before` is the oldest entry already on the client; fetch its ancestors
     // only (excludeLeaf) so prepending the page does not duplicate `before`.
     const entries = sm.getEntries();
+    const activeLeafId = leafId ?? sm.getLeafId();
     const transcriptNotices = readSessionTranscriptNotices({
       entries: entries as unknown as SessionEntry[],
       cwd: sm.getHeader()?.cwd ?? "",
-      leafId: leafId ?? sm.getLeafId(),
+      leafId: activeLeafId,
       models: undefined,
     });
-    const context = attachTranscriptNotices(buildSessionContext(entries as never, before ?? leafId, {
+    const context = attachTranscriptNotices(buildSessionContext(entries as never, before ?? activeLeafId, {
       deferThinking,
       deferToolResultImages,
       tail,
@@ -72,7 +77,10 @@ export async function GET(
       payloadLimitBytes: resolveSessionPageToolResultBytes(process.env.PI_WEB_MAX_EVENT_PAYLOAD_BYTES),
     }), transcriptNotices);
 
-    return NextResponse.json({ context, tail, before: before ?? null });
+    return NextResponse.json({
+      context, tail, before: before ?? null,
+      page: { sessionId: id, leafId: activeLeafId, before: before ?? null, cursor: context.oldestEntryId ?? null, hasMore: context.hasMore === true },
+    });
   } catch (error) {
     // History paging rides this route; a runtime outage used to answer a bare 500 with the raw
     // sentence, and the sentinel just stopped spinning with no message. The runtime's failures
