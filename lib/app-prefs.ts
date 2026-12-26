@@ -76,9 +76,8 @@ export const APP_PREF_KEYS = {
   tasksCalendarHidden: "pi-web:tasks-calendar-hidden",
   /**
    * The file list's `Open Project/Folder` menu keeps the folders opened from this
-   * computer (`lib/recent-external-folders.ts`): the 30 most recent, and a folder
-   * that is — or has become — the folder of an added project (or of one of its
-   * worktrees) is dropped from the list when the menu reads it.
+   * computer (`lib/recent-external-folders.ts`): the 30 most recent folder picks,
+   * including folders that are also present in the saved Projects list.
    */
   recentExternalFolders: "pi-web:recent-external-folders",
   /** The folder picker's remembered state: order, hidden folders, favourites, recents. */
