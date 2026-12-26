@@ -1798,7 +1798,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const d = await readJsonWithDeadline<{
         context: SessionData["context"];
-        page: { sessionId: string; leafId: string | null; before: string | null; after: string | null; cursor: string | null; nextCursor: string | null; hasMore: boolean; hasLater: boolean };
+        page: { sessionId: string; leafId: string | null; before: string | null; after: string | null; cursor: string | null; nextCursor: string | null; hasMore: boolean; hasLater: boolean; cursorFound: boolean };
       }>(res, PANEL_READ_TIMEOUT_MS);
       // The response cursor and branch identity are authoritative. Refuse a page that belongs
       // to another session/leaf or whose metadata disagrees with the actual context.
@@ -1811,6 +1811,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         || d.page.nextCursor !== (d.context.newestEntryId ?? null)
         || d.page.hasMore !== (d.context.hasMore === true)
         || d.page.hasLater !== (d.context.hasLater === true)
+        || (Boolean(after) && d.page.cursorFound !== true)
       ) {
         throw new Error("The session history response did not match the requested page.");
       }
