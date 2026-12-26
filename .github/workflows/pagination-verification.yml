@@ -1,0 +1,35 @@
+name: Pagination verification
+
+on:
+  pull_request:
+    branches: [wt/fix-permissions-session-start]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pagination-verification-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    if: github.head_ref == 'wt/new-pagination'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22.19.0
+      # The target branch's package-lock is already out of sync with package.json.
+      # Install from package.json in this isolated verification job so lint, types,
+      # unit tests and Playwright can still validate the pagination changes.
+      - run: npm install --no-audit --no-fund
+      - run: npm run lint
+      - run: npx tsc --noEmit
+      - run: npm test
+      - run: npx playwright install --with-deps chromium
+      - run: npm run build
+      - run: npm run test:e2e
+        env:
+          E2E_SERVER_MODE: start
