@@ -1826,7 +1826,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // and the older-exists claim keep what the reader had, and the settle is answered as no
       // progress (`false`), which is what re-arms the reader's next ask (a settle is an arm,
       // `olderSettleSeq` in components/ChatWindow.tsx).
-      if (!before && d.context.messages.length === 0 && messagesRef.current.length > 0) {
+      if (!before && !after && d.context.messages.length === 0 && messagesRef.current.length > 0) {
         return false;
       }
       // A page that answers no rows leaves the cursor where it was: it proved nothing about where
