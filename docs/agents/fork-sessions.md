@@ -47,9 +47,21 @@ and a row that arrives on a page whose ids shifted carries the wrong entry, whic
 card's 404. A delivered prompt the idle page already read from the file is not appended twice — the
 row whose key is the delivery takes the tail slot. Pinned by
 `hooks/useAgentSession.composer-queue.test.mjs` and `hooks/useAgentSession.live-entry-ids.test.mjs`.
-The process-global outbox survives page reloads and idle wrapper eviction, but not application
-exit. Outbox data must not enter model context before delivery. Queue tests include real wrapper
-admission and mocked run lifecycles; they do not call paid models or use user sessions.
+The process-global outbox survives page reloads and idle wrapper eviction, and since the outbox
+store it survives application exit too: `lib/composer-outbox-store.ts` writes the queued prompts
+and the steering / follow-up rows of the run to `<agentDir>/pi-desk/composer-outbox.json` (the
+runtime enables it at boot; every `queue_update` rewrites the steering rows, writes are debounced
+with a flush on exit, the file is bounded by sessions and bytes). `stateFor` seeds the queue on
+the first read, so `GET /api/agent/[id]` on a closed session answers the restored tray, and a
+steering row whose run died with the process is **adopted as a composer row** on the next read
+or wrapper birth (`adoptComposerSteeringIntoQueue`) - taken, not copied, so a prompt arrives
+exactly once. A restored queue never drains by itself: nothing calls `wake()` on hydration, the
+reader's `Send now` or a run's end is what delivers it, and the memory-pressure valve drops the
+disk copy beside the memory copy (`replaceComposerOutboxQueues`). Pinned by
+`lib/composer-outbox-store.test.mjs`, `lib/composer-queue.test.mjs` and
+`lib/rpc-manager-composer-queue.restart.test.mjs`. Outbox data must not enter model context
+before delivery. Queue tests include real wrapper admission and mocked run lifecycles; they do
+not call paid models or use user sessions.
 
 Fork-owned notes moved out of `AGENTS.md` to keep it short. The upstream doc on the same topic (`docs/agents/*.md` without the `fork-` prefix) may describe the same area in other words; where they disagree, these notes describe this fork. Hard rules that must survive a merge are also listed in `AGENTS.md` under **Hard rules**.
 
