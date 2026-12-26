@@ -6273,8 +6273,10 @@ const SUPERVISOR_EVALUATOR_TIMEOUT_MS = 5 * 60_000;
  */
 const SUPERVISOR_EVALUATOR_RUN_TIMEOUT_MS = 10 * 60_000;
 const SENTINEL_RUN_TIMEOUT_MS = resolveSentinelTimeoutMs(process.env.PI_WEB_SENTINEL_TIMEOUT_MS);
-const SUPERVISOR_EVALUATOR_TOOL_NAMES = [...PRESET_READ_ONLY, SESSION_HISTORY_TOOL_NAME];
-const SENTINEL_TOOL_NAMES = ["read", "grep", "find", "ls", SESSION_HISTORY_TOOL_NAME] as const;
+const SUPERVISOR_EVALUATOR_TOOL_NAMES = [...PRESET_READ_ONLY];
+const SUPERVISOR_EVALUATOR_ACTIVE_TOOL_NAMES = [...SUPERVISOR_EVALUATOR_TOOL_NAMES, SESSION_HISTORY_TOOL_NAME];
+const SENTINEL_TOOL_NAMES = ["read", "grep", "find", "ls"] as const;
+const SENTINEL_ACTIVE_TOOL_NAMES = [...SENTINEL_TOOL_NAMES, SESSION_HISTORY_TOOL_NAME] as const;
 
 /** One persistent, read-only Sentinel session per worker. Requests are serialized per worker. */
 interface PersistentSentinel { session: AgentSessionWrapper; }
@@ -7582,9 +7584,9 @@ export async function startRpcSession(
       const initialToolNames = inner.getActiveToolNames();
       const chatRestricted = chatWorkspace && !chatUnlocked;
       const activeToolNames = isSentinel
-        ? SENTINEL_TOOL_NAMES.filter((name) => inner.getAllTools().some((tool) => tool.name === name))
+        ? SENTINEL_ACTIVE_TOOL_NAMES.filter((name) => inner.getAllTools().some((tool) => tool.name === name))
         : isSupervisorEvaluator
-          ? SUPERVISOR_EVALUATOR_TOOL_NAMES.filter((name) => inner.getAllTools().some((tool) => tool.name === name))
+          ? SUPERVISOR_EVALUATOR_ACTIVE_TOOL_NAMES.filter((name) => inner.getAllTools().some((tool) => tool.name === name))
           : resolveActiveToolNames(
             inner,
             chatRestricted
