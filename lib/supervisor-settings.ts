@@ -96,6 +96,50 @@ export function isSupervisorTestSettings(value: unknown): value is Partial<Super
     || (key === "overrideRefusals" && typeof candidate === "boolean")
     || (key === "testTimeoutMs" && typeof candidate === "number" && Number.isInteger(candidate) && candidate >= 1_000 && candidate <= MAX_TIMEOUT_MS));
 }
+/**
+ * The supervisor's budgets, stored beside the thresholds and read live at every decision.
+ *
+ * Kept out of the timeouts record on purpose: Test Mode overlays a five-second interval on **every**
+ * key of the timeouts record, and a count of escalations is not a threshold to be overlaid.
+ */
+export interface SupervisorLimits {
+  /**
+   * Evaluator escalations one conversation may receive. One: an escalation is a round-trip, and the
+   * watchdog re-asks about a run that is still hung, so the budget bounds a runaway evaluator, not the
+   * supervisor's patience. The default is generous because a local model server spends minutes on one
+   * inspection of a large transcript: 8 attempts were spent by the clock, not by judgement, on a worker
+   * that stayed stuck for hours. A conversation whose model is served locally is exempt (see
+   * `isLocalProviderModel`), so this budget governs hosted round-trips, where one attempt is seconds.
+   */
+  maxAttempts: number;
+}
+
+export const DEFAULT_SUPERVISOR_LIMITS: Readonly<SupervisorLimits> = Object.freeze({ maxAttempts: 38 });
+const MAX_ATTEMPTS_LIMIT = 1000;
+
+function normalizeLimits(value: unknown): SupervisorLimits {
+  const source = record(value);
+  const candidate = source.maxAttempts;
+  return typeof candidate === "number" && Number.isInteger(candidate)
+    && candidate >= 1 && candidate <= MAX_ATTEMPTS_LIMIT
+    ? { maxAttempts: candidate }
+    : { ...DEFAULT_SUPERVISOR_LIMITS };
+}
+
+export function getSupervisorLimitsSync(): SupervisorLimits { return normalizeLimits(readSupervisorSection().limits); }
+export async function readSupervisorLimits(): Promise<SupervisorLimits> { return getSupervisorLimitsSync(); }
+export async function writeSupervisorLimits(value: unknown): Promise<SupervisorLimits> {
+  const normalized = normalizeLimits(value);
+  updatePiDeskConfigSync((config) => { config.supervisor = { ...config.supervisor, limits: { ...normalized } }; });
+  return normalized;
+}
+export function isSupervisorLimits(value: unknown): value is Partial<SupervisorLimits> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  return Object.entries(value as Record<string, unknown>).every(([key, candidate]) =>
+    key === "maxAttempts" && typeof candidate === "number" && Number.isInteger(candidate)
+      && candidate >= 1 && candidate <= MAX_ATTEMPTS_LIMIT);
+}
+
 export async function readSupervisorTimeouts(): Promise<SupervisorTimeouts> { return getSupervisorTimeoutsSync(); }
 export async function writeSupervisorTimeouts(value: unknown): Promise<SupervisorTimeouts> {
   const normalized = normalize(value);

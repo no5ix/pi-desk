@@ -678,6 +678,37 @@ Each one undid a real regression; the linked note has the reasoning.
   prompt provided by evaluator is different from the prompt sent by coordinator". Pinned by
   `lib/supervisor-evaluator-run.test.mjs` and the stop cases in `lib/agent-supervisor.test.mjs`.
   ([fork-ui](docs/agents/fork-ui.md))
+- **An evaluator's inspection is bounded by a total cap, not one settle round, and a stalled run is
+  escalated again after a no-verdict.** A local model reading a 3.9 MB worker transcript took 15m26s
+  (`01a2ae2e`) and 26m (`01a2acde`) for one inspection: the protocol's single 600 s settle bound abandoned
+  both mid-inspection and answered `{ kind: "none" }`, so each evaluator's `BLOCKED` verdict — written
+  minutes later, with its own next step for the worker — was never read, while the worker sat in one model
+  request for 3h12m (`01a2acd0`). `awaitSettle` re-arms the settle report while the run is in flight up to
+  `maxWaitMs` (six rounds), and a round that ends with the run over **reads** the verdict it wrote. The
+  liveness notice is one-shot per run, so a no-verdict re-asks on `STALL_EVALUATION_RETRY_MS`
+  (`scheduleStallRetry`), bounded by `evaluatorAttempts`, and the expiry of an armed instruction on a
+  **live hung** run hands the condition back to that retry — taking it back with nothing behind it is what
+  ended supervision of a hung run. Never re-arm for a released wrapper: `closeClosingEntry` must close the
+  entry the reader left. Pinned by the slow-inspection cases in `lib/supervisor-evaluator-run.test.mjs` and
+  the stall-retry / expiry cases in `lib/agent-supervisor.test.mjs`.
+  ([fork-ui](docs/agents/fork-ui.md))
+
+- **The evaluator escalation budget is 38, it belongs to Settings, and a conversation served by a local
+  model server is exempt from it.** `supervisorMaxAttempts()` answers, in order: the operator's
+  `PI_WEB_SUPERVISOR_MAX_ATTEMPTS` kill switch, the number saved in Settings › Pi Supervisor
+  (`supervisor.limits.maxAttempts`, written only by `/api/supervisor/limits`), then
+  `DEFAULT_SUPERVISOR_MAX_ATTEMPTS = 38`. The old 8 were spent by the clock, not by judgement, on
+  this machine's loopback model server — one evaluator inspection of a large transcript measures
+  minutes — and a budget that runs out is a hung worker left unsupervised. The exemption is granted by
+  the wiring in `lib/rpc-manager.ts` from the conversation's **own model endpoint**
+  (`isLocalProviderModel`: loopback, private/Tailscale, or a known local server with no endpoint
+  recorded) and read at each escalation, so a model change mid-conversation changes the rule; a host that
+  grants no capability is **remote** and keeps the budget. Never assume locality (an assumed local endpoint
+  mutes supervision on a hosted conversation) and never add a second budget. Pinned by
+  `lib/local-provider-model.test.mjs`, the exemption and budget cases in
+  `lib/agent-supervisor.test.mjs`, `lib/supervisor-settings.test.mjs`,
+  `app/api/supervisor/limits/route.test.mjs` and `components/SupervisorSettingsSection.test.mjs`.
+
 - **The supervisor's continuation is delivered once: an accepted send is measured by the user entry it
   produces, and a checkpoint that finds the armed instruction already in the transcript consumes it — never
   sends it again.** `host.send` resolves at prompt admission, and the accepted send's user entry lands in the

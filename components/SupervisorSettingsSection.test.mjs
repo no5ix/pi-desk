@@ -20,10 +20,32 @@ import test from "node:test";
 const section = readFileSync(new URL("./SupervisorSettingsSection.tsx", import.meta.url), "utf8").replace(/\r\n/g, "\n");
 const route = readFileSync(new URL("../app/api/supervisor/test-mode/route.ts", import.meta.url), "utf8").replace(/\r\n/g, "\n");
 const css = readFileSync(new URL("../app/native-theme.css", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+const limitsRoute = readFileSync(new URL("../app/api/supervisor/limits/route.ts", import.meta.url), "utf8").replace(/\r\n/g, "\n");
 
 const plateStart = section.indexOf("supervisor-test-mode-block");
 const statusStart = section.indexOf("{status}");
 const saveStart = section.indexOf("onClick={() => void save()}");
+
+test("the evaluator escalation budget is a row in the same panel, written on its own route", () => {
+  assert.match(section, /id="supervisor-max-attempts"/,
+    "the reader asked for the attempts limit in Settings \u203a Pi Supervisor: it is a row beside the thresholds");
+  assert.match(section, /fetch\("\/api\/supervisor\/limits", \{[\s\S]*?method: "PUT"/,
+    "the budget is written through its own route: the thresholds route validates only intervals, and a body that mixes them is a write that refuses itself");
+  assert.match(section, /const attemptsDirty = maxAttempts !== null && attemptsDraft\.trim\(\) !== String\(maxAttempts\);/,
+    "the row is dirty only against the number the server has");
+  assert.match(section, /const dirty = \(saved !== null && KEYS\.some\(\(key\) => draft\[key\] !== saved\[key\]\)\) \|\| attemptsDirty;/,
+    "and it rides the panel's one Save, so nothing sits unsaved under a button that looks idle");
+  assert.match(section, /setAttemptsDraft\(maxAttempts === null \? String\(DEFAULT_ATTEMPTS\) : String\(maxAttempts\)\);/,
+    "Discard takes the budget back with the thresholds");
+  assert.match(section, /value < 1 \|\| value > MAX_ATTEMPTS/,
+    "a number outside the record's bounds is refused before the write, and the row says the bound");
+  assert.match(section, /local model server is exempt/,
+    "the row states who is exempt and why: a budget that silently skips a conversation is a budget the reader cannot reason about");
+  assert.match(limitsRoute, /if \(!isApiRequestAllowed\(req\)\)/,
+    "the write is a local-only change of a machine's behaviour, like every supervisor switch");
+  assert.match(limitsRoute, /isSupervisorLimits\(body\)/,
+    "and the route validates the number, so the panel is not the only thing keeping the budget sane");
+});
 
 test("the Test Mode plate is its own, held until Save, above the Save row", () => {
   assert.ok(plateStart > 0, "the plate is rendered");

@@ -1,5 +1,6 @@
 import { isRetryableAssistantError } from "@earendil-works/pi-ai/compat";
 import {
+  getSupervisorLimitsSync,
   getSupervisorTestSettingsSync,
   getSupervisorTimeoutsForTestSync,
   type SupervisorTestIntervention,
@@ -51,7 +52,9 @@ import { buildLongRunningCommandsSection, selectLongRunningCommandRecords } from
 import type { LongRunningCommandRecord } from "./long-running-command-collector.ts";
 export const SUPERVISOR_COMPLETE_MARKER = "[PI_SUPERVISOR_COMPLETE]";
 export const SUPERVISOR_BLOCKED_MARKER = "[PI_SUPERVISOR_BLOCKED]";
-export const DEFAULT_SUPERVISOR_MAX_ATTEMPTS = 8;
+export const DEFAULT_SUPERVISOR_MAX_ATTEMPTS = 38;
+/** The ceiling the reader's Settings number and the environment kill switch are clamped into. */
+const MAX_ATTEMPTS_SETTING = 1000;
 /**
  * Runs the coordinator may end per conversation. One: a kill that did not unstick the worker is the
  * reader's problem, not a second kill, and a loop that keeps re-ending a re-issued command is worse than
@@ -105,10 +108,18 @@ export function supervisorEnabled(env: NodeJS.ProcessEnv = process.env): boolean
   return env.PI_WEB_SUPERVISOR !== "0" && env.PI_WEB_SUPERVISOR !== "false";
 }
 
+/**
+ * The evaluator escalation budget: `PI_WEB_SUPERVISOR_MAX_ATTEMPTS` is the operator's kill switch, the
+ * number saved in Settings › Pi Supervisor is the reader's, and the default is the shipped one. A
+ * conversation whose model is served by a local model server is exempt from the budget in
+ * `runSupervisorEvaluator`, so this answers the budget for the conversations it applies to.
+ */
 export function supervisorMaxAttempts(env: NodeJS.ProcessEnv = process.env): number {
   const value = Number(env.PI_WEB_SUPERVISOR_MAX_ATTEMPTS);
-  return Number.isInteger(value) && value > 0 && value <= 20
-    ? value
+  if (Number.isInteger(value) && value > 0 && value <= MAX_ATTEMPTS_SETTING) return value;
+  const saved = getSupervisorLimitsSync().maxAttempts;
+  return Number.isInteger(saved) && saved > 0 && saved <= MAX_ATTEMPTS_SETTING
+    ? saved
     : DEFAULT_SUPERVISOR_MAX_ATTEMPTS;
 }
 
@@ -440,6 +451,14 @@ export interface SupervisorHost {
    */
   abort?: (reason: string) => void | Promise<void>;
   /**
+   * Whether **this conversation's** model is served by a model server the operator runs (loopback,
+   * private/Tailscale, a known local server). Granted by the wiring in `lib/rpc-manager.ts` from the
+   * session's own model endpoint, and never assumed: a host that omits it is treated as remote, so the
+   * evaluator escalation budget applies. A local server spends minutes on one evaluator inspection, so
+   * the budget is exempt there — see `isLocalProviderModel`.
+   */
+  isLocalModel?: () => boolean;
+  /**
    * Stop **this conversation's background task**, by the exact id the trigger named.
    *
    * This is the other half of a work threshold. A silent task leaves the worker with no run of its own — it
@@ -683,6 +702,14 @@ export interface SupervisorEnv {
 export type SupervisorEnvOverrides = Partial<SupervisorEnv>;
 
 export const SUPERVISION_FOLLOW_UP_DELAY_MS = 30_000;
+/**
+ * How long a stalled run whose evaluation produced no verdict waits before the evaluator is asked again.
+ * The stall notice fires once per run, so without this a single timed-out or unread evaluation leaves a
+ * hung run unsupervised for the rest of its life (measured: a model request silent for 3h12m, the
+ * evaluator's BLOCKED verdict written and never read). The retry is bounded by the same escalation limit
+ * as every other evaluation, so a conversation whose evaluator never answers is asked finitely often.
+ */
+export const STALL_EVALUATION_RETRY_MS = 60_000;
 /** A check owed to a conversation whose work never settles is nobody's business after half an hour. */
 export const SUPERVISION_MAX_WAIT_MS = 30 * 60_000;
 /**
@@ -775,6 +802,8 @@ interface SupervisionEntry {
   /** Prevent a quiet event and a retry timer from sending the same follow-up concurrently. */
   followUpSending: boolean;
   blockedTimer: SupervisorTimer | null;
+  /** A stalled evaluation that produced no verdict re-asks the evaluator on this timer. */
+  stallRetryTimer: SupervisorTimer | null;
   blockedAt: number | null;
   /** Prevent overlapping evaluator sessions for one worker. */
   evaluatorRunning: boolean;
@@ -902,6 +931,7 @@ function supervise(host: SupervisorHost): SupervisionEntry {
     // Hot reload can carry entries created by the previous module shape.
     existing.learningBatchIds ??= [];
     existing.blockedTimer ??= null;
+    existing.stallRetryTimer ??= null;
     existing.workWaitTimer ??= null;
     existing.followUpSending ??= false;
     existing.blockedAt ??= null;
@@ -929,7 +959,7 @@ function supervise(host: SupervisorHost): SupervisionEntry {
     existing.reviveInFlight = false;
     return existing;
   }
-  const entry: SupervisionEntry = { host, learningBatchIds: [], owed: null, timer: null, workWaitTimer: null, followUpSending: false, blockedTimer: null, blockedAt: null, evaluatorRunning: false, blockedGeneration: 0, evaluationGeneration: 0, pendingEvaluations: [], evaluatorAttempts: 0, supervisorAborts: 0, workStops: 0, pendingContinuation: null, closing: false, backgroundTaskWatch: null, backgroundTaskReadSequence: 0, subagentWatch: null, subagentWatches: new Map(), runEnds: 0, continuationTimer: null };
+  const entry: SupervisionEntry = { host, learningBatchIds: [], owed: null, timer: null, workWaitTimer: null, followUpSending: false, blockedTimer: null, stallRetryTimer: null, blockedAt: null, evaluatorRunning: false, blockedGeneration: 0, evaluationGeneration: 0, pendingEvaluations: [], evaluatorAttempts: 0, supervisorAborts: 0, workStops: 0, pendingContinuation: null, closing: false, backgroundTaskWatch: null, backgroundTaskReadSequence: 0, subagentWatch: null, subagentWatches: new Map(), runEnds: 0, continuationTimer: null };
   store.sessions.set(host.sessionId, entry);
   while (store.sessions.size > MAX_SUPERVISED_SESSIONS) {
     const oldest = store.sessions.keys().next().value as string | undefined;
@@ -1014,6 +1044,12 @@ function canSend(host: SupervisorHost): boolean {
  * with no `canAbort` at all is a conversation the wiring has not armed (a chat, a side chat, a subagent
  * run, a test host), and the coordinator never stops it.
  */
+/** The local-model exemption, read defensively: no capability, a throwing host, a chat with no model — all remote. */
+function isLocalModelHost(host: SupervisorHost): boolean {
+  if (!host.isLocalModel) return false;
+  try { return host.isLocalModel() === true; } catch { return false; }
+}
+
 function canAbort(host: SupervisorHost): boolean {
   if (!host.canAbort || !host.abort) return false;
   try {
@@ -1061,6 +1097,29 @@ function cancelBlockedWait(entry: SupervisionEntry): void {
   entry.blockedAt = null;
 }
 
+function cancelStallRetry(entry: SupervisionEntry): void {
+  entry.stallRetryTimer?.cancel();
+  entry.stallRetryTimer = null;
+}
+
+/**
+ * Re-ask the evaluator about a stalled run whose evaluation produced no verdict. The stall notice is a
+ * one-shot per run, so this timer is the only path that can escalate the same silence again; without it a
+ * timed-out inspection (or a verdict written just past the wait) strands the run until the reader presses
+ * Stop. Bounded by `evaluatorAttempts` inside `runSupervisorEvaluator`, like every escalation.
+ */
+function scheduleStallRetry(entry: SupervisionEntry, trigger: SupervisorEvaluationTrigger, env: SupervisorEnv): void {
+  cancelStallRetry(entry);
+  entry.stallRetryTimer = env.schedule(STALL_EVALUATION_RETRY_MS, () => {
+    entry.stallRetryTimer = null;
+    if (!entry.host.isRunning()) return;
+    if (entry.pendingContinuation?.reason === "the evaluator's instruction") return;
+    if (entry.evaluatorRunning) return;
+    env.log(`[supervisor] ${shortSession(entry.host.sessionId)}: re-asking the evaluator about the stalled run (the previous evaluation produced no verdict).`);
+    runSupervisorEvaluator(entry, trigger, env);
+  });
+}
+
 export function noteSupervisedUserInput(sessionId: string): void {
   const entry = supervisionStore().sessions.get(sessionId);
   if (!entry) return;
@@ -1087,6 +1146,7 @@ function finishSupervision(entry: SupervisionEntry, env: SupervisorEnv, reason: 
   cancelFollowUp(entry);
   cancelWorkWait(entry);
   cancelBlockedWait(entry);
+  cancelStallRetry(entry);
   cancelWorkWatches(entry);
   entry.evaluationGeneration = (entry.evaluationGeneration ?? 0) + 1;
   entry.pendingEvaluations = [];
@@ -1330,7 +1390,7 @@ export function releaseSupervisedSession(sessionId: string): boolean {
   // supervisor never came out ("the switch is on, the session finished, and nothing was ever asked"). A
   // fired timer against a closed conversation re-arms the owed check (its host cannot take a prompt), and
   // `registerSupervisedHost` is the checkpoint that reclaims what remains.
-  if (entry.blockedTimer || entry.workWaitTimer || entry.evaluatorRunning || entry.pendingContinuation || entry.pendingEvaluations.length
+  if (entry.blockedTimer || entry.stallRetryTimer || entry.workWaitTimer || entry.evaluatorRunning || entry.pendingContinuation || entry.pendingEvaluations.length
     || entry.backgroundTaskWatch?.timer || (entry.subagentWatches?.size ?? 0) > 0 || entry.owed !== null || entry.timer !== null) {
     entry.closing = true;
     return true;
@@ -1351,7 +1411,7 @@ export function releaseSupervisedSession(sessionId: string): boolean {
  */
 function closeClosingEntry(entry: SupervisionEntry): void {
   if (!entry.closing) return;
-  if (entry.pendingContinuation || entry.blockedTimer || entry.workWaitTimer || entry.evaluatorRunning || entry.pendingEvaluations.length
+  if (entry.pendingContinuation || entry.blockedTimer || entry.stallRetryTimer || entry.workWaitTimer || entry.evaluatorRunning || entry.pendingEvaluations.length
     || entry.backgroundTaskWatch?.timer || (entry.subagentWatches?.size ?? 0) > 0 || entry.owed !== null || entry.timer !== null) return;
   entry.closing = false;
   const store = supervisionStore();
@@ -1612,6 +1672,17 @@ function armContinuationExpiry(
     entry.pendingContinuation = null;
     resumeWorkWatchAfterIntervention(entry, env, pending.watchTrigger);
     env.log(`[supervisor] ${shortSession(entry.host.sessionId)}: the continuation the coordinator armed reached its expiry with no conversation able to take it; it is taken back, and the conversation is the reader's.`);
+    // Taking an armed instruction back is the right end for a conversation the reader closed. It is the
+    // wrong end for a conversation that is still hung: an armed instruction is the evaluator's next step
+    // for exactly that hang, and a hung run produces no quiet checkpoint, so dropping the instruction on
+    // the expiry ended the supervision of the one conversation that needed it (measured: an evaluator's
+    // BLOCKED verdict taken back at the 30-minute expiry while the worker sat in a model request for the
+    // rest of the afternoon). Hand the condition back to the evaluator on the retry clock - and only for a conversation that is
+    // still live here: a released wrapper is the conversation the reader took back (`releaseSupervisedSession` keeps the
+    // entry for exactly the length of the armed record, and `closeClosingEntry` must be able to close it).
+    if (pending.watchTrigger?.kind === "stalled" && !entry.closing && entry.host.isRunning()) {
+      scheduleStallRetry(entry, pending.watchTrigger, env);
+    }
     closeClosingEntry(entry);
   });
 }
@@ -2558,11 +2629,21 @@ function runSupervisorEvaluator(
     return;
   }
   const recurringWorkTrigger = trigger.kind === "background_task" || trigger.kind === "subagent_silent";
-  if (!recurringWorkTrigger && entry.evaluatorAttempts >= env.maxAttempts()) {
+  // The escalation budget counts evaluator round-trips, and a round-trip is seconds on a hosted API. On
+  // a model server the operator runs it is minutes (measured: 15m26s and 26m for one inspection of a
+  // 3.9 MB transcript), so the budget is spent by the clock and the supervisor goes silent on a worker
+  // that is still stuck. A conversation served locally is exempt; a hosted one keeps the budget.
+  const budgetApplies = !recurringWorkTrigger && !isLocalModelHost(entry.host);
+  if (budgetApplies && entry.evaluatorAttempts >= env.maxAttempts()) {
     env.log(`[supervisor] ${shortSession(entry.host.sessionId)} reached the evaluator escalation limit (${String(env.maxAttempts())}).`);
     return;
   }
   if (!recurringWorkTrigger) entry.evaluatorAttempts += 1;
+  if (!recurringWorkTrigger && isLocalModelHost(entry.host) && entry.evaluatorAttempts >= env.maxAttempts()) {
+    // Past the budget and still escalating: the log says why, so the runtime log never reads as a loop
+    // that ignores its own limit.
+    env.log(`[supervisor] ${shortSession(entry.host.sessionId)}: the conversation runs on a local model server, so the evaluator escalation limit (${String(env.maxAttempts())}) does not apply — attempt ${String(entry.evaluatorAttempts)}.`);
+  }
   entry.evaluatorRunning = true;
   const evaluationGeneration = entry.evaluationGeneration;
   const host = entry.host;
@@ -2596,8 +2677,12 @@ function runSupervisorEvaluator(
       if (result.kind === "none") {
         // No verdict. The coordinator has nothing to act on and invents nothing: the worker keeps its run,
         // no prompt goes to it, and the reader's question ("the coordinator sent a prompt the evaluator
-        // never wrote") is answered here in the log, with the evaluator's own session beside it.
+        // never wrote") is answered here in the log, with the evaluator's own session beside it. A stalled
+        // run is different from every other trigger in one respect: its notice fires once per run, so a
+        // no-verdict here would otherwise end supervision of a run that is still hung. Re-ask on a timer;
+        // the escalation limit bounds how often.
         env.log(`[supervisor] ${shortSession(host.sessionId)}: the evaluation produced no verdict (${result.reason}); nothing is sent to the worker and nothing is ended.`);
+        if (trigger.kind === "stalled" && target.host.isRunning()) scheduleStallRetry(target, trigger, env);
         return;
       }
       if (result.kind === "continue") {

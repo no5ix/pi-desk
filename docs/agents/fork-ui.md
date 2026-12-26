@@ -1982,8 +1982,34 @@ three rules are it:
   text: all of them are `{ kind: "none" }` — the coordinator sends the worker nothing, ends nothing, and
   prints the absence in the log.
 
-Pinned by `lib/supervisor-evaluator-run.test.mjs`, whose fake session ends its run only when the test says
-so, and by the source markers at the end of `lib/agent-supervisor.test.mjs` (`sendPrompt: (message) =>
+- **The settle wait is a sequence of rounds under one total cap, and an expired armed instruction on a
+  live hung run is handed back to the evaluator.** A local model inspecting a 3.9 MB worker transcript
+  measured 15m26s (`01a2ae2e`) and 26m (`01a2acde`); a single 600 s settle bound abandoned both
+  mid-inspection and answered `{ kind: "none" }`, so the `BLOCKED` verdict each evaluator wrote minutes
+  later — with its own next step for the worker — was never read, while the worker sat in one model request
+  for 3h12m. `awaitSettle` re-arms the settle report while the run is in flight, up to `maxWaitMs` (six
+  rounds), and a round that ends with the run over **reads** the verdict that landed just past the round's
+  bound. The liveness notice is one-shot per run, so a stalled escalation whose evaluation produced no
+  verdict re-asks the evaluator on `STALL_EVALUATION_RETRY_MS` (`scheduleStallRetry`), bounded by the same
+  `evaluatorAttempts` limit as every other escalation, and the expiry of an armed instruction whose
+  conversation is **still running** hands the condition to that retry. A **released** wrapper is the
+  reader's conversation: its expiry takes the armed record back and lets `closeClosingEntry` close the
+  entry, so the retry never pins a conversation the reader left.
+  The budget the retry is bounded by is the reader's own: `DEFAULT_SUPERVISOR_MAX_ATTEMPTS` is
+  38, Settings › Pi Supervisor carries the number (`supervisor.limits.maxAttempts`, one row,
+  written only by `/api/supervisor/limits`), `PI_WEB_SUPERVISOR_MAX_ATTEMPTS` overrides
+  it from the environment, and a conversation whose model endpoint is a model server the operator runs is
+  **exempt** — `isLocalProviderModel` reads the endpoint (loopback, private/Tailscale, a known
+  local server with no endpoint), the grant arrives through `SupervisorHost.isLocalModel` wired in
+  `lib/rpc-manager.ts`, and it is read at each escalation so a model switch changes the rule. One
+  inspection of a large transcript costs a local server minutes, so a budget counted in hosted
+  round-trips is spent by the clock there; a host with no grant is remote and keeps the budget, and the
+  runtime log names the exemption when an escalation goes past the number.
+
+Pinned by `lib/supervisor-evaluator-run.test.mjs` (its slow-inspection cases measure a run that settles
+after one bound and a run that never settles at all), whose fake session ends its run only when the test
+says so, by the stall-retry and armed-instruction-expiry cases in `lib/agent-supervisor.test.mjs`, and by
+the source markers at the end of `lib/agent-supervisor.test.mjs` (`sendPrompt: (message) =>
 judge.send({ type: "prompt", message })`, the arm, and no `steer` in the evaluator's path).
 
 **A stalled run is ended by the coordinator on the evaluator's confirmed blocker, and the instruction

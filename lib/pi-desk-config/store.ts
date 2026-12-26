@@ -23,7 +23,7 @@ export interface PiDeskConfig {
   notifications?: { ntfy?: Record<string, unknown> };
   sessions?: { autoTitle?: boolean };
   terminal?: { shell?: string };
-  supervisor?: { timeouts?: Record<string, unknown>; test?: Record<string, unknown> };
+  supervisor?: { timeouts?: Record<string, unknown>; limits?: Record<string, unknown>; test?: Record<string, unknown> };
   subagents?: { builtInEnabled?: boolean; disabledBuiltIns?: string[]; maxConcurrent?: number };
   autoCompaction?: Record<string, unknown>;
   mcp?: { global?: Record<string, unknown> };
