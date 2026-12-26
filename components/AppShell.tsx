@@ -5022,21 +5022,18 @@ function extensionLanguage(filePath: string, current: string | null | undefined)
   // sidebar does not list (a fresh folder with no sessions yet; added Open
   // Folder roots after every listed row) takes a place the sidebar has no slot
   // for. The native popup the chip shows desktop-side is built from this same
-  // list, so both renderings move together.
+  // This picker must mirror the left sidebar exactly. In particular, folders
+  // opened from the file list are not sidebar projects merely because they are
+  // remembered in addedProjectRoots; only the sidebar's reported roots belong
+  // here. Keep the sidebar's order, while preserving the current project's slot.
+  // The native popup and web menu both consume this same list.
   const composerProjectOptions = useMemo(
     () => orderProjectMenuRoots({
       identityRoot: composerProjectIdentity.projectRoot,
       sidebarRoots: availableProjectRoots,
-      merged: mergeProjectRoots(
-        composerProjectIdentity.projectRoot ? [composerProjectIdentity.projectRoot] : [],
-        availableProjectRoots,
-        filterAddedProjectRoots(addedProjectRoots, [
-          ...(composerProjectIdentity.projectRoot ? [composerProjectIdentity.projectRoot] : []),
-          ...availableProjectRoots,
-        ]),
-      ),
+      merged: availableProjectRoots,
     }),
-    [composerProjectIdentity.projectRoot, addedProjectRoots, availableProjectRoots],
+    [composerProjectIdentity.projectRoot, availableProjectRoots],
   );
   // The composer's project picker lists PROJECT ROOTS while the fresh composer
   // stands on a checkout — the primary folder, or the worktree this browser
