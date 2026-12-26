@@ -85,7 +85,7 @@ export function createOlderPageLock(now: () => number = () => Date.now()): Older
       // reading with the reading the hold was stamped with, and mixing `performance.now` (the
       // module default) with the caller's `Date.now` would make every hold look ancient.
       const at = options?.now ?? now();
-      if (current && !(options?.force && at - current.at >= OLDER_PAGE_LOCK_STALE_MS)) {
+      if (current && at - current.at < OLDER_PAGE_LOCK_STALE_MS) {
         // A force ask over a *fresh* hold is two asks for the same cursor: the first one is
         // still in flight, and a second prepend of the same page is a duplicated transcript.
         return null;
@@ -104,7 +104,7 @@ export function createOlderPageLock(now: () => number = () => Date.now()): Older
     isBusy(options) {
       if (!current) return false;
       const at = options?.now ?? now();
-      return !(options?.force && at - current.at >= OLDER_PAGE_LOCK_STALE_MS);
+      return at - current.at < OLDER_PAGE_LOCK_STALE_MS;
     },
     invalidate() {
       current = null;
@@ -201,9 +201,12 @@ export function planOlderAsk(state: OlderAskState): OlderAskDecision {
   const loadedWindowFull = state.loadedCount === undefined || state.loadedCount >= cap;
   if (state.visibleCount >= cap && state.hiddenRows === 0 && loadedWindowFull) return { action: "done" };
 
-  const budget = state.noProgressBudget ?? OLDER_PAGE_NO_PROGRESS_AUTO_ASKS;
-  if (!force && (state.noProgress ?? 0) >= budget) return { action: "throttled" };
-  if (!force && state.latch?.token === state.cursor && state.now - state.latch.at < OLDER_PAGE_RETRY_MS) {
+  // A failed/empty page must remain retryable without requiring the reader to click. Use
+  // bounded exponential backoff instead of permanently disabling automatic asks after a
+  // small number of transient failures. The sentinel may stay visible while the reader is
+  // parked at the top, so the cooldown is also the loop's rate limit.
+  const retryMs = OLDER_PAGE_RETRY_MS * (2 ** Math.min(Math.max(state.noProgress ?? 0, 0), 3));
+  if (!force && state.latch?.token === state.cursor && state.now - state.latch.at < retryMs) {
     return { action: "throttled" };
   }
   return { action: "fetch", cursor: state.cursor };
