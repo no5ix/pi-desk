@@ -2101,6 +2101,11 @@ export class BackgroundTaskRegistry {
     admission: TaskAdmission,
   ): Promise<BgTask> {
     this.assertTaskAdmissionOpen('a delegate task', admission);
+    const command = ['pi', ...request.argv].map(shellQuote).join(' ');
+    // The prepared argv is fixed before registry admission; apply the same host
+    // Sentinel gate as shell tasks before creating artifacts or spawning Pi.
+    await this.beforeSpawn?.(command, ctx.cwd, admission.controller.signal);
+    this.assertTaskAdmissionOpen('a delegate task', admission);
     const launch = resolvePiLaunch({ platform: this.platform });
     assertWindowsCommandLineWithinLimit(launch, request.argv, this.platform, 'bg-delegate');
 
@@ -2114,7 +2119,7 @@ export class BackgroundTaskRegistry {
     const task: BgTask = {
       id,
       name: normalizeTaskName(request.name) ?? 'Delegate task',
-      command: ['pi', ...request.argv].map(shellQuote).join(' '),
+      command,
       status: 'running',
       outputPath,
       outputAbsPath,
@@ -2279,6 +2284,11 @@ export class BackgroundTaskRegistry {
     const attributionExtensionPath =
       request.provider === 'anthropic' ? resolveAnthropicAttributionExtensionPath() : undefined;
     const argv = attested.buildAttestedPiArgv(request, attributionExtensionPath);
+    const command = argv.map(shellQuote).join(' ');
+    // Attested Pi is also a background child process: policy preflight must run
+    // before its task artifacts are created, not only for shell-based bg_run.
+    await this.beforeSpawn?.(command, ctx.cwd, admission.controller.signal);
+    this.assertTaskAdmissionOpen('an attested Pi task', admission);
     const attestedPiLaunch = resolvePiLaunch({ platform: this.platform });
     assertWindowsCommandLineWithinLimit(
       attestedPiLaunch,
@@ -2319,7 +2329,7 @@ export class BackgroundTaskRegistry {
     const task: BgTask = {
       id,
       name: normalizeTaskName(request.name) ?? 'Attested Pi task',
-      command: argv.map(shellQuote).join(' '),
+      command,
       status: 'running',
       outputPath: paths.outputPath,
       outputAbsPath: paths.outputAbsPath,
