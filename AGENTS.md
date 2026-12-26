@@ -129,6 +129,16 @@ Typecheck: `node_modules/.bin/tsc --noEmit` · Lint: `npm run lint`
   running keeps working, which makes it look like a repo bug. `scripts/prepare-desktop.mjs`
   deletes both `__NEXT_PRIVATE_*` vars for this exact reason; do the same (or run from a
   normal terminal) before any `next build` / `npm run test:e2e`.
+- **A `next build` that runs while a `git merge`/`checkout` rewrites the working tree dies in
+  webpack with `TypeError: Cannot read properties of undefined (reading 'length')` at
+  `WasmHash._updateWithBuffer`.** Measured on `test-merge/test-merge-pi-desk-main`: the build died at 34s of
+  "Creating an optimized production build" on a mid-merge branch (16 files unstaged, 93 staged; merge commit
+  `552a616` landed right after). The stack is webpack's fs-snapshot aggregation (`FileSystemInfo`/ContextTsh
+  `_resolveContextTsh` tail callback) feeding a fileinfo with `hash: undefined` into the wasm md4 hash, the
+  upstream defect class of webpack #21636 / #17372, and it fires when a scanned file is replaced under the
+  build. The merged tree is sound: `npm run build` passed cold (`.next/cache/webpack` created fresh), passed
+  warm (cache rehydration) and passed in the isolated `.next-desktop` dir. Never chase a repo bug for this
+  stack: finish the merge, delete `.next/cache/webpack` if the crash left a partial cache, re-run.
 - **The Pi desktop app's shell exports the model provider's environment**
   (`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`,
   `ANTHROPIC_DEFAULT_*_MODEL`, `PI_MODEL`, `PI_PROVIDER`, …). A test that assumes
