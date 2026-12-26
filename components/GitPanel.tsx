@@ -360,6 +360,8 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
   >(null);
   const [repos, setRepos] = useState<GitRepoList | null>(null);
   const [reposOpen, setReposOpen] = useState(false);
+  const [repoMenuPortalReady, setRepoMenuPortalReady] = useState(false);
+  useEffect(() => setRepoMenuPortalReady(true), []);
   /**
    * The project submenu (2026-01, by request).
    *
@@ -979,7 +981,7 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
               <path d="m7 10 5 5 5-5" />
             </svg>
           </button>
-          {reposOpen && typeof document !== "undefined" ? createPortal(
+          {reposOpen && repoMenuPortalReady && typeof document !== "undefined" ? createPortal(
             <div
               ref={repoMenuRef}
               className="native-popover app-menu git-repo-menu"
