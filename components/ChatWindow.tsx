@@ -2943,9 +2943,6 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
                 </>
               );
             })()}
-            {pendingSendLater.map((task) => (
-              <SendLaterPendingCard key={task.id} task={task} locale={locale} onEdit={editScheduledPrompt} />
-            ))}
             <StreamingReply
               streamingStore={streamingStore}
               toolResults={toolResultsMap}
@@ -3206,6 +3203,24 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
                   : undefined}
               />
             </div>
+          </div>
+        </ComposerPrepareRow>
+        {/* A Send Later prompt this conversation is waiting for is a sticky band row above
+            the composer, not a transcript row. A waiting prompt sat at the end of the
+            conversation and the live turn's streaming rows - the timestamp row, the thinking
+            block - appended below it, so the prompt the reader is waiting on slid up the screen
+            and away from the composer it waits above. The band is what the tail spacer
+            measures, so a row joining or leaving it moves no transcript pixel, and the card
+            stays put until the task is processed: delivered into this conversation, cancelled
+            here, or cancelled on the Scheduled page. The fold is the composer tray's own curve
+            (components/ComposerPrepareRow.tsx), the same one the outbox row opens on. */}
+        <ComposerPrepareRow open={pendingSendLater.length > 0} className="chat-send-later-prepare">
+          <div className="chat-send-later-dock">
+            {pendingSendLater.map((task) => (
+              <div key={task.id} className="chat-send-later-dock-row">
+                <SendLaterPendingCard task={task} locale={locale} onEdit={editScheduledPrompt} />
+              </div>
+            ))}
           </div>
         </ComposerPrepareRow>
         {/* The composer's dock: the conversation's own card, at the bottom of the panel. It is

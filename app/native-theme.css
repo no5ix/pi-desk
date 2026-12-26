@@ -15250,13 +15250,15 @@ html.native-desktop :is(
  * the pill above the card says the prompt is scheduled, and a dashed card made the words look
  * like a draft the composer had not finished writing. */
 
-/* The waiting prompt inside the conversation it belongs to: the composer's own pill and ×,
+/* The waiting prompt, sticky in the band above the composer: the composer's own pill and ×,
  * above the prompt's words in a bubble wearing the dashed edge of a send that has not landed. The
  * row is read off the scheduled task, so it ends the moment the task does — cancelled here,
  * cancelled on the Scheduled page, or delivered into this conversation as a normal prompt.
- * The bubble keeps the prompt row's measure (`min(78%, 660px)`, MessageView) and the reader's
- * side. The pill is the moment's own button: pressing it opens the field that moves the wait, and
- * this row opens no composer menu. */
+ * It is a band row, never a transcript row: a live turn's streaming rows (the timestamp row, the
+ * thinking block) append below a transcript row and push the waiting prompt up the screen, away
+ * from the composer it must wait above. The bubble keeps the prompt row's measure
+ * (`min(78%, 660px)`, MessageView) and the reader's side. The pill is the moment's own button:
+ * pressing it opens the field that moves the wait, and this row opens no composer menu. */
 .send-later-pending {
   display: flex;
   flex-direction: column;
@@ -15264,10 +15266,11 @@ html.native-desktop :is(
   gap: 6px;
   min-width: 0;
   max-width: min(78%, 660px);
-  margin: 4px 0 18px auto;
+  margin: 0;
 }
 .send-later-pending-row {
-  /* The row's band owns the composer's own margin; this row is not on that band. */
+  /* The pill sits above the prompt's bubble; the card's own gap spaces them, and the dock row
+     carries the meeting with the composer card. */
   margin-bottom: 0;
 }
 /* The pill on the waiting row is a control exactly as the composer's is: pressing it opens the
@@ -15308,6 +15311,29 @@ html.native-desktop :is(
 .send-later-pending-error {
   font-size: var(--fs-caption);
   color: var(--danger);
+}
+/* The band row that keeps the waiting Send Later prompts above the composer: the composer's
+   centred column with the band's inline inset, so the card is one column with the composer's
+   own card, the Task Progress band and the live Edited files band. The band spans the column
+   and keeps the pointer off the margins beside the card, exactly as `.chat-live-files` does;
+   a wheel in the margin scrolls the chat. */
+.chat-send-later-dock {
+  width: 100%;
+  padding: 0 var(--composer-band-inline-padding, 16px) 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  pointer-events: none;
+}
+.chat-send-later-dock-row {
+  pointer-events: auto;
+  width: 100%;
+  max-width: var(--chat-content-max-width, 820px);
+  margin: 0 auto;
+  display: flex;
+  justify-content: flex-end;
+  min-width: 0;
 }
 
 .composer-stop-button {
@@ -22479,20 +22505,6 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   letter-spacing: 0.04em;
 }
 
-/* The switcher's second group: this checkout's worktrees above, the app's projects
-   below. Both are rows of plain names, so without a rule between them the menu reads
-   as one long list and the label says nothing — the separator is the app's hairline
-   token, the way every other menu group break in the app is drawn. */
-.git-repo-menu-section {
-  margin-top: 6px;
-  padding: 6px 8px 4px;
-  border-top: var(--hairline) solid var(--separator);
-  color: var(--text-muted);
-  font-size: var(--fs-micro);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
-
 .git-repo-row {
   display: flex;
   align-items: center;
@@ -22554,6 +22566,58 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
 
 .git-repo-empty {
   color: var(--text-dim);
+}
+
+/* The first level's project row (2026-01, by request): the composer hub's row
+   design (components/ComposerPlusMenu.tsx) — the .composer-plus-row-icon glyph,
+   the project's name, and a chevron pointing at the side its checkout list
+   slides out on. The geometry is the hub row's, not the checkout rows' 30px
+   indent, and the scoped menu-row padding rule above outranks a bare class, so
+   this override is scoped the same way. */
+.app-menu.git-repo-menu .git-repo-row.git-repo-project-row {
+  gap: 8px;
+  min-height: 38px;
+  padding: 0 8px;
+}
+.git-repo-project-row.is-open {
+  background: var(--bg-hover);
+}
+.git-repo-row-chevron {
+  flex: 0 0 auto;
+  color: var(--text-dim);
+}
+.git-repo-project-row:hover .git-repo-row-chevron,
+.git-repo-project-row.is-open .git-repo-row-chevron {
+  color: var(--text-muted);
+}
+
+/* The project's submenu: the switcher's own surface, hung to the main menu's
+   left — its right edge on the menu's left edge, so the checkout list slides
+   out of the menu leftward. The slide is the composer hub's entering trick
+   (.composer-plus-page.is-sub.is-entering): the first frame carries the starting
+   offset with the transition off, and the class drop carries the menu in. The
+   rows keep the checkout rows' indent — the scoped padding of the menu reaches
+   them through the menu's own classes — and a project's worktrees sit under the
+   project's name exactly as the checkout list sat under the REPOSITORY heading. */
+.git-repo-submenu {
+  transform: translateX(0);
+  opacity: 1;
+  transform-origin: right center;
+  transition: transform var(--dur-base) var(--ease-native), opacity var(--dur-base) var(--ease-native);
+}
+.git-repo-submenu.is-entering {
+  transform: translateX(16px);
+  opacity: 0;
+  transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .git-repo-submenu {
+    transition: none;
+  }
+  .git-repo-submenu.is-entering {
+    transform: none;
+    opacity: 1;
+  }
 }
 
 /* The panel's tab rows are the file header's `Source / Preview / Diff / Edit` strip, in
