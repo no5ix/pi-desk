@@ -7286,49 +7286,48 @@ export async function startRpcSession(
       : resolveBackgroundTasksExtension(process.env, sessionCwd);
     const strictSandboxRequired = permissionSettings.mode === SANDBOX_MODE_STRICT;
     // Never let a strict-mode session fall back to the package's ordinary host
-    // spawn when its owning Seatbelt executor could not be established (for
-    // example, invalid subagent ownership metadata or an unavailable launcher).
-    const backgroundTasksSandboxUnavailable = strictSandboxRequired && !sessionSandbox;
+    // spawn when its owning Seatbelt executor could not be established.
+    let backgroundTasksSandboxUnavailable = strictSandboxRequired && !sessionSandbox;
+    let sessionScopedBackgroundTasks: InlineExtension | null = null;
+    if (sessionSandbox && backgroundTasksSource.entryPath && !backgroundTasksSandboxUnavailable) {
+      try {
+        // Establish the executor before exposing any background-task extension.
+        await sessionSandbox.registry.ensureSession(sessionSandbox.ownerSessionId);
+        sessionScopedBackgroundTasks = createSessionScopedBackgroundTasksExtension(
+          backgroundTasksSource.entryPath,
+          sessionSandbox.ownerSessionId,
+          async (command, cwd, signal) => {
+            const analysis = analyzeBashCommand({
+              command,
+              cwd,
+              workspaceRoots: sessionSandbox.registry.getSessionWritableRoots(sessionSandbox.ownerSessionId),
+            });
+            if (!analysis.requiresSentinel) return;
+            const verdict = await requestSentinelPermission(sessionSandbox.ownerSessionId, {
+              command,
+              cwd,
+              analysis,
+              signal,
+              executionBoundary: "session-sandboxed-background",
+            });
+            if (verdict.decision !== "approve") {
+              throw new Error(verdict.reason || "Sentinel denied this background command; nothing was executed.");
+            }
+          },
+        );
+      } catch (error) {
+        // A failed executor must disable this extension completely. Loading the
+        // path-based package after this failure would silently use its host spawn.
+        backgroundTasksSandboxUnavailable = strictSandboxRequired;
+        sessionScopedBackgroundTasks = null;
+        console.warn("pi-desk: session sandbox executor unavailable; background tasks disabled:", String(error));
+      }
+    }
     const backgroundTasksAvailable = Boolean(backgroundTasksSource.entryPath) && !backgroundTasksSandboxUnavailable;
     const backgroundTasksEventBus = backgroundTasksAvailable ? createEventBus() : undefined;
     const backgroundTasksOptions = backgroundTasksSandboxUnavailable
       ? {}
       : backgroundTasksLoaderOptions(backgroundTasksSource);
-    // Strict per-session sandbox: the bundled task extension loads inline with
-    // its spawn bound to the OWNING worker session's executor capability, so a
-    // task child of session A runs under session A's Seatbelt profile (it
-    // cannot write into session B's worktree, and the task inherits the profile
-    // into its whole process tree). The executor is started eagerly here
-    // because the spawn callback needs the capability synchronously; a session
-    // without background tasks keeps the normal lazy launch.
-    const sessionScopedBackgroundTasks = sessionSandbox && backgroundTasksAvailable
-      ? await (async () => {
-          try {
-            await sessionSandbox.registry.ensureSession(sessionSandbox.ownerSessionId);
-          } catch (error) {
-            // Fail closed at the task boundary: the extension's spawn throws a
-            // clear "executor is not ready" error; the session itself starts.
-            console.warn("pi-desk: session sandbox executor start failed:", String(error));
-            return null;
-          }
-          return createSessionScopedBackgroundTasksExtension(
-            backgroundTasksSource.entryPath!,
-            sessionSandbox.ownerSessionId,
-            async (command, cwd, signal) => {
-              const analysis = analyzeBashCommand({
-                command,
-                cwd,
-                workspaceRoots: sessionSandbox.registry.getSessionWritableRoots(sessionSandbox.ownerSessionId),
-              });
-              if (!analysis.requiresSentinel) return;
-              const verdict = await requestSentinelPermission(sessionSandbox.ownerSessionId, { command, cwd, analysis, signal, executionBoundary: "session-sandboxed-background" });
-              if (verdict.decision !== "approve") {
-                throw new Error(verdict.reason || "Sentinel denied this background command; nothing was executed.");
-              }
-            },
-          );
-        })()
-      : null;
     const services = await createAgentSessionServices({
       cwd: sessionCwd,
       agentDir,
