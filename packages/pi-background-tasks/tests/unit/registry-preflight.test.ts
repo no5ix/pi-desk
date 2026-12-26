@@ -8,13 +8,14 @@ import { BackgroundTaskRegistry } from '../../src/core/registry.js';
 test('delegate child Sentinel preflight runs before task artifacts or process creation', async () => {
   const runtimeRoot = await mkdtemp(join(tmpdir(), 'pi-bg-delegate-preflight-'));
   const workspace = await mkdtemp(join(tmpdir(), 'pi-bg-delegate-workspace-'));
-  const calls: Array<{ command: string; cwd: string; signal?: AbortSignal }> = [];
+  const calls: Array<{ command: string; cwd: string; signal?: AbortSignal; env?: NodeJS.ProcessEnv }> = [];
+  const childEnv = { ...process.env, GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "core.hooksPath" };
   let spawnCalls = 0;
   const registry = new BackgroundTaskRegistry({
     runtimeDirRoot: runtimeRoot,
     sendCompletionNotification: () => {},
-    beforeSpawn: async (command, cwd, signal) => {
-      calls.push({ command, cwd, signal });
+    beforeSpawn: async (command, cwd, signal, env) => {
+      calls.push({ command, cwd, signal, env });
       throw new Error('Sentinel denied delegate launch');
     },
     spawn: (() => {
@@ -31,7 +32,7 @@ test('delegate child Sentinel preflight runs before task artifacts or process cr
     name: 'Read-only delegate',
     argv: ['--mode', 'text', '--print'],
     stdinBytes: Buffer.from('seed'),
-    env: process.env,
+    env: childEnv,
     facts: { taskId: 'd' + 'a'.repeat(32) },
     notifyOnCompletion: true,
     triggerOnCompletion: false,
@@ -46,6 +47,8 @@ test('delegate child Sentinel preflight runs before task artifacts or process cr
     assert.equal(calls[0].command, 'pi --mode text --print');
     assert.equal(calls[0].cwd, workspace);
     assert.ok(calls[0].signal instanceof AbortSignal);
+    assert.equal(calls[0].env, childEnv, "Sentinel preflight must receive the exact child environment");
+    assert.equal(calls[0].env?.GIT_CONFIG_COUNT, "1");
     assert.equal(spawnCalls, 0);
     assert.deepEqual(await readdir(runtimeRoot), [], 'preflight denial creates no task artifacts');
   } finally {
