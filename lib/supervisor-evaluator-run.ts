@@ -76,6 +76,16 @@ export interface SupervisorEvaluatorRunDeps {
 
 /** A local model took 2m32s for one inspection; the bound is generous, and it is a bound. */
 export const DEFAULT_SUPERVISOR_EVALUATOR_RUN_TIMEOUT_MS = 10 * 60_000;
+const MAX_TIMER_DELAY_MS = 2_147_483_647;
+
+function resolveTimerDelay(value: number | undefined, fallback: number): number {
+  return typeof value === "number"
+    && Number.isSafeInteger(value)
+    && value > 0
+    && value <= MAX_TIMER_DELAY_MS
+    ? value
+    : fallback;
+}
 
 function reason(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -168,12 +178,8 @@ export async function runSupervisorEvaluationTurn(
   deps: SupervisorEvaluatorRunDeps,
 ): Promise<SupervisorEvaluationResult> {
   const log = deps.log ?? (() => undefined);
-  const timeoutMs = deps.timeoutMs && deps.timeoutMs > 0
-    ? deps.timeoutMs
-    : DEFAULT_SUPERVISOR_EVALUATOR_RUN_TIMEOUT_MS;
-  const maxWaitMs = deps.maxWaitMs && deps.maxWaitMs > 0
-    ? deps.maxWaitMs
-    : timeoutMs * 6;
+  const timeoutMs = resolveTimerDelay(deps.timeoutMs, DEFAULT_SUPERVISOR_EVALUATOR_RUN_TIMEOUT_MS);
+  const maxWaitMs = resolveTimerDelay(deps.maxWaitMs, Math.min(MAX_TIMER_DELAY_MS, timeoutMs * 6));
 
   // 1. A run in flight belongs to an earlier escalation, and its answer is not this one's.
   if (session.isRunning()) {
