@@ -25,7 +25,6 @@ function renderNode(node, { open = false, parentHidden } = {}) {
     highlightedPaths: new Set(),
     gitStatusByPath: new Map(),
     changedDirectoryPaths: new Set(),
-    showHidden: true,
     parentHidden,
     t,
   }));
@@ -47,10 +46,10 @@ test("an entry Git ignores is dimmed and says why", () => {
   assert.match(html, /title="\/repo\/debug\.log\nIgnored by Git"/);
 });
 
-test("an entry the fallback name list hides names that reason", () => {
-  const html = renderNode(file("node_modules", { isDir: true, loaded: false, children: [], hidden: "excluded" }));
-  assert.match(html, /data-hidden-reason="excluded"/);
-  assert.match(html, /Hidden by default/);
+test("generated folder names outside Git are ordinary rows", () => {
+  const html = renderNode(file("node_modules", { isDir: true, loaded: false, children: [] }));
+  assert.doesNotMatch(html, /data-hidden-reason/);
+  assert.match(html, /opacity:1/);
 });
 
 test("entries inside a hidden directory inherit its reason", () => {
