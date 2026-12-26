@@ -226,6 +226,7 @@ export function buildSessionViewPayload(
         deferToolResultImages: params.deferMedia,
         tail: params.tail,
         excludeLeaf: Boolean(params.before),
+        branchLeafId: params.leafId ?? leafId,
         wholeTurns: params.wholeTurns,
         sessionId: identity.sessionId,
         payloadLimitBytes: resolveSessionPageToolResultBytes(process.env.PI_WEB_MAX_EVENT_PAYLOAD_BYTES),
