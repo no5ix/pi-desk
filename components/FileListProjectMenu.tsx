@@ -16,9 +16,7 @@ import { fetchGitRepos, type GitRepoList } from "./git/git-api";
 import { ProjectFolderIcon, WorktreeIcon } from "./GitIcons";
 
 /**
- * One read per folder, shared: the worktree submenus and the external-folder
- * probe ask the same question of the same folders, and a repeat opening of the
- * menu is answered from here, not from the network. A refused read is dropped,
+ * One read per folder, shared by the worktree submenus. A refused read is dropped,
  * so the next opening tries the folder again.
  */
 const repoCache = new Map<string, Promise<GitRepoList>>();
