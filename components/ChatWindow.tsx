@@ -938,8 +938,8 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
   // rest of the open conversation; the only release lived in the session-switch block. The lock
   // is owned, so a settlement can never free a right it does not own, and a click can take the
   // row back once the hold is older than the request's own retry budget.
-  const olderPageLockRef = useRef<OlderPageLock | null>(null);
-  if (!olderPageLockRef.current) olderPageLockRef.current = createOlderPageLock();
+  const historyPageLockRef = useRef<OlderPageLock | null>(null);
+  if (!historyPageLockRef.current) historyPageLockRef.current = createOlderPageLock();
   // The in-flight page's abort, so a session switch and an unmount end it (and its lock) at once.
   const olderPageAbortRef = useRef<AbortController | null>(null);
   // Settles that left the reader exactly where they were. The row stops asking on its own past a
@@ -1003,7 +1003,7 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
     // "fix" a dead row, and it must not be the only one.
     olderPageAbortRef.current?.abort();
     olderPageAbortRef.current = null;
-    olderPageLockRef.current?.invalidate();
+    historyPageLockRef.current?.invalidate();
     olderAskRef.current = null;
     noProgressRef.current = 0;
     lastAskCursorRef.current = null;
@@ -1073,7 +1073,7 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
         return;
       }
 
-      const lock = olderPageLockRef.current;
+      const lock = historyPageLockRef.current;
       // An app-driven navigation takes the row: the reader asked to be taken somewhere, and a
       // scroll ask that owns the row is the one thing that must not block that.
       const token = lock?.claim(sessionId, { force: true, now: Date.now() }) ?? null;
@@ -1161,7 +1161,7 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
       const history = searchHistoryRef.current;
       let found = history.entryIds.includes(searchTarget.entryId);
       if (!found && !sessionBusy && history.hasEarlierMessages && history.historyCursor) {
-        const lock = olderPageLockRef.current;
+        const lock = historyPageLockRef.current;
         const token = lock?.claim(searchTarget.sessionId, { force: true, now: Date.now() }) ?? null;
         // Claimed and released in a `finally`, and the read is bounded: this await used to be a
         // bare fetch with no deadline, so a page queued behind the conversation's SSE streams
@@ -1325,7 +1325,7 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
     const sentinel = sentinelRef.current;
     if (!container || !sentinel) return;
     const force = options?.force === true;
-    const lock = olderPageLockRef.current;
+    const lock = historyPageLockRef.current;
     if (!lock) return;
     const row = sentinel.getBoundingClientRect();
     const box = container.getBoundingClientRect();
@@ -1454,7 +1454,7 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
     if (!sid || !hasLaterMessages || !historyAfterCursor || loadingNewer || sessionBusy || Date.now() < newerRetryUntilRef.current) return;
     // Older and newer requests share one paging right: their state merges into the same
     // bounded window, so concurrent opposite-edge updates could otherwise race retention.
-    const lock = olderPageLockRef.current;
+    const lock = historyPageLockRef.current;
     const owner = lock?.claim(sid);
     if (!owner) return;
     const startedAt = Date.now();
@@ -1561,7 +1561,7 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
   useEffect(() => () => {
     olderPageAbortRef.current?.abort();
     olderPageAbortRef.current = null;
-    olderPageLockRef.current?.invalidate();
+    historyPageLockRef.current?.invalidate();
   }, []);
 
   // Keep the rendered window at least as large as what's loaded, so prepended
@@ -2527,12 +2527,12 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
             loadOlderPage({ force: true });
             return;
           }
-          if (!session?.id || !historyCursor || olderPageLockRef.current?.isBusy() || sessionBusy) return;
+          if (!session?.id || !historyCursor || historyPageLockRef.current?.isBusy() || sessionBusy) return;
           // Share the sentinel's paging lock so search and scroll cannot prepend
           // the same page concurrently. Do not fetch older pages during a run. The release is
           // in a `finally` and the read is bounded, so the find panel's own button — disabled
           // while this promise is pending — can be wedged by a request that never answers.
-          const lock = olderPageLockRef.current;
+          const lock = historyPageLockRef.current;
           const token = lock?.claim(session.id, { force: true, now: Date.now() }) ?? null;
           if (!token) return;
           setLoadingOlder(true);
