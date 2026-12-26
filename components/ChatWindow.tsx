@@ -1392,12 +1392,11 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
     })
       .then((context) => {
         const settled = olderPageOutcome(context, oldestId, { aborted: controller.signal.aborted });
-        // A page that landed rows has answered this cursor. Every other outcome — failed, stale,
-        // aborted, empty, or a page whose cursor did not move — leaves the reader exactly where
-        // they were, so the latch is dropped and the next ask is a real request, not an instant
-        // return. Rows that landed never release it: a cursor that keeps returning rows would
-        // prepend the same page for ever.
-        if (!settled.progress) olderAskRef.current = null;
+        // A page that made no progress stays retryable. Keep its cursor latched with a timestamp:
+        // planOlderAsk applies bounded exponential backoff, then the visible sentinel can retry
+        // automatically. Dropping the latch here made every re-check immediately retry, while
+        // the old no-progress budget eventually disabled automatic pagination altogether.
+        if (!settled.progress) olderAskRef.current = { token: oldestId, at: Date.now() };
         noProgressRef.current = settled.progress ? 0 : noProgressRef.current + 1;
       })
       .finally(() => {
@@ -1414,13 +1413,10 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
     loadContext, messages, scrollContainerRef, sessionIdRef, session?.id, visibleCount,
   ]);
 
-  // A page whose rows the retention policy dropped leaves the cursor exactly where the ask
-  // started: the window was full, so the fetch returned the reader to the row they stand on. The
-  // server's own answer says it moved (its page is older than the cursor it was asked from), so
-  // the settle handler cannot see this outcome on its own. Judged off the cursor the window
-  // publishes *after* the settle, it is a settle with no progress, and it spends the row's small
-  // auto-ask budget — the row stops asking on its own instead of refetching one page every
-  // cooldown for the rest of the session. A click is a force ask and still goes through.
+  // A page whose rows the retention policy dropped leaves the published cursor where the ask
+  // started. Count that as no progress so the next automatic ask uses a longer bounded cooldown;
+  // never turn it into a permanent stop, because the reader must still be able to reach the
+  // beginning of a long transcript by scrolling.
   useEffect(() => {
     const asked = lastAskCursorRef.current;
     if (!asked) return;
