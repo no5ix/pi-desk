@@ -1257,7 +1257,6 @@ export async function GET(
     // visible and are marked for context; outside Git, no generated-name
     // heuristic is applied, so folders such as node_modules and dist are
     // ordinary visible entries.
-    const showHidden = request.nextUrl.searchParams.get("hidden") === "1";
     // Avoid per-entry stat calls for normal files and directories. Symlinks and
     // filesystems without directory type information use the stat fallback.
     const dirents = fs.readdirSync(filePath, { withFileTypes: true });
@@ -1266,7 +1265,6 @@ export async function GET(
       .flatMap((d) => {
         const hidden = hiddenReason(d.name);
         if (hidden === "always") return [];
-        if (hidden === "excluded" && !showHidden) return [];
         const isDir = resolveDirentIsDirectory(d, path.join(filePath, d.name));
         if (isDir === null) return [];
         const entry = { name: d.name, isDir, size: 0, modified: "" };
