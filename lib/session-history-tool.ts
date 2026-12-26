@@ -26,7 +26,14 @@ export function boundedTextItems<T extends { id: string; text: string }>(
     }
     const suffix = " […] [context truncated]";
     if (remaining >= suffix.length) {
-      const includedChars = remaining - suffix.length;
+      let includedChars = remaining - suffix.length;
+      // Offsets are UTF-16 code units (matching String.slice); never split a
+      // surrogate pair at the page boundary.
+      if (includedChars > 0) {
+        const last = item.text.charCodeAt(includedChars - 1);
+        const next = item.text.charCodeAt(includedChars);
+        if (last >= 0xd800 && last <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) includedChars--;
+      }
       result.push({ ...item, text: item.text.slice(0, includedChars) + suffix });
       return {
         items: result,
@@ -59,7 +66,7 @@ export function createSessionHistoryTool(
       known_branch_version: Type.Optional(Type.String({ description: "branch_version returned by the previous call." })),
       after_entry_id: Type.Optional(Type.Union([Type.String(), Type.Null()], { description: "next_cursor.after_entry_id returned by the previous call." })),
       pending_entry_id: Type.Optional(Type.String({ description: "next_cursor.pending_entry_id when continuing a partially returned entry." })),
-      pending_entry_offset: Type.Optional(Type.Integer({ minimum: 0, description: "next_cursor.pending_entry_offset when continuing a partially returned entry." })),
+      pending_entry_offset: Type.Optional(Type.Integer({ minimum: 0, description: "UTF-16 code-unit offset from next_cursor.pending_entry_offset when continuing a partially returned entry." })),
       max_chars: Type.Optional(Type.Integer({ minimum: 256, maximum: 16_000, description: "Maximum combined user-message characters to return. Defaults to 12,000." })),
     }),
     async execute(_toolCallId, params) {
