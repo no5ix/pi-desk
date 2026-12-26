@@ -1391,6 +1391,9 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
       },
     })
       .then((context) => {
+        // A stale request may settle after its lock was reclaimed or invalidated by a
+        // session/branch switch. It must not change the new reader's retry state.
+        if (lock.owner() !== token) return;
         const settled = olderPageOutcome(context, oldestId, { aborted: controller.signal.aborted });
         // A page that made no progress stays retryable. Keep its cursor latched with a timestamp:
         // planOlderAsk applies bounded exponential backoff, then the visible sentinel can retry
@@ -1400,6 +1403,9 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
         noProgressRef.current = settled.progress ? 0 : noProgressRef.current + 1;
       })
       .finally(() => {
+        // A request whose right was reclaimed is a straggler. In particular, it must not clear
+        // the loading state or re-arm the sentinel for the newer request that owns the row now.
+        if (lock.owner() !== token) return;
         lock.release(token);
         if (olderPageAbortRef.current === controller) olderPageAbortRef.current = null;
         setLoadingOlder(false);
