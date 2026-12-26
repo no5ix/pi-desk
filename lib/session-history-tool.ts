@@ -22,8 +22,9 @@ function boundedTextItems<T extends { text: string }>(
       remaining -= item.text.length;
       continue;
     }
-    if (remaining > 80) {
-      result.push({ ...item, text: item.text.slice(0, remaining - 24) + " […] [context truncated]" });
+    const suffix = " […] [context truncated]";
+    if (remaining >= suffix.length) {
+      result.push({ ...item, text: item.text.slice(0, remaining - suffix.length) + suffix });
     }
     return { items: result, truncated: true };
   }
