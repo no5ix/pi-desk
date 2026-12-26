@@ -187,7 +187,7 @@ export function planOlderAsk(state: OlderAskState): OlderAskDecision {
   // bounded exponential backoff instead of permanently disabling automatic asks after a
   // small number of transient failures. The sentinel may stay visible while the reader is
   // parked at the top, so the cooldown is also the loop's rate limit.
-  const retryMs = OLDER_PAGE_RETRY_MS * (2 ** Math.min(Math.max(state.noProgress ?? 0, 0), 3));
+  const retryMs = historyPageRetryDelay(state.noProgress ?? 0);
   if (!force && state.latch?.token === state.cursor && state.now - state.latch.at < retryMs) {
     return { action: "throttled" };
   }
@@ -202,6 +202,11 @@ export function planOlderAsk(state: OlderAskState): OlderAskDecision {
  * moved the cursor is progress and resets the backoff; a page that did not move it remains
  * askable after the cooldown rather than becoming permanently disabled.
  */
+/** Shared bounded retry schedule for both directions of history navigation. */
+export function historyPageRetryDelay(noProgress = 0): number {
+  return OLDER_PAGE_RETRY_MS * (2 ** Math.min(Math.max(noProgress, 0), 3));
+}
+
 export type OlderPageOutcome = "loaded" | "empty" | "stale" | "failed" | "aborted";
 
 export function olderPageOutcome(
