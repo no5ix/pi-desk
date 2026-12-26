@@ -1123,7 +1123,7 @@ function handle(socket, gitSession = null) {
               // a differently named file and execute that copy. Deny reads of
               // regular files whose basename is Git/git-helper shaped as well.
               // vnode-type keeps directories such as ~/.config/git listable.
-              '(deny file-read* (require-all (vnode-type REGULAR-FILE) (regex "^.*/git[^/]*$")))',
+              '(deny file-read* (require-all (vnode-type REGULAR-FILE) (regex "^.*/(?:git|git-[^/.]+|gitk)$")))',
               ...deniedGitExecutables.map((candidate) => "(deny file-read* " + sbplLiteral(candidate) + ")"),
               ...deniedGitExecutables.map((candidate) => "(deny process-exec " + sbplLiteral(candidate) + ")"),
               // This is the sole exception: the immutable shim forwards argv to
@@ -1131,6 +1131,9 @@ function handle(socket, gitSession = null) {
               // and executable, but cannot be replaced or modified by the command.
               "(allow file-read* " + sbplLiteral(gitShimCanonicalPath) + ")",
               "(allow process-exec " + sbplLiteral(gitShimCanonicalPath) + ")",
+              // The Node broker client is a trusted script, not a Git binary;
+              // it must remain readable by the shim's Node interpreter.
+              "(allow file-read* " + sbplLiteral(gitCommandScriptCanonicalPath) + ")",
               "(deny file-write* " + sbplLiteral(gitShimLexicalPath) + ")",
               "(deny file-write* " + sbplLiteral(gitShimCanonicalPath) + ")",
               "",
