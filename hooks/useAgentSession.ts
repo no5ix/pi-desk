@@ -1283,6 +1283,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     setHistorySessionId(isNew ? null : existingSessionId ?? null);
     setHistoryCursor(null);
     setHasEarlierMessages(false);
+    setHistoryAfterCursor(null);
+    setHasLaterMessages(false);
+    historyWindowDirectionRef.current = "newer";
     pendingStreamingResetRef.current = true;
     setAgentRunning(false);
     setBashRunning(false);
@@ -1495,6 +1498,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           setHistorySessionId(sid);
           setHistoryCursor(null);
           setHasEarlierMessages(false);
+          setHistoryAfterCursor(null);
+          setHasLaterMessages(false);
+          historyWindowDirectionRef.current = "newer";
           setError(null);
         }
         deleteSessionViewSnapshot(sid);
