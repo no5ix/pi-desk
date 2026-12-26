@@ -19,7 +19,7 @@
 // The disk paths are untouched: the runtime holds the session, this answers; it does not, the
 // route reads the file, exactly as before.
 
-import { buildSessionContext, getSessionSettings } from "./session-reader.ts";
+import { buildSessionContext, buildSessionContextAfter, getSessionSettings } from "./session-reader.ts";
 import { readSessionContextUsage } from "./session-context-usage.ts";
 import { computeSessionStats } from "./session-stats.ts";
 import { computeSessionTotalActiveMs } from "./session-timing.ts";
@@ -210,7 +210,7 @@ export function buildSessionViewPayload(
     // measured on a live 1,200-entry session, this call answered 0 messages with
     // `oldestEntryId: null, hasMore: false`, and the chat's page erased its loaded window
     // and its paging cursor with that empty answer.
-    payload.noticesContext = attachTranscriptNotices(buildSessionContext(entries as never, params.before ?? params.leafId ?? leafId, {
+    payload.noticesContext = attachTranscriptNotices(params.after\n      ? buildSessionContextAfter(entries as never, params.leafId ?? leafId, params.after, {\n        deferThinking: params.deferThinking,\n        deferToolResultImages: params.deferMedia,\n        tail: params.tail,\n        wholeTurns: params.wholeTurns,\n        sessionId: identity.sessionId,\n        payloadLimitBytes: resolveSessionPageToolResultBytes(process.env.PI_WEB_MAX_EVENT_PAYLOAD_BYTES),\n      })\n      : buildSessionContext(entries as never, params.before ?? params.leafId ?? leafId, {
       deferThinking: params.deferThinking,
       deferToolResultImages: params.deferMedia,
       tail: params.tail,
