@@ -1470,11 +1470,15 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
       loadedCount: messages.length,
       visibleCount,
     });
+    const controller = new AbortController();
+    olderPageAbortRef.current?.abort();
+    olderPageAbortRef.current = controller;
     setLoadingNewer(true);
     let result: Awaited<ReturnType<typeof loadNewerMessages>> = false;
     try {
-      result = await loadNewerMessages({ tail: 200 });
+      result = await loadNewerMessages({ tail: 200, signal: controller.signal });
     } finally {
+      if (lock?.owner() !== owner) return;
       const landed = Boolean(result && typeof result === "object" && "messages" in result && Array.isArray(result.messages) && result.messages.length > 0);
       if (landed) newerNoProgressRef.current = 0;
       else newerNoProgressRef.current += 1;
@@ -1495,6 +1499,7 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
         elapsedMs: Date.now() - startedAt,
       });
       lock?.release(owner);
+      if (olderPageAbortRef.current === controller) olderPageAbortRef.current = null;
       setLoadingNewer(false);
       setOlderSettleSeq((seq) => seq + 1);
     }
