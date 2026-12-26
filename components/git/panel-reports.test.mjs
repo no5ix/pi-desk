@@ -153,7 +153,7 @@ await test("10b. the Projects group is the app's whole project list, with names 
   // nothing else. With a branch column and a worktree tag, the names were cut to
   // four characters to make room for a second column ("pi-…", "auto…").
   const start = gitPanel.indexOf("{projectRows.map((project) => (");
-  const end = gitPanel.indexOf("</button>\n                  ))}", start);
+  const end = gitPanel.indexOf("</button>\n              ))}", start);
   assert.ok(start > 0 && end > start, "the Projects rows are findable in the panel");
   const row = gitPanel.slice(start, end);
   assert.match(row, /className="git-repo-row-name">\{project\.name\}/, "a project row carries its name");

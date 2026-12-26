@@ -22625,6 +22625,38 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   }
 }
 
+/* The file list's `Open Project/Folder` menu (components/FileListProjectMenu.tsx,
+   2026-01, by request). The host is the anchored hook's outside-click owner: a
+   zero-box whose DOM contains every fixed menu of the cascade, so the hook's
+   containment test is DOM containment, not geometry. It must take no pointer
+   itself, and its fixed menus take the pointer back. */
+.file-list-project-menu-host {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+.file-list-project-menu-host > .native-popover {
+  pointer-events: auto;
+}
+
+/* A recent external folder's parent path, trailing in its row: the basename is
+   the row's name on the left, and the tail of the path is the telling part, so
+   the ellipsis eats from the front, not the end. */
+.git-repo-row-parent {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  direction: rtl;
+  color: var(--text-muted);
+  font-size: var(--fs-micro);
+}
+
 /* The panel's tab rows are the file header's `Source / Preview / Diff / Edit` strip, in
    glyphs: the same two plates and the same hover plate, no shadow, the resting weight in
    both states, square corners, and segments as tall as the row that carries them (the

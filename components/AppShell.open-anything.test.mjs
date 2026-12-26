@@ -19,6 +19,7 @@ import { readFileSync, existsSync } from "node:fs";
 // is coming.
 
 const appShell = readFileSync(new URL("./AppShell.tsx", import.meta.url), "utf8");
+const fileListProjectMenu = readFileSync(new URL("./FileListProjectMenu.tsx", import.meta.url), "utf8");
 const fileViewer = readFileSync(new URL("./FileViewer.tsx", import.meta.url), "utf8");
 const desktopNative = readFileSync(new URL("../lib/desktop-native.ts", import.meta.url), "utf8");
 const initialNav = readFileSync(new URL("../lib/initial-navigation.ts", import.meta.url), "utf8");
@@ -33,7 +34,7 @@ function blockIn(source, start, end, label) {
 const block = (start, end, label) => blockIn(appShell, start, end, label);
 
 test("the strip's menu offers a terminal, a file, a folder and a temp file", () => {
-  const items = block("const tabOpenMenuItems = useMemo", "const filesProjectMenuItems = useMemo", "the `+` menu's rows");
+  const items = block("const tabOpenMenuItems = useMemo", "const filesProjectMenuRows = useMemo", "the `+` menu's rows");
   for (const key of ["tabBar.openTerminal", "tabBar.openFile", "tabBar.openFolder", "files.newTempFile"]) {
     assert.match(items, new RegExp(`translate\\("${key}"\\)`), `the menu has ${key}`);
   }
@@ -256,21 +257,39 @@ test("a picked folder becomes the project the file list shows, per platform", ()
 });
 
 test("the file list's row asks for a project, and carries the tree's own switch", () => {
-  const items = block("const filesProjectMenuItems = useMemo", "]);", "the file list's menu");
-  assert.match(items, /translate\("files\.openFolderMenu"\)/, "Open Folder");
-  assert.match(items, /heading: translate\("files\.projectsMenu"\)/, "then the projects, under a caption");
-  assert.match(items, /\.\.\.projectMenuRoots\.map\(\(root\) => \(\{/, "one row per project the app knows");
-  assert.match(items, /label: getProjectDisplayName\(root, projectMenuRoots\)/, "named against the whole merged list, so two worktrees of one repo read apart");
-  assert.match(items, /title: root,/, "and the canonical path is the row's tooltip: the name is never the identity");
-  assert.match(items, /checked: root === panelCwd/, "the folder this panel shows carries the check");
-  assert.match(items, /onSelect: \(\) => void handleSelectKnownProject\(root\)/, "a row validates the folder, then replaces the folder this list shows");
-  const menu = block("filesProjectMenu.mounted && filesProjectMenu.pos", "onClose={filesProjectMenu.close}", "the file list's project menu");
+  // (2026-01, by request) The menu is three parts: 1. the existing Open Folder
+  // row, 2. the recent external folders (the 30 most recent, minus anything
+  // that is an added project's folder or one of its worktrees), 3. the new
+  // GitViewWorktree UI — every added project, its checkouts sliding out to the
+  // left, a worktree press opening that folder in the file list. The rows moved
+  // out of the shell's item list into the menu's own component, so the pins
+  // read the shell's wiring and the component's rows.
+  const rows = block("const filesProjectMenuRows = useMemo", "]);", "the file list's project rows");
+  assert.match(rows, /projectMenuRoots\.map\(\(root\) => \(\{/, "one row per project the app knows");
+  assert.match(rows, /name: getProjectDisplayName\(root, projectMenuRoots\)/, "named against the whole merged list, so two worktrees of one repo read apart");
+  assert.match(rows, /path: root,/, "and the canonical path is the row's identity: the name is never the identity");
+  const menu = block("filesProjectMenu.mounted && filesProjectMenu.pos", "/>", "the file list's project menu");
+  assert.match(menu, /<FileListProjectMenu/, "the menu is the shell's three-part picker component");
+  assert.match(menu, /onOpenFolder=\{\(\) => void handleOpenFolderFromComputer\(\{ newTab: !desktopMode \}\)\}/, "1. the Open Folder row opens a folder from this computer, unchanged");
   assert.match(menu, /maxHeight=\{filesProjectMenu\.maxHeight\}/,
     "the box is capped to the height placement estimated: the app can know dozens of projects, and a list longer than the window scrolls, so every row stays reachable");
-  assert.match(items, /label: translate\("files\.showGenerated"\),\n\s*checked: fileTreeShowGenerated/, "the generated-folders switch rides in the menu, where the tree's own choices live");
+  assert.match(menu, /onPickFolder=\{\(root\) => void handleSelectKnownProject\(root\)\}/, "a picked project, worktree, or recent folder validates, then replaces the folder this list shows");
+  assert.match(menu, /showGenerated=\{fileTreeShowGenerated\}[\s\S]*?onToggleGenerated=\{\(\) => setFileTreeShowGenerated\(\(value\) => !value\)\}/, "the generated-folders switch rides in the menu, where the tree's own choices live");
+
+  assert.match(fileListProjectMenu, /t\("files\.openFolderMenu"\)/, "1. Open Folder");
+  assert.match(fileListProjectMenu, /t\("files\.recentExternalFolders"\)/, "2. the recent external folders");
+  assert.match(fileListProjectMenu, /t\("files\.projectsMenu"\)/, "3. the projects, the new GitViewWorktree UI");
+  assert.match(fileListProjectMenu, /RECENT_EXTERNAL_FOLDER_MAX/, "the recents list is the store's 30, and no longer");
+  assert.match(fileListProjectMenu, /repo\.isMainWorktree && projectRootSet\.has\(repo\.rootPath\)/, "a folder whose repository's primary checkout is an added project is one of its worktrees, and drops out of the recents");
+  assert.match(fileListProjectMenu, /aria-checked=\{repo\.rootPath === panelCwd\}/, "a worktree row carries the check when the file list shows that folder");
+  assert.match(fileListProjectMenu, /aria-checked=\{project\.path === panelCwd\}/, "and so does a project row");
+  assert.match(fileListProjectMenu, /git-repo-submenu/, "the submenus slide out to the left, on the Git switcher's surface");
+
+  assert.match(appShell, /recordRecentExternalFolder\(cwd\);\n\s*adoptProjectFolder\(cwd/, "the desktop's Open Folder pick is recorded as it is adopted");
+  assert.match(appShell, /recordRecentExternalFolder\(picked\.cwd\);\n\s*adoptProjectFolder\(picked\.cwd/, "and so is the app's own folder window's");
 
   // The list itself: active, added (persisted), session-derived — deduped by path.
-  const roots = block("const projectMenuRoots = useMemo", "const filesProjectMenuItems", "the merged project list");
+  const roots = block("const projectMenuRoots = useMemo", "const filesProjectMenuRows", "the merged project list");
   assert.match(roots, /mergeProjectRoots\(\n\s*panelCwd \? \[panelCwd\] : \[\],\n\s*addedProjectRoots,\n\s*availableProjectRoots,/, "the active folder leads, then the folders the user opened, then the projects the sidebar knows");
   assert.match(appShell, /useState<string\[\]>\(\(\) => readAddedProjects\(\)\)/, "the added list is read on the first render, so a restart keeps it");
   assert.match(appShell, /writeAddedProjects\(addedProjectRoots\);/, "and written whenever it changes");
@@ -279,6 +298,6 @@ test("the file list's row asks for a project, and carries the tree's own switch"
   assert.match(toolbar, /translate\("files\.openProjectFolder"\)/, "the eye button became the Open Project/Folder button");
   assert.match(toolbar, /aria-haspopup="menu"/, "it is a menu");
   assert.match(toolbar, /filesProjectMenu\.toggle\(event\.currentTarget\)/, "anchored on the button");
-  assert.match(toolbar, /<AppPopoverMenu[\s\S]*?items=\{filesProjectMenuItems\}/, "on the app's menu surface, with the shell's rows");
+  assert.match(toolbar, /<FileListProjectMenu/, "on the switcher's menu surface, with the shell's rows");
   assert.doesNotMatch(toolbar, /aria-pressed=\{fileTreeShowGenerated\}/, "the single-purpose eye button is gone");
 });
