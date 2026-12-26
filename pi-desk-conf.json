@@ -142,6 +142,36 @@
           }
         }
       }
+    },
+    "remote:https://github.com/no5ix/tab-to-find": {
+      "mcp": {
+        "mcpServers": {
+          "playwright": {
+            "enabled": true
+          },
+          "chrome-devtools": {
+            "enabled": true
+          }
+        }
+      }
+    },
+    "remote:https://github.com/no5ix/stock-pet-go": {
+      "mcp": {
+        "mcpServers": {
+          "aoci": {
+            "command": "/Users/lynx/Tools/aoci/aoci",
+            "args": [
+              "--repo",
+              "/Users/lynx/Documents/github/stock-pet-go",
+              "mcp"
+            ],
+            "description": "AOCI codebase intelligence for Stock Pet Go"
+          },
+          "agent-device": {
+            "enabled": true
+          }
+        }
+      }
     }
   },
   "supervisor": {
