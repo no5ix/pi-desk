@@ -28,6 +28,7 @@ import {
   setSessionViewSnapshot,
 } from "@/lib/session-view-cache";
 import { createLoadSequence } from "@/lib/session-load-order";
+import { historyRowsReducer, type HistoryRowsUpdate } from "@/lib/history-rows";
 import { planLoadedWindowMerge } from "@/lib/history-page-control";
 import { liveTailAheadOfRead } from "@/lib/history-page-control";
 import type { TaskPlan } from "@/lib/task-tracker/plan";
@@ -560,29 +561,6 @@ async function createSendLaterTask(input: TaskInput): Promise<{ task: ScheduledT
     } catch (error) {
       if (attempt > 0 || !isScheduledNameTakenError(error)) throw error;
     }
-  }
-}
-
-type HistoryRowsUpdate<T> = T[] | ((previous: T[]) => T[]);
-
-type HistoryRowsState = { messages: AgentMessage[]; entryIds: string[] };
-type HistoryRowsAction =
-  | { type: "messages"; update: HistoryRowsUpdate<AgentMessage> }
-  | { type: "entryIds"; update: HistoryRowsUpdate<string> }
-  | { type: "replace" | "prepend" | "append"; messages: AgentMessage[]; entryIds: string[] };
-
-function historyRowsReducer(state: HistoryRowsState, action: HistoryRowsAction): HistoryRowsState {
-  switch (action.type) {
-    case "messages":
-      return { ...state, messages: typeof action.update === "function" ? action.update(state.messages) : action.update };
-    case "entryIds":
-      return { ...state, entryIds: typeof action.update === "function" ? action.update(state.entryIds) : action.update };
-    case "replace":
-      return { messages: action.messages, entryIds: action.entryIds };
-    case "prepend":
-      return { messages: [...action.messages, ...state.messages], entryIds: [...action.entryIds, ...state.entryIds] };
-    case "append":
-      return { messages: [...state.messages, ...action.messages], entryIds: [...state.entryIds, ...action.entryIds] };
   }
 }
 
