@@ -78,6 +78,7 @@ import {
   trimLoadedWindow,
   trimLoadedWindowByBytes,
   oldestRetainedEntryId,
+  newestRetainedEntryId,
   VISIBLE_PAGE_SIZE,
 } from "@/lib/chat-lazy-load";
 import { findChatScrollAnchor, type ChatScrollPosition } from "@/lib/chat-scroll-position";
@@ -1019,7 +1020,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const cachedHistoryFlags = useCallback(() => ({
     oldestEntryId: historyCursorRef.current,
     hasMore: hasEarlierMessagesRef.current && Boolean(historyCursorRef.current),
-    newestEntryId: historyAfterCursorRef.current ?? [...entryIdsRef.current].reverse().find((id) => typeof id === "string" && id.length > 0) ?? null,
+    newestEntryId: historyAfterCursorRef.current ?? newestRetainedEntryId(entryIdsRef.current),
     hasLater: hasLaterMessagesRef.current && Boolean(historyAfterCursorRef.current),
   }), []);
 
@@ -1105,7 +1106,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         evicted += trimmed.evicted;
         nextMessages = trimmed.messages;
         nextEntryIds = trimmed.entryIds;
-        const retained = direction === "newer" ? oldestRetainedEntryId(trimmed.entryIds) : trimmed.entryIds[trimmed.entryIds.length - 1] ?? null;
+        const retained = direction === "newer" ? oldestRetainedEntryId(trimmed.entryIds) : newestRetainedEntryId(trimmed.entryIds);
         if (retained) nextCursor = retained;
       }
     }
@@ -1120,7 +1121,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         evicted += byBytes.evicted;
         nextMessages = byBytes.messages;
         nextEntryIds = byBytes.entryIds;
-        const retained = direction === "newer" ? oldestRetainedEntryId(byBytes.entryIds) : byBytes.entryIds[byBytes.entryIds.length - 1] ?? null;
+        const retained = direction === "newer" ? oldestRetainedEntryId(byBytes.entryIds) : newestRetainedEntryId(byBytes.entryIds);
         if (retained) nextCursor = retained;
       }
     }
@@ -1866,7 +1867,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       if (!after) setHistoryCursor(before && d.context.messages.length === 0
         ? (historyCursorRef.current ?? d.context.oldestEntryId)
         : d.context.oldestEntryId);
-      if (after || !before) setHistoryAfterCursor(d.context.newestEntryId ?? [...(d.context.entryIds ?? [])].reverse().find((id) => typeof id === "string" && id.length > 0) ?? null);
+      if (after || !before) setHistoryAfterCursor(d.context.newestEntryId ?? newestRetainedEntryId(d.context.entryIds ?? []));
       if (after || !before) setHasLaterMessages(d.context.hasLater === true);
       // The page's own bound on history (lib/chat-lazy-load.ts): the rendered window
       // follows the loaded count, so a loaded row is a kept row, and rows past the cap
