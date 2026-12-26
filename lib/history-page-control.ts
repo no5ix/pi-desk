@@ -26,7 +26,7 @@
  * stopped answering.
  */
 
-import { MAX_NAVIGATED_LOADED_MESSAGES, OLDER_PAGE_RETRY_MS } from "./chat-lazy-load.ts";
+import { OLDER_PAGE_RETRY_MS } from "./chat-lazy-load.ts";
 
 /**
  * How long a paging right may be held before a reader's click takes it over.
