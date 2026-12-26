@@ -49,7 +49,7 @@ export function createSessionHistoryTool(
   return defineTool({
     name: SESSION_HISTORY_TOOL_NAME,
     label: "Get Session History",
-    description: "Retrieve human-authored user requests, follow-ups, and derived compaction summaries from a session's active branch. Omit session_id to read the worker session being reviewed. For incremental updates, pass next_cursor.known_branch_version and next_cursor.after_entry_id. If truncated, continue from the returned cursor; it never advances past omitted entries. If the branch changed or the cursor is no longer present, the tool returns a full snapshot with reset=true. This tool is read-only and accepts session IDs, never file paths.",
+    description: "Retrieve human-authored user requests, follow-ups, and derived compaction summaries from a session's active branch. Omit session_id to read the worker session being reviewed. For incremental updates, pass next_cursor.known_branch_version and next_cursor.after_entry_id. If truncated, continue from the returned cursor; it never advances past omitted entries. If the branch lineage changed or the cursor is no longer present on the active branch, the tool returns a full snapshot with reset=true. This tool is read-only and accepts session IDs, never file paths.",
     promptSnippet: "Retrieve the active-branch user request history for the current or another known session",
     parameters: Type.Object({
       session_id: Type.Optional(Type.String({ description: "Known Pi session ID. Defaults to the worker session being reviewed." })),
