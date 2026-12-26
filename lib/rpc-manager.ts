@@ -7085,10 +7085,10 @@ export async function startRpcSession(
   // A nested child (A -> C -> D) resolves to A, not to its intermediate parent:
   // the spawn records the root in the metadata's rootSessionId, and a resume
   // reads the same field, so spawn and resume land on one executor. A child
-  // whose metadata entry exists but fails validation relays to NO executor and
-  // registers no record (fail closed: its in-process tools run with the
-  // runtime's normal permissions and no relay, not some other session's roots).
-  // The runtime process itself is unsandboxed; this is the only OS boundary.
+  // whose metadata entry exists but fails validation cannot be assigned to an
+  // executor. Strict-mode startup must fail rather than silently fall back to
+  // the unsandboxed runtime process; the per-session Seatbelt profile is the
+  // only OS boundary.
   const permissionSettings = readPermissionSettings(getAgentDir());
   const sessionSandbox = sessionSandboxActive() && !chatWorkspace
     ? (() => {
@@ -7111,6 +7111,10 @@ export async function startRpcSession(
         return { ownSessionId, ownerSessionId, registry, permissionSettings };
       })()
     : null;
+  const strictSessionSandboxRequired = permissionSettings.mode === SANDBOX_MODE_STRICT && !chatWorkspace;
+  if (strictSessionSandboxRequired && !sessionSandbox) {
+    throw new Error("Strict per-session sandbox could not be established for this session; refusing to start with unsandboxed tools.");
+  }
   // =============================================================================
   // The project Bash extension receives the same host-owned relay as the
   // built-in replacement tool. Ordinary commands execute in the owning session
@@ -7277,7 +7281,7 @@ export async function startRpcSession(
     const backgroundTasksSource = subagentResources || chatOnly || isSupervisorEvaluator || isSentinel
       ? { entryPath: null as string | null, reason: null as "disabled" | "not-installed" | null }
       : resolveBackgroundTasksExtension(process.env, sessionCwd);
-    const strictSandboxRequired = permissionSettings.mode === SANDBOX_MODE_STRICT;
+    const strictSandboxRequired = strictSessionSandboxRequired;
     // Never let a strict-mode session fall back to the package's ordinary host
     // spawn when its owning Seatbelt executor could not be established (for
     // example, invalid subagent ownership metadata or an unavailable launcher).
