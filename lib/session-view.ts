@@ -210,15 +210,24 @@ export function buildSessionViewPayload(
     // measured on a live 1,200-entry session, this call answered 0 messages with
     // `oldestEntryId: null, hasMore: false`, and the chat's page erased its loaded window
     // and its paging cursor with that empty answer.
-    payload.noticesContext = attachTranscriptNotices(params.after\n      ? buildSessionContextAfter(entries as never, params.leafId ?? leafId, params.after, {\n        deferThinking: params.deferThinking,\n        deferToolResultImages: params.deferMedia,\n        tail: params.tail,\n        wholeTurns: params.wholeTurns,\n        sessionId: identity.sessionId,\n        payloadLimitBytes: resolveSessionPageToolResultBytes(process.env.PI_WEB_MAX_EVENT_PAYLOAD_BYTES),\n      })\n      : buildSessionContext(entries as never, params.before ?? params.leafId ?? leafId, {
-      deferThinking: params.deferThinking,
-      deferToolResultImages: params.deferMedia,
-      tail: params.tail,
-      excludeLeaf: Boolean(params.before),
-      wholeTurns: params.wholeTurns,
-      sessionId: identity.sessionId,
-      payloadLimitBytes: resolveSessionPageToolResultBytes(process.env.PI_WEB_MAX_EVENT_PAYLOAD_BYTES),
-    }), notices);
+    payload.noticesContext = attachTranscriptNotices(params.after
+      ? buildSessionContextAfter(entries as never, params.leafId ?? leafId, params.after, {
+        deferThinking: params.deferThinking,
+        deferToolResultImages: params.deferMedia,
+        tail: params.tail,
+        wholeTurns: params.wholeTurns,
+        sessionId: identity.sessionId,
+        payloadLimitBytes: resolveSessionPageToolResultBytes(process.env.PI_WEB_MAX_EVENT_PAYLOAD_BYTES),
+      })
+      : buildSessionContext(entries as never, params.before ?? params.leafId ?? leafId, {
+        deferThinking: params.deferThinking,
+        deferToolResultImages: params.deferMedia,
+        tail: params.tail,
+        excludeLeaf: Boolean(params.before),
+        wholeTurns: params.wholeTurns,
+        sessionId: identity.sessionId,
+        payloadLimitBytes: resolveSessionPageToolResultBytes(process.env.PI_WEB_MAX_EVENT_PAYLOAD_BYTES),
+      }), notices);
     payload.tail = params.tail;
     payload.before = params.before ?? null;
     return payload;
