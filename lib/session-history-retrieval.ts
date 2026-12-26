@@ -146,7 +146,9 @@ export function formatSessionHistoryForReview(entries: readonly unknown[], maxCh
   }
   for (let i = 0; i < snapshot.messages.length; i++) {
     const item = snapshot.messages[i];
-    const label = i === 0 ? "Original user request" : "User follow-up " + i;
+    const label = i === 0
+      ? snapshot.summaries.length > 0 ? "First retained user message" : "Original user request"
+      : "User follow-up " + i;
     const block = "\n[ " + label + "; entry " + item.id + " ]\n" + item.text;
     if (block.length > remaining) {
       const suffix = " […] [history truncated]";
