@@ -6259,46 +6259,56 @@ async function requestSentinelPermission(
         ? (await resolveSessionPath(record.sentinelSessionId)) ?? storedFile
         : null;
       const sentinelId = record?.sentinelSessionId ?? `sentinel-${randomUUID()}`;
-      const started = await startRpcSession(
-        sentinelId,
-        reopenFile ?? "",
-        workerCwd,
-        {
-          toolNames: [...SENTINEL_TOOL_NAMES],
-          ...(workerModel ? { initialModel: workerModel } : {}),
-          allowInitialModelFallback: true,
-          internalRole: "sentinel",
-          sandboxOwnerSessionId: workerSessionId,
-        },
-      );
-      sentinel = started.session;
-      let readyTimer: ReturnType<typeof setTimeout> | undefined;
+      if (request.signal?.aborted) {
+        return { decision: "deny", reason: "The permission request was cancelled.", requestId: decisionRequestId };
+      }
+      // One deadline covers session construction AND readiness. Previously the
+      // timer began only after startRpcSession resolved, so a slow model/provider
+      // or extension startup could leave the Bash permission request waiting
+      // indefinitely before the advertised startup timeout even began.
+      let startupTimer: ReturnType<typeof setTimeout> | undefined;
       let abortStartup: (() => void) | undefined;
-      try {
-        const readiness = [
-          sentinel.waitUntilReady(),
-          new Promise<never>((_resolve, reject) => {
-            readyTimer = setTimeout(() => reject(new Error("Sentinel session startup timed out")), SENTINEL_RUN_TIMEOUT_MS);
-            readyTimer.unref?.();
-          }),
-        ];
+      let startPromise: ReturnType<typeof startRpcSession> | undefined;
+      const startupFailure = new Promise<never>((_resolve, reject) => {
+        startupTimer = setTimeout(() => reject(new Error("Sentinel session startup timed out")), SENTINEL_RUN_TIMEOUT_MS);
+        startupTimer.unref?.();
         if (request.signal) {
-          readiness.push(new Promise<never>((_resolve, reject) => {
-            abortStartup = () => reject(new Error("Sentinel session startup was cancelled"));
-            if (request.signal!.aborted) abortStartup();
-            else request.signal!.addEventListener("abort", abortStartup, { once: true });
-          }));
+          abortStartup = () => reject(new Error("Sentinel session startup was cancelled"));
+          if (request.signal.aborted) abortStartup();
+          else request.signal.addEventListener("abort", abortStartup, { once: true });
         }
-        await Promise.race(readiness);
+      });
+      try {
+        startPromise = startRpcSession(
+          sentinelId,
+          reopenFile ?? "",
+          workerCwd,
+          {
+            toolNames: [...SENTINEL_TOOL_NAMES],
+            ...(workerModel ? { initialModel: workerModel } : {}),
+            allowInitialModelFallback: true,
+            internalRole: "sentinel",
+            sandboxOwnerSessionId: workerSessionId,
+          },
+        );
+        const started = await Promise.race([startPromise, startupFailure]);
+        sentinel = started.session;
+        await Promise.race([sentinel.waitUntilReady(), startupFailure]);
       } catch (error) {
-        try { sentinel.inner.setSessionName("Sentinel · Error"); } catch {}
-        // A reviewer that never became ready is not registered in sentinelSessions()
-        // and therefore cannot be reached by the normal worker-destroy cleanup.
-        // Dispose it here on timeout, cancellation, or startup failure.
-        await sentinel.shutdown().catch(() => undefined);
+        if (sentinel) {
+          try { sentinel.inner.setSessionName("Sentinel · Error"); } catch {}
+          // A reviewer that never became ready is not registered in sentinelSessions()
+          // and therefore cannot be reached by the normal worker-destroy cleanup.
+          await sentinel.shutdown().catch(() => undefined);
+        } else if (startPromise) {
+          // startRpcSession itself is not cancellable. If its result arrives after
+          // the startup deadline, dispose the late wrapper instead of leaking an
+          // unregistered reviewer that no worker cleanup listener can reach.
+          void startPromise.then(({ session: lateSession }) => lateSession.shutdown().catch(() => undefined), () => undefined);
+        }
         throw error;
       } finally {
-        if (readyTimer) clearTimeout(readyTimer);
+        if (startupTimer) clearTimeout(startupTimer);
         if (abortStartup) request.signal?.removeEventListener("abort", abortStartup);
       }
       sentinelSessions().set(workerSessionId, { session: sentinel });
