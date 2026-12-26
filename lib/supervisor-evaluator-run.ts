@@ -176,7 +176,7 @@ async function awaitSettle(
  * `lib/supervisor-evaluation.ts`. Every exit is a verdict the evaluator produced, or `{ kind: "none" }` —
  * the coordinator is never handed a sentence of the protocol's own invention.
  */
-export async function runSupervisorEvaluationTurn(
+async function runSupervisorEvaluationTurnOnce(
   session: SupervisorEvaluatorSession,
   brief: string,
   deps: SupervisorEvaluatorRunDeps,
@@ -224,4 +224,40 @@ export async function runSupervisorEvaluationTurn(
   }
   const answer = lastAssistantText(turnEntries);
   return parseSupervisorEvaluation(answer);
+}
+
+
+const EVALUATOR_TURN_QUEUES_KEY = "__piDeskSupervisorEvaluatorTurnQueues";
+
+function evaluatorTurnQueues(): Map<string, Promise<unknown>> {
+  const globals = globalThis as Record<string, unknown>;
+  const existing = globals[EVALUATOR_TURN_QUEUES_KEY];
+  if (existing instanceof Map) return existing as Map<string, Promise<unknown>>;
+  const created = new Map<string, Promise<unknown>>();
+  globals[EVALUATOR_TURN_QUEUES_KEY] = created;
+  return created;
+}
+
+/**
+ * A persistent evaluator transcript is shared by all triggers for one worker.
+ * Serialize at this boundary as well as waiting for an already-running SDK
+ * turn: two callers can otherwise both observe idle, send competing prompts,
+ * and read the same verdict for different triggers.
+ */
+export function runSupervisorEvaluationTurn(
+  session: SupervisorEvaluatorSession,
+  brief: string,
+  deps: SupervisorEvaluatorRunDeps,
+): Promise<SupervisorEvaluationResult> {
+  const queues = evaluatorTurnQueues();
+  const previous = queues.get(session.sessionId) ?? Promise.resolve();
+  const next = previous.catch(() => undefined).then(
+    () => runSupervisorEvaluationTurnOnce(session, brief, deps),
+  );
+  queues.set(session.sessionId, next);
+  const cleanup = () => {
+    if (queues.get(session.sessionId) === next) queues.delete(session.sessionId);
+  };
+  void next.then(cleanup, cleanup);
+  return next;
 }
