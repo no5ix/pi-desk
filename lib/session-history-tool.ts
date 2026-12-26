@@ -9,25 +9,25 @@ function validSessionId(value: string): boolean {
   return /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(value) && !value.includes("..");
 }
 
-function boundedMessages(
-  messages: Array<{ id: string; text: string; timestamp?: number | string }>,
+function boundedTextItems<T extends { text: string }>(
+  items: T[],
   maxChars: number,
-): { messages: Array<{ id: string; text: string; timestamp?: number | string }>; truncated: boolean } {
-  const result: Array<{ id: string; text: string; timestamp?: number | string }> = [];
+): { items: T[]; truncated: boolean } {
+  const result: T[] = [];
   let remaining = maxChars;
-  for (const message of messages) {
-    if (remaining <= 0) return { messages: result, truncated: true };
-    if (message.text.length <= remaining) {
-      result.push(message);
-      remaining -= message.text.length;
+  for (const item of items) {
+    if (remaining <= 0) return { items: result, truncated: true };
+    if (item.text.length <= remaining) {
+      result.push(item);
+      remaining -= item.text.length;
       continue;
     }
     if (remaining > 80) {
-      result.push({ ...message, text: message.text.slice(0, remaining - 24) + " […] [message truncated]" });
+      result.push({ ...item, text: item.text.slice(0, remaining - 24) + " […] [context truncated]" });
     }
-    return { messages: result, truncated: true };
+    return { items: result, truncated: true };
   }
-  return { messages: result, truncated: false };
+  return { items: result, truncated: false };
 }
 
 /**
@@ -42,7 +42,7 @@ export function createSessionHistoryTool(
   return defineTool({
     name: SESSION_HISTORY_TOOL_NAME,
     label: "Get Session History",
-    description: "Retrieve human-authored user requests and follow-ups from a session's active branch. Omit session_id to read the worker session being reviewed. For incremental updates, pass the previous branch_version and leaf_id as known_branch_version and after_entry_id. If the branch changed or the cursor is no longer present, the tool returns a full snapshot with reset=true. This tool is read-only and accepts session IDs, never file paths.",
+    description: "Retrieve human-authored user requests, follow-ups, and derived compaction summaries from a session's active branch. Omit session_id to read the worker session being reviewed. For incremental updates, pass the previous branch_version and leaf_id as known_branch_version and after_entry_id. If the branch changed or the cursor is no longer present, the tool returns a full snapshot with reset=true. This tool is read-only and accepts session IDs, never file paths.",
     promptSnippet: "Retrieve the active-branch user request history for the current or another known session",
     parameters: Type.Object({
       session_id: Type.Optional(Type.String({ description: "Known Pi session ID. Defaults to the worker session being reviewed." })),
@@ -71,15 +71,20 @@ export function createSessionHistoryTool(
         branchVersion: params.known_branch_version,
         afterEntryId: params.after_entry_id,
       });
-      const bounded = boundedMessages(delta.messages, Math.max(256, Math.min(16_000, params.max_chars ?? 8_000)));
+      const maxChars = Math.max(256, Math.min(16_000, params.max_chars ?? 8_000));
+      const boundedSummaries = boundedTextItems(delta.summaries, Math.min(4_000, Math.floor(maxChars / 2)));
+      const summaryChars = boundedSummaries.items.reduce((total, item) => total + item.text.length, 0);
+      const boundedMessages = boundedTextItems(delta.messages, Math.max(0, maxChars - summaryChars));
+      const truncated = boundedSummaries.truncated || boundedMessages.truncated;
       const payload = {
         session_id: targetSessionId,
         branch_version: delta.branchVersion,
         leaf_id: delta.leafId,
         reset: delta.reset,
-        unchanged: !delta.reset && bounded.messages.length === 0 && !bounded.truncated,
-        truncated: bounded.truncated,
-        messages: bounded.messages,
+        unchanged: !delta.reset && boundedMessages.items.length === 0 && boundedSummaries.items.length === 0 && !truncated,
+        truncated,
+        summaries: boundedSummaries.items,
+        messages: boundedMessages.items,
         next_cursor: {
           known_branch_version: delta.branchVersion,
           after_entry_id: delta.leafId,
