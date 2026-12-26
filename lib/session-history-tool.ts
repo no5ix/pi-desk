@@ -97,15 +97,23 @@ export function createSessionHistoryTool(
       const nextCursorId = truncated
         ? cursorIndex >= 0 ? snapshot.entryIds[cursorIndex] : null
         : delta.leafId;
+      // The two arrays are budgeted independently. Trim any later items past the
+      // earliest omission so a page never returns entries beyond its next cursor.
+      const pageSummaries = truncated
+        ? boundedSummaries.items.filter((item) => snapshot.entryIds.indexOf(item.id) <= cursorIndex)
+        : boundedSummaries.items;
+      const pageMessages = truncated
+        ? boundedMessages.items.filter((item) => snapshot.entryIds.indexOf(item.id) <= cursorIndex)
+        : boundedMessages.items;
       const payload = {
         session_id: targetSessionId,
         branch_version: delta.branchVersion,
         leaf_id: delta.leafId,
         reset: delta.reset,
-        unchanged: !delta.reset && boundedMessages.items.length === 0 && boundedSummaries.items.length === 0 && !truncated,
+        unchanged: !delta.reset && pageMessages.length === 0 && pageSummaries.length === 0 && !truncated,
         truncated,
-        summaries: boundedSummaries.items,
-        messages: boundedMessages.items,
+        summaries: pageSummaries,
+        messages: pageMessages,
         next_cursor: {
           known_branch_version: delta.branchVersion,
           after_entry_id: nextCursorId,
