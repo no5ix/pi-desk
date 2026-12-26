@@ -309,21 +309,22 @@ export function backgroundTasksLoadPlan(
   options: {
     strictSandboxRequired: boolean;
     sessionSandboxAvailable: boolean;
-    sessionExecutorReady: boolean;
+    executionBoundaryReady: boolean;
     preflightEnabled: boolean;
   },
 ): {
   available: boolean;
-  sandboxUnavailable: boolean;
+  unavailable: boolean;
   loadPath: string | null;
 } {
-  const sandboxUnavailable = options.strictSandboxRequired
-    && (!options.sessionSandboxAvailable || !options.sessionExecutorReady);
-  const available = Boolean(source.entryPath) && !sandboxUnavailable;
+  const unavailable = (options.strictSandboxRequired
+    && (!options.sessionSandboxAvailable || !options.executionBoundaryReady))
+    || (options.preflightEnabled && !options.executionBoundaryReady);
+  const available = Boolean(source.entryPath) && !unavailable;
   // Sessions with host Sentinel preflight use the inline activation. Its spawn
   // callback remains host-side when Seatbelt is off and capability-bound when on.
   const loadPath = available && !options.preflightEnabled ? source.entryPath : null;
-  return { available, sandboxUnavailable, loadPath };
+  return { available, unavailable, loadPath };
 }
 
 export function backgroundTasksLoaderOptions(
