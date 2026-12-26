@@ -1,6 +1,6 @@
-import { SessionManager, defineTool } from "@earendil-works/pi-coding-agent";
+import { defineTool } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { readSessionHeader, resolveSessionPath } from "./session-reader.ts";
+import { openSessionManager, readSessionHeader, resolveSessionPath } from "./session-reader.ts";
 import { getSessionHistoryDelta, retrieveActiveSessionHistory } from "./session-history-retrieval.ts";
 
 export const SESSION_HISTORY_TOOL_NAME = "get_session_history";
@@ -82,7 +82,9 @@ export function createSessionHistoryTool(
         if (!header || header.id !== targetSessionId) {
           return { content: [{ type: "text", text: "The session identity could not be verified. No history was returned." }], isError: true };
         }
-        entries = SessionManager.open(filePath, undefined).getBranch();
+        // Reuse the bounded, fingerprinted read-only session-manager cache. Repeated
+        // Sentinel/evaluator delta calls should not parse a large JSONL transcript again.
+        entries = openSessionManager(filePath).getBranch();
       }
       const snapshot = retrieveActiveSessionHistory(entries, { sessionId: targetSessionId });
       const delta = getSessionHistoryDelta(snapshot, {
