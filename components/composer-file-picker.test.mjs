@@ -11,11 +11,13 @@ const chatWindowSource = readFileSync(new URL("./ChatWindow.tsx", import.meta.ur
 
 test("the desktop composer picker routes all picked files through ChatWindow", () => {
   assert.match(chatInputSource, /onAttachFiles\?: \(files: File\[\], source: "dock" \| "inline"\) => void;/);
-  assert.match(chatInputSource, /accept=\{!onAttachFiles \? "image\/\*" : undefined\}/);
+  const attachmentsSource = readFileSync(new URL("./ComposerAttachments.tsx", import.meta.url), "utf8");
+  assert.match(chatInputSource, /imagesOnly=\{!onAttachFiles\}/);
+  assert.match(attachmentsSource, /accept=\{imagesOnly \? "image\/\*" : undefined\}/);
   // The picker names the composer that opened it: the row's card and the dock's card are two
   // boxes with two drafts, and an attachment belongs to the box the `+` was tapped in.
   assert.match(chatInputSource, /if \(onAttachFiles\) onAttachFiles\(files, placement\);/);
-  assert.match(chatWindowSource, /<ChatInput[\s\S]*?onAttachFiles=\{onAttachFiles\}/);
+  assert.match(chatWindowSource, /const composerProps = \{\s*onAttachFiles: onAttachFiles,/);
 });
 
 test("plus picks split images from project imports in ChatWindow", () => {

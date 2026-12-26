@@ -87,7 +87,7 @@ test("a tool call is cancelled only when the run is not inside it", () => {
   // Aborted styling is neutral slate, distinct from success: the card names its state
   // and the app's stylesheet paints that state (deeper than the 6% wash that read as
   // a blank row on a phone). A held call gets neither: it is neither cancelled nor done.
-  assert.match(messageSource, /className=\{`tool-call-card\$\{isError \? " is-error" : aborted \? " is-aborted" : ""\}`\}/);
+  assert.match(messageSource, /className=\{`tool-call-card\$\{isError \? " is-error" : aborted \? " is-aborted" : pending \? " is-pending" : ""\}`\}/);
   const themeCss = readFileSync(new URL("../app/native-theme.css", import.meta.url), "utf8");
   assert.match(themeCss, /\.tool-call-card\.is-aborted\s*\{[^}]*rgba\(148, 163, 184, 0\.11\)/);
   assert.match(themeCss, /\.tool-call-card\s*\{[^}]*rgba\(34, 197, 94, 0\.085\)/);

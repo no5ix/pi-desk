@@ -314,7 +314,8 @@ test("history edits move the branch only when sent, so cancel or reload keeps it
     "marking a prompt as editing is all the click does: the prompt's row opens its own composer");
   assert.doesNotMatch(editContent.slice(0, 600), /chatInputRef/,
     "the conversation's composer at the bottom is never part of an edit, so a draft there never refuses one");
-  assert.match(messageViewSource, /onClick=\{onCancelEdit\}/);
+  assert.match(messageViewSource, /const cancelPress = useTouchPress\(canCancelEdit \? onCancelEdit : undefined\);/);
+  assert.match(messageViewSource, /\{\.\.\.cancelPress\}/, "the Cancel button spreads the touch-press handlers");
   assert.match(source, /const cancelEdit = useCallback\(\(\) => setEdit\(null\)/);
   assert.match(sendSource, /const editTarget = source === "edit" \? editEntryId : null;\s*if \(editTarget\) \{[\s\S]*?setEdit\(null\);\s*if \(!\(await handleNavigateRef\.current\?\.\(entryId\)\)\) \{\s*setEdit\(entryId\);\s*restoreSubmission\(/,
     "only a send from the editing row moves the branch, and only after the navigate succeeded");

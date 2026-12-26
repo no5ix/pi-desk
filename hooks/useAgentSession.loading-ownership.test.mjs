@@ -80,5 +80,5 @@ test("the call that strands the flag is the quiet resnapshot of a reconnect", ()
 test("the ticket sequence and its guards are untouched", () => {
   const load = loadSessionBody();
   assert.match(load, /const loadTicket = sessionLoadSequenceRef\.current\.take\(\);/);
-  assert.match(load, /const isCurrent = \(\) => \(\n\s*sessionIdRef\.current === sid\n\s*&& sessionGenerationRef\.current === sessionGeneration\n\s*&& sessionLoadSequenceRef\.current\.isLatest\(loadTicket\)\n\s*\);/);
+  assert.match(load, /const isCurrent = \(\) => \(\n\s*sessionIdRef\.current === sid\n\s*&& sessionGenerationRef\.current === sessionGeneration\n\s*&& sessionLoadSequenceRef\.current\.isLatest\(applyTicket\)\n\s*\);/);
 });

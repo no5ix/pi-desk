@@ -56,7 +56,9 @@ test("launchers propagate verbosity and retain startup, diagnostics and unknown 
   const dir = await mkdtemp(path.join(tmpdir(), "pi-web-logging-"));
   try {
     for (const directory of ["bin", "lib", "scripts", ".next", "node_modules/next/dist/bin"]) await mkdir(path.join(dir, directory), { recursive: true });
-    for (const file of ["bin/pi-web-options.js", "bin/pi-web-node-args.js", "bin/process-lifecycle.js", "bin/pi-web.js", "bin/rotate-preview-secrets.js", "bin/node-version.js", "bin/network-exposure-warning.js", "bin/keep-alive.js", "bin/server-flags.js", "bin/worktree-port.js", "bin/next-launch.js", "lib/browser-open.cjs", "scripts/web-dev.mjs", "next.config.ts"]) {
+    // web-dev.mjs imports the runtime supervisor at module scope, so the fixture
+    // must carry it and its sandbox/install-stamp closure, as server-port-launch does.
+    for (const file of ["bin/pi-web-options.js", "bin/pi-web-node-args.js", "bin/process-lifecycle.js", "bin/pi-web.js", "bin/rotate-preview-secrets.js", "bin/node-version.js", "bin/network-exposure-warning.js", "bin/keep-alive.js", "bin/server-flags.js", "bin/worktree-port.js", "bin/next-launch.js", "bin/runtime.mjs", "bin/runtime-log.js", "bin/server-log.js", "lib/browser-open.cjs", "lib/sandbox/launch.mjs", "lib/sandbox/core.mjs", "lib/sandbox/seatbelt.mjs", "lib/sandbox/child-launch-client.mjs", "lib/sandbox/session-executor-registry.mjs", "lib/sandbox/session-protocol.mjs", "lib/runtime-install-stamp.mjs", "lib/runtime-memory-settings.mjs", "scripts/web-dev.mjs", "next.config.ts"]) {
       await cp(new URL(`../${file}`, import.meta.url), path.join(dir, file));
     }
     await writeFile(path.join(dir, "package.json"), JSON.stringify({ scripts: { web: "node scripts/web-dev.mjs" } }));

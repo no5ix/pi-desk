@@ -52,13 +52,15 @@ test("a subagent report is collapsed by default, and its header is the toggle", 
 });
 
 test("every model line in a run is dated", () => {
-  const assistant = messageView.slice(
-    messageView.indexOf("function AssistantMessageView"),
-    messageView.indexOf("function BlockView"),
+  // The model line lives in the exported `AssistantMessageHeader`; its time is
+  // computed in `AssistantMessageView`. Pin each where it lives.
+  const header = messageView.slice(
+    messageView.indexOf("export function AssistantMessageHeader"),
+    messageView.indexOf("export const MessageView"),
   );
-  assert.match(assistant, /const modelTime = formatTime\(message\.timestamp, locale\);/,
-    "the reply's own time, not the footer's sparser `showTimestamp` rule");
-  const line = assistant.slice(assistant.indexOf('className="message-assistant-model"'), assistant.indexOf("{isStreaming &&"));
+  assert.match(messageView, /const modelTime = formatDateTime\(message\.timestamp, locale\);/,
+    "the reply's own date and time, not the footer's sparser `showTimestamp` rule");
+  const line = header.slice(header.indexOf('className="message-assistant-model"'), header.indexOf("{isStreaming &&"));
   assert.doesNotMatch(line, /getModelDisplayName|modelNames/,
     "the model line carries no model info: the provider and the model stay out of the transcript");
   const timeAt = line.indexOf('className="message-assistant-model-time"');

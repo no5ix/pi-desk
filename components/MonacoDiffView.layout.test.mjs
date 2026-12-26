@@ -65,7 +65,7 @@ test("a pair's two documents are tokenized as the two files they are", () => {
   assert.match(source, /modifiedPath\?: string \| null;/, "the view is told the right file");
   assert.match(source, /const modifiedLanguage = modifiedPath \? languageForPath\(modifiedPath\) : language;/);
   assert.match(source, /function loadMonacoForDiff\(languages: readonly string\[\]\)/, "both tokenizers are loaded");
-  assert.match(source, /\.\.\.unique\.map\(loadLanguageTokenizer\)/, "and a pair of one language is loaded once");
+  assert.match(source, /unique\.map\(loadLanguageTokenizer\)/, "and a pair of one language is loaded once");
   assert.match(source, /const sidePath = side === "modified" \? \(modifiedPath \?\? filePath\) : filePath;/,
     "the right model is addressed by the right path");
   assert.match(source, /sideLanguage,/);

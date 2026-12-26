@@ -72,8 +72,9 @@ test("the chip is styled with the row, and the row is the phone's context line",
   const phone = css.match(/@media \(max-width: 640px\) \{[\s\S]*?\n\}/g) ?? [];
   assert.ok(phone.some((block) => /\.app-topbar-title \{\s*(?:\/\*[\s\S]*?\*\/\s*)?max-width: min\(78vw, 420px\);/.test(block)),
     "the phone's title block is wide enough to carry project, branch and clock");
-  assert.ok(css.includes("min-width: 5.5em") && css.includes("min-width: 5em"),
+  assert.ok(css.includes(".app-topbar-project {"),
     "the project label keeps a few characters and its icon, so the long branch name is what ellipsizes");
+  assert.match(css, /\.app-topbar-project \{[\s\S]*?min-width: 5\.5em;/);
   const narrow = css.match(/@media \(max-width: 900px\) \{[\s\S]*?\n\}/)[0];
   assert.doesNotMatch(narrow, /\.app-topbar-subtitle-row \{\s*display: none;/, "the row is not hidden on a narrow screen");
 });

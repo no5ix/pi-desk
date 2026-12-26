@@ -64,7 +64,7 @@ test("chat composer and project picker cannot switch back into a project", () =>
   assert.match(source, /const handleProjectChangeFromComposer = useCallback\(\(projectRoot: string\) => \{\s*if \(selectedSession \|\| isChatWorkspaceActive\) return;/);
   assert.match(source, /const handleSelectProjectFromComposer = useCallback\(async \(\) => \{\s*if \(!desktopMode \|\| isChatWorkspaceActive\) return;/);
   assert.match(source, /onSelectProject=\{desktopMode && !isChatWorkspaceActive/);
-  assert.match(source, /projectOptions=\{selectedSession \|\| isChatWorkspaceActive \? \[\] : availableProjectRoots\}/);
+  assert.match(source, /projectOptions=\{selectedSession \|\| isChatWorkspaceActive \? NO_PROJECT_OPTIONS : availableProjectRoots\}/);
   assert.match(source, /onProjectChange=\{selectedSession \|\| isChatWorkspaceActive \? undefined : handleProjectChangeFromComposer\}/);
 });
 

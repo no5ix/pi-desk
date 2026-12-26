@@ -86,6 +86,14 @@ export function withDeferredProviderModels(runtime: ModelRuntime): ModelRuntime 
   });
 }
 
+/** Whether a model was only ever seen through an extension provider's registration.
+ *  A chat-only session shares a runtime that may already carry it (the process-wide
+ *  runtime loads extensions for other sessions), so registration alone does not
+ *  prove the model is built-in: the catalog is the record of extension sources. */
+export function isExtensionProvidedModel(provider: string, modelId: string): boolean {
+  return (catalog().get(provider) ?? []).some((model) => model.id === modelId);
+}
+
 /** A remembered model whose provider this runtime has not registered yet. */
 export function findDeferredModel(runtime: ModelRuntime, provider: string, modelId: string): RuntimeModel | undefined {
   return deferredProviderModels(runtime).find((model) => model.provider === provider && model.id === modelId);

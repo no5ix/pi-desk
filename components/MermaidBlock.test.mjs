@@ -114,7 +114,7 @@ test("CodeBlock folds a long block behind an expand button once complete", () =>
 
 test("CodeBlock wraps long lines by default and offers to turn it off (C10)", () => {
   const html = renderCode({ code: "x", lang: "text" });
-  assert.match(html, /aria-pressed="true"[^>]*>No wrap</);
+  assert.match(html, /aria-pressed="true"[^>]*aria-label="No wrap"/, "the wrap toggle is pressed (wrapping) and named by its label");
   assert.match(html, /markdown-code-body[^"]* is-wrapped/);
 });
 

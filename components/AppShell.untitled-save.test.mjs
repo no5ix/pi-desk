@@ -81,7 +81,7 @@ test("the name window refuses a name the folder holds, and writes on the reader'
   assert.match(block, /files\.saveFileNameEmpty|files\.saveFileNameInvalid/, "in the app's words");
   assert.match(block, /serverFileExists\(targetPath\)/, "an existing file is never replaced on a first press");
   assert.match(block, /setSaveNameExists\(true\)/, "and the commit becomes the overwrite the reader then chooses");
-  assert.match(block, /writeBufferToServerFile\(targetPath, request\.buffer/, "the write is the editor's write route: the file lands where the app can read it back");
+  assert.match(block, /writeBufferToServerFile\(targetPath, buffer, \{ overwrite: options\.overwrite === true \}\)/, "the write is the editor's write route: the file lands where the app can read it back");
   assert.match(block, /files\.saveFailed/, "a refusal is reported and the window stays open");
   assert.match(block, /files\.savedTo/, "and the success names the file");
 });

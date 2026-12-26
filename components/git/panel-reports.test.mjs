@@ -43,7 +43,7 @@ await test("2. the detail does not say “Pick a file to read its diff”", () =
 
 await test("3. the commit message and its FILES are columns, with a divider", () => {
   assert.match(detail, /className="git-commit-detail-message"[\s\S]*className="git-commit-files"/, "the two are siblings of the grid");
-  assert.match(css, /\.git-commit-files \{[\s\S]*?border-left: 1px solid var\(--separator, var\(--border\)\);/, "the divider is the app's separator token");
+  assert.match(css, /\.git-commit-files \{[\s\S]*?border-left: var\(--hairline\) solid var\(--separator, var\(--border\)\);/, "the divider is the app's separator token");
 });
 
 await test("4. the tab is Stash, in all three languages", () => {
@@ -190,7 +190,7 @@ test("hovering a branch row adds a background and nothing else", () => {
   const supportsStart = css.indexOf("@supports not (scrollbar-gutter: stable)");
   assert.ok(supportsStart > 0, "the list answers the engine without `scrollbar-gutter` too");
   const supportsBlock = css.slice(supportsStart, css.indexOf("\n}\n", supportsStart));
-  assert.match(supportsBlock, /\.git-tree-scroll,[\s\S]*?padding-right: 8px;[\s\S]*?scrollbar-width: none;/,
+  assert.match(supportsBlock, /\.git-tree-scroll,[\s\S]*?padding-right: var\(--git-list-gutter\);[\s\S]*?scrollbar-width: none;/,
     "that engine reserves the gutter as padding and takes the bar's own footprint away");
   assert.match(supportsBlock, /\.git-tree-scroll::-webkit-scrollbar,[\s\S]*?width: 0;[\s\S]*?height: 0;/,
     "the legacy WebKit bar occupies nothing, so the rows never re-flow when it paints");

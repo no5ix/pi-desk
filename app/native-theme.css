@@ -17,6 +17,7 @@
   /* Weights: four tiers only. PingFang SC ships 400/500/600 (no 650), and
      font-synthesis is off, so an in-between weight renders Latin and CJK at
      different weights in one line. */
+  --fw-normal: 400;
   --fw-regular: 400;
   --fw-medium: 500;
   --fw-semibold: 600;
@@ -1287,7 +1288,7 @@ html.dark .sidebar-project-context-menu-form input {
 .settings-permissions-description {
   display: block;
   margin-top: 4px;
-  color: var(--muted-foreground);
+  color: var(--text-muted);
   font-size: 12px;
   line-height: 1.5;
 }
@@ -1305,7 +1306,7 @@ html.dark .sidebar-project-context-menu-form input {
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--input, transparent);
-  color: var(--foreground);
+  color: var(--text);
   padding: 10px 12px;
   font: 12px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace;
 }
@@ -1318,16 +1319,16 @@ html.dark .sidebar-project-context-menu-form input {
   border: 0;
   border-radius: 8px;
   padding: 9px 14px;
-  background: var(--primary);
-  color: var(--primary-foreground);
+  background: var(--accent);
+  color: var(--accent-contrast);
   font: inherit;
   cursor: pointer;
 }
 .settings-permissions-save:disabled { opacity: .5; cursor: not-allowed; }
-.settings-permissions-error { color: var(--destructive); }
+.settings-permissions-error { color: var(--danger); }
 
 .settings-permissions-value {
-  color: var(--muted-foreground);
+  color: var(--text-muted);
   font-size: 12px;
   white-space: nowrap;
 }
@@ -2488,6 +2489,9 @@ html.dark {
   --vscode-editor-hover-border: var(--editor-border);
   --vscode-editor-find-match: #6c5980;
   --vscode-editor-bracket-match: var(--editor-highlight-plate);
+  --vscode-editorBracketMatch-background: var(--editor-highlight-plate);
+  --vscode-editorSuggestWidget-background: var(--editor-suggest-plate);
+  --vscode-editorSuggestWidget-border: var(--editor-suggest-border);
   --vscode-editor-info-foreground: var(--code-type);
   --vscode-editor-warning-foreground: var(--code-function);
   --vscode-editor-error-foreground: var(--code-deleted);
@@ -18638,7 +18642,7 @@ html.dark .task-progress-mode {
   align-items: center;
   gap: 8px;
   padding: 3px 0;
-  color: var(--text-secondary);
+  color: var(--text-muted);
   font-size: var(--fs-caption, 12px);
 }
 .task-progress-subagent-copy { min-width: 0; flex: 1; }

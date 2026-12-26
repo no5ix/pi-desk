@@ -20,7 +20,7 @@ test("a read in flight leaves the buffer alone", () => {
   assert.match(source, /const loadingRef = useRef\(loading\);/, "read from effects that must not re-run");
   assert.match(
     source,
-    /if \(loadingRef\.current\) \{[\s\S]*?\n    \}\n    const current = model\.getValue\(\);/,
+    /if \(loadingRef\.current\) \{[\s\S]*?\n    \}\n[\s\S]*?const current = model\.getValue\(\);/,
     "the buffer effect stops before the placeholder reaches the model",
   );
 });

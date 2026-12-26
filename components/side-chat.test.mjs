@@ -28,7 +28,7 @@ test("side chats open in right-panel tabs that leave the global Esc to the main 
   // A side chat is an editor tab, so the panel's content renderer draws it for the
   // column that holds it — in a split it lives in one column, not above both.
   assert.match(shell, /const sideTab = tabId\?\.startsWith\("agent:"\)/, "the column's active tab decides which side chat it shows");
-  assert.match(shell, /if \(sideTab\) \{\s*return \(\s*<div className="session-chat-panel" key=\{sideTab\.sessionId\}>\s*<SessionChatPanel/);
+  assert.match(shell, /if \(sideTab\) \{\s*content = \(\s*<div className="session-chat-panel" key=\{sideTab\.sessionId\}>\s*<SessionChatPanel/);
   // One session, one chat: the main chat showing a side chat closes its tab.
   assert.match(shell, /setSideTabs\(\(tabs\) => tabs\.filter\(\(tab\) => tab\.sessionId !== selectedSessionId\)\);/);
   // Chats (non-project) stay out of side chats.
@@ -39,6 +39,6 @@ test("the Agents panel starts, toggles and deletes side chats; a tab does not ne
   assert.match(agents, /onNewSideChat=\{onNewSideChat \? \(\) => void handleNewSideChat\(\) : undefined\}/);
   assert.match(agents, /onToggleTab=\{session\.relation\?\.kind === "side" && onToggleSideTab/);
   assert.match(agents, /onDelete=\{session\.relation\?\.kind === "side" && onDeleteSideChat/);
-  assert.match(chat, /onSideChat=\{onSideSession && !isHiddenRelation\(session\?\.relation\) \? askInSideChat : undefined\}/);
+  assert.match(chat, /onSideChat: onSideSession && !isHiddenRelation\(session\?\.relation\) \? askInSideChat : undefined,/);
   assert.match(chat, /if \(msg\.role === "custom" && msg\.customType === SIDE_BOUNDARY_MESSAGE_TYPE\) return <SideChatDivider key="side-chat-divider" \/>;/);
 });

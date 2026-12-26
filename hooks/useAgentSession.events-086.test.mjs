@@ -212,8 +212,8 @@ test("entry_appended refreshes the transcript only when idle and throttled", () 
   assert.equal(state.loadedSessions.length, 1);
 });
 
-test("legacy auto_compaction_* events are no longer handled", () => {
+test("auto_compaction_* events drive the compacting state with the run's running flag", () => {
   const src = readFileSync(new URL("./useAgentSession.ts", import.meta.url), "utf8");
-  assert.doesNotMatch(src, /case "auto_compaction_start"/);
-  assert.doesNotMatch(src, /case "auto_compaction_end"/);
+  assert.match(src, /case "auto_compaction_start":[\s\S]*?setIsCompacting\(true\);[\s\S]*?setAgentRunning\(\(event as unknown as \{ running\?: boolean \}\)\.running === true\);/);
+  assert.match(src, /case "auto_compaction_end":[\s\S]*?setIsCompacting\(false\);/);
 });

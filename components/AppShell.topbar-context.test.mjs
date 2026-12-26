@@ -81,9 +81,9 @@ test("nothing is shown when there is nothing to report", () => {
 });
 
 test("the chip is styled with the row's other controls", () => {
-  for (const selector of [".app-topbar-project-hit,\n.app-topbar-branch-hit,\n.app-topbar-context-hit {",
+  for (const selector of [".app-topbar-project-hit,\n.app-topbar-branch-hit,\n.app-topbar-evaluator-hit,\n.app-topbar-context-hit {",
     ".app-topbar-project-hit:hover,", ".app-topbar-context-hit[aria-describedby]",
-    ".app-topbar-project-hit:focus-visible,\n.app-topbar-branch-hit:focus-visible,\n.app-topbar-context-hit:focus-visible {"]) {
+    ".app-topbar-project-hit:focus-visible,\n.app-topbar-branch-hit:focus-visible,\n.app-topbar-evaluator-hit:focus-visible,\n.app-topbar-context-hit:focus-visible {"]) {
     assert.ok(css.includes(selector), `the row's control rule covers the context chip (${selector.split("\n")[0]}…)`);
   }
   assert.match(css, /\.app-topbar-context \{[^}]*flex: 0 0 auto;/, "the ring never shrinks: the project name is what gives way");

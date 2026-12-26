@@ -62,7 +62,7 @@ test("clicking the file asks for the file, and the tab stops being a diff", () =
   assert.equal(tab.diffCommitSha, null);
   assert.equal(tab.diffSessionId, null);
   assert.equal(tab.compareWith, null);
-  assert.equal(tab.viewerState.displayMode, "source", "the tab's recorded mode stops claiming a diff");
+  assert.equal(tab.viewerState.displayMode, "edit", "the tab's recorded mode stops claiming a diff (the file's default is Edit)");
   assert.equal(tab.viewerState.scrollTop, 400, "the reader's place in the file survives the mode change");
   assert.notEqual(tab.viewerRevision, base.viewerRevision);
 });

@@ -21,43 +21,31 @@ function request(body) {
 }
 
 function installRunningSubagent(t) {
-  const previousRegistry = globalThis.__piSessions;
-  const previousRuns = globalThis.__piSubagentRuns;
+  // The route speaks to the runtime now, so the fake is the runtime seam, not
+  // the in-process session registry: the handler answers subagent.* calls.
+  const previousHandler = globalThis.__piRuntimeRequestHandler;
   let running = true;
   const steered = [];
   let aborts = 0;
-  const entries = [{
-    type: "custom",
-    customType: "pi-web:subagent",
-    id: "meta",
-    parentId: null,
-    timestamp: "2026-01-01T00:00:00.000Z",
-    data: {
-      version: 1,
-      parentSessionId: "parent",
-      parentSessionPath: "/tmp/parent.jsonl",
-      parentToolCallId: "tool-call",
-      profile: "Explore",
-      description: "Inspect",
-      task: "Inspect files",
-      runInBackground: true,
-      createdAt: "2026-01-01T00:00:00.000Z",
-    },
-  }];
-  globalThis.__piSubagentRuns = new Map();
-  globalThis.__piSessions = new Map([[id, {
-    isAlive: () => true,
-    isRunning: () => running,
-    sessionFile: `/tmp/${id}.jsonl`,
-    inner: {
-      sessionManager: { getEntries: () => entries },
-      steer: async (message) => { steered.push(message); },
-      abort: async () => { aborts += 1; },
-    },
-  }]]);
+  const run = () => ({ status: running ? "running" : "completed", profile: "Explore" });
+  globalThis.__piRuntimeRequestHandler = async (method, params) => {
+    if (method === "subagent.get") return params.sessionId === id ? run() : null;
+    if (method === "subagent.steer") {
+      if (!running) throw new Error("Subagent is not running");
+      steered.push(String(params.message).trim());
+      return run();
+    }
+    if (method === "subagent.abort") {
+      if (!running) throw new Error("Subagent is not running");
+      aborts += 1;
+      running = false;
+      return run();
+    }
+    throw new Error(`unexpected runtime method ${method}`);
+  };
   t.after(() => {
-    globalThis.__piSessions = previousRegistry;
-    globalThis.__piSubagentRuns = previousRuns;
+    if (previousHandler === undefined) delete globalThis.__piRuntimeRequestHandler;
+    else globalThis.__piRuntimeRequestHandler = previousHandler;
   });
   return {
     steered,
@@ -99,13 +87,14 @@ test("subagent route validates actions and rejects commands after completion", a
 });
 
 test("subagent GET returns 404 for an unknown session", async (t) => {
-  const previousRegistry = globalThis.__piSessions;
-  const previousRuns = globalThis.__piSubagentRuns;
-  globalThis.__piSessions = new Map();
-  globalThis.__piSubagentRuns = new Map();
+  const previousHandler = globalThis.__piRuntimeRequestHandler;
+  globalThis.__piRuntimeRequestHandler = async (method) => {
+    if (method === "subagent.get") return null;
+    throw new Error(`unexpected runtime method ${method}`);
+  };
   t.after(() => {
-    globalThis.__piSessions = previousRegistry;
-    globalThis.__piSubagentRuns = previousRuns;
+    if (previousHandler === undefined) delete globalThis.__piRuntimeRequestHandler;
+    else globalThis.__piRuntimeRequestHandler = previousHandler;
   });
 
   const missingId = `missing-subagent-${Date.now()}`;

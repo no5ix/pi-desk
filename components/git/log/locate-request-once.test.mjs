@@ -36,10 +36,9 @@ test("the panel drops a Locate request that has been answered", () => {
     "the answered request becomes null, and a press still in flight is kept",
   );
 
+  // One shared `logPanel` element serves both the phone and wide layouts.
   const sites = [...panel.matchAll(/<LogPanel[\s\S]*?\/>\n/g)];
-  assert.equal(sites.length, 2, "the phone's log and the wide log's log");
-  for (const site of sites) {
-    assert.match(site[0], /locateRequest=\{locateRequest\}/, "both take the request");
-    assert.match(site[0], /onLocateHandled=\{handleLocateHandled\}/, "and both hand it back");
-  }
+  assert.equal(sites.length, 1, "one shared log panel for both layouts");
+  assert.match(sites[0][0], /locateRequest=\{locateRequest\}/, "it takes the request");
+  assert.match(sites[0][0], /onLocateHandled=\{handleLocateHandled\}/, "and hands it back");
 });

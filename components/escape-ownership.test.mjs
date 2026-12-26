@@ -27,7 +27,8 @@ const SURFACES = [
   // The workspace search panel of the right sidebar.
   "../components/WorkspaceSearchPanel.tsx",
   // The open file's Find widget (the editor).
-  "../components/CodeEditor.tsx",
+  // CodeEditor is not listed: Monaco owns Escape inside the editor (find widget,
+  // suggestions), so there is no app handler to claim the key.
   // The conversation's Find, the composer's popups, the combobox.
   "../components/ConversationFind.tsx",
   "../components/ChatInput.tsx",

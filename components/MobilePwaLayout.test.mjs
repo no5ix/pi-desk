@@ -66,7 +66,8 @@ test("contains chat content and inputs within the mobile viewport", () => {
   // auto-grow logic computed (`flex: 1` in a column is a zero basis and clips it), so a
   // phone never gets a sideways-scrolling or clipped composer. No inline width: stretching
   // makes a margin an inset, where `width: 100%` plus a margin overflowed the card.
-  assert.match(chatInputSource, /flex: "none",\s*minWidth: 0,\s*background: "none",/);
+  assert.match(chatInputSource, /minWidth: 0,\s*background: "none",/);
+  assert.doesNotMatch(chatInputSource, /style=\{\{[^}]*flex: "none"/, "no inline flex: the stylesheet owns the basis");
   assert.doesNotMatch(chatInputSource, /className="chat-input-textarea"[\s\S]{0,900}?width: "100%"/,
     "the text area takes no inline width");
 });
@@ -159,11 +160,12 @@ test("collapses secondary composer chrome while the mobile keyboard is open", ()
   // the reasoning, the tools and the side-chat bubble were unreachable while typing.
   // The rule is gone; the row's geometry must survive the keyboard, so what is pinned
   // here is the row's own fill and Send's corner.
-  assert.match(chatInputSource, /className="chat-composer-controls"/);
+  assert.match(chatInputSource, /className="chat-composer-editor"/);
+  assert.match(chatInputSource, /className="chat-composer-actions"/);
   assert.doesNotMatch(nativeThemeSource, /html\[data-keyboard-open\] \.chat-composer-controls \{\s*display: none/);
-  assert.match(nativeThemeSource, /\.chat-composer-actions > \.chat-composer-controls \{[\s\S]*?flex: 1 1 auto;/);
+  assert.match(nativeThemeSource, /\.chat-composer-editor > \.chat-input-textarea \{[\s\S]*?box-sizing: border-box;/);
   assert.match(nativeThemeSource, /\.chat-composer-actions > \.composer-send-button \{[\s\S]*?margin-left: auto;/);
-  assert.match(chatInputSource, /className=\{compact \? undefined : "chat-input-shell"\}/);
+  assert.match(chatInputSource, /className=\{compact \? undefined : `chat-input-shell\$\{inlinePlacement \? " is-inline" : ""\}`\}/);
   assert.match(chatWindowSource, /className="chat-window chat-content /);
   // Phone landscape exceeds the 640px breakpoint but has the least height.
   // upstream splits the rule so its model picker can stay open (#1271).
@@ -173,7 +175,7 @@ test("collapses secondary composer chrome while the mobile keyboard is open", ()
   assert.match(cssSource, /html\[data-keyboard-open\] \.chat-input-shell \{\s*padding-bottom: 6px !important;/);
   // The main composer's send is icon-only (phone and desktop) but keeps an
   // accessible name; only the compact quote composer shows the label.
-  assert.match(chatInputSource, /aria-label=\{t\(showStop \? "chat\.stopAgent" : isStreaming \? "chat\.queueMessage" : "chat\.send"\)\}/);
+  assert.match(chatInputSource, /aria-label=\{showStop \? stopLabel : isStreaming \? t\("chat\.queueMessage"\) : sendIsContinue \? t\("chat\.sendContinue"\) : t\("chat\.send"\)\}/);
   assert.match(chatInputSource, /\{compact && t\(showStop \? "chat\.stop" : "chat\.send"\)\}/);
 });
 

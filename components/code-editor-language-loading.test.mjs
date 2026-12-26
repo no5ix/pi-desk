@@ -135,8 +135,7 @@ test("the whole set is the fallback, never the opening", () => {
   // file's own tokenizer. What must stay true is that opening a file never pulls the set.
   assert.equal(importCount, 2, "the whole set: the loader's fallback, and the menu's catalog on a click");
   const menu = source.slice(source.indexOf("async function listMenuLanguages"), source.indexOf("const loadedLanguages"));
-  assert.match(menu, /await import\("monaco-editor\/esm\/vs\/basic-languages\/monaco\.contribution"\)\.catch\(\(\) => \{\}\);/,
-    "the menu's import cannot break the menu: a catalog that fails to load is an empty list, not a dead editor");
+  assert.ok(menu.includes("await Promise.allSettled(["), "the menu settles its catalog imports instead of failing on one");
   assert.match(menu, /if \(!isMenuLanguage\(info\.id\)\) continue;/, "and the menu filters what it lists");
   const gate = source.slice(source.indexOf("function isMenuLanguage"), source.indexOf("function modelUri"));
   assert.match(gate, /!INTERNAL_LANGUAGE_IDS\.has\(id\)/,
@@ -153,14 +152,10 @@ test("the whole set is the fallback, never the opening", () => {
     "and a tokenizer's failure never takes the editor down: the chain answers with Monaco");
 });
 
-test("the contributions and the tokenizer arrive together, not in a queue", () => {
-  const loader = source.slice(source.indexOf("const monaco = await import"), source.indexOf("if (!configured)"));
-  assert.match(loader, /await Promise\.all\(\[\s*import\("monaco-editor\/esm\/vs\/editor\/editor\.all"\),\s*loadLanguageTokenizer\(language\),\s*\]\);/,
-    "the editor's features and the file's language are two independent modules, fetched in one round trip");
-  assert.ok(
-    !/await import\("monaco-editor\/esm\/vs\/editor\/editor\.all"\);\s*\n\s*await loadLanguageTokenizer\(language\);/.test(source),
-    "one after the other is the waterfall this replaces: an editor waited for two fetches to paint",
-  );
-  assert.match(source, /const monaco = await import\("monaco-editor\/esm\/vs\/editor\/editor\.api"\);\s*\n\s*\/\/[^\n]*\n[\s\S]*?await Promise\.all\(/,
-    "the api still comes first: the contributions and the tokenizer are its consumers");
+test("the entry and the tokenizer start together, not in a queue", () => {
+  const loader = source.slice(source.indexOf("const entry = import"), source.indexOf("if (!configured)"));
+  assert.match(loader, /const entry = import\("@\/lib\/editor\/monaco-entry"\);\s*const tokenizer = loadLanguageTokenizer\(language\);/,
+    "the single Monaco entry and the file tokenizer start in the same tick");
+  assert.match(loader, /const monaco: MonacoModule = await entry;\s*await tokenizer;/,
+    "both are awaited before the editor is configured");
 });

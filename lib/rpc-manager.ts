@@ -14,7 +14,7 @@ import { invalidateModelsCache } from "./models-cache";
 import { getModelRuntimeForCwd, invalidateModelRuntimeWithExtensions } from "./model-runtime";
 import { llamaCppExtension } from "./pi-sdk-internals";
 import { resolveVisibleModels, selectInitialModelScope } from "./model-scope";
-import { findDeferredModel, findDeferredStartupModel, rememberProviderModels } from "./deferred-provider-models";
+import { findDeferredModel, findDeferredStartupModel, isExtensionProvidedModel, rememberProviderModels } from "./deferred-provider-models";
 import { isBlockingExtensionUiRequest } from "./extension-ui-queue";
 import {
   createProjectCommandBashExtension,
@@ -3373,7 +3373,7 @@ export class AgentSessionWrapper {
           }
           if (this.sideChat) this.nameSideChat(command.message);
           const model = this.inner.model;
-          if (this.chatOnlyExtensionModel && !(model && this.inner.modelRuntime.getModel(model.provider, model.id))) {
+          if (this.chatOnlyExtensionModel && (!(model && this.inner.modelRuntime.getModel(model.provider, model.id)) || (model && isExtensionProvidedModel(model.provider, model.id)))) {
             throw chatOnlyExtensionModelError(this.chatOnlyExtensionModel.provider, this.chatOnlyExtensionModel.id);
           }
           if (this.extensionUiAbortController.signal.aborted) {
@@ -3686,6 +3686,12 @@ export class AgentSessionWrapper {
           throw this.chatOnly && findDeferredModel(this.inner.modelRuntime as ModelRuntime, provider, modelId)
             ? chatOnlyExtensionModelError(provider, modelId)
             : new Error(`Model not found: ${provider}/${modelId}`);
+        }
+        // The shared runtime may already carry an extension's provider from
+        // another session's load; a chat-only session loads none, so an
+        // extension-provided model is refused even when it resolves here.
+        if (this.chatOnly && isExtensionProvidedModel(provider, modelId)) {
+          throw chatOnlyExtensionModelError(provider, modelId);
         }
         const previous = this.inner.model;
         // Reselecting an unchanged model writes nothing.
@@ -7039,8 +7045,15 @@ export async function startRpcSession(
       ? findDeferredModel(services.modelRuntime, initialModel.provider, initialModel.modelId)
       : undefined;
     // Chat only loads no extensions, so that switch never comes: refuse the model the browser chose.
-    if (chatOnly && deferredInitialModel && !allowInitialModelFallback) {
-      throw chatOnlyExtensionModelError(deferredInitialModel.provider, deferredInitialModel.id);
+    // The shared runtime may already carry an extension's provider from another
+    // session's load, so a resolved model can still be extension-provided.
+    if (chatOnly && !allowInitialModelFallback) {
+      if (deferredInitialModel) {
+        throw chatOnlyExtensionModelError(deferredInitialModel.provider, deferredInitialModel.id);
+      }
+      if (initialModel && isExtensionProvidedModel(initialModel.provider, initialModel.modelId)) {
+        throw chatOnlyExtensionModelError(initialModel.provider, initialModel.modelId);
+      }
     }
     // A model outside `enabledModels` is a valid explicit choice, as pi's --model with --models.
     const availableModels = await services.modelRuntime.getAvailable();
@@ -7126,6 +7139,9 @@ export async function startRpcSession(
     const chatOnlyExtensionModel = chatOnly
       ? deferredModel ?? (!hasExistingMessages && defaultProvider && defaultModelId
         ? findDeferredModel(services.modelRuntime, defaultProvider, defaultModelId)
+          ?? (isExtensionProvidedModel(defaultProvider, defaultModelId)
+            ? { provider: defaultProvider, id: defaultModelId }
+            : undefined)
         : undefined)
       : undefined;
     // The session's built-in fs/bash tools, when per-session sandboxing is live,

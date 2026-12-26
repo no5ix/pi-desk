@@ -65,9 +65,9 @@ test("the shell resolves the composer's project and hands it to the header and t
 });
 
 test("the composer's project chip names the repository and wears the checkout glyph", () => {
-  assert.match(chatWindow, /projectPath=\{chatOnly \? undefined : session\?\.projectRoot \?\? composerProjectRoot \?\? newSessionCwd\}/,
+  assert.match(chatWindow, /projectPath: chatOnly \? undefined : session\?\.projectRoot \?\? composerProjectRoot \?\? newSessionCwd,/,
     "the chip is labelled with the project, exactly as a session's projectRoot already labels it");
-  assert.match(chatWindow, /projectIsWorktree=\{chatOnly \? false : Boolean\(session\?\.isWorktree \?\? composerProjectIsWorktree\)\}/);
+  assert.match(chatWindow, /projectIsWorktree: chatOnly \? false : Boolean\(session\?\.isWorktree \?\? composerProjectIsWorktree\),/);
   assert.match(chatInput, /isWorktree=\{projectIsWorktree\}/);
   assert.match(projectChip, /showsWorktreeGlyph \? <WorktreeIcon size=\{14\} \/>/, "the composer takes the checkout glyph, and only for a linked worktree");
   assert.match(projectChip, /const showsWorktreeGlyph = isWorktree;/,
@@ -86,7 +86,7 @@ test("the composer's project chip names the repository and wears the checkout gl
 
 test("the branch menu is fetched by checkout, and a worktree's answer belongs to it", () => {
   assert.match(menu, /export async function fetchProjectBranchMenu\(cwd: string\)/);
-  assert.match(menu, /const belongs = Boolean\(data\.projectRoot\)\n\s*&& \(data\.projectRoot === cwd \|\| worktrees\.some\(\(entry\) => entry\.path === cwd\)\);/,
+  assert.match(menu, /const belongs = branchMenuAnswerBelongs\(\s*data\.projectRoot, cwd, worktrees, data\.currentWorktreePath \?\? null,\s*\);/,
     "the payload must belong to the checkout asked about — which a linked worktree answers as");
   assert.doesNotMatch(menu, /data\.projectRoot !== cwd/,
     "the old equality check rejected every worktree and the menu said \"No other branches\"");

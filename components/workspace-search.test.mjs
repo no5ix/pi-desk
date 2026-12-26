@@ -135,14 +135,18 @@ test("the viewer reveals a search result's line in every view", async () => {
   assert.ok(!viewer.includes("onFindOpenChange"), "and no find widget prop");
   // The line a result named: the editor reveals it, the source view scrolls to it.
   assert.match(viewer, /if \(!revealLine \|\| revealLine < 1 \|\| loading \|\| data === null\) return;/);
-  assert.match(viewer, /editorRef\.current\?\.revealLine\(line\)/);
+  // Edit mode delegates: Monaco's own reveal effect (gated on `ready`) jumps,
+  // so the viewer returns early there instead of spending the request itself.
+  assert.match(viewer, /if \(effectiveDisplayMode === "edit"\) return;/);
+  const editor = await read("./CodeEditor.tsx");
+  assert.match(editor, /editor\.revealLineInCenter\(revealLine\)/);
   assert.match(viewer, /querySelector<HTMLElement>\(`\[data-line-number="\$\{line\}"\]`\)/);
   // The request is an asking, not only a line: the same row pressed twice jumps twice.
   assert.match(viewer, /const request = revealToken \?\? revealLine;/);
   assert.match(viewer, /if \(revealDoneRef\.current === request\) return;/);
   // The preview renders the document, not its lines, so the jump takes the source
   // view, and the row it lands on flashes so the reader sees the arrival.
-  assert.match(viewer, /if \(effectiveDisplayMode === "preview"\) \{\s*updateDisplayMode\("source"\);/);
+  assert.match(viewer, /if \(effectiveDisplayMode === "preview"\) \{[\s\S]*?updateDisplayMode\(canEdit \? "edit" : fallbackDisplayMode\);/);
   assert.match(viewer, /node\.classList\.add\("is-revealed"\)/);
   // A line past the loaded chunk asks for the rest of the file, once per request.
   assert.match(viewer, /if \(data\.truncated && revealLine > data\.content\.split\("\\n"\)\.length\) \{/);
@@ -151,7 +155,8 @@ test("the viewer reveals a search result's line in every view", async () => {
   // authoritative — it is not a save's confirmation, and refusing it would leave the
   // reveal never landing — and it cannot move the save's base, which only the save's
   // own answer moves.
-  assert.match(viewer, /void fetchContent\(filePath, \{ offset: data\.nextOffset, authoritative: true \}\);/);
+  // `reason: "page"` is authoritative by construction (only save-confirmation is not).
+  assert.match(viewer, /void fetchContent\(filePath, \{ offset: data\.nextOffset, reason: "page" \}\);/);
 });
 
 test("⌥⇧F / Alt+Shift+F opens the workspace search; ⌘F and ⌘⇧F are the editor's", async () => {

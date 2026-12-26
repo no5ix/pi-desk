@@ -79,6 +79,8 @@ test("New restores the draft after session navigation and workspace auto-restore
         URLSearchParams,
         window: { location: { pathname: "/", search: "" } },
         router: { replace() {} },
+        replaceUrl() {},
+        topMoreCloseRef: { current: null },
         fetch: () => response.promise,
         getLastOpenSession: (key) => key === cwd ? session.id : null,
         clearLastOpen() {},
@@ -149,6 +151,10 @@ test("New restores the draft after session navigation and workspace auto-restore
         const getSessionViewSnapshot = () => null;
         const setSessionViewSnapshot = () => false;
         const deleteSessionViewSnapshot = () => {};
+        const streamResumeRecoveryTimerRef = { current: null };
+        const streamResumeRecoverySessionRef = { current: null };
+        const lastStreamResumeRecoveryAtRef = { current: 0 };
+        const cachedHistoryFlags = () => ({});
         ${hookSource.slice(cleanupStart, cleanupEnd)}
       })`), context);
       let mountedKey = context.sessionKey;

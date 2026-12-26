@@ -69,8 +69,8 @@ test("the header's project, branch and context chips lift their label and their 
   const glyph = css.match(/\.app-topbar-project-hit:hover svg,[^{}]*\{([^}]*)\}/);
   assert.ok(glyph, "the glyph is named on its own: `.app-topbar-project svg` out-specifies an inherited color");
   assert.match(glyph[1], /color: var\(--text\);/, "a chip never highlights half of itself");
-  const chip = rule(".app-topbar-project-hit,\n.app-topbar-branch-hit,\n.app-topbar-context-hit");
-  assert.ok(chip, "the three chips share one base rule");
+  const chip = rule(".app-topbar-project-hit,\n.app-topbar-branch-hit,\n.app-topbar-evaluator-hit,\n.app-topbar-context-hit");
+  assert.ok(chip, "the chips share one base rule");
   assert.match(chip, /transition: background [^,]+, color [^;]+;/, "the lift is animated with the wash, not after it");
 });
 

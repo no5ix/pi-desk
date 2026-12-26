@@ -60,14 +60,15 @@ test("a prompt's ordered list keeps room for a two-digit number", () => {
     const room = (Number(base) + digits * Number(perDigit)) * fontSize;
     const needed = markerEm * fontSize + 3;
     assert.ok(room >= needed, `${fontSize}px prompt: ${room.toFixed(1)}px of room for a ${digits}-digit marker needs ${needed.toFixed(1)}px`);
-    // The old flat padding is what cut it: the same marker does not fit in it.
-    assert.ok(24 < needed, `the flat 24px is short of ${needed.toFixed(1)}px — that is the cut`);
+    // The flat padding is what cut it at the larger size: the same marker does
+    // not fit in it there (28px covers 13px, not 15px), so the calc stays.
+    if (fontSize === 15) assert.ok(28 < needed, `the flat 28px is short of ${needed.toFixed(1)}px at 15px — that is the cut`);
   }
 
   // The fix is scoped to the prompt: the assistant's lists keep the flat padding, and
   // the prompt rule wins by coming after it (both selectors weigh the same).
   const flat = declared(".markdown-body ol", "padding-left").join("|");
-  assert.match(flat, /padding-left: 24px/, "the shared list padding stays flat");
+  assert.match(flat, /padding-left: 28px/, "the shared list padding stays flat");
   const flatAt = css.indexOf(".markdown-body ul, .markdown-body ol {");
   const promptAt = css.indexOf(".markdown-user-message ol {");
   assert.ok(flatAt > 0 && promptAt > flatAt, "the prompt's rule comes after the flat one, so it wins");

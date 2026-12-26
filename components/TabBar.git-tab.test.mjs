@@ -44,8 +44,8 @@ test("the Git view belongs to the repository, and the panel's record owns its id
     "the id itself is the lib's, so a restored record's `\"git:view\"` lands on the same view");
   assert.match(shell, /panelFolder && \(\s*\/\/ The Git view's way in: the strip's button/,
     "the panel's own folder is the gate: no folder, no repository button; a conversation never removes one");
-  assert.match(shell, /data-count=\{changesCount\}/,
-    "the button carries the working tree's changed-file count");
+  assert.match(shell, /gitPanelTitle = translate\(gitPanelOpen \? "gitPanel\.hide" : "gitPanel\.show"\)\s*\+ \(changesCount > 0 \? ` — \$\{translate\("sidebar\.changedFiles", \{ count: changesCount \}\)\}` : ""\)/,
+    "the button carries the working tree's changed-file count in its spoken title");
   const panelTabsStart = shell.indexOf("const panelTabs: Tab[] = useMemo(");
   assert.ok(panelTabsStart >= 0, "the bar's tabs come from one list");
   const panelTabsBlock = shell.slice(panelTabsStart, shell.indexOf("const panelTabById", panelTabsStart));

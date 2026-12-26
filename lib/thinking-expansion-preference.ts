@@ -12,5 +12,9 @@ export function isThinkingExpandedByDefault(): boolean {
 
 export function setThinkingExpandedByDefault(expanded: boolean): void {
   setPref(STORAGE_KEY, String(expanded));
-  if (typeof window !== "undefined") window.dispatchEvent(new Event(THINKING_EXPANDED_EVENT));
+  // Announce only what landed: a write that localStorage refused (private mode,
+  // quota) saved nothing, and other tabs must not hear a change that did not happen.
+  if (typeof window !== "undefined" && getPref(STORAGE_KEY) === String(expanded)) {
+    window.dispatchEvent(new Event(THINKING_EXPANDED_EVENT));
+  }
 }

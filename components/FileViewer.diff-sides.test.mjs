@@ -81,7 +81,7 @@ test("the diff loader installs Monaco's worker environment before the core", asy
   const loader = diff.match(/function loadMonacoForDiff\(languages: readonly string\[\]\)[\s\S]*?\n\}/);
   assert.ok(loader, "the diff view loads Monaco through one loader");
   const call = loader[0].indexOf("ensureMonacoWorkerEnvironment()");
-  const core = loader[0].indexOf('import("monaco-editor/esm/vs/editor/editor.api")');
+  const core = loader[0].indexOf('import("@/lib/editor/monaco-entry")');
   assert.ok(call > -1, "the diff loader asks for the worker environment");
   assert.ok(call < core,
     "before Monaco is imported: the environment is the page global Monaco reads when it builds its first worker, and the diff algorithm is that worker's work");

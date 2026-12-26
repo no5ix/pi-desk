@@ -25,8 +25,8 @@ test("search result rows offer mention and download actions like the file tree",
   // renderer, so it inherits the same menu. The assertions follow the actions
   // there; what must not regress is that a search row can be mentioned, downloaded
   // and opened like a tree row.
-  assert.match(source, /id: "mention",[\s\S]{0,220}getRelativeFilePath\(node\.fullPath, cwd\)/);
-  assert.match(source, /id: "download", label: t\("files\.download"\), onSelect: \(\) => downloadFile\(node\.fullPath\)/);
+  assert.match(source, /mention: node\.isDir \? undefined : \{[\s\S]{0,220}onAtMention\?\.\(getRelativeFilePath\(node\.fullPath, cwd\)/);
+  assert.match(source, /download: node\.isDir \? undefined : \{ onSelect: \(\) => downloadFile\(node\.fullPath\) \}/);
   assert.match(source, /anchor\.href = `\/api\/files\/\$\{encodeFilePathForApi\(filePath\)\}\?type=download`/);
   assert.match(source, /actions=\{actions\}/, "the search tree is drawn with the tree's row actions");
 });

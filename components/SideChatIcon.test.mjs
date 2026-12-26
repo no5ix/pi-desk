@@ -18,7 +18,7 @@ test("one side-chat glyph, drawn once and imported everywhere", () => {
   // button, a right-panel tab, and the quote bar's ask-in-a-side-chat button. They are one
   // shape, in one file; six copies of one path string is how the mark drifted apart before.
   const sites = {
-    "ChatInput.tsx": "SideChatPlusIcon",
+    "ComposerPlusMenu.tsx": "SideChatPlusIcon",
     "SessionSidebar.tsx": "SideChatPlusIcon",
     "TopbarSubagents.tsx": "SideChatGlyph",
     "AgentSessionPanel.tsx": "SideChatIcon",

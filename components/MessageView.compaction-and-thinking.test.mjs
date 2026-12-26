@@ -72,8 +72,9 @@ test("a reply that arrived as reasoning is shown as the report, not as a thinkin
   const reasoningStart = messageView.indexOf("function ReasoningAnswerBlock(");
   assert.ok(reasoningStart >= 0, "the reasoning-only reply has its own renderer");
   const reasoning = messageView.slice(reasoningStart, messageView.indexOf("\nfunction ", reasoningStart + 10));
-  assert.match(reasoning, /SafeMarkdownBody[^>]*artifacts>\{block\.thinking\}/,
+  assert.match(reasoning, /SafeMarkdownBody[^>]*artifacts>\{text\}/,
     "the reasoning is rendered as the reply's markdown prose, artifacts and file links included");
+  assert.match(reasoning, /const text = content \?\? block\.thinking;/, "the deferred full text wins, the preview is the fallback");
   assert.match(reasoning, /t\("chat\.replyArrivedAsReasoning"\)/,
     "one muted line says the answer arrived as reasoning, so the report is not passed off as a normal reply");
 

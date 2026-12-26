@@ -1,4 +1,4 @@
-import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { writePrivateFileAtomicSync } from "./atomic-file.ts";
 import { mergeExternalGlobalMcpConfig, readCanonicalMcpConfig, writeCanonicalMcpConfig } from "./pi-desk-config/mcp.ts";
@@ -243,7 +243,7 @@ export type ProjectMcpConfigLocation =
       path: string;
       /** Where the link leads, when it leads somewhere. */
       realPath?: string;
-      reason: Extract<McpConfigFileProblem["reason"], "link-dangling" | "link-outside" | "unreadable">;
+      reason: Extract<McpConfigFileProblem["reason"], "link-dangling" | "link-outside" | "not-a-file" | "unreadable">;
       error: string;
     };
 
@@ -285,6 +285,18 @@ export function locateProjectMcpConfig(cwd: string, allowedRoots: Set<string>): 
   }
   if (!isPathWithinRoots(realPath, resolveRealRoots(allowedRoots))) {
     return { kind: "refused", path, realPath, reason: "link-outside", error: "a symbolic link outside the folders Pi-desk may read" };
+  }
+  // A FIFO or device resolves through realpathSync like a file, but a plain
+  // readFileSync of one blocks until something writes to it (or forever). Refuse
+  // non-regular files before the canonical sync below reads the path, so a
+  // FIFO in place of mcp.json yields the "not-a-file" problem instead of
+  // stalling every read of the project config.
+  try {
+    if (!statSync(realPath).isFile()) {
+      return { kind: "refused", path, realPath, reason: "not-a-file", error: "not a regular file" };
+    }
+  } catch (error) {
+    return { kind: "refused", path, realPath, reason: "unreadable", error: errorMessage(error) };
   }
   const canonical = readCanonicalMcpConfig("project", cwd);
   if (canonical) {

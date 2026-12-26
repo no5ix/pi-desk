@@ -86,7 +86,7 @@ test("the popups route through the hook, and keep their node only while closing"
   // the `closing` flag it is handed. Both halves are named, because a popup that lost its
   // half blinks out again, and the pairing is the point.
   const owners = [
-    "AppShell.tsx", "ChatInput.tsx", "ModelSelector.tsx", "SessionAutomationMenu.tsx",
+    "AppShell.tsx", "ComposerPlusMenu.tsx", "ModelSelector.tsx", "SessionAutomationMenu.tsx",
     "SessionSidebar.tsx", "ComposerBranchMenu.tsx", "DomContextMenuHost.tsx",
     "ComposerProjectChip.tsx", "BranchNavigator.tsx", "TopbarTip.tsx", "path-ui.tsx",
     "AppCombobox.tsx",

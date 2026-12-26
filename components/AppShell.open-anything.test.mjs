@@ -85,7 +85,7 @@ test("a temp file is created un-named, edited, and written through the app's own
   // could open back. The app's window reads the server's disk, so its answer is a path.
   assert.match(save, /setSaveTargetPick\(\{ tabId, buffer, suggestedName: suggestedSaveFileName\(tab\) \}\)/,
     "the app's folder window opens, carrying the tab, its buffer and a name built from the buffer's syntax");
-  assert.doesNotMatch(save, /selectSavePathNative|pickNativeSaveTarget|showSaveFilePicker|saveTextThroughBrowser|writeTextFileNative/,
+  assert.doesNotMatch(save, /selectSavePathNative\(|pickNativeSaveTarget\(|showSaveFilePicker\(|saveTextThroughBrowser\(|writeTextFileNative\(/,
     "no operating system sheet on any surface: not the native panel, not the browser's picker, not a download");
   // The tab is converted, not replaced. Closing the temp tab took the buffer with it —
   // the buffer lived in the tab being deleted — and the tab opened for the new path
@@ -132,7 +132,7 @@ test("a temp file is created un-named, edited, and written through the app's own
   // refs: the machine outlives the render that built it, and a gate closed over a
   // render's `untitled` would save a temp buffer the moment the tab is renamed.
   // The same two guards, the same rule — naming a pathless buffer is a decision.
-  assert.match(fileViewer, /if \(untitledRef\.current && !shellWriterRef\.current\) return false;\n\s*if \(displayModeRef\.current !== "edit"\) return false;/,
+  assert.match(fileViewer, /if \(untitledRef\.current && !shellWriterRef\.current\) return false;[\s\S]*?if \(displayModeRef\.current === "edit"\) return true;[\s\S]*?if \(displayModeRef\.current === "diff"\) return editableDiffRef\.current;/,
     "no auto-save of a scratch buffer: naming it is a decision, not a side effect. A file the browser picked with a live handle is not in that class — it has a place, so it saves itself");
   // The shell owns the tabs, and the panel reads the saver through a ref, so the
   // window's keystroke listener is bound once for every column's tab.
@@ -162,8 +162,8 @@ test("a temp file is created un-named, edited, and written through the app's own
   // not "a document": a terminal tab carries the shell's cwd there, and a viewer
   // for it reads a directory and reports a dirty state for a tab the shell has no
   // file tab for — one shell render per report (AppShell.panel-body-kinds).
-  assert.match(appShell, /if \(editorTab\)/, "the column shows a viewer for an editor tab");
-  assert.match(appShell, /const editorTab = tab && \(tab\.kind === "untitled" \|\| \(!tab\.kind && tab\.filePath\)\) \? tab : null;/,
+  assert.match(appShell, /if \(!content && editorTab\)/, "the column shows a viewer for an editor tab");
+  assert.match(appShell, /const editorTab = !shellTab && tab && \(tab\.kind === "untitled" \|\| \(!tab\.kind && tab\.filePath\)\) \? tab : null;/,
     "a temp file (no path) and a file tab (no kind) are the editors; a terminal, Git, artifact or side tab is not");
   // The report this pins: "I opened the file, pressed Cmd+S, it asked me to save as
   // another file, and the content was deleted". A pathless tab's buffer **is** the
