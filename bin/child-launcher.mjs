@@ -1118,6 +1118,12 @@ function handle(socket, gitSession = null) {
               // outside this profile; avoid a broad file-read regex because it
               // would also deny directory listings such as ~/.config/git.
               '(deny process-exec (regex "^.*/git[^/]*$"))',
+              // Denying execution by pathname alone is insufficient: an
+              // approved command could copy an alternate Git installation to
+              // a differently named file and execute that copy. Deny reads of
+              // regular files whose basename is Git/git-helper shaped as well.
+              // vnode-type keeps directories such as ~/.config/git listable.
+              '(deny file-read* (require-all (vnode-type REGULAR-FILE) (regex "^.*/git[^/]*$")))',
               ...deniedGitExecutables.map((candidate) => "(deny file-read* " + sbplLiteral(candidate) + ")"),
               ...deniedGitExecutables.map((candidate) => "(deny process-exec " + sbplLiteral(candidate) + ")"),
               // This is the sole exception: the immutable shim forwards argv to
