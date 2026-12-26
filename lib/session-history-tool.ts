@@ -48,9 +48,9 @@ export function boundedTextItems<T extends { id: string; text: string }>(
 }
 
 /**
- * Read-only, ID-addressed history retrieval for internal reviewers. The caller can
- * request a known session ID, never a filesystem path; paths are resolved by the
- * host session catalogue and the file header must confirm the requested identity.
+ * Read-only, owner-scoped history retrieval for internal reviewers. A caller can
+ * request only its owning worker session, never another session or a filesystem
+ * path; the host catalogue and file header verify the session identity.
  */
 export function createSessionHistoryTool(
   defaultSessionId: string,
@@ -59,10 +59,10 @@ export function createSessionHistoryTool(
   return defineTool({
     name: SESSION_HISTORY_TOOL_NAME,
     label: "Get Session History",
-    description: "Retrieve human-authored user requests, follow-ups, and derived compaction summaries from a session's active branch. Omit session_id to read the worker session being reviewed. For incremental updates, pass all fields from next_cursor. If truncated within an entry, pending_entry_id and pending_entry_offset resume at the exact character offset; otherwise after_entry_id marks the last fully consumed entry. If the branch lineage changed or the cursor is no longer present on the active branch, the tool returns a full snapshot with reset=true. This tool is read-only and accepts session IDs, never file paths.",
-    promptSnippet: "Retrieve the active-branch user request history for the current or another known session",
+    description: "Retrieve human-authored user requests, follow-ups, and derived compaction summaries from the active branch of the worker session being reviewed. Omit session_id to read that worker session. This reviewer is authorized to read only its owning worker session; a different session_id is rejected. For incremental updates, pass all fields from next_cursor. If truncated within an entry, pending_entry_id and pending_entry_offset resume at the exact character offset; otherwise after_entry_id marks the last fully consumed entry. If the branch lineage changed or the cursor is no longer present on the active branch, the tool returns a full snapshot with reset=true. This tool is read-only and accepts no filesystem paths.",
+    promptSnippet: "Retrieve the active-branch user request history for the worker session being reviewed",
     parameters: Type.Object({
-      session_id: Type.Optional(Type.String({ description: "Known Pi session ID. Defaults to the worker session being reviewed." })),
+      session_id: Type.Optional(Type.String({ description: "The owning worker session ID. Defaults to the worker session being reviewed; other session IDs are not authorized." })),
       known_branch_version: Type.Optional(Type.String({ description: "branch_version returned by the previous call." })),
       after_entry_id: Type.Optional(Type.Union([Type.String(), Type.Null()], { description: "next_cursor.after_entry_id returned by the previous call." })),
       pending_entry_id: Type.Optional(Type.String({ description: "next_cursor.pending_entry_id when continuing a partially returned entry." })),
@@ -73,6 +73,9 @@ export function createSessionHistoryTool(
       const targetSessionId = (params.session_id?.trim() || defaultSessionId).trim();
       if (!validSessionId(targetSessionId)) {
         return { content: [{ type: "text", text: "Invalid session ID. No session was read." }], isError: true };
+      }
+      if (targetSessionId !== defaultSessionId) {
+        return { content: [{ type: "text", text: "This reviewer is only authorized to read its owning worker session. No other session was read." }], isError: true };
       }
       const liveEntries = getLiveEntries?.(targetSessionId);
       let entries: readonly unknown[];
