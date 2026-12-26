@@ -7299,7 +7299,7 @@ export async function startRpcSession(
         preflightedBackgroundTasks = createPreflightedBackgroundTasksExtension(
           backgroundTasksSource.entryPath,
           backgroundTaskOwnerSessionId,
-          async (command, cwd, signal) => {
+          async (command, cwd, signal, env) => {
             const analysis = analyzeBashCommand({
               command,
               cwd,
@@ -7311,6 +7311,7 @@ export async function startRpcSession(
             const verdict = await requestSentinelPermission(backgroundTaskOwnerSessionId, {
               command,
               cwd,
+              env,
               analysis,
               signal,
               executionBoundary: sessionSandbox
