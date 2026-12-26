@@ -1761,7 +1761,7 @@ export class BackgroundTaskRegistry {
     try {
       this.assertTaskAdmissionOpen('a background task', admission);
       // Run policy analysis against the original command before shell/telemetry wrapping.
-      await this.beforeSpawn?.(normalizedCommand, ctx.cwd, admission.controller.signal);
+      await this.beforeSpawn?.(normalizedCommand, ctx.cwd, admission.controller.signal, this.env);
       this.assertTaskAdmissionOpen('a background task', admission);
       const child = await this.spawn(invocation.shell, invocation.args, {
         cwd: ctx.cwd,
