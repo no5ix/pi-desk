@@ -6311,7 +6311,7 @@ function attachSentinelCleanup(worker: AgentSessionWrapper, workerSessionId: str
 
 async function requestSentinelPermission(
   workerSessionId: string,
-  request: { command: string; cwd: string; env?: NodeJS.ProcessEnv; analysis: { complete: boolean; reasons: string[]; paths: string[] }; signal?: AbortSignal },
+  request: { command: string; cwd: string; env?: NodeJS.ProcessEnv; analysis: { complete: boolean; reasons: string[]; paths: string[] }; signal?: AbortSignal; executionBoundary?: "unsandboxed-approved" | "session-sandboxed-background" },
 ): Promise<{ decision: "approve" | "deny"; reason: string; requestId: string }> {
   const decisionRequestId = randomUUID();
   // Sentinel must see the entire command it is authorizing. Never approve a
@@ -6447,6 +6447,7 @@ async function requestSentinelPermission(
       cwd: request.cwd,
       analysis: request.analysis,
       environmentNames: sentinelEnvironmentNames(request.command, request.env, includePolicy),
+      executionBoundary: request.executionBoundary ?? "unsandboxed-approved",
     }, { includePolicy });
 
     const judge = sentinel;
@@ -7305,7 +7306,7 @@ export async function startRpcSession(
                 workspaceRoots: sessionSandbox.registry.getSessionWritableRoots(sessionSandbox.ownerSessionId),
               });
               if (!analysis.requiresSentinel) return;
-              const verdict = await requestSentinelPermission(sessionSandbox.ownerSessionId, { command, cwd, analysis });
+              const verdict = await requestSentinelPermission(sessionSandbox.ownerSessionId, { command, cwd, analysis, executionBoundary: "session-sandboxed-background" });
               if (verdict.decision !== "approve") {
                 throw new Error(verdict.reason || "Sentinel denied this background command; nothing was executed.");
               }
