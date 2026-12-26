@@ -220,12 +220,11 @@ export function olderPageOutcome(
 }
 
 /**
- * Whether the row may be on screen.
+ * Whether the older-history row may be on screen.
  *
- * A row over rows this tab already holds is honest on its own: the ask reveals them. A row that
- * promises the server's next page needs the watermark to ask for it with, and a row that has
- * neither is an affordance that answers nothing — the report is "I scroll up many times and
- * nothing loads", and the reader has no way to know the app is not trying.
+ * Hidden rows are always revealable. At the loaded-window ceiling, a server page is still
+ * useful because directional retention evicts from the newer edge; the only inert state is
+ * a server claim without a cursor.
  */
 export function canRenderOlderSentinel(state: {
   startIndex: number;
