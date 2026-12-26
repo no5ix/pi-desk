@@ -6806,7 +6806,6 @@ async function runSupervisorEvaluator(
     const prompt = [
       "You are an independent, read-only evaluator for a Pi worker session.",
       `Worker session ID: ${workerSessionId}`,
-      `Worker session JSONL file: ${workerSessionFile}`,
       `Project working directory: ${workerCwd}`,
       `Escalation trigger: ${JSON.stringify(trigger)}`,
       "",
