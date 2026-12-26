@@ -1131,8 +1131,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       if (direction === "newer") setHistoryCursor(nextCursor);
       else { setHistoryAfterCursor(nextCursor); setHasLaterMessages(true); }
     }
-    setMessages(nextMessages);
-    setEntryIds(nextEntryIds);
+    dispatchHistoryRows({ type: "replace", messages: nextMessages, entryIds: nextEntryIds });
     // Older history still exists: the sentinel stays, and it fetches from the
     // cursor the window left behind. The claim is only made when there is a cursor
     // to fetch from — this line is the only writer in the app that can put
@@ -1601,8 +1600,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         // next whole-file read (the run's `agent_end`) lands the file's truth behind them.
       } else if (windowMerge) {
         // Keep the head the reader paid pages for; swap the tail for the file's fresh window.
-        setMessages([...messagesRef.current.slice(0, windowMerge.keepPrefix), ...persistedMessages]);
-        setEntryIds([...entryIdsRef.current.slice(0, windowMerge.keepPrefix), ...(d.context.entryIds ?? [])]);
+        dispatchHistoryRows({ type: "replace", messages: [...messagesRef.current.slice(0, windowMerge.keepPrefix), ...persistedMessages], entryIds: [...entryIdsRef.current.slice(0, windowMerge.keepPrefix), ...(d.context.entryIds ?? [])] });
         // The reader's pair survives the merge: the cursor row lives in the kept head, so the
         // "Load earlier messages" row keeps its watermark and its promise. The live entry ids
         // queue is left alone on purpose - the head rows keep their slots, and the swapped tail
@@ -1631,8 +1629,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           setHasEarlierMessages(Boolean(d.context.hasMore));
         }
       } else {
-        setMessages(persistedMessages);
-        setEntryIds(d.context.entryIds ?? []);
+        dispatchHistoryRows({ type: "replace", messages: persistedMessages, entryIds: d.context.entryIds ?? [] });
         resetLiveEntryIds();
         setHistoryCursor(d.context.oldestEntryId);
         setHasEarlierMessages(d.context.hasMore);
@@ -4585,8 +4582,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           taskPlan: (cached.taskPlan as TaskPlan | null | undefined) ?? null,
         });
         setActiveLeafId(cached.leafId);
-        setMessages(cached.messages);
-        setEntryIds(cached.entryIds);
+        dispatchHistoryRows({ type: "replace", messages: cached.messages, entryIds: cached.entryIds });
         setTaskPlanSeed((cached.taskPlan as TaskPlan | null | undefined) ?? null);
         resetLiveEntryIds();
         setHistorySessionId(session.id);
