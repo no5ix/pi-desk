@@ -15027,6 +15027,10 @@ html.native-desktop :is(
  * solid plates on the app's own selected/hover surfaces, and the × carries the danger tint, so
  * the controls read as controls in both themes. The `+` page picks the moment. */
 .composer-send-later-row {
+  /* The row's one height: the pill capsule and the round actions beside it are the same box.
+   * A fixed height, not the content's: an 11px-glyph button next to a 12px-caption pill used to
+   * read as a smaller set of targets on a phone's row; now all four are one 26px line. */
+  --send-later-pill-height: 26px;
   display: flex;
   align-items: center;
   gap: 4px;
@@ -15034,6 +15038,7 @@ html.native-desktop :is(
   min-width: 0;
 }
 .composer-send-later-pill {
+  height: var(--send-later-pill-height);
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -15135,8 +15140,8 @@ html.native-desktop :is(
   align-items: center;
   justify-content: center;
   flex: 0 0 auto;
-  width: 18px;
-  height: 18px;
+  width: var(--send-later-pill-height);
+  height: var(--send-later-pill-height);
   padding: 0;
   border-radius: 50%;
   background: var(--bg-selected);
