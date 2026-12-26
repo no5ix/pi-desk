@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { resolveSessionPath, openSessionManager, buildSessionContext } from "@/lib/session-reader";
+import { resolveSessionPath, openSessionManager, buildSessionContext, buildSessionContextAfter } from "@/lib/session-reader";
 import { getLiveRpcSession, requestRuntimeSessionView } from "@/lib/runtime-client";
 import { runtimeFailureResponse } from "@/lib/runtime-http";
 import { attachTranscriptNotices, readSessionTranscriptNotices } from "@/lib/transcript-notices-server";
@@ -20,7 +20,7 @@ export async function GET(
   // re-fetching the whole active branch.
   const rawTail = Number(url.searchParams.get("tail"));
   const tail = Number.isFinite(rawTail) && rawTail > 0 ? Math.min(rawTail, 1000) : 50;
-  const before = url.searchParams.get("before") ?? undefined;
+  const before = url.searchParams.get("before") ?? undefined;\n  const after = url.searchParams.get("after") ?? undefined;
   // Chat-view loads ask for whole turns so a window never cuts a turn in half;
   // without the flag `tail` is an exact cap on the returned ancestor chain.
   const wholeTurns = url.searchParams.has("wholeTurns");
@@ -67,7 +67,7 @@ export async function GET(
       leafId: activeLeafId,
       models: undefined,
     });
-    const context = attachTranscriptNotices(buildSessionContext(entries as never, before ?? activeLeafId, {
+    const pageOptions = {
       deferThinking,
       deferToolResultImages,
       tail,
@@ -79,7 +79,7 @@ export async function GET(
 
     return NextResponse.json({
       context, tail, before: before ?? null,
-      page: { sessionId: id, leafId: activeLeafId, before: before ?? null, cursor: context.oldestEntryId ?? null, hasMore: context.hasMore === true },
+      page: { sessionId: id, leafId: activeLeafId, before: before ?? null, after: after ?? null, cursor: context.oldestEntryId ?? null, nextCursor: context.newestEntryId ?? null, hasMore: context.hasMore === true, hasLater: context.hasLater === true },
     });
   } catch (error) {
     // History paging rides this route; a runtime outage used to answer a bare 500 with the raw
