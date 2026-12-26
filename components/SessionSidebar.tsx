@@ -38,6 +38,7 @@ import { chooseProjectDirectory } from "@/lib/project-directory-pick";
 import { ProjectContextMenu, type WorktreeEntry } from "./ProjectContextMenu";
 import { getRecentProjects, PathLabel } from "./path-ui";
 import { APP_PREF_KEYS, getPref, getPrefJson, removePref, setPref, setPrefJson } from "@/lib/app-prefs";
+import { resolveNewSessionWorktree } from "@/lib/new-session-worktree-memory";
 import { groupByProject } from "@/lib/project-group";
 import { getProjectDisplayName, getProjectDisplayNames } from "@/lib/project-display";
 import { notifyDesktop } from "@/lib/desktop-notify";
@@ -1249,18 +1250,28 @@ function SessionSidebarBase({ selectedSessionId, onSelectSession, onNewSession, 
   }, [activateProject, handleSelectSessionFromList, loadSessions, projectRootFor, t]);
 
   const handleNewSession = useCallback((cwdOverride?: string, workspaceKindOverride?: SessionWorkspaceKind) => {
-    const cwd = cwdOverride ?? selectedCwd ?? chatWorkspaceCwd;
-    if (!cwd) return;
-    const workspaceKind = workspaceKindOverride ?? (isChatCwd(cwd) ? "chat" : "project");
+    const baseCwd = cwdOverride ?? selectedCwd ?? chatWorkspaceCwd;
+    if (!baseCwd) return;
+    const workspaceKind = workspaceKindOverride ?? (isChatCwd(baseCwd) ? "chat" : "project");
     // An archived project's sessions stay readable, but a new one needs the
     // project restored to the list first (its row menu, or "Add project").
     if (workspaceKind === "project") {
-      const projectRoot = projectRootFor(cwd) ?? cwd;
+      const projectRoot = projectRootFor(baseCwd) ?? baseCwd;
       if (archivedProjectRoots.has(projectRoot)) {
         appNotify.info({ message: t("sidebar.projectArchivedNewSession", { name: getProjectDisplayName(projectRoot, [projectRoot]) }) });
         return;
       }
     }
+    // The row's "+" names the PROJECT, and the shell opens the fresh composer
+    // on the checkout the reader last worked in (lib/new-session-worktree-memory.ts).
+    // The sidebar resolves the same record, so the folder it selects and reports
+    // IS the folder the composer opens on. A sidebar that kept reporting the
+    // primary root after the shell moved the composer to a worktree started a
+    // cwd fight — handleCwdChange cancelled the fresh composer, the composer
+    // remounted, and the project's "+" crashed in a remount cascade.
+    const cwd = workspaceKind === "project"
+      ? (resolveNewSessionWorktree(baseCwd) ?? baseCwd)
+      : baseCwd;
     if (cwd !== selectedCwd) setSelectedCwd(cwd);
     // Generate a temporary UUID client-side — no backend call needed.
     // Pi will be spawned lazily when the user sends the first message.

@@ -4,37 +4,83 @@ import test from "node:test";
 
 // The new-session page remembers the last checkout per project
 // (lib/new-session-worktree-memory.ts). A linked worktree is not a new project,
-// so the project's "+" arrives with the primary root and the shell has to
-// redirect it to the worktree the reader last worked in — the report was "switch
-// to a worktree, switch to another session, come back to the project's new
-// session page, and it always lands on the primary checkout". These pins keep
-// the redirect on the one choke point every entry goes through, keep the write
-// keyed by the project root, and keep the record browser-local.
+// so a project gesture arrives with the primary root and the app opens the
+// fresh composer on the checkout the reader last worked in — the report was
+// "switch to a worktree, switch to another session, come back to the project's
+// new session page, and it always lands on the primary checkout". The redirect
+// lives at the ENTRIES that name a project (the sidebar row's "+", the
+// composer's project chip, the native menu, the shortcut, the folder dialog);
+// the shared open handler takes the cwd verbatim. The sidebar resolves the same
+// record so it selects and reports the folder the composer opens on — a sidebar
+// that reported the primary root after the shell moved the composer started a
+// cwd fight, and the project's "+" crashed in a remount cascade (React
+// "Maximum update depth exceeded").
 
 const jiti = (await import("jiti")).createJiti(import.meta.url, { tsconfigPaths: true });
 
 const appShell = await readFile(new URL("./AppShell.tsx", import.meta.url), "utf8");
+const appSidebar = await readFile(new URL("./SessionSidebar.tsx", import.meta.url), "utf8");
 const menu = await readFile(new URL("./ProjectContextMenu.tsx", import.meta.url), "utf8");
 
-test("handleNewSession redirects a project-root open to the remembered checkout", () => {
+test("every project-named entry resolves the remembered checkout", () => {
+  assert.ok(appShell.includes('from "@/lib/new-session-worktree-memory"'), "the shell imports the memory module");
+  const resolver = appShell.match(
+    /const resolveNewSessionProjectCwd = useCallback\(\(cwd: string, kind: SessionWorkspaceKind\): string => \(\s*kind === "project" \? \(resolveNewSessionWorktree\(cwd\) \?\? cwd\) : cwd\s*\), \[\]\);/,
+  );
+  assert.ok(resolver, "one resolver over the project-named new-session entries");
+  for (const marker of [
+    'handleNewSession(`project-${Date.now()}`, resolveNewSessionProjectCwd(projectRoot, "project"), "project");',
+    'handleNewSession(`project-${Date.now()}`, resolveNewSessionProjectCwd(cwd, "project"), "project");',
+    "resolveNewSessionProjectCwd(cwd, workspaceKind),\n          workspaceKind,",
+  ]) {
+    assert.ok(appShell.includes(marker), `a project gesture resolves the remembered checkout: ${marker.slice(0, 60)}`);
+  }
+});
+
+test("the sidebar's + opens AND reports the remembered checkout", () => {
+  assert.ok(appSidebar.includes('import { resolveNewSessionWorktree } from "@/lib/new-session-worktree-memory"'),
+    "the sidebar resolves the same record the shell opens on");
+  const handler = appSidebar.slice(
+    appSidebar.indexOf("const handleNewSession = useCallback("),
+    appSidebar.indexOf("const sessionTreeProps"),
+  );
+  assert.ok(handler.length > 0, "the sidebar's new-session handler is findable");
+  assert.match(handler, /const cwd = workspaceKind === "project"\s*\? \(resolveNewSessionWorktree\(baseCwd\) \?\? baseCwd\)\s*: baseCwd;/);
+  assert.ok(handler.includes("if (cwd !== selectedCwd) setSelectedCwd(cwd);"),
+    "the sidebar selects the folder the composer opens on — not the primary root");
+  assert.ok(handler.includes("onNewSession?.(tempId, cwd, workspaceKind);"),
+    "the shell is asked for the same folder the sidebar selected");
+});
+
+test("handleNewSession takes the cwd verbatim — no redirect to arbitrate", () => {
   const handler = appShell.slice(
     appShell.indexOf("const handleNewSession = useCallback("),
     appShell.indexOf("const handleProjectsChange = useCallback("),
   );
   assert.ok(handler.length > 0, "the shell's new-session choke point is findable");
-  assert.match(handler, /resolveNewSessionWorktree\(cwd\)/, "the root is answered by the remembered checkout");
-  assert.match(handler, /resolvedWorkspaceKind === "project"/, "only project opens redirect (a chat never does)");
-  // The redirect is the page's cwd everywhere: draft keys, the composer, the URL.
+  assert.ok(!handler.includes("resolveNewSessionWorktree") && !handler.includes("resolveNewSessionProjectCwd"),
+    "the shared open handler never redirects — an explicit worktree pick flows through unchanged");
   for (const marker of [
-    "clearDraft(`new:${effectiveCwd}`)",
-    "`new:${sessionId}:${effectiveCwd}`",
-    "parkedNewSessionDraftKey(effectiveCwd)",
-    "setNewSessionCwd(effectiveCwd)",
-    "replaceUrl(`?cwd=${encodeURIComponent(effectiveCwd)}`)",
+    "clearDraft(`new:${cwd}`)",
+    "`new:${sessionId}:${cwd}`",
+    "parkedNewSessionDraftKey(cwd)",
+    "setNewSessionCwd(cwd)",
+    "replaceUrl(`?cwd=${encodeURIComponent(cwd)}`)",
   ]) {
-    assert.ok(handler.includes(marker), `the new-session page carries the redirect through: ${marker}`);
+    assert.ok(handler.includes(marker), `the new-session page carries the folder through: ${marker}`);
   }
-  assert.ok(!handler.includes("setNewSessionCwd(cwd)"), "the raw root never reaches the composer");
+});
+
+test("an explicit worktree pick is never redirected", () => {
+  // The composer's worktree picker names a folder — the primary checkout
+  // included. The remembered record must not bounce the pick back to the old
+  // worktree; the write effect then records the newly chosen folder.
+  for (const marker of [
+    'handleNewSession(`worktree-${Date.now()}`, path, "project");',
+    'handleNewSession(`worktree-${Date.now()}`, fallbackRoot, "project");',
+  ]) {
+    assert.ok(appShell.includes(marker), `an explicit pick is taken verbatim: ${marker}`);
+  }
 });
 
 test("the fresh composer's folder is remembered for the project root the header read names", () => {

@@ -2178,6 +2178,16 @@ export function AppShell() {
     }
   }, [activeCwd, chatWorkspaceCwd, invalidateWorkspaceRestore, replaceUrl, isMobile, newSessionCwd, selectedSession]);
 
+  // A project's new session opens on the checkout the reader last worked in
+  // (`lib/new-session-worktree-memory.ts`): a linked worktree is not a new
+  // project, and every entry that names a project — the sidebar row's "+",
+  // the composer's project chip, the native menu, the keyboard shortcut —
+  // means "the project's fresh composer", whose checkout is the remembered
+  // one. An explicit pick (the worktree picker, a removed worktree's fallback,
+  // a native folder dialog) names the folder and is taken verbatim.
+  const resolveNewSessionProjectCwd = useCallback((cwd: string, kind: SessionWorkspaceKind): string => (
+    kind === "project" ? (resolveNewSessionWorktree(cwd) ?? cwd) : cwd
+  ), []);
   const handleNewSession = useCallback((
     sessionId: string,
     cwd: string,
@@ -2185,27 +2195,19 @@ export function AppShell() {
   ) => {
     const resolvedWorkspaceKind = workspaceKind
       ?? (chatWorkspaceCwd && cwd === chatWorkspaceCwd ? "chat" : newSessionWorkspaceKind);
-    // The project's "+" names the project; the checkout inside it is the reader's
-    // last choice (`lib/new-session-worktree-memory.ts`). A linked worktree is not
-    // a new project, so opening a fresh composer for the project root lands on the
-    // checkout the composer last stood on — and a reader who explicitly chose the
-    // primary checkout had the root recorded, so this stays exactly there.
-    const effectiveCwd = resolvedWorkspaceKind === "project"
-      ? (resolveNewSessionWorktree(cwd) ?? cwd)
-      : cwd;
     setWorkspaceView(null);
     invalidateWorkspaceRestore();
     setNewSessionWorkspaceKind(resolvedWorkspaceKind);
     // "New task" is an explicit reset. A cwd-based blank-task draft would
     // otherwise be reloaded immediately when the composer remounts (legacy
     // key scheme kept for drafts written by older builds).
-    clearDraft(`new:${effectiveCwd}`);
-    const draftKey = `new:${sessionId}:${effectiveCwd}`;
-    rekeyDraft(parkedNewSessionDraftKey(effectiveCwd), draftKey);
+    clearDraft(`new:${cwd}`);
+    const draftKey = `new:${sessionId}:${cwd}`;
+    rekeyDraft(parkedNewSessionDraftKey(cwd), draftKey);
     activeNewSessionDraftKeyRef.current = draftKey;
     setNewSessionDraftId(sessionId);
     setSelectedSession(null);
-    setNewSessionCwd(effectiveCwd);
+    setNewSessionCwd(cwd);
     // A second click in the same cwd must still create a clean composer. The
     // cwd-derived session identity alone cannot distinguish those blank tasks.
     setSessionKey((key) => key + 1);
@@ -2223,7 +2225,7 @@ export function AppShell() {
     // A chat is a conversation, and the panel is not one of its parts: a new chat
     // leaves the panel's tabs, folder, file list and open state where they are.
     if (isMobile) setSidebarOpen(false);
-    replaceUrl(`?cwd=${encodeURIComponent(effectiveCwd)}`);
+    replaceUrl(`?cwd=${encodeURIComponent(cwd)}`);
   }, [chatWorkspaceCwd, invalidateWorkspaceRestore, replaceUrl, isMobile, newSessionWorkspaceKind]);
 
   // The sidebar's project roots, kept for the shell's own pickers. The list is
@@ -2251,8 +2253,8 @@ export function AppShell() {
 
   const handleProjectChangeFromComposer = useCallback((projectRoot: string) => {
     if (selectedSession || isChatWorkspaceActive) return;
-    handleNewSession(`project-${Date.now()}`, projectRoot, "project");
-  }, [handleNewSession, isChatWorkspaceActive, selectedSession]);
+    handleNewSession(`project-${Date.now()}`, resolveNewSessionProjectCwd(projectRoot, "project"), "project");
+  }, [handleNewSession, isChatWorkspaceActive, resolveNewSessionProjectCwd, selectedSession]);
 
   // The composer's branch chip (components/ComposerBranchMenu.tsx). A branch
   // switch leaves the folder alone — the checkout the composer sits in changes
@@ -2302,11 +2304,11 @@ export function AppShell() {
       // Picking a folder is the explicit "add project" gesture: it restores an archived one.
       const archivedRoot = archivedProjectRootFor(cwd, sessionCatalog);
       if (archivedRoot) restoreProjectRoot(archivedRoot);
-      handleNewSession(`project-${Date.now()}`, cwd, "project");
+      handleNewSession(`project-${Date.now()}`, resolveNewSessionProjectCwd(cwd, "project"), "project");
     } catch (error) {
       console.error("Failed to switch project:", error);
     }
-  }, [desktopMode, handleNewSession, isChatWorkspaceActive, projectPickerStartCwd, sessionCatalog]);
+  }, [desktopMode, handleNewSession, isChatWorkspaceActive, projectPickerStartCwd, resolveNewSessionProjectCwd, sessionCatalog]);
 
   // Stable identities for the composer's project picks: the chat page is memoized
   // (`memo(ChatWindow)`), so a fresh arrow per shell beat would re-render it every
@@ -2326,12 +2328,13 @@ export function AppShell() {
 
   const handleNativeMenuAction = useCallback((payload: string) => {
     if (payload === "new-session") {
+      const workspaceKind: SessionWorkspaceKind = isChatWorkspaceActive ? "chat" : "project";
       const cwd = isChatWorkspaceActive ? chatWorkspaceCwd : activeCwd;
       if (cwd && (isChatWorkspaceActive || !blockArchivedNewSession(cwd))) {
         handleNewSession(
           `native-menu-${Date.now()}`,
-          cwd,
-          isChatWorkspaceActive ? "chat" : "project",
+          resolveNewSessionProjectCwd(cwd, workspaceKind),
+          workspaceKind,
         );
       }
       return;
@@ -2341,7 +2344,7 @@ export function AppShell() {
       topMoreCloseRef.current?.();
       openSettings(payload === "settings-general" ? "general" : "models");
     }
-  }, [activeCwd, blockArchivedNewSession, chatWorkspaceCwd, handleNewSession, isChatWorkspaceActive, openSettings]);
+  }, [activeCwd, blockArchivedNewSession, chatWorkspaceCwd, handleNewSession, isChatWorkspaceActive, openSettings, resolveNewSessionProjectCwd]);
 
   const openSettingsAtLastSection = useCallback(() => {
     setActiveTopPanel(null);
@@ -2374,10 +2377,11 @@ export function AppShell() {
       ? undefined
       : (cwd: string) => {
         if (!isChatWorkspaceActive && blockArchivedNewSession(cwd)) return;
+        const workspaceKind: SessionWorkspaceKind = isChatWorkspaceActive ? "chat" : "project";
         handleNewSession(
           `kb-${Date.now()}`,
-          cwd,
-          isChatWorkspaceActive ? "chat" : "project",
+          resolveNewSessionProjectCwd(cwd, workspaceKind),
+          workspaceKind,
         );
       },
     activeCwd: isChatWorkspaceActive ? chatWorkspaceCwd : activeCwd,
