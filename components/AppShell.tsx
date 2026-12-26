@@ -170,10 +170,11 @@ import {
 } from "@/lib/panel-layout";
 import { PANEL_GIT_TAB_ID, type PanelGitTab } from "@/lib/panel-workspace";
 import {
+  forgetNewSessionWorktreeForProject,
   forgetNewSessionWorktreePath,
   rememberNewSessionWorktree,
-  resolveNewSessionWorktree,
   resolveProjectRowTarget,
+  resolveRememberedCheckout,
 } from "@/lib/new-session-worktree-memory";
 import { usePanelWorkspace } from "@/hooks/usePanelWorkspace";
 import { useOverlayScrollbarScroll } from "@/hooks/useOverlayScrollbar";
@@ -216,6 +217,7 @@ import type { IndentSetting } from "@/lib/editor/document-settings";
 import {
   filterAddedProjectRoots,
   mergeProjectRoots,
+  orderProjectMenuRoots,
   readAddedProjects,
   removeAddedProject,
   upsertAddedProject,
@@ -2187,9 +2189,21 @@ export function AppShell() {
   // means "the project's fresh composer", whose checkout is the remembered
   // one. An explicit pick (the worktree picker, a removed worktree's fallback,
   // a native folder dialog) names the folder and is taken verbatim.
+  // The session catalog answers the project a folder belongs to — the only
+  // attribution the shell's project gestures have. Null means the catalog does
+  // not know the folder (a worktree with no session is a real checkout), which
+  // is no evidence; a folder the catalog attributes to another project is a
+  // contaminated memory, and the gesture lands on the clicked project's own
+  // checkout instead (self-heal, lib/new-session-worktree-memory.ts).
+  const attributeProjectFromCatalog = useCallback((folder: string): string | null => {
+    for (const session of sessionCatalog) {
+      if (session.cwd === folder) return session.projectRoot ?? session.cwd;
+    }
+    return null;
+  }, [sessionCatalog]);
   const resolveNewSessionProjectCwd = useCallback((cwd: string, kind: SessionWorkspaceKind): string => (
-    kind === "project" ? (resolveNewSessionWorktree(cwd) ?? cwd) : cwd
-  ), []);
+    kind === "project" ? (resolveRememberedCheckout(cwd, attributeProjectFromCatalog) ?? cwd) : cwd
+  ), [attributeProjectFromCatalog]);
   const handleNewSession = useCallback((
     sessionId: string,
     cwd: string,
@@ -2559,6 +2573,11 @@ export function AppShell() {
   const handleSessionCreated = useCallback((session: SessionInfo, sourceDraftKey: string) => {
     setRefreshKey((k) => k + 1);
     if (activeNewSessionDraftKeyRef.current !== sourceDraftKey) return;
+    // The fresh composer's parked checkout was chosen to WORK in: starting the
+    // session consumes it, so the project's next "+" opens the primary checkout
+    // until a fresh composer parks on a worktree again. Keyed by the created
+    // session's server-side project root — a read that cannot lag the composer.
+    forgetNewSessionWorktreeForProject(session.projectRoot ?? session.cwd);
     invalidateWorkspaceRestore();
     activeNewSessionDraftKeyRef.current = null;
     setNewSessionCwd(null);
@@ -4999,15 +5018,30 @@ function extensionLanguage(filePath: string, current: string | null | undefined)
   // switch to sadoyo". filterAddedProjectRoots folds the same way the sidebar
   // does; an added folder no listed project claims stays a switch target (the
   // inert-chip fix: a folder with no session yet must be pickable).
+  //
+  // The row order is the sidebar's row order. availableProjectRoots IS the
+  // sidebar's display list (its own report, the sidebar's activeProjectRoots),
+  // so the menu lists projects in the order the left sidebar shows them. The
+  // composer's own project used to lead the menu — the report "the projects on
+  // the project pick's menu should always follow the order on projects on the
+  // left sidebar"; it now keeps the sidebar's slot, and only a project the
+  // sidebar does not list (a fresh folder with no sessions yet; added Open
+  // Folder roots after every listed row) takes a place the sidebar has no slot
+  // for. The native popup the chip shows desktop-side is built from this same
+  // list, so both renderings move together.
   const composerProjectOptions = useMemo(
-    () => mergeProjectRoots(
-      composerProjectIdentity.projectRoot ? [composerProjectIdentity.projectRoot] : [],
-      availableProjectRoots,
-      filterAddedProjectRoots(addedProjectRoots, [
-        ...(composerProjectIdentity.projectRoot ? [composerProjectIdentity.projectRoot] : []),
-        ...availableProjectRoots,
-      ]),
-    ),
+    () => orderProjectMenuRoots({
+      identityRoot: composerProjectIdentity.projectRoot,
+      sidebarRoots: availableProjectRoots,
+      merged: mergeProjectRoots(
+        composerProjectIdentity.projectRoot ? [composerProjectIdentity.projectRoot] : [],
+        availableProjectRoots,
+        filterAddedProjectRoots(addedProjectRoots, [
+          ...(composerProjectIdentity.projectRoot ? [composerProjectIdentity.projectRoot] : []),
+          ...availableProjectRoots,
+        ]),
+      ),
+    }),
     [composerProjectIdentity.projectRoot, addedProjectRoots, availableProjectRoots],
   );
   // The composer's project picker lists PROJECT ROOTS while the fresh composer
@@ -5027,10 +5061,11 @@ function extensionLanguage(filePath: string, current: string | null | undefined)
       projectRoot,
       composerCwd: newSessionCwd ?? activeCwd ?? null,
       composerProjectRoot: composerProjectIdentity.projectRoot,
+      attributeProject: attributeProjectFromCatalog,
     });
     if (!target) return;
     handleNewSession(`project-${Date.now()}`, target, "project");
-  }, [activeCwd, composerProjectIdentity.projectRoot, handleNewSession, isChatWorkspaceActive, newSessionCwd, selectedSession]);
+  }, [activeCwd, attributeProjectFromCatalog, composerProjectIdentity.projectRoot, handleNewSession, isChatWorkspaceActive, newSessionCwd, selectedSession]);
   // The fresh composer's folder is the project's remembered checkout (see
   // handleNewSession), so whatever page the reader lands on, its project root
   // names what to remember. The worktree picker, a branch switch that moves the
@@ -5040,9 +5075,13 @@ function extensionLanguage(filePath: string, current: string | null | undefined)
   useEffect(() => {
     if (!composerProjectCwd) return;
     const root = composerProjectIdentity.projectRoot;
-    if (!root) return;
+    // The identity read lags a cwd change by one render: right after the
+    // composer moves from project A to project B, root still names A, and the
+    // write would record B's folder under A — the report "pi-desk's + opens
+    // sadoyo". Only the pair that describes THIS folder may write.
+    if (!root || composerProjectIdentity.cwd !== composerProjectCwd) return;
     rememberNewSessionWorktree(root, composerProjectCwd);
-  }, [composerProjectCwd, composerProjectIdentity.projectRoot]);
+  }, [composerProjectCwd, composerProjectIdentity.cwd, composerProjectIdentity.projectRoot]);
   const headerProjectRoot = isChatWorkspaceActive || pageOpen
     ? null
     : selectedSession?.projectRoot ?? composerProjectIdentity.projectRoot ?? visibleProjectCwd ?? null;

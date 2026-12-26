@@ -38,7 +38,7 @@ import { chooseProjectDirectory } from "@/lib/project-directory-pick";
 import { ProjectContextMenu, type WorktreeEntry } from "./ProjectContextMenu";
 import { getRecentProjects, PathLabel } from "./path-ui";
 import { APP_PREF_KEYS, getPref, getPrefJson, removePref, setPref, setPrefJson } from "@/lib/app-prefs";
-import { resolveNewSessionWorktree } from "@/lib/new-session-worktree-memory";
+import { resolveRememberedCheckout } from "@/lib/new-session-worktree-memory";
 import { groupByProject } from "@/lib/project-group";
 import { getProjectDisplayName, getProjectDisplayNames } from "@/lib/project-display";
 import { notifyDesktop } from "@/lib/desktop-notify";
@@ -1269,8 +1269,17 @@ function SessionSidebarBase({ selectedSessionId, onSelectSession, onNewSession, 
     // primary root after the shell moved the composer to a worktree started a
     // cwd fight — handleCwdChange cancelled the fresh composer, the composer
     // remounted, and the project's "+" crashed in a remount cascade.
+    // The record is self-healed by the sidebar's own attribution: a remembered
+    // checkout the session catalog puts under ANOTHER project (the record the
+    // lagging identity write produced) is ignored, and the "+" opens the clicked
+    // project's primary checkout. A folder the catalog does not know — a
+    // worktree with no sessions — stays: it is a real checkout, not evidence.
+    const attributeProjectFromSessions = (folder: string): string | null => {
+      const root = projectRootFor(folder);
+      return root && root !== folder ? root : null;
+    };
     const cwd = workspaceKind === "project"
-      ? (resolveNewSessionWorktree(baseCwd) ?? baseCwd)
+      ? (resolveRememberedCheckout(baseCwd, attributeProjectFromSessions) ?? baseCwd)
       : baseCwd;
     if (cwd !== selectedCwd) setSelectedCwd(cwd);
     // Generate a temporary UUID client-side — no backend call needed.

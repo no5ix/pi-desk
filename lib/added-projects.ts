@@ -79,6 +79,34 @@ export function mergeProjectRoots(...groups: readonly (readonly string[])[]): st
   return merged;
 }
 
+/**
+ * The composer's project menu rows, in the sidebar's row order. `merged` is
+ * the shell's one list (a `mergeProjectRoots` output — canonical keys); the
+ * shell puts the composer's own project first, which made the menu lead with
+ * it while the left sidebar showed it fourth — the report "the projects on
+ * the project pick's menu should always follow the order on projects on the
+ * left sidebar". `sidebarRoots` is the sidebar's own report (its display
+ * list), so the composer's project moves to the slot the sidebar gives it.
+ * A project the sidebar does not list — a fresh folder with no sessions, an
+ * added Open Folder root — has no slot and keeps its place in `merged`.
+ */
+export function orderProjectMenuRoots(opts: {
+  identityRoot: string | null;
+  sidebarRoots: readonly string[];
+  merged: readonly string[];
+}): string[] {
+  const { identityRoot, sidebarRoots, merged } = opts;
+  const list = [...merged];
+  if (!identityRoot) return list;
+  const key = projectKey(identityRoot);
+  if (!key) return list;
+  const sidebarSlot = sidebarRoots.findIndex((root) => projectKey(root) === key);
+  if (sidebarSlot < 0) return list;
+  const rest = list.filter((root) => projectKey(root) !== key);
+  rest.splice(sidebarSlot, 0, key);
+  return rest;
+}
+
 interface StorageLike {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;

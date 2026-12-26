@@ -191,5 +191,8 @@
       "serverUrl": "https://ntfy.sh",
       "topic": "pi-task-alert-8f3a91c7d2b64e"
     }
+  },
+  "sessions": {
+    "autoTitle": true
   }
 }

@@ -16,7 +16,12 @@
  * for it, so the reader's explicit "start on the checkout" sticks too. The root
  * is keyed, never the display name (project identity is the path, AGENTS), and
  * the record is written only for git projects, from the identity read the
- * header already does (components/AppShell.tsx).
+ * header already does (components/AppShell.tsx) — for the folder that read
+ * describes, never a folder the read has not reached (the write is gated on
+ * `ProjectIdentity.cwd`). A started session consumes its entry
+ * (`forgetNewSessionWorktreeForProject`): the reader chose that checkout to
+ * work in, and the fresh composer's memory is only for choices that were
+ * never started.
  */
 import { APP_PREF_KEYS, getPrefJson, setPrefJson } from "./app-prefs.ts";
 
@@ -67,6 +72,45 @@ export function resolveNewSessionWorktree(projectRoot: string): string | null {
 }
 
 /**
+ * The remembered checkout, self-healed: `attributeProject` answers the project
+ * root a folder belongs to (null when the caller's data cannot say — a worktree
+ * with no session is a real checkout, not evidence). A remembered checkout the
+ * data attributes to a THIRD project is contamination — the record the write
+ * effect produced while the identity read lagged one folder behind the
+ * composer (pi-desk's record naming sadoyo, sadoyo's row answering pi-desk) —
+ * and answering null sends the "+" to the clicked project's own checkout.
+ * Callers that resolve a project gesture (the sidebar row's "+", the composer's
+ * project row, the shortcut and the native menu) take this, not
+ * `resolveNewSessionWorktree` directly.
+ */
+export function resolveRememberedCheckout(
+  projectRoot: string,
+  attributeProject?: (cwd: string) => string | null,
+): string | null {
+  const remembered = resolveNewSessionWorktree(projectRoot);
+  if (!remembered) return null;
+  if (!attributeProject) return remembered;
+  const owner = attributeProject(remembered);
+  if (owner && owner !== projectRoot) return null;
+  return remembered;
+}
+
+/**
+ * Starting a session consumes the memory: the checkout was chosen to WORK in,
+ * not to park the fresh composer on, so the project's next "+" lands on the
+ * primary checkout until a fresh composer parks on a worktree again (remember
+ * an unstarted choice, forget a started one). Keyed by the created session's
+ * server-side project root — the one read that cannot lag the composer.
+ */
+export function forgetNewSessionWorktreeForProject(projectRoot: string): void {
+  if (!projectRoot) return;
+  const record = readRecord();
+  if (!(projectRoot in record)) return;
+  delete record[projectRoot];
+  setPrefJson(APP_PREF_KEYS.lastWorktreeByProject, record);
+}
+
+/**
  * A worktree taken away from under the app must not stay remembered: the next
  * "+" on its project must land on a folder that exists. Clears every project's
  * entry that points at `removedPath` (the app's one removal call,
@@ -113,9 +157,10 @@ export function resolveProjectRowTarget(opts: {
   projectRoot: string;
   composerCwd: string | null;
   composerProjectRoot: string | null;
+  attributeProject?: (cwd: string) => string | null;
 }): string | null {
-  const { projectRoot, composerCwd, composerProjectRoot } = opts;
-  const remembered = resolveNewSessionWorktree(projectRoot);
+  const { projectRoot, composerCwd, composerProjectRoot, attributeProject } = opts;
+  const remembered = resolveRememberedCheckout(projectRoot, attributeProject);
   const target = remembered ?? projectRoot;
   if (target !== composerCwd) return target;
   // The row names the folder the composer already stands on.

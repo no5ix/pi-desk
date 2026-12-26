@@ -26,7 +26,7 @@ const composerChip = await readFile(new URL("./ComposerProjectChip.tsx", import.
 test("every project-named entry resolves the remembered checkout", () => {
   assert.ok(appShell.includes('from "@/lib/new-session-worktree-memory"'), "the shell imports the memory module");
   const resolver = appShell.match(
-    /const resolveNewSessionProjectCwd = useCallback\(\(cwd: string, kind: SessionWorkspaceKind\): string => \(\s*kind === "project" \? \(resolveNewSessionWorktree\(cwd\) \?\? cwd\) : cwd\s*\), \[\]\);/,
+    /const resolveNewSessionProjectCwd = useCallback\(\(cwd: string, kind: SessionWorkspaceKind\): string => \(\s*kind === "project" \? \(resolveRememberedCheckout\(cwd, attributeProjectFromCatalog\) \?\? cwd\) : cwd\s*\), \[attributeProjectFromCatalog\]\);/,
   );
   assert.ok(resolver, "one resolver over the project-named new-session entries");
   for (const marker of [
@@ -40,14 +40,16 @@ test("every project-named entry resolves the remembered checkout", () => {
 });
 
 test("the sidebar's + opens AND reports the remembered checkout", () => {
-  assert.ok(appSidebar.includes('import { resolveNewSessionWorktree } from "@/lib/new-session-worktree-memory"'),
+  assert.ok(appSidebar.includes('import { resolveRememberedCheckout } from "@/lib/new-session-worktree-memory"'),
     "the sidebar resolves the same record the shell opens on");
   const handler = appSidebar.slice(
     appSidebar.indexOf("const handleNewSession = useCallback("),
     appSidebar.indexOf("const sessionTreeProps"),
   );
   assert.ok(handler.length > 0, "the sidebar's new-session handler is findable");
-  assert.match(handler, /const cwd = workspaceKind === "project"\s*\? \(resolveNewSessionWorktree\(baseCwd\) \?\? baseCwd\)\s*: baseCwd;/);
+  assert.match(handler, /const cwd = workspaceKind === "project"\s*\? \(resolveRememberedCheckout\(baseCwd, attributeProjectFromSessions\) \?\? baseCwd\)\s*: baseCwd;/);
+  assert.match(handler, /const attributeProjectFromSessions = \(folder: string\): string \| null => \{\s*const root = projectRootFor\(folder\);\s*return root && root !== folder \? root : null;/,
+    "a remembered checkout the catalog attributes to ANOTHER project is a contaminated entry and opens the clicked project's primary checkout");
   assert.ok(handler.includes("if (cwd !== selectedCwd) setSelectedCwd(cwd);"),
     "the sidebar selects the folder the composer opens on — not the primary root");
   assert.ok(handler.includes("onNewSession?.(tempId, cwd, workspaceKind);"),
@@ -88,9 +90,19 @@ test("an explicit worktree pick is never redirected", () => {
 test("the fresh composer's folder is remembered for the project root the header read names", () => {
   assert.match(
     appShell,
-    /const root = composerProjectIdentity\.projectRoot;\s*if \(!root\) return;\s*rememberNewSessionWorktree\(root, composerProjectCwd\);/,
-    "the write is keyed by the identity read's root, and a non-git folder records nothing",
+    /const root = composerProjectIdentity\.projectRoot;[\s\S]*?if \(!root \|\| composerProjectIdentity\.cwd !== composerProjectCwd\) return;\s*rememberNewSessionWorktree\(root, composerProjectCwd\);/,
+    "the write is keyed by the identity read's root AND the folder that read describes — a read one project behind the composer records nothing (the sadoyo leak)",
   );
+});
+
+test("starting a session consumes the project's remembered checkout", () => {
+  const handler = appShell.slice(
+    appShell.indexOf("const handleSessionCreated = useCallback("),
+    appShell.indexOf("const deliverSessionNotification = useCallback("),
+  );
+  assert.ok(handler.length > 0, "the session-created seam is findable");
+  assert.match(handler, /forgetNewSessionWorktreeForProject\(session\.projectRoot \?\? session\.cwd\);/,
+    "a started session was a checkout to work in, not a parked fresh-composer choice: the next + lands on the primary checkout");
 });
 
 test("every way the app takes a worktree away clears the remembered path", () => {
@@ -130,7 +142,7 @@ test("the composer's project picker answers the current row from a worktree", ()
     appShell.indexOf("// The fresh composer's folder is the project's remembered checkout"),
   );
   assert.ok(handler.length > 0, "the composer's project handler is findable");
-  assert.match(handler, /const target = resolveProjectRowTarget\(\{\s*projectRoot,\s*composerCwd: newSessionCwd \?\? activeCwd \?\? null,\s*composerProjectRoot: composerProjectIdentity\.projectRoot,\s*\}\);/);
+  assert.match(handler, /const target = resolveProjectRowTarget\(\{\s*projectRoot,\s*composerCwd: newSessionCwd \?\? activeCwd \?\? null,\s*composerProjectRoot: composerProjectIdentity\.projectRoot,\s*attributeProject: attributeProjectFromCatalog,\s*\}\);/);
   assert.match(handler, /if \(!target\) return;/, "no-news clicks open no new session");
   assert.match(handler, /handleNewSession\(`project-\$\{Date\.now\(\)\}`, target, "project"\);/);
   assert.ok(!handler.includes("resolveNewSessionProjectCwd"),

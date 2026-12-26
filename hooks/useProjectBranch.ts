@@ -48,6 +48,12 @@ interface WorktreesResponse {
 const cache = new Map<string, { branch: string | null; at: number }>();
 
 export interface ProjectIdentity {
+  /** The folder this identity was read for. The read is async and survives a
+   *  cwd change (the label must not vanish between projects), so this is how a
+   *  consumer tells an identity about the folder it is looking at from the
+   *  previous folder's answer — a write keyed by a lagging root records one
+   *  project's checkout under another project's name. */
+  cwd: string | null;
   /** The repository's main checkout, which is the project a worktree belongs to. Null
    *  for a folder that is not a git repository. */
   projectRoot: string | null;
@@ -55,7 +61,7 @@ export interface ProjectIdentity {
   isWorktree: boolean;
 }
 
-const NO_IDENTITY: ProjectIdentity = { projectRoot: null, isWorktree: false };
+const NO_IDENTITY: ProjectIdentity = { cwd: null, projectRoot: null, isWorktree: false };
 
 /**
  * The identity out of the worktrees payload: the endpoint names the current checkout,
@@ -64,7 +70,7 @@ const NO_IDENTITY: ProjectIdentity = { projectRoot: null, isWorktree: false };
  * `tab-to-find-worktrees/fix-x` becomes the project `tab-to-find` — the name the header
  * and the composer show, with the worktree glyph in front of it.
  */
-export function readProjectIdentity(data: WorktreesResponse): ProjectIdentity {
+export function readProjectIdentity(data: WorktreesResponse): Omit<ProjectIdentity, "cwd"> {
   const current = (data.worktrees ?? []).find((entry) => entry.path === data.currentWorktreePath);
   const projectRoot = typeof data.projectRoot === "string" && data.projectRoot ? data.projectRoot : null;
   return { projectRoot, isWorktree: current !== undefined && current.isMain === false };
@@ -102,7 +108,7 @@ export function useProjectIdentity(cwd: string | null | undefined): ProjectIdent
     let current = true;
     void fetch(`/api/worktrees?cwd=${encodeURIComponent(cwd)}`, { cache: "no-store" })
       .then((response) => (response.ok ? (response.json() as Promise<WorktreesResponse>) : null))
-      .then((data) => (data ? readProjectIdentity(data) : NO_IDENTITY))
+      .then((data) => (data ? { ...readProjectIdentity(data), cwd } : NO_IDENTITY))
       .catch(() => NO_IDENTITY)
       .then((value) => {
         identityCache.set(cwd, { value, at: Date.now() });

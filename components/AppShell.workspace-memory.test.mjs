@@ -118,9 +118,10 @@ test("New restores the draft after session navigation and workspace auto-restore
         isChatWorkspaceActive: false,
         // The new-session worktree memory is not what this scenario runs; the
         // record is empty, so "New" lands exactly where it was asked to.
-        resolveNewSessionWorktree: () => null,
+        resolveRememberedCheckout: () => null,
         rememberNewSessionWorktree: () => {},
         forgetNewSessionWorktreePath: () => {},
+        forgetNewSessionWorktreeForProject: () => {},
         desktopMode: false,
         activeCwd: cwd,
         activeFileTabId: null,

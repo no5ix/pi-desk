@@ -65,8 +65,8 @@ test("chat composer and project picker cannot switch back into a project", () =>
   assert.match(source, /const handleSelectProjectFromComposer = useCallback\(async \(\) => \{\s*if \(!desktopMode \|\| isChatWorkspaceActive\) return;/);
   assert.match(source, /onSelectProject=\{desktopMode && !isChatWorkspaceActive/);
   assert.match(source, /projectOptions=\{selectedSession \|\| isChatWorkspaceActive \? NO_PROJECT_OPTIONS : composerProjectOptions\}/);
-  assert.match(source, /const composerProjectOptions = useMemo\(\s*\(\) => mergeProjectRoots\(/,
-    "a fresh composer's list is every project the shell knows: added folders included, a folder with no session yet is a switch target");
+  assert.match(source, /const composerProjectOptions = useMemo\(\s*\(\) => orderProjectMenuRoots\(\{/,
+    "a fresh composer's list is every project the shell knows: added folders included, a folder with no session yet is a switch target, and the rows follow the sidebar's order");
   assert.match(source, /onProjectChange=\{selectedSession \|\| isChatWorkspaceActive \? undefined : handleProjectChangeFromComposer\}/);
 });
 
