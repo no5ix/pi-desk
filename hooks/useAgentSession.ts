@@ -1024,6 +1024,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
 
   /** Payload estimates by message object, so a window of 600 stable rows is 600 lookups. */
   const estimatePayloadBytes = useRef(createPayloadEstimator());
+  const historyWindowDirectionRef = useRef<"older" | "newer">("newer");
 
   /**
    * Phase 6: the loaded window slides. Past the cap, the rows that fall off the
@@ -1047,6 +1048,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
    */
   useEffect(() => {
     const visibleCount = loadedWindow?.visibleCount() ?? VISIBLE_PAGE_SIZE;
+    const direction = historyWindowDirectionRef.current;
     const keep = loadedWindow?.keepEntryIds?.();
     // The page has rows pinned: an anchor the viewport is re-attaching to, a search target
     // being scrolled to. That is the moment a navigation is in flight, and a navigation
@@ -1070,15 +1072,13 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     // than the window (measured: 300-411 rows a page against a 600-row cap).
     let nextCursor: string | null = null;
     if (messages.length > loadedWindowCap(visibleCount)) {
-      const trimmed = trimLoadedWindow(messages, entryIds, { visibleCount, keepEntryIds: keepIds });
+      const trimmed = trimLoadedWindow(messages, entryIds, { visibleCount, keepEntryIds: keepIds, direction });
       if (trimmed.evicted > 0) {
         evicted += trimmed.evicted;
         nextMessages = trimmed.messages;
         nextEntryIds = trimmed.entryIds;
-        const retained = oldestRetainedEntryId(trimmed.entryIds);
-        if (retained) {
-          nextCursor = retained;
-        }
+        const retained = direction === "newer" ? oldestRetainedEntryId(trimmed.entryIds) : trimmed.entryIds[trimmed.entryIds.length - 1] ?? null;
+        if (retained) nextCursor = retained;
       }
     }
     if (nextMessages.length > 0) {
@@ -1086,21 +1086,23 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         visibleCount,
         bytes: loadedWindowByteCap(navigated),
         keepEntryIds: keepIds,
+        direction,
       });
       if (byBytes.evicted > 0) {
         evicted += byBytes.evicted;
         nextMessages = byBytes.messages;
         nextEntryIds = byBytes.entryIds;
-        const retained = oldestRetainedEntryId(byBytes.entryIds);
-        if (retained) {
-          nextCursor = retained;
-        }
+        const retained = direction === "newer" ? oldestRetainedEntryId(byBytes.entryIds) : byBytes.entryIds[byBytes.entryIds.length - 1] ?? null;
+        if (retained) nextCursor = retained;
       }
     }
-    if (evicted === 0) return;
+    if (evicted === 0) { historyWindowDirectionRef.current = "newer"; return; }
     // Publish the cursor once, after both count- and byte-based trimming have
     // finished. It must describe the final retained window, never an intermediate one.
-    if (nextCursor) setHistoryCursor(nextCursor);
+    if (nextCursor) {
+      if (direction === "newer") setHistoryCursor(nextCursor);
+      else { setHistoryAfterCursor(nextCursor); setHasLaterMessages(true); }
+    }
     setMessages(nextMessages);
     setEntryIds(nextEntryIds);
     // Older history still exists: the sentinel stays, and it fetches from the
@@ -1108,7 +1110,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     // to fetch from — this line is the only writer in the app that can put
     // "older exists" back after the server answered `hasMore: false` (the real end
     // of the branch), and it used to make that claim with no cursor at all.
-    setHasEarlierMessages(Boolean(nextCursor ?? historyCursorRef.current));
+    if (direction === "newer") setHasEarlierMessages(Boolean(nextCursor ?? historyCursorRef.current));
+    historyWindowDirectionRef.current = "newer";
   }, [messages, entryIds, loadedWindow]);
 
   if (!eventConnectionRef.current) {
@@ -1815,6 +1818,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // Keep the message-length layout effect from pulling the reader back to
       // the bottom before the browser delivers its pending scroll event.
       if (before || after) isNearBottomRef.current = false;
+      if (before) historyWindowDirectionRef.current = "older";
+      else if (after) historyWindowDirectionRef.current = "newer";
       // A replacement read (no `before`) that carries **no rows** is not the file's word about a
       // session that has them, and it must not be written as if it were. Measured: the runtime's
       // context view answered a live 1,200-entry session with
