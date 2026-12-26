@@ -1412,8 +1412,8 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
         direction: "older", sessionId: sid, leafId: activeLeafId,
           requestId: token.requestId, cursor: oldestId, outcome: settled.outcome,
           progress: settled.progress,
-          returnedCount: context && context !== false ? context.messages?.length ?? 0 : 0,
-          nextCursor: context && context !== false ? context.oldestEntryId ?? null : null,
+          returnedCount: context?.messages?.length ?? 0,
+          nextCursor: context?.oldestEntryId ?? null,
           elapsedMs: Date.now() - token.at,
         });
         // A page that made no progress stays retryable. Keep its cursor latched with a timestamp:
