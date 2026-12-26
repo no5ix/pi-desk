@@ -990,9 +990,13 @@ export function buildSessionContext(
   options: BuildSessionContextOptions = {},
 ): SessionContext {
   const { tail, excludeLeaf, wholeTurns } = options;
+  const branchLeafId = options.branchLeafId !== undefined ? options.branchLeafId : leafId;
+  const cursorFound = !excludeLeaf || Boolean(
+    branchLeafId && sliceActiveBranch(entries, branchLeafId, entries.length).some((entry) => entry.id === leafId),
+  );
   // History pages retain the original branch order, including compacted messages.
   // SDK context filtering can drop a page's messages when firstKeptEntryId is outside it.
-  const sliced = leafId === null ? [] : sliceActiveBranch(
+  const sliced = leafId === null || !cursorFound ? [] : sliceActiveBranch(
     entries, leafId ?? null, tail && tail > 0 ? tail : entries.length, excludeLeaf, wholeTurns,
   );
   const hasMore = Boolean(tail && tail > 0 && sliced[0]?.parentId);
@@ -1016,6 +1020,7 @@ export function buildSessionContext(
     entryIds,
     oldestEntryId: sliced[0]?.id ?? null,
     hasMore,
+    cursorFound,
     branchToken: activeBranchToken(entries, options.branchLeafId !== undefined ? options.branchLeafId : leafId),
     turnsBefore,
     ...getSessionSettings(entries, settingsLeafId),
