@@ -377,9 +377,9 @@ export function loadedWindowByteCap(
 /**
  * The payload half of the retention policy: the same sliding window, bounded in bytes.
  *
- * Eviction is from the head, exactly as `trimLoadedWindow` evicts, so the rows the reader
- * stands on, the rows they are reading and the streaming tail are never touched. Three
- * floors stop the byte budget becoming a way to evict what is on screen:
+ * Eviction follows the requested direction, exactly as `trimLoadedWindow` does: newer/live
+ * navigation evicts from the head; older navigation evicts from the tail. Three floors stop
+ * the byte budget becoming a way to evict what is on screen:
  *
  *  - the row floor: never fewer than `visibleCount + LOADED_WINDOW_SLACK` rows, so a page
  *    of a hundred 100 KB screenshots still shows the page the reader is looking at;
