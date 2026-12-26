@@ -1453,7 +1453,7 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
 
   const loadNewerPage = useCallback(async () => {
     const sid = session?.id ?? sessionIdRef.current;
-    if (!sid || !hasLaterMessages || !historyAfterCursor || loadingNewer || sessionBusy || Date.now() < newerRetryUntilRef.current) return;
+    if (!sid || !hasLaterMessages || loadingNewer || sessionBusy || Date.now() < newerRetryUntilRef.current) return;
     // Older and newer requests share one paging right: their state merges into the same
     // bounded window, so concurrent opposite-edge updates could otherwise race retention.
     const lock = historyPageLockRef.current;
