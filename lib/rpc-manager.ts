@@ -6184,21 +6184,22 @@ function sentinelQueues(): Map<string, Promise<unknown>> {
   return created;
 }
 const sentinelCleanupWorkers = new WeakSet<AgentSessionWrapper>();
-function attachSentinelCleanup(worker: AgentSessionWrapper, workerSessionId: string, sentinel: AgentSessionWrapper): void {
+function attachSentinelCleanup(worker: AgentSessionWrapper, workerSessionId: string): void {
   if (sentinelCleanupWorkers.has(worker)) return;
   sentinelCleanupWorkers.add(worker);
   worker.onDestroy(() => {
     const liveReplacement = getLiveRpcSession(workerSessionId);
     if (liveReplacement && liveReplacement !== worker) {
-      // The same persisted worker was reopened before the old wrapper finished
-      // disposing. Transfer cleanup ownership rather than shutting down the
-      // Sentinel the replacement may already be using.
-      attachSentinelCleanup(liveReplacement, workerSessionId, sentinel);
+      // Transfer cleanup ownership to the replacement wrapper. The listener
+      // resolves the current Sentinel at destruction time rather than capturing
+      // an instance that may have been replaced during the worker's lifetime.
+      attachSentinelCleanup(liveReplacement, workerSessionId);
       return;
     }
-    if (sentinelSessions().get(workerSessionId)?.session !== sentinel) return;
+    const currentSentinel = sentinelSessions().get(workerSessionId)?.session;
+    if (!currentSentinel) return;
     sentinelSessions().delete(workerSessionId);
-    void sentinel.shutdown().catch((error) => {
+    void currentSentinel.shutdown().catch((error) => {
       console.error("[pi-web] failed to release Sentinel session:", error instanceof Error ? error.message : error);
     });
   });
@@ -6329,7 +6330,7 @@ async function requestSentinelPermission(
       }
       return { decision: "deny", reason: "The owning worker session changed or exited during Sentinel startup.", requestId: decisionRequestId };
     }
-    attachSentinelCleanup(worker, workerSessionId, sentinel);
+    attachSentinelCleanup(worker, workerSessionId);
 
     const prompt = [
       "You are Pi Desk Sentinel, an independent Bash permission reviewer. You do not execute commands. You have only read-only file inspection tools scoped to the owning worker session; never modify files.",
