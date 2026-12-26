@@ -6455,6 +6455,11 @@ async function requestSentinelPermission(
 
     const judge = sentinel;
     try { judge.inner.setSessionName("Sentinel · Evaluating"); } catch {}
+    // Session names are part of the sidebar's cached session list. The initial
+    // Sentinel creation invalidates that list, but every later status transition
+    // must do so as well or the UI can keep showing a stale Denied title after
+    // a subsequent approval (or vice versa).
+    invalidateSessionListCache();
     let verdict: { decision: "approve" | "deny"; reason: string };
     try {
       verdict = await runSentinelDecisionTurn(
@@ -6475,6 +6480,7 @@ async function requestSentinelPermission(
       );
     } catch (error) {
       try { judge.inner.setSessionName("Sentinel · Error"); } catch {}
+      invalidateSessionListCache();
       const detail = error instanceof Error ? error.message : String(error);
       return {
         decision: "deny",
@@ -6495,6 +6501,7 @@ async function requestSentinelPermission(
       ? "Error"
       : finalVerdict.decision === "approve" ? "Approved" : "Denied";
     try { judge.inner.setSessionName(`Sentinel · ${status}`); } catch {}
+    invalidateSessionListCache();
     return { ...finalVerdict, requestId: decisionRequestId };
     } finally {
       worker.setSentinelWaiting(false);
