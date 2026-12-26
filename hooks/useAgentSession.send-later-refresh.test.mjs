@@ -43,6 +43,10 @@ function callback(name, overrides = {}) {
     t: (key) => key, errorMessage: (error) => String(error),
     createSendLaterTask: async () => ({ task: { id: 'task-1', name: 'Send later' } }),
     refreshScheduledTasks: async () => {},
+    CONFIGURED_TOOL_PRESET: 'configured',
+    toolPreset: 'full',
+    loadTools: async () => null,
+    getPresetFromTools: () => 'full',
     ...overrides,
   };
   return { env, run: new Script(ts.transpileModule(node.getText(source), { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText).runInNewContext(env) };
@@ -57,6 +61,20 @@ test('a scheduled send refreshes the Scheduled store so the waiting card and the
   });
   await run('say hi', undefined, new Date(Date.now() + 3_600_000).toISOString(), 'dock');
   assert.deepEqual(events, ['create', 'refresh']);
+});
+
+test('a Send Later on Settings default carries the live tool list\'s preset, not read-only', async () => {
+  let created;
+  const { run } = callback('handleSendLater', {
+    toolPreset: 'configured',
+    // The full built-in set, as pi's `defaultTools` resolves it for this session.
+    loadTools: async () => ['bash', 'read', 'edit', 'write', 'grep', 'find', 'ls'].map((name) => ({ name, active: true })),
+    getPresetFromTools: (tools) => (tools.length === 7 ? 'full' : 'read-only'),
+    createSendLaterTask: async (input) => { created = input; return { task: { id: 'task-1', name: 'Send later' } }; },
+  });
+  await run('continue', undefined, new Date(Date.now() + 3_600_000).toISOString(), 'dock');
+  assert.equal(created?.toolPreset, 'full', 'the Scheduled page names the tools the prompt will actually run with');
+  assert.equal(created?.acknowledgeUnattendedWrites, true, 'the write guard is answered for the reader\'s own prompt');
 });
 
 test('a refused schedule restores the words and does not refresh the store', async () => {

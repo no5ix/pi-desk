@@ -1990,11 +1990,20 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
   // gets the blank send, and a live turn never does: the empty card wears the run's Stop.
   const canSendBlankPrompt = !compact && !inlinePlacement && !isStreaming && !workspaceUnavailable;
 
+  // An armed Send Later press schedules, it never queues: the button and Enter route
+  // through `handleSend` (whose Send Later branch runs before the streaming gate) instead
+  // of `sendQueued`, so a prompt timed for hours later is not filed into the live turn's
+  // queue. A slash command or a `!` shell line is a command to run now, never a schedule.
+  const sendLaterTakesPress = sendLaterArmed && sendLaterAt !== null
+    && !value.trim().startsWith("/") && !value.trim().startsWith("!");
+
   const handleSend = useCallback(async () => {
     const CONTINUE_PROMPT = "Continue";
     const msg = value.trim();
     const blank = !msg && !attachedImages.length && !attachedFilesRef.current.length;
-    if (blank && !canSendBlankPrompt) return;
+    // A blank card's arrow is a `Continue` only when idle, but an armed Send Later
+    // schedules that same `Continue` for its moment even while a run is live.
+    if (blank && !canSendBlankPrompt && !sendLaterArmed) return;
     onAudioUnlock?.();
     const prompt = blank ? CONTINUE_PROMPT : msg;
     // Send Later: the prompt leaves the box and is stored as a scheduled task; the conversation
@@ -2067,7 +2076,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
     : t(slashQuery ? "chat.matches" : "chat.commands", { count: filteredSlashCommands.length });
   const hasInputText = Boolean(value.trim());
   const canQueueStreamingMessage = hasInputText || attachedImages.length > 0 || attachedFiles.length > 0;
-  const canSend = (canQueueStreamingMessage || canSendBlankPrompt) && !workspaceUnavailable;
+  const canSend = !workspaceUnavailable && (canQueueStreamingMessage || canSendBlankPrompt || sendLaterTakesPress);
   // The arrow is a "Continue" only when the card is empty and the conversation idle: that is
   // the click whose tooltip must say what lands in the conversation, not a blank prompt.
   const sendIsContinue = canSendBlankPrompt && !canQueueStreamingMessage;
@@ -2091,6 +2100,10 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
   const draftHasArrow = canQueueStreamingMessage && (canQueueIntoRun || conversationTakesPrompts);
   const showStop = (isStreaming || Boolean(subagentsRunning) || backgroundTasksRunning > 0)
     && !draftHasArrow;
+  // While a run is live the arrow queues into it — except a Send Later press, which
+  // schedules instead. The Stop disc keeps its meaning: with no arrow there is no draft
+  // to schedule, and the press stops the run.
+  const sendLaterPress = !showStop && sendLaterTakesPress;
   // What the Stop is stopping, in its own words: a turn, a subagent run, or the conversation's
   // background tasks. The disc is one button; the name says which work it acts on.
   const stopLabel = backgroundTasksRunning > 0 && !isStreaming && !subagentsRunning
@@ -2590,14 +2603,14 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
 
       if (sendShortcut) {
         e.preventDefault();
-        if (isStreaming && (onSteer || onFollowUp)) {
+        if (isStreaming && (onSteer || onFollowUp) && !sendLaterTakesPress) {
           sendQueued(onFollowUp ? "followup" : "steer");
         } else {
           handleSend();
         }
       }
     },
-    [isMobile, enterSendMode, isStreaming, onSteer, onFollowUp, onAbort, slashMenuOpen, slashQuery, displayedSlashCommands, slashActiveIndex, applySlashCommand, sendQueued, handleSend, getNextSlashIndex, hashMenuOpen, hashQuery, hashMatches, hashActiveIndex, applyHashCompletion, atMenuOpen, atQuery, atMatches, atActiveIndex, applyAtCompletion, historyMenuOpen, inputHistory, historyActiveIndex, applyHistoryInput, value, setHashActiveIndex, setHashMenuOpen]
+    [isMobile, enterSendMode, isStreaming, onSteer, onFollowUp, onAbort, slashMenuOpen, slashQuery, displayedSlashCommands, slashActiveIndex, applySlashCommand, sendQueued, handleSend, sendLaterTakesPress, getNextSlashIndex, hashMenuOpen, hashQuery, hashMatches, hashActiveIndex, applyHashCompletion, atMenuOpen, atQuery, atMatches, atActiveIndex, applyAtCompletion, historyMenuOpen, inputHistory, historyActiveIndex, applyHistoryInput, value, setHashActiveIndex, setHashMenuOpen]
   );
 
   const handleInput = useCallback(() => {
@@ -3761,14 +3774,14 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
           <button
             type="button"
             className={compact ? "native-primary-button" : "native-primary-button composer-send-button"}
-            data-action={showStop ? "stop" : isStreaming ? "queue" : "send"}
-            onClick={showStop ? stopRuns : isStreaming ? () => void sendQueued(onFollowUp ? "followup" : "steer") : handleSend}
+            data-action={showStop ? "stop" : sendLaterPress ? "send" : isStreaming ? "queue" : "send"}
+            onClick={showStop ? stopRuns : sendLaterPress ? handleSend : isStreaming ? () => void sendQueued(onFollowUp ? "followup" : "steer") : handleSend}
             // An armed moment that has passed has nothing to schedule into. The press is taken, not
             // swallowed by a disabled control: `handleSend` refuses it in words above the card, and
             // the tooltip repeats the reason for a pointer.
-            disabled={!showStop && (!canSend || (isStreaming && !onFollowUp && !onSteer))}
-            title={showStop ? stopLabel : isStreaming ? t("chat.queueMessage") : sendLaterExpired ? t("chat.sendLaterPast") : sendIsContinue ? t("chat.sendContinue") : t("chat.send")}
-            aria-label={showStop ? stopLabel : isStreaming ? t("chat.queueMessage") : sendIsContinue ? t("chat.sendContinue") : t("chat.send")}
+            disabled={!showStop && (!canSend || (isStreaming && !sendLaterPress && !onFollowUp && !onSteer))}
+            title={showStop ? stopLabel : sendLaterPress ? (sendLaterExpired ? t("chat.sendLaterPast") : t("chat.send")) : isStreaming ? t("chat.queueMessage") : sendLaterExpired ? t("chat.sendLaterPast") : sendIsContinue ? t("chat.sendContinue") : t("chat.send")}
+            aria-label={showStop ? stopLabel : sendLaterPress ? t("chat.send") : isStreaming ? t("chat.queueMessage") : sendIsContinue ? t("chat.sendContinue") : t("chat.send")}
             style={{ flexShrink: 0, alignSelf: "flex-end", ...(compact ? { display: "flex", alignItems: "center", gap: 6 } : null) }}
           >
             {showStop ? (

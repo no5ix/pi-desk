@@ -260,15 +260,27 @@ export function uniqueSendLaterName(name: string, takenNames: Iterable<string>):
   return `${base} (${Date.now().toString(36)})`;
 }
 
+/** The preset a Send Later task carries: the caller's, or the safe default when none was resolved. */
+function toolPresetOf(request: SendLaterRequest): NonNullable<TaskInput["toolPreset"]> {
+  return request.toolPreset ?? "read-only";
+}
+
+/** A write preset needs the scheduler's acknowledgement; Send Later answers it for its own prompt. */
+function acknowledgesWrites(request: SendLaterRequest): boolean {
+  const preset = toolPresetOf(request);
+  return request.acknowledgeUnattendedWrites === true || preset === "default" || preset === "full";
+}
+
 /**
  * The `Once` task that carries a composer prompt into a conversation at the chosen
- * moment. Every Send Later prompt is the reader's own message, sent later, so it carries the
- * full tool set — the rule for all of them, not the reduced preset the Scheduled page's own
- * rows start from: a prompt written to be acted on must be able to act. A run has nobody to
- * answer for it, so the scheduler's guard for a write preset (`acknowledgeUnattendedWrites`)
- * is answered here by the app, for a prompt the reader composed and timed themselves. In a
- * targeted run the conversation keeps the tools it already has; the preset is what a run that
- * opens a session of its own gets.
+ * moment. The preset is the conversation's own, as the caller resolved it — a pinned
+ * selection as-is, or the live tool list read back when the conversation follows
+ * `settings.json` `defaultTools` — so the Scheduled page names what the prompt will
+ * actually run with instead of a safe default the reader never chose. Absent, it stays
+ * `read-only`: scheduling never widens permissions on its own. A write preset's guard
+ * (`acknowledgeUnattendedWrites`) is answered here by the app, for a prompt the reader
+ * composed and timed themselves. In a targeted run the conversation keeps the tools it
+ * already has; the preset is what a run that opens a session of its own gets.
  */
 export function buildSendLaterTaskInput(
   request: SendLaterRequest,
@@ -287,12 +299,12 @@ export function buildSendLaterTaskInput(
     model: request.model ?? null,
     thinkingLevel: request.thinkingLevel ?? null,
     // Do not silently widen permissions merely because the prompt is scheduled.
-    toolPreset: request.toolPreset ?? "read-only",
+    toolPreset: toolPresetOf(request),
     // A Send Later run is a prompt of the reader's own conversation, not an
     // unattended job: the scheduler's 30-minute default would cut a long turn.
     maxDurationMin: MAX_DURATION_MINUTES,
     enabled: true,
-    ...(request.acknowledgeUnattendedWrites === true ? { acknowledgeUnattendedWrites: true } : {}),
+    ...(acknowledgesWrites(request) ? { acknowledgeUnattendedWrites: true } : {}),
     ...(request.sessionId ? { targetSessionId: request.sessionId } : {}),
     // A branch belongs to a conversation, so it rides only with the conversation it names.
     ...(request.sessionId && request.leafId ? { targetLeafId: request.leafId } : {}),

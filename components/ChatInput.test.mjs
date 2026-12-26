@@ -145,6 +145,7 @@ test("follow-up shortcuts preserve newline, IME, mobile and completion behavior"
     ["Ctrl+Enter mode: Enter inserts a newline", {}, { enterSendMode: "ctrlEnter", isStreaming: false }, "native"],
     ["Ctrl+Enter mode: Ctrl+Enter sends", { ctrlKey: true }, { enterSendMode: "ctrlEnter", isStreaming: false }, "send"],
     ["Ctrl+Enter mode: Cmd+Enter queues a follow-up", { metaKey: true }, { enterSendMode: "ctrlEnter" }, "followup"],
+    ["Send Later armed: Enter sends (schedules) instead of queueing into the live turn", {}, { sendLaterTakesPress: true }, "send"],
     ["Ctrl+Enter mode: composition grace blocks the newline", {}, { enterSendMode: "ctrlEnter", lastCompositionEndAtRef: { current: 950 } }, "prevented"],
     ["Ctrl+Enter mode: Enter picks a file", {}, { enterSendMode: "ctrlEnter", atMenuOpen: true, atQuery: {} }, "file"],
     ["Ctrl+Enter mode: Enter picks from history", {}, { enterSendMode: "ctrlEnter", historyMenuOpen: true }, "history"],
@@ -164,6 +165,7 @@ test("follow-up shortcuts preserve newline, IME, mobile and completion behavior"
       atMenuOpen: false, atQuery: null, atMatches: [{}], atActiveIndex: 0,
       hashMenuOpen: false, hashQuery: null, hashMatches: [{}], hashActiveIndex: 0, setHashMenuOpen() {},
       onSteer() {}, onFollowUp() {},
+      sendLaterTakesPress: false,
       sendQueued(mode) { action = mode; }, handleSend() { action = "send"; },
       applySlashCommand() { action = "slash"; },
       submitsSlashCommandOnEnter, value: "", setSlashMenuOpen() {},
@@ -1044,7 +1046,7 @@ test("handleSend sends exactly once and routes builtin commands through the pend
 test("a missing workspace replaces the model error and disables Send", () => {
   const source = readFileSync(new URL("./ChatInput.tsx", import.meta.url), "utf8");
   assert.match(source, /workspaceUnavailable\s*\?\s*<WorkspaceUnavailableBanner[\s\S]*?:\s*<ModelErrorBanner error=\{modelError\} \/>/);
-  assert.match(source, /const canSend = \(canQueueStreamingMessage \|\| canSendBlankPrompt\) && !workspaceUnavailable;/);
+  assert.match(source, /const canSend = !workspaceUnavailable && \(canQueueStreamingMessage \|\| canSendBlankPrompt \|\| sendLaterTakesPress\);/, "an armed Send Later press stays sendable; a missing workspace still disables Send");
   assert.match(source, /disabled=\{!showStop && \(!canSend/);
 });
 

@@ -6,6 +6,7 @@ import { useI18n } from "@/hooks/useI18n";
 import { formatRelativeTime } from "@/lib/i18n/format";
 import { apiErrorText, scheduledApi } from "@/lib/scheduled-tasks/client";
 import type { ScheduledRun, ScheduledTaskView } from "@/lib/scheduled-tasks/types";
+import { isSendLaterTask } from "@/lib/send-later";
 import { AttachedImageStrip, base64ImagesToAttachedImages } from "../ComposerAttachments";
 import { ScheduledRunHistory } from "./ScheduledRunHistory";
 import { ScheduledTaskEditor } from "./ScheduledTaskEditor";
@@ -77,6 +78,16 @@ export function ScheduledView({ projectRoots, defaultCwd, onBrowseFolder, onOpen
     await act("sweep-finished", async () => {
       for (const task of list) await scheduledApi.remove(task.id);
     });
+  }
+
+  // A Send Later task's detail has no editor: the prompt belongs to a conversation
+  // the reader already has, so the button that would open the form opens that
+  // conversation instead. A missing target (deleted since scheduling) says so in
+  // words, as a run's missing session does.
+  async function openTargetSession(task: ScheduledTaskView) {
+    if (!task.targetSessionId) return;
+    setActionError(null);
+    if (!(await onOpenSession(task.targetSessionId))) setActionError(t("scheduled.sessionMissing"));
   }
 
   async function openRun(sessionId: string, task: ScheduledTaskView, run: ScheduledRun) {
@@ -273,11 +284,14 @@ export function ScheduledView({ projectRoots, defaultCwd, onBrowseFolder, onOpen
                     {selected.enabled ? t("scheduled.pause") : t("scheduled.resume")}
                   </button>
                 )}
-                {/* Every task's detail opens its editor, a Send Later row included. The form keeps
-                    that row's identity — the conversation it prompts, its folder, its one-shot
-                    schedule and the name the conversation's waiting card reads — and gives the
-                    reader the words, the model, the tools, the limit and the moment. */}
-                <button type="button" className="scheduled-button" onClick={() => setMode({ kind: "edit", id: selected.id })}>{t("scheduled.edit")}</button>
+                {/* A Send Later row has no editor: its prompt belongs to a conversation the
+                    reader already has, so this button opens that conversation instead. Every
+                    other task's detail opens its editor. */}
+                {isSendLaterTask(selected) && selected.targetSessionId ? (
+                  <button type="button" className="scheduled-button" onClick={() => void openTargetSession(selected)}>{t("scheduled.openSession")}</button>
+                ) : (
+                  <button type="button" className="scheduled-button" onClick={() => setMode({ kind: "edit", id: selected.id })}>{t("scheduled.edit")}</button>
+                )}
                 <button type="button" className="scheduled-button scheduled-button--danger" onClick={() => setConfirmDelete(selected)}>{t("scheduled.delete")}</button>
               </div>
             </header>

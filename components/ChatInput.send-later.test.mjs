@@ -86,6 +86,29 @@ test("a future Send Later moment creates the task once and drops the moment", as
   assert.deepEqual(f.calls.notices, [], "a moment that is good says nothing");
 });
 
+test("an armed Send Later schedules while a run is live, instead of queueing into it", async () => {
+  const armed = Date.now() + 10 * MINUTE;
+  const f = composer({ at: armed, streaming: true });
+  await f.send();
+  assert.equal(f.calls.later.length, 1, "the press schedules even while the session runs");
+  assert.deepEqual(f.calls.clears, [null]);
+});
+
+test("a blank card's Send Later schedules a Continue while a run is live", async () => {
+  const armed = Date.now() + 10 * MINUTE;
+  const f = composer({ at: armed, streaming: true, value: "" });
+  await f.send();
+  assert.equal(f.calls.later.length, 1);
+  assert.equal(f.calls.later[0][0], "Continue", "the blank arrow's prompt is the one scheduled");
+});
+
+test("the Send button and Enter route an armed press to handleSend, not sendQueued", () => {
+  const source = readFileSync(new URL("./ChatInput.tsx", import.meta.url), "utf8");
+  assert.match(source, /onClick=\{showStop \? stopRuns : sendLaterPress \? handleSend : isStreaming/, "the button schedules an armed press while streaming");
+  assert.match(source, /isStreaming && \(onSteer \|\| onFollowUp\) && !sendLaterTakesPress/, "Enter queues only when no Send Later moment is armed");
+  assert.match(source, /const sendLaterPress = !showStop && sendLaterTakesPress/, "the Stop disc keeps its meaning when no arrow is up");
+});
+
 test("a slash command is a command to run now, never a schedule, even with a moment armed", async () => {
   const f = composer({ at: Date.now() + 10 * MINUTE, value: "/status" });
   await f.send();
