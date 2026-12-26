@@ -3012,12 +3012,6 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
               // the view cache carries it from one visit to the next.
               const hasMore = canRenderOlderSentinel({
                 startIndex, hasEarlierMessages, cursor: historyCursor,
-                // The ceiling is the loaded window's fullness, not the remembered
-                // rendered size: a session reopened on a fresh tail window restores
-                // `visibleCount` at the cap from the per-session memory while holding
-                // only the tail's rows, and hiding the row there left the scroll-up
-                // answered by silence until a reload cleared the memory.
-                atWindowCeiling: visibleCount >= MAX_NAVIGATED_LOADED_MESSAGES && messages.length >= MAX_NAVIGATED_LOADED_MESSAGES,
               });
               return (
                 <>
