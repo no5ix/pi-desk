@@ -221,7 +221,7 @@ export type CompletionNotificationSender = (
 
 export interface BackgroundTaskRegistryOptions {
   /** Host preflight over the original command before any child process is spawned. */
-  beforeSpawn?: (command: string, cwd: string, signal?: AbortSignal) => Promise<void>;
+  beforeSpawn?: (command: string, cwd: string, signal?: AbortSignal, env?: NodeJS.ProcessEnv) => Promise<void>;
   onChange?: () => void;
   sendCompletionNotification: CompletionNotificationSender;
   publishTerminal?: (task: BgTaskSnapshot) => void;
@@ -1527,7 +1527,7 @@ export class BackgroundTaskRegistry {
     let abortListener: (() => void) | undefined;
     try {
       // Reloadable shell tasks share the same policy gate as ordinary bg_run tasks.
-      await this.beforeSpawn?.(normalizedCommand, ctx.cwd, admission.controller.signal);
+      await this.beforeSpawn?.(normalizedCommand, ctx.cwd, admission.controller.signal, this.env);
       this.assertTaskAdmissionOpen('a reloadable background task', admission);
       execution = await createReloadableShellExecutionV1({
         task,
@@ -2106,7 +2106,7 @@ export class BackgroundTaskRegistry {
     const command = ['pi', ...request.argv].map(shellQuote).join(' ');
     // The prepared argv is fixed before registry admission; apply the same host
     // Sentinel gate as shell tasks before creating artifacts or spawning Pi.
-    await this.beforeSpawn?.(command, ctx.cwd, admission.controller.signal);
+    await this.beforeSpawn?.(command, ctx.cwd, admission.controller.signal, request.env);
     this.assertTaskAdmissionOpen('a delegate task', admission);
 
     const dir = await this.awaitTaskAdmissionBoundary(this.ensureRuntimeDir(ctx), admission);
@@ -2292,9 +2292,10 @@ export class BackgroundTaskRegistry {
       'attested-pi-run',
     );
     const command = argv.map(shellQuote).join(' ');
+    const childEnv = attested.attestedPiChildEnv(this.env);
     // Attested Pi is also a background child process: policy preflight must run
     // before its task artifacts are created, not only for shell-based bg_run.
-    await this.beforeSpawn?.(command, ctx.cwd, admission.controller.signal);
+    await this.beforeSpawn?.(command, ctx.cwd, admission.controller.signal, childEnv);
     this.assertTaskAdmissionOpen('an attested Pi task', admission);
 
     const dir = await this.awaitTaskAdmissionBoundary(this.ensureRuntimeDir(ctx), admission);
@@ -2417,7 +2418,7 @@ export class BackgroundTaskRegistry {
           detached: this.platform !== 'win32',
           shell: false,
           stdio: ['ignore', 'pipe', 'pipe'],
-          env: attested.attestedPiChildEnv(this.env),
+          env: childEnv,
           windowsHide: true,
         },
         this.platform,
