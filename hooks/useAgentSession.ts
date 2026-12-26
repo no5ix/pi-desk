@@ -4594,6 +4594,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         setHistorySessionId(session.id);
         setHistoryCursor(cached.oldestEntryId);
         setHasEarlierMessages(cached.hasMore);
+        setHistoryAfterCursor(cached.newestEntryId ?? newestRetainedEntryId(cached.entryIds));
+        setHasLaterMessages(cached.hasLater === true);
+        setHistoryBranchToken(cached.branchToken ?? null);
         setError(null);
         setLoading(false);
       }
