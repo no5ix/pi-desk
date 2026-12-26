@@ -12,10 +12,15 @@ function validSessionId(value: string): boolean {
 export function boundedTextItems<T extends { id: string; text: string }>(
   items: T[],
   maxChars: number,
+  maxItems = 32,
 ): { items: T[]; truncated: boolean; firstOmittedId?: string; firstOmittedChars?: number } {
   const result: T[] = [];
   let remaining = Math.max(0, maxChars);
+  const itemLimit = Math.max(0, Math.floor(maxItems));
   for (const item of items) {
+    if (result.length >= itemLimit) {
+      return { items: result, truncated: true, firstOmittedId: item.id, firstOmittedChars: 0 };
+    }
     if (remaining <= 0) {
       return { items: result, truncated: true, firstOmittedId: item.id, firstOmittedChars: 0 };
     }
@@ -59,7 +64,7 @@ export function createSessionHistoryTool(
   return defineTool({
     name: SESSION_HISTORY_TOOL_NAME,
     label: "Get Session History",
-    description: "Retrieve human-authored user requests, follow-ups, and derived compaction summaries from the active branch of the worker session being reviewed. Omit session_id to read that worker session. This reviewer is authorized to read only its owning worker session; a different session_id is rejected. For incremental updates, pass all fields from next_cursor. If truncated within an entry, pending_entry_id and pending_entry_offset resume at the exact character offset; otherwise after_entry_id marks the last fully consumed entry. If the branch lineage changed or the cursor is no longer present on the active branch, the tool returns a full snapshot with reset=true. This tool is read-only and accepts no filesystem paths.",
+    description: "Retrieve human-authored user requests, follow-ups, and derived compaction summaries from the active branch of the worker session being reviewed. Omit session_id to read that worker session. This reviewer is authorized to read only its owning worker session; a different session_id is rejected. Each response is also capped at 32 summaries and 32 messages to bound metadata overhead. For incremental updates, pass all fields from next_cursor. If truncated within an entry, pending_entry_id and pending_entry_offset resume at the exact character offset; otherwise after_entry_id marks the last fully consumed entry. If the branch lineage changed or the cursor is no longer present on the active branch, the tool returns a full snapshot with reset=true. This tool is read-only and accepts no filesystem paths.",
     promptSnippet: "Retrieve the active-branch user request history for the worker session being reviewed",
     parameters: Type.Object({
       session_id: Type.Optional(Type.String({ description: "The owning worker session ID. Defaults to the worker session being reviewed; other session IDs are not authorized." })),
