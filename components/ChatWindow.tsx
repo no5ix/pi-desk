@@ -74,11 +74,11 @@ import {
 } from "@/lib/chat-lazy-load";
 import {
   canRenderOlderSentinel,
-  createOlderPageLock,
+  createHistoryPageLock,
   olderPageOutcome,
   planOlderAsk,
   historyPageRetryDelay,
-  type OlderPageLock,
+  type HistoryPageLock,
 } from "@/lib/history-page-control";
 import { sessionVisibleCounts } from "@/lib/scroll-memory";
 import { emitHistoryPaginationDiagnostic } from "@/lib/history-pagination-diagnostics";
@@ -938,8 +938,8 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
   // rest of the open conversation; the only release lived in the session-switch block. The lock
   // is owned, so a settlement can never free a right it does not own, and a click can take the
   // row back once the hold is older than the request's own retry budget.
-  const historyPageLockRef = useRef<OlderPageLock | null>(null);
-  if (!historyPageLockRef.current) historyPageLockRef.current = createOlderPageLock();
+  const historyPageLockRef = useRef<HistoryPageLock | null>(null);
+  if (!historyPageLockRef.current) historyPageLockRef.current = createHistoryPageLock();
   // The in-flight page's abort, so a session switch and an unmount end it (and its lock) at once.
   const olderPageAbortRef = useRef<AbortController | null>(null);
   // Settles that left the reader exactly where they were. The row stops asking on its own past a
