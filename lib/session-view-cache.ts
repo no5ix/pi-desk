@@ -118,7 +118,7 @@ export function setSessionViewSnapshot(snapshot: Omit<SessionViewSnapshot, "save
 	const lastAddressedId = [...snapshot.entryIds].reverse().find((id) => typeof id === "string" && id.length > 0) ?? null;
 	if (snapshot.hasLater && !snapshot.newestEntryId) return false;
 	if (snapshot.newestEntryId !== undefined && snapshot.newestEntryId !== lastAddressedId) return false;
-	if (snapshot.branchToken !== undefined && (typeof snapshot.branchToken !== "string" || !snapshot.branchToken)) return false;
+	if (snapshot.branchToken !== undefined && snapshot.branchToken !== (snapshot.leafId ?? "empty")) return false;
 	// A window with no rows is not a snapshot, it is the blank conversation area the fast path would
 	// paint on the next visit — and `revisionUnchanged` refuses to repair it, so the blank is sticky
 	// across visits. Refuse it and let the next read answer for real.
