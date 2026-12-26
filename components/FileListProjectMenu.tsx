@@ -60,6 +60,8 @@ export function FileListProjectMenu({
   projectRows, panelCwd, onPickFolder, showGenerated, onToggleGenerated,
 }: Props) {
   const { t } = useI18n();
+  const [portalReady, setPortalReady] = useState(false);
+  useEffect(() => setPortalReady(true), []);
   const panelRef = useRef<HTMLDivElement | null>(null);
   const [menuAt, setMenuAt] = useState(pos);
   const [page, setPage] = useState<"root" | "recent" | "projects" | "worktrees">("root");
@@ -140,7 +142,7 @@ export function FileListProjectMenu({
   );
   const projectName = projectRows.find((project) => project.path === subProject)?.name ?? subProject?.split("/").pop() ?? subProject ?? "";
 
-  return typeof document === "undefined" ? null : createPortal(
+  return !portalReady || typeof document === "undefined" ? null : createPortal(
     <div ref={menuRef} className="file-list-project-menu-host">
       <div ref={panelRef} className={`native-popover app-menu git-repo-menu file-list-project-menu${popClass(closing)}`}
         role="menu"
