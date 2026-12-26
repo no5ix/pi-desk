@@ -40,7 +40,7 @@ import { buildFileActionItems } from "@/lib/file-action-items";
 import { requestFileOperation } from "@/lib/file-ops-client";
 import { copyText } from "@/lib/clipboard";
 
-/** Why a listed entry is normally left out; only listings with `hidden=1` report it. */
+/** Why a listed entry is specially treated. */
 type HiddenReason = Exclude<FileTreeHiddenReason, "always">;
 
 /**
@@ -123,8 +123,6 @@ interface Props {
    * the box again rather than repeating something already answered.
    */
   searchRequest?: { mode: "names" | "content"; token: number } | null;
-  /** Also list what Git ignores, dimmed (the explorer bar's switch). */
-  showHidden?: boolean;
   /**
    * The two comparison presses, one row each, handed to the shell that owns the
    * mark (`lib/file-compare-ui.ts`). "Select for Compare" marks this row's file as
@@ -199,12 +197,12 @@ interface ListingRequestOptions {
   deadlineMessage?: string;
 }
 
-async function fetchRawEntries(dirPath: string, showHidden: boolean, options: ListingRequestOptions = {}): Promise<FileEntry[]> {
+async function fetchRawEntries(dirPath: string, options: ListingRequestOptions = {}): Promise<FileEntry[]> {
   // The deadline is the tree's, not the server's: with the page's streams holding the
   // browser's six HTTP/1.1 connections, this listing sat queued for 1–3 minutes (measured
   // with the right sidebar open), and the panel said "No files found" the whole time.
   const res = await fetchWithDeadline(
-    `/api/files/${encodeFilePathForApi(dirPath)}?type=list${showHidden ? "&hidden=1" : ""}`,
+    `/api/files/${encodeFilePathForApi(dirPath)}?type=list`,
     PANEL_READ_TIMEOUT_MS,
     {},
     { message: options.deadlineMessage },
@@ -240,14 +238,14 @@ function nodesOfEntries(entries: readonly FileEntry[], dirPath: string): FileNod
   }));
 }
 
-async function fetchEntries(dirPath: string, showHidden = false, force = false, options: ListingRequestOptions = {}): Promise<FileNode[]> {
+async function fetchEntries(dirPath: string, force = false, options: ListingRequestOptions = {}): Promise<FileNode[]> {
   // What the tree's first row waited for, and whether the cache answered. The
   // listing itself is a directory read plus `git check-ignore` (and a
   // `git ls-files` when something matched), so the split between the cache and
   // the request is the number that matters.
   const statsBefore = directoryCache.stats();
   const done = perf.start("files.listing", { forced: force });
-  const entries = await directoryCache.list(dirPath, showHidden, () => fetchRawEntries(dirPath, showHidden, options), { force });
+  const entries = await directoryCache.list(dirPath, false, () => fetchRawEntries(dirPath, options), { force });
   const statsAfter = directoryCache.stats();
   done({
     entries: entries.length,
@@ -260,7 +258,7 @@ async function fetchEntries(dirPath: string, showHidden = false, force = false, 
   // workspace root) is prefetched only at its top, so the tree never spends the
   // browser's connection budget on folders nobody will open.
   const prefetchable = children.length <= PREFETCH_ALL_UNDER ? children : children.slice(0, PREFETCH_CHILD_DIRS);
-  if (prefetchable.length > 0) void directoryCache.prefetch(prefetchable, showHidden, (child) => fetchRawEntries(child, showHidden, options));
+  if (prefetchable.length > 0) void directoryCache.prefetch(prefetchable, false, (child) => fetchRawEntries(child, options));
   return nodesOfEntries(entries, dirPath);
 }
 
@@ -350,12 +348,10 @@ function OutsideLinkIcon({ size = 11 }: { size?: number }) {
 // Git-ignored entries are dimmed and identify the reason in the name's tooltip.
 // Other entries, including generated folder names outside Git, use normal ink.
 
-// Listed only while the explorer shows ignored files: dimmed like VS Code's
-// ignored entries, the reason in the name's tooltip.
+// Git-ignored entries are dimmed and identify the reason in the name's tooltip.
 const HIDDEN_ENTRY_OPACITY = 0.55;
 const HIDDEN_REASON_KEYS = {
   ignored: "files.hiddenIgnored",
-  excluded: "files.hiddenExcluded",
 } as const satisfies Record<HiddenReason, string>;
 
 export function TreeNode({
@@ -370,7 +366,6 @@ export function TreeNode({
   highlightedPaths,
   gitStatusByPath,
   changedDirectoryPaths,
-  showHidden = false,
   parentHidden,
   dropTargetPath,
   onDropFiles,
@@ -391,8 +386,7 @@ export function TreeNode({
   highlightedPaths: Set<string>;
   gitStatusByPath: Map<string, GitFileStatus>;
   changedDirectoryPaths: Set<string>;
-  showHidden?: boolean;
-  /** Set inside a hidden directory: Git has no answer there, so its entries inherit the reason. */
+  /** Set inside a Git-ignored directory: its entries inherit the reason when Git has no answer. */
   parentHidden?: HiddenReason;
   /** F4: the folder row a file drag is over; files dropped on a folder upload into it. */
   dropTargetPath?: string | null;
@@ -460,7 +454,7 @@ export function TreeNode({
     setLoading(true);
     setLoadError(null);
     try {
-      const entries = await fetchEntries(node.fullPath, showHidden, false, { deadlineMessage: t("files.listTimeout") });
+      const entries = await fetchEntries(node.fullPath, false, { deadlineMessage: t("files.listTimeout") });
       setChildren(entries);
       setLoaded(true);
     } catch (error) {
@@ -468,22 +462,8 @@ export function TreeNode({
     } finally {
       setLoading(false);
     }
-  }, [loaded, managedChildren, node.fullPath, showHidden, t]);
+  }, [loaded, managedChildren, node.fullPath, t]);
 
-  // The switch changes what every listing holds: reload an open directory now
-  // and a collapsed one when it next opens.
-  const listedShowHiddenRef = useRef(showHidden);
-  useEffect(() => {
-    if (listedShowHiddenRef.current === showHidden) return;
-    listedShowHiddenRef.current = showHidden;
-    if (!loaded) return;
-    if (open && !pendingLinkTarget) loadChildren(true);
-    else setLoaded(false);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [showHidden]);
-
-  // A hidden directory left expanded mounts open again when the switch comes
-  // back on, before anything listed it.
   useEffect(() => {
     if (node.isDir && open && !loaded && !pendingLinkTarget) loadChildren();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -802,7 +782,6 @@ export function TreeNode({
               highlightedPaths={highlightedPaths}
               gitStatusByPath={gitStatusByPath}
               changedDirectoryPaths={changedDirectoryPaths}
-              showHidden={showHidden}
               parentHidden={hidden}
               dropTargetPath={dropTargetPath}
               onDropFiles={onDropFiles}
@@ -1117,7 +1096,6 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
   onChangesCountChange,
   fileSearchOpen = false,
   onFileSearchOpenChange,
-  showHidden = false,
   contentSearchPanel,
   searchRequest,
   onCompareSelect,
@@ -1791,7 +1769,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
   const listingRequestRef = useRef<{ signature: string; promise: Promise<FileNode[]> } | null>(null);
   useEffect(() => {
     if (!active) return;
-    const asked = { cwd, variant: showHidden ? "generated" : "plain", token: refreshToken };
+    const asked = { cwd, token: refreshToken };
     const signature = panelReadSignature(asked);
     // The words are named where the error is shown, through a ref, so a locale that
     // arrives after the first paint is not a reason to re-run the listing.
@@ -1841,7 +1819,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
      * that follows converges on the newer one. Only a folder this tab has never listed
      * has nothing to paint, and only for that folder is the skeleton honest.
      */
-    const photographed = cwdChanged ? directoryCache.peek<FileEntry>(cwd, showHidden) : null;
+    const photographed = cwdChanged ? directoryCache.peek<FileEntry>(cwd, false) : null;
     if (cwdChanged) {
       setExpandedPaths(new Set([cwd]));
       setHighlightedPaths(new Set());
@@ -1877,14 +1855,14 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
      * is the newer photograph, not the cached one.
      */
     const promise = bumped
-      ? fetchEntries(cwd, showHidden, true, { deadlineMessage: words() })
-      : fetchEntries(cwd, showHidden, false, { deadlineMessage: words() })
+      ? fetchEntries(cwd, true, { deadlineMessage: words() })
+      : fetchEntries(cwd, false, { deadlineMessage: words() })
         // A cached listing that cannot be read is not an error yet: the forced read
         // below is the request whose failure the panel reports.
         .catch(() => null)
         .then((cached) => {
           if (cached) settle(cached);
-          return fetchEntries(cwd, showHidden, true, { deadlineMessage: words() });
+          return fetchEntries(cwd, true, { deadlineMessage: words() });
         });
     listingRequestRef.current = { signature, promise };
     // The sentence is named at the point the request is made, not threaded in as a
@@ -1894,7 +1872,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
     promise.then(settle, fail);
     // `refreshToken` is the two bumps joined, so it names them; they are listed so the
     // rule sees the request the effect reads (`bumped` compares the pair).
-  }, [active, cwd, refreshKey, treeRefreshKey, refreshToken, showHidden]);
+  }, [active, cwd, refreshKey, treeRefreshKey, refreshToken]);
 
   // The changed-files list follows the same rule: it is read with the tree, not every
   // time the tree is looked at. The tree's refresh button moves `refreshToken`, and a
