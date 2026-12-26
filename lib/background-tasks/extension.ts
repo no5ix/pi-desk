@@ -310,6 +310,7 @@ export function backgroundTasksLoadPlan(
     strictSandboxRequired: boolean;
     sessionSandboxAvailable: boolean;
     sessionExecutorReady: boolean;
+    preflightEnabled: boolean;
   },
 ): {
   available: boolean;
@@ -319,9 +320,9 @@ export function backgroundTasksLoadPlan(
   const sandboxUnavailable = options.strictSandboxRequired
     && (!options.sessionSandboxAvailable || !options.sessionExecutorReady);
   const available = Boolean(source.entryPath) && !sandboxUnavailable;
-  // A strict session with a Seatbelt executor must use the inline, capability-
-  // bound activation. Never load the ordinary path-based host-spawn extension.
-  const loadPath = available && !options.sessionSandboxAvailable ? source.entryPath : null;
+  // Sessions with host Sentinel preflight use the inline activation. Its spawn
+  // callback remains host-side when Seatbelt is off and capability-bound when on.
+  const loadPath = available && !options.preflightEnabled ? source.entryPath : null;
   return { available, sandboxUnavailable, loadPath };
 }
 
