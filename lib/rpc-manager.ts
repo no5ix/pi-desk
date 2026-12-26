@@ -62,7 +62,7 @@ import {
   type AgentToolWatch,
 } from "./agent-run-liveness";
 import { COMMAND_CEILING_MS, COMMAND_TIMEOUT_MS, SHELL_TOOL_NAMES, shellToolCallHasBound } from "./command-timeout";
-import { cacheSessionPath, getLatestModelChange, getLatestResponseModel, getSessionListVersion, invalidateSessionListCache, invalidateSessionManagerCache, invalidateSessionPathCache, readLatestSessionEntryId, readSessionHeader, resolveSessionPath } from "./session-reader";
+import { cacheSessionPath, getLatestModelChange, getLatestResponseModel, getSessionListVersion, invalidateSessionListCache, invalidateSessionManagerCache, invalidateSessionPathCache, openSessionManager, readLatestSessionEntryId, readSessionHeader, resolveSessionPath } from "./session-reader";
 import { markSupervisorEvaluatorPolicyInitialized, readSupervisorEvaluatorRecord, resolveSupervisorEvaluatorFile, writeSupervisorEvaluatorRecord } from "./supervisor-evaluator-store.ts";
 import { readSentinelRecord, readSentinelRecords, writeSentinelRecord } from "./sentinel-store.ts";
 import { resolveSentinelTimeoutMs, runSentinelDecisionTurn } from "./sentinel-decision.mjs";
@@ -6660,7 +6660,7 @@ async function runSupervisorEvaluator(
       // can be stale even while the worker is successfully using a deferred extension model.
       const workerBranch = worker
         ? worker.inner.sessionManager.getBranch() as unknown as SessionEntry[]
-        : SessionManager.open(workerSessionFile, undefined).getBranch() as unknown as SessionEntry[];
+        : openSessionManager(workerSessionFile).getBranch() as unknown as SessionEntry[];
       const workerModel = getLatestModelChange(workerBranch) ?? getLatestResponseModel(workerBranch);
       const evaluatorOptions = {
         toolNames: SUPERVISOR_EVALUATOR_TOOL_NAMES,
