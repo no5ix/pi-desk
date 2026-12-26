@@ -35,7 +35,10 @@ function boundedMessages(
  * request a known session ID, never a filesystem path; paths are resolved by the
  * host session catalogue and the file header must confirm the requested identity.
  */
-export function createSessionHistoryTool(defaultSessionId: string) {
+export function createSessionHistoryTool(
+  defaultSessionId: string,
+  getLiveEntries?: (sessionId: string) => readonly unknown[] | undefined,
+) {
   return defineTool({
     name: SESSION_HISTORY_TOOL_NAME,
     label: "Get Session History",
@@ -61,8 +64,9 @@ export function createSessionHistoryTool(defaultSessionId: string) {
         return { content: [{ type: "text", text: "The session identity could not be verified. No history was returned." }], isError: true };
       }
 
-      const manager = SessionManager.open(filePath, undefined);
-      const snapshot = retrieveActiveSessionHistory(manager.getBranch(), { sessionId: targetSessionId });
+      const liveEntries = getLiveEntries?.(targetSessionId);
+      const entries = liveEntries ?? SessionManager.open(filePath, undefined).getBranch();
+      const snapshot = retrieveActiveSessionHistory(entries, { sessionId: targetSessionId });
       const delta = getSessionHistoryDelta(snapshot, {
         branchVersion: params.known_branch_version,
         afterEntryId: params.after_entry_id,
