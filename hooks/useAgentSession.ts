@@ -1077,6 +1077,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     let nextMessages = messages;
     let nextEntryIds = entryIds;
     let evicted = 0;
+    let stillOverBudget = false;
     // The cursor the window lands on, collected with the eviction and written with the "older
     // exists" claim below. The two are one fact: `entryIds[0]` is the empty string for the slots
     // the live-append path pads, and a sentinel that promises a page with no watermark to ask
