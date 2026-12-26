@@ -1483,7 +1483,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         if (showLoading) {
           setData(null);
           setActiveLeafId(null);
-    activeLeafIdRef.current = null;
+          activeLeafIdRef.current = null;
           dispatchHistoryRows({ type: "replace", messages: [], entryIds: [] });
           resetLiveEntryIds();
           setTaskPlanSeed(null);
