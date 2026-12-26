@@ -7,13 +7,13 @@ import { describe, it, afterEach } from "node:test";
 import * as assert from "node:assert";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { IndexTransaction } from "../../git/commit/index-transaction";
-import type { CommitPathSelection } from "../../git/commit/types";
-import { GitExecutor, type GitRunOptions } from "../../git/core/git-executor";
-import { GitService } from "../../git/git-service";
-import { NativeShelfService } from "../../git/shelf/native-shelf-service";
-import { WorkingTreeService } from "../../git/working-tree/working-tree-service";
-import { GitTestRepo } from "./git-test-repo";
+import { IndexTransaction } from "../../git/commit/index-transaction.ts";
+import type { CommitPathSelection } from "../../git/commit/types.ts";
+import { GitExecutor, type GitRunOptions } from "../../git/core/git-executor.ts";
+import { GitService } from "../../git/git-service.ts";
+import { NativeShelfService } from "../../git/shelf/native-shelf-service.ts";
+import { WorkingTreeService } from "../../git/working-tree/working-tree-service.ts";
+import { GitTestRepo } from "./git-test-repo.ts";
 
 describe("NativeShelfService", () => {
   const repositories: GitTestRepo[] = [];

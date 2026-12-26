@@ -2,7 +2,7 @@
 // cover this backend. mocha's global describe/it become node:test imports.
 import { describe, it } from "node:test";
 import * as assert from "node:assert";
-import { resolveDefaultBranchName } from "../../git/refs/default-branch";
+import { resolveDefaultBranchName } from "../../git/refs/default-branch.ts";
 
 function executor(responses: Record<string, string>) {
   return {

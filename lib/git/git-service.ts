@@ -1,18 +1,18 @@
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { type BlameResult, parseGitBlame } from "./blame";
-import { GitCache, type ReachabilityCacheEntry } from "./cache";
-import { CommitService } from "./commit/commit-service";
-import { IndexTransaction } from "./commit/index-transaction";
-import type { CommitPathSelection } from "./commit/types";
-import { GIT_NETWORK_TIMEOUT_MS, GitCommandError, GitExecutor } from "./core/git-executor";
-import type { GitRunOptions } from "./core/git-executor";
-import { githubBlameUrl, parseRepositoryRemote, type GitHubBlameTarget } from "./github-url";
-import { branchRef, readWorktreeBranchCheckouts } from "./worktree-head-branch";
-import type { GitOperationResult } from "./core/operation-result";
-import { BranchShiftError, BranchShiftErrorCode } from "./errors";
-import { computeGraphLayout } from "./graph-layout";
+import { type BlameResult, parseGitBlame } from "./blame.ts";
+import { GitCache, type ReachabilityCacheEntry } from "./cache.ts";
+import { CommitService } from "./commit/commit-service.ts";
+import { IndexTransaction } from "./commit/index-transaction.ts";
+import type { CommitPathSelection } from "./commit/types.ts";
+import { GIT_NETWORK_TIMEOUT_MS, GitCommandError, GitExecutor } from "./core/git-executor.ts";
+import type { GitRunOptions } from "./core/git-executor.ts";
+import { githubBlameUrl, parseRepositoryRemote, type GitHubBlameTarget } from "./github-url.ts";
+import { branchRef, readWorktreeBranchCheckouts } from "./worktree-head-branch.ts";
+import type { GitOperationResult } from "./core/operation-result.ts";
+import { BranchShiftError, BranchShiftErrorCode } from "./errors.ts";
+import { computeGraphLayout } from "./graph-layout.ts";
 import type {
   AgentMergeFailureReason,
   AgentMergeOutcome,
@@ -33,7 +33,7 @@ import type {
   RefInfo,
   RemoteBranchGroup,
   TagInfo,
-} from "./types";
+} from "./types.ts";
 
 // For parsing git output (actual null byte)
 const FIELD_SEP = "\x00";
@@ -94,11 +94,11 @@ const LOG_DECORATE_FULL = "--decorate=full";
  */
 const LOG_REF_SCOPES = ["--branches", "--remotes", "--tags"];
 
-import { RefService } from "./refs/ref-service";
-import type { RepositoryPaths } from "./repo-registry";
-import { NativeShelfService } from "./shelf/native-shelf-service";
-import { PatchShelfService } from "./shelf/patch-shelf-service";
-import { WorkingTreeService } from "./working-tree/working-tree-service";
+import { RefService } from "./refs/ref-service.ts";
+import type { RepositoryPaths } from "./repo-registry.ts";
+import { NativeShelfService } from "./shelf/native-shelf-service.ts";
+import { PatchShelfService } from "./shelf/patch-shelf-service.ts";
+import { WorkingTreeService } from "./working-tree/working-tree-service.ts";
 
 export class GitService {
   readonly cache = new GitCache();

@@ -1,7 +1,7 @@
-import type { GitExecutor } from "../core/git-executor";
-import type { DiffFile, FileStatus, WorkingTreeFile } from "../types";
-import { parseNameStatusZ } from "./name-status-parser";
-import { type GitStatusRecord, parseStatusPorcelainZ } from "./status-parser";
+import type { GitExecutor } from "../core/git-executor.ts";
+import type { DiffFile, FileStatus, WorkingTreeFile } from "../types.ts";
+import { parseNameStatusZ } from "./name-status-parser.ts";
+import { type GitStatusRecord, parseStatusPorcelainZ } from "./status-parser.ts";
 
 export class WorkingTreeService {
   private readonly git: GitExecutor;

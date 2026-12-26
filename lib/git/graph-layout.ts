@@ -4,7 +4,7 @@ import type {
   LaneInfo,
   LaneLine,
   LaneSnapshot,
-} from "./types";
+} from "./types.ts";
 
 /**
  * Compute graph layout for a list of commits.

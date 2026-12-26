@@ -1,4 +1,4 @@
-import type { DiffFile } from "../types";
+import type { DiffFile } from "../types.ts";
 
 function splitNulRecords(output: Buffer): string[] {
   if (output.length === 0) return [];

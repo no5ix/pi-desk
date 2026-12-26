@@ -6,10 +6,10 @@ scrubGitShimFromPath();
 import { describe, it } from "node:test";
 import * as assert from "node:assert";
 import * as path from "node:path";
-import { type BlameResult, parseGitBlame } from "../../git/blame";
-import { GitService } from "../../git/git-service";
-import type { RepositoryPaths } from "../../git/repo-registry";
-import { GitTestRepo } from "./git-test-repo";
+import { type BlameResult, parseGitBlame } from "../../git/blame.ts";
+import { GitService } from "../../git/git-service.ts";
+import type { RepositoryPaths } from "../../git/repo-registry.ts";
+import { GitTestRepo } from "./git-test-repo.ts";
 
 const HASH_A = "4afb24f3646f92b34293a67933d9c5e8bfc3a810";
 const HASH_B = "7566f527ac15d3d13202e3ceaae32cec4d81ef50";

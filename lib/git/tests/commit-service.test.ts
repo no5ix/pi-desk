@@ -7,11 +7,11 @@ import { describe, it, afterEach } from "node:test";
 import * as assert from "node:assert";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { CommitService } from "../../git/commit/commit-service";
-import { IndexTransaction } from "../../git/commit/index-transaction";
-import type { CommitRequest, CommitSelection } from "../../git/types";
-import { WorkingTreeService } from "../../git/working-tree/working-tree-service";
-import { GitTestRepo } from "./git-test-repo";
+import { CommitService } from "../../git/commit/commit-service.ts";
+import { IndexTransaction } from "../../git/commit/index-transaction.ts";
+import type { CommitRequest, CommitSelection } from "../../git/types.ts";
+import { WorkingTreeService } from "../../git/working-tree/working-tree-service.ts";
+import { GitTestRepo } from "./git-test-repo.ts";
 
 describe("CommitService", () => {
   const repositories: GitTestRepo[] = [];

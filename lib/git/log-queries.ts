@@ -1,7 +1,7 @@
-import type { GitRefIdentity } from "./branch-dashboard-state";
-import { refIdentityFromFullRef } from "./refs/ref-identity";
-import type { GitService } from "./git-service";
-import type { LogOptions, LogRevision } from "./types";
+import type { GitRefIdentity } from "./branch-dashboard-state.ts";
+import { refIdentityFromFullRef } from "./refs/ref-identity.ts";
+import type { GitService } from "./git-service.ts";
+import type { LogOptions, LogRevision } from "./types.ts";
 
 /**
  * The log/graph query pipeline, ported from Branchshift's `logHandlers.ts`.

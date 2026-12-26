@@ -7,13 +7,13 @@ import { describe, it, afterEach } from "node:test";
 import * as assert from "node:assert";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import type { CommitPathSelection } from "../../git/commit/types";
-import { GitExecutor, type GitRunOptions } from "../../git/core/git-executor";
-import { BranchShiftError } from "../../git/errors";
-import { GitService } from "../../git/git-service";
-import { PatchShelfService } from "../../git/shelf/patch-shelf-service";
-import { WorkingTreeService } from "../../git/working-tree/working-tree-service";
-import { GitTestRepo } from "./git-test-repo";
+import type { CommitPathSelection } from "../../git/commit/types.ts";
+import { GitExecutor, type GitRunOptions } from "../../git/core/git-executor.ts";
+import { BranchShiftError } from "../../git/errors.ts";
+import { GitService } from "../../git/git-service.ts";
+import { PatchShelfService } from "../../git/shelf/patch-shelf-service.ts";
+import { WorkingTreeService } from "../../git/working-tree/working-tree-service.ts";
+import { GitTestRepo } from "./git-test-repo.ts";
 
 describe("PatchShelfService", () => {
   const repositories: GitTestRepo[] = [];

@@ -2,7 +2,7 @@
 // cover this backend. mocha's global describe/it become node:test imports.
 import { describe, it } from "node:test";
 import * as assert from "node:assert";
-import { BranchDashboardStateStore } from "../../git/branch-dashboard-state";
+import { BranchDashboardStateStore } from "../../git/branch-dashboard-state.ts";
 
 class MemoryState {
   private readonly values = new Map<string, unknown>();

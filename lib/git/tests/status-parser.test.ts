@@ -2,7 +2,7 @@
 // cover this backend. mocha's global describe/it become node:test imports.
 import { describe, it } from "node:test";
 import * as assert from "node:assert";
-import { parseStatusPorcelainZ } from "../../git/working-tree/status-parser";
+import { parseStatusPorcelainZ } from "../../git/working-tree/status-parser.ts";
 
 describe("parseStatusPorcelainZ", () => {
   it("preserves every byte-bearing special path character", () => {

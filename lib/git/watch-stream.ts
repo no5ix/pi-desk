@@ -1,10 +1,10 @@
 import { type FSWatcher, watch as fsWatch } from "node:fs";
 import path from "node:path";
-import { registerFileWatch } from "../file-watch-registry";
-import { pageStreamLabel, registerPageStream } from "../page-stream-registry";
-import { createSseWriter, sseQueuingStrategy } from "../sse-backpressure";
-import { buildGitWatchSpecs, type GitChangeScope, type GitEvent, subscribeGitEvents } from "./events";
-import type { RepositoryPaths } from "./repo-registry";
+import { registerFileWatch } from "../file-watch-registry.ts";
+import { pageStreamLabel, registerPageStream } from "../page-stream-registry.ts";
+import { createSseWriter, sseQueuingStrategy } from "../sse-backpressure.ts";
+import { buildGitWatchSpecs, type GitChangeScope, type GitEvent, subscribeGitEvents } from "./events.ts";
+import type { RepositoryPaths } from "./repo-registry.ts";
 
 /**
  * The panel's live refresh: one SSE stream per open panel, watching the

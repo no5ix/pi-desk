@@ -1,6 +1,6 @@
-import type { GitExecutor } from "../core/git-executor";
-import { BranchShiftError, BranchShiftErrorCode } from "../errors";
-import type { CommitPathSelection, IndexEntry } from "./types";
+import type { GitExecutor } from "../core/git-executor.ts";
+import { BranchShiftError, BranchShiftErrorCode } from "../errors.ts";
+import type { CommitPathSelection, IndexEntry } from "./types.ts";
 
 interface IndexSnapshot {
   raw: Buffer;

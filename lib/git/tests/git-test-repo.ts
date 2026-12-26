@@ -4,7 +4,7 @@ import {  } from "node:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { GitExecutor } from "../../git/core/git-executor";
+import { GitExecutor } from "../../git/core/git-executor.ts";
 
 export class GitTestRepo {
   readonly executor: GitExecutor;

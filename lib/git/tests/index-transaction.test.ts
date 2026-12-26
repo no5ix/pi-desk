@@ -7,10 +7,10 @@ import { describe, it, afterEach } from "node:test";
 import * as assert from "node:assert";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { IndexTransaction } from "../../git/commit/index-transaction";
-import type { CommitPathSelection } from "../../git/commit/types";
-import { BranchShiftError } from "../../git/errors";
-import { GitTestRepo } from "./git-test-repo";
+import { IndexTransaction } from "../../git/commit/index-transaction.ts";
+import type { CommitPathSelection } from "../../git/commit/types.ts";
+import { BranchShiftError } from "../../git/errors.ts";
+import { GitTestRepo } from "./git-test-repo.ts";
 
 describe("IndexTransaction", () => {
   const repositories: GitTestRepo[] = [];

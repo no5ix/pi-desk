@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { realpath } from "node:fs/promises";
 import { promisify } from "node:util";
-import type { DiscoveredRepo, RepositoryPaths } from "./repo-registry";
+import type { DiscoveredRepo, RepositoryPaths } from "./repo-registry.ts";
 
 const execFileAsync = promisify(execFile);
 

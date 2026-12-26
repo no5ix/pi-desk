@@ -8,7 +8,7 @@ import * as assert from "node:assert";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { GitService } from "../../git/git-service";
+import { GitService } from "../../git/git-service.ts";
 
 class ReachabilityGitService extends GitService {
   reachable(tip: string): Promise<Set<string>> {

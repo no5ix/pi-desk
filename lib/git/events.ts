@@ -1,4 +1,4 @@
-import type { RepositoryPaths } from "./repo-registry";
+import type { RepositoryPaths } from "./repo-registry.ts";
 
 /**
  * Git change notifications.

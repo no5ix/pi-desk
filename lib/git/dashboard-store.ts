@@ -1,8 +1,8 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
-import { BranchDashboardStateStore } from "./branch-dashboard-state";
-import type { BranchDashboardMemento } from "./branch-dashboard-state";
+import { BranchDashboardStateStore } from "./branch-dashboard-state.ts";
+import type { BranchDashboardMemento } from "./branch-dashboard-state.ts";
 
 /**
  * Branchshift kept the branch dashboard's favourites and view preferences in VS

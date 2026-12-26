@@ -5,14 +5,14 @@ scrubGitShimFromPath();
 // cover this backend. mocha's global describe/it become node:test imports.
 import { describe, it } from "node:test";
 import * as assert from "node:assert";
-import { GitService } from "../../git/git-service";
-import { discoverRepos } from "../../git/repo-discovery";
+import { GitService } from "../../git/git-service.ts";
+import { discoverRepos } from "../../git/repo-discovery.ts";
 import {
   type DiscoveredRepo,
   formatRepoLabel,
   RepoRegistry,
   type RepositoryPaths,
-} from "../../git/repo-registry";
+} from "../../git/repo-registry.ts";
 
 function paths(
   root: string,

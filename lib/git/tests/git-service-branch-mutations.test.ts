@@ -10,8 +10,8 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { promisify } from "node:util";
-import { BranchShiftError, BranchShiftErrorCode } from "../../git/errors";
-import { GitService } from "../../git/git-service";
+import { BranchShiftError, BranchShiftErrorCode } from "../../git/errors.ts";
+import { GitService } from "../../git/git-service.ts";
 
 const execFileAsync = promisify(execFile);
 

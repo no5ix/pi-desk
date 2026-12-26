@@ -1,10 +1,10 @@
-import type { GitExecutor } from "../core/git-executor";
-import type { GitOperationResult } from "../core/operation-result";
-import { BranchShiftError, BranchShiftErrorCode } from "../errors";
-import type { CommitRequest, WorkingTreeFile } from "../types";
-import type { WorkingTreeService } from "../working-tree/working-tree-service";
-import type { IndexTransaction } from "./index-transaction";
-import type { CommitPathSelection } from "./types";
+import type { GitExecutor } from "../core/git-executor.ts";
+import type { GitOperationResult } from "../core/operation-result.ts";
+import { BranchShiftError, BranchShiftErrorCode } from "../errors.ts";
+import type { CommitRequest, WorkingTreeFile } from "../types.ts";
+import type { WorkingTreeService } from "../working-tree/working-tree-service.ts";
+import type { IndexTransaction } from "./index-transaction.ts";
+import type { CommitPathSelection } from "./types.ts";
 
 export class CommitService {
   private readonly git: GitExecutor;

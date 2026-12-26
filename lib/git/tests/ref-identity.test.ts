@@ -2,7 +2,7 @@
 // cover this backend. mocha's global describe/it become node:test imports.
 import { describe, it } from "node:test";
 import * as assert from "node:assert";
-import { refIdentityFromFullRef } from "../../git/refs/ref-identity";
+import { refIdentityFromFullRef } from "../../git/refs/ref-identity.ts";
 
 describe("refIdentityFromFullRef", () => {
   it("maps local, remote, and tag full refs to their structured identity", () => {

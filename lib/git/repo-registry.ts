@@ -1,4 +1,4 @@
-import type { GitService } from "./git-service";
+import type { GitService } from "./git-service.ts";
 
 export interface RepoDescriptor {
   id: string;

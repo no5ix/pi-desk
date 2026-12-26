@@ -1,5 +1,5 @@
 import * as fs from "node:fs/promises";
-import type { GitExecutor } from "../core/git-executor";
+import type { GitExecutor } from "../core/git-executor.ts";
 
 export interface ShelfArtifact {
   temporaryPath: string;

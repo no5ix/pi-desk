@@ -1,15 +1,15 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
-import { resolveExistingPath } from "../paths";
-import { getGitDashboardStore } from "./dashboard-store";
-import { GitCommandError } from "./core/git-executor";
-import { BranchShiftError, BranchShiftErrorCode } from "./errors";
-import { emitGitStateChanged } from "./events";
-import type { GitService } from "./git-service";
-import { queryGraphPage, type LogQueryParams } from "./log-queries";
-import type { RepoRuntime } from "./repo-registry";
-import { discoverWorkspaceRepos, invalidateGitWorkspace, repoLabel, resolveRepoRuntime } from "./workspace";
-import type { CommitRequest, CommitSelection } from "./types";
+import { resolveExistingPath } from "../paths.ts";
+import { getGitDashboardStore } from "./dashboard-store.ts";
+import { GitCommandError } from "./core/git-executor.ts";
+import { BranchShiftError, BranchShiftErrorCode } from "./errors.ts";
+import { emitGitStateChanged } from "./events.ts";
+import type { GitService } from "./git-service.ts";
+import { queryGraphPage, type LogQueryParams } from "./log-queries.ts";
+import type { RepoRuntime } from "./repo-registry.ts";
+import { discoverWorkspaceRepos, invalidateGitWorkspace, repoLabel, resolveRepoRuntime } from "./workspace.ts";
+import type { CommitRequest, CommitSelection } from "./types.ts";
 
 /**
  * The Git command surface the panel calls, replacing Branchshift's VS Code

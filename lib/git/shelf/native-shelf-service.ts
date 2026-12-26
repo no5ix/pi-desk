@@ -1,14 +1,14 @@
-import type { IndexTransaction } from "../commit/index-transaction";
-import type { CommitPathSelection } from "../commit/types";
-import type { GitExecutor } from "../core/git-executor";
-import type { GitOperationResult } from "../core/operation-result";
+import type { IndexTransaction } from "../commit/index-transaction.ts";
+import type { CommitPathSelection } from "../commit/types.ts";
+import type { GitExecutor } from "../core/git-executor.ts";
+import type { GitOperationResult } from "../core/operation-result.ts";
 import {
   BranchShiftError,
   BranchShiftErrorCode,
   type BranchShiftErrorCode as ErrorCode,
-} from "../errors";
-import type { WorkingTreeFile } from "../types";
-import type { WorkingTreeService } from "../working-tree/working-tree-service";
+} from "../errors.ts";
+import type { WorkingTreeFile } from "../types.ts";
+import type { WorkingTreeService } from "../working-tree/working-tree-service.ts";
 
 export interface ShelfRequest {
   message: string;

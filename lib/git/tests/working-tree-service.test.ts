@@ -4,8 +4,8 @@ import { describe, it } from "node:test";
 import * as assert from "node:assert";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { WorkingTreeService } from "../../git/working-tree/working-tree-service";
-import { GitTestRepo } from "./git-test-repo";
+import { WorkingTreeService } from "../../git/working-tree/working-tree-service.ts";
+import { GitTestRepo } from "./git-test-repo.ts";
 
 describe("WorkingTreeService", () => {
   it("preserves status paths and splits staged and unstaged changes", async () => {

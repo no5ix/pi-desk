@@ -1,8 +1,8 @@
-import type { GitExecutor } from "../core/git-executor";
-import { readWorktreeBranchCheckouts, type WorktreeBranchCheckout } from "../worktree-head-branch";
-import type { BranchInfo } from "../types";
-import { resolveDefaultBranchName } from "./default-branch";
-import { parseGitRef } from "./ref-parser";
+import type { GitExecutor } from "../core/git-executor.ts";
+import { readWorktreeBranchCheckouts, type WorktreeBranchCheckout } from "../worktree-head-branch.ts";
+import type { BranchInfo } from "../types.ts";
+import { resolveDefaultBranchName } from "./default-branch.ts";
+import { parseGitRef } from "./ref-parser.ts";
 
 const FIELD_SEP = "\x00";
 const REF_FMT_FIELD_SEP = "%00";

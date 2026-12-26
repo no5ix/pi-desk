@@ -1,4 +1,4 @@
-import type { BranchShiftErrorCode } from "../errors";
+import type { BranchShiftErrorCode } from "../errors.ts";
 
 export type GitOperationResult<T> =
   | { ok: true; value: T }

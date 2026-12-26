@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "fs";
 import { join } from "path";
-import { toNativePath } from "../paths";
+import { toNativePath } from "../paths.ts";
 
 // Fork-owned: the branch a checkout is standing on, mid-rebase included.
 //

@@ -1,4 +1,4 @@
-import type { Translate, TranslationParams } from "../i18n/types";
+import type { Translate, TranslationParams } from "../i18n/types.ts";
 
 /**
  * The words for a git operation that is **running**.

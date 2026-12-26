@@ -1,21 +1,21 @@
 import { constants, type Stats } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { IndexTransaction } from "../commit/index-transaction";
-import type { CommitPathSelection } from "../commit/types";
-import type { GitExecutor } from "../core/git-executor";
-import type { GitOperationResult } from "../core/operation-result";
+import { IndexTransaction } from "../commit/index-transaction.ts";
+import type { CommitPathSelection } from "../commit/types.ts";
+import type { GitExecutor } from "../core/git-executor.ts";
+import type { GitOperationResult } from "../core/operation-result.ts";
 import {
   BranchShiftErrorCode,
   type BranchShiftErrorCode as ErrorCode,
-} from "../errors";
-import type { WorkingTreeFile } from "../types";
-import type { WorkingTreeService } from "../working-tree/working-tree-service";
-import type { ShelfRequest } from "./native-shelf-service";
-import { type ShelfArtifact, validateShelfArtifact } from "./shelf-artifact";
+} from "../errors.ts";
+import type { WorkingTreeFile } from "../types.ts";
+import type { WorkingTreeService } from "../working-tree/working-tree-service.ts";
+import type { ShelfRequest } from "./native-shelf-service.ts";
+import { type ShelfArtifact, validateShelfArtifact } from "./shelf-artifact.ts";
 
-export type { ShelfRequest } from "./native-shelf-service";
-export type { ShelfArtifact } from "./shelf-artifact";
+export type { ShelfRequest } from "./native-shelf-service.ts";
+export type { ShelfArtifact } from "./shelf-artifact.ts";
 
 interface PreparedPath {
   path: string;

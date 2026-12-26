@@ -1,11 +1,11 @@
 import { realpath } from "node:fs/promises";
 import path from "node:path";
-import { isCwdAllowed } from "../file-access";
-import { invalidateGitChangesCache } from "../git-changes";
-import { GitExecutor } from "./core/git-executor";
-import { GitService } from "./git-service";
-import { inspectGitRepo } from "./repo-discovery";
-import type { RepoDescriptor, RepoRuntime, RepositoryPaths } from "./repo-registry";
+import { isCwdAllowed } from "../file-access.ts";
+import { invalidateGitChangesCache } from "../git-changes.ts";
+import { GitExecutor } from "./core/git-executor.ts";
+import { GitService } from "./git-service.ts";
+import { inspectGitRepo } from "./repo-discovery.ts";
+import type { RepoDescriptor, RepoRuntime, RepositoryPaths } from "./repo-registry.ts";
 
 /**
  * Repository resolution for the Git panel.

@@ -8,8 +8,8 @@ import * as assert from "node:assert";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { GitCommandError, GitExecutor } from "../../git/core/git-executor";
-import { GitTestRepo } from "./git-test-repo";
+import { GitCommandError, GitExecutor } from "../../git/core/git-executor.ts";
+import { GitTestRepo } from "./git-test-repo.ts";
 
 describe("GitExecutor", () => {
   it("runs argument-array commands in an isolated repository with a test identity", async () => {
