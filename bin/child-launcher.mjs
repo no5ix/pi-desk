@@ -21,6 +21,7 @@ import { spawn, execFile } from "node:child_process";
 import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { randomBytes, timingSafeEqual } from "node:crypto";
+import { consumeSentinelAuthorizationNonce, verifySentinelAuthorization } from "../lib/sandbox/sentinel-authorization.mjs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -41,6 +42,7 @@ import { pushPreflightBlockMessage } from "../lib/sandbox/git-push-preflight.mjs
 import { isSafeSessionId } from "../lib/sandbox/session-protocol.mjs";
 import { cleanupStaleSessionGitSockets } from "../lib/sandbox/git-socket-cleanup.mjs";
 import { checkProfileSyntax } from "../lib/sandbox/launch.mjs";
+import { sbplLiteral } from "../lib/sandbox/seatbelt.mjs";
 
 const [socketPath, workerPidText, childProfileDir, childProfilePathArg, gitHookDirArg, scratchRootArg] = process.argv.slice(2);
 const workerPid = Number(workerPidText);
@@ -98,6 +100,9 @@ const sessionsById = new Map();
 // Worktree ownership belongs to the logical worker session, not its ephemeral
 // executor capability: policy changes retire and replace executors mid-session.
 const worktreesBySessionId = new Map();
+// One-use nonces for runtime-signed Sentinel approvals. The runtime is the only
+// holder of the launcher token; the sandboxed executor never receives it.
+const sentinelAuthorizationNonces = new Map();
 function insideRoot(root, target) {
   if (target === root) return true;
   return target.startsWith(root + path.sep);
@@ -996,6 +1001,179 @@ function handle(socket, gitSession = null) {
           writeFrame(socket, { type: "error", message: "unauthorized child-launch request" });
           socket.end();
           return;
+        }
+        if (message.type === "sentinel-approved-bash") {
+          const sessionCapability = typeof message.sessionCapability === "string" ? message.sessionCapability : "";
+          const session = sessionsByCapability.get(sessionCapability);
+          const now = Date.now();
+          for (const [nonce, expiry] of sentinelAuthorizationNonces) if (expiry <= now) sentinelAuthorizationNonces.delete(nonce);
+          const validEnv = message.env === undefined || (
+            message.env !== null && typeof message.env === "object" && !Array.isArray(message.env)
+            && Object.entries(message.env).length <= 512
+            && Object.entries(message.env).every(([key, value]) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(key) && typeof value === "string" && value.length <= 32_768)
+          );
+          const validShape = session
+            && session.id === message.sessionId
+            && validEnv
+            && message.decision === "approve"
+            && typeof message.requestId === "string" && message.requestId.length > 0 && message.requestId.length <= 128
+            && typeof message.command === "string" && message.command.length > 0 && message.command.length <= 1_000_000 && !message.command.includes("\0")
+            && typeof message.shellPath === "string" && path.isAbsolute(message.shellPath)
+            && typeof message.cwd === "string" && path.isAbsolute(message.cwd)
+            && typeof message.nonce === "string" && /^[a-f0-9]{64}$/.test(message.nonce)
+            && Number.isSafeInteger(message.expiresAt) && message.expiresAt > now && message.expiresAt <= now + 60_000
+            && (message.timeout === null || message.timeout === undefined || (Number.isSafeInteger(message.timeout) && message.timeout >= 0 && message.timeout <= 2_147_483_647));
+          if (!validShape || sentinelAuthorizationNonces.has(message.nonce)) {
+            writeFrame(socket, { type: "error", message: "invalid, expired, or replayed Sentinel authorization" });
+            socket.end();
+            return;
+          }
+          if (!verifySentinelAuthorization(token, message, message.signature)) {
+            writeFrame(socket, { type: "error", message: "Sentinel authorization signature is invalid" });
+            socket.end();
+            return;
+          }
+          let cwd;
+          let shellPath;
+          try {
+            cwd = realpathSync(message.cwd);
+            shellPath = realpathSync(message.shellPath);
+            const shellStat = statSync(shellPath);
+            if (!shellStat.isFile() || (shellStat.mode & 0o111) === 0) throw new Error("shell is not executable");
+          } catch {
+            writeFrame(socket, { type: "error", message: "approved Bash working directory or shell is unavailable" });
+            socket.end();
+            return;
+          }
+          if (!session.roots.some((root) => inside(root, cwd))) {
+            writeFrame(socket, { type: "error", message: "approved Bash working directory must remain inside the owning session roots" });
+            socket.end();
+            return;
+          }
+          // Consume before spawn. Even a spawn error cannot make this approval reusable.
+          if (!consumeSentinelAuthorizationNonce(sentinelAuthorizationNonces, message.nonce, message.expiresAt, Date.now())) {
+            writeFrame(socket, { type: "error", message: "Sentinel authorization nonce was already consumed or expired" });
+            socket.end();
+            return;
+          }
+          let gitGuardProfilePath;
+          try {
+            const childEnv = safeEnvironment(message.env, cwd);
+            childEnv.HOME = process.env.HOME || childEnv.HOME || "";
+            delete childEnv.PI_DESK_SANDBOX;
+            delete childEnv.PI_DESK_SANDBOX_SCRATCH;
+            // Sentinel changes the filesystem execution context, not the Git
+            // governance boundary. Keep this session's authenticated broker in
+            // front of the host PATH so ordinary Git commands still pass through
+            // validateGitCommand(), push preflight, and protected-ref policy.
+            // These values come only from the launcher-owned session record.
+            if (!session.gitSocketPath || !session.gitToken) {
+              throw new Error("the owning session Git broker is unavailable; refusing approved Bash");
+            }
+            childEnv.PI_DESK_GIT_COMMAND_SOCKET = session.gitSocketPath;
+            childEnv.PI_DESK_GIT_COMMAND_TOKEN = session.gitToken;
+            childEnv.PI_DESK_GIT_COMMAND_SCRIPT = GIT_COMMAND_SCRIPT;
+            childEnv.PI_DESK_GIT_COMMAND_NODE = process.execPath;
+            childEnv.PI_DESK_GIT_COMMAND_SHIM_DIR = BIN_DIR;
+            // Preserve the sanitized per-command PATH (including the agent bin
+            // directory and toolchain paths); only prepend the broker shim and
+            // remove duplicate entries for its directory.
+            const approvedPath = childEnv.PATH || process.env.PATH || "/usr/bin:/bin:/usr/sbin:/sbin";
+            childEnv.PATH = [BIN_DIR, ...approvedPath.split(path.delimiter)
+              .filter((entry) => path.resolve(entry || cwd) !== path.resolve(BIN_DIR))]
+              .join(path.delimiter);
+            // Approved Bash is unrestricted for ordinary filesystem work, but
+            // it must not be able to invoke the configured host Git executable
+            // directly. The narrow Seatbelt guard denies process-exec for this
+            // session's Git binaries while allowing the PATH shim (which brokers
+            // argv to the trusted host and retains protected-ref enforcement).
+            const deniedGitExecutables = [...new Set([session.gitExecutablePath, ...(session.gitBinaryPaths ?? [])]
+              .filter((candidate) => typeof candidate === "string" && path.isAbsolute(candidate))
+              .flatMap((candidate) => {
+                try {
+                  const resolved = realpathSync(candidate);
+                  return statSync(resolved).isFile() ? [candidate, resolved] : [];
+                } catch { return []; }
+              }))];
+            if (deniedGitExecutables.length === 0) {
+              throw new Error("the configured Git executable could not be identified; refusing approved Bash");
+            }
+            const gitShimLexicalPath = path.resolve(BIN_DIR, "git");
+            const gitShimCanonicalPath = canonicalPath(gitShimLexicalPath);
+            const gitCommandScriptLexicalPath = path.resolve(GIT_COMMAND_SCRIPT);
+            const gitCommandScriptCanonicalPath = canonicalPath(gitCommandScriptLexicalPath);
+            if (!existsSync(gitShimCanonicalPath) || !statSync(gitShimCanonicalPath).isFile()
+              || !existsSync(gitCommandScriptCanonicalPath) || !statSync(gitCommandScriptCanonicalPath).isFile()) {
+              throw new Error("the trusted session Git broker shim is unavailable; refusing approved Bash");
+            }
+            gitGuardProfilePath = path.join(canonicalChildProfileDir, "sentinel-git-" + session.id + "-" + randomBytes(8).toString("hex") + ".sb");
+            const gitGuardProfile = [
+              "(version 1)",
+              "(allow default)",
+              // Block direct execution of Git binaries (including helpers and
+              // alternate installations), plus reading/copying the host-resolved
+              // Git executable and helper paths. The trusted broker invokes Git
+              // outside this profile; avoid a broad file-read regex because it
+              // would also deny directory listings such as ~/.config/git.
+              '(deny process-exec (regex "^.*/git[^/]*$"))',
+              // Denying execution by pathname alone is insufficient: an
+              // approved command could copy an alternate Git installation to
+              // a differently named file and execute that copy. Deny reads of
+              // regular files whose basename is Git/git-helper shaped as well.
+              // vnode-type keeps directories such as ~/.config/git listable.
+              '(deny file-read* (require-all (vnode-type REGULAR-FILE) (regex "^.*/(git|git-[^/.]+|gitk)$")))',
+              ...deniedGitExecutables.map((candidate) => "(deny file-read* " + sbplLiteral(candidate) + ")"),
+              ...deniedGitExecutables.map((candidate) => "(deny process-exec " + sbplLiteral(candidate) + ")"),
+              // This is the sole exception: the immutable shim forwards argv to
+              // this session's authenticated host broker. It must remain readable
+              // and executable, but cannot be replaced or modified by the command.
+              "(allow file-read* " + sbplLiteral(gitShimCanonicalPath) + ")",
+              "(allow process-exec " + sbplLiteral(gitShimCanonicalPath) + ")",
+              // The Node broker client is a trusted script, not a Git binary;
+              // it must remain readable by the shim's Node interpreter.
+              "(allow file-read* " + sbplLiteral(gitCommandScriptCanonicalPath) + ")",
+              "(deny file-write* " + sbplLiteral(gitShimLexicalPath) + ")",
+              "(deny file-write* " + sbplLiteral(gitShimCanonicalPath) + ")",
+              "",
+            ].join("\n");
+            writeFileSync(gitGuardProfilePath, gitGuardProfile, { encoding: "utf8", mode: 0o400, flag: "wx" });
+            checkProfileSyntax(gitGuardProfilePath);
+            const approvedChild = spawn("/usr/bin/sandbox-exec", ["-f", gitGuardProfilePath, shellPath, "-c", message.command], {
+              cwd,
+              env: childEnv,
+              detached: true,
+              shell: false,
+              windowsHide: true,
+              stdio: ["pipe", "pipe", "pipe"],
+            });
+            child = approvedChild;
+            connection.adopt(approvedChild);
+            trackChild(approvedChild, { role: "sentinel-approved-bash", sessionId: session.id });
+            connection.onExit(() => untrackChild(approvedChild));
+            forwardOutput(approvedChild.stdout, socket, "stdout", () => connection.onOutput());
+            forwardOutput(approvedChild.stderr, socket, "stderr", () => connection.onOutput());
+            let approvedTimeout;
+            approvedChild.once("error", (error) => {
+              writeFrame(socket, { type: "error", message: "cannot start Sentinel-approved Bash: " + error.message });
+            });
+            // handle()'s connection.adopt() owns terminal framing and the
+            // short post-exit output-drain window. This close handler only cleans
+            // resources; sending another exit frame here would duplicate it.
+            approvedChild.once("close", () => {
+              untrackChild(approvedChild);
+              if (approvedTimeout) clearTimeout(approvedTimeout);
+              try { unlinkSync(gitGuardProfilePath); } catch {}
+            });
+            if (message.timeout > 0) {
+              approvedTimeout = setTimeout(() => terminate(approvedChild), message.timeout);
+              approvedTimeout.unref?.();
+            }
+          } catch (error) {
+            if (gitGuardProfilePath) { try { unlinkSync(gitGuardProfilePath); } catch {} }
+            writeFrame(socket, { type: "error", message: "Sentinel-approved Bash spawn failed: " + (error instanceof Error ? error.message : String(error)) });
+            socket.end();
+          }
+          continue;
         }
         if (message.type === "git-transport") {
           let cwd;

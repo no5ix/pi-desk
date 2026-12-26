@@ -26,6 +26,7 @@ export type AgentRunPhase =
   | "compaction"
   | "retry_backoff"
   | "mcp_wait"
+  | "sentinel_wait"
   | "waiting_model"
   | "prompt_admission";
 
@@ -38,6 +39,7 @@ export const AGENT_RUN_PHASES: readonly AgentRunPhase[] = [
   "compaction",
   "retry_backoff",
   "mcp_wait",
+  "sentinel_wait",
   "waiting_model",
   "prompt_admission",
 ];

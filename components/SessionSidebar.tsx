@@ -96,6 +96,7 @@ import { useMenuPlacement } from "@/hooks/useMenuPlacement";
 import { usePopTransition, useShownWhileClosing } from "@/hooks/usePopTransition";
 import { SideChatPlusIcon } from "./SideChatIcon";
 import { EvaluatorIcon } from "./EvaluatorIcon";
+import { SentinelIcon } from "./SentinelIcon";
 import { SubagentIcon } from "./SubagentIcon";
 import { FamilyStackIcon } from "./FamilyStackIcon";
 import { BackgroundTasksIcon } from "./BackgroundTasksIcon";
@@ -671,7 +672,7 @@ function SessionSidebarBase({ selectedSessionId, onSelectSession, onNewSession, 
       // is intentionally silent even if an older client marked them unread.
       const unreadEligibleIds = new Set(
         data.sessions
-          .filter((session) => session.relation?.kind !== "subagent")
+          .filter((session) => session.relation?.kind !== "subagent" && session.relation?.kind !== "sentinel")
           .map((session) => session.id),
       );
       setUnreadSessionIds((prev) => {
@@ -1328,7 +1329,7 @@ function SessionSidebarBase({ selectedSessionId, onSelectSession, onNewSession, 
     const ids: string[] = [];
     let kept = 0;
     for (const session of allSessions) {
-      if (session.transient || session.relation?.kind === "subagent" || session.relation?.kind === "evaluator" || session.relation?.kind === "scheduled") continue;
+      if (session.transient || session.relation?.kind === "subagent" || session.relation?.kind === "evaluator" || session.relation?.kind === "sentinel" || session.relation?.kind === "scheduled") continue;
       if (session.workspaceKind === "chat" || isChatCwd(session.cwd)) continue;
       if ((session.projectRoot || session.cwd) !== projectRoot) continue;
       if (runningSessionIds.has(session.id)) kept += 1;
@@ -2777,6 +2778,7 @@ function SessionFamilyItem({
           session={node.session}
           isSubagentChild={Boolean(node.session.relation?.kind === "subagent")}
           isEvaluatorChild={node.session.relation?.kind === "evaluator"}
+          isSentinelChild={node.session.relation?.kind === "sentinel"}
           isSideChat={node.session.relation?.kind === "side"}
           pinnedInk={pinnedInk}
           isSelected={familySessions
@@ -2968,6 +2970,7 @@ function SessionItem({
   onToggleCollapse,
   isSubagentChild = false,
   isEvaluatorChild = false,
+  isSentinelChild = false,
   isSideChat = false,
   pinnedInk = false,
   isFork = false,
@@ -3001,6 +3004,8 @@ function SessionItem({
   /** The supervisor's evaluator of this row's worker: a nested row like a subagent run, with the
    *  shield glyph, named `Evaluator · blocked` / `Evaluator · stalled` at its birth. */
   isEvaluatorChild?: boolean;
+  /** Independent Bash permission reviewer nested under the worker it protects. */
+  isSentinelChild?: boolean;
   /** A side chat forked off a session: the composer's side-chat glyph, not the
    *  plain chat bubble, so the numbered "Side chat 2" row is recognisable. */
   isSideChat?: boolean;
@@ -3282,7 +3287,7 @@ function SessionItem({
   return (
     <div
       ref={rowRef}
-      className={`session-item${isSelected ? " is-selected" : ""}${isRunning ? " is-running" : ""}${isUnread ? " is-unread" : ""}${isSubagentChild ? " is-subagent-child" : ""}${isEvaluatorChild ? " is-evaluator-child" : ""}${isSideChat ? " is-side-chat" : ""}${pinnedInk ? " is-pinned" : ""}${session.sendLater ? " is-send-later" : ""}${session.sendLater?.paused ? " is-send-later-paused" : ""}`}
+      className={`session-item${isSelected ? " is-selected" : ""}${isRunning ? " is-running" : ""}${isUnread ? " is-unread" : ""}${isSubagentChild ? " is-subagent-child" : ""}${isEvaluatorChild ? " is-evaluator-child" : ""}${isSentinelChild ? " is-sentinel-child" : ""}${isSideChat ? " is-side-chat" : ""}${pinnedInk ? " is-pinned" : ""}${session.sendLater ? " is-send-later" : ""}${session.sendLater?.paused ? " is-send-later-paused" : ""}`}
       data-sidebar-tree-row
       tabIndex={0}
       role="treeitem"
@@ -3384,6 +3389,9 @@ function SessionItem({
             </span>
           ) : isUnread ? (
             <UnreadSessionIndicator />
+          ) : isSentinelChild ? (
+            /* Sentinel is the worker's independent Bash permission gate. */
+            <SentinelIcon size={12} className="session-item-child-glyph" style={{ flexShrink: 0 }} />
           ) : isEvaluatorChild ? (
             /* The worker's judge: nested under the conversation it inspects, and marked with the
                shield-and-check of components/EvaluatorIcon.tsx — the robot is a run the session

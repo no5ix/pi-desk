@@ -16452,12 +16452,14 @@ html.native-desktop :is(
    come from here and the two rules never fight. */
 .session-item.is-subagent-child,
 .session-item.is-evaluator-child,
+.session-item.is-sentinel-child,
 .session-item.is-side-chat {
   --child-ink: color-mix(in srgb, var(--text) 64%, transparent);
 }
 
 .session-item.is-subagent-child.is-pinned,
 .session-item.is-evaluator-child.is-pinned,
+.session-item.is-sentinel-child.is-pinned,
 .session-item.is-side-chat.is-pinned {
   --child-ink: var(--text);
 }
@@ -16468,6 +16470,7 @@ html.native-desktop :is(
   color: var(--child-ink) !important;
 }
 
+.session-item.is-sentinel-child .session-item-child-glyph,
 .session-item.is-subagent-child .session-item-child-glyph,
 .session-item.is-evaluator-child .session-item-child-glyph,
 .session-item.is-side-chat .session-item-child-glyph {
