@@ -96,13 +96,33 @@ export function retrieveActiveSessionHistory(
  */
 export function getSessionHistoryDelta(
   snapshot: SessionHistorySnapshot,
-  cursor?: { branchVersion?: string; afterEntryId?: string },
+  cursor?: {
+    branchVersion?: string;
+    afterEntryId?: string | null;
+    pendingEntryId?: string;
+    pendingEntryOffset?: number;
+  },
 ): SessionHistoryDelta {
+  const afterIndex = cursor?.afterEntryId
+    ? snapshot.entryIds.indexOf(cursor.afterEntryId)
+    : -1;
+  const pendingIndex = cursor?.pendingEntryId
+    ? snapshot.entryIds.indexOf(cursor.pendingEntryId)
+    : -1;
+  const hasPendingCursor = Boolean(
+    cursor?.pendingEntryId
+    && pendingIndex >= 0
+    && pendingIndex === afterIndex + 1
+    && Number.isInteger(cursor.pendingEntryOffset)
+    && (cursor.pendingEntryOffset ?? -1) >= 0,
+  );
   const canContinue = Boolean(
     cursor?.branchVersion
     && cursor.branchVersion === snapshot.branchVersion
-    && cursor.afterEntryId
-    && snapshot.entryIds.includes(cursor.afterEntryId),
+    && (
+      hasPendingCursor
+      || (cursor.afterEntryId && afterIndex >= 0 && !cursor.pendingEntryId)
+    ),
   );
   if (!canContinue) {
     return {
@@ -114,14 +134,24 @@ export function getSessionHistoryDelta(
     };
   }
 
-  const cursorIndex = snapshot.entryIds.indexOf(cursor!.afterEntryId!);
-  const laterIds = new Set(snapshot.entryIds.slice(cursorIndex + 1));
+  const pendingOffset = hasPendingCursor ? cursor!.pendingEntryOffset! : 0;
+  const laterIds = new Set(snapshot.entryIds.slice(hasPendingCursor ? pendingIndex : afterIndex + 1));
+  const messages = snapshot.messages
+    .filter((message) => laterIds.has(message.id))
+    .map((message) => message.id === cursor!.pendingEntryId && pendingOffset > 0
+      ? { ...message, text: message.text.slice(pendingOffset) }
+      : message);
+  const summaries = snapshot.summaries
+    .filter((summary) => laterIds.has(summary.id))
+    .map((summary) => summary.id === cursor!.pendingEntryId && pendingOffset > 0
+      ? { ...summary, text: summary.text.slice(pendingOffset) }
+      : summary);
   return {
     branchVersion: snapshot.branchVersion,
     leafId: snapshot.leafId,
     reset: false,
-    messages: snapshot.messages.filter((message) => laterIds.has(message.id)),
-    summaries: snapshot.summaries.filter((summary) => laterIds.has(summary.id)),
+    messages,
+    summaries,
   };
 }
 
