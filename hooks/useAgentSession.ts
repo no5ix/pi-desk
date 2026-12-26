@@ -1025,7 +1025,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     oldestEntryId: historyCursorRef.current,
     hasMore: hasEarlierMessagesRef.current && Boolean(historyCursorRef.current),
     newestEntryId: newestRetainedEntryId(entryIdsRef.current),
-    hasLater: hasLaterMessagesRef.current && Boolean(historyAfterCursorRef.current),
+    hasLater: hasLaterMessagesRef.current && Boolean(newestRetainedEntryId(entryIdsRef.current)),
     branchToken: historyBranchTokenRef.current,
   }), []);
 
@@ -1944,7 +1944,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
 
   const loadNewerMessages = useCallback(async (options?: { tail?: number; signal?: AbortSignal; onLanded?: (rows: number, pageBytes: number) => void }) => {
     const sid = sessionIdRef.current;
-    const cursor = historyAfterCursorRef.current;
+    const cursor = newestRetainedEntryId(entryIdsRef.current);
     if (!sid || !cursor || !hasLaterMessagesRef.current) return false;
     return loadContext(sid, activeLeafIdRef.current, null, { ...options, after: cursor });
   }, [loadContext]);
