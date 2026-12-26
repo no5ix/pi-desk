@@ -1883,60 +1883,81 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       if (!before && !after && d.context.messages.length === 0 && messagesRef.current.length > 0) {
         return false;
       }
+
+      // A live stream can append an entry while a forward page is in flight. Drop rows
+      // already present in the retained window before merging so the same entry cannot be
+      // rendered twice when the page response crosses the stream update.
+      const pageContext: SessionData["context"] = isPage
+        ? (() => {
+          const existing = new Set(entryIdsRef.current.filter((id) => typeof id === "string" && id.length > 0));
+          const messages: AgentMessage[] = [];
+          const entryIds: string[] = [];
+          for (let index = 0; index < d.context.messages.length; index += 1) {
+            const id = d.context.entryIds?.[index] ?? "";
+            if (id && existing.has(id)) continue;
+            if (id) existing.add(id);
+            messages.push(d.context.messages[index]);
+            entryIds.push(id);
+          }
+          return { ...d.context, messages, entryIds };
+        })()
+        : d.context;
+      if (isPage && pageContext.messages.length === 0) return false;
+
       // A page that answers no rows leaves the cursor where it was: it proved nothing about where
       // the window's floor is, and a null cursor under the "older exists" claim is the dead row
       // `canRenderOlderSentinel` refuses to draw (`lib/history-page-control.ts:228`). The
       // eviction effect republishes the cursor from the retained window; this write keeps the same
       // rule as the settle it reports.
-      if (!after) setHistoryCursor(before && d.context.messages.length === 0
-        ? (historyCursorRef.current ?? d.context.oldestEntryId)
-        : d.context.oldestEntryId);
-      if (after || !before) setHistoryAfterCursor(d.context.newestEntryId ?? newestRetainedEntryId(d.context.entryIds ?? []));
-      if (after || !before) setHasLaterMessages(d.context.hasLater === true);
+      if (!after) setHistoryCursor(before && pageContext.messages.length === 0
+        ? (historyCursorRef.current ?? pageContext.oldestEntryId)
+        : pageContext.oldestEntryId);
+      if (after || !before) setHistoryAfterCursor(pageContext.newestEntryId ?? newestRetainedEntryId(pageContext.entryIds ?? []));
+      if (after || !before) setHasLaterMessages(pageContext.hasLater === true);
       // Both page directions remain available at the retention cap: the retention effect
       // removes rows from the opposite edge and publishes the matching boundary cursor.
       if (!after) setHasEarlierMessages(before
-        ? hasEarlierAfterPrepend(messagesRef.current.length + d.context.messages.length, d.context.hasMore)
-        : d.context.hasMore);
+        ? hasEarlierAfterPrepend(messagesRef.current.length + pageContext.messages.length, pageContext.hasMore)
+        : pageContext.hasMore);
       setData((prev) => {
         if (!prev || prev.sessionId !== sid) return prev;
         const context = before ? {
           ...prev.context,
-          messages: [...d.context.messages, ...prev.context.messages],
-          entryIds: [...d.context.entryIds, ...prev.context.entryIds],
-          oldestEntryId: d.context.oldestEntryId,
-          hasMore: d.context.hasMore,
+          messages: [...pageContext.messages, ...prev.context.messages],
+          entryIds: [...pageContext.entryIds, ...prev.context.entryIds],
+          oldestEntryId: pageContext.oldestEntryId,
+          hasMore: pageContext.hasMore,
         } : after ? {
           ...prev.context,
-          messages: [...prev.context.messages, ...d.context.messages],
-          entryIds: [...prev.context.entryIds, ...d.context.entryIds],
-          hasLater: d.context.hasLater,
-          newestEntryId: d.context.newestEntryId,
-          branchToken: d.context.branchToken,
+          messages: [...prev.context.messages, ...pageContext.messages],
+          entryIds: [...prev.context.entryIds, ...pageContext.entryIds],
+          hasLater: pageContext.hasLater,
+          newestEntryId: pageContext.newestEntryId,
+          branchToken: pageContext.branchToken,
         } : d.context;
         return { ...prev, context };
       });
       if (before) {
         // Older page: prepend so scroll position stays anchored.
-        dispatchHistoryRows({ type: "prepend", messages: d.context.messages, entryIds: d.context.entryIds ?? [] });
+        dispatchHistoryRows({ type: "prepend", messages: pageContext.messages, entryIds: pageContext.entryIds ?? [] });
         // The paired prepend is committed atomically. Direction-aware retention then evicts
         // from the newer edge, keeping the rows the reader just requested. The payload travels
         // with the count so the byte budget can decide how much of a large page is retained.
-        if (d.context.messages.length > 0) {
-          const pageBytes = d.context.messages.reduce((sum, message) => sum + estimatePayloadBytes.current(message), 0);
-          options?.onLanded?.(d.context.messages.length, pageBytes);
+        if (pageContext.messages.length > 0) {
+          const pageBytes = pageContext.messages.reduce((sum, message) => sum + estimatePayloadBytes.current(message), 0);
+          options?.onLanded?.(pageContext.messages.length, pageBytes);
         }
       } else if (after) {
-        dispatchHistoryRows({ type: "append", messages: d.context.messages, entryIds: d.context.entryIds ?? [] });
+        dispatchHistoryRows({ type: "append", messages: pageContext.messages, entryIds: pageContext.entryIds ?? [] });
       } else {
-        dispatchHistoryRows({ type: "replace", messages: d.context.messages, entryIds: d.context.entryIds ?? [] });
+        dispatchHistoryRows({ type: "replace", messages: pageContext.messages, entryIds: pageContext.entryIds ?? [] });
         resetLiveEntryIds();
       }
       // The page came from this session's file, and it joined this session's rows: the
       // window's owner is unchanged, and naming it here keeps that a fact rather than an
       // assumption (the same value is a React no-op).
       setHistorySessionId(sid);
-      return d.context;
+      return pageContext;
     } catch (e) {
       if (isCurrent()) console.error("Failed to load context:", e);
     }
