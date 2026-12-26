@@ -55,7 +55,7 @@ export function createSessionHistoryTool(
       session_id: Type.Optional(Type.String({ description: "Known Pi session ID. Defaults to the worker session being reviewed." })),
       known_branch_version: Type.Optional(Type.String({ description: "branch_version returned by the previous call." })),
       after_entry_id: Type.Optional(Type.Union([Type.String(), Type.Null()], { description: "next_cursor.after_entry_id returned by the previous call; pass null when no cursor was returned." })),
-      max_chars: Type.Optional(Type.Integer({ minimum: 256, maximum: 16_000, description: "Maximum combined user-message characters to return. Defaults to 8,000." })),
+      max_chars: Type.Optional(Type.Integer({ minimum: 256, maximum: 16_000, description: "Maximum combined user-message characters to return. Defaults to 12,000." })),
     }),
     async execute(_toolCallId, params) {
       const targetSessionId = (params.session_id?.trim() || defaultSessionId).trim();
@@ -84,7 +84,7 @@ export function createSessionHistoryTool(
         branchVersion: params.known_branch_version,
         afterEntryId: params.after_entry_id ?? undefined,
       });
-      const maxChars = Math.max(256, Math.min(16_000, params.max_chars ?? 8_000));
+      const maxChars = Math.max(256, Math.min(16_000, params.max_chars ?? 12_000));
       const boundedSummaries = boundedTextItems(delta.summaries, Math.min(4_000, Math.floor(maxChars / 2)));
       const summaryChars = boundedSummaries.items.reduce((total, item) => total + item.text.length, 0);
       const boundedMessages = boundedTextItems(delta.messages, Math.max(0, maxChars - summaryChars));
