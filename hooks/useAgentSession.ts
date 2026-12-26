@@ -1875,6 +1875,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         }
         : d.context;
       if (isPage && pageContext.messages.length === 0) {
+        historyWindowDirectionRef.current = "newer";
         if (before && !d.context.hasMore) {
           setHasEarlierMessages(false);
           setHistoryCursor(null);
