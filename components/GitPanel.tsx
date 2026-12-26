@@ -1039,6 +1039,8 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
                   ))}
                 </>
               )}
+            </div>
+            </>
           ) : null}
         </div>
 
