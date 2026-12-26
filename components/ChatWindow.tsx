@@ -1375,7 +1375,7 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
     olderAskRef.current = { token: oldestId, at: now };
     emitHistoryPaginationDiagnostic({
       phase: "request-start",
-        direction: "newer", sessionId: sid, leafId: activeLeafId,
+        direction: "older", sessionId: sid, leafId: activeLeafId,
       requestId: token.requestId, cursor: oldestId, loadedCount: messages.length, visibleCount,
     });
     // Remembered for the settle: the cursor this ask started from is what the window has to
@@ -1406,7 +1406,7 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
         const settled = olderPageOutcome(context, oldestId, { aborted: controller.signal.aborted });
         emitHistoryPaginationDiagnostic({
           phase: "request-settled",
-        direction: "newer", sessionId: sid, leafId: activeLeafId,
+        direction: "older", sessionId: sid, leafId: activeLeafId,
           requestId: token.requestId, cursor: oldestId, outcome: settled.outcome,
           progress: settled.progress,
           returnedCount: context && context !== false ? context.messages?.length ?? 0 : 0,
