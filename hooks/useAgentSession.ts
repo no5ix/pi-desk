@@ -1056,10 +1056,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const historyWindowDirectionRef = useRef<"older" | "newer">("newer");
 
   /**
-   * Phase 6: the loaded window slides. Past the cap, the rows that fall off the
-   * head leave React state (and their DOM, their highlighted code, their expanded
-   * cards), and the history cursor moves to the row the window now starts on, so
-   * "load earlier" fetches them back on demand.
+   * Phase 6: the loaded window slides in both directions. Older paging evicts from
+   * the newer edge; newer/live paging evicts from the older edge. The matching boundary
+   * cursor moves with the retained window so either side can be fetched again on demand.
    *
    * The cap follows the window the page renders (plus slack), so a page never
    * evicts a row it is showing; rows named by the page (the anchor the viewport
@@ -1875,11 +1874,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         : d.context.oldestEntryId);
       if (after || !before) setHistoryAfterCursor(d.context.newestEntryId ?? newestRetainedEntryId(d.context.entryIds ?? []));
       if (after || !before) setHasLaterMessages(d.context.hasLater === true);
-      // The page's own bound on history (lib/chat-lazy-load.ts): the rendered window
-      // follows the loaded count, so a loaded row is a kept row, and rows past the cap
-      // are rows the reader reaches by search, not by scrolling forever. The sentinel
-      // disappears at the cap; a spinner that loads pages the window will not show is
-      // the alternative.
+      // Both page directions remain available at the retention cap: the retention effect
+      // removes rows from the opposite edge and publishes the matching boundary cursor.
       if (!after) setHasEarlierMessages(before
         ? hasEarlierAfterPrepend(messagesRef.current.length + d.context.messages.length, d.context.hasMore)
         : d.context.hasMore);
@@ -1903,14 +1899,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       if (before) {
         // Older page: prepend so scroll position stays anchored.
         dispatchHistoryRows({ type: "prepend", messages: d.context.messages, entryIds: d.context.entryIds ?? [] });
-        // Told in the same batch as the prepend, and that is the whole point. The retention
-        // policy evicts from the head, and after a prepend the head is the page that just
-        // arrived; a caller that grows the rendered window in a later commit watches the trim,
-        // running on the prepend alone, drop the page it fetched (measured: pages of 300-411
-        // rows against a 600-row cap). The rows the reader scrolled up for have to be in the
-        // window that renders them. The payload travels with the count for the same reason: the
-        // byte budget's floor is the rendered window, so the caller decides how much of the page
-        // the window may take (`landedRowsToRender`).
+        // The paired prepend is committed atomically. Direction-aware retention then evicts
+        // from the newer edge, keeping the rows the reader just requested. The payload travels
+        // with the count so the byte budget can decide how much of a large page is retained.
         if (d.context.messages.length > 0) {
           const pageBytes = d.context.messages.reduce((sum, message) => sum + estimatePayloadBytes.current(message), 0);
           options?.onLanded?.(d.context.messages.length, pageBytes);
