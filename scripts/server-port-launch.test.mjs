@@ -21,6 +21,7 @@ import { tmpdir } from "node:os";
 import { Server } from "node:net";
 import path from "node:path";
 import test from "node:test";
+import { launcherImportClosure } from "./lib/launcher-import-closure.mjs";
 
 const require = createRequire(import.meta.url);
 const { DEFAULT_PORT } = require("../bin/worktree-port.js");
@@ -70,7 +71,7 @@ process.stdout.write("✓ Ready in 0.1s\\n");
 
 async function makeCheckout({ withNext = true } = {}) {
   const dir = await mkdtemp(path.join(tmpdir(), "pi-port-launch-"));
-  for (const file of LAUNCHER_FILES) {
+  for (const file of await launcherImportClosure(repoRoot, LAUNCHER_FILES)) {
     const target = path.join(dir, file);
     await mkdir(path.dirname(target), { recursive: true });
     await cp(new URL(file, repoRoot), target);
