@@ -7298,14 +7298,14 @@ export async function startRpcSession(
           return createSessionScopedBackgroundTasksExtension(
             backgroundTasksSource.entryPath!,
             sessionSandbox.ownerSessionId,
-            async (command, cwd) => {
+            async (command, cwd, signal) => {
               const analysis = analyzeBashCommand({
                 command,
                 cwd,
                 workspaceRoots: sessionSandbox.registry.getSessionWritableRoots(sessionSandbox.ownerSessionId),
               });
               if (!analysis.requiresSentinel) return;
-              const verdict = await requestSentinelPermission(sessionSandbox.ownerSessionId, { command, cwd, analysis, executionBoundary: "session-sandboxed-background" });
+              const verdict = await requestSentinelPermission(sessionSandbox.ownerSessionId, { command, cwd, analysis, signal, executionBoundary: "session-sandboxed-background" });
               if (verdict.decision !== "approve") {
                 throw new Error(verdict.reason || "Sentinel denied this background command; nothing was executed.");
               }
