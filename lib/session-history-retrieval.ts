@@ -203,5 +203,5 @@ export function formatSessionHistoryForReview(entries: readonly unknown[], maxCh
     lines.push(block);
     remaining -= block.length;
   }
-  return lines.join("\n");
+  return lines.join("");
 }
