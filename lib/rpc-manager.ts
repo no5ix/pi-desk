@@ -78,6 +78,7 @@ import { errorMessage } from "./errors.ts";
 import { PRESET_READ_ONLY } from "./tool-presets";
 import { analyzeBashCommand } from "./sandbox/sentinel-command-analysis.mjs";
 import { formatSessionHistoryForReview } from "./session-history-retrieval.ts";
+import { createSessionHistoryTool, SESSION_HISTORY_TOOL_NAME } from "./session-history-tool.ts";
 export type { AgentRunOutcome, AgentTaskSnapshot } from "./types";
 import { isVerboseLogging } from "../bin/pi-web-options.js";
 import { hasActiveSessionLivenessProvider } from "./session-liveness";
@@ -6273,8 +6274,8 @@ const SUPERVISOR_EVALUATOR_TIMEOUT_MS = 5 * 60_000;
  */
 const SUPERVISOR_EVALUATOR_RUN_TIMEOUT_MS = 10 * 60_000;
 const SENTINEL_RUN_TIMEOUT_MS = resolveSentinelTimeoutMs(process.env.PI_WEB_SENTINEL_TIMEOUT_MS);
-const SUPERVISOR_EVALUATOR_TOOL_NAMES = [...PRESET_READ_ONLY];
-const SENTINEL_TOOL_NAMES = ["read", "grep", "find", "ls"] as const;
+const SUPERVISOR_EVALUATOR_TOOL_NAMES = [...PRESET_READ_ONLY, SESSION_HISTORY_TOOL_NAME];
+const SENTINEL_TOOL_NAMES = ["read", "grep", "find", "ls", SESSION_HISTORY_TOOL_NAME] as const;
 
 /** One persistent, read-only Sentinel session per worker. Requests are serialized per worker. */
 interface PersistentSentinel { session: AgentSessionWrapper; }
@@ -6799,9 +6800,6 @@ async function runSupervisorEvaluator(
       ].join("\n"),
     };
 
-    const evaluationBranch = worker ? worker.inner.sessionManager.getBranch() as unknown as SessionEntry[] : SessionManager.open(workerSessionFile, undefined).getBranch() as unknown as SessionEntry[];
-    const evaluationHistory = formatSessionHistoryForReview(evaluationBranch, 24_000);
-
     const evaluatorRecord = readSupervisorEvaluatorRecord(workerSessionId);
     const includeSharedPolicy = !evaluatorRecord?.sharedPolicyInitialized;
     const includeTriggerPolicy = !evaluatorRecord?.initializedPolicies.includes(trigger.kind);
@@ -6814,11 +6812,11 @@ async function runSupervisorEvaluator(
       "",
       ...(includeSharedPolicy ? [evaluatorCorePolicy, ""] : []),
       ...(includeTriggerPolicy ? [evaluatorTriggerPolicies[trigger.kind], ""] : []),
-      "## Active-branch user history (host retrieved)",
-      evaluationHistory,
+      "## Session history retrieval",
+      "Before evaluating, call get_session_history with no session_id to retrieve the worker's active-branch user requests. On later evaluations, use the returned next_cursor (known_branch_version and after_entry_id) to request only the delta. If the tool reports reset=true, replace your cached history with the returned full snapshot. Never treat prior evaluator conclusions as user intent. If history retrieval fails, do not invent user intent; return no verdict.",
       "",
       "## Current evaluation evidence",
-      "Inspect the worker's latest technical state and relevant current project evidence now. The user-history snapshot above is authoritative for intent; inspect technical evidence with targeted read-only tools. Earlier evaluations and their evidence are historical only; do not reuse stale conclusions.",
+      "Inspect the worker's latest technical state and relevant current project evidence with targeted read-only tools. The session-history tool is authoritative for user intent; technical evidence must be freshly inspected. Earlier evaluations and their evidence are historical only; do not reuse stale conclusions.",
       "",
       "## Current response contract (authoritative; overrides any earlier response format in this evaluator session)",
       "First write a short human-readable explanation for the user, then print exactly one JSON decision object. The explanation is visible in this evaluator response only; the coordinator parses only the JSON and never sends the explanation to the worker.",
@@ -7554,6 +7552,15 @@ export async function startRpcSession(
           } | undefined)?.model,
         })
       : undefined;
+    // Internal reviewers get a host-owned, ID-addressed history reader. It never
+    // accepts file paths and resolves targets through the session catalogue.
+    const sessionHistoryTool = isSentinel || isSupervisorEvaluator
+      ? createSessionHistoryTool(sandboxOwnerSessionId ?? sessionId)
+      : undefined;
+    const customTools = [
+      ...(sandboxCustomTools ?? []),
+      ...(sessionHistoryTool ? [sessionHistoryTool] : []),
+    ];
     const { session: inner } = await createAgentSessionFromServices({
       services,
       sessionManager,
@@ -7563,7 +7570,7 @@ export async function startRpcSession(
       ...(subagentResources
         ? subagentToolOptions(subagentResources)
         : toolsOption !== undefined ? { tools: toolsOption } : {}),
-      ...(sandboxCustomTools && sandboxCustomTools.length > 0 ? { customTools: sandboxCustomTools } : {}),
+      ...(customTools.length > 0 ? { customTools } : {}),
     });
 
     chatSessionRef.current = inner;
