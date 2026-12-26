@@ -2,12 +2,10 @@
  * The file list's `Open Project/Folder` menu keeps the folders the user opened
  * from this computer (2026-01, by request): the most recent 30, newest first.
  *
- * "External" is the menu's rule, not the store's: the store records every folder
- * the Open Folder flow picked, and the menu drops, on every read, the paths that
- * are the folder of an added project — and, once the git read answers, the
- * folders that are one of an added project's worktrees. A folder the user opened
- * and adopted is a project row, not a recent; a folder that stayed outside the
- * project list is the one the row is for.
+ * The store records every folder the Open Folder flow picked, including folders
+ * that are also saved as projects. The same folder may therefore appear in both
+ * Projects and Recent External Folders: one list is the saved project collection,
+ * the other is the chronological history of folders opened from this computer.
  *
  * The list is browser-local (deliberately absent from PERSISTED_APP_PREF_KEYS):
  * it names folders on this machine, not a preference to carry between machines.
