@@ -22611,11 +22611,10 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   }
 }
 
-/* The file list's `Open Project/Folder` menu (components/FileListProjectMenu.tsx,
-   2026-01, by request). The host is the anchored hook's outside-click owner: a
-   zero-box whose DOM contains every fixed menu of the cascade, so the hook's
-   containment test is DOM containment, not geometry. It must take no pointer
-   itself, and its fixed menus take the pointer back. */
+/* The file list's `Open Project/Folder` menu (components/FileListProjectMenu.tsx).
+   The host is portalled to document.body but remains the anchored hook's
+   outside-click owner: the hook checks DOM containment, not geometry. The
+   zero-box takes no pointer itself; the fixed menu takes the pointer back. */
 .file-list-project-menu-host {
   position: fixed;
   top: 0;
