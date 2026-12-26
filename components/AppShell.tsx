@@ -4986,18 +4986,24 @@ function extensionLanguage(filePath: string, current: string | null | undefined)
     ? null
     : newSessionCwd ?? visibleProjectCwd;
   const composerProjectIdentity = useProjectIdentity(composerProjectCwd);
-  // The New Session composer must offer every project the shell knows, not only
-  // session-derived roots. Folders explicitly added with Open Folder have no
-  // session yet, so they are absent from availableProjectRoots until a session
-  // is created; omitting addedProjectRoots made the project chip appear inert
-  // (its options were empty and its button was disabled).
+  // The New Session composer's project menu is the sidebar's project list: the
+  // folders the user added (pi-web:added-projects, the same list the sidebar
+  // groups under) plus the project the composer stands on. It is NOT every
+  // folder that ever held a session: availableProjectRoots carries each worktree
+  // checkout where a session ran, and a linked worktree is not a project — the
+  // branch chip's worktree picker is where a checkout is chosen. Listing those
+  // worktrees as rows made one read as a project: clicking "auto-toc" moved the
+  // composer into that worktree and the chip's label — which names the repository
+  // a worktree belongs to, not the checkout — jumped to "sadoyo", the report "if
+  // I click the auto-toc, it would switch to sadoyo". Folders added with Open
+  // Folder stay offered before any session exists (the inert-chip fix), and the
+  // composer's own project root keeps its current-marked row.
   const composerProjectOptions = useMemo(
     () => mergeProjectRoots(
       composerProjectIdentity.projectRoot ? [composerProjectIdentity.projectRoot] : [],
       addedProjectRoots,
-      availableProjectRoots,
     ),
-    [composerProjectIdentity.projectRoot, addedProjectRoots, availableProjectRoots],
+    [composerProjectIdentity.projectRoot, addedProjectRoots],
   );
   // The composer's project picker lists PROJECT ROOTS while the fresh composer
   // stands on a checkout — the primary folder, or the worktree this browser
