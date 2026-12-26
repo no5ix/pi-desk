@@ -125,7 +125,7 @@ test("opens a folder that is not ignored, whose own .gitignore ignores everythin
   for (const entry of inside) {
     assert.ok(
       entry.hidden === undefined || entry.hidden === "ignored",
-      `${entry.name} is plain ink or dimmed as Git-excluded, never dropped`,
+      `${entry.name} is ordinary or dimmed only when Git ignores it`,
     );
   }
 
