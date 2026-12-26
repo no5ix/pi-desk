@@ -159,6 +159,7 @@ export function trimLoadedWindow<T>(
     max?: number;
     navigated?: number;
     keepEntryIds?: Iterable<string>;
+    direction?: "older" | "newer";
   },
 ): LoadedWindow<T> {
   const cap = loadedWindowCap(options.visibleCount, options.max, options.navigated);
@@ -169,26 +170,30 @@ export function trimLoadedWindow<T>(
   // only the second can be fetched from — see `LoadedWindow`.
   const fetchedOldestEntryId = entryIds.length ? entryIds[0] : null;
   let evict = Math.max(0, kept.length - cap);
+  const direction = options.direction ?? "newer";
   if (evict > 0) {
     const keep = options.keepEntryIds ? new Set(options.keepEntryIds) : null;
     if (keep && keep.size > 0) {
-      for (let index = 0; index < keptIds.length; index += 1) {
-        if (keptIds[index] && keep.has(keptIds[index])) {
-          // Eviction stops in front of a protected row.
-          evict = Math.min(evict, index);
-          break;
+      if (direction === "newer") {
+        for (let index = 0; index < keptIds.length; index += 1) {
+          if (keptIds[index] && keep.has(keptIds[index])) { evict = Math.min(evict, index); break; }
+        }
+      } else {
+        for (let index = keptIds.length - 1; index >= 0; index -= 1) {
+          if (keptIds[index] && keep.has(keptIds[index])) { evict = Math.min(evict, keptIds.length - index - 1); break; }
         }
       }
     }
   }
-  if (evict <= 0) {
-    return {
-      messages: kept, entryIds: keptIds, evicted: 0,
-      oldestEntryId: fetchedOldestEntryId, keptOldestEntryId: oldestRetainedEntryId(keptIds),
-    };
+  if (evict > 0) {
+    if (direction === "newer") {
+      kept.splice(0, evict);
+      keptIds.splice(0, evict);
+    } else {
+      kept.splice(kept.length - evict, evict);
+      keptIds.splice(keptIds.length - evict, evict);
+    }
   }
-  kept.splice(0, evict);
-  keptIds.splice(0, evict);
   return {
     messages: kept, entryIds: keptIds, evicted: evict,
     oldestEntryId: fetchedOldestEntryId, keptOldestEntryId: oldestRetainedEntryId(keptIds),
@@ -389,6 +394,7 @@ export function trimLoadedWindowByBytes<T>(
     bytes?: number;
     keepEntryIds?: Iterable<string>;
     slack?: number;
+    direction?: "older" | "newer";
   },
 ): LoadedWindow<T> & { bytes: number; over: boolean } {
   const cap = options.bytes ?? LOADED_WINDOW_MAX_BYTES;
@@ -412,11 +418,13 @@ export function trimLoadedWindowByBytes<T>(
   const rowLimit = Math.max(0, kept.length - floor);
   const keep = options.keepEntryIds ? new Set(options.keepEntryIds) : null;
   let evict = 0;
+  const direction = options.direction ?? "newer";
   while (total > cap && evict < rowLimit) {
+    const index = direction === "newer" ? evict : kept.length - evict - 1;
     // A protected row is the stop line: the eviction that would take it is the eviction
     // that pulls a navigation out from under the reader.
-    if (keep && keptIds[evict] && keep.has(keptIds[evict])) break;
-    total -= bytes[evict];
+    if (keep && keptIds[index] && keep.has(keptIds[index])) break;
+    total -= bytes[index];
     evict += 1;
   }
   if (evict <= 0) {
@@ -426,8 +434,8 @@ export function trimLoadedWindowByBytes<T>(
       bytes: total, over: total > cap,
     };
   }
-  kept.splice(0, evict);
-  keptIds.splice(0, evict);
+  if (direction === "newer") { kept.splice(0, evict); keptIds.splice(0, evict); }
+  else { kept.splice(kept.length - evict, evict); keptIds.splice(keptIds.length - evict, evict); }
   return {
     messages: kept, entryIds: keptIds, evicted: evict,
     oldestEntryId: fetchedOldestEntryId, keptOldestEntryId: oldestRetainedEntryId(keptIds),
