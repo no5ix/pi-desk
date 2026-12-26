@@ -59,8 +59,8 @@ export interface OlderPageLock {
   release(owner: OlderPageLockOwner | null | undefined): boolean;
   owner(): OlderPageLockOwner | null;
   /**
-   * Is the row owned? A `force` caller (a click) is told "not busy" once the hold is stale, so
-   * the click can plan a real ask; the plan then claims and the claim decides.
+   * Is the row owned? A stale hold is no longer busy for automatic or forced callers; claim()
+   * then replaces its owner token.
    */
   isBusy(options?: { force?: boolean; now?: number }): boolean;
   /** Drop the right: a session switch, an unmount. A straggler settlement must not own it. */
@@ -210,10 +210,10 @@ export function planOlderAsk(state: OlderAskState): OlderAskDecision {
 /**
  * The outcome of a settled page, named.
  *
- * `progress` is the only outcome that keeps the ask latched on its cursor: a page that failed,
- * went stale, was aborted, came back empty, or landed on the same cursor left the reader exactly
- * where they were, and their next ask has to be a real request — not an instant return from a
- * latch. A page that landed rows is the one answer that must not be asked twice for one cursor.
+ * The outcome is deliberately independent of retry timing: the caller retains a timestamped
+ * latch for a no-progress result, and planOlderAsk expires it with bounded backoff. A page that
+ * moved the cursor is progress and resets the backoff; a page that did not move it remains
+ * askable after the cooldown rather than becoming permanently disabled.
  */
 export type OlderPageOutcome = "loaded" | "empty" | "stale" | "failed" | "aborted";
 
