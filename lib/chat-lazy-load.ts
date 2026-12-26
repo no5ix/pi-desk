@@ -73,7 +73,7 @@ export function loadedWindowCap(
 export interface LoadedWindow<T> {
   messages: T[];
   entryIds: string[];
-  /** Rows dropped from the head; 0 when the window still fits. */
+  /** Rows evicted from the navigation-opposite edge; 0 when the window still fits. */
   evicted: number;
   /**
    * The oldest row this page has ever fetched, kept across eviction: a **watermark**.
@@ -148,12 +148,10 @@ export function newestRetainedEntryId(entryIds: readonly (string | null | undefi
 /**
  * The loaded-window retention policy (Phase 6).
  *
- * Eviction is from the head only, because the rendered window is the tail
- * (`getVisibleRenderWindow`): the rows the reader stands on, the rows they are
- * reading, and the streaming tail are never touched. Rows named by
- * `keepEntryIds` (an anchor the viewport is attached to, a search target) are
- * protected too: eviction stops in front of the earliest of them, so a
- * navigation in flight cannot be evicted out from under the reader.
+ * The default direction evicts from the head so the rendered tail and streaming end survive.
+ * Older-page navigation reverses that direction and evicts from the newer edge, preserving the
+ * page the reader just reached. Rows named by `keepEntryIds` (a viewport anchor or search
+ * target) are protected, so retention cannot evict the row a navigation is attached to.
  *
  * A row that leaves the window is not lost: the session file is the store, the
  * history cursor names where to fetch from, and the sentinel keeps offering the
