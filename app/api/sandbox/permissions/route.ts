@@ -10,6 +10,8 @@ import {
 } from "@/lib/sandbox/core.mjs";
 import { hasJsonContentType, isApiRequestAllowed } from "@/lib/request-security";
 import { mcpRefusalResponse } from "@/lib/mcp-entry-request";
+import { ensureRuntime, stopRuntime } from "@/bin/runtime.mjs";
+import { restartRuntimeForStrictModeTransition } from "@/lib/sandbox/permissions-runtime.mjs";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -62,13 +64,30 @@ export async function PUT(req: Request) {
   }
   try {
     const agentDir = getAgentDir();
+    const previousSettings = readPermissionSettings(agentDir);
     const settings = normalizePermissionSettings(input);
     mkdirSync(agentDir, { recursive: true, mode: 0o700 });
     const destination = settingsPath();
     const temporary = destination + "." + process.pid + "." + randomUUID() + ".tmp";
     writeFileSync(temporary, JSON.stringify(settings, null, 2) + "\n", { encoding: "utf8", mode: 0o600 });
     renameSync(temporary, destination);
-    return NextResponse.json(settings);
+    let runtimeRestarted = false;
+    try {
+      const transition = await restartRuntimeForStrictModeTransition(
+        previousSettings.mode,
+        settings.mode,
+        { stopRuntime, ensureRuntime },
+        { cwd: process.cwd() },
+      );
+      runtimeRestarted = transition.restarted;
+    } catch (error) {
+      return mcpRefusalResponse(
+        503,
+        "runtime-restart",
+        "Permissions were saved, but strict session sandboxing is not active because the Pi runtime could not be restarted. " + (error instanceof Error ? error.message : String(error)),
+      );
+    }
+    return NextResponse.json({ ...settings, runtimeRestarted });
   } catch (error) {
     return mcpRefusalResponse(500, "internal", error instanceof Error ? error.message : String(error));
   }
