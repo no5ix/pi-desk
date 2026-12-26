@@ -49,15 +49,13 @@ interface Props {
   panelCwd: string | null;
   /** A picked project, worktree, or recent folder becomes the file list's folder. */
   onPickFolder: (root: string) => void;
-  showGenerated: boolean;
-  onToggleGenerated: () => void;
 }
 
 const ICON = { width: 16, height: 16, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.75, strokeLinecap: "round", strokeLinejoin: "round" } as const;
 
 export function FileListProjectMenu({
   menuRef, pos, width, maxHeight, closing, onClose, onOpenFolder,
-  projectRows, panelCwd, onPickFolder, showGenerated, onToggleGenerated,
+  projectRows, panelCwd, onPickFolder,
 }: Props) {
   const { t } = useI18n();
   const [portalReady, setPortalReady] = useState(false);
@@ -163,12 +161,7 @@ export function FileListProjectMenu({
                 <span className="composer-plus-row-icon" aria-hidden="true"><ProjectFolderIcon size={16} /></span>
                 <span className="git-repo-row-name">{t("files.projectsMenu")}</span>{chevron}
               </button>
-              <div className="app-menu-separator" role="separator" />
-              <button type="button" role="menuitemcheckbox" aria-checked={showGenerated} className="git-repo-row git-repo-project-row" onClick={() => { closeAll(); onToggleGenerated(); }}>
-                <span className="composer-plus-row-icon" aria-hidden="true"><svg {...ICON}><path d="M3 12s3.2-6 9-6 9 6 9 6-3.2 6-9 6-9-6-9-6Z" /><circle cx="12" cy="12" r="2.5" /></svg></span>
-                <span className="git-repo-row-name">{t("files.showGenerated")}</span>
-                {showGenerated ? <span className="git-repo-row-branch" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6 9 17l-5-5" /></svg></span> : null}
-              </button>
+
             </>
           ) : (
             <>
