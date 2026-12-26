@@ -1903,6 +1903,13 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     }
   }, [resetLiveEntryIds]);
 
+  const loadNewerMessages = useCallback(async (options?: { tail?: number; signal?: AbortSignal; onLanded?: (rows: number, pageBytes: number) => void }) => {
+    const sid = sessionIdRef.current;
+    const cursor = historyAfterCursorRef.current;
+    if (!sid || !cursor || !hasLaterMessagesRef.current) return false;
+    return loadContext(sid, activeLeafIdRef.current, null, { ...options, after: cursor });
+  }, [loadContext]);
+
   const loadTools = useCallback(async (sid: string) => {
     const requestId = ++toolsLoadIdRef.current;
     const isCurrent = () => (
@@ -4828,7 +4835,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
 
   return {
     // State
-    data, loading, error, activeLeafId, messages, activeToolResults, entryIds, historySessionId, historyCursor, hasEarlierMessages, historyAfterCursor, hasLaterMessages, streamingStore,
+    data, loading, error, activeLeafId, messages, activeToolResults, entryIds, historySessionId, historyCursor, hasEarlierMessages, historyAfterCursor, hasLaterMessages, loadNewerMessages, streamingStore,
     agentRunning, modelNames, modelList, modelError, modelScopeWarnings: visibleModelScopeWarnings, modelThinkingLevels, modelThinkingLevelMaps, newSessionModel, toolPreset, thinkingLevel,
     retryInfo, contextUsage, systemPrompt, forkingEntryId, retryLoad, dismissModelScopeWarnings,
     taskPlanSeed,
