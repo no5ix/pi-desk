@@ -656,7 +656,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       return;
     }
     setEntryIds((prev) => (prev.length === 0 ? prev : [...prev.slice(0, -1), entryId]));
-  }, []);
+  }, [setEntryIds]);
   /**
    * Name the entry of a row replaced **in the list's middle**.
    *
@@ -674,7 +674,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       next[index] = entryId;
       return next;
     });
-  }, []);
+  }, [setEntryIds]);
   /**
    * Forget the ids queued for rows that are no longer on screen.
    *
@@ -735,7 +735,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     if (!appended) return;
     // The bubble's slot opens now, unfilled: the delivered copy names the entry it became.
     queueLiveEntryId("");
-  }, [queueLiveEntryId]);
+  }, [queueLiveEntryId, setMessages]);
   const [historyCursor, setHistoryCursor] = useState<string | null>(null);
   const [hasEarlierMessages, setHasEarlierMessages] = useState(false);
   const [historyAfterCursor, setHistoryAfterCursor] = useState<string | null>(null);
@@ -1049,7 +1049,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     }
     queue.length = 0;
     setEntryIds((prev) => (prev.length > messages.length ? prev.slice(0, messages.length) : prev));
-  }, [messages, entryIds]);
+  }, [messages, entryIds, setEntryIds]);
 
   /** Payload estimates by message object, so a window of 600 stable rows is 600 lookups. */
   const estimatePayloadBytes = useRef(createPayloadEstimator());
@@ -3323,7 +3323,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         break;
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- stable store dispatch (see the snapshot site)
-  }, [addNotice, appendClaimedUserMessage, assignEntryIdAtIndex, beginRunTiming, cancelEventStreamGrace, endRunTiming, handleExtensionUiRequest, handleForkAgentEvent, loadSession, notifyPromptStage, onAgentEnd, reconcileAgentState, reportCompactFailure, scheduleEventStreamClose, scrollToBottom, setCompactNotice, settleUiStage, syncLiveModel, t, queueLiveEntryId, replaceTrailingEntryId]);
+  }, [addNotice, appendClaimedUserMessage, assignEntryIdAtIndex, beginRunTiming, cancelEventStreamGrace, endRunTiming, handleExtensionUiRequest, handleForkAgentEvent, loadSession, notifyPromptStage, onAgentEnd, reconcileAgentState, reportCompactFailure, scheduleEventStreamClose, scrollToBottom, setCompactNotice, settleUiStage, syncLiveModel, t, queueLiveEntryId, replaceTrailingEntryId, setMessages]);
   handleAgentEventRef.current = handleAgentEvent;
 
   const handleSend = useCallback(async (
@@ -3482,7 +3482,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       dispatch({ type: "end" });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- stable store dispatch (see the snapshot site)
-  }, [isNew, newSessionCwd, newSessionModel, session, ensureNewSession, ensureEventsConnected, promoteNewSession, waitForPromptSettlement, addNotice, beginRunTiming, cancelEventStreamGrace, chatWorkspace, closeEvents, composerDraftKey, editDraftKey, reconcileAgentState, restoreSubmission, editEntryId, setEdit, branchSummarySessionIdRef, t, queueLiveEntryId, dropQueuedLiveEntryId]);
+  }, [isNew, newSessionCwd, newSessionModel, session, ensureNewSession, ensureEventsConnected, promoteNewSession, waitForPromptSettlement, addNotice, beginRunTiming, cancelEventStreamGrace, chatWorkspace, closeEvents, composerDraftKey, editDraftKey, reconcileAgentState, restoreSubmission, editEntryId, setEdit, branchSummarySessionIdRef, t, queueLiveEntryId, dropQueuedLiveEntryId, setMessages]);
 
   /**
    * Send Later: the prompt is scheduled, not sent. It becomes a `Scheduled task` of the
