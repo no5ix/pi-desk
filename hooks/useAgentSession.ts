@@ -993,6 +993,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const cachedHistoryFlags = useCallback(() => ({
     oldestEntryId: historyCursorRef.current,
     hasMore: hasEarlierMessagesRef.current && Boolean(historyCursorRef.current),
+    newestEntryId: historyAfterCursorRef.current,
+    hasLater: hasLaterMessagesRef.current && Boolean(historyAfterCursorRef.current),
   }), []);
 
   /**
@@ -1650,7 +1652,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           leafId: d.leafId,
           ...(keptWindow
             ? cachedHistoryFlags()
-            : { oldestEntryId: d.context.oldestEntryId, hasMore: d.context.hasMore }),
+            : { oldestEntryId: d.context.oldestEntryId, hasMore: d.context.hasMore, newestEntryId: d.context.newestEntryId ?? null, hasLater: d.context.hasLater === true }),
           summaryTree: d.tree,
           thinkingLevel: d.context.thinkingLevel,
           model: d.context.model,
@@ -4550,6 +4552,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
             entryIds: cached.entryIds,
             oldestEntryId: cached.oldestEntryId,
             hasMore: cached.hasMore,
+            newestEntryId: cached.newestEntryId ?? null,
+            hasLater: cached.hasLater === true,
             thinkingLevel: cached.thinkingLevel,
             model: cached.model,
           },
