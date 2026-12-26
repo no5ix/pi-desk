@@ -49,6 +49,8 @@ export interface SessionViewParams {
   leafId?: string | null;
   /** Context mode: page upward - fetch the ancestors of this entry, excluding it. */
   before?: string | null;
+  /** Context mode: page forward from this retained active-branch entry. */
+  after?: string | null;
 }
 
 /** The structural view of a live `SessionManager` this projection reads. */
