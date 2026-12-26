@@ -993,7 +993,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const cachedHistoryFlags = useCallback(() => ({
     oldestEntryId: historyCursorRef.current,
     hasMore: hasEarlierMessagesRef.current && Boolean(historyCursorRef.current),
-    newestEntryId: historyAfterCursorRef.current,
+    newestEntryId: historyAfterCursorRef.current ?? [...entryIdsRef.current].reverse().find((id) => typeof id === "string" && id.length > 0) ?? null,
     hasLater: hasLaterMessagesRef.current && Boolean(historyAfterCursorRef.current),
   }), []);
 
@@ -1844,7 +1844,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       if (!after) setHistoryCursor(before && d.context.messages.length === 0
         ? (historyCursorRef.current ?? d.context.oldestEntryId)
         : d.context.oldestEntryId);
-      if (after || !before) setHistoryAfterCursor(d.context.newestEntryId ?? null);
+      if (after || !before) setHistoryAfterCursor(d.context.newestEntryId ?? [...(d.context.entryIds ?? [])].reverse().find((id) => typeof id === "string" && id.length > 0) ?? null);
       if (after || !before) setHasLaterMessages(d.context.hasLater === true);
       // The page's own bound on history (lib/chat-lazy-load.ts): the rendered window
       // follows the loaded count, so a loaded row is a kept row, and rows past the cap
