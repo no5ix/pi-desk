@@ -12,11 +12,11 @@ function validSessionId(value: string): boolean {
 function boundedTextItems<T extends { text: string }>(
   items: T[],
   maxChars: number,
-): { items: T[]; truncated: boolean } {
+): { items: T[]; truncated: boolean; firstOmittedId?: string } {
   const result: T[] = [];
   let remaining = maxChars;
   for (const item of items) {
-    if (remaining <= 0) return { items: result, truncated: true };
+    if (remaining <= 0) return { items: result, truncated: true, firstOmittedId: typeof (item as { id?: unknown }).id === "string" ? (item as { id: string }).id : undefined };
     if (item.text.length <= remaining) {
       result.push(item);
       remaining -= item.text.length;
@@ -26,7 +26,13 @@ function boundedTextItems<T extends { text: string }>(
     if (remaining >= suffix.length) {
       result.push({ ...item, text: item.text.slice(0, remaining - suffix.length) + suffix });
     }
-    return { items: result, truncated: true };
+    return {
+      items: result,
+      truncated: true,
+      ...((typeof (item as { id?: unknown }).id === "string" && !result.some((included) => (included as { id?: unknown }).id === (item as { id: string }).id))
+        ? { firstOmittedId: (item as { id: string }).id }
+        : {}),
+    };
   }
   return { items: result, truncated: false };
 }
@@ -77,6 +83,14 @@ export function createSessionHistoryTool(
       const summaryChars = boundedSummaries.items.reduce((total, item) => total + item.text.length, 0);
       const boundedMessages = boundedTextItems(delta.messages, Math.max(0, maxChars - summaryChars));
       const truncated = boundedSummaries.truncated || boundedMessages.truncated;
+      const omittedIds = [boundedSummaries.firstOmittedId, boundedMessages.firstOmittedId].filter((id): id is string => Boolean(id));
+      const firstOmittedId = omittedIds.sort((left, right) => snapshot.entryIds.indexOf(left) - snapshot.entryIds.indexOf(right))[0];
+      const cursorIndex = firstOmittedId
+        ? snapshot.entryIds.indexOf(firstOmittedId) - 1
+        : snapshot.entryIds.length - 1;
+      const nextCursorId = truncated
+        ? cursorIndex >= 0 ? snapshot.entryIds[cursorIndex] : null
+        : delta.leafId;
       const payload = {
         session_id: targetSessionId,
         branch_version: delta.branchVersion,
@@ -88,7 +102,7 @@ export function createSessionHistoryTool(
         messages: boundedMessages.items,
         next_cursor: {
           known_branch_version: delta.branchVersion,
-          after_entry_id: delta.leafId,
+          after_entry_id: nextCursorId,
         },
       };
       return { content: [{ type: "text", text: JSON.stringify(payload) }], details: payload };
