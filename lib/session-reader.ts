@@ -960,28 +960,7 @@ export interface BuildSessionContextOptions {
  */
 function activeBranchToken(entries: SessionEntry[], leafId?: string | null): string {
   if (leafId === null) return "empty";
-  const resolvedLeaf = leafId ?? entries[entries.length - 1]?.id;
-  if (!resolvedLeaf) return "empty";
-  const byId = new Map<string, SessionEntry>();
-  for (const entry of entries) byId.set(entry.id, entry);
-  const ids: string[] = [];
-  const seen = new Set<string>();
-  let current = byId.get(resolvedLeaf);
-  while (current && !seen.has(current.id) && ids.length <= entries.length) {
-    ids.push(current.id);
-    seen.add(current.id);
-    current = current.parentId ? byId.get(current.parentId) : undefined;
-  }
-  let hash = 2166136261;
-  for (const id of ids.reverse()) {
-    for (let index = 0; index < id.length; index += 1) {
-      hash ^= id.charCodeAt(index);
-      hash = Math.imul(hash, 16777619) >>> 0;
-    }
-    hash ^= 0;
-    hash = Math.imul(hash, 16777619) >>> 0;
-  }
-  return `${ids.length}:${hash.toString(16)}`;
+  return leafId ?? entries[entries.length - 1]?.id ?? "empty";
 }
 
 export function buildSessionContext(
