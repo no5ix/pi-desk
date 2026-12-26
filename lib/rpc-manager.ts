@@ -6371,7 +6371,7 @@ async function requestSentinelPermission(
         {
           timeoutMs: SENTINEL_RUN_TIMEOUT_MS,
           signal: request.signal,
-          abort: () => judge.isRunning() ? judge.inner.abort() : undefined,
+          abort: () => judge.isRunning() ? judge.abortRunForSupervisor("Sentinel permission review timed out or was cancelled") : undefined,
           runSettles: () => armSupervisorEvaluatorSettle(judge.sessionId),
         },
       );
