@@ -371,14 +371,6 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
   const [submenuProject, setSubmenuProject] = useState<string | null>(null);
   const [submenuRepos, setSubmenuRepos] = useState<Record<string, GitRepoList>>({});
   const [submenuLoading, setSubmenuLoading] = useState(false);
-  const submenuRef = useRef<HTMLDivElement | null>(null);
-  const [submenuAt, setSubmenuAt] = useState<Anchored | null>(null);
-  // The submenu is mounted by the press that opens it, so its first frame has
-  // no painted box to slide from — the composer hub's page trick
-  // (components/ComposerPlusMenu.tsx): the entering frame carries `is-entering`
-  // beside the box with no transition, the next frame drops the class, and the
-  // slide carries the menu in.
-  const [submenuEntering, setSubmenuEntering] = useState(false);
 
   /**
    * The server's copy of the project list, read when the switcher opens.
@@ -870,45 +862,6 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
     setSubmenuProject((current) => (current === path ? null : path));
   }, []);
 
-  // The composer hub's entering trick: the mounted submenu carries
-  // `is-entering` on its first frame (the slide's starting box, transition
-  // off), and the next frame's class drop starts the slide.
-  useEffect(() => {
-    if (!submenuProject) {
-      setSubmenuEntering(false);
-      return;
-    }
-    setSubmenuEntering(true);
-    const frame = window.requestAnimationFrame(() => setSubmenuEntering(false));
-    return () => window.cancelAnimationFrame(frame);
-  }, [submenuProject]);
-
-  // The submenu hangs to the main menu's left — its right edge on the menu's
-  // left edge, so the slide leaves from the menu — and its box is pulled back
-  // into the window by the same rule the main menu's placement follows. The
-  // rows landing from the read grow the box, so the placement follows the list.
-  useLayoutEffect(() => {
-    const menu = repoMenuRef.current;
-    const sub = submenuRef.current;
-    if (!reposOpen || !submenuProject || !menu || !sub) {
-      setSubmenuAt(null);
-      return;
-    }
-    const main = menu.getBoundingClientRect();
-    const box = sub.getBoundingClientRect();
-    const margin = MENU_GAP;
-    let left = main.left - MENU_GAP - box.width;
-    if (left < margin) {
-      left = Math.max(margin, Math.min(main.left, window.innerWidth - box.width - margin));
-    }
-    const top = Math.max(margin, Math.min(main.top, window.innerHeight - box.height - margin));
-    setSubmenuAt((current) => (
-      current && Math.abs(current.left - left) < 0.5 && Math.abs(current.top - top) < 0.5
-        ? current
-        : { top, left }
-    ));
-  }, [reposOpen, submenuProject, repoMenuAt, submenuList, submenuLoading]);
-
   /**
    * A path the panel reads from git — repo-relative, as git names it — as the
    * absolute path a file tab is keyed by.
@@ -1033,116 +986,59 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
               aria-label={t("git.repoSwitcher")}
               style={repoMenuAt ? { top: repoMenuAt.top, left: repoMenuAt.left } : undefined}
             >
-              <div className="git-repo-menu-header">
-                <span>{t("git.repoProjects")}</span>
-                {/* The corner icon, not a word button: the menu is a list of names and the
-                    heading is already the words for it. The refresh glyph is the app's one
-                    read-again arrow, and its title says what the press does. */}
-                <GitIconButton
-                  label={t("gitPanel.reload")}
-                  title={t("gitPanel.reload")}
-                  onClick={() => void loadRepos(true)}
-                >
-                  <GitRefreshIcon />
-                </GitIconButton>
-              </div>
-
-              {/* The first level (2026-01, by request): the added projects, every row of
-                  them, the way the file list's project menu shows them. The switcher used
-                  to lead with this folder's worktrees and list the other projects below;
-                  the reader asked for projects first, with the checkouts one press deeper.
-                  Each row is drawn with the composer hub's design
-                  (components/ComposerPlusMenu.tsx): the control's glyph, its name, and the
-                  chevron that says a list sits behind it — pointing left, the side the
-                  list slides out on. */}
-              {projectRows.map((project) => (
-                <button
-                  key={project.path}
-                  type="button"
-                  role="menuitemradio"
-                  aria-checked={project.path === activeCwd}
-                  aria-haspopup="menu"
-                  aria-expanded={submenuProject === project.path}
-                  className={`git-repo-row git-repo-project-row${project.path === activeCwd ? " is-selected" : ""}${submenuProject === project.path ? " is-open" : ""}`}
-                  title={project.path}
-                  onClick={() => toggleProjectSubmenu(project.path)}
-                >
-                  <span className="composer-plus-row-icon" aria-hidden="true">
-                    <ProjectFolderIcon size={16} />
-                  </span>
-                  <span className="git-repo-row-name">{project.name}</span>
-                  <svg
-                    className="git-repo-row-chevron"
-                    width="12"
-                    height="12"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.75"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    aria-hidden="true"
-                  >
-                    <path d="m15 6-6 6 6 6" />
-                  </svg>
-                </button>
-              ))}
-            </div>
-
-            {/* The project's checkouts (the new GitViewWorktree UI): the submenu slides
-                out to the menu's left and lists every worktree of the project's
-                repository with the primary checkout, in the row design the switcher
-                always used — name, the worktree glyph, the branch it stands on. */}
-            {submenuProject ? (
-              <div
-                ref={submenuRef}
-                className={`native-popover app-menu git-repo-menu git-repo-submenu${submenuEntering ? " is-entering" : ""}`}
-                role="menu"
-                aria-label={submenuName}
-                style={submenuAt ? { top: submenuAt.top, left: submenuAt.left } : { visibility: "hidden" }}
-              >
-                <div className="git-repo-menu-header">
-                  <span>{submenuName}</span>
-                  <GitIconButton
-                    label={t("gitPanel.reload")}
-                    title={t("gitPanel.reload")}
-                    onClick={() => loadProjectRepos(submenuProject, true)}
-                  >
-                    <GitRefreshIcon />
-                  </GitIconButton>
-                </div>
-                {submenuLoading && !submenuList ? (
-                  <div className="git-repo-row git-repo-empty">{t("git.repoLoading")}</div>
-                ) : null}
-                {(submenuList?.repos ?? []).map((repo) => (
-                  <button
-                    key={repo.id}
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={repo.id === activeCwd}
-                    className={`git-repo-row${repo.id === activeCwd ? " is-selected" : ""}`}
-                    onClick={() => {
-                      setReposOpen(false);
-                      setSubmenuProject(null);
-                      setActiveCwd(repo.rootPath);
-                      onSwitchRepository?.(repo.rootPath);
-                    }}
-                  >
-                    <span className="composer-plus-row-icon" aria-hidden="true">
-                      {repo.isWorktree ? <WorktreeIcon size={16} /> : <ProjectFolderIcon size={16} />}
-                    </span>
-                    <span className="git-repo-row-name">{repo.label}</span>
-                    <span className="git-repo-row-branch">
-                      {repo.branch ?? t("git.detached")}
-                    </span>
-                  </button>
-                ))}
-                {submenuList && !submenuList.repos.length ? (
-                  <div className="git-repo-row git-repo-empty">{t("git.repoNone")}</div>
-                ) : null}
-              </div>
-            ) : null}
-            </>
+              {submenuProject ? (
+                <>
+                  <div className="git-repo-menu-header git-repo-menu-page-header">
+                    <button type="button" className="git-repo-menu-back" aria-label="Back" onClick={() => setSubmenuProject(null)}>
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <path d="m15 18-6-6 6-6M9 12h12" />
+                      </svg>
+                    </button>
+                    <span>{submenuName}</span>
+                    <GitIconButton label={t("gitPanel.reload")} title={t("gitPanel.reload")} onClick={() => loadProjectRepos(submenuProject, true)}>
+                      <GitRefreshIcon />
+                    </GitIconButton>
+                  </div>
+                  {submenuLoading && !submenuList ? <div className="git-repo-row git-repo-empty">{t("git.repoLoading")}</div> : null}
+                  {(submenuList?.repos ?? []).map((repo) => (
+                    <button key={repo.id} type="button" role="menuitemradio" aria-checked={repo.id === activeCwd}
+                      className={`git-repo-row${repo.id === activeCwd ? " is-selected" : ""}`}
+                      onClick={() => {
+                        setReposOpen(false);
+                        setSubmenuProject(null);
+                        setActiveCwd(repo.rootPath);
+                        onSwitchRepository?.(repo.rootPath);
+                      }}>
+                      <span className="composer-plus-row-icon" aria-hidden="true">
+                        {repo.isWorktree ? <WorktreeIcon size={16} /> : <ProjectFolderIcon size={16} />}
+                      </span>
+                      <span className="git-repo-row-name">{repo.label}</span>
+                      <span className="git-repo-row-branch">{repo.branch ?? t("git.detached")}</span>
+                    </button>
+                  ))}
+                  {submenuList && !submenuList.repos.length ? <div className="git-repo-row git-repo-empty">{t("git.repoNone")}</div> : null}
+                </>
+              ) : (
+                <>
+                  <div className="git-repo-menu-header">
+                    <span>{t("git.repoProjects")}</span>
+                    <GitIconButton label={t("gitPanel.reload")} title={t("gitPanel.reload")} onClick={() => void loadRepos(true)}>
+                      <GitRefreshIcon />
+                    </GitIconButton>
+                  </div>
+                  {projectRows.map((project) => (
+                    <button key={project.path} type="button" role="menuitem" aria-haspopup="menu"
+                      className={`git-repo-row git-repo-project-row${project.path === activeCwd ? " is-selected" : ""}`}
+                      title={project.path} onClick={() => toggleProjectSubmenu(project.path)}>
+                      <span className="composer-plus-row-icon" aria-hidden="true"><ProjectFolderIcon size={16} /></span>
+                      <span className="git-repo-row-name">{project.name}</span>
+                      <svg className="git-repo-row-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <path d="m9 18 6-6-6-6" />
+                      </svg>
+                    </button>
+                  ))}
+                </>
+              )}
           ) : null}
         </div>
 
