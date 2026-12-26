@@ -21,8 +21,6 @@ export const APP_PREF_KEYS = {
   archiveExpanded: "pi-web:archive-expanded",
   /** Sidebar Projects pane layout: grouped project tree or chronological sessions. */
   projectViewMode: "pi-web:project-view-mode",
-  /** "1" while the file tree also lists the folders the app hides by convention (node_modules, dist). */
-  fileTreeShowGenerated: "pi-web:file-tree-show-generated",
   /**
    * Legacy: projects used to start unfolded and store the roots the reader folded.
    * A project is folded by default now, so this record says nothing about the roots
@@ -153,7 +151,6 @@ export const PERSISTED_APP_PREF_KEYS: ReadonlySet<string> = new Set([
   "pi-sidebar-width",
   "pi-right-panel-width",
   "pi-web:project-view-mode",
-  "pi-web:file-tree-show-generated",
   "pi-web:sidebar-changes-view-mode",
   "pi-desktop-close-quits",
   "pi-desktop-notify-on-complete",
