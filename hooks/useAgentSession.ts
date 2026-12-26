@@ -1275,9 +1275,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     loadingOwnerRef.current = null;
     setError(null);
     setActiveLeafId(null);
-    setMessages([]);
+    dispatchHistoryRows({ type: "replace", messages: [], entryIds: [] });
     setActiveToolResults(new Map());
-    setEntryIds([]);
     resetLiveEntryIds();
     // The rows are gone with the identity, so their owner is gone too: an owner kept
     // from the last conversation would outlive the rows it described.
