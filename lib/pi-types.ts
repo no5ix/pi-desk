@@ -176,6 +176,9 @@ export interface AgentSessionLike {
   readonly modelRuntime: {
     getModel: (provider: string, modelId: string) => ModelLike | undefined;
     refresh: (options?: { allowNetwork?: boolean; providers?: string[]; signal?: AbortSignal }) => Promise<unknown>;
+    /** pi >= 1.8: the provider catalog read, and the unregister the scoped-child reload cleanup uses. */
+    getProviders?: () => readonly { id: string }[];
+    unregisterProvider?: (providerId: string) => void;
   };
   readonly sessionManager: SessionManager;
   readonly settingsManager: SettingsManager;

@@ -3999,7 +3999,29 @@ export class AgentSessionWrapper {
         this.extensionStatuses.clear();
         this.resetExtensionWidgetsForReload();
         this.syncProjectTrust();
+        // A child whose profile names an "extensions:" list keeps that list across a reload.
+        // pi registers an extension's providers on the session's model runtime the moment the
+        // loader runs the factory, and a live reload loads every extension file the folder
+        // holds before the profile's scope filter drops the unlisted ones - their providers
+        // would stay registered on the runtime the parent shares. Record what is registered
+        // before the reload; the listed extensions re-register ids the runtime already knows,
+        // so every id that appears during this reload came from a dropped extension.
+        const scopedChild = readSubagentSessionResources(this.inner.sessionManager.getEntries() as unknown as SessionEntry[]);
+        const providerIds = () => this.inner.modelRuntime.getProviders?.().map((provider) => provider.id) ?? [];
+        const providersBeforeReload = scopedChild?.extensions !== undefined && this.inner.modelRuntime.getProviders
+          ? new Set(providerIds())
+          : null;
         await this.inner.reload();
+        if (providersBeforeReload) {
+          const unregisterProvider = this.inner.modelRuntime.unregisterProvider?.bind(this.inner.modelRuntime);
+          if (unregisterProvider) {
+            for (const providerId of providerIds()) {
+              if (!providersBeforeReload.has(providerId)) {
+                unregisterProvider(providerId);
+              }
+            }
+          }
+        }
         // pi rebuilds from the tools active before, then extensions adjust them as they start
         // again; carry that result so a tool one switched off during reload stays off.
         this.setActiveToolSelection(activeToolNames);
@@ -6230,34 +6252,7 @@ function sentinelText(entry: unknown): string {
   return content.filter((part) => part && typeof part === "object" && (part as { type?: unknown }).type === "text")
     .map((part) => String((part as { text?: unknown }).text ?? "")).join("\n");
 }
-/** A worker wrapper that already owns a Sentinel's release (one cleanup per wrapper). */
-const sentinelCleanupWorkers = new WeakSet<AgentSessionWrapper>();
 
-/**
- * Release the in-memory Sentinel with the worker it reviews. The stored worker
- * session id lets the cleanup recognise a wrapper that was replaced: a worker
- * reopened under the same id may already be using this Sentinel, so the new
- * wrapper inherits the cleanup and the old one shuts nothing down.
- */
-function attachSentinelCleanup(worker: AgentSessionWrapper, workerSessionId: string, sentinel: AgentSessionWrapper): void {
-  if (sentinelCleanupWorkers.has(worker)) return;
-  sentinelCleanupWorkers.add(worker);
-  worker.onDestroy(() => {
-    const liveReplacement = getLiveRpcSession(workerSessionId);
-    if (liveReplacement && liveReplacement !== worker) {
-      // The same persisted worker was reopened before the old wrapper finished
-      // disposing. Transfer cleanup ownership rather than shutting down the
-      // Sentinel the replacement may already be using.
-      attachSentinelCleanup(liveReplacement, workerSessionId, sentinel);
-      return;
-    }
-    if (sentinelSessions().get(workerSessionId)?.session !== sentinel) return;
-    sentinelSessions().delete(workerSessionId);
-    void sentinel.shutdown().catch((error) => {
-      console.error("[pi-web] failed to release Sentinel session:", error instanceof Error ? error.message : error);
-    });
-  });
-}
 
 async function requestSentinelPermission(
   workerSessionId: string,
@@ -6393,7 +6388,7 @@ async function requestSentinelPermission(
       }
       return { decision: "deny", reason: "The owning worker session changed or exited during Sentinel startup.", requestId: decisionRequestId };
     }
-    attachSentinelCleanup(worker, workerSessionId, sentinel);
+    attachSentinelCleanup(worker, workerSessionId);
 
     // The persistent Sentinel transcript already carries its policy after the first
     // review. Reopened transcripts are inspected too, so runtime restarts do not
