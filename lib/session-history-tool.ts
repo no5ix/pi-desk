@@ -10,10 +10,10 @@ function validSessionId(value: string): boolean {
 }
 
 function boundedMessages(
-  messages: Array<{ id: string; text: string; timestamp?: number }>,
+  messages: Array<{ id: string; text: string; timestamp?: number | string }>,
   maxChars: number,
-): { messages: Array<{ id: string; text: string; timestamp?: number }>; truncated: boolean } {
-  const result: Array<{ id: string; text: string; timestamp?: number }> = [];
+): { messages: Array<{ id: string; text: string; timestamp?: number | string }>; truncated: boolean } {
+  const result: Array<{ id: string; text: string; timestamp?: number | string }> = [];
   let remaining = maxChars;
   for (const message of messages) {
     if (remaining <= 0) return { messages: result, truncated: true };
