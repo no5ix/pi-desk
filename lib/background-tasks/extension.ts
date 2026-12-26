@@ -253,7 +253,7 @@ export async function resolveSessionTaskSpawnCapability(
   return capability;
 }
 
-export function createSessionScopedBackgroundTasksExtension(
+export function createPreflightedBackgroundTasksExtension(
   entryPath: string,
   ownerSessionId: string,
   beforeSpawn?: (command: string, cwd: string, signal?: AbortSignal) => Promise<void>,
