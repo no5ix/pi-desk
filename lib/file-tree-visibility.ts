@@ -1,35 +1,19 @@
 import { execFile } from "child_process";
 
 // ============================================================================
-// Which directory entries the file tree lists.
+// Which directory entries the file tree dims.
 //
-// Inside a Git work tree the repository decides: an entry is hidden only when
-// Git ignores it, so a tracked `build/` or `dist/` stays browsable (#677).
-// Where Git has no view of a directory, a fixed list of conventionally
-// generated names stands in for a .gitignore. `.git` and Finder's `.DS_Store`
-// are hidden either way, as in VS Code's default excludes.
+// Git is authoritative inside a work tree: ignored entries are dimmed, while
+// tracked entries such as build/ or dist/ remain ordinary rows. Outside Git
+// there is no generated-name heuristic: every entry except .git and
+// Finder's .DS_Store is shown normally.
 //
-// This is visibility only. Hidden entries stay readable through /api/files,
-// which authorizes by allowed root and never consults this module. The
-// explorer's "show hidden" switch lists the Git-ignored and name-list entries
-// with their reason; `.git` and `.DS_Store` stay out either way.
+// This is visibility only. File access is authorized independently by the
+// allowed-root checks in /api/files.
 // ============================================================================
 
-/**
- * Why an entry is left out of the default listing:
- * - `ignored`: the Git work tree ignores it.
- * - `excluded`: the name list, where Git has no view of the directory.
- * - `always`: `.git` and `.DS_Store`, never listed.
- */
-export type FileTreeHiddenReason = "ignored" | "excluded" | "always";
-
-const HIDDEN_NAMES = new Set([
-  "node_modules", ".git", ".next", "dist", "build", "__pycache__",
-  ".turbo", ".cache", "coverage", ".pytest_cache", ".mypy_cache",
-  "target", "vendor", ".DS_Store",
-]);
-
-const HIDDEN_SUFFIXES = [".pyc"];
+/** Why an entry is specially treated in a listing. */
+export type FileTreeHiddenReason = "ignored" | "always";
 
 // Never worth listing, whatever a repository says about them.
 const ALWAYS_HIDDEN_NAMES = new Set([".git", ".DS_Store"]);
@@ -40,11 +24,6 @@ const GIT_TIMEOUT_MS = 5_000;
 const GIT_MAX_BUFFER = 16 * 1024 * 1024;
 // Stays well inside Windows' 32K command line when names go to ls-files.
 const MAX_PATHSPEC_CHARS = 16_000;
-
-/** The name-based rule for directories no Git work tree covers. */
-export function isHiddenOutsideGit(name: string): boolean {
-  return HIDDEN_NAMES.has(name) || HIDDEN_SUFFIXES.some((suffix) => name.endsWith(suffix));
-}
 
 // Reading the index runs a repository-configured fsmonitor hook, and expanding
 // a folder (a nested checkout, say) must not execute commands.
@@ -164,8 +143,7 @@ export async function getFileTreeHiddenReasons(
   const ignored = candidates.length > 0 ? await readGitIgnoredNames(directory, candidates) : null;
   return (name) => {
     if (ALWAYS_HIDDEN_NAMES.has(name)) return "always";
-    if (!ignored) return isHiddenOutsideGit(name) ? "excluded" : null;
-    return ignored.has(name) ? "ignored" : null;
+    return ignored?.has(name) ? "ignored" : null;
   };
 }
 
