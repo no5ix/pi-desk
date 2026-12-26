@@ -1505,6 +1505,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           setHasEarlierMessages(false);
           setHistoryAfterCursor(null);
           setHasLaterMessages(false);
+          setHistoryBranchToken(null);
           historyWindowDirectionRef.current = "newer";
           setError(null);
         }
