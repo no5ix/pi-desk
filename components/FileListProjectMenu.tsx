@@ -41,6 +41,7 @@ interface Props {
   width: number;
   maxHeight: string;
   closing: boolean;
+  open: boolean;
   onClose: () => void;
   onOpenFolder: () => void;
   /** Every added project (the merged list), in the sidebar's order. */
@@ -54,7 +55,7 @@ interface Props {
 const ICON = { width: 16, height: 16, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.75, strokeLinecap: "round", strokeLinejoin: "round" } as const;
 
 export function FileListProjectMenu({
-  menuRef, pos, width, maxHeight, closing, onClose, onOpenFolder,
+  menuRef, pos, width, maxHeight, closing, open, onClose, onOpenFolder,
   projectRows, panelCwd, onPickFolder,
 }: Props) {
   const { t } = useI18n();
@@ -64,27 +65,22 @@ export function FileListProjectMenu({
   const [menuAt, setMenuAt] = useState(pos);
   const [page, setPage] = useState<"root" | "recent" | "projects" | "worktrees">("root");
   const [subProject, setSubProject] = useState<string | null>(null);
-  const [recentFolders] = useState<string[]>(() => readRecentExternalFolders());
-  const [externalHidden, setExternalHidden] = useState<Set<string>>(() => new Set());
+  const [recentFolders, setRecentFolders] = useState<string[]>(() => readRecentExternalFolders());
   const [worktreeList, setWorktreeList] = useState<GitRepoList | null>(null);
   const [worktreeLoading, setWorktreeLoading] = useState(false);
-  const projectRootSet = useMemo(() => new Set(projectRows.map((row) => row.path)), [projectRows]);
-
+  // The menu component stays mounted through its close animation and can be reused
+  // on the next opening. Refresh from browser-local storage on every open rather than
+  // keeping the snapshot from the first time this menu was mounted.
   useEffect(() => {
-    let cancelled = false;
-    void Promise.all(readRecentExternalFolders().filter((path) => !projectRootSet.has(path)).map(async (path) => {
-      try {
-        const list = await fetchGitReposCached(path);
-        const internal = list.repos.some((repo) => repo.isMainWorktree && projectRootSet.has(repo.rootPath));
-        if (!cancelled && internal) setExternalHidden((current) => current.has(path) ? current : new Set([...current, path]));
-      } catch { /* A failed probe does not prove that a folder is internal. */ }
-    }));
-    return () => { cancelled = true; };
-  }, [projectRootSet]);
+    if (open) setRecentFolders(readRecentExternalFolders());
+  }, [open]);
 
+  // A folder can intentionally appear in both Recent External Folders and Projects:
+  // opening it from this menu records the recent and also makes it a saved project.
+  // Filtering project roots here hid every folder this menu itself had just opened.
   const visibleRecents = useMemo(
-    () => recentFolders.filter((path) => !projectRootSet.has(path) && !externalHidden.has(path)).slice(0, RECENT_EXTERNAL_FOLDER_MAX),
-    [recentFolders, projectRootSet, externalHidden],
+    () => recentFolders.slice(0, RECENT_EXTERNAL_FOLDER_MAX),
+    [recentFolders],
   );
 
   useEffect(() => {
