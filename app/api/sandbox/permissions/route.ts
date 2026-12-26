@@ -83,7 +83,7 @@ export async function PUT(req: Request) {
     } catch (error) {
       return mcpRefusalResponse(
         503,
-        "runtime-restart",
+        "internal",
         "Permissions were saved, but strict session sandboxing is not active because the Pi runtime could not be restarted. " + (error instanceof Error ? error.message : String(error)),
       );
     }
