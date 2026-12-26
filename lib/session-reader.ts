@@ -955,8 +955,8 @@ export interface BuildSessionContextOptions {
 }
 
 /**
- * Stable identity for the active branch used to reject pages assembled across a rebranch.
- * It hashes the ordered ancestor IDs, not transcript bodies or timestamps.
+ * The active leaf ID is stable while paging a fixed snapshot and changes when the
+ * active branch advances. Cursor membership is validated separately against its ancestry.
  */
 function activeBranchToken(entries: SessionEntry[], leafId?: string | null): string {
   if (leafId === null) return "empty";
