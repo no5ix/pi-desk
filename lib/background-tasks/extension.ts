@@ -17,7 +17,7 @@ import { basename, dirname, extname, isAbsolute, join, resolve } from "node:path
 import { pathToFileURL } from "node:url";
 import type { Extension, ExtensionAPI, InlineExtension, LoadExtensionsResult } from "@earendil-works/pi-coding-agent";
 import { sandboxTaskChildSpawn, stripRuntimeCoordinates } from "../sandbox/launch.mjs";
-import { getSessionExecutorRegistry, sessionSandboxActive } from "../sandbox/session-executor-registry.mjs";
+import { getSessionExecutorRegistry } from "../sandbox/session-executor-registry.mjs";
 
 export const BACKGROUND_TASKS_PACKAGE_NAME = "pi-background-tasks";
 /** The manifest entry that registers the task registry, the tools, the dock and the host interface. */
@@ -257,6 +257,7 @@ export function createSessionScopedBackgroundTasksExtension(
   entryPath: string,
   ownerSessionId: string,
   beforeSpawn?: (command: string, cwd: string, signal?: AbortSignal) => Promise<void>,
+  useSessionSandbox = true,
 ): InlineExtension {
   return {
     name: "pi-desk-session-background-tasks",
@@ -269,13 +270,10 @@ export function createSessionScopedBackgroundTasksExtension(
         throw new Error("The bundled background-task extension has no callable default export.");
       }
       const spawn = async (command: string, args: string[], options?: Record<string, unknown>) => {
-        // A sandboxed session's task children run under the OWNING session's
-        // immutable Seatbelt profile: the package awaits this spawn (the executor
-        // launch completes before the task child starts), and no capability means
-        // no OS boundary, so the resolution fails closed. With the per-session
-        // policy off (or off-macOS) the task child is a plain runtime child: the
-        // parent env minus the app's Pi runtime coordinates.
-        if (!sessionSandboxActive()) {
+        // The caller decides the session's boundary from its validated settings.
+        // Strict sessions require the owning executor capability; non-strict
+        // sessions deliberately use a plain host child with runtime coordinates stripped.
+        if (!useSessionSandbox) {
           return nodeSpawn(command, args, {
             ...(options ?? {}),
             env: stripRuntimeCoordinates((options as { env?: NodeJS.ProcessEnv } | undefined)?.env ?? process.env),
