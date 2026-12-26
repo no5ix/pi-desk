@@ -1253,19 +1253,10 @@ export async function GET(
       return NextResponse.json({ error: "Not a directory" }, { status: 400 });
     }
 
-    // Three kinds of hidden, and they are not the same question.
-    //
-    // `.git` and `.DS_Store` are never listed, in any mode.
-    //
-    // A name on the convention list — `node_modules`, `dist`, `.next`, the
-    // generated trees — is left out until the explorer's switch asks for it. It
-    // is a folder the user does not read, and it is often enormous.
-    //
-    // What Git ignores is listed by default and the explorer dims its row, the
-    // reason in the name's tooltip. A folder is opened to see
-    // what is in it: `.ruff_cache` is not ignored, and the `.gitignore` that
-    // ruff writes inside it ignores every entry there — dropping the ignored
-    // entries would open the folder the user just clicked on an empty panel.
+    // `.git` and `.DS_Store` are never listed. Git-ignored entries remain
+    // visible and are marked for context; outside Git, no generated-name
+    // heuristic is applied, so folders such as node_modules and dist are
+    // ordinary visible entries.
     const showHidden = request.nextUrl.searchParams.get("hidden") === "1";
     // Avoid per-entry stat calls for normal files and directories. Symlinks and
     // filesystems without directory type information use the stat fallback.
