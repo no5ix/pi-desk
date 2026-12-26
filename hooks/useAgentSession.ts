@@ -28,7 +28,7 @@ import {
   setSessionViewSnapshot,
 } from "@/lib/session-view-cache";
 import { createLoadSequence } from "@/lib/session-load-order";
-import { historyRowsReducer, type HistoryRowsUpdate } from "@/lib/history-rows";
+import { deduplicateHistoryPageRows, historyRowsReducer, type HistoryRowsUpdate } from "@/lib/history-rows";
 import { planLoadedWindowMerge } from "@/lib/history-page-control";
 import { liveTailAheadOfRead } from "@/lib/history-page-control";
 import type { TaskPlan } from "@/lib/task-tracker/plan";
@@ -1866,19 +1866,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // already present in the retained window before merging so the same entry cannot be
       // rendered twice when the page response crosses the stream update.
       const pageContext: SessionData["context"] = isPage
-        ? (() => {
-          const existing = new Set(entryIdsRef.current.filter((id) => typeof id === "string" && id.length > 0));
-          const messages: AgentMessage[] = [];
-          const entryIds: string[] = [];
-          for (let index = 0; index < d.context.messages.length; index += 1) {
-            const id = d.context.entryIds?.[index] ?? "";
-            if (id && existing.has(id)) continue;
-            if (id) existing.add(id);
-            messages.push(d.context.messages[index]);
-            entryIds.push(id);
-          }
-          return { ...d.context, messages, entryIds };
-        })()
+        ? {
+          ...d.context,
+          ...deduplicateHistoryPageRows(d.context.messages, d.context.entryIds ?? [], entryIdsRef.current),
+        }
         : d.context;
       if (isPage && pageContext.messages.length === 0) {
         if (before && !d.context.hasMore) {
