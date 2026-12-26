@@ -1526,6 +1526,8 @@ export class BackgroundTaskRegistry {
     let committed = false;
     let abortListener: (() => void) | undefined;
     try {
+      // Reloadable shell tasks share the same policy gate as ordinary bg_run tasks.
+      await this.beforeSpawn?.(normalizedCommand, ctx.cwd);
       execution = await createReloadableShellExecutionV1({
         task,
         identity: this.reloadShellIdentity,
