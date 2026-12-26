@@ -9,14 +9,15 @@ function validSessionId(value: string): boolean {
   return /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(value) && !value.includes("..");
 }
 
-function boundedTextItems<T extends { text: string }>(
+function boundedTextItems<T extends { id: string; text: string }>(
   items: T[],
   maxChars: number,
 ): { items: T[]; truncated: boolean; firstOmittedId?: string } {
   const result: T[] = [];
   let remaining = maxChars;
-  for (const item of items) {
-    if (remaining <= 0) return { items: result, truncated: true, firstOmittedId: typeof (item as { id?: unknown }).id === "string" ? (item as { id: string }).id : undefined };
+  for (let index = 0; index < items.length; index++) {
+    const item = items[index];
+    if (remaining <= 0) return { items: result, truncated: true, firstOmittedId: item.id };
     if (item.text.length <= remaining) {
       result.push(item);
       remaining -= item.text.length;
@@ -25,14 +26,13 @@ function boundedTextItems<T extends { text: string }>(
     const suffix = " […] [context truncated]";
     if (remaining >= suffix.length) {
       result.push({ ...item, text: item.text.slice(0, remaining - suffix.length) + suffix });
+      return {
+        items: result,
+        truncated: true,
+        ...(items[index + 1] ? { firstOmittedId: items[index + 1].id } : {}),
+      };
     }
-    return {
-      items: result,
-      truncated: true,
-      ...((typeof (item as { id?: unknown }).id === "string" && !result.some((included) => (included as { id?: unknown }).id === (item as { id: string }).id))
-        ? { firstOmittedId: (item as { id: string }).id }
-        : {}),
-    };
+    return { items: result, truncated: true, firstOmittedId: item.id };
   }
   return { items: result, truncated: false };
 }
