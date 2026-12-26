@@ -215,7 +215,6 @@ import {
 import { closeEditorDocumentsNotIn, reportEditorDocumentText } from "@/lib/editor/model-registry";
 import type { IndentSetting } from "@/lib/editor/document-settings";
 import {
-  filterAddedProjectRoots,
   mergeProjectRoots,
   orderProjectMenuRoots,
   readAddedProjects,
@@ -5000,32 +4999,10 @@ function extensionLanguage(filePath: string, current: string | null | undefined)
     ? null
     : newSessionCwd ?? visibleProjectCwd;
   const composerProjectIdentity = useProjectIdentity(composerProjectCwd);
-  // The New Session composer's project menu is the sidebar's project list: the
-  // projects the sidebar shows (availableProjectRoots — its reported groups,
-  // worktrees folded into their repository) plus the project the composer
-  // stands on, plus the folders added with Open Folder that are projects in
-  // their own right. The added list is stored raw, and an adopted folder can
-  // be a linked checkout (<repo>-worktrees/<dir>): the sidebar folds those
-  // into their repository's group, so listing them as rows made the menu read
-  // "so many worktrees", and one row's click moved the composer into a checkout
-  // the reader did not name — the report "if I click the auto-toc, it would
-  // switch to sadoyo". filterAddedProjectRoots folds the same way the sidebar
-  // does; an added folder no listed project claims stays a switch target (the
-  // inert-chip fix: a folder with no session yet must be pickable).
-  //
-  // The row order is the sidebar's row order. availableProjectRoots IS the
-  // sidebar's display list (its own report, the sidebar's activeProjectRoots),
-  // so the menu lists projects in the order the left sidebar shows them. The
-  // composer's own project used to lead the menu — the report "the projects on
-  // the project pick's menu should always follow the order on projects on the
-  // left sidebar"; it now keeps the sidebar's slot, and only a project the
-  // sidebar does not list (a fresh folder with no sessions yet; added Open
-  // Folder roots after every listed row) takes a place the sidebar has no slot
-  // for. The native popup the chip shows desktop-side is built from this same
-  // This picker must mirror the left sidebar exactly. In particular, folders
-  // opened from the file list are not sidebar projects merely because they are
-  // remembered in addedProjectRoots; only the sidebar's reported roots belong
-  // here. Keep the sidebar's order, while preserving the current project's slot.
+  // The New Session composer's project picker must mirror the left sidebar
+  // exactly. Folders opened from the file list are remembered separately and
+  // must not appear here unless the sidebar itself reports them as projects.
+  // Keep the sidebar's order, while preserving the current project's slot.
   // The native popup and web menu both consume this same list.
   const composerProjectOptions = useMemo(
     () => orderProjectMenuRoots({
