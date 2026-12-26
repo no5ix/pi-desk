@@ -527,7 +527,9 @@ test("uses server pagination state instead of guessing from rendered rows", () =
   // The row is drawn from the server's pagination state plus the rows this tab holds — and, since
   // the dead-sentinel fix, only when some ask can actually reach something: a row over a `null`
   // cursor promised a page it could never fetch.
-  assert.match(chatWindowSource, /canRenderOlderSentinel\(\{\n\s*startIndex, hasEarlierMessages, cursor: historyCursor,\n\s*atWindowCeiling: visibleCount >= MAX_NAVIGATED_LOADED_MESSAGES,\n\s*\}\)/);
+  assert.match(chatWindowSource, /canRenderOlderSentinel\(\{[\s\S]*?atWindowCeiling: visibleCount >= MAX_NAVIGATED_LOADED_MESSAGES && messages\.length >= MAX_NAVIGATED_LOADED_MESSAGES,[\s\S]*?\}\)/);
+  assert.match(chatWindowSource, /loadedCount: messages\.length/,
+    "the ask's ceiling is judged on the loaded window, not the remembered rendered size");
   assert.match(historyPageControlSource, /export function planOlderAsk/,
     "the ask's decision is the pure module's, where it is enumerated and tested");
   assert.doesNotMatch(chatWindowSource, /rendered\.length >= visibleCount/);
@@ -577,8 +579,10 @@ test("a page that lands on a full window spends the row's no-progress budget", (
   assert.match(chatWindowSource, /const lastAskCursorRef = useRef<string \| null>\(null\);/);
   assert.match(chatWindowSource, /if \(historyCursor === asked\) noProgressRef\.current \+= 1;/);
   assert.match(chatWindowSource, /\}, \[historyCursor, olderSettleSeq\]\);/);
-  assert.match(historyPageControlSource, /if \(state\.visibleCount >= cap && state\.hiddenRows === 0\) return \{ action: "done" \};/,
-    "at the rendered window's ceiling, with nothing hidden, the ask is done — not a fetch the trim cancels");
+  assert.match(historyPageControlSource, /if \(state\.visibleCount >= cap && state\.hiddenRows === 0 && loadedWindowFull\) return \{ action: "done" \};/,
+    "at the loaded window's ceiling, with nothing hidden, the ask is done — not a fetch the trim cancels");
+  assert.match(historyPageControlSource, /const loadedWindowFull = state\.loadedCount === undefined \|\| state\.loadedCount >= cap;/,
+    "the ceiling is judged on the loaded window, so a remembered rendered size over a fresh tail still fetches");
 });
 
 test("keeps the selected session warm while idle and renews its lease", () => {

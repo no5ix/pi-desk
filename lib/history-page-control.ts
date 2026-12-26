@@ -117,6 +117,16 @@ export interface OlderAskState {
   hiddenRows: number;
   /** The rendered window's size, in rows. */
   visibleCount: number;
+  /**
+   * Rows the tab actually holds loaded, in the loaded window's own units (the retention
+   * policy's count). A remembered `visibleCount` at the cap is not a full window: a session
+   * paged to the cap once, then reopened on a fresh tail window, restores `visibleCount`
+   * from the per-session memory while holding only the tail's rows. The ceiling is a fact
+   * about the loaded window, not the rendered one — a page lands while the loaded window
+   * has room, and only a loaded window at the cap lets the trim cancel a page. Omitted
+   * means unknown, and the ceiling is then judged on `visibleCount` alone, as before.
+   */
+  loadedCount?: number;
   /** The largest window one page may render. */
   windowCap?: number;
   /** The server (or the sliding window) says older history exists. */
@@ -182,7 +192,14 @@ export function planOlderAsk(state: OlderAskState): OlderAskDecision {
   // row must not sit there asking. `canRenderOlderSentinel` refuses to draw it in that state.
   // A window at the ceiling that still holds rows above it keeps the old answer: the ask is not
   // the dead end there, and a page is what the reader has left.
-  if (state.visibleCount >= cap && state.hiddenRows === 0) return { action: "done" };
+  // The ceiling ends the ask only when the loaded window itself is full: a remembered
+  // `visibleCount` at the cap over a fresh tail window (the per-session memory restores the
+  // rendered size, the load answers with the tail) still has room for a page, and refusing
+  // the ask there left the row hidden and the scroll-up answered by silence until a reload
+  // cleared the memory. The retention policy evicts a page only once the loaded count
+  // passes the cap, so a loaded window below it keeps what a fetch brings.
+  const loadedWindowFull = state.loadedCount === undefined || state.loadedCount >= cap;
+  if (state.visibleCount >= cap && state.hiddenRows === 0 && loadedWindowFull) return { action: "done" };
 
   const budget = state.noProgressBudget ?? OLDER_PAGE_NO_PROGRESS_AUTO_ASKS;
   if (!force && (state.noProgress ?? 0) >= budget) return { action: "throttled" };
@@ -229,7 +246,11 @@ export function canRenderOlderSentinel(state: {
   startIndex: number;
   hasEarlierMessages: boolean;
   cursor: string | null;
-  /** The rendered window is at its ceiling, where a fetch cannot land rows. */
+  /**
+   * The loaded window is at its ceiling, where a fetch cannot land rows: the caller
+   * computes it from the loaded count, not the remembered rendered-window size alone.
+   * A `visibleCount` at the cap over a fresh tail window still has room for a page.
+   */
   atWindowCeiling?: boolean;
 }): boolean {
   if (state.startIndex > 0) return true;

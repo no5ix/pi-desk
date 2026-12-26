@@ -1336,6 +1336,7 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
     const decision = planOlderAsk({
       hiddenRows: hiddenRowsAboveRef.current,
       visibleCount,
+      loadedCount: messages.length,
       windowCap: MAX_NAVIGATED_LOADED_MESSAGES,
       hasEarlierMessages,
       cursor: historyCursor,
@@ -1410,7 +1411,7 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
       });
   }, [
     activeLeafId, captureScrollAnchor, growVisibleCount, hasEarlierMessages, historyCursor,
-    loadContext, scrollContainerRef, sessionIdRef, session?.id, visibleCount,
+    loadContext, messages, scrollContainerRef, sessionIdRef, session?.id, visibleCount,
   ]);
 
   // A page whose rows the retention policy dropped leaves the cursor exactly where the ask
@@ -2918,7 +2919,12 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
               // the view cache carries it from one visit to the next.
               const hasMore = canRenderOlderSentinel({
                 startIndex, hasEarlierMessages, cursor: historyCursor,
-                atWindowCeiling: visibleCount >= MAX_NAVIGATED_LOADED_MESSAGES,
+                // The ceiling is the loaded window's fullness, not the remembered
+                // rendered size: a session reopened on a fresh tail window restores
+                // `visibleCount` at the cap from the per-session memory while holding
+                // only the tail's rows, and hiding the row there left the scroll-up
+                // answered by silence until a reload cleared the memory.
+                atWindowCeiling: visibleCount >= MAX_NAVIGATED_LOADED_MESSAGES && messages.length >= MAX_NAVIGATED_LOADED_MESSAGES,
               });
               return (
                 <>
