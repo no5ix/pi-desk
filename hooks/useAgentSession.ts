@@ -1485,7 +1485,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       sessionIdRef.current === sid
       && sessionGenerationRef.current === sessionGeneration
       && sessionLoadSequenceRef.current.isLatest(applyTicket)
-      && (!isPage || activeLeafIdRef.current === leafId)
     );
     try {
       if (showLoading) {
@@ -1813,6 +1812,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       sessionIdRef.current === sid
       && sessionGenerationRef.current === sessionGeneration
       && (isPage ? contextPageIdRef.current : contextLoadIdRef.current) === requestId
+      && (!isPage || activeLeafIdRef.current === leafId)
       && !options?.signal?.aborted
     );
     try {
