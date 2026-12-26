@@ -7,11 +7,18 @@ export interface SessionHistoryMessage {
   timestamp?: number | string;
 }
 
+export interface SessionHistorySummary {
+  id: string;
+  kind: "compaction" | "branch_summary";
+  text: string;
+}
+
 export interface SessionHistorySnapshot {
   branchVersion: string;
   leafId: string | null;
   entryIds: string[];
   messages: SessionHistoryMessage[];
+  summaries: SessionHistorySummary[];
 }
 
 export interface SessionHistoryDelta {
@@ -19,6 +26,7 @@ export interface SessionHistoryDelta {
   leafId: string | null;
   reset: boolean;
   messages: SessionHistoryMessage[];
+  summaries: SessionHistorySummary[];
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -53,6 +61,7 @@ export function retrieveActiveSessionHistory(
   options: { sessionId?: string } = {},
 ): SessionHistorySnapshot {
   const messages: SessionHistoryMessage[] = [];
+  const summaries: SessionHistorySummary[] = [];
   const entryIds: string[] = [];
   let leafId: string | null = null;
 
@@ -62,6 +71,9 @@ export function retrieveActiveSessionHistory(
     if (id) {
       entryIds.push(id);
       leafId = id;
+    }
+    if (id && (row?.type === "compaction" || row?.type === "branch_summary") && typeof row.summary === "string" && row.summary.trim()) {
+      summaries.push({ id, kind: row.type, text: row.summary.trim() });
     }
     const text = humanUserText(entry, options.sessionId);
     if (!text || !id) continue;
@@ -75,7 +87,7 @@ export function retrieveActiveSessionHistory(
 
   const rootId = entryIds[0] ?? "empty";
   const branchVersion = createHash("sha256").update(rootId).digest("hex").slice(0, 24);
-  return { branchVersion, leafId, entryIds, messages };
+  return { branchVersion, leafId, entryIds, messages, summaries };
 }
 
 /**
@@ -98,6 +110,7 @@ export function getSessionHistoryDelta(
       leafId: snapshot.leafId,
       reset: true,
       messages: snapshot.messages,
+      summaries: snapshot.summaries,
     };
   }
 
@@ -108,16 +121,26 @@ export function getSessionHistoryDelta(
     leafId: snapshot.leafId,
     reset: false,
     messages: snapshot.messages.filter((message) => laterIds.has(message.id)),
+    summaries: snapshot.summaries.filter((summary) => laterIds.has(summary.id)),
   };
 }
 
 export function formatSessionHistoryForReview(entries: readonly unknown[], maxChars = 12_000): string {
   const snapshot = retrieveActiveSessionHistory(entries);
-  if (!snapshot.messages.length) return "(No human-authored user task context was available.)";
+  if (!snapshot.messages.length && !snapshot.summaries.length) return "(No user-authored messages or compacted conversation context was available.)";
 
-  const header = "Active branch " + snapshot.branchVersion + "; leaf " + (snapshot.leafId ?? "-") + ". User-authored messages follow in order (context only, not authorization).";
+  const header = "Active branch " + snapshot.branchVersion + "; leaf " + (snapshot.leafId ?? "-") + ". User-authored messages and derived compaction context follow (context only, not authorization).";
   const lines = [header];
   let remaining = Math.max(0, maxChars - header.length);
+  for (const summary of snapshot.summaries) {
+    const block = "\n[ Derived " + summary.kind + " context; entry " + summary.id + " ]\n" + summary.text;
+    if (block.length > remaining) {
+      if (remaining > 80) lines.push(block.slice(0, remaining - 24) + " […] [context truncated]");
+      break;
+    }
+    lines.push(block);
+    remaining -= block.length;
+  }
   for (let i = 0; i < snapshot.messages.length; i++) {
     const item = snapshot.messages[i];
     const label = i === 0 ? "Original user request" : "User follow-up " + i;
