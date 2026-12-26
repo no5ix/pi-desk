@@ -5,7 +5,7 @@
     "inlineBudget": 0,
     "mode": "only"
   },
-  "defaultModel": "ukisai/Swift-1.5-Qwen3.8-Flash-Next-GSQ-RCO-GGUF:Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S",
+  "defaultModel": "ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF:Q3_K_XL",
   "compaction": {
     "enabled": true,
     "reserveTokens": 32768,
