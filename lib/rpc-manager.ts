@@ -7286,29 +7286,36 @@ export async function startRpcSession(
       ? { entryPath: null as string | null, reason: null as "disabled" | "not-installed" | null }
       : resolveBackgroundTasksExtension(process.env, sessionCwd);
     const strictSandboxRequired = permissionSettings.mode === SANDBOX_MODE_STRICT;
-    let sessionExecutorReady = false;
+    let sessionExecutorReady = !strictSandboxRequired;
     let sessionScopedBackgroundTasks: ReturnType<typeof createSessionScopedBackgroundTasksExtension> | null = null;
-    if (sessionSandbox && backgroundTasksSource.entryPath) {
+    const backgroundTaskOwnerSessionId = sessionSandbox?.ownerSessionId ?? sessionManager.getSessionId();
+    if (!chatWorkspace && backgroundTasksSource.entryPath && (!strictSandboxRequired || sessionSandbox)) {
       try {
-        // Establish the executor before exposing any background-task extension.
-        await sessionSandbox.registry.ensureSession(sessionSandbox.ownerSessionId);
-        sessionExecutorReady = true;
+        if (sessionSandbox) {
+          // Establish the executor before exposing a capability-bound extension.
+          await sessionSandbox.registry.ensureSession(sessionSandbox.ownerSessionId);
+          sessionExecutorReady = true;
+        }
         sessionScopedBackgroundTasks = createSessionScopedBackgroundTasksExtension(
           backgroundTasksSource.entryPath,
-          sessionSandbox.ownerSessionId,
+          backgroundTaskOwnerSessionId,
           async (command, cwd, signal) => {
             const analysis = analyzeBashCommand({
               command,
               cwd,
-              workspaceRoots: sessionSandbox.registry.getSessionWritableRoots(sessionSandbox.ownerSessionId),
+              workspaceRoots: sessionSandbox
+                ? sessionSandbox.registry.getSessionWritableRoots(sessionSandbox.ownerSessionId)
+                : [canonicalPath(sessionCwd)],
             });
             if (!analysis.requiresSentinel) return;
-            const verdict = await requestSentinelPermission(sessionSandbox.ownerSessionId, {
+            const verdict = await requestSentinelPermission(backgroundTaskOwnerSessionId, {
               command,
               cwd,
               analysis,
               signal,
-              executionBoundary: "session-sandboxed-background",
+              executionBoundary: sessionSandbox
+                ? "session-sandboxed-background"
+                : "unsandboxed-approved",
             });
             if (verdict.decision !== "approve") {
               throw new Error(verdict.reason || "Sentinel denied this background command; nothing was executed.");
@@ -7316,17 +7323,18 @@ export async function startRpcSession(
           },
         );
       } catch (error) {
-        // The load plan below deliberately withholds the ordinary path-based
-        // extension when a strict session cannot establish its executor.
+        // The load plan below withholds the ordinary path-based extension when
+        // a strict session cannot establish its executor or preflight wrapper.
         sessionExecutorReady = false;
         sessionScopedBackgroundTasks = null;
-        console.warn("pi-desk: session sandbox executor unavailable; background tasks disabled:", String(error));
+        console.warn("pi-desk: background-task preflight unavailable; background tasks disabled:", String(error));
       }
     }
     const backgroundTasksPlan = backgroundTasksLoadPlan(backgroundTasksSource, {
       strictSandboxRequired,
       sessionSandboxAvailable: Boolean(sessionSandbox),
       sessionExecutorReady,
+      preflightEnabled: !chatWorkspace,
     });
     const backgroundTasksAvailable = backgroundTasksPlan.available;
     const backgroundTasksEventBus = backgroundTasksAvailable ? createEventBus() : undefined;
