@@ -145,9 +145,13 @@ async function awaitSettle(
   const startedAt = Date.now();
   let nextArm = firstArm;
   for (;;) {
+    const remainingMs = maxWaitMs - (Date.now() - startedAt);
+    if (remainingMs <= 0) return !session.isRunning();
     const arm = nextArm ?? deps.runSettles(session);
     nextArm = undefined;
-    const settled = await awaitSettleRound(arm, timeoutMs, label, log);
+    // A configured total cap may be shorter than one settle round. Bound the
+    // round by the remaining budget so maxWaitMs is a real upper limit.
+    const settled = await awaitSettleRound(arm, Math.min(timeoutMs, remainingMs), label, log);
     if (settled && !requireIdle) return true;
     if (settled && requireIdle) {
       // A settle callback can precede the SDK's isRunning() transition. Poll
