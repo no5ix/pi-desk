@@ -8,7 +8,7 @@ export interface HistoryPaginationDiagnostic {
   sessionId: string;
   leafId: string | null;
   requestId: number;
-  cursor: string;
+  cursor: string | null;
   loadedCount?: number;
   visibleCount?: number;
   outcome?: "loaded" | "empty" | "stale" | "failed" | "aborted";
