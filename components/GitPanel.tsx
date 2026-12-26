@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useI18n } from "@/hooks/useI18n";
 import { useOverlayScrollbars } from "@/hooks/useOverlayScrollbar";
 import type { AgentMergeOutcome, AgentRebaseOutcome, BranchInfo, CherryPickState, MergeState } from "@/lib/git/types";
@@ -456,8 +457,9 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
   useEffect(() => {
     if (!reposOpen) return;
     const onPointerDown = (event: PointerEvent) => {
-      if (!(event.target instanceof Element)) return;
-      if (event.target.closest(".git-repo-switcher")) return;
+      if (!(event.target instanceof Node)) return;
+      if (repoMenuRef.current?.contains(event.target)) return;
+      if (event.target instanceof Element && event.target.closest(".git-repo-switcher")) return;
       setReposOpen(false);
     };
     const onKey = (event: KeyboardEvent) => {
@@ -977,8 +979,7 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
               <path d="m7 10 5 5 5-5" />
             </svg>
           </button>
-          {reposOpen ? (
-            <>
+          {reposOpen ? createPortal(
             <div
               ref={repoMenuRef}
               className="native-popover app-menu git-repo-menu"
@@ -989,12 +990,12 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
               {submenuProject ? (
                 <>
                   <div className="git-repo-menu-header git-repo-menu-page-header">
-                    <button type="button" className="git-repo-menu-back" aria-label="Back" onClick={() => setSubmenuProject(null)}>
+                    <button type="button" className="git-repo-menu-page-title" onClick={() => setSubmenuProject(null)}>
                       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                         <path d="m15 18-6-6 6-6M9 12h12" />
                       </svg>
+                      <span>{submenuName}</span>
                     </button>
-                    <span>{submenuName}</span>
                     <GitIconButton label={t("gitPanel.reload")} title={t("gitPanel.reload")} onClick={() => loadProjectRepos(submenuProject, true)}>
                       <GitRefreshIcon />
                     </GitIconButton>
@@ -1039,8 +1040,8 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
                   ))}
                 </>
               )}
-            </div>
-            </>
+            </div>,
+            document.body,
           ) : null}
         </div>
 
