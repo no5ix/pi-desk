@@ -24,7 +24,7 @@
 //
 // Registered with `module.register()` from the runtime entry, and used by the
 // tests that load runtime modules under plain Node.
-import { existsSync, statSync } from "node:fs";
+import { statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 

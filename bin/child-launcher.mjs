@@ -557,7 +557,6 @@ function launchInspectCommand(socket, message, connection, session) {
     TERM: "dumb",
   };
   let bytes = 0;
-  let overCap = false;
   let done = false;
   const child = spawn(validated.bin, validated.argv, {
     cwd: session.workspace,
@@ -581,7 +580,6 @@ function launchInspectCommand(socket, message, connection, session) {
       if (done) return;
       bytes += chunk.length;
       if (bytes > INSPECT_MAX_OUTPUT_BYTES) {
-        overCap = true;
         writeFrame(socket, { type: "error", message: "inspect output exceeded the limit" });
         terminate(child, "SIGKILL");
         return;

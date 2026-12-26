@@ -267,7 +267,6 @@ export function ModelSelector({
   defaultValue,
   onSetDefault,
 }: ModelSelectorProps) {
-  const { t } = useI18n();
   const isMobile = useIsMobile();
   const rootRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);

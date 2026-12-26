@@ -24,7 +24,9 @@
 // answers null, the plan answers `stdio: "inherit"`, and the launcher behaves exactly as before.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const fs = require("node:fs");
+// eslint-disable-next-line @typescript-eslint/no-require-imports
 const { StringDecoder } = require("node:string_decoder");
+// eslint-disable-next-line @typescript-eslint/no-require-imports
 const { createFileSink, formatLogLine } = require("./runtime-log.js");
 
 // The ceiling on the streaming writer's rotation cadence: it checks every

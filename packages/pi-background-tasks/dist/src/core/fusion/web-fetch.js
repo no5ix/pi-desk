@@ -262,7 +262,7 @@ function executeRequest(url, selectedAddress, options, remainingMs) {
     return new Promise((resolve, reject) => {
         let settled = false;
         let requestSocket;
-        let timer;
+        let timer = undefined;
         const settleResolve = (result) => {
             if (settled)
                 return;

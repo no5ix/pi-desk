@@ -36,7 +36,7 @@ test("leaving a session shortens its countdown to the release grace, and a retur
   await mkdir(cwd);
   await writeFile(join(dir, "settings.json"), "{}");
 
-  const runtime = await withRuntimeHost(t, { agentDir: dir });
+  await withRuntimeHost(t, { agentDir: dir });
   const { startRpcSession } = await jiti.import("../../../lib/runtime-client.ts");
   const { getRpcSession, SESSION_IDLE_TIMEOUT_MS, resolveReleaseGraceMs } = await jiti.import("../../../lib/rpc-manager.ts");
   const { POST } = await jiti.import("./[id]/release/route.ts");

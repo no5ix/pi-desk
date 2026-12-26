@@ -165,9 +165,9 @@ export class LazyModule {
     async run(operation) {
         const generation = this.activationGeneration;
         this.assertOpen(generation);
-        const module = await this.load();
+        const loaded = await this.load();
         this.assertOpen(generation);
-        return operation(module);
+        return operation(loaded);
     }
     closedError() {
         const failure = this.closedFailure;

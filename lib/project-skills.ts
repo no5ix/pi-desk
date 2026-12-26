@@ -7,7 +7,6 @@ import {
   isLinkedSkillEntry,
   isSafeSkillName,
   projectSkillTarget,
-  PROJECT_SKILLS_RELATIVE_DIR,
 } from "./skill-roots";
 import { loadSkillsWithInstallInfo } from "./skills-service";
 import { setDisableModelInvocation } from "./skill-frontmatter";

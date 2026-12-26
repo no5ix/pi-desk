@@ -100,7 +100,6 @@ test("a command outside the table never reaches git", async () => {
 });
 
 test("the project folder is validated, and a folder outside the allowed roots yields REPO_NOT_FOUND", async () => {
-  const { root } = fixtureRepo();
   const outside = fs.mkdtempSync(path.join(base, "not-allowed-"));
   git(outside, "init", "--quiet", "--initial-branch=main");
 

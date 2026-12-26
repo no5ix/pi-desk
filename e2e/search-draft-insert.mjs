@@ -20,9 +20,6 @@ function sessionTitles() {
 function searchResults() {
   return page.locator("div.min-h-20 button");
 }
-function attachedThumbs() {
-  return page.locator("[data-image-gallery] img");
-}
 
 /** A 1x1 PNG: what a pasted screenshot is, in the smallest honest form. */
 const PNG = Buffer.from(

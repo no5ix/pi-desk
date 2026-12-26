@@ -2494,7 +2494,7 @@ function TextFileViewer({
       setCompareState(typeof next.patch === "string"
         ? { status: next.identical ? "identical" : "ok" }
         : { status: "failed" });
-    } catch (error) {
+    } catch {
       // A cancelled pair is not a failed pair: the reader moved to another file,
       // another partner, or closed the tab, and saying "the comparison did not
       // load" over that is a refusal about a request the app itself retired.
@@ -3654,7 +3654,6 @@ function TextFileViewer({
    * is the rule, and `contentSourceSeq` is the parent's half of it.
    */
   const contentSource = `${documentId}|${untitled ? "untitled" : "file"}|${contentSourceSeq}|${data?.version ?? ""}|${data?.mtimeMs ?? 0}`;
-  const lines = sourceLines;
   // `displayModes` — the views the header's File Mode menu draws, with the switched-off
   // read view taken out — is computed above `effectiveDisplayMode`, where the mode and
   // its fallback are decided from the same list.

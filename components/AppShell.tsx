@@ -26,12 +26,9 @@ import {
   groupById,
   groupOfTab,
   isSplit,
-  layoutFromPersisted,
-  layoutTabIds,
   moveTab,
   moveTabWithinGroup,
   openInGroup,
-  persistedEditorLayout,
   showTab,
   splitGroup,
   swapTab,
@@ -235,7 +232,8 @@ import {
   writeBufferToServerFile,
 } from "@/lib/save-untitled-file";
 import { joinFilePath } from "@/lib/file-paths";
-import { AppPopoverMenu, type AppPopoverMenuItem } from "./AppPopoverMenu";
+import { type AppPopoverMenuItem } from "./AppPopoverMenu";
+import { FileListProjectMenu } from "./FileListProjectMenu";
 import { DirectoryPicker } from "./DirectoryPicker";
 import { SaveFileNameDialog } from "./SaveFileNameDialog";
 import { useAnchoredMenu } from "@/hooks/useAnchoredMenu";
@@ -245,6 +243,7 @@ import { addSideTab, pruneSideTabs, readSideTabs, SIDE_TABS_KEY, writeSideTabs, 
 import { getLastSettingsSection, type SettingsSection } from "@/lib/settings-navigation";
 import { readJsonOrThrow } from "@/lib/fetch-json";
 import { archivedProjectRootFor, restoreProjectRoot } from "@/lib/archived-projects";
+import { recordRecentExternalFolder } from "@/lib/recent-external-folders";
 import { getProjectDisplayName } from "@/lib/project-display";
 import {
   AGENT_PANEL_EDGE_GUTTER,
@@ -1320,9 +1319,9 @@ export function AppShell() {
    * closing the last file in the left column has never emptied the right one.
    */
   // The identity is stable (an empty dependency list, and every write is a
-  // functional `setEditorLayout`), so the callbacks and effects that already take
-  // `setActiveFileTabId` need no dependency-array change: they cannot capture a
-  // stale one, and the layout is read at the moment of the write.
+  // functional `setEditorLayout`), so listing `setActiveFileTabId` in a hook's
+  // dependencies never re-fires it: the callbacks and effects that take it cannot
+  // capture a stale one, and the layout is read at the moment of the write.
   const setActiveFileTabId = useCallback<ActiveTabSetter>((next) => {
     setEditorLayout((prev) => {
       const active = activeGroup(prev);
@@ -1378,7 +1377,6 @@ export function AppShell() {
   const activeSideTab = visibleSideTabs.find((tab) => `agent:${tab.sessionId}` === activeFileTabId) ?? null;
   // The panel's tab list is built below, once the workspace kind is known: the
   // Git view is a tab of that bar, and a chat has no repository to tab into.
-  const activeArtifactTab = artifactTabs.find((tab) => tab.id === activeFileTabId) ?? null;
   // The panel's own memory — its tabs, shells, file list, Git view, columns, folder
   // and open state — is read at mount and rewritten on every change by
   // `usePanelWorkspace` (hooks/usePanelWorkspace.ts, lib/panel-workspace.ts). The
@@ -1765,7 +1763,7 @@ export function AppShell() {
       if (runningSessionIds.has(session.id) && folderKey(session.cwd) === gitKey) return true;
     }
     return false;
-  }, [gitFolder, runningSessionIds, sessionsWithSelection, bgTasksRunning.projectCounts]);
+  }, [gitFolder, runningSessionIds, sessionsWithSelection, bgTasksRunning]);
   // The Git view is **not** a tab of the bar: it is the strip's button, right after
   // the file list's toggle, and that button wears the count of changed files (the
   // number that decides opening the view). A view that opens from the tab row is
@@ -2806,7 +2804,7 @@ export function AppShell() {
     setGitPanelOpen(false);
     // On mobile the file panel is full-screen; close the drawer so it shows.
     if (isMobile) setSidebarOpen(false);
-  }, [chatFolderCwd, isChatWorkspaceActive, isMobile, panelCwd]);
+  }, [chatFolderCwd, isChatWorkspaceActive, isMobile, panelCwd, setActiveFileTabId]);
 
   const [copiedSessionField, setCopiedSessionField] = useState<SessionCopyField | null>(null);
   const sessionCopyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -2870,7 +2868,7 @@ export function AppShell() {
     // xterm's own helper field. A tab created here has neither yet: its panel mounts after the
     // gesture ended, and its `activate` token is what activates it then.
     if (existing && !focusTerminalComposerFromTouch(existing.id)) focusTerminalInputFromTouch(existing.id);
-  }, [terminalTabs, isMobile]);
+  }, [terminalTabs, isMobile, setActiveFileTabId]);
   // Opening the panel opens the panel, and nothing else: it does not switch the
   // folder the file list, the Git view or a shell is on, it does not create a shell,
   // and it does not touch the conversation. What is shown is what the reader left
@@ -2922,7 +2920,7 @@ export function AppShell() {
     setArtifactTabs((tabs) => upsertArtifactTab(tabs, request, Date.now()));
     setActiveFileTabId(artifactTabId(request.sessionId, request.identifier));
     if (request.reveal !== false) setRightPanelOpen(true);
-  }), [isChatWorkspaceActive, isMobile]);
+  }), [isChatWorkspaceActive, isMobile, setActiveFileTabId]);
 
   const selectedSessionId = selectedSession?.id ?? null;
   // Read by the effect that drops an out-of-family active tab, without re-running
@@ -2993,7 +2991,7 @@ export function AppShell() {
       const remaining = fileTabs.filter((t) => t.id !== tabId);
       return remaining.at(-1)?.id ?? terminalTabs.at(-1)?.id ?? artifactTabs.at(-1)?.id ?? null;
     });
-  }, [fileTabs, terminalTabs, artifactTabs, visibleSideTabs, forgetSaveHandle]);
+  }, [fileTabs, terminalTabs, artifactTabs, visibleSideTabs, forgetSaveHandle, setActiveFileTabId, translate]);
 
   // --- C1: side chats in right-panel tabs ---
   // Restored once from this browser tab, then written back on every change.
@@ -3036,14 +3034,14 @@ export function AppShell() {
   useEffect(() => {
     if (!activeFileTabId?.startsWith("agent:") || activeSideTab) return;
     setActiveFileTabId(panelTabsRef.current.fileTabs.at(-1)?.id ?? panelTabsRef.current.terminalTabs.at(-1)?.id ?? null);
-  }, [activeFileTabId, activeSideTab]);
+  }, [activeFileTabId, activeSideTab, setActiveFileTabId]);
 
   const openSideTab = useCallback((sessionId: string, parentId: string) => {
     setSideTabs((tabs) => addSideTab(tabs, { sessionId, parentId }));
     setActiveFileTabId(`agent:${sessionId}`);
     setRightPanelOpen(true);
     if (isMobile) setSidebarOpen(false);
-  }, [isMobile]);
+  }, [isMobile, setActiveFileTabId]);
 
   // `/side`, the composer's Side chat button, "Ask in side chat" and the Agents panel.
   const handleSideSession = useCallback((session: SessionInfo, prompt: string | null) => {
@@ -3268,7 +3266,6 @@ export function AppShell() {
     if (cwd === projectTrustCwd) setProjectTrust(status);
   }, [projectTrustCwd]);
 
-  const activeFileTab = fileTabs.find((tab) => tab.id === activeFileTabId) ?? null;
   // A narrow panel collapses the tree only while something is being viewed;
   // with nothing open the tree is the panel's whole content. The preference
   // (fileTreeOpen) is untouched, so a wider panel brings the tree back.
@@ -3351,7 +3348,7 @@ export function AppShell() {
     // view away first.
     setGitPanelOpen(false);
     setActiveFileTabId(tabId);
-  }, [handleGitPanelToggle]);
+  }, [handleGitPanelToggle, setActiveFileTabId]);
   const handleClosePanelTab = useCallback((tabId: string) => {
     if (tabId === GIT_PANEL_TAB_ID) {
       setGitPanelOpen(false);
@@ -3846,7 +3843,7 @@ export function AppShell() {
   }, [
     blameTabFile, canRevealInFinder, compareSource, copyTabPath, downloadTabFile, editorLayout,
     handleCloseGroup, handleCloseOtherTabsInGroup, handleClosePanelTab, handleCloseTabsToRight,
-    handleAtMention, handleCompareSelect, handleCompareWith, handleTempCompareAction, isChatWorkspaceActive, revealTabFile, tabPathBase, translate,
+    handleAtMention, handleCompareSelect, handleCompareWith, handleMoveTabToGroup, handleSplitEditor, handleTempCompareAction, isChatWorkspaceActive, revealTabFile, tabPathBase, translate,
   ]);
 
   /** Drag the divider between the two columns. */
@@ -4805,6 +4802,10 @@ function extensionLanguage(filePath: string, current: string | null | undefined)
     try {
       const cwd = await selectProjectDirectoryNative(projectPickerStartCwd, "");
       if (!cwd) return;
+      // The pick is the moment to remember it: the file list's menu keeps the
+      // 30 most recent folders opened from this computer, and the menu decides
+      // which of them are external when it reads (lib/recent-external-folders.ts).
+      recordRecentExternalFolder(cwd);
       adoptProjectFolder(cwd, { newTab: options.newTab === true });
     } catch (error) {
       appNotify.error({ message: translate("files.openProjectFailed", { message: errorMessage(error) }) });
@@ -4824,6 +4825,7 @@ function extensionLanguage(filePath: string, current: string | null | undefined)
     const newTab = webFolder?.newTab === true;
     setWebFolder(null);
     rememberValidatedFolder(picked.cwd);
+    recordRecentExternalFolder(picked.cwd);
     adoptProjectFolder(picked.cwd, { newTab });
   }, [adoptProjectFolder, rememberValidatedFolder, webFolder]);
 
@@ -4912,39 +4914,19 @@ function extensionLanguage(filePath: string, current: string | null | undefined)
    * the tree's own filter switch. The rows replace the project the file list
    * shows, which is what the button is for.
    */
-  const filesProjectMenuItems = useMemo<readonly AppPopoverMenuItem[]>(() => [
-    {
-      id: "open-folder",
-      label: translate("files.openFolderMenu"),
-      icon: <OpenMenuFolderIcon />,
-      onSelect: () => void handleOpenFolderFromComputer({ newTab: !desktopMode }),
-    },
-    { id: "projects", label: "", heading: translate("files.projectsMenu") },
-    ...projectMenuRoots.map((root) => ({
-      id: `project:${root}`,
-      label: getProjectDisplayName(root, projectMenuRoots) ?? getFileName(root) ?? root,
-      // The path is the identity, so it is what the hover says; the label is the
-      // name, and a row that reads `pi-desk` twice is the row that says which.
-      title: root,
-      checked: root === panelCwd,
-      onSelect: () => void handleSelectKnownProject(root),
+  /**
+   * The rows the file list menu's Projects level draws (the new GitViewWorktree
+   * UI, 2026-01, by request): the merged list under the sidebar's display names.
+   * The path is the identity, so it is the row's tip; the name is the label, and
+   * a row that reads `pi-desk` twice is the row that says which.
+   */
+  const filesProjectMenuRows = useMemo(
+    () => projectMenuRoots.map((root) => ({
+      path: root,
+      name: getProjectDisplayName(root, projectMenuRoots) ?? getFileName(root) ?? root,
     })),
-    { id: "tree-sep", label: "", separator: true },
-    {
-      id: "generated",
-      label: translate("files.showGenerated"),
-      checked: fileTreeShowGenerated,
-      onSelect: () => setFileTreeShowGenerated((value) => !value),
-    },
-  ], [
-    desktopMode,
-    fileTreeShowGenerated,
-    handleOpenFolderFromComputer,
-    handleSelectKnownProject,
-    projectMenuRoots,
-    translate,
-    panelCwd,
-  ]);
+    [projectMenuRoots],
+  );
   /**
    * A file menu that asks the Git panel for a file's history. It opens the panel and
    * names the file; the panel consumes the request and clears it, so switching tabs
@@ -6806,15 +6788,19 @@ function extensionLanguage(filePath: string, current: string | null | undefined)
                   </svg>
                 </button>
                 {filesProjectMenu.mounted && filesProjectMenu.pos && (
-                  <AppPopoverMenu
+                  <FileListProjectMenu
                     menuRef={filesProjectMenu.menuRef}
                     pos={filesProjectMenu.pos}
-                    closing={filesProjectMenu.closing}
-                    label={translate("files.openProjectFolderTitle")}
-                    items={filesProjectMenuItems}
                     width={filesProjectMenu.width}
                     maxHeight={filesProjectMenu.maxHeight}
+                    closing={filesProjectMenu.closing}
                     onClose={filesProjectMenu.close}
+                    onOpenFolder={() => void handleOpenFolderFromComputer({ newTab: !desktopMode })}
+                    projectRows={filesProjectMenuRows}
+                    panelCwd={panelCwd}
+                    onPickFolder={(root) => void handleSelectKnownProject(root)}
+                    showGenerated={fileTreeShowGenerated}
+                    onToggleGenerated={() => setFileTreeShowGenerated((value) => !value)}
                   />
                 )}
                 <button

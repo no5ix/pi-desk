@@ -236,11 +236,6 @@ window.__markLog = () => window.__log.length;
  */
 window.__models = [];
 let modelSerial = 0;
-const fullRangeOf = (model, range) =>
-  range.startLineNumber <= 1
-  && range.startColumn <= 1
-  && range.endLineNumber >= model.getLineCount()
-  && range.endColumn >= model.getLineMaxColumn(model.getLineCount());
 
 const patchModel = (model) => {
   if (model.__serial != null) return;

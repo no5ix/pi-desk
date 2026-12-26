@@ -178,9 +178,9 @@ export function runWindowsTaskkill(
     const stdout = new BoundedCapture(maxCaptureBytes);
     const stderr = new BoundedCapture(maxCaptureBytes);
     let settled = false;
-    let timeout: NodeJS.Timeout | undefined;
+    let timeout: NodeJS.Timeout | undefined = undefined;
     let child: WindowsTaskkillChildProcess | undefined;
-    let abortListener: (() => void) | undefined;
+    let abortListener: (() => void) | undefined = undefined;
 
     const settle = (result: TaskkillOutcome): void => {
       if (settled) return;

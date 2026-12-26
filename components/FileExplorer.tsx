@@ -471,7 +471,7 @@ export function TreeNode({
     } finally {
       setLoading(false);
     }
-  }, [loaded, node.fullPath, showHidden, t]);
+  }, [loaded, managedChildren, node.fullPath, showHidden, t]);
 
   // The switch changes what every listing holds: reload an open directory now
   // and a collapsed one when it next opens.

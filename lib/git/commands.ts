@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { resolveExistingPath } from "../paths";
 import { getGitDashboardStore } from "./dashboard-store";
-import { GitCommandError, GIT_NETWORK_TIMEOUT_MS, type GitRunOptions } from "./core/git-executor";
+import { GitCommandError } from "./core/git-executor";
 import { BranchShiftError, BranchShiftErrorCode } from "./errors";
 import { emitGitStateChanged } from "./events";
 import type { GitService } from "./git-service";
@@ -388,10 +388,6 @@ function commitSelections(
   });
 }
 
-function network(): GitRunOptions {
-  return { timeoutMs: GIT_NETWORK_TIMEOUT_MS };
-}
-
 /**
  * Fetch the remotes as the **last step of a mutation**, so the re-read the dispatcher
  * publishes the moment the handler returns is a read of the repository as the remote has it,
@@ -645,7 +641,7 @@ const COMMANDS: Record<string, CommandHandler> = {
       favorites: store.favoritesFor(context.runtime.descriptor.id),
     };
   },
-  async setBranchDashboardPreferences(params, context) {
+  async setBranchDashboardPreferences(params, _context) {
     const store = await getGitDashboardStore();
     return store.updatePreferences({
       showTags: params.showTags !== false,

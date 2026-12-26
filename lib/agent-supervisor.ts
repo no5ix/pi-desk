@@ -2802,16 +2802,6 @@ export function buildEvaluatorContinuation(
 }
 
 /**
- * The gates `deliverPendingContinuation` obeys, asked one turn before it is asked to send.
- *
- * A conversation that is idle and able to take a prompt is about to be sent the evaluator's instruction,
- * and one inside a run is about to have it armed. The delivery check remains the authority for both states.
- */
-function canTakePromptNow(host: SupervisorHost): boolean {
-  return !host.isRunning() && canSend(host);
-}
-
-/**
  * Send the evaluator's own instruction to the worker, at the moment the conversation can take it.
  *
  * The reader can inspect the evaluator's own response for its reasoning; the worker receives only the

@@ -30,7 +30,6 @@ import {
   useGitMenu,
   type GitMenuItem,
   type GitMenuPoint,
-  type GitMenuState,
 } from "../git-ui";
 import {
   gitCommand,
@@ -1246,7 +1245,7 @@ export function BranchSidebar({
       verify: t(AI_REBASE_LEVEL_KEYS.verify),
     });
 
-  const branchMenu = (row: GitBranchRow, anchor: Element): GitMenuItem[] => {
+  const branchMenu = (row: GitBranchRow): GitMenuItem[] => {
     const current = row.info.isCurrent;
     // The remote this row belongs to. The two rows that reach the network name it, in
     // their tooltip and in their command: `git fetch` takes a remote and never a
@@ -1759,7 +1758,7 @@ export function BranchSidebar({
                 onToggleBulk={(checked) => toggleBulk(bulkBranchKey(item.row.name), checked)}
                 onOpen={() => onSelect(identity(item.row as GitBranchRow, (item.row as GitBranchRow).info.fullRef))}
                 onFavorite={() => toggleFavorite("local", item.row.name)}
-                onMenu={(anchor, point) => open(anchor, branchMenu(item.row as GitBranchRow, anchor), point)}
+                onMenu={(anchor, point) => open(anchor, branchMenu(item.row as GitBranchRow), point)}
               />
             ),
           )}
@@ -1802,7 +1801,7 @@ export function BranchSidebar({
                 onToggleBulk={(checked) => toggleBulk(bulkRemoteKey(branchRemoteName((item.row as GitBranchRow).info), item.row.name), checked)}
                 onOpen={() => onSelect(identity(item.row as GitBranchRow, (item.row as GitBranchRow).info.fullRef))}
                 onFavorite={() => toggleFavorite("remote", item.row.name)}
-                onMenu={(anchor, point) => open(anchor, branchMenu(item.row as GitBranchRow, anchor), point)}
+                onMenu={(anchor, point) => open(anchor, branchMenu(item.row as GitBranchRow), point)}
               />
             ),
           )}
@@ -1950,6 +1949,7 @@ function GroupRow({
       className="git-branch-row is-group"
       role="treeitem"
       aria-expanded={!item.collapsed}
+      aria-selected={false}
       tabIndex={0}
       style={{ paddingLeft: 8 + item.depth * 14 }}
       onClick={onToggle}
@@ -1982,7 +1982,6 @@ function BranchRowView({
   located,
   favorite,
   busy,
-  worktreePaths,
   bulkMode,
   bulkChecked,
   bulkSelectable,

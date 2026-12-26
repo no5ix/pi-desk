@@ -12,9 +12,7 @@ import {
   GitErrorLine,
   GitState,
   GitTabs,
-  GitTextInput,
   formatCommitTime,
-  formatFullTime,
 } from "../git-ui";
 
 /**

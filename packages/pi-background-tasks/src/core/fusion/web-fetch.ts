@@ -491,7 +491,7 @@ function executeRequest(
   return new Promise<FetchOneResult>((resolve, reject) => {
     let settled = false;
     let requestSocket: { destroy: () => void } | undefined;
-    let timer: NodeJS.Timeout | undefined;
+    let timer: NodeJS.Timeout | undefined = undefined;
 
     const settleResolve = (result: FetchOneResult): void => {
       if (settled) return;

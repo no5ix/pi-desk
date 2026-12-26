@@ -9,7 +9,6 @@ import { fileURLToPath } from "node:url";
 import { RuntimeTransport } from "../lib/runtime-ipc.ts";
 import { RUNTIME_PROTOCOL_VERSION } from "../lib/runtime-protocol.ts";
 import {
-  endpointPathFor,
   readRuntimeEndpoint,
   runtimeInstanceKey,
   runtimePaths,
@@ -235,15 +234,6 @@ function runtimeEnv(agentDir, projectRoot) {
     PI_RUNTIME_STATE_DIR: join(agentDir, "runtime-state"),
     PI_RUNTIME_SOCKET_DIR: join(agentDir, "runtime-sockets"),
   };
-}
-
-async function waitFor(predicate, timeoutMs) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (predicate()) return true;
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
-  return false;
 }
 
 /** A `/rpc` call over the raw transport, with the protocol header the caller names. */

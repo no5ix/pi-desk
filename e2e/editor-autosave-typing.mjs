@@ -134,7 +134,6 @@ await page.evaluate(() => window.__installProbe());
 await page.waitForTimeout(500);
 
 const model = (key) => page.evaluate((k) => window.__model(k), key);
-const caret = (key) => page.evaluate((k) => window.__caret(k), key);
 const log = (key) => page.evaluate((k) => window.__log.filter((entry) => entry.key === k).slice(), key);
 const writes = () => page.evaluate(() => window.__writes.slice());
 /** Writes the server refused because the disk had moved. */
@@ -148,7 +147,6 @@ const setDelays = (put, get) => page.evaluate(([p, g]) => {
 }, [put, get]);
 const setAutoSave = (on) => page.evaluate((value) => window.__setAutoSave(value), on);
 const mounts = () => page.evaluate(() => window.__mounts.slice());
-const replacedTree = () => page.evaluate(() => window.__replacedTree());
 const failReads = (count, mode) => page.evaluate(([n, m]) => {
   window.__failNextReads = n;
   window.__failRead = m;

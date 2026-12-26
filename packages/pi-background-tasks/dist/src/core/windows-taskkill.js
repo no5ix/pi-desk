@@ -115,9 +115,9 @@ export function runWindowsTaskkill(pid, phase, options = {}) {
         const stdout = new BoundedCapture(maxCaptureBytes);
         const stderr = new BoundedCapture(maxCaptureBytes);
         let settled = false;
-        let timeout;
+        let timeout = undefined;
         let child;
-        let abortListener;
+        let abortListener = undefined;
         const settle = (result) => {
             if (settled)
                 return;

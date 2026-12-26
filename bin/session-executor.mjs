@@ -43,13 +43,12 @@
  *    still running under.
  */
 
-import { chmodSync, closeSync, existsSync, readFileSync, unlinkSync } from "node:fs";
+import { chmodSync, closeSync, readFileSync, unlinkSync } from "node:fs";
 import { createServer } from "node:net";
 import { timingSafeEqual } from "node:crypto";
 import {
   createFrameReader,
   encodeFrame,
-  isSafeSessionId,
   validateToolRequest,
   SESSION_TOOLS,
 } from "../lib/sandbox/session-protocol.mjs";

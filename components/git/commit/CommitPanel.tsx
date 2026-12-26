@@ -221,7 +221,7 @@ function CommitTab({
     return () => clearTimeout(fold);
   }, [showRecent, recentMounted]);
 
-  const files = changes.data ?? [];
+  const files = useMemo(() => changes.data ?? [], [changes.data]);
   const groups = useMemo(() => {
     const staged = files.filter((file) => file.staged);
     const conflicted = files.filter((file) => file.status === "conflicted");
@@ -493,6 +493,7 @@ function CommitTab({
                     key={`${file.staged ? "s" : "w"}:${file.path}`}
                     className="git-change-row"
                     role="treeitem"
+                    aria-selected={false}
                     tabIndex={0}
                     onDoubleClick={() => onOpenFileDiff({ label: file.path, filePath: file.path, staged: file.staged })}
                     onContextMenu={(event) => {
@@ -563,6 +564,7 @@ function CommitTab({
                     key={`${index}-${entry.slice(0, 12)}`}
                     type="button"
                     role="option"
+                    aria-selected={false}
                     className="git-recent-row"
                     onClick={() => {
                       setMessage(entry);

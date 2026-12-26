@@ -3,15 +3,14 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useI18n } from "@/hooks/useI18n";
-import type { CommitNode, GraphData, GraphLayoutResult } from "@/lib/git/types";
-import { gitCommand, useGitActive, useGitMutation, useGitQuery, useGitStatusNotice, type GitTarget } from "../git-api";
+import type { CommitNode, GraphData } from "@/lib/git/types";
+import { gitCommand, useGitActive, useGitMutation, useGitStatusNotice, type GitTarget } from "../git-api";
 import { gitOperationErrorSummary } from "@/lib/git/operation-labels";
 import {
   GitIconButton,
   GitRefreshIcon,
   GitRowMenuButton,
   GitState,
-  GitTabs,
   formatFullTime,
   formatLogDate,
   formatLogDateCompact,
@@ -800,6 +799,12 @@ export function LogPanel({
     return Math.min(needed, GRAPH_MAX_WIDTH, budget);
   }, [lanes, panelWidth]);
 
+  // TanStack Virtual is on React Compiler's known-incompatible list: `useVirtualizer()` returns
+  // methods that cannot be memoized safely, so the compiler skips memoizing this component
+  // (the notice React's own docs tell an app to acknowledge). The panel is correct under React's
+  // ordinary memo model, and this is the one place the library enters — so the notice is
+  // silenced here, at the call, not across the file.
+  // eslint-disable-next-line react-hooks/incompatible-library
   const virtualizer = useVirtualizer({
     count: commits.length,
     getScrollElement: () => scrollRef.current,

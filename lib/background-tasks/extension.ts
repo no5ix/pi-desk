@@ -10,7 +10,7 @@
  * never hard-coded to a private compiled module.
  */
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { spawn as nodeSpawn } from "node:child_process";
 import { createRequire } from "node:module";
 import { basename, dirname, extname, isAbsolute, join, resolve } from "node:path";
@@ -48,14 +48,6 @@ interface PackageManifest {
 export interface InstalledBackgroundTasksPackage {
   root: string;
   scope: "user" | "project";
-}
-
-function readPackageManifest(packageRoot: string): PackageManifest | undefined {
-  try {
-    return JSON.parse(readFileSync(join(packageRoot, "package.json"), "utf8")) as PackageManifest;
-  } catch {
-    return undefined;
-  }
 }
 
 /**

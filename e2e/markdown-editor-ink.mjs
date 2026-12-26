@@ -1,4 +1,3 @@
-import assert from "node:assert/strict";
 import { build } from "esbuild";
 import { mkdir, readFile } from "node:fs/promises";
 import { createServer } from "node:http";

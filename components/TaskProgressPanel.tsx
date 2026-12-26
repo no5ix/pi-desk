@@ -501,7 +501,7 @@ function TaskProgressPanelBase({
   const progress = displayedPlan ? taskPlanProgress(displayedPlan) : null;
   const blockedCount = displayedPlan?.tasks.filter((task) => task.status === "blocked").length ?? 0;
   const currentStep = activeIndex >= 0 ? (displayedPlan?.tasks[activeIndex]?.title ?? "").trim() : "";
-  const save = (_next: TaskPlan) => {
+  const save = () => {
     // The editor is disabled; retain a harmless close handler for its unreachable markup.
     setEditing(false);
   };
@@ -647,7 +647,7 @@ function TaskProgressPanelBase({
               aria-label="Save plan"
               title="Save plan"
               disabled={!canSaveDraft}
-              onClick={() => draft && save(draft)}
+              onClick={() => draft && save()}
             >
               <CheckIcon />
             </button>

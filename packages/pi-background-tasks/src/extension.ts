@@ -1,6 +1,5 @@
 import { randomBytes } from 'node:crypto';
 import { realpathSync } from 'node:fs';
-import { join } from 'node:path';
 import type {
   ExtensionAPI,
   ExtensionCommandContext,

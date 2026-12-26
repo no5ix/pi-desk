@@ -58,7 +58,6 @@ import {
   fingerprint,
   parseGlobField,
   replaceMatches,
-  type FileMatches,
   type FileFilter,
 } from "@/lib/text-search";
 import type { FileMatchRow, ReplaceResponse, SearchResponse } from "@/lib/workspace-search";

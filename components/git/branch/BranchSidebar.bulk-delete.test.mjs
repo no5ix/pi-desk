@@ -413,7 +413,7 @@ test("the bottom status row carries the whole batch", () => {
     "the tree hands the sentence to the panel, it paints no status row of its own");
 
   // 3. The panel renders it in the row that is already a live region.
-  const status = slice(panel, '<div className="git-panel-status" role="status">', "{dialog?.kind === \"blame\"", "the status row");
+  slice(panel, '<div className="git-panel-status" role="status">', "{dialog?.kind === \"blame\"", "the status row");
   assert.match(panel, /return <span className="git-status-item git-status-dim">\{message\.text\}<\/span>;/,
     "the batch's dim news is still in the status row, announced as it changes");
   assert.match(panel, /onStatusNotice=\{setBranchNotice\}/, "fed by the branch tree");

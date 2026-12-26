@@ -197,12 +197,12 @@ export class LazyModule<T> {
    * Load once, then invoke this caller's operation independently after the
    * final generation check. Only module loading is shared between callers.
    */
-  async run<R>(operation: (module: T) => R | Promise<R>): Promise<R> {
+  async run<R>(operation: (loaded: T) => R | Promise<R>): Promise<R> {
     const generation = this.activationGeneration;
     this.assertOpen(generation);
-    const module = await this.load();
+    const loaded = await this.load();
     this.assertOpen(generation);
-    return operation(module);
+    return operation(loaded);
   }
 
   private closedError(): Error {

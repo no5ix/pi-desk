@@ -77,6 +77,7 @@ export function useMenuPlacement(
     pinToTop?: boolean;
   } = {},
 ): { top: number; left: number; maxHeight: number; settled: boolean } | null {
+  const { boundary, growing, horizontalBounds, pinToTop, side } = options;
   const [position, setPosition] = useState<{ top: number; left: number; maxHeight: number; settled: boolean } | null>(null);
   const sideRef = useRef<MenuSide | null>(null);
   const firstRef = useRef(true);
@@ -100,23 +101,23 @@ export function useMenuPlacement(
       const measuredWidth = element.offsetWidth;
       const measuredHeight = element.offsetHeight;
       const box = visibleViewportBox();
-      const topLimit = options.boundary?.(element) ?? 0;
+      const topLimit = boundary?.(element) ?? 0;
       // The cap floor is in force while the menu is *born* and while it is
       // `growing` (a list a fetch has not filled): the panel is placed for the
       // height its content settles at, so the frame the user first sees is the
       // frame the content lands in. Once the content is final, the measured
       // height rules, and a short list sits against its anchor.
-      const capFloor = firstRef.current || options.growing
+      const capFloor = firstRef.current || growing
         ? menuExpectedHeight(box.height, MENU_MAX_HEIGHT_PX)
         : 0;
       // Is this pass placed for a height the content has not earned yet (born, or a list in flight)?
-      const provisional = firstRef.current || options.growing;
+      const provisional = firstRef.current || growing;
       const height = Math.max(measuredHeight, capFloor);
       const next = placeMenuWithinViewport(
         anchor,
         { width: measuredWidth, height },
         box,
-        { side: sideRef.current ?? options.side, topLimit, pinToTop: options.pinToTop },
+        { side: sideRef.current ?? side, topLimit, pinToTop },
       );
       // The room the panel has on the side it chose. Written into its `max-height`, this is
       // what keeps a long list inside the visible box: a panel placed for 420px in a phone's
@@ -124,7 +125,7 @@ export function useMenuPlacement(
       const room = menuRoomOnSide(anchor, next.side, box, { topLimit });
       // Side to side, the surface the menu belongs to wins over the window. A panel wider than
       // the box starts at its left edge and its owner's `max-width` is what keeps it inside.
-      const bounds = options.horizontalBounds?.(element) ?? null;
+      const bounds = horizontalBounds?.(element) ?? null;
       const left = bounds && measuredWidth > 0
         ? Math.min(Math.max(next.left, bounds.left), Math.max(bounds.left, bounds.right - measuredWidth))
         : next.left;
@@ -159,7 +160,7 @@ export function useMenuPlacement(
       visual?.removeEventListener("resize", place);
       visual?.removeEventListener("scroll", place);
     };
-  }, [anchor, menuRef, options.growing, options.boundary, options.horizontalBounds, options.side, options.pinToTop]);
+  }, [anchor, menuRef, growing, boundary, horizontalBounds, side, pinToTop]);
 
   return position;
 }

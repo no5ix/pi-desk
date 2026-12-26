@@ -1,4 +1,4 @@
-import { ModelRuntime, getAgentDir } from "@earendil-works/pi-coding-agent"; 
+import { ModelRuntime } from "@earendil-works/pi-coding-agent"; 
 import type { ProviderUsageId } from "./provider-usage-ids";
 import { isRecord } from "./is-record.ts";
 

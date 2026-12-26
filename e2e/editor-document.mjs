@@ -347,7 +347,6 @@ await page.waitForFunction(() => !/; {2}\n/.test(window.__editor.getValue()), nu
 // A document's place: scroll it away from the top, tear the editor down, put it
 // back. The reader is where they left off — the panel unmounts this component when
 // the tab changes, and the position lives outside it (lib/editor/view-state.ts).
-const visibleRows = () => [...document.querySelectorAll(".view-line")].map((line) => (line.textContent ?? "").replace(/\u00a0/g, " "));
 const rowNumber = (text) => {
   const found = /(?:section|statement)(\d+)/.exec(text);
   return found ? Number(found[1]) : null;

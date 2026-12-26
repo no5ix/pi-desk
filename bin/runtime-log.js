@@ -1,7 +1,10 @@
 "use strict";
 
+// eslint-disable-next-line @typescript-eslint/no-require-imports
 const fs = require("node:fs");
+// eslint-disable-next-line @typescript-eslint/no-require-imports
 const path = require("node:path");
+// eslint-disable-next-line @typescript-eslint/no-require-imports
 const { StringDecoder } = require("node:string_decoder");
 
 const COLORS = { DEBUG: "\u001b[90m", INFO: "\u001b[37m", WARN: "\u001b[33m", ERROR: "\u001b[31m", FATAL: "\u001b[91m" };

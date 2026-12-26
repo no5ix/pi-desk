@@ -12,7 +12,7 @@ import type {
   SkillUpdateResult,
   ProjectTrustStatus,
 } from "@/lib/api-types";
-import { displayPathWithin, shortenPath } from "@/lib/display-path";
+import { shortenPath } from "@/lib/display-path";
 import { parseFrontmatter } from "@/lib/frontmatter";
 import {
   getLastSettingsSelection,
@@ -847,7 +847,7 @@ export function SkillsConfig({
     } finally {
       setProjectBusy(null);
     }
-  }, [cwd, loadSkills, t]);
+  }, [cwd, loadSkills]);
 
   /** The "This project" row for one skill: its state here, and the two files' winner. */
   const projectSkillControl = useCallback((skill: Skill): ProjectSkillControl => {
