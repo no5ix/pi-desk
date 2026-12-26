@@ -324,6 +324,9 @@ export function FileListProjectMenu({
             onToggleGenerated();
           }}
         >
+          <span className="composer-plus-row-icon" aria-hidden="true">
+            <svg {...ICON}><path d="M3 12s3.2-6 9-6 9 6 9 6-3.2 6-9 6-9-6-9-6Z" /><circle cx="12" cy="12" r="2.5" /></svg>
+          </span>
           <span className="git-repo-row-name">{t("files.showGenerated")}</span>
           {showGenerated ? (
             <span className="git-repo-row-branch" aria-hidden="true">
@@ -356,6 +359,9 @@ export function FileListProjectMenu({
               title={path}
               onClick={() => pick(path)}
             >
+              <span className="composer-plus-row-icon" aria-hidden="true">
+                <svg {...ICON}><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" /></svg>
+              </span>
               <span className="git-repo-row-name">{getFileName(path) || path}</span>
               <span className="git-repo-row-parent">{path}</span>
             </button>
@@ -423,9 +429,11 @@ export function FileListProjectMenu({
               title={repo.rootPath}
               onClick={() => pick(repo.rootPath)}
             >
+              <span className="composer-plus-row-icon" aria-hidden="true">
+                {repo.isWorktree ? <WorktreeIcon size={16} /> : <ProjectFolderIcon size={16} />}
+              </span>
               <span className="git-repo-row-name">{repo.label}</span>
               <span className="git-repo-row-branch">
-                {repo.isWorktree ? <WorktreeIcon size={12} /> : null}
                 {repo.branch ?? t("git.detached")}
               </span>
             </button>
