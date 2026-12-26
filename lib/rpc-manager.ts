@@ -6479,7 +6479,7 @@ async function requestSentinelPermission(
         },
       );
     } catch (error) {
-      try { judge.inner.setSessionName("Sentinel · Error"); } catch {}
+      try { judge.inner.setSessionName("Sentinel"); } catch {}
       invalidateSessionListCache();
       const detail = error instanceof Error ? error.message : String(error);
       return {
