@@ -304,6 +304,27 @@ export function withBackgroundTasksDedupe(
  * extension path, and the dedupe. `eventBus` is supplied by the caller — the same instance is
  * the panel's only way to the extension.
  */
+export function backgroundTasksLoadPlan(
+  source: BackgroundTasksExtensionSource,
+  options: {
+    strictSandboxRequired: boolean;
+    sessionSandboxAvailable: boolean;
+    sessionExecutorReady: boolean;
+  },
+): {
+  available: boolean;
+  sandboxUnavailable: boolean;
+  loadPath: string | null;
+} {
+  const sandboxUnavailable = options.strictSandboxRequired
+    && (!options.sessionSandboxAvailable || !options.sessionExecutorReady);
+  const available = Boolean(source.entryPath) && !sandboxUnavailable;
+  // A strict session with a Seatbelt executor must use the inline, capability-
+  // bound activation. Never load the ordinary path-based host-spawn extension.
+  const loadPath = available && !options.sessionSandboxAvailable ? source.entryPath : null;
+  return { available, sandboxUnavailable, loadPath };
+}
+
 export function backgroundTasksLoaderOptions(
   source: BackgroundTasksExtensionSource,
 ): { additionalExtensionPaths?: string[]; extensionsOverride?: (base: LoadExtensionsResult) => LoadExtensionsResult } {
