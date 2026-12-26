@@ -494,7 +494,7 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
   const composerBandPendingDeltaRef = useRef(0);
 
   const {
-    loading, error, messages, activeToolResults, entryIds, historyCursor, hasEarlierMessages, streamingStore,
+    loading, error, messages, activeToolResults, entryIds, historyCursor, hasEarlierMessages, historyAfterCursor, hasLaterMessages, loadNewerMessages, streamingStore,
     agentRunning, bashRunning, pendingBash, modelNames, modelList, modelError, modelScopeWarnings, modelThinkingLevels, modelThinkingLevelMaps, toolPreset, thinkingLevel,
     retryInfo, contextUsage, forkingEntryId, summarizationRetry, automation, handleSetAutomation,
     isCompacting, compactError, compactNotice, compactResult, displayModel: displayModelValue, modelSwitching, sessionStats,
@@ -955,6 +955,7 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
   const [olderSettleSeq, setOlderSettleSeq] = useState(0);
   // The row's own "loading…" news, so a click on the sentinel is answered on screen.
   const [loadingOlder, setLoadingOlder] = useState(false);
+  const [loadingNewer, setLoadingNewer] = useState(false);
   const restoreStartedRef = useRef(false);
   const pendingScrollRestoreRef = useRef(pendingScrollRestore);
   pendingScrollRestoreRef.current = pendingScrollRestore;
@@ -1443,6 +1444,16 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
     lastAskCursorRef.current = null;
     if (historyCursor === asked) noProgressRef.current += 1;
   }, [historyCursor, olderSettleSeq]);
+
+  const loadNewerPage = useCallback(async () => {
+    if (!hasLaterMessages || !historyAfterCursor || loadingNewer || sessionBusy) return;
+    setLoadingNewer(true);
+    try {
+      await loadNewerMessages({ tail: 200 });
+    } finally {
+      setLoadingNewer(false);
+    }
+  }, [hasLaterMessages, historyAfterCursor, loadingNewer, loadNewerMessages, sessionBusy]);
 
   // IntersectionObserver on the sentinel div at the top of the message list. The
   // sentinel is state, so the observer is pointed at the element that is on screen,
@@ -3000,6 +3011,23 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
               onArtifactInsert={artifactInsert}
               streamLayoutRef={promptAnchorUpdateRef}
             />
+
+            {hasLaterMessages && (
+              <div
+                className="chat-load-earlier py-3 text-center text-xs text-text-muted"
+                role="button"
+                tabIndex={0}
+                aria-busy={loadingNewer ? "true" : undefined}
+                onClick={() => void loadNewerPage()}
+                onKeyDown={(event) => {
+                  if (event.key !== "Enter" && event.key !== " ") return;
+                  event.preventDefault();
+                  void loadNewerPage();
+                }}
+              >
+                {loadingNewer ? t("chat.loadingEarlier") : "Load newer messages"}
+              </div>
+            )}
 
             {agentRunning && !hasStreamingContent && (agentPhase || isCompacting) && (
               <div className={`break-words py-2 text-[13px] text-text-muted${runStall ? " chat-phase-stalled" : ""}`}>
