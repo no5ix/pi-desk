@@ -50,8 +50,8 @@ test("the composer's project chip is only on a new-session composer", async () =
   // second, inert chip under its composer is noise.
   const input = await readFile(new URL("./ChatInput.tsx", import.meta.url), "utf8");
   const chat = await readFile(new URL("./ChatWindow.tsx", import.meta.url), "utf8");
-  assert.match(chat, /showProjectChip=\{!chatOnly && isNew\}/, "only a new session asks for the chip");
-  assert.match(input, /\{showProjectChip && projectLabel && \(\s*<ComposerProjectChip/, "the chip is gated on it");
+  assert.match(chat, /showProjectChip: !chatOnly && isNew,/, "only a new session asks for the chip");
+  assert.match(input, /\{pickersIdle && showProjectChip && projectLabel && \(\s*<ComposerProjectChip/, "the chip is gated on it");
   assert.match(input, /showProjectChip\?: boolean;/, "the composer spells the prop out");
 });
 
@@ -62,25 +62,25 @@ test("the branch chip opens on the side the loaded list fits on", async () => {
   const menu = await readFile(new URL("./ProjectContextMenu.tsx", import.meta.url), "utf8");
   const placement = await readFile(new URL("../lib/menu-placement.ts", import.meta.url), "utf8");
   const hook = await readFile(new URL("../hooks/useMenuPlacement.ts", import.meta.url), "utf8");
-  assert.match(chip, /placeMenuWithinViewport\(\s*\{ top: rect\.top, bottom: rect\.bottom, right: rect\.right \},\s*\{ width: MENU_WIDTH, height: menuExpectedHeightForViewport\(\) \}/,
+  assert.match(chip, /placeMenuWithinViewport\(\s*\{ top: rect\.top, bottom: rect\.bottom, right: rect\.right \},\s*\{ width, height: height > 0 \? height : menuExpectedHeightForViewport\(\) \},/,
     "placement is computed from the size the menu ends up at");
   assert.ok(!chip.includes("pos: { top: rect.bottom + 4"), "no below-placement left to be corrected after paint");
   // One cap, read by all three: the chip's estimate, the hook's first placement,
   // and the panel's own max-height. Estimating a number the panel cannot reach
   // (560 against its 420 cap) put the panel's top where no content lives, and the
   // measured placement moved the visible panel when the list landed.
-  assert.match(chip, /menuExpectedHeight\(window\.innerHeight\)/);
-  assert.match(hook, /const capFloor = firstRef\.current \|\| options\.growing\s*\?\s*menuExpectedHeight\(window\.innerHeight, MENU_MAX_HEIGHT_PX\)/,
+  assert.match(chip, /menuExpectedHeight\(visibleViewportBox\(\)\.height\)/);
+  assert.match(hook, /const capFloor = firstRef\.current \|\| options\.growing\s*\?\s*menuExpectedHeight\(box\.height, MENU_MAX_HEIGHT_PX\)/,
     "the placement is bought for the settled height while the menu is born and while its list is in flight, not for the shape it is born at");
-  assert.match(menu, /useMenuPlacement\(anchor, menuRef, \{ growing: loadingShape \}\)/,
+  assert.match(menu, /useMenuPlacement\(anchor, menuRef, \{[\s\S]*?growing: loadingShape,/, 
     "the panel tells the hook its list is in flight: live in the app, the skeleton frame sat 343px from where the list landed");
   assert.match(hook, /sideRef\.current = next\.side;/, "the side is remembered: a growing list grows the far edge, it does not flip the panel");
-  assert.match(menu, /maxHeight: MENU_MAX_HEIGHT_CSS/, "the panel carries the same cap placement starts from");
+  assert.match(menu, /: MENU_MAX_HEIGHT_CSS,/, "the panel carries the same cap placement starts from");
   // The list's shape is not painted on open: a fetch that lands in tens of
   // milliseconds must not show a shape the list then resizes.
   assert.match(menu, /const BRANCH_SKELETON_ROWS = 8;/);
   assert.match(menu, /\{!loaded && showLoadingShape && \(\s*<div className="sidebar-project-context-menu-branch-skeletons"/);
-  assert.match(menu, /const hiddenPanel = loadingShape && !showLoadingShape;/);
+  assert.match(menu, /const hiddenPanel = \(loadingShape && !showLoadingShape\)/);
   // A closing menu never shows the skeleton: it animates the rows it was showing.
   assert.match(menu, /data-loading=\{hiddenPanel && !closing \? "true" : undefined\}/);
   assert.ok(placement.includes("export const MENU_MAX_HEIGHT_PX = 420;"), "one constant");

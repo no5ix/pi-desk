@@ -347,7 +347,7 @@ const FORK_FEATURES = [
   {
     name: "app info and desktop preferences live in General settings",
     file: "components/SettingsPanel.tsx",
-    markers: ["AppUpdatesSection", "DesktopAppSection", "settings-general-intro"],
+    markers: ["AppUpdatesSection", "DesktopAppSection", "settings-general-columns"],
   },
   {
     name: "FileViewer toolbar",

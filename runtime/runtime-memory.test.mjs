@@ -23,8 +23,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { createJiti } from "jiti";
+
 import { RuntimeTransport } from "../lib/runtime-ipc.ts";
-import { RuntimeHost } from "./host.ts";
+// host.ts reaches rpc-manager through extensionless imports, which only the
+// runtime's resolve hook (or jiti) resolves: load it the way host-harness does.
+const { RuntimeHost } = await createJiti(import.meta.url, { interopDefault: true }).import("./host.ts");
 import { RUNTIME_METHODS, RUNTIME_PROTOCOL_VERSION } from "../lib/runtime-protocol.ts";
 import { readRuntimeEndpoint, runtimeInstanceKey } from "../lib/runtime-endpoint.ts";
 import {

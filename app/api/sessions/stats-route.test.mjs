@@ -12,7 +12,7 @@ const jiti = createJiti(import.meta.url, {
 });
 const { POST: sessionStatsRoute } = await jiti.import("./stats/route.ts");
 const { MAX_SESSION_STATS_IDS } = await jiti.import("../../../lib/session-stats.ts");
-const { invalidateSessionListCache, invalidateSessionPathCache } = await jiti.import("../../../lib/session-reader.ts");
+const { getSessionSettings, invalidateSessionListCache, invalidateSessionPathCache } = await jiti.import("../../../lib/session-reader.ts");
 const { SessionManager } = await jiti.import("@earendil-works/pi-coding-agent");
 
 const JSON_HEADERS = { host: "localhost", "Content-Type": "application/json" };
@@ -134,7 +134,48 @@ test("reads a live manager's selected branch and refreshes settings when only it
     { type: "thinking_level_change", id: "other-level", parentId: "other", timestamp: at(3), thinkingLevel: "high" },
   ]);
   const manager = SessionManager.open(path);
-  globalThis.__piSessions.set("stats-branches", { isAlive: () => true, inner: { sessionManager: manager } });
+  // The route reads live stats through the runtime: a mirror for getRpcSession
+  // and a session.view handler that summarises the fixture manager as the
+  // runtime's would, so a leaf move (no new entry) is what the stats follow.
+  const previousClient = globalThis.__piWebRuntimeClient;
+  const previousHandler = globalThis.__piRuntimeRequestHandler;
+  const client = previousClient && !previousClient.closed ? previousClient : {
+    closed: false,
+    status: { state: "idle", runtimeId: null, pid: null, protocol: null, transport: null, startedAt: null, seq: 0, reconnects: 0, lastError: null, lastStateChangedAt: Date.now(), connectedAt: null, runtime: null },
+    sessions: new Map(), running: new Set(), awaitingInput: new Set(), completionSuppressed: new Set(),
+    subagentsActive: [], sessionInfos: [], sessionInfosAt: 0, bgRunning: { sessions: {} },
+    runningListeners: new Set(), statusListeners: new Set(), bgRunningListeners: new Set(),
+    transport: null, endpoint: null, connecting: null, streamRelease: null, reconnectTimer: null,
+    reconnects: 0, reconnectDelay: 1000, liveSessionEpoch: 0, liveSessionIds: new Set(), liveSessionListeners: new Set(),
+  };
+  globalThis.__piWebRuntimeClient = client;
+  client.sessions.set("stats-branches", {
+    sessionId: "stats-branches", sessionFile: path, cwd: "/work/alpha", alive: true, running: false,
+    awaitingInput: false, isStreaming: false, streamingMessage: undefined, leaf: null,
+    seqAtSubscribe: null, buffer: [], bufferDropped: 0, listeners: new Set(), gapListeners: new Set(), streamCount: 0,
+  });
+  globalThis.__piRuntimeRequestHandler = async (method, params) => {
+    if (method === "session.view" && params.sessionId === "stats-branches") {
+      const entries = manager.getEntries();
+      return {
+        mode: "stats", sessionId: "stats-branches", sessionFile: path, cwd: "/work/alpha",
+        leafId: manager.getLeafId(), entryCount: entries.length,
+        latestEntryId: entries.at(-1)?.id ?? null,
+        summary: {
+          tokens: {}, cost: {}, toolCalls: {}, totalActiveMs: 0,
+          ...getSessionSettings(entries, manager.getLeafId()),
+        },
+      };
+    }
+    throw new Error(`unexpected runtime method ${method}`);
+  };
+  t.after(() => {
+    client.sessions.delete("stats-branches");
+    if (previousClient === undefined) delete globalThis.__piWebRuntimeClient;
+    else globalThis.__piWebRuntimeClient = previousClient;
+    if (previousHandler === undefined) delete globalThis.__piRuntimeRequestHandler;
+    else globalThis.__piRuntimeRequestHandler = previousHandler;
+  });
   const read = async () => (await (await post({ ids: ["stats-branches"] })).json()).stats["stats-branches"];
   assert.deepEqual((await read()).model, { provider: "other-provider", modelId: "other-model" });
   assert.equal((await read()).thinkingLevel, "high");

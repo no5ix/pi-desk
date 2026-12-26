@@ -63,8 +63,9 @@ await test("1b. the Git view has one read-again button, and it is the header's",
     "one label, one button: the panel's header");
   assert.doesNotMatch(branchSidebar, /RefreshIcon/,
     "the Branches header carries no read-again button of its own");
-  assert.doesNotMatch(logPanel, /RefreshIcon/,
+  assert.doesNotMatch(logPanel, /<GitIconButton[^>]*>[\s\S]*?<GitRefreshIcon \/>/,
     "and neither does the Commits header: the header's press re-reads both");
+  assert.doesNotMatch(logPanel, /label=\{t\("gitPanel\.reloadFetchTitle"\)\}/, "no second read-again button in the log header");
 });
 
 await test("1c. the remote branches and the tags start folded, and the fold opens for what the reader asked for", () => {

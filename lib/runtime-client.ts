@@ -1340,11 +1340,23 @@ export async function getRuntimeSessionState(
 }
 
 export async function hasBusyRpcSessionForCwd(cwd: string): Promise<boolean> {
-  return requestRuntime("sessions.hasBusyForCwd", { cwd });
+  try {
+    return await requestRuntime("sessions.hasBusyForCwd", { cwd });
+  } catch (error) {
+    // No runtime means no session can be running; other failures still refuse.
+    if (error instanceof RuntimeClientError && error.code === "runtime_unavailable") return false;
+    throw error;
+  }
 }
 
 export async function destroyRpcSessionsForCwd(cwd: string): Promise<number> {
-  return requestRuntime("sessions.destroyForCwd", { cwd });
+  try {
+    return await requestRuntime("sessions.destroyForCwd", { cwd });
+  } catch (error) {
+    // No runtime means no sessions to destroy; other failures still surface.
+    if (error instanceof RuntimeClientError && error.code === "runtime_unavailable") return 0;
+    throw error;
+  }
 }
 
 export async function getQueuedComposerMessages(sessionId: string): Promise<ComposerQueueSnapshot & { pending: PendingComposerMessage[] }> {

@@ -28,17 +28,52 @@ function flushedSession(name) {
 }
 
 function register(manager) {
+  // The route reads the live session through the runtime now: a mirror for
+  // getRpcSession, and a handler for session.rename / session.view that acts
+  // on the fixture manager the way the runtime's manager would.
   const id = manager.getSessionId();
-  const wrapper = {
-    sessionFile: manager.getSessionFile(),
-    isAlive: () => true,
-    isRunning: () => false,
-    evictIfDiskAhead: () => false,
-    inner: { sessionManager: manager, setSessionName: (name) => manager.appendSessionInfo(name) },
+  const previousClient = globalThis.__piWebRuntimeClient;
+  const previousHandler = globalThis.__piRuntimeRequestHandler;
+  const client = previousClient && !previousClient.closed ? previousClient : {
+    closed: false,
+    status: { state: "idle", runtimeId: null, pid: null, protocol: null, transport: null, startedAt: null, seq: 0, reconnects: 0, lastError: null, lastStateChangedAt: Date.now(), connectedAt: null, runtime: null },
+    sessions: new Map(), running: new Set(), awaitingInput: new Set(), completionSuppressed: new Set(),
+    subagentsActive: [], sessionInfos: [], sessionInfosAt: 0, bgRunning: { sessions: {} },
+    runningListeners: new Set(), statusListeners: new Set(), bgRunningListeners: new Set(),
+    transport: null, endpoint: null, connecting: null, streamRelease: null, reconnectTimer: null,
+    reconnects: 0, reconnectDelay: 1000, liveSessionEpoch: 0, liveSessionIds: new Set(), liveSessionListeners: new Set(),
   };
-  globalThis.__piSessions ??= new Map();
-  globalThis.__piSessions.set(id, wrapper);
-  after(() => globalThis.__piSessions.delete(id));
+  globalThis.__piWebRuntimeClient = client;
+  client.sessions.set(id, {
+    sessionId: id, sessionFile: manager.getSessionFile(), cwd: home, alive: true, running: false,
+    awaitingInput: false, isStreaming: false, streamingMessage: undefined, leaf: null,
+    seqAtSubscribe: null, buffer: [], bufferDropped: 0, listeners: new Set(), gapListeners: new Set(), streamCount: 0,
+  });
+  globalThis.__piRuntimeRequestHandler = async (method, params) => {
+    if (method === "session.rename" && params.sessionId === id) {
+      manager.appendSessionInfo(String(params.name));
+      return true;
+    }
+    if (method === "session.view" && params.sessionId === id) {
+      const entries = manager.getEntries();
+      return {
+        mode: "detail", sessionId: id, sessionFile: manager.getSessionFile(), cwd: home,
+        leafId: manager.getLeafId(), entryCount: entries.length,
+        latestEntryId: entries.at(-1)?.id ?? null,
+        context: { messages: [] }, tree: [], treeEntries: [], stats: {}, totalActiveMs: 0,
+        sessionName: manager.getSessionName() ?? null, firstUserMessage: "hi",
+        header: { id, cwd: home, timestamp: new Date(0).toISOString() }, subagent: null,
+      };
+    }
+    throw new Error(`unexpected runtime method ${method}`);
+  };
+  after(() => {
+    client.sessions.delete(id);
+    if (previousClient === undefined) delete globalThis.__piWebRuntimeClient;
+    else globalThis.__piWebRuntimeClient = previousClient;
+    if (previousHandler === undefined) delete globalThis.__piRuntimeRequestHandler;
+    else globalThis.__piRuntimeRequestHandler = previousHandler;
+  });
   return id;
 }
 

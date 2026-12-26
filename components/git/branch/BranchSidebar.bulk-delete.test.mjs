@@ -258,7 +258,7 @@ test("local branches, remote branches and tags are **one** batch", async () => {
   // row, `deleteBranch` with force for a tag.
   const plan = slice(sidebar, "const bulkPlan = useMemo(() => {", "const leaveBulkDelete", "the plan");
   assert.match(plan, /command: "deleteBranch",/, "the local half");
-  assert.match(plan, /for \(const row of remoteRows\) \{[\s\S]*command: "deleteRemoteBranch",[\s\S]*params: \{ remote, branch: row\.name \}/,
+  assert.match(plan, /for \(const row of remoteRows\) \{[\s\S]*command: "deleteRemoteBranch",[\s\S]*params: \{ remote, branch: row\.name \},/,
     "the remote half, by the pair the row's own ref names");
   assert.match(plan, /const remote = branchRemoteName\(row\.info\);/, "the remote comes from the ref, never assumed");
   assert.ok(
@@ -278,8 +278,7 @@ test("local branches, remote branches and tags are **one** batch", async () => {
   // The server half: a command of its own, scoped, worded, and patient with the network.
   const server = await read("lib/git/commands.ts");
   assert.match(server, /deleteRemoteBranch: "branches",/, "it is a mutation with a refresh scope");
-  assert.match(server, /async deleteRemoteBranch\(params, context\) \{[\s\S]*await context\.git\.deleteRemoteBranch\(`\$\{remote\}\/\$\{branch\}`\);/,
-    "it deletes the remote half alone — no local `git branch -d` of the short name");
+  assert.match(server, /async deleteRemoteBranch\(_params, _context\) \{[\s\S]*?GIT_POLICY_BLOCKED[\s\S]*?Deleting remote branches is blocked by the Git safety policy\./, "remote deletion is refused by policy, not performed");
   assert.match(server, /assertRefName\(remote, "remote"\);/, "and the remote name is validated, so no option is smuggled");
   const labels = await read("lib/git/operation-labels.ts");
   assert.match(labels, /deleteRemoteBranch: \{\s*key: "git\.op\.deleteRemoteBranch",/, "it names itself for the status row");
@@ -561,11 +560,14 @@ test("a delete and a reset fetch the remotes, then read the repository again", a
   // The three handlers: the fetch is the last statement before the answer, so the scope event
   // the dispatcher publishes (and the panel's refreshGitState + refreshAll) is a read of the
   // repository as the remote has it.
-  for (const command of ["deleteBranch", "deleteRemoteBranch", "resetToCommit"]) {
+  for (const command of ["deleteBranch", "resetToCommit"]) {
     const handler = slice(commands, `async ${command}(params, context) {`, "\n  },\n", `the ${command} handler`);
     assert.match(handler, /await fetchRemotesAfterMutation\(params, context\);\n\s*return null;/,
       `${command} fetches the remotes, then the re-read runs`);
   }
+  // Remote deletion is policy-blocked, so it fetches nothing: the refusal is the answer.
+  const remoteHandler = slice(commands, "async deleteRemoteBranch(_params, _context) {", "\n  },\n", "the deleteRemoteBranch handler");
+  assert.match(remoteHandler, /GIT_POLICY_BLOCKED/);
 
   const helper = slice(commands, "async function fetchRemotesAfterMutation(", "}\n", "the fetch helper");
   assert.match(helper, /if \(params\.skipFetch === true\) return;/,

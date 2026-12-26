@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { createJiti } from "jiti";
 
@@ -30,22 +31,17 @@ function render(props) {
 
 test("auto-compaction mid-run stays visible with a stop control", () => {
   const html = render({ isStreaming: true, isCompacting: true });
-  // The row is icon-only: the running compaction is the danger-tinted stop button,
-  // and its title says what a label used to.
+  // The `+` is the stop control while a compaction runs: it carries the
+  // data-compacting mark and the title names the run.
+  assert.match(html, /data-compacting="true"/);
   assert.match(html, /title="Stop compaction"/);
-  assert.match(html, /color:var\(--danger\)/);
   assert.doesNotMatch(html, />Compacting…</);
 });
 
 test("manual compact is offered from the session menu when idle and hidden while merely streaming", () => {
-  // The menu content is not in static markup (closed), so the gear that opens
-  // it stands for the offer: with no automation values yet, only compaction
-  // can be what puts it there.
-  const idle = render({ isStreaming: false });
-  assert.match(idle, /aria-label="Session automation"/);
-  assert.doesNotMatch(idle, /title="Stop compaction"/);
-
-  const streaming = render({ isStreaming: true, isCompacting: false });
-  assert.doesNotMatch(streaming, /aria-label="Session automation"/);
-  assert.doesNotMatch(streaming, /title="Stop compaction"/);
+  // The hub's session page holds the manual compact; it is wired only when
+  // idle (canCompactNow), so a streaming run offers no compact row.
+  const source = readFileSync(new URL("./ChatInput.tsx", import.meta.url), "utf8");
+  assert.match(source, /const canCompactNow = Boolean\(onCompact && !isStreaming && !isCompacting\);/);
+  assert.match(source, /onCompact=\{canCompactNow \? onCompact : undefined\}/);
 });

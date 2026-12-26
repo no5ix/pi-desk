@@ -90,8 +90,9 @@ test("the loaded window is bounded by the navigation cap, on both sides", () => 
     "the rendered window must not follow the loaded count past the navigation bound");
   assert.match(chatWindow, /loadedWindow/, "the page hands the retention policy its live window size");
   const trim = block(reducer, "trimLoadedWindow(messages, entryIds", "loaded window trim effect");
-  assert.match(trim, /setHistoryCursor\(trimmed\.oldestEntryId\)/,
+  assert.match(trim, /const retained = oldestRetainedEntryId\(trimmed\.entryIds\);[\s\S]*?nextCursor = retained;/,
     "the earlier-messages cursor follows the window, or paging re-requests the same page");
+  assert.match(trim, /if \(nextCursor\) setHistoryCursor\(nextCursor\);/, "the cursor is published once, after both trims");
   assert.match(trim, /setHasEarlierMessages/, "the sentinel follows the server, not the cap");
 });
 
@@ -104,7 +105,7 @@ test("the loaded window is bounded in bytes as well as rows, on the same floors"
   assert.match(trim, /nextMessages, nextEntryIds/, "the byte pass runs on the rows the row pass kept, not on the stale list");
   assert.match(trim, /keepEntryIds: keepIds/, "a navigation's protected rows are protected from the byte budget too");
   assert.match(trim, /loadedWindowByteCap\(navigated\)/, "a navigation in flight gets the wider budget, or the jump is evicted on arrival");
-  assert.match(trim, /setHistoryCursor\(byBytes\.oldestEntryId\)/,
+  assert.match(trim, /const retained = oldestRetainedEntryId\(byBytes\.entryIds\);[\s\S]*?nextCursor = retained;/,
     "a byte eviction moves the fetch watermark, or paging re-requests the page it evicted");
   assert.match(reducer, /createPayloadEstimator\(\)/, "the estimator is created once per hook, so a stable window is map lookups");
 });

@@ -70,7 +70,7 @@ test("an unsaved buffer still wins over a change on disk", () => {
   const change = block.indexOf("onChange: (info) => {");
   assert.ok(change > 0, "the watcher's change handler is where the buffer's protection lives");
   const handler = block.slice(change, block.indexOf("onDisconnected:", change));
-  assert.match(handler, /if \(draftRef\.current !== null\) \{\s*setExternalChange\(true\);\s*return;\s*\}/,
+  assert.match(handler, /if \(draftRef\.current !== null\) \{[\s\S]*?setExternalChange\(true\);\s*return;\s*\}/,
     "a real change under a dirty buffer offers the reload; it never replaces the buffer");
   // The app's own save reaches this watcher exactly like a stranger's write does
   // (`fs.watch` on the folder). The frame names the version on disk and the viewer knows

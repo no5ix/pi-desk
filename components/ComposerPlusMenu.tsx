@@ -23,6 +23,7 @@
 
 import { useEffect, useLayoutEffect, useState, type ReactNode, type RefObject } from "react";
 import { useI18n } from "@/hooks/useI18n";
+import { usePopTransition } from "@/hooks/usePopTransition";
 import type { SessionAutomation, SessionAutomationChange } from "@/hooks/useSessionAutomation";
 import {
   chooseMenuVerticalPlacement,
@@ -172,6 +173,8 @@ export function ComposerPlusMenu({
     setPage("root");
     setModelFilter("");
   };
+  // The hub's panel holds its node for the shared exit, like every other popup.
+  const pop = usePopTransition(open);
   const compactingTitle = t("chat.stopCompaction")
     + (summarizationRetry ? ` · ${t("chat.compactingRetry", { attempt: summarizationRetry.attempt, max: summarizationRetry.maxAttempts })}` : "");
 
@@ -262,7 +265,7 @@ export function ComposerPlusMenu({
           <line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" />
         </svg>
       </button>
-      {open && (() => {
+      {pop.mounted && (() => {
         const anchor = menuRef.current;
         // The composer's vertical rule, the same one the project chip's list uses: a menu
         // that grows up is capped to the space above the `+`, down to the chat column's
@@ -275,7 +278,7 @@ export function ComposerPlusMenu({
         const anchoring = composerPanelAnchoring(anchor, COMPOSER_PLUS_MENU_WIDTH(window.innerWidth), { alignLeft: true });
         return (
           <div
-            className="native-popover app-menu composer-plus-menu"
+            className={`native-popover app-menu composer-plus-menu${pop.className}`}
             data-placement={placement.side}
             style={{
               position: "absolute",

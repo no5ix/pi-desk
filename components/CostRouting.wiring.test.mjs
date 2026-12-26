@@ -17,10 +17,9 @@ test("the wrapper reports where a virtual model routed and the cache-warming sta
 
 test("the composer shows the routed model next to the selector, like pi's footer", () => {
   assert.match(chatInput, /const routedModelHint = routedModel && routedModelName \?\s*\(\s*<span\s*className="routed-model-hint"/);
-  // The hint rides the chip: the phone keeps both in the left cell, a desktop or a pad
-  // in the control cluster (components/ChatInput.composer-row.test.mjs).
-  assert.match(chatInput, /\{isNarrow && routedModelHint\}/);
-  assert.match(chatInput, /\{!isNarrow && routedModelHint\}/);
+  // The hint rides one shared cell above the prompt, on every tier.
+  assert.match(chatInput, /\{!compact && \(\(pickersIdle && \(showProjectChip \|\| branchChipCwd\)\) \|\| routedModelHint\) && \(/);
+  assert.match(chatInput, /\{routedModelHint\}/);
 });
 
 test("the session panel lists cost by model and cache warming, refreshed when it opens", () => {

@@ -9,11 +9,11 @@ const cssSource = await readFile(new URL("../app/globals.css", import.meta.url),
 const forkCss = await readFile(new URL("../app/native-theme.css", import.meta.url), "utf8");
 
 test("composer attachments open in the shared preview with a separate remove button", async () => {
-  const inputSource = await readFile(new URL("./ChatInput.tsx", import.meta.url), "utf8");
+  const inputSource = await readFile(new URL("./ComposerAttachments.tsx", import.meta.url), "utf8");
   assert.match(inputSource, /import \{ ImagePreview \} from "\.\/ImagePreview"/);
   assert.match(
     inputSource,
-    /<ImagePreview key=\{img\.previewUrl\} src=\{img\.previewUrl\}>[\s\S]*?<img[\s\S]*?src=\{img\.previewUrl\}[\s\S]*?<\/ImagePreview>\s*<button\s*type="button"\s*onClick=\{\(\) => removeImage\(i\)\}/,
+    /<ImagePreview key=\{image\.previewUrl\} src=\{image\.previewUrl\}>[\s\S]*?<img src=\{image\.previewUrl\}[\s\S]*?<\/ImagePreview>[\s\S]*?\{onRemove && \(\s*<button[\s\S]*?onClick=\{\(\) => onRemove\(index\)\}/,
   );
 });
 

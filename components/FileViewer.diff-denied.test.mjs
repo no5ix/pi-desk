@@ -39,7 +39,7 @@ test("the refusal keeps the diff mode and shows the path it is about", async () 
   const viewer = await read("./FileViewer.tsx");
   assert.match(viewer, /setGitDiffDenial\(!response\.ok && next\.reason \? next\.reason : null\);/,
     "the refusal is read from the response, in the route's words");
-  assert.match(viewer, /if \(diffResolved && !hasDiff && !gitDiffDenial && !compareFailed && displayMode === "diff"\)/,
+  assert.match(viewer, /const diffDemoted = diffResolved && !diffLoading && !hasDiff && !gitDiffDenial && !compareFailed;/,
     "a refusal is not 'no change': the diff mode does not demote to the source — and a comparison that "
     + "could not be read is a refusal too, so `Compare with X` never becomes a text editor");
   assert.match(viewer, /effectiveDisplayMode === "diff" && gitDiffDenial/,

@@ -678,7 +678,7 @@ test("the nested rows' glyphs share one size: the run, the side chat, the evalua
   const sideChat = await readFile(new URL("./SideChatIcon.tsx", import.meta.url), "utf8");
   assert.match(sideChat, /export const SIDE_CHAT_BUBBLE = "M21 15a2 2 0 0 1-2 2H7l-4 4V5/, "the reference: the bubble spans x 3–21 of the viewBox");
   assert.match(evaluator, /export const EVALUATOR_SHIELD = "M12 3l9 3\.9V12/, "the shield fills that box (x 3–21), not x 5–19");
-  assert.match(subagent, /A2\.5 2\.5 0 0 1 21 9\.5/, "and the robot's head reaches x 21, where its rect used to stop at x 19");
+  assert.match(subagent, /M5 7h14A2 2 0 0 1 21 9v6/, "and the robot's head reaches x 21, where its rect used to stop at x 19");
   assert.ok(!source.includes('<rect x="5" y="7" width="14" height="11"'),
     "and the narrow robot the sidebar used to draw inline is gone");
 });

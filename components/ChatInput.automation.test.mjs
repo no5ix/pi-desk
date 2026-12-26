@@ -32,16 +32,12 @@ function render(props) {
   );
 }
 
-const knownAutomation = {
-  autoCompactionEnabled: true,
-  autoRetryEnabled: false,
-  steeringMode: "all",
-  followUpMode: "one-at-a-time",
-};
-
 test("automation gear exposes the four session-automation controls", () => {
-  const html = render({ automation: knownAutomation });
-  assert.match(html, /aria-label="Session automation"/);
+  // The gear is a page of the `+` hub: the row shows only when the panel opens,
+  // so the wiring is pinned in the source, and the hub row names the page.
+  assert.match(source, /session=\{automationKnown \|\| canCompactNow \? \{[\s\S]*?automation: automationKnown \? automation : undefined,/);
+  const hub = readFileSync(new URL("./ComposerPlusMenu.tsx", import.meta.url), "utf8");
+  assert.match(hub, /label=\{t\("chat\.sessionAutomation"\)\}/);
   // Popover content renders in static markup (server render has no toggle state,
   // so assert the controls' labels exist inside the source popover markup).
   assert.match(menuSource, /t\("chat\.autoCompaction"\)/);
@@ -53,8 +49,8 @@ test("automation gear exposes the four session-automation controls", () => {
 });
 
 test("automation gear stays hidden while values are unknown (new session)", () => {
-  const html = render({ automation: { autoCompactionEnabled: null, autoRetryEnabled: null, steeringMode: null, followUpMode: null } });
-  assert.doesNotMatch(html, /aria-label="Session automation"/);
+  assert.match(source, /const automationKnown = Boolean\(onSetAutomation && automation && \(automation\.autoCompactionEnabled !== null/);
+  assert.match(source, /session=\{automationKnown \|\| canCompactNow \?/);
 });
 
 test("server supports the automation command set end to end", () => {
@@ -83,7 +79,9 @@ test("narrow screens keep Stop one tap away while streaming", () => {
 });
 
 test("tool preset control dims instead of vanishing while streaming", () => {
-  const idx = source.indexOf("{onToolPresetChange && (");
-  assert.ok(idx !== -1);
-  assert.doesNotMatch(source.slice(idx, idx + 60), /!isStreaming/);
+  // The preset is a hub row now: it renders whenever a preset handler exists,
+  // with no streaming gate on the row itself.
+  assert.match(source, /tools=\{onToolPresetChange \? \{/);
+  const hub = readFileSync(new URL("./ComposerPlusMenu.tsx", import.meta.url), "utf8");
+  assert.match(hub, /\{tools && \(\s*<PlusRow/);
 });

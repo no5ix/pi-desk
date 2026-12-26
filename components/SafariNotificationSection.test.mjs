@@ -78,7 +78,7 @@ test("the notification the server raises is the installation's switch, not this 
   assert.match(section, /role="status"/, "the reason is shown where the user is reading");
   assert.match(client, /method: "PUT"[\s\S]*JSON\.stringify\(\{ enabled \}\)/);
   const localModule = readFileSync(new URL("../lib/local-notification.ts", import.meta.url), "utf8");
-  assert.match(localModule, /updatePiWebSettings\(\{ localNotification: next \}, settingsPath\)/,
+  assert.match(localModule, /updatePiDeskConfigSync\(\(config\) => \{ config\.localNotification = \{ \.\.\.next \}; \}, settingsPath\)/,
     "the switch is stored with the installation's other settings, not in localStorage");
   assert.match(localModule, /enabled: true/, "on by default: a Mac running Pi announces its finished tasks");
 });

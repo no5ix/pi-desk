@@ -66,7 +66,10 @@ function maybeReleaseRetainedContent(sample: ClientMemorySample): void {
     : !fallbackPressure;
 
   if (underResetThreshold) {
+    // The episode ended: clear the cooldown too, or a later, distinct episode
+    // is suppressed for the rest of the previous one (the fallback test hit it).
     pressureLatched = false;
+    lastPressureAt = 0;
     return;
   }
   const pressured = heapRatio !== null ? heapRatio >= HEAP_PRESSURE_RATIO : fallbackPressure;

@@ -92,7 +92,8 @@ test("every way of starting the server sets the ceiling", async () => {
   const pkg = JSON.parse(await read("../package.json"));
 
   // `npm run dev` must go through the launcher: bare `next dev` is the half-of-RAM heap.
-  assert.equal(pkg.scripts.dev, "node scripts/dev-server.mjs");
+  // The Monaco clipboard patch runs first, then the launcher.
+  assert.equal(pkg.scripts.dev, "node scripts/patch-monaco-clipboard.mjs && node scripts/dev-server.mjs");
   const dev = await read("../scripts/dev-server.mjs");
   assert.match(dev, /applyServerMemoryEnv\(\{ \.\.\.process\.env \}, "dev"\)/);
   assert.match(dev, /applyDevEnvDefaults/);

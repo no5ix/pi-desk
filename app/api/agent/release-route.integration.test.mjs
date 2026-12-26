@@ -137,7 +137,6 @@ test("a release with an event stream attached is not a release: another page is 
   const watching = await openRuntimeEventStream(id);
   assert.ok(watching, "the event stream opened");
   const releaseStream = watching.addStream();
-  t.after(() => releaseStream());
 
   const response = await POST(
     new Request(`http://localhost/api/agent/${encodeURIComponent(id)}/release`, { method: "POST" }),
@@ -146,4 +145,7 @@ test("a release with an event stream attached is not a release: another page is 
   assert.deepEqual(await response.json(), { success: true, released: false, running: false });
   const idle = session.getDebugSnapshot().idle;
   assert.equal(idle.nextCheckAt, now + SESSION_IDLE_TIMEOUT_MS, "the watching page keeps the session warm");
+  // Release before teardown: withRuntimeHost's stop() clears the request
+  // handler first, and a stream released after that never settles.
+  releaseStream();
 });

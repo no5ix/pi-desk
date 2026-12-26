@@ -7,8 +7,13 @@ import test, { after } from "node:test";
 import { createJiti } from "jiti";
 
 const originalAgentDir = process.env.PI_CODING_AGENT_DIR;
+const originalConfigPath = process.env.PI_DESK_CONFIG_PATH;
 const testAgentDir = await mkdtemp(join(tmpdir(), "pi-web-subagent-route-global-"));
 process.env.PI_CODING_AGENT_DIR = testAgentDir;
+// Subagent settings live in pi-desk-conf.json, not agents/settings.json: point
+// the config path at the fixture so the route never writes the repo's file.
+const testConfigPath = join(testAgentDir, "pi-desk-conf.json");
+process.env.PI_DESK_CONFIG_PATH = testConfigPath;
 
 const jiti = createJiti(import.meta.url, {
   alias: { "@": process.cwd() },
@@ -22,6 +27,8 @@ const { parseFrontmatter } = await jiti.import("../../../../lib/frontmatter.ts")
 after(async () => {
   if (originalAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
   else process.env.PI_CODING_AGENT_DIR = originalAgentDir;
+  if (originalConfigPath === undefined) delete process.env.PI_DESK_CONFIG_PATH;
+  else process.env.PI_DESK_CONFIG_PATH = originalConfigPath;
   await rm(testAgentDir, { recursive: true, force: true });
 });
 
@@ -302,7 +309,7 @@ test("profiles route keeps same-name global and project profiles independently e
   assert.equal(response.status, 200);
 });
 
-test("profiles route toggles a built-in through settings.json without writing a profile file", async (t) => {
+test("profiles route toggles a built-in through pi-desk-conf.json without writing a profile file", async (t) => {
   const cwd = await mkdtemp(join(tmpdir(), "pi-web-subagent-route-"));
   allowFileRoot(cwd);
   t.after(async () => {
@@ -317,7 +324,7 @@ test("profiles route toggles a built-in through settings.json without writing a 
   assert.equal(body.profile.enabled, false);
   assert.equal(body.profile.filePath, undefined);
   assert.deepEqual(
-    JSON.parse(await readFile(join(testAgentDir, "agents", "settings.json"), "utf8")).disabledBuiltIns,
+    JSON.parse(await readFile(testConfigPath, "utf8")).subagents.disabledBuiltIns,
     ["explore"],
   );
   assert.equal(existsSync(join(testAgentDir, "agents", "explore.md")), false);
@@ -332,7 +339,7 @@ test("profiles route toggles a built-in through settings.json without writing a 
   body = await response.json();
   assert.equal(body.profile.enabled, true);
   assert.deepEqual(
-    JSON.parse(await readFile(join(testAgentDir, "agents", "settings.json"), "utf8")).disabledBuiltIns,
+    JSON.parse(await readFile(testConfigPath, "utf8")).subagents.disabledBuiltIns,
     [],
   );
 

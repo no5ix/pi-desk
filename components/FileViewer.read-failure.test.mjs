@@ -31,9 +31,9 @@ const viewer = functionBlock("TextFileViewer", null);
  * read that fails, and counting the editor's DOM unmounts from the page.
  */
 test("the cards that replace the tree are for the first paint only", () => {
-  assert.match(viewer, /const firstPaint = !data && !isDeletedDiff;/,
+  assert.match(viewer, /const firstPaint = !data && !isDeletedDiff && !\(wantsDiff && diffHasAnAnswer\);/,
     "one named condition says when the tree has nothing to show");
-  assert.match(viewer, /if \(\(loading && firstPaint\) \|\| \(requestedInitialDisplayMode === "diff" && diffLoading && !data\)\) \{/,
+  assert.match(viewer, /if \(\(loading && firstPaint\) \|\| \(wantsDiff && !diffHasAnAnswer && \(diffLoading \|\| !diffResolved\)\)\) \{/,
     "the loading card only paints while the document has no bytes on screen");
   assert.match(viewer, /if \(error && firstPaint\) \{/,
     "the error card only paints while the document has no bytes on screen");
@@ -48,7 +48,7 @@ test("a read of a document already on screen reports its failure in the row", ()
   // where the document had no bytes at all.
   assert.match(viewer, /const hasBytesRef = useRef\(false\);/,
     "whether the bytes are on screen is a ref, not the closure's `data`");
-  assert.match(viewer, /useEffect\(\(\) => \{\n\s*hasBytesRef\.current = data !== null;\n\s*\}, \[data\]\);/,
+  assert.match(viewer, /useEffect\(\(\) => \{\n\s*hasBytesRef\.current = data !== null;\n\s*dataRef\.current = data;\n\s*\}, \[data\]\);/,
     "the ref follows the state");
   assert.match(viewer, /const fail = \(message: string\) => \{\n\s*if \(hasBytesRef\.current\) setReadFailure\(message\);\n\s*else setError\(message\);\n\s*\};/,
     "a failure of a read of a document on screen is news in the row; the card is the first paint's");
@@ -63,7 +63,7 @@ test("a read of a document already on screen reports its failure in the row", ()
     "and offers the read again, without handing the buffer to the disk");
   const notices = viewer.match(/\{readFailureNotice\}/g) ?? [];
   assert.ok(notices.length >= 2, `the notice is rendered in the buffer's row and the save's row (${notices.length})`);
-  assert.match(viewer, /\{bufferNews \|\| \(readFailure !== null && !saveNews\) \? \(/,
+  assert.match(viewer, /\{bufferNews \|\| \(readFailure !== null && !saveNews\) \|\| blameNotice !== null \? \(/,
     "the read's news takes the row only when nothing more urgent is on it");
   assert.match(viewer, /\) : saveNews \? \(/,
     "the conflict row keeps the row: a file that moved on disk is the decision to act on");

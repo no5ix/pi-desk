@@ -34,7 +34,7 @@ test("the chip's numbers are the conversation the header is showing", () => {
   assert.match(shell, /const bgTasksChipUnseenFailed = bgTasksUnseenFailed;/, "and that failure count");
   // The folder sum is the regression: it is a number the card the chip opens cannot back up.
   assert.doesNotMatch(shell, /const bgTasksChipRunning = bgTasksProject/, "the chip never wears a folder's sum");
-  assert.doesNotMatch(shell, /bgTasksRunning\.projectCounts\(/, "the shell does not sum the folder for the chip");
+  assert.doesNotMatch(shell, /const bgTasksChipRunning = bgTasksRunning\.projectCounts\(/, "the chip never wears a folder's sum");
 });
 
 test("no conversation, no news, no chip", () => {

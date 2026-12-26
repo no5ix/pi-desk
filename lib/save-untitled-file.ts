@@ -117,6 +117,9 @@ export function nameStemOf(label: string): string {
  * file, so separators are refused: the write lands in the picked folder.
  */
 export function isSaveableFileName(name: string): boolean {
+  // The Windows rule is checked on the raw input: trimming first would make
+  // the trailing-space refusal unreachable.
+  if (/[. ]$/.test(name ?? "")) return false;
   const trimmed = (name ?? "").trim();
   if (!trimmed) return false;
   if (trimmed === "." || trimmed === "..") return false;

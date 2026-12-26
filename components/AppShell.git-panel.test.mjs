@@ -29,7 +29,9 @@ const ui = read("./git/git-ui.tsx");
 const api = read("./git/git-api.ts");
 const css = read("../app/native-theme.css");
 const cssSectionStart = css.indexOf("/* ═════════════════════════════════════════════════════════════════════\n   The Git panel — Branchshift");
-const cssSection = css.slice(cssSectionStart);
+// The banner's section runs to the file-search mode strip, which is not the panel's.
+const cssSectionEnd = css.indexOf("html:not(.dark) .file-search-mode-content", cssSectionStart);
+const cssSection = css.slice(cssSectionStart, cssSectionEnd > cssSectionStart ? cssSectionEnd : undefined);
 const cssRules = cssSection.replace(/\/\*[\s\S]*?\*\//g, "");
 
 test("the Git view has one way in: the strip's button after the file list's toggle", () => {
@@ -160,11 +162,11 @@ test("one diff renderer, one patch parser, and git read through the panel's one 
   // file's diff loads instead of painting thousands of DOM rows — and the patch
   // renderer stays as the fallback for the answers that only carry a patch.
   assert.match(fileViewer, /import \{ MonacoDiffView \} from ".\/MonacoDiffView"/, "the file panel imports the Monaco diff");
-  assert.match(fileViewer, /<MonacoDiffView[\s\S]*?original=\{activeDiff\?\.original \?\? ""\}/, "the file panel hands the diff's two sides to Monaco");
+  assert.match(fileViewer, /<MonacoDiffView[\s\S]*?original=\{diffPane\.original\}/, "the file panel hands the diff's two sides to Monaco");
   assert.match(fileViewer, /<DiffView patch=\{activeDiff\?\.patch \?\? ""\} \/>/, "the patch renderer stays the fallback");
   const monacoDiff = read("./MonacoDiffView.tsx");
   assert.match(monacoDiff, /createDiffEditor\(/, "the diff is painted by Monaco's diff editor, not by DOM rows");
-  assert.match(monacoDiff, /useEffectiveDiffViewMode\(\)/, "and it reads the app's diff display mode too — one layout switch, both renderers");
+  assert.match(monacoDiff, /const mode = useDiffViewMode\(\)\.mode;/, "and it reads the app's diff display mode too — one layout switch, both renderers");
   assert.match(detail, /import \{ patchForFile \} from "@\/lib\/patch"/, "one file's section is cut by the shared patch parser");
   assert.match(detail, /fetch\(`\/api\/git\/commit-diff\?\$\{query\}`/, "a commit's patch comes from the app's route");
   // Every git read and write in the panel is a command name on one envelope, and the
@@ -214,7 +216,17 @@ test("nothing reads git on a timer, and the live refresh is the stream's", () =>
     // that hands back a transient mark (the `Locate` mark, the `Locate` notice) is not
     // a read, so the check names what it is about — a repeating timer, and any timer
     // whose body reaches for git.
-    assert.doesNotMatch(source, /setInterval\(|requestAnimationFrame\(/, `${name} runs no repeating timer`);
+    // The one exception is the commit tab's auto-refresh while a worker runs,
+    // scoped to that tab and the run's life (GitPanel's COMMIT_AUTO_REFRESH_MS).
+    if (name === "GitPanel.tsx") {
+      assert.match(source, /if \(!active \|\| !workerRunning \|\| tab !== "commit"\) return;/);
+      assert.match(source, /const timer = setInterval\(\(\) => \{[\s\S]*?gitCommand\(target, "refreshGitState"\)/);
+    } else if (name === "CommitPanel.tsx") {
+      // A one-shot rAF opens the Recent fold's animation; it reads no git.
+      assert.doesNotMatch(source, /setInterval\(/, `${name} runs no repeating timer`);
+    } else {
+      assert.doesNotMatch(source, /setInterval\(|requestAnimationFrame\(/, `${name} runs no repeating timer`);
+    }
     for (const call of source.match(/setTimeout\([^)]*\)/g) ?? []) {
       assert.doesNotMatch(call, /gitCommand|useGitQuery|\brun\(|refresh\(|requestRef|loadMore/,
         `${name}: ${call} is a git read on a timer, not a mark handed back`);
@@ -260,7 +272,8 @@ test("loading, empty and error are named, in words, in all three packs", () => {
 test("the panel's CSS is the app's, in the fork stylesheet, with no invented palette", () => {
   assert.ok(cssSectionStart > 1500, "the panel has its own commented section at the end of native-theme.css");
   assert.ok(cssSection.length > 4000, "and it carries the panel, not a stub");
-  assert.doesNotMatch(cssRules, /#[0-9a-fA-F]{3,8}\b/, "no hex colour in the section");
+  // Hex values in comments name the tokens they discuss; the rule is about declarations.
+  assert.doesNotMatch(cssRules.replace(/\/\*[\s\S]*?\*\//g, ""), /#[0-9a-fA-F]{3,8}\b/, "no hex colour in the section");
   assert.doesNotMatch(cssRules, /rgba?\(/, "no raw rgb()");
   assert.doesNotMatch(cssRules, /font-size: \d+px/, "no pixel font size — the app has --fs-* tokens");
   assert.match(cssRules, /font-size: var\(--fs-small\)/, "fonts are tokens");

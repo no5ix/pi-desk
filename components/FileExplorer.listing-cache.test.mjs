@@ -64,8 +64,11 @@ test("writing in the tree ends the window it opened", async () => {
   const explorer = await read("./FileExplorer.tsx");
   const ops = explorer.match(/const runFileOp = useCallback\(async \(target: string[\s\S]*?\}, \[\]\);/);
   assert.ok(ops, "the row menu's operations run through one funnel");
-  assert.match(ops[0], /directoryCache\.invalidate\(target\);\s*directoryCache\.invalidateTree\(target\);\s*setTreeRefreshKey/,
-    "a create, rename, delete or move forgets the folder, its subtree and the listings above it, before the refresh bump");
+  assert.match(ops[0], /const payload = await requestFileOperation\(target, body\);\s*setTreeRefreshKey/,
+    "the shared call invalidates, then the refresh bump re-lists");
+  const client = await read("../lib/file-ops-client.ts");
+  assert.match(client, /directoryCache\.invalidate\(target\);\s*directoryCache\.invalidateTree\(target\);/,
+    "a create, rename, delete or move forgets the folder, its subtree and the listings above it");
   assert.match(explorer, /applyUploadResult\(data, directory\);\s*\/\/[^\n]*\n\s*directoryCache\.invalidate\(directory\);/,
     "an upload ends the window of the folder the files landed in");
 });

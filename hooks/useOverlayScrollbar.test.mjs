@@ -180,8 +180,9 @@ test("every scroll box the sheet gives the Git view, and the conversation, is in
   });
   assert.ok(scrollboxes.size >= 12, `the sheet names ${scrollboxes.size} git scroll boxes`);
 
-  const groupSource = cssSource.slice(cssSource.indexOf("/* The app's overlay scrollbar"), cssSource.indexOf(".file-tree-scroll {"));
-  assert.ok(groupSource.includes(".chat-scroll-container)"),
+  const groupStart = cssSource.indexOf("/* The app's overlay scrollbar");
+  const groupSource = cssSource.slice(groupStart, cssSource.indexOf("scrollbar-width: thin;", groupStart));
+  assert.ok(groupSource.includes(".chat-scroll-container"),
     "the conversation's scrollport is in the same group: the same appearance and the same fade");
   for (const name of scrollboxes) {
     if (SCROLLBOX_EXCLUSIONS.has(name)) continue;

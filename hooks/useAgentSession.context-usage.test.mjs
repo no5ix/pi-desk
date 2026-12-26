@@ -51,6 +51,8 @@ function harness({ response, stats, pending } = {}) {
     // The reconcile mirrors the server's liveness read; this harness is about usage, and
     // the collaborator must exist for the handler to run at all.
     syncRunStall() {},
+    syncRunningToolCallIds() {},
+    syncExtensionWidgetState() {},
     setQueuedMessages() {},
     normalizeQueuedMessages: (value) => value,
     seedStreamingSnapshot() {},

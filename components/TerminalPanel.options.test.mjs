@@ -70,7 +70,7 @@ test("a tap on a phone's terminal opens the keyboard, and the command line needs
   // The panel never parks the caret in the field on a phone: that is the state that swallowed
   // every tap, and the reason a restarted terminal's first tap worked.
   assert.match(source, /if \(container\.offsetWidth && container\.offsetHeight && !isTouchFocusDevice\(\)\) terminal\.focus\(\);/, "connect focuses on a mouse only");
-  assert.match(source, /if \(active && !isTouchFocusDevice\(\)\) terminalRef\.current\?\.focus\(\);/, "the tab becoming active does the same");
+  assert.match(source, /if \(active && isTouchFocusDevice\(\)\) setComposerActivation\(\(token\) => token \+ 1\);\s*else if \(active\) terminalRef\.current\?\.focus\(\);/, "on a touch device activation hands the tap to the composer field; elsewhere it focuses the terminal");
   // A read-only field opens no keyboard either, and WebKit gives no guarantee that EventSource's
   // `open` fires, so the first message opens input as well.
   const stream = source.slice(source.indexOf("events.onmessage"), source.indexOf("events.onopen"));
@@ -78,7 +78,7 @@ test("a tap on a phone's terminal opens the keyboard, and the command line needs
   // The command line is the path that depends on none of this: a real, visible, always-editable
   // input under the terminal, so the tap focuses a field Safari renders.
   assert.match(source, /const showComposer = useTerminalComposerVisible\(\);/);
-  assert.match(source, /\{showComposer && <TerminalComposer onSend=\{sendComposerText\} \/>\}/, "the row sits under the terminal, above the extra keys");
+  assert.match(source, /\{showComposer && <TerminalComposer onSend=\{sendComposerText\} activate=\{composerActivation\} onField=\{registerComposerField\} \/>\}/, "the row sits under the terminal, above the extra keys");
   assert.match(source, /if \(!terminal \|\| !connectedRef\.current\) return false;/,
     "a send into a shell that is not there is refused, so the row keeps the command the user typed");
   assert.match(source, /terminal\.input\(applyTerminalModifiers\(text, consumeModifiers\(\)\), true\);\n\s*terminal\.input\("\\n", true\);/,

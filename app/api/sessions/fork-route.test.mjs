@@ -71,14 +71,55 @@ function assistantTexts(path) {
     .map((entry) => entry.message.content[0].text);
 }
 
-/** An open wrapper as the route sees it: alive, its file, its in-memory leaf. */
-function fakeWrapper({ sessionFile, leafId, running, knownIds }) {
-  return {
-    isAlive: () => true,
-    isRunning: () => running,
-    sessionFile,
-    inner: { sessionManager: { getLeafId: () => leafId, getEntry: (entryId) => (knownIds.includes(entryId) ? { id: entryId } : undefined) } },
+/** An open wrapper as the route sees it now: a runtime-client mirror (alive, its file,
+ *  running) plus a `session.manager` snapshot (its in-memory entries and leaf). */
+function installLiveWrapper(t, { id, sessionFile, leafId, running, entries }) {
+  const previousClient = globalThis.__piWebRuntimeClient;
+  const previousHandler = globalThis.__piRuntimeRequestHandler;
+  const client = previousClient && !previousClient.closed ? previousClient : {
+    closed: false,
+    status: { state: "idle", runtimeId: null, pid: null, protocol: null, transport: null, startedAt: null, seq: 0, reconnects: 0, lastError: null, lastStateChangedAt: Date.now(), connectedAt: null, runtime: null },
+    sessions: new Map(),
+    running: new Set(),
+    awaitingInput: new Set(),
+    completionSuppressed: new Set(),
+    subagentsActive: [],
+    sessionInfos: [],
+    sessionInfosAt: 0,
+    bgRunning: { sessions: {} },
+    runningListeners: new Set(),
+    statusListeners: new Set(),
+    bgRunningListeners: new Set(),
+    transport: null,
+    endpoint: null,
+    connecting: null,
+    streamRelease: null,
+    reconnectTimer: null,
+    reconnects: 0,
+    reconnectDelay: 1000,
+    liveSessionEpoch: 0,
+    liveSessionIds: new Set(),
+    liveSessionListeners: new Set(),
   };
+  globalThis.__piWebRuntimeClient = client;
+  client.sessions.set(id, {
+    sessionId: id, sessionFile, cwd: "", alive: true, running, awaitingInput: false,
+    isStreaming: false, streamingMessage: undefined, leaf: null, seqAtSubscribe: null,
+    buffer: [], bufferDropped: 0, listeners: new Set(), gapListeners: new Set(), streamCount: 0,
+  });
+  globalThis.__piRuntimeRequestHandler = async (method, params) => {
+    if (method === "session.manager" && params.sessionId === id) {
+      return { entries, sessionFile, leafId, tree: [], header: null, sessionName: null, modelRuntime: null, entryCount: entries.length };
+    }
+    throw new Error(`unexpected runtime method ${method}`);
+  };
+  t.after(() => {
+    client.sessions.delete(id);
+    if (previousClient === undefined) delete globalThis.__piWebRuntimeClient;
+    else globalThis.__piWebRuntimeClient = previousClient;
+    if (previousHandler === undefined) delete globalThis.__piRuntimeRequestHandler;
+    else globalThis.__piRuntimeRequestHandler = previousHandler;
+  });
 }
 
 test("forks an idle session on disk without starting it, and the copy is a row of its own", async (t) => {
@@ -130,8 +171,7 @@ test("forks an idle session on disk without starting it, and the copy is a row o
 
 test("an open wrapper's leaf is the branch forked, unless the file moved past an idle wrapper", async (t) => {
   const source = await scratchSession(t);
-  const knownIds = source.manager.getEntries().map((entry) => entry.id);
-  globalThis.__piSessions = new Map([[source.id, fakeWrapper({ sessionFile: source.path, leafId: source.a1, running: true, knownIds })]]);
+  installLiveWrapper(t, { id: source.id, sessionFile: source.path, leafId: source.a1, running: true, entries: source.manager.getEntries() });
   const live = await (await post(source.id)).json();
   source.forked.push(live.sessionId);
   assert.deepEqual(assistantTexts(live.session.path), ["first"], "the branch the open session shows, also while it runs");
@@ -139,7 +179,7 @@ test("an open wrapper's leaf is the branch forked, unless the file moved past an
   // Another pi process appended to the file: an idle wrapper is behind it,
   // so the file's leaf is forked, as a page load would show it.
   appendFileSync(source.path, `${JSON.stringify({ type: "session_info", id: "ext00001", parentId: source.a2, timestamp: new Date().toISOString(), name: "Renamed in the CLI" })}\n`);
-  globalThis.__piSessions = new Map([[source.id, fakeWrapper({ sessionFile: source.path, leafId: source.a1, running: false, knownIds })]]);
+  installLiveWrapper(t, { id: source.id, sessionFile: source.path, leafId: source.a1, running: false, entries: source.manager.getEntries() });
   const behind = await (await post(source.id)).json();
   source.forked.push(behind.sessionId);
   assert.deepEqual(assistantTexts(behind.session.path), ["second"]);
@@ -155,7 +195,7 @@ test("refusals: unknown session, unsaved wrapper, no JSON content type", async (
   assert.equal((await missing.json()).code, "not_found");
   assert.ok(getSessionListVersion() > versionBefore, "a stale row is dropped on the next load");
 
-  globalThis.__piSessions = new Map([["transient", fakeWrapper({ sessionFile: join(source.dir, "sessions", "project", "unwritten.jsonl"), leafId: "u1", running: true, knownIds: [] })]]);
+  installLiveWrapper(t, { id: "transient", sessionFile: join(source.dir, "sessions", "project", "unwritten.jsonl"), leafId: "u1", running: true, entries: [] });
   const unsaved = await post("transient");
   assert.equal(unsaved.status, 409);
   assert.equal((await unsaved.json()).code, "unsaved");

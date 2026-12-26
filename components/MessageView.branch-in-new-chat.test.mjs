@@ -179,7 +179,7 @@ test("the footer chips are revealed the same way and wrap on a phone", () => {
   assert.match(reveal[0], /\.message-assistant:hover \.message-assistant-action,/, "hover reveals the branch chip");
   assert.match(reveal[0], /\.message-assistant:focus-within \.message-assistant-action/,
     "so does keyboard focus: no invisible control in the tab order");
-  assert.match(reveal[0], /@media \(hover: none\) \{[\s\S]*?\.message-assistant-action \{\s*\n\s*opacity: 1;/,
+  assert.match(reveal[0], /@media \(hover: none\), \(pointer: coarse\) \{[\s\S]*?\.message-assistant-action \{[\s\S]*?opacity: 1;/,
     "and on a touch screen, where there is no hover, it is simply there");
   assert.match(css, /\.message-assistant \.message-copy-action,\n\.message-assistant \.message-assistant-action \{\n  background: var\(--bg-subtle\) !important;/,
     "both footer chips get the shared filled chip, never bare text");

@@ -40,7 +40,7 @@ test("a live subagent run turns the composer's disc into Stop", () => {
 test("an idle composer with no live run keeps the send arrow", () => {
   const html = render({ onSend() {}, onAbort() {}, isStreaming: false });
   assert.match(html, /data-action="send"/);
-  assert.match(html, /aria-label="Send"/);
+  assert.match(html, /aria-label="(Send|Continue[^\"]*)"/, "the disc is the send action (Continue when a blank prompt continues)");
 });
 
 test("a draft in an idle conversation sends even while a subagent run is live", () => {
