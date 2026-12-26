@@ -143,11 +143,11 @@ export function FileListProjectMenu({
   const projectName = projectRows.find((project) => project.path === subProject)?.name ?? subProject?.split("/").pop() ?? subProject ?? "";
 
   return !portalReady || typeof document === "undefined" ? null : createPortal(
-    <div ref={menuRef} className="file-list-project-menu-host">
-      <div ref={panelRef} className={`native-popover app-menu git-repo-menu file-list-project-menu${popClass(closing)}`}
+      <div ref={(node) => { panelRef.current = node; menuRef.current = node; }}
+        className={`native-popover app-menu git-repo-menu file-list-project-menu${popClass(closing)}`}
         role="menu"
         aria-label={page === "root" ? t("files.openProjectFolderTitle") : page === "recent" ? t("files.recentExternalFolders") : page === "projects" ? t("files.projectsMenu") : projectName}
-        style={{ top: menuAt.top, left: menuAt.left, minWidth: page === "root" ? width : undefined, maxHeight }}>
+        style={{ position: "fixed", top: menuAt.top, left: menuAt.left, minWidth: page === "root" ? width : undefined, maxHeight }}>
         <div className="git-repo-menu-content">
           {page === "root" ? (
             <>
@@ -212,8 +212,7 @@ export function FileListProjectMenu({
             </>
           )}
         </div>
-      </div>
-    </div>,
+      </div>,
     document.body,
   );
 }
