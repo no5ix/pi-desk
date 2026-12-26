@@ -1847,7 +1847,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // A "before" request prepends history; it is not a new tail message.
       // Keep the message-length layout effect from pulling the reader back to
       // the bottom before the browser delivers its pending scroll event.
-      if (before || after) isNearBottomRef.current = false;
+      if (before) isNearBottomRef.current = false;
+      else if (after) isNearBottomRef.current = true;
       if (before) historyWindowDirectionRef.current = "older";
       else if (after) historyWindowDirectionRef.current = "newer";
       // A replacement read (no `before`) that carries **no rows** is not the file's word about a
