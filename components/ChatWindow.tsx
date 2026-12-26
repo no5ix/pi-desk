@@ -1488,7 +1488,7 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
       setLoadingNewer(false);
       setOlderSettleSeq((seq) => seq + 1);
     }
-  }, [hasLaterMessages, historyAfterCursor, loadingNewer, loadNewerMessages, session, sessionBusy, sessionIdRef]);
+  }, [activeLeafId, hasLaterMessages, historyAfterCursor, loadingNewer, loadNewerMessages, messages, session, sessionBusy, sessionIdRef, visibleCount]);
 
   useEffect(() => {
     if (!newerSentinelEl || !hasLaterMessages || !scrollContainerRef.current) return;
