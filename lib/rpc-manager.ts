@@ -6208,9 +6208,38 @@ function sentinelText(entry: unknown): string {
   return content.filter((part) => part && typeof part === "object" && (part as { type?: unknown }).type === "text")
     .map((part) => String((part as { text?: unknown }).text ?? "")).join("\n");
 }
+/** A worker wrapper that already owns a Sentinel's release (one cleanup per wrapper). */
+const sentinelCleanupWorkers = new WeakSet<AgentSessionWrapper>();
+
+/**
+ * Release the in-memory Sentinel with the worker it reviews. The stored worker
+ * session id lets the cleanup recognise a wrapper that was replaced: a worker
+ * reopened under the same id may already be using this Sentinel, so the new
+ * wrapper inherits the cleanup and the old one shuts nothing down.
+ */
+function attachSentinelCleanup(worker: AgentSessionWrapper, workerSessionId: string, sentinel: AgentSessionWrapper): void {
+  if (sentinelCleanupWorkers.has(worker)) return;
+  sentinelCleanupWorkers.add(worker);
+  worker.onDestroy(() => {
+    const liveReplacement = getLiveRpcSession(workerSessionId);
+    if (liveReplacement && liveReplacement !== worker) {
+      // The same persisted worker was reopened before the old wrapper finished
+      // disposing. Transfer cleanup ownership rather than shutting down the
+      // Sentinel the replacement may already be using.
+      attachSentinelCleanup(liveReplacement, workerSessionId, sentinel);
+      return;
+    }
+    if (sentinelSessions().get(workerSessionId)?.session !== sentinel) return;
+    sentinelSessions().delete(workerSessionId);
+    void sentinel.shutdown().catch((error) => {
+      console.error("[pi-web] failed to release Sentinel session:", error instanceof Error ? error.message : error);
+    });
+  });
+}
+
 async function requestSentinelPermission(
   workerSessionId: string,
-  request: { command: string; cwd: string; env?: Record<string, string>; analysis: { complete: boolean; reasons: string[]; paths: string[] }; signal?: AbortSignal },
+  request: { command: string; cwd: string; env?: NodeJS.ProcessEnv; analysis: { complete: boolean; reasons: string[]; paths: string[] }; signal?: AbortSignal },
 ): Promise<{ decision: "approve" | "deny"; reason: string; requestId: string }> {
   const decisionRequestId = randomUUID();
   // Sentinel must see the entire command it is authorizing. Never approve a
@@ -6333,7 +6362,7 @@ async function requestSentinelPermission(
 
     // The wrapper may have been closed while the persistent Sentinel was
     // starting. Never keep or authorize a reviewer for a stale worker.
-    if (getLiveRpcSession(workerSessionId) !== worker || !worker.isAlive() || worker.cwd !== workerCwd) {
+    if (!sentinel || getLiveRpcSession(workerSessionId) !== worker || !worker.isAlive() || worker.cwd !== workerCwd) {
       if (sentinel) {
         if (sentinelSessions().get(workerSessionId)?.session === sentinel) sentinelSessions().delete(workerSessionId);
         void sentinel.shutdown().catch((shutdownError) => {
@@ -6342,7 +6371,7 @@ async function requestSentinelPermission(
       }
       return { decision: "deny", reason: "The owning worker session changed or exited during Sentinel startup.", requestId: decisionRequestId };
     }
-    attachSentinelCleanup(worker, workerSessionId);
+    attachSentinelCleanup(worker, workerSessionId, sentinel);
 
     // The persistent Sentinel transcript already carries its policy after the first
     // review. Reopened transcripts are inspected too, so runtime restarts do not
@@ -6365,7 +6394,7 @@ async function requestSentinelPermission(
         {
           isRunning: () => judge.isRunning(),
           entries: () => judge.inner.sessionManager.getEntries() as unknown[],
-          sendPrompt: (message) => judge.send({ type: "prompt", message }),
+          sendPrompt: (message: string) => judge.send({ type: "prompt", message }),
         },
         prompt,
         {
