@@ -560,6 +560,29 @@ async function createSendLaterTask(input: TaskInput): Promise<{ task: ScheduledT
   }
 }
 
+type HistoryRowsUpdate<T> = T[] | ((previous: T[]) => T[]);
+
+type HistoryRowsState = { messages: AgentMessage[]; entryIds: string[] };
+type HistoryRowsAction =
+  | { type: "messages"; update: HistoryRowsUpdate<AgentMessage> }
+  | { type: "entryIds"; update: HistoryRowsUpdate<string> }
+  | { type: "replace" | "prepend" | "append"; messages: AgentMessage[]; entryIds: string[] };
+
+function historyRowsReducer(state: HistoryRowsState, action: HistoryRowsAction): HistoryRowsState {
+  switch (action.type) {
+    case "messages":
+      return { ...state, messages: typeof action.update === "function" ? action.update(state.messages) : action.update };
+    case "entryIds":
+      return { ...state, entryIds: typeof action.update === "function" ? action.update(state.entryIds) : action.update };
+    case "replace":
+      return { messages: action.messages, entryIds: action.entryIds };
+    case "prepend":
+      return { messages: [...action.messages, ...state.messages], entryIds: [...action.entryIds, ...state.entryIds] };
+    case "append":
+      return { messages: [...state.messages, ...action.messages], entryIds: [...state.entryIds, ...action.entryIds] };
+  }
+}
+
 export function useAgentSession(opts: UseAgentSessionOptions) {
   const {
     session, newSessionCwd, newSessionDraftKey, onAgentEnd, onAttentionNeeded, onSessionCreated, onSessionForked, onSideSession,
@@ -575,9 +598,12 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const [loading, setLoading] = useState(!isNew);
   const [error, setError] = useState<string | null>(null);
   const [activeLeafId, setActiveLeafId] = useState<string | null>(null);
-  const [messages, setMessages] = useState<AgentMessage[]>([]);
+  const [historyRows, dispatchHistoryRows] = useReducer(historyRowsReducer, { messages: [], entryIds: [] });
+  const messages = historyRows.messages;
+  const entryIds = historyRows.entryIds;
+  const setMessages = useCallback((update: HistoryRowsUpdate<AgentMessage>) => dispatchHistoryRows({ type: "messages", update }), []);
+  const setEntryIds = useCallback((update: HistoryRowsUpdate<string>) => dispatchHistoryRows({ type: "entryIds", update }), []);
   const [activeToolResults, setActiveToolResults] = useState<Map<string, ToolResultMessage>>(new Map());
-  const [entryIds, setEntryIds] = useState<string[]>([]);
   /**
    * The session whose history `messages` and `entryIds` are — the half of an address
    * that is not in the rows.
@@ -1874,8 +1900,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       });
       if (before) {
         // Older page: prepend so scroll position stays anchored.
-        setMessages((prev) => [...d.context.messages, ...prev]);
-        setEntryIds((prev) => [...d.context.entryIds, ...prev]);
+        dispatchHistoryRows({ type: "prepend", messages: d.context.messages, entryIds: d.context.entryIds ?? [] });
         // Told in the same batch as the prepend, and that is the whole point. The retention
         // policy evicts from the head, and after a prepend the head is the page that just
         // arrived; a caller that grows the rendered window in a later commit watches the trim,
@@ -1889,11 +1914,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           options?.onLanded?.(d.context.messages.length, pageBytes);
         }
       } else if (after) {
-        setMessages((prev) => [...prev, ...d.context.messages]);
-        setEntryIds((prev) => [...prev, ...(d.context.entryIds ?? [])]);
+        dispatchHistoryRows({ type: "append", messages: d.context.messages, entryIds: d.context.entryIds ?? [] });
       } else {
-        setMessages(d.context.messages);
-        setEntryIds(d.context.entryIds ?? []);
+        dispatchHistoryRows({ type: "replace", messages: d.context.messages, entryIds: d.context.entryIds ?? [] });
         resetLiveEntryIds();
       }
       // The page came from this session's file, and it joined this session's rows: the
