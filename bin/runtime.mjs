@@ -1140,12 +1140,22 @@ export function formatMemoryReport(result) {
 
 const GATEWAY_PORT = 30141;
 
+/**
+ * The gateway port for this environment. ensureHostGateway and runtime/gateway.ts both move
+ * with PI_WEB_GATEWAY_PORT; stop-next has to ask the gateway that is actually listening.
+ */
+export function gatewayPortFor(env = process.env) {
+  const rawPort = Number(env.PI_WEB_GATEWAY_PORT);
+  return Number.isInteger(rawPort) && rawPort > 0 && rawPort <= 65_535 ? rawPort : GATEWAY_PORT;
+}
+
 /** Ask the local runtime-owned gateway to stop only the Next.js child it launched. */
-function stopNextServer(timeoutMs = 5000) {
+export function stopNextServer(timeoutMs = 5000, env = process.env) {
   return new Promise((resolvePromise, reject) => {
+    const port = gatewayPortFor(env);
     const request = http.request({
       host: "127.0.0.1",
-      port: GATEWAY_PORT,
+      port,
       path: "/__gateway/stop-next",
       method: "POST",
       headers: { connection: "close" },
@@ -1161,19 +1171,77 @@ function stopNextServer(timeoutMs = 5000) {
           // Preserve a useful error if the gateway did not return JSON.
         }
         if ((response.statusCode ?? 0) >= 400) {
-          reject(new Error(parsed?.error ?? body ?? ("gateway returned HTTP " + String(response.statusCode))));
+          const error = new Error(parsed?.error ?? body ?? ("gateway returned HTTP " + String(response.statusCode)));
+          // The gateway's codes (runtime/gateway.ts) let callers branch on a refusal
+          // without matching its sentence.
+          if (typeof parsed?.code === "string") error.code = parsed.code;
+          error.status = response.statusCode ?? 0;
+          reject(error);
           return;
         }
         resolvePromise(parsed ?? { stopped: false });
       });
     });
-    request.setTimeout(timeoutMs, () => request.destroy(new Error("gateway request timed out")));
+    request.setTimeout(timeoutMs, () => {
+      const timeout = new Error("gateway request timed out");
+      timeout.code = "gateway_unreachable";
+      request.destroy(timeout);
+    });
     request.once("error", (error) => {
-      reject(new Error("could not reach the local Pi gateway on port " + String(GATEWAY_PORT)
-        + "; is the runtime running? (" + error.message + ")"));
+      const unreachable = new Error("could not reach the local Pi gateway on port " + String(port)
+        + "; is the runtime running? (" + error.message + ")");
+      unreachable.code = "gateway_unreachable";
+      reject(unreachable);
     });
     request.end();
   });
+}
+
+/**
+ * Stop the Next.js server this checkout talks to, whoever launched it.
+ *
+ * The gateway stops the server it launched. A server this checkout's launcher started
+ * (npm run dev, dev:lan, start) is proxied by the gateway but not owned by it, and stop-next
+ * refused: npm run ns:stop after npm run dev:lan answered "Next.js is running but is not
+ * owned by this gateway; refusing to stop it", with no other path. The dev-server record the
+ * launcher wrote is that path: stopDevServer is the validated stop dev-stop already uses -
+ * identity-checked launcher pid, the SIGTERM ladder to the launcher and the server tree, and
+ * record cleanup. The gateway's refusal stands when no record claims the listener: a server
+ * this checkout did not start is never signalled.
+ */
+export async function stopNextServerForCheckout(options = {}) {
+  const cwd = options.cwd ?? process.cwd();
+  const env = options.env ?? process.env;
+  const gatewayStop = options.gatewayStop ?? ((opts) => stopNextServer(opts.timeoutMs, opts.env));
+  try {
+    const result = await gatewayStop({ cwd, env, timeoutMs: options.gatewayTimeoutMs });
+    return { ...result, via: "gateway" };
+  } catch (error) {
+    const notOwned = (typeof error?.code === "string" && error.code === "next_not_owned")
+      || /not owned by this gateway/i.test(String(error?.message ?? ""));
+    // No gateway to answer at all (no runtime, a gateway mid-restart): the dev-server record
+    // is this checkout's own account of the server its launcher started, so the record
+    // answers for a server it names and nothing else.
+    const noGateway = typeof error?.code === "string" && error.code === "gateway_unreachable";
+    if (!notOwned && !noGateway) throw error;
+    const dev = await stopDevServer({ cwd, env });
+    if (dev.stopped) {
+      return { stopped: true, via: "dev-server-record", pid: dev.pid, launcherPid: dev.launcherPid };
+    }
+    if (dev.refused) {
+      throw Object.assign(new Error(dev.reason), { code: "dev_server_refused" });
+    }
+    if (dev.stillAlive) {
+      throw Object.assign(new Error("the launcher was stopped, but the Next.js server (pid "
+        + String(dev.pid) + ") is still alive"), { code: "next_still_alive" });
+    }
+    if (typeof dev.reason === "string" && dev.reason.startsWith("dev server already stopped")) {
+      return { stopped: false, via: "dev-server-record", reason: dev.reason };
+    }
+    // No record for this checkout: its launcher never claimed a server, so the gateway's
+    // refusal stands - the listener belongs to something this checkout does not own.
+    throw error;
+  }
 }
 
 function sleep(ms) {
@@ -1224,10 +1292,12 @@ async function main() {
   }
   if (command === "ns-stop") {
     try {
-      const result = await stopNextServer();
+      const result = await stopNextServerForCheckout({ cwd });
       const interrupted = Number(result.interruptedRequests) || 0;
       process.stdout.write(result.stopped
-        ? "Next.js server: stopped; Pi runtime and gateway are still running."
+        ? "Next.js server: stopped"
+          + (result.via === "dev-server-record" && result.pid ? " (pid " + String(result.pid) + ")" : "")
+          + "; Pi runtime and gateway are still running."
           + (interrupted > 0 ? " Interrupted " + String(interrupted) + " active request(s)/stream(s)." : "")
           + "\n"
         : "Next.js server: already stopped; Pi runtime and gateway are still running.\n");

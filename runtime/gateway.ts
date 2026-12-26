@@ -480,13 +480,13 @@ export async function startRemoteGateway(options: RemoteGatewayOptions): Promise
     return finish;
   };
 
-  const sendError = (response: ServerResponse, status: number, message: string) => {
+  const sendError = (response: ServerResponse, status: number, message: string, code?: string) => {
     if (response.headersSent) {
       response.destroy();
       return;
     }
     response.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
-    response.end(JSON.stringify({ error: message }));
+    response.end(JSON.stringify(code ? { error: message, code } : { error: message }));
   };
 
   const server = createServer((request, response) => {
@@ -526,7 +526,10 @@ export async function startRemoteGateway(options: RemoteGatewayOptions): Promise
         const interruptedRequests = activeRequests;
         const stopped = await stopNext();
         if (!stopped && await portOpen(nextPort)) {
-          sendError(response, 409, "Next.js is running but is not owned by this gateway; refusing to stop it");
+          // The code is the contract: ns-stop answers a launcher-started server through the
+          // dev-server record (bin/runtime.mjs stopNextServerForCheckout), and a client that
+          // string-matches this sentence breaks the moment the sentence is reworded.
+          sendError(response, 409, "Next.js is running but is not owned by this gateway; refusing to stop it", "next_not_owned");
           return;
         }
         if (response.destroyed) return;
