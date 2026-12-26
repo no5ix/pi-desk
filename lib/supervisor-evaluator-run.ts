@@ -80,14 +80,11 @@ const MAX_TIMER_DELAY_MS = 2_147_483_647;
 
 /**
  * The window that confirms the `isRunning()` transition after a settle report. The wrapper writes the
- * run's answer and fires the report, and the flip follows within an event-loop turn, so this is a race
- * to observe, not a long wait: the first slice is chased at the loop's own pace (`setImmediate`, because
- * a timer cannot see a transition that lands inside a single flush), then a 10 ms poll carries the rest
- * of the grace. A session observably running when the window closes has started a new run inside its own
- * settle report — that is a run of its own, and chasing the transition for the whole phase would bury
- * it under a “never settled” cap.
+ * run's answer and fires the report, and the flip follows within an event-loop turn. One immediate
+ * yield catches that transition without a busy spin; if the flag is still set, a 10 ms poll carries
+ * the rest of the bounded grace. A session observably running when the window closes has started a
+ * new run inside its own settle report — that is a run of its own.
  */
-const IDLE_CONFIRM_SPIN_MS = 50;
 const IDLE_CONFIRM_GRACE_MS = 250;
 
 function resolveTimerDelay(value: number | undefined, fallback: number): number {
@@ -173,14 +170,12 @@ async function awaitSettle(
       // short bounded window — the flip follows within an event-loop turn — instead of waiting for a
       // second settle event from the same run, which may never be emitted.
       log(`[supervisor] the evaluator reported a settle for ${label}; confirming the session is idle.`);
-      const spinUntil = Date.now() + IDLE_CONFIRM_SPIN_MS;
       const confirmBy = Math.min(Date.now() + IDLE_CONFIRM_GRACE_MS, startedAt + maxWaitMs);
+      // Yield once at event-loop speed so a state flip queued by the settle callback is visible
+      // immediately, then avoid burning CPU while waiting for slower SDK bookkeeping.
+      if (session.isRunning()) await new Promise((resolve) => setImmediate(resolve));
       while (session.isRunning() && Date.now() < confirmBy) {
-        if (Date.now() < spinUntil) {
-          await new Promise((resolve) => setImmediate(resolve));
-        } else {
-          await new Promise((resolve) => setTimeout(resolve, 10));
-        }
+        await new Promise((resolve) => setTimeout(resolve, 10));
       }
       // The report arrived. Idle confirms the run is over; still running at the window's close means
       // the run restarted inside its own settle report (an auto-retry), which is also the end of this
