@@ -119,6 +119,7 @@ export interface SessionData {
     hasLater?: boolean;
     newestEntryId?: string | null;
     branchToken?: string;
+    cursorFound?: boolean;
     thinkingLevel: string;
     model: { provider: string; modelId: string } | null;
   };
