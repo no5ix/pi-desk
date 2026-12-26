@@ -941,7 +941,7 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
   const historyPageLockRef = useRef<HistoryPageLock | null>(null);
   if (!historyPageLockRef.current) historyPageLockRef.current = createHistoryPageLock();
   // The in-flight page's abort, so a session switch and an unmount end it (and its lock) at once.
-  const olderPageAbortRef = useRef<AbortController | null>(null);
+  const historyPageAbortRef = useRef<AbortController | null>(null);
   // Settles that left the reader exactly where they were. The row stops asking on its own past a
   // small budget, because a conversation whose server answer is empty is not a loop to hammer.
   const noProgressRef = useRef(0);
@@ -1001,8 +1001,8 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
     // End the outgoing conversation's page: abort the request, drop the right it owned, forget
     // its ask latch and its no-progress budget. This is the reset that made a session switch
     // "fix" a dead row, and it must not be the only one.
-    olderPageAbortRef.current?.abort();
-    olderPageAbortRef.current = null;
+    historyPageAbortRef.current?.abort();
+    historyPageAbortRef.current = null;
     historyPageLockRef.current?.invalidate();
     olderAskRef.current = null;
     noProgressRef.current = 0;
@@ -1386,8 +1386,8 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
     captureScrollAnchor(container);
     prevScrollDistanceRef.current = captureScrollDistance(container.scrollHeight, container.scrollTop);
     const controller = new AbortController();
-    olderPageAbortRef.current?.abort();
-    olderPageAbortRef.current = controller;
+    historyPageAbortRef.current?.abort();
+    historyPageAbortRef.current = controller;
     void loadContext(sid, activeLeafId, oldestId, {
       signal: controller.signal,
       // The rows the reader scrolled up for are rendered in the same commit that prepends them.
@@ -1429,7 +1429,7 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
         // the loading state or re-arm the sentinel for the newer request that owns the row now.
         if (lock.owner() !== token) return;
         lock.release(token);
-        if (olderPageAbortRef.current === controller) olderPageAbortRef.current = null;
+        if (historyPageAbortRef.current === controller) historyPageAbortRef.current = null;
         setLoadingOlder(false);
         // The settle is an arm. The observer fires on a *crossing* and the re-check is keyed to
         // the row's own inputs, so a settle that prepended nothing re-armed nothing: the reader
@@ -1473,8 +1473,8 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
       visibleCount,
     });
     const controller = new AbortController();
-    olderPageAbortRef.current?.abort();
-    olderPageAbortRef.current = controller;
+    historyPageAbortRef.current?.abort();
+    historyPageAbortRef.current = controller;
     setLoadingNewer(true);
     let result: Awaited<ReturnType<typeof loadNewerMessages>> = false;
     try {
@@ -1501,7 +1501,7 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
         elapsedMs: Date.now() - startedAt,
       });
       lock?.release(owner);
-      if (olderPageAbortRef.current === controller) olderPageAbortRef.current = null;
+      if (historyPageAbortRef.current === controller) historyPageAbortRef.current = null;
       setLoadingNewer(false);
       setOlderSettleSeq((seq) => seq + 1);
     }
@@ -1570,8 +1570,8 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
   // the file cleans the paging state up on unmount, and the read is a socket the browser keeps
   // until it answers.
   useEffect(() => () => {
-    olderPageAbortRef.current?.abort();
-    olderPageAbortRef.current = null;
+    historyPageAbortRef.current?.abort();
+    historyPageAbortRef.current = null;
     historyPageLockRef.current?.invalidate();
   }, []);
 
