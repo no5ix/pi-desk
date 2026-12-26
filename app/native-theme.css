@@ -29002,8 +29002,10 @@ html.dark .res-arch-total--app { background: var(--res-arch-total-bg); }
 
 /* A back-navigation heading is one target: both the arrow and project name take the user back. */
 .git-repo-menu-page-title {
-  display: flex;
-  flex: 1 1 auto;
+  display: inline-flex;
+  flex: 0 1 auto;
+  width: fit-content;
+  max-width: 100%;
   align-items: center;
   gap: 7px;
   min-width: 0;
