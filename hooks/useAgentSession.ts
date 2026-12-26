@@ -1265,6 +1265,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     loadingOwnerRef.current = null;
     setError(null);
     setActiveLeafId(null);
+    activeLeafIdRef.current = null;
     dispatchHistoryRows({ type: "replace", messages: [], entryIds: [] });
     setActiveToolResults(new Map());
     resetLiveEntryIds();
@@ -1482,6 +1483,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         if (showLoading) {
           setData(null);
           setActiveLeafId(null);
+    activeLeafIdRef.current = null;
           dispatchHistoryRows({ type: "replace", messages: [], entryIds: [] });
           resetLiveEntryIds();
           setTaskPlanSeed(null);
@@ -1562,6 +1564,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           }
         : d);
       setActiveLeafId(d.leafId);
+      activeLeafIdRef.current = d.leafId;
       // The window on screen — the kept one or the fresh one — is this session's, so
       // this session is what its rows read deferred content from.
       setHistorySessionId(sid);
@@ -3823,6 +3826,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       return;
     }
     setActiveLeafId(leafId);
+    activeLeafIdRef.current = leafId;
     const sid = sessionIdRef.current;
     if (!sid) return;
     const loaded = await loadContext(sid, leafId);
@@ -4599,6 +4603,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           taskPlan: (cached.taskPlan as TaskPlan | null | undefined) ?? null,
         });
         setActiveLeafId(cached.leafId);
+        activeLeafIdRef.current = cached.leafId;
         dispatchHistoryRows({ type: "replace", messages: cached.messages, entryIds: cached.entryIds });
         setTaskPlanSeed((cached.taskPlan as TaskPlan | null | undefined) ?? null);
         resetLiveEntryIds();
