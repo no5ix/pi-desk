@@ -7288,7 +7288,7 @@ export async function startRpcSession(
     // Never let a strict-mode session fall back to the package's ordinary host
     // spawn when its owning Seatbelt executor could not be established.
     let backgroundTasksSandboxUnavailable = strictSandboxRequired && !sessionSandbox;
-    let sessionScopedBackgroundTasks: InlineExtension | null = null;
+    let sessionScopedBackgroundTasks: ReturnType<typeof createSessionScopedBackgroundTasksExtension> | null = null;
     if (sessionSandbox && backgroundTasksSource.entryPath && !backgroundTasksSandboxUnavailable) {
       try {
         // Establish the executor before exposing any background-task extension.
@@ -7318,7 +7318,7 @@ export async function startRpcSession(
       } catch (error) {
         // A failed executor must disable this extension completely. Loading the
         // path-based package after this failure would silently use its host spawn.
-        backgroundTasksSandboxUnavailable = strictSandboxRequired;
+        backgroundTasksSandboxUnavailable = true;
         sessionScopedBackgroundTasks = null;
         console.warn("pi-desk: session sandbox executor unavailable; background tasks disabled:", String(error));
       }
