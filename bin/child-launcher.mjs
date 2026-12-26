@@ -1023,6 +1023,20 @@ function handle(socket, gitSession = null) {
             && typeof message.nonce === "string" && /^[a-f0-9]{64}$/.test(message.nonce)
             && Number.isSafeInteger(message.expiresAt) && message.expiresAt > now && message.expiresAt <= now + 60_000
             && (message.timeout === null || message.timeout === undefined || (Number.isSafeInteger(message.timeout) && message.timeout >= 0 && message.timeout <= 2_147_483_647));
+          if (!session) {
+            // The capability names no live session: the worker's executor died
+            // (release, lease close, crash) while the review was running. This is
+            // not an invalid, expired, or replayed authorization - the signed
+            // approval was never consumed (the nonce is taken only at spawn), so
+            // the runtime can relaunch the executor and replay the approval once.
+            writeFrame(socket, {
+              type: "error",
+              code: "sentinel-session-gone",
+              message: "Sentinel-approved Bash has no live session: the worker's session executor is not running",
+            });
+            socket.end();
+            return;
+          }
           if (!validShape || sentinelAuthorizationNonces.has(message.nonce)) {
             writeFrame(socket, { type: "error", message: "invalid, expired, or replayed Sentinel authorization" });
             socket.end();
