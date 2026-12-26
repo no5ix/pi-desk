@@ -1902,7 +1902,17 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           return { ...d.context, messages, entryIds };
         })()
         : d.context;
-      if (isPage && pageContext.messages.length === 0) return false;
+      if (isPage && pageContext.messages.length === 0) {
+        if (before && !d.context.hasMore) {
+          setHasEarlierMessages(false);
+          setHistoryCursor(null);
+        }
+        if (after && !d.context.hasLater) {
+          setHasLaterMessages(false);
+          setHistoryAfterCursor(newestRetainedEntryId(entryIdsRef.current));
+        }
+        return false;
+      }
 
       // A page that answers no rows leaves the cursor where it was: it proved nothing about where
       // the window's floor is, and a null cursor under the "older exists" claim is the dead row
