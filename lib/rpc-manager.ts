@@ -6198,6 +6198,28 @@ function sentinelSessions(): Map<string, PersistentSentinel> {
   globals[SENTINELS_KEY] = created;
   return created;
 }
+const sentinelCleanupWorkers = new WeakSet<AgentSessionWrapper>();
+function attachSentinelCleanup(worker: AgentSessionWrapper, workerSessionId: string): void {
+  if (sentinelCleanupWorkers.has(worker)) return;
+  sentinelCleanupWorkers.add(worker);
+  worker.onDestroy(() => {
+    const liveReplacement = getLiveRpcSession(workerSessionId);
+    if (liveReplacement && liveReplacement !== worker) {
+      // Transfer cleanup ownership to the replacement wrapper. The listener
+      // resolves the current Sentinel at destruction time rather than capturing
+      // an instance that may have been replaced during the worker's lifetime.
+      attachSentinelCleanup(liveReplacement, workerSessionId);
+      return;
+    }
+    const currentSentinel = sentinelSessions().get(workerSessionId)?.session;
+    if (!currentSentinel) return;
+    sentinelSessions().delete(workerSessionId);
+    void currentSentinel.shutdown().catch((error) => {
+      console.error("[pi-web] failed to release Sentinel session:", error instanceof Error ? error.message : String(error));
+    });
+  });
+}
+
 function sentinelText(entry: unknown): string {
   if (!entry || typeof entry !== "object") return "";
   const value = entry as { type?: unknown; message?: { role?: unknown; content?: unknown } };
@@ -6770,7 +6792,7 @@ async function runSupervisorEvaluator(
         sessionId: judge.sessionId,
         isRunning: () => judge.isRunning(),
         entries: () => judge.inner.sessionManager.getEntries() as unknown[],
-        sendPrompt: (message) => judge.send({ type: "prompt", message }),
+        sendPrompt: (message: string) => judge.send({ type: "prompt", message }),
       },
       prompt,
       {
