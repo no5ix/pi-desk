@@ -6299,7 +6299,11 @@ async function requestSentinelPermission(
           try { sentinel.inner.setSessionName("Sentinel · Error"); } catch {}
           // A reviewer that never became ready is not registered in sentinelSessions()
           // and therefore cannot be reached by the normal worker-destroy cleanup.
-          await sentinel.shutdown().catch(() => undefined);
+          // Cleanup must not extend the already-expired startup deadline.
+          // Shutdown is best-effort and must not keep the Bash caller waiting.
+          void sentinel.shutdown().catch((shutdownError) => {
+            console.error("[pi-web] failed to release timed-out Sentinel session:", shutdownError instanceof Error ? shutdownError.message : String(shutdownError));
+          });
         } else if (startPromise) {
           // startRpcSession itself is not cancellable. If its result arrives after
           // the startup deadline, dispose the late wrapper instead of leaking an
@@ -6336,7 +6340,9 @@ async function requestSentinelPermission(
     if (getLiveRpcSession(workerSessionId) !== worker || !worker.isAlive() || worker.cwd !== workerCwd) {
       if (sentinel) {
         if (sentinelSessions().get(workerSessionId)?.session === sentinel) sentinelSessions().delete(workerSessionId);
-        await sentinel.shutdown().catch(() => undefined);
+        void sentinel.shutdown().catch((shutdownError) => {
+          console.error("[pi-web] failed to release stale Sentinel session:", shutdownError instanceof Error ? shutdownError.message : String(shutdownError));
+        });
       }
       return { decision: "deny", reason: "The owning worker session changed or exited during Sentinel startup.", requestId: decisionRequestId };
     }
