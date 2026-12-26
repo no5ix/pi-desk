@@ -7563,7 +7563,15 @@ export async function startRpcSession(
     // Internal reviewers get a host-owned, ID-addressed history reader. It never
     // accepts file paths and resolves targets through the session catalogue.
     const sessionHistoryTool = isSentinel || isSupervisorEvaluator
-      ? createSessionHistoryTool(sandboxOwnerSessionId ?? sessionId)
+      ? createSessionHistoryTool(
+          sandboxOwnerSessionId ?? sessionId,
+          (targetSessionId) => {
+            const live = getLiveRpcSession(targetSessionId);
+            return live?.isAlive()
+              ? live.inner.sessionManager.getBranch() as unknown as SessionEntry[]
+              : undefined;
+          },
+        )
       : undefined;
     const customTools = [
       ...(sandboxCustomTools ?? []),
