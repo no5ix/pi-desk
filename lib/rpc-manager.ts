@@ -186,7 +186,7 @@ import { isThinkingLevel } from "./thinking-levels.ts";
 import {
   backgroundTasksLoadPlan,
   backgroundTasksLoaderOptions,
-  createSessionScopedBackgroundTasksExtension,
+  createPreflightedBackgroundTasksExtension,
   resolveBackgroundTasksExtension,
   withBackgroundTasksDedupe,
 } from "./background-tasks/extension";
@@ -7287,7 +7287,7 @@ export async function startRpcSession(
       : resolveBackgroundTasksExtension(process.env, sessionCwd);
     const strictSandboxRequired = permissionSettings.mode === SANDBOX_MODE_STRICT;
     let executionBoundaryReady = !strictSandboxRequired;
-    let sessionScopedBackgroundTasks: ReturnType<typeof createSessionScopedBackgroundTasksExtension> | null = null;
+    let preflightedBackgroundTasks: ReturnType<typeof createPreflightedBackgroundTasksExtension> | null = null;
     const backgroundTaskOwnerSessionId = sessionSandbox?.ownerSessionId ?? sessionManager.getSessionId();
     if (!chatWorkspace && backgroundTasksSource.entryPath && (!strictSandboxRequired || sessionSandbox)) {
       try {
@@ -7296,7 +7296,7 @@ export async function startRpcSession(
           await sessionSandbox.registry.ensureSession(sessionSandbox.ownerSessionId);
           executionBoundaryReady = true;
         }
-        sessionScopedBackgroundTasks = createSessionScopedBackgroundTasksExtension(
+        preflightedBackgroundTasks = createPreflightedBackgroundTasksExtension(
           backgroundTasksSource.entryPath,
           backgroundTaskOwnerSessionId,
           async (command, cwd, signal) => {
@@ -7327,7 +7327,7 @@ export async function startRpcSession(
         // The load plan below withholds the ordinary path-based extension when
         // a strict session cannot establish its executor or preflight wrapper.
         executionBoundaryReady = false;
-        sessionScopedBackgroundTasks = null;
+        preflightedBackgroundTasks = null;
         console.warn("pi-desk: background-task preflight unavailable; background tasks disabled:", String(error));
       }
     }
@@ -7415,7 +7415,7 @@ export async function startRpcSession(
               createReadOnlyMcpPolicyExtension(),
               createArtifactGuideExtension(),
               createUnparsedToolCallExtension(),
-              ...(sessionScopedBackgroundTasks ? [sessionScopedBackgroundTasks] : []),
+              ...(preflightedBackgroundTasks ? [preflightedBackgroundTasks] : []),
               ...(!isSupervisorEvaluator && !isSentinel
                 ? [
                     createProjectCommandBashExtension({
@@ -7436,7 +7436,7 @@ export async function startRpcSession(
               : preferUserBashExtension(preferPiWebSubagentExtension(base))),
             // The inline session-scoped activation replaces the path-loaded one;
             // the dedupe counts both as pi-desk-bundled activations.
-            ...(!sessionScopedBackgroundTasks && backgroundTasksOptions.additionalExtensionPaths
+            ...(!preflightedBackgroundTasks && backgroundTasksOptions.additionalExtensionPaths
               ? { additionalExtensionPaths: backgroundTasksOptions.additionalExtensionPaths }
               : {}),
             ...(backgroundTasksEventBus ? { eventBus: backgroundTasksEventBus } : {}),
