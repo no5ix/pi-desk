@@ -109,6 +109,11 @@ export function createOlderPageLock(now: () => number = () => Date.now()): Older
   };
 }
 
+/** Shared lock type for both older and newer page requests. */
+export type HistoryPageLockOwner = OlderPageLockOwner;
+export type HistoryPageLock = OlderPageLock;
+export const createHistoryPageLock = createOlderPageLock;
+
 export interface OlderAskState {
   /** Rows this tab holds above the rendered window (`startIndex`). */
   hiddenRows: number;
