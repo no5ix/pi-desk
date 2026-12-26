@@ -1487,6 +1487,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       sessionIdRef.current === sid
       && sessionGenerationRef.current === sessionGeneration
       && sessionLoadSequenceRef.current.isLatest(applyTicket)
+      && (!isPage || activeLeafIdRef.current === leafId)
     );
     try {
       if (showLoading) {
@@ -1860,7 +1861,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         || d.page.hasMore !== (d.context.hasMore === true)
         || d.page.hasLater !== (d.context.hasLater === true)
         || (d.page.cursorFound !== true)
-        || (isPage && Boolean(historyBranchTokenRef.current) && d.page.branchToken !== historyBranchTokenRef.current)
+        || (isPage && d.page.branchToken.length === 0)
       ) {
         throw new Error("The session history response did not match the requested page.");
       }
