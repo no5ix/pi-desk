@@ -1463,6 +1463,28 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
     observer.observe(sentinelEl);
     return () => observer.disconnect();
   }, [loadOlderPage, scrollContainerRef, sentinelEl, visibleCount, olderSettleSeq]);
+  // IntersectionObserver is the primary trigger, but it is not the only trigger: WebKit can
+  // miss an intersection transition while a virtualized/anchored list is being resized.
+  // A passive scroll check is the fallback. loadOlderPage verifies that the sentinel is
+  // actually inside the scrollport and applies the same lock/cooldown, so this cannot issue
+  // duplicate page requests.
+  useEffect(() => {
+    const container = scrollContainerRef.current;
+    if (!container) return;
+    let frame = 0;
+    const onScroll = () => {
+      if (frame) return;
+      frame = window.requestAnimationFrame(() => {
+        frame = 0;
+        loadOlderPage();
+      });
+    };
+    container.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      container.removeEventListener("scroll", onScroll);
+      if (frame) window.cancelAnimationFrame(frame);
+    };
+  }, [loadOlderPage, scrollContainerRef]);
   // The page that just landed, or the window that just grew, may have left the
   // sentinel in view: re-ask it (a tick later, so the prepended rows, their heights
   // and the scroll anchor are settled). `olderSettleSeq` is the settle of a page that
