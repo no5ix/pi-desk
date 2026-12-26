@@ -22513,42 +22513,39 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   letter-spacing: 0.04em;
 }
 
-.git-repo-row {
+/* The Git and file-list menus use the composer's `+ ` hub row geometry:
+   one full-width target, a 16px leading glyph, a flexible name, and optional
+   trailing context. Keep this shared row contract in lockstep with
+   .composer-plus-row in the composer hub. */
+.app-menu.git-repo-menu .git-repo-row {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   width: 100%;
-  padding: 6px 8px;
+  min-height: 38px;
+  padding: 0 8px;
   border: 0;
   border-radius: var(--radius-sm);
   background: none;
   color: var(--text);
+  font: inherit;
+  font-size: var(--fs-small);
   text-align: left;
   cursor: pointer;
 }
-
-/* The rows hang under their caption — the checkouts under `REPOSITORY`, the app's
-   projects under `PROJECTS` — so they step in from it; flush with the caption a row
-   read as a heading of its own list and the nesting was invisible.
-
-   The rule is scoped past the shared menu row: `.app-menu :is(button[role="menuitemradio"])`
-   declares every menu row's padding, and that selector outranks a bare `.git-repo-row`, so
-   the indent written on the row's own class answered with nothing at all. The menu element
-   carries both classes, so the compound selector is the one that wins. The selection bar
-   keeps the shared row's `left: 0`, the plate's left-most edge: the indent is padding
-   inside the row box, so the mark that says which row is on never slides in with the name. */
-.app-menu.git-repo-menu .git-repo-row {
-  padding: 8px 10px 8px 30px;
-}
-
-.git-repo-row:hover {
+.app-menu.git-repo-menu .git-repo-row:hover:not(:disabled) {
   background: var(--bg-hover);
 }
-
-.git-repo-row.is-selected {
+.app-menu.git-repo-menu .git-repo-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.app-menu.git-repo-menu .git-repo-row.is-selected {
   background: var(--bg-selected);
 }
-
+.app-menu.git-repo-menu .git-repo-row.is-open {
+  background: var(--bg-hover);
+}
 .git-repo-row-name {
   flex: 1 1 auto;
   min-width: 0;
@@ -22556,39 +22553,33 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-
-/* The branch a repository is on, with the worktree glyph in front of it when the checkout is a
-   linked one: the glyph belongs to the branch name, so it rides that line. The row never
-   shrinks this part — the folder name on the left is the one that truncates. */
+.git-repo-row-branch,
+.git-repo-row-parent {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-muted);
+  font-size: var(--fs-caption);
+}
 .git-repo-row-branch {
-  flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  color: var(--text-muted);
-  font-size: var(--fs-micro);
+  flex: 0 0 auto;
+  max-width: 45%;
 }
 .git-repo-row-branch > svg {
   flex: 0 0 auto;
 }
-
+.git-repo-row-parent {
+  direction: rtl;
+}
 .git-repo-empty {
   color: var(--text-dim);
-}
-
-/* The first level's project row (2026-01, by request): the composer hub's row
-   design (components/ComposerPlusMenu.tsx) — the .composer-plus-row-icon glyph,
-   the project's name, and a chevron pointing at the side its checkout list
-   slides out on. The geometry is the hub row's, not the checkout rows' 30px
-   indent, and the scoped menu-row padding rule above outranks a bare class, so
-   this override is scoped the same way. */
-.app-menu.git-repo-menu .git-repo-row.git-repo-project-row {
-  gap: 8px;
-  min-height: 38px;
-  padding: 0 8px;
-}
-.git-repo-project-row.is-open {
-  background: var(--bg-hover);
+  cursor: default;
 }
 .git-repo-row-chevron {
   flex: 0 0 auto;
@@ -22599,14 +22590,6 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   color: var(--text-muted);
 }
 
-/* The project's submenu: the switcher's own surface, hung to the main menu's
-   left — its right edge on the menu's left edge, so the checkout list slides
-   out of the menu leftward. The slide is the composer hub's entering trick
-   (.composer-plus-page.is-sub.is-entering): the first frame carries the starting
-   offset with the transition off, and the class drop carries the menu in. The
-   rows keep the checkout rows' indent — the scoped padding of the menu reaches
-   them through the menu's own classes — and a project's worktrees sit under the
-   project's name exactly as the checkout list sat under the REPOSITORY heading. */
 .git-repo-submenu {
   transform: translateX(0);
   opacity: 1;
