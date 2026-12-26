@@ -7102,7 +7102,8 @@ export async function startRpcSession(
   // the unsandboxed runtime process; the per-session Seatbelt profile is the
   // only OS boundary.
   const permissionSettings = readPermissionSettings(getAgentDir());
-  const sessionSandbox = sessionSandboxActive() && !chatWorkspace
+  const sessionSandboxRuntimeActive = sessionSandboxActive();
+  const sessionSandbox = sessionSandboxRuntimeActive && !chatWorkspace
     ? (() => {
         const ownSessionId = sessionManager.getSessionId();
         const ownership = readSubagentSandboxOwnership(sessionEntries, sandboxOwnerSessionId);
@@ -7125,7 +7126,10 @@ export async function startRpcSession(
     : null;
   const strictSessionSandboxRequired = permissionSettings.mode === SANDBOX_MODE_STRICT && !chatWorkspace;
   if (strictSessionSandboxRequired && !sessionSandbox) {
-    throw new Error("Strict per-session sandbox could not be established for this session; refusing to start with unsandboxed tools.");
+    const reason = !sessionSandboxRuntimeActive
+      ? "the trusted child launcher is not active in this Pi runtime; restart the runtime with `node bin/runtime.mjs restart` after enabling strict mode"
+      : "the session's sandbox ownership metadata is invalid";
+    throw new Error("Strict per-session sandbox could not be established: " + reason + ". Refusing to start with unsandboxed tools.");
   }
   // =============================================================================
   // The project Bash extension receives the same host-owned relay as the
