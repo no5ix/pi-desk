@@ -449,7 +449,7 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
     if (Math.abs(left - repoMenuAt.left) > 0.5 || Math.abs(top - repoMenuAt.top) > 0.5) {
       setRepoMenuAt({ top, left });
     }
-  }, [repoMenuAt, reposOpen]);
+  }, [repoMenuAt, reposOpen, submenuProject, submenuList, submenuLoading]);
 
   // The menu floats over the app now, so it leaves the way the app's other
   // anchored menus do: a choice, Escape, or a press anywhere outside it.
