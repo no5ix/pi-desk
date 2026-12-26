@@ -1,6 +1,5 @@
-import { SessionManager } from "@earendil-works/pi-coding-agent";
+import { SessionManager, defineTool } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { defineTool } from "@earendil-works/pi-coding-agent";
 import { readSessionHeader, resolveSessionPath } from "./session-reader.ts";
 import { getSessionHistoryDelta, retrieveActiveSessionHistory } from "./session-history-retrieval.ts";
 
@@ -63,7 +62,7 @@ export function createSessionHistoryTool(defaultSessionId: string) {
       }
 
       const manager = SessionManager.open(filePath, undefined);
-      const snapshot = retrieveActiveSessionHistory(manager.getBranch());
+      const snapshot = retrieveActiveSessionHistory(manager.getBranch(), { sessionId: targetSessionId });
       const delta = getSessionHistoryDelta(snapshot, {
         branchVersion: params.known_branch_version,
         afterEntryId: params.after_entry_id,
