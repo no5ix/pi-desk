@@ -66,6 +66,7 @@ import { cacheSessionPath, getLatestModelChange, getLatestResponseModel, getSess
 import { markSupervisorEvaluatorPolicyInitialized, readSupervisorEvaluatorRecord, resolveSupervisorEvaluatorFile, writeSupervisorEvaluatorRecord } from "./supervisor-evaluator-store.ts";
 import { readSentinelRecord, readSentinelRecords, writeSentinelRecord } from "./sentinel-store.ts";
 import { resolveSentinelTimeoutMs, runSentinelDecisionTurn } from "./sentinel-decision.mjs";
+import { hasSuccessfulSessionHistoryRead } from "./session-history-tool-validation.mjs";
 import { enqueueSentinelRequest } from "./sentinel-queue.mjs";
 import { buildSentinelReviewPrompt, sentinelEnvironmentNames, sentinelPolicyInitialized } from "./sentinel-review-prompt.mjs";
 import { EVALUATOR_ROW_TITLE_PREFIX, evaluatorTriggerLabel, normalizeEvaluatorRowName } from "./supervisor-evaluator-title.ts";
@@ -6468,6 +6469,8 @@ async function requestSentinelPermission(
           signal: request.signal,
           abort: () => judge.isRunning() ? judge.abortRunForSupervisor("Sentinel permission review timed out or was cancelled") : undefined,
           runSettles: () => armSupervisorEvaluatorSettle(judge.sessionId),
+          validateTurn: (_turnEntries, allEntries, boundary) =>
+            hasSuccessfulSessionHistoryRead(allEntries, workerSessionId, boundary),
         },
       );
     } catch (error) {
@@ -6858,6 +6861,8 @@ async function runSupervisorEvaluator(
           }
         },
         runSettles: () => armSupervisorEvaluatorSettle(judge.sessionId),
+        validateTurn: (_turnEntries, allEntries, boundary) =>
+          hasSuccessfulSessionHistoryRead(allEntries, workerSessionId, boundary),
         log: (line) => console.info(line),
       },
     );
