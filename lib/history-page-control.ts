@@ -180,22 +180,9 @@ export function planOlderAsk(state: OlderAskState): OlderAskDecision {
 
   if (!state.hasEarlierMessages || !state.cursor) return { action: "done" };
 
-  // The rendered window's ceiling, with nothing hidden above it, is a real end: a page that
-  // lands there is the page the retention policy evicts in the same breath, so every ask returns
-  // the reader to the row they stand on. Past the ceiling, older rows are reached by a navigation
-  // (a search jump loads a window around its own target), never by scrolling forever — and the
-  // row must not sit there asking. `canRenderOlderSentinel` refuses to draw it in that state.
-  // A window at the ceiling that still holds rows above it keeps the old answer: the ask is not
-  // the dead end there, and a page is what the reader has left.
-  // The ceiling ends the ask only when the loaded window itself is full: a remembered
-  // `visibleCount` at the cap over a fresh tail window (the per-session memory restores the
-  // rendered size, the load answers with the tail) still has room for a page, and refusing
-  // the ask there left the row hidden and the scroll-up answered by silence until a reload
-  // cleared the memory. The retention policy evicts a page only once the loaded count
-  // passes the cap, so a loaded window below it keeps what a fetch brings.
-  const loadedWindowFull = state.loadedCount === undefined || state.loadedCount >= cap;
-  if (state.visibleCount >= cap && state.hiddenRows === 0 && loadedWindowFull) return { action: "done" };
-
+  // The window is bidirectional: when an older page arrives at capacity, retention
+  // evicts from the newer edge and publishes an after-cursor. Reaching the count or byte
+  // ceiling therefore never ends older navigation; the reader can continue toward the root.
   // A failed/empty page must remain retryable without requiring the reader to click. Use
   // bounded exponential backoff instead of permanently disabling automatic asks after a
   // small number of transient failures. The sentinel may stay visible while the reader is
@@ -244,18 +231,10 @@ export function canRenderOlderSentinel(state: {
   startIndex: number;
   hasEarlierMessages: boolean;
   cursor: string | null;
-  /**
-   * The loaded window is at its ceiling, where a fetch cannot land rows: the caller
-   * computes it from the loaded count, not the remembered rendered-window size alone.
-   * A `visibleCount` at the cap over a fresh tail window still has room for a page.
-   */
+  /** Retained for call-site compatibility; bidirectional trimming can always make room. */
   atWindowCeiling?: boolean;
 }): boolean {
   if (state.startIndex > 0) return true;
-  // Nothing hidden, and a fetch cannot help: an affordance that answers nothing is the failure
-  // this function exists to refuse, and it is the reader's own report ("I scroll up many times
-  // and nothing loads") that it is asked to prevent.
-  if (state.atWindowCeiling) return false;
   return state.hasEarlierMessages && Boolean(state.cursor);
 }
 
