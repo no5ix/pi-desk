@@ -54,10 +54,10 @@ export async function GET(
       if (!view) {
         return NextResponse.json({ error: "Session not found" }, { status: 404 });
       }
-      const context = view.noticesContext as { oldestEntryId?: string | null; newestEntryId?: string | null; hasMore?: boolean; hasLater?: boolean; cursorFound?: boolean };
+      const context = view.noticesContext as { oldestEntryId?: string | null; newestEntryId?: string | null; hasMore?: boolean; hasLater?: boolean; cursorFound?: boolean; branchToken?: string };
       return NextResponse.json({
         context: view.noticesContext, tail, before: before ?? null, after: after ?? null,
-        page: { sessionId: id, leafId: view.leafId, before: before ?? null, after: after ?? null, cursor: context.oldestEntryId ?? null, nextCursor: context.newestEntryId ?? null, hasMore: context.hasMore === true, hasLater: context.hasLater === true, cursorFound: context.cursorFound !== false },
+        page: { sessionId: id, leafId: view.leafId, before: before ?? null, after: after ?? null, cursor: context.oldestEntryId ?? null, nextCursor: context.newestEntryId ?? null, hasMore: context.hasMore === true, hasLater: context.hasLater === true, cursorFound: context.cursorFound !== false, branchToken: context.branchToken ?? "" },
       });
     }
 
@@ -77,6 +77,7 @@ export async function GET(
       deferToolResultImages,
       tail,
       excludeLeaf: Boolean(before),
+      branchLeafId: activeLeafId,
       wholeTurns,
       sessionId: id,
       payloadLimitBytes: resolveSessionPageToolResultBytes(process.env.PI_WEB_MAX_EVENT_PAYLOAD_BYTES),
