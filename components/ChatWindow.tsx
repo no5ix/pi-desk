@@ -942,6 +942,7 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
   if (!historyPageLockRef.current) historyPageLockRef.current = createHistoryPageLock();
   // The in-flight page's abort, so a session switch and an unmount end it (and its lock) at once.
   const historyPageAbortRef = useRef<AbortController | null>(null);
+  const appliedHistoryLeafRef = useRef(activeLeafId);
   // Settles that left the reader exactly where they were. The row stops asking on its own past a
   // small budget, because a conversation whose server answer is empty is not a loop to hammer.
   const noProgressRef = useRef(0);
@@ -1015,6 +1016,25 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
     scrollAnchorRef.current = null;
     setPendingSearchScroll(null);
   }
+  useEffect(() => {
+    if (appliedHistoryLeafRef.current === activeLeafId) return;
+    appliedHistoryLeafRef.current = activeLeafId;
+    // A leaf switch makes both page cursors stale. Abort the shared request and invalidate its
+    // lock before the new branch's scroll sentinels can issue another page.
+    historyPageAbortRef.current?.abort();
+    historyPageAbortRef.current = null;
+    historyPageLockRef.current?.invalidate();
+    olderAskRef.current = null;
+    noProgressRef.current = 0;
+    lastAskCursorRef.current = null;
+    newerRetryUntilRef.current = 0;
+    newerNoProgressRef.current = 0;
+    setLoadingOlder(false);
+    setLoadingNewer(false);
+    prevScrollDistanceRef.current = null;
+    scrollAnchorRef.current = null;
+  }, [activeLeafId]);
+
   const searchMessage = messages[entryIds.indexOf(pendingSearchScroll?.entryId ?? "")];
   const searchBlock = searchMessage?.role === "assistant"
     ? (pendingSearchScroll?.blockIndex === undefined
