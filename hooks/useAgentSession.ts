@@ -3837,6 +3837,33 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     activeLeafIdRef.current = leafId;
     const sid = sessionIdRef.current;
     if (!sid) return;
+    // A branch switch invalidates both page directions. Clear the old branch window before
+    // starting the replacement read so a shared ancestor cursor cannot mix sibling rows.
+    historyBranchTokenRef.current = leafId ?? "empty";
+    historyWindowDirectionRef.current = "newer";
+    contextPageIdRef.current += 1;
+    historyCursorRef.current = null;
+    historyAfterCursorRef.current = null;
+    setHistoryCursor(null);
+    setHistoryAfterCursor(null);
+    setHasEarlierMessages(false);
+    setHasLaterMessages(false);
+    dispatchHistoryRows({ type: "replace", messages: [], entryIds: [] });
+    setData((previous) => previous ? {
+      ...previous,
+      leafId,
+      context: {
+        ...previous.context,
+        messages: [],
+        entryIds: [],
+        oldestEntryId: null,
+        newestEntryId: null,
+        hasMore: false,
+        hasLater: false,
+        branchToken: leafId ?? "empty",
+        cursorFound: true,
+      },
+    } : previous);
     const loaded = await loadContext(sid, leafId);
     if (loaded && leafId && sessionIdRef.current === sid) {
       // The view already shows the chosen branch; if the agent's pointer cannot
@@ -3846,7 +3873,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         addNotice({ type: "error", message: t("chat.navigateFailed", { error: errorMessage(e) }) });
       });
     }
-  }, [addNotice, branchSummarySessionIdRef, isCompacting, loadContext, summarizeAndNavigate, t]);
+  }, [addNotice, branchSummarySessionIdRef, isCompacting, loadContext, setData, summarizeAndNavigate, t]);
 
   const handleModelChange = useCallback(async (provider: string, modelId: string) => {
     if (isNew) {
