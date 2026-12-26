@@ -77,7 +77,6 @@ import type { AgentRunOutcome, AgentTaskSnapshot } from "./types";
 import { errorMessage } from "./errors.ts";
 import { PRESET_READ_ONLY } from "./tool-presets";
 import { analyzeBashCommand } from "./sandbox/sentinel-command-analysis.mjs";
-import { formatSessionHistoryForReview } from "./session-history-retrieval.ts";
 import { createSessionHistoryTool, SESSION_HISTORY_TOOL_NAME } from "./session-history-tool.ts";
 export type { AgentRunOutcome, AgentTaskSnapshot } from "./types";
 import { isVerboseLogging } from "../bin/pi-web-options.js";
@@ -6331,7 +6330,6 @@ async function requestSentinelPermission(
     worker.setSentinelWaiting(true);
     try {
     const workerBranch = worker.inner.sessionManager.getBranch() as unknown as SessionEntry[];
-    const taskContext = formatSessionHistoryForReview(workerBranch, 12_000);
     const workerModel = getLatestModelChange(workerBranch) ?? getLatestResponseModel(workerBranch);
     const workerCwd = worker.cwd;
     if (!workerCwd) return { decision: "deny", reason: "The worker project directory is unavailable.", requestId: decisionRequestId };
@@ -6443,7 +6441,7 @@ async function requestSentinelPermission(
     const includePolicy = !sentinelPolicyInitialized(sentinel.inner.sessionManager.getEntries() as unknown[]);
     const prompt = buildSentinelReviewPrompt({
       requestId: decisionRequestId,
-      taskContext,
+      taskContext: "The host omitted the full history to avoid repeated prompt snapshots. Retrieve the active worker history with get_session_history before deciding.",
       command: request.command,
       cwd: request.cwd,
       analysis: request.analysis,
