@@ -173,6 +173,7 @@ import {
   forgetNewSessionWorktreePath,
   rememberNewSessionWorktree,
   resolveNewSessionWorktree,
+  resolveProjectRowTarget,
 } from "@/lib/new-session-worktree-memory";
 import { usePanelWorkspace } from "@/hooks/usePanelWorkspace";
 import { useOverlayScrollbarScroll } from "@/hooks/useOverlayScrollbar";
@@ -2250,11 +2251,6 @@ export function AppShell() {
     appNotify.info({ message: translate("sidebar.projectArchivedNewSession", { name: getProjectDisplayName(root, [root]) }) });
     return true;
   }, [sessionCatalog, translate]);
-
-  const handleProjectChangeFromComposer = useCallback((projectRoot: string) => {
-    if (selectedSession || isChatWorkspaceActive) return;
-    handleNewSession(`project-${Date.now()}`, resolveNewSessionProjectCwd(projectRoot, "project"), "project");
-  }, [handleNewSession, isChatWorkspaceActive, resolveNewSessionProjectCwd, selectedSession]);
 
   // The composer's branch chip (components/ComposerBranchMenu.tsx). A branch
   // switch leaves the folder alone — the checkout the composer sits in changes
@@ -5003,6 +4999,27 @@ function extensionLanguage(filePath: string, current: string | null | undefined)
     ),
     [composerProjectIdentity.projectRoot, addedProjectRoots, availableProjectRoots],
   );
+  // The composer's project picker lists PROJECT ROOTS while the fresh composer
+  // stands on a checkout — the primary folder, or the worktree this browser
+  // last worked in. Resolving every click to the remembered checkout is right
+  // for the projects the composer is not on, and inert for the one it is: the
+  // row that names the reader's current project (the chip wears its name, the
+  // row wears the current mark) resolved back to the very worktree the
+  // composer sits on, and the click closed the menu on the spot — the report
+  // "I tried to click the project picker to switch project, nothing
+  // happened". `resolveProjectRowTarget` keeps the remembered-checkout rule
+  // everywhere and adds the one move that row can mean: from a worktree of the
+  // clicked project, land on that project's primary checkout.
+  const handleProjectChangeFromComposer = useCallback((projectRoot: string) => {
+    if (selectedSession || isChatWorkspaceActive) return;
+    const target = resolveProjectRowTarget({
+      projectRoot,
+      composerCwd: newSessionCwd ?? activeCwd ?? null,
+      composerProjectRoot: composerProjectIdentity.projectRoot,
+    });
+    if (!target) return;
+    handleNewSession(`project-${Date.now()}`, target, "project");
+  }, [activeCwd, composerProjectIdentity.projectRoot, handleNewSession, isChatWorkspaceActive, newSessionCwd, selectedSession]);
   // The fresh composer's folder is the project's remembered checkout (see
   // handleNewSession), so whatever page the reader lands on, its project root
   // names what to remember. The worktree picker, a branch switch that moves the

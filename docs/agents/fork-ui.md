@@ -3035,6 +3035,19 @@ effect lands it before the first paint: one rectangle, not a wide one that shrin
 `PROJECT_MENU_WIDTH` / `PROJECT_MENU_MAX_WIDTH` remain the widths the panel keeps when nothing
 could be measured (a detached anchor).
 
+The rows are **questions to the shell, not client-side moves**: every row click is
+forwarded, the current-marked one included. A linked worktree is not a new project and the
+fresh composer is parked on the project's last checkout
+(`lib/new-session-worktree-memory.ts`), so a chip that forwarded only the not-current rows
+made the row naming the reader's own project — while the composer sat on that project's
+worktree — close the menu on the spot: "I tried to click the project picker to switch
+project, but nothing happened". `resolveProjectRowTarget` answers each row: a row outside
+the composer's project lands on that project's remembered checkout, the row of the project
+the composer is parked in escapes the worktree to the **primary checkout**, and a click that
+names the folder the composer already stands on is no news. Pinned by the row-target cases
+in `lib/new-session-worktree-memory.test.mjs` and the picker case in
+`components/AppShell.new-session-worktree.test.mjs`.
+
 The header's row reads `[folder] project  [branch|worktree icon] branch  [clock]  [subagents] N [✓] N [⚠] N [↻] N`. The worktree
 glyph is asked of the **folder**, and of nothing else: the header's project chip, the composer's
 project chip and the branch list's current row wear `WorktreeIcon` when the folder the session

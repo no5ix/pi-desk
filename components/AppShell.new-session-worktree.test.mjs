@@ -21,6 +21,7 @@ const jiti = (await import("jiti")).createJiti(import.meta.url, { tsconfigPaths:
 const appShell = await readFile(new URL("./AppShell.tsx", import.meta.url), "utf8");
 const appSidebar = await readFile(new URL("./SessionSidebar.tsx", import.meta.url), "utf8");
 const menu = await readFile(new URL("./ProjectContextMenu.tsx", import.meta.url), "utf8");
+const composerChip = await readFile(new URL("./ComposerProjectChip.tsx", import.meta.url), "utf8");
 
 test("every project-named entry resolves the remembered checkout", () => {
   assert.ok(appShell.includes('from "@/lib/new-session-worktree-memory"'), "the shell imports the memory module");
@@ -29,7 +30,8 @@ test("every project-named entry resolves the remembered checkout", () => {
   );
   assert.ok(resolver, "one resolver over the project-named new-session entries");
   for (const marker of [
-    'handleNewSession(`project-${Date.now()}`, resolveNewSessionProjectCwd(projectRoot, "project"), "project");',
+    "const target = resolveProjectRowTarget({",
+    'handleNewSession(`project-${Date.now()}`, target, "project");',
     'handleNewSession(`project-${Date.now()}`, resolveNewSessionProjectCwd(cwd, "project"), "project");',
     "resolveNewSessionProjectCwd(cwd, workspaceKind),\n          workspaceKind,",
   ]) {
@@ -112,4 +114,36 @@ test("the record is browser-local: never synced to pi-desk-conf.json", async () 
     "this machine's last checkout is not a preference every device shares");
   const route = await readFile(new URL("../app/api/pi-desk-config/preferences/route.ts", import.meta.url), "utf8");
   assert.doesNotMatch(route, /last-worktree-by-project/, "the server allowlist must agree");
+});
+
+test("the composer's project picker answers the current row from a worktree", () => {
+  // The picker lists roots; the fresh composer stands on a checkout. The old
+  // handler resolved every click to the remembered checkout and gated the
+  // current row away, so the row naming the reader's own project — while the
+  // composer sat on that project's worktree — closed the menu on the spot:
+  // "I tried to click the project picker to switch project, but nothing
+  // happened". The shell now asks resolveProjectRowTarget, which keeps the
+  // remembered-checkout rule for every other row and answers the current
+  // project's row with its primary checkout; the chip forwards that click too.
+  const handler = appShell.slice(
+    appShell.indexOf("const handleProjectChangeFromComposer = useCallback("),
+    appShell.indexOf("// The fresh composer's folder is the project's remembered checkout"),
+  );
+  assert.ok(handler.length > 0, "the composer's project handler is findable");
+  assert.match(handler, /const target = resolveProjectRowTarget\(\{\s*projectRoot,\s*composerCwd: newSessionCwd \?\? activeCwd \?\? null,\s*composerProjectRoot: composerProjectIdentity\.projectRoot,\s*\}\);/);
+  assert.match(handler, /if \(!target\) return;/, "no-news clicks open no new session");
+  assert.match(handler, /handleNewSession\(`project-\$\{Date\.now\(\)\}`, target, "project"\);/);
+  assert.ok(!handler.includes("resolveNewSessionProjectCwd"),
+    "the raw remembered-checkout resolver is not the row's rule: it re-opens the worktree the reader is standing on");
+
+  assert.match(composerChip, /onOpenChange\(false\);\s*onProjectChange\(projectRoot\);/,
+    "the row click reaches the shell even when the row wears the current mark");
+  assert.ok(!composerChip.includes("if (!isCurrent) onProjectChange"),
+    "the chip does not swallow the current row's click");
+  const nativeSelect = composerChip.slice(
+    composerChip.indexOf("void showNativeMenu("),
+    composerChip.indexOf("menuPointBelow(event.currentTarget)"),
+  );
+  assert.ok(nativeSelect.length > 0 && !nativeSelect.includes("projectRoot !== projectPath"),
+    "the native popup's rows reach the shell too (the flag is off today; the gate must not come back)");
 });

@@ -84,3 +84,46 @@ export function forgetNewSessionWorktreePath(removedPath: string): void {
   }
   if (changed) setPrefJson(APP_PREF_KEYS.lastWorktreeByProject, record);
 }
+
+/**
+ * Where a click on the project picker's row lands, and when the click is no news.
+ *
+ * The picker lists PROJECT ROOTS, while the fresh composer sits on a checkout:
+ * the project's primary folder, or the worktree this browser last worked in
+ * (the record above). So a row's click resolves to the remembered checkout, and
+ * the states where that lands where the composer already stands are the states
+ * the reader feels as "I clicked the project and nothing happened":
+ *
+ * - the row names the project, the composer is parked on one of its worktrees,
+ *   and the remembered checkout IS that worktree — the row's own project is the
+ *   only reading of the click that can move the composer, and the move that
+ *   means something is the primary checkout (the worktree memory must not pin
+ *   the composer behind the row the reader just clicked);
+ * - the row names the project and the composer already stands on its primary
+ *   folder — nothing to move.
+ *
+ * The checkout the row resolves to is the record above
+ * (`resolveNewSessionWorktree`); `composerProjectRoot` is the identity read of
+ * the composer's folder (null while it has not resolved — and a remembered
+ * checkout equal to the composer's folder is the same fact without the read).
+ * A row outside the composer's project never hits the guard: its click moves
+ * the composer to that project's remembered checkout.
+ */
+export function resolveProjectRowTarget(opts: {
+  projectRoot: string;
+  composerCwd: string | null;
+  composerProjectRoot: string | null;
+}): string | null {
+  const { projectRoot, composerCwd, composerProjectRoot } = opts;
+  const remembered = resolveNewSessionWorktree(projectRoot);
+  const target = remembered ?? projectRoot;
+  if (target !== composerCwd) return target;
+  // The row names the folder the composer already stands on.
+  if (projectRoot === composerCwd) return null;
+  // The composer is parked deeper — a worktree of this project (the identity
+  // read says so, or the remembered checkout being the composer's own folder
+  // is the same fact when the read has not landed): the click asks for the
+  // project, so land on its primary checkout.
+  if (composerProjectRoot === projectRoot || remembered === composerCwd) return projectRoot;
+  return null;
+}

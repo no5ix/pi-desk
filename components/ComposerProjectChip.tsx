@@ -79,6 +79,10 @@ interface ComposerProjectChipProps {
   maxWidth: number;
   /** Active project roots a new-session composer can switch between. */
   projectOptions: string[];
+  /** A project row was clicked, the current-marked one included: the shell
+   *  resolves where the click lands (that project's remembered checkout, its
+   *  primary checkout when the composer sits on a worktree of it, nothing for
+   *  a click that names the folder the composer is already on). */
   onProjectChange?: (projectRoot: string) => void;
   /** Opens the project chooser when there is no list to switch within. */
   onSelectProject?: () => void;
@@ -211,7 +215,7 @@ export function ComposerProjectChip({
                   label: getProjectLabel(projectRoot, projectOptions) ?? projectRoot,
                   checked: projectRoot === projectPath,
                   onSelect: () => {
-                    if (projectRoot !== projectPath) onProjectChange(projectRoot);
+                    onProjectChange(projectRoot);
                   },
                 })),
                 menuPointBelow(event.currentTarget),
@@ -275,8 +279,17 @@ export function ComposerProjectChip({
                   role="menuitem"
                   aria-current={isCurrent ? "true" : undefined}
                   onClick={() => {
+                    // The click goes to the shell even for the row the current mark
+                    // wears. The mark says "this project", and the fresh composer can
+                    // stand on one of that project's worktrees — the row click is then
+                    // the reader asking for the project, and the shell answers with the
+                    // primary checkout (resolveProjectRowTarget in
+                    // lib/new-session-worktree-memory.ts). A gate here swallowed that
+                    // move: the click closed the menu on the spot and the report was
+                    // "I tried to click the project picker to switch project, nothing
+                    // happened".
                     onOpenChange(false);
-                    if (!isCurrent) onProjectChange(projectRoot);
+                    onProjectChange(projectRoot);
                   }}
                   style={{
                     display: "flex",
