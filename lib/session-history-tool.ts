@@ -1,6 +1,5 @@
 import { defineTool } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { openSessionManager, readSessionHeader, resolveSessionPath } from "./session-reader.ts";
 import { getSessionHistoryDelta, retrieveActiveSessionHistory } from "./session-history-retrieval.ts";
 
 export const SESSION_HISTORY_TOOL_NAME = "get_session_history";
@@ -89,6 +88,7 @@ export function createSessionHistoryTool(
         // no path resolution or second SessionManager parse is needed.
         entries = liveEntries;
       } else {
+        const { openSessionManager, readSessionHeader, resolveSessionPath } = await import("./session-reader.ts");
         const filePath = await resolveSessionPath(targetSessionId);
         if (!filePath) {
           return { content: [{ type: "text", text: "The requested session ID was not found in the session catalogue." }], isError: true };
