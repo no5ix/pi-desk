@@ -6,6 +6,7 @@ import {
   parseTaskPlanTasks,
   PLAN_STALE_TURNS,
   planNudgeDue,
+  sameTaskPlanStatement,
   taskPlanFromSessionEntries,
   taskPlanNudgeText,
   TASK_TRACKER_SESSION_ENTRY_TYPE,
@@ -104,6 +105,13 @@ export function createTaskTrackerExtension(): InlineExtension {
       // Number of reminders already issued on this run. The interval widens without a hard cap,
       // so a long-running session cannot silently outlive its last reminder.
       let nudgesThisRun = 0;
+      // Consecutive update_plan calls that restate the plan exactly as it already is. The guard
+      // is for the measured shape: a small local model fell into a repetition loop and sent one
+      // byte-identical plan 439 times in 30 minutes, and every call got a byte-identical
+      // acceptance, a fresh revision (to 216) and a durable entry — a transcript rhythm the model
+      // fed on. A no-op resend gets a distinct answer and writes nothing. Reset on every real
+      // plan change and every user request.
+      let identicalPlanResends = 0;
 
       const planForBeat = (ctx: unknown): TaskPlan | null => {
         if (publishedPlan) return publishedPlan;
@@ -129,6 +137,7 @@ export function createTaskTrackerExtension(): InlineExtension {
         publishedPlan = restorePlan(ctx);
         turnsSincePlanChange = 0;
         nudgesThisRun = 0;
+        identicalPlanResends = 0;
         planTouchedForCurrentRequest = false;
       });
 
@@ -139,6 +148,7 @@ export function createTaskTrackerExtension(): InlineExtension {
         if (event.messageType === "user") {
           turnsSincePlanChange = 0;
           nudgesThisRun = 0;
+          identicalPlanResends = 0;
           planTouchedForCurrentRequest = false;
           // The initial user message is delivered through message_start immediately after this
           // hook. Do not mistake it for a second, queued request.
@@ -158,6 +168,7 @@ export function createTaskTrackerExtension(): InlineExtension {
         }
         turnsSincePlanChange = 0;
         nudgesThisRun = 0;
+        identicalPlanResends = 0;
         planTouchedForCurrentRequest = false;
       });
 
@@ -207,7 +218,7 @@ export function createTaskTrackerExtension(): InlineExtension {
         // Plan mutations must be callable directly by the model, never through codemode.
         exposure: "model-only",
         label: "Update task plan",
-        description: "Create or replace the complete model-authored plan for the current request. Recommended at the beginning of every request, including simple one-step requests, and whenever the plan needs to reflect changed scope or progress. This tool is optional; you can use all other tools and complete the request without calling it. Send the complete list each time and set statuses explicitly to reflect what you have actually done, including work completed before the plan was created. Pending tasks remain pending unless you explicitly change them. Preserve blocked tasks until their blockers are resolved. The tasks list may be an array of task objects or that array as a JSON string.",
+        description: "Create or replace the complete model-authored plan for the current request. Recommended at the beginning of every request, including simple one-step requests, and whenever the plan needs to reflect changed scope or progress. This tool is optional; you can use all other tools and complete the request without calling it. Send the complete list each time and set statuses explicitly to reflect what you have actually done, including work completed before the plan was created. Pending tasks remain pending unless you explicitly change them. Preserve blocked tasks until their blockers are resolved. The tasks list may be an array of task objects or that array as a JSON string. Sending the list unchanged from the plan you already sent is a no-op answered with 'Task plan unchanged': send an update only when a status or the list itself changes.",
         parameters: Type.Object({
           title: Type.String({ description: "Short title for the overall task." }),
           tasks: taskPlanItems,
@@ -219,6 +230,33 @@ export function createTaskTrackerExtension(): InlineExtension {
               tasks: parseTaskPlanTasks(params.tasks),
               revision: (publishedPlan?.revision ?? 0) + 1,
             });
+            // A resend of the plan that is already published states nothing new, so it is not a
+            // plan change: nothing is appended, no revision is minted, and the staleness clock
+            // keeps running. The answer is deliberately unlike the acceptance text and names the
+            // in-progress task: the measured loop (439 byte-identical calls, each answered
+            // "Task plan updated: 1/4 completed.") is a repetition attractor for a small local
+            // model, and its own thinking said "I am stuck in a loop. codemode." while the
+            // sampling kept emitting update_plan. A changing answer, no transcript bloat, and a
+            // direct pointer back to the work are what break that rhythm.
+            if (publishedPlan && sameTaskPlanStatement(plan, publishedPlan)) {
+              identicalPlanResends += 1;
+              planTouchedForCurrentRequest = true;
+              const completed = plan.tasks.filter((task) => task.status === "completed").length;
+              const active = plan.tasks.find((task) => task.status === "in_progress");
+              const text = identicalPlanResends === 1
+                ? `Task plan unchanged: this is exactly your current plan (${completed}/${plan.tasks.length} completed), so nothing was written`
+                  + (active ? ` — task "${active.title}" is already in progress` : "")
+                  + ". Keep working with your tools, and call update_plan only when a task's status or the task list changes."
+                : `Repetition loop: this exact plan has arrived ${identicalPlanResends + 1} times in a row and nothing was written each time (`
+                  + `${completed}/${plan.tasks.length} completed). Do not send this list to update_plan again.`
+                  + (active ? ` Work on the in-progress task "${active.title}" with your tools,` : " Work with your tools,")
+                  + " record verified progress with advance_task, and answer the user when the work is finished.";
+              return {
+                content: [{ type: "text", text }],
+                details: publishedPlan,
+              };
+            }
+            identicalPlanResends = 0;
             // appendEntry is synchronous and durable in the session log. Do not release the
             // execution gate until validation and persistence have both succeeded.
             pi.appendEntry(TASK_TRACKER_SESSION_ENTRY_TYPE, plan);
