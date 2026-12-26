@@ -134,7 +134,9 @@ test("subagent completion stays silent and never becomes unread", () => {
   assert.doesNotMatch(source, /onBackgroundTaskDone|playDoneSound|soundEnabled|onSound\b/);
   assert.match(
     source,
-    /filter\(\(session\) => session\.relation\?\.kind !== "subagent"\)[\s\S]*?unreadEligibleIds\.has\(id\)/,
+    // Nested rows never become unread: the delegated run, and this fork's sentinel
+    // rows beside it. The rule is the exclusion list; "subagent" is its head.
+    /filter\(\(session\) => session\.relation\?\.kind !== "subagent"[^)]*\)[\s\S]*?unreadEligibleIds\.has\(id\)/,
   );
 });
 
@@ -604,7 +606,7 @@ test("projects can be pinned above the others from both project menus (S2)", asy
 test("a project's sessions can all be deleted, keeping the running ones (S6)", async () => {
   const helper = source.slice(source.indexOf("const projectSessionsToDelete = useCallback"), source.indexOf("const restoreProject = useCallback"));
   // Subagent runs go with their parent; scheduled runs and chats are not the project's list.
-  assert.match(helper, /session\.relation\?\.kind === "subagent" \|\| session\.relation\?\.kind === "evaluator" \|\| session\.relation\?\.kind === "scheduled"/, "a nested row is deleted with the conversation it hangs off — a delegated run, the supervisor's evaluator, a scheduled run's output");
+  assert.match(helper, /session\.relation\?\.kind === "subagent" \|\| session\.relation\?\.kind === "evaluator" \|\| session\.relation\?\.kind === "sentinel" \|\| session\.relation\?\.kind === "scheduled"/, "a nested row is deleted with the conversation it hangs off — a delegated run, the supervisor's evaluator, a sentinel run, a scheduled run's output");
   assert.match(helper, /if \(runningSessionIds\.has\(session\.id\)\) kept \+= 1;\s*else ids\.push\(session\.id\);/);
   // One by one through the session delete route, then the list reloads.
   assert.match(helper, /for \(const id of target\.ids\)[\s\S]*?fetch\(`\/api\/sessions\/\$\{encodeURIComponent\(id\)\}`, \{ method: "DELETE" \}\)/);
