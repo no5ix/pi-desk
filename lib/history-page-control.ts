@@ -26,7 +26,7 @@
  * stopped answering.
  */
 
-import { OLDER_PAGE_RETRY_MS } from "./chat-lazy-load.ts";
+import { MAX_NAVIGATED_LOADED_MESSAGES, OLDER_PAGE_RETRY_MS } from "./chat-lazy-load.ts";
 
 /**
  * How long a paging right may be held before a reader's click takes it over.
@@ -165,6 +165,7 @@ export type OlderAskDecision =
  * never claims a request.
  */
 export function planOlderAsk(state: OlderAskState): OlderAskDecision {
+  const cap = state.windowCap ?? MAX_NAVIGATED_LOADED_MESSAGES;
   const force = state.force === true;
   if (state.loading) return { action: "busy" };
 
