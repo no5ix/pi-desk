@@ -2103,7 +2103,10 @@ export class BackgroundTaskRegistry {
     this.assertTaskAdmissionOpen('a delegate task', admission);
     const launch = resolvePiLaunch({ platform: this.platform });
     assertWindowsCommandLineWithinLimit(launch, request.argv, this.platform, 'bg-delegate');
-    const command = ['pi', ...request.argv].map(shellQuote).join(' ');
+    // The delegate child is spawned directly from argv, never through a shell, so the
+    // command Sentinel reviews is the plain invocation: shell quotes would put quoting
+    // into the evidence that is not part of the command the child actually receives.
+    const command = ['pi', ...request.argv].join(' ');
     // The prepared argv is fixed before registry admission; apply the same host
     // Sentinel gate as shell tasks before creating artifacts or spawning Pi.
     await this.beforeSpawn?.(command, ctx.cwd, admission.controller.signal, request.env);
