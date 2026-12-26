@@ -184,7 +184,7 @@ export function createSessionSandboxToolDefinitions(deps: SessionSandboxToolDeps
           ...bash,
           description: `${bash.description}
 
-Pi Desk security boundary: run the exact command needed for the user's task through this Bash tool. Do not try to bypass the session sandbox or Sentinel by switching to another shell, tool, or background runner. Commands that need review are sent to the owning session's Sentinel, which retrieves active-branch user history through its read-only history tool. A denial means nothing was executed; do not repeat the same command unchanged. Narrow the command to the required paths and operation, or choose a safe alternative. Foreground Sentinel approval is limited to the reviewed invocation. Background-task approval is only a preflight: the task remains inside this session's Seatbelt sandbox.`,
+Pi Desk security boundary: run the exact command needed for the user's task through this Bash tool. Do not try to bypass the session sandbox or Sentinel by switching to another shell, tool, or background runner. Commands that need review are sent to the owning session's Sentinel, which retrieves active-branch user history through its read-only history tool. A denial means nothing was executed; do not repeat the same command unchanged. Narrow the command to the required paths and operation, or choose a safe alternative. Foreground Sentinel approval is limited to the reviewed invocation. Background-task approval is only a preflight. In strict mode the task remains inside this session's Seatbelt sandbox; when strict mode is off, classified commands still require Sentinel approval before the host child is spawned.`,
         } as unknown as ToolDefinition);
         break;
       }
