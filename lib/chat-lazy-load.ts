@@ -176,6 +176,9 @@ export function trimLoadedWindow<T>(
   // cursor is the oldest entry that survives the trim. The two are reported apart because
   // only the second can be fetched from — see `LoadedWindow`.
   const fetchedOldestEntryId = entryIds.length ? entryIds[0] : null;
+  if (kept.length !== keptIds.length) {
+    return { messages: kept, entryIds: keptIds, evicted: 0, oldestEntryId: fetchedOldestEntryId, keptOldestEntryId: oldestRetainedEntryId(keptIds) };
+  }
   let evict = Math.max(0, kept.length - cap);
   const direction = options.direction ?? "newer";
   if (evict > 0) {
@@ -411,6 +414,9 @@ export function trimLoadedWindowByBytes<T>(
   const fetchedOldestEntryId = entryIds.length ? entryIds[0] : null;
   const bytes = kept.map(bytesOf);
   let total = bytes.reduce((sum, value) => sum + value, 0);
+  if (kept.length !== keptIds.length) {
+    return { messages: kept, entryIds: keptIds, evicted: 0, oldestEntryId: fetchedOldestEntryId, keptOldestEntryId: oldestRetainedEntryId(keptIds), bytes: total, over: true };
+  }
   if (total <= cap) {
     return {
       messages: kept, entryIds: keptIds, evicted: 0,
