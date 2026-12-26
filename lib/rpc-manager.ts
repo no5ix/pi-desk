@@ -7286,7 +7286,7 @@ export async function startRpcSession(
       ? { entryPath: null as string | null, reason: null as "disabled" | "not-installed" | null }
       : resolveBackgroundTasksExtension(process.env, sessionCwd);
     const strictSandboxRequired = permissionSettings.mode === SANDBOX_MODE_STRICT;
-    let sessionExecutorReady = !strictSandboxRequired;
+    let executionBoundaryReady = !strictSandboxRequired;
     let sessionScopedBackgroundTasks: ReturnType<typeof createSessionScopedBackgroundTasksExtension> | null = null;
     const backgroundTaskOwnerSessionId = sessionSandbox?.ownerSessionId ?? sessionManager.getSessionId();
     if (!chatWorkspace && backgroundTasksSource.entryPath && (!strictSandboxRequired || sessionSandbox)) {
@@ -7294,7 +7294,7 @@ export async function startRpcSession(
         if (sessionSandbox) {
           // Establish the executor before exposing a capability-bound extension.
           await sessionSandbox.registry.ensureSession(sessionSandbox.ownerSessionId);
-          sessionExecutorReady = true;
+          executionBoundaryReady = true;
         }
         sessionScopedBackgroundTasks = createSessionScopedBackgroundTasksExtension(
           backgroundTasksSource.entryPath,
@@ -7325,7 +7325,7 @@ export async function startRpcSession(
       } catch (error) {
         // The load plan below withholds the ordinary path-based extension when
         // a strict session cannot establish its executor or preflight wrapper.
-        sessionExecutorReady = false;
+        executionBoundaryReady = false;
         sessionScopedBackgroundTasks = null;
         console.warn("pi-desk: background-task preflight unavailable; background tasks disabled:", String(error));
       }
@@ -7333,7 +7333,7 @@ export async function startRpcSession(
     const backgroundTasksPlan = backgroundTasksLoadPlan(backgroundTasksSource, {
       strictSandboxRequired,
       sessionSandboxAvailable: Boolean(sessionSandbox),
-      sessionExecutorReady,
+      executionBoundaryReady,
       preflightEnabled: !chatWorkspace,
     });
     const backgroundTasksAvailable = backgroundTasksPlan.available;
