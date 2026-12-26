@@ -989,6 +989,76 @@ export function buildSessionContext(
 }
 
 /**
+ * Build a forward page on the selected active branch, strictly after a retained entry.
+ * The active branch is walked once and the returned page is bounded by the same visible
+ * message and raw-entry limits as older paging.
+ */
+export function buildSessionContextAfter(
+  entries: SessionEntry[],
+  leafId: string | null,
+  afterEntryId: string,
+  options: BuildSessionContextOptions = {},
+): SessionContext {
+  const branch = leafId === null ? [] : sliceActiveBranch(entries, leafId, entries.length);
+  const cursorIndex = branch.findIndex((entry) => entry.id === afterEntryId);
+  if (cursorIndex < 0) {
+    return {
+      messages: [], entryIds: [], oldestEntryId: null, hasMore: false,
+      hasLater: false, newestEntryId: null, cursorFound: false, turnsBefore: 0,
+      ...getSessionSettings(entries, leafId),
+    };
+  }
+
+  const tail = Math.max(1, Math.floor(options.tail ?? 50));
+  const rawCap = rawWindowCap(tail);
+  const selected: SessionEntry[] = [];
+  let visible = 0;
+  for (let index = cursorIndex + 1; index < branch.length && selected.length < rawCap; index += 1) {
+    const entry = branch[index];
+    selected.push(entry);
+    if (countsTowardTail(entry)) visible += 1;
+    if (visible >= tail) break;
+  }
+
+  if (options.wholeTurns && selected.length > 0) {
+    let index = cursorIndex + 1 + selected.length;
+    const extensionLimit = index + MAX_TURN_EXTENSION_ENTRIES;
+    while (index < branch.length && index < extensionLimit) {
+      if (startsTurn(branch[index])) break;
+      selected.push(branch[index]);
+      index += 1;
+    }
+  }
+
+  const messages: AgentMessage[] = [];
+  const entryIds: string[] = [];
+  const payloadLimitBytes = options.payloadLimitBytes ?? 0;
+  for (const entry of selected) {
+    const message = entryToUiMessage(entry, options);
+    if (!message) continue;
+    messages.push(capToolResultMessagePayload(message, entry.id, options.sessionId, payloadLimitBytes));
+    entryIds.push(entry.id);
+  }
+
+  const lastSelectedIndex = selected.length
+    ? branch.findIndex((entry) => entry.id === selected[selected.length - 1].id)
+    : cursorIndex;
+  const newestEntryId = entryIds[entryIds.length - 1] ?? null;
+  const hasLater = Boolean(newestEntryId && lastSelectedIndex >= 0 && lastSelectedIndex < branch.length - 1);
+  return {
+    messages,
+    entryIds,
+    oldestEntryId: entryIds[0] ?? null,
+    hasMore: false,
+    hasLater,
+    newestEntryId,
+    cursorFound: true,
+    turnsBefore: selected.length ? countTurnsBefore(entries, selected[0]) : 0,
+    ...getSessionSettings(entries, leafId),
+  };
+}
+
+/**
  * The history-side twin of the stream's per-event payload limit: one toolResult over the
  * budget is cut in the same structure, with the same marker and the same entry-scoped fetch
  * URL, so a session page never re-ships megabytes of test-suite output the collapsed card
