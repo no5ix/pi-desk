@@ -78,6 +78,18 @@ export interface SupervisorEvaluatorRunDeps {
 export const DEFAULT_SUPERVISOR_EVALUATOR_RUN_TIMEOUT_MS = 10 * 60_000;
 const MAX_TIMER_DELAY_MS = 2_147_483_647;
 
+/**
+ * The window that confirms the `isRunning()` transition after a settle report. The wrapper writes the
+ * run's answer and fires the report, and the flip follows within an event-loop turn, so this is a race
+ * to observe, not a long wait: the first slice is chased at the loop's own pace (`setImmediate`, because
+ * a timer cannot see a transition that lands inside a single flush), then a 10 ms poll carries the rest
+ * of the grace. A session observably running when the window closes has started a new run inside its own
+ * settle report — that is a run of its own, and chasing the transition for the whole phase would bury
+ * it under a “never settled” cap.
+ */
+const IDLE_CONFIRM_SPIN_MS = 50;
+const IDLE_CONFIRM_GRACE_MS = 250;
+
 function resolveTimerDelay(value: number | undefined, fallback: number): number {
   return typeof value === "number"
     && Number.isSafeInteger(value)
@@ -128,9 +140,12 @@ async function awaitSettleRound(
 /**
  * Wait for the evaluator's run to settle, re-arming the settle report as often as the run outlives one
  * round. A round that runs out while the run is still in flight is not a verdict and not an ending: the
- * inspection is still the one this escalation is waiting on, so the wait continues. `true` means the run
- * is over — the report arrived, or the run ended just past a round's bound, in which case the caller
- * reads the verdict the run wrote. `false` only when the run is still in flight at the total cap.
+ * inspection is still the one this escalation is waiting on, so the wait continues. `true` means the
+ * phase's report arrived — the run is over (idle confirmed, or it ended just past a round's bound and
+ * the caller reads the verdict it wrote), and with `requireIdle` also when the report fired and the
+ * session is observably running again: the run restarted inside its own settle report, and the caller's
+ * `isRunning()` check turns that into a verdict of its own. `false` only when the run is still in
+ * flight at the total cap.
  */
 async function awaitSettle(
   session: SupervisorEvaluatorSession,
@@ -154,14 +169,23 @@ async function awaitSettle(
     const settled = await awaitSettleRound(arm, Math.min(timeoutMs, remainingMs), label, log);
     if (settled && !requireIdle) return true;
     if (settled && requireIdle) {
-      // A settle callback can precede the SDK's isRunning() transition. Poll
-      // the state briefly instead of waiting for a second settle event from
-      // the same run, which may never be emitted.
+      // A settle callback can precede the SDK's isRunning() transition. Confirm the transition in a
+      // short bounded window — the flip follows within an event-loop turn — instead of waiting for a
+      // second settle event from the same run, which may never be emitted.
       log(`[supervisor] the evaluator reported a settle for ${label}; confirming the session is idle.`);
-      while (session.isRunning() && Date.now() - startedAt < maxWaitMs) {
-        await new Promise((resolve) => setTimeout(resolve, 10));
+      const spinUntil = Date.now() + IDLE_CONFIRM_SPIN_MS;
+      const confirmBy = Math.min(Date.now() + IDLE_CONFIRM_GRACE_MS, startedAt + maxWaitMs);
+      while (session.isRunning() && Date.now() < confirmBy) {
+        if (Date.now() < spinUntil) {
+          await new Promise((resolve) => setImmediate(resolve));
+        } else {
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        }
       }
-      if (!session.isRunning()) return true;
+      // The report arrived. Idle confirms the run is over; still running at the window's close means
+      // the run restarted inside its own settle report (an auto-retry), which is also the end of this
+      // phase: the caller reads isRunning() and leaves the escalation to that run.
+      return true;
     }
     if (!session.isRunning()) return true;
     if (Date.now() - startedAt >= maxWaitMs) return false;
