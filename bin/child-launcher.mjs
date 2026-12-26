@@ -1053,7 +1053,7 @@ function handle(socket, gitSession = null) {
             return;
           }
           // Consume before spawn. Even a spawn error cannot make this approval reusable.
-          if (!consumeSentinelAuthorizationNonce(sentinelAuthorizationNonces, message.nonce, message.expiresAt, now)) {
+          if (!consumeSentinelAuthorizationNonce(sentinelAuthorizationNonces, message.nonce, message.expiresAt, Date.now())) {
             writeFrame(socket, { type: "error", message: "Sentinel authorization nonce was already consumed or expired" });
             socket.end();
             return;
