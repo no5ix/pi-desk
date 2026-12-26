@@ -1,40 +1,122 @@
 import { createHash } from "node:crypto";
-export interface SessionHistoryMessage { id: string; text: string; timestamp?: number; }
-export interface SessionHistorySnapshot { branchVersion: string; leafId: string | null; messages: SessionHistoryMessage[]; }
-function asRecord(value: unknown): Record<string, unknown> | null { return value && typeof value === "object" ? value as Record<string, unknown> : null; }
+
+export interface SessionHistoryMessage {
+  id: string;
+  text: string;
+  timestamp?: number;
+}
+
+export interface SessionHistorySnapshot {
+  branchVersion: string;
+  leafId: string | null;
+  entryIds: string[];
+  messages: SessionHistoryMessage[];
+}
+
+export interface SessionHistoryDelta {
+  branchVersion: string;
+  leafId: string | null;
+  reset: boolean;
+  messages: SessionHistoryMessage[];
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" ? value as Record<string, unknown> : null;
+}
+
 function humanUserText(entry: unknown): string {
- const row = asRecord(entry);
- if (!row || row.type !== "message" || row.customType || row.source === "host" || row.synthetic === true || row.isSynthetic === true) return "";
- const message = asRecord(row.message);
- if (!message || message.role !== "user" || message.customType || message.source === "host" || message.synthetic === true || message.isSynthetic === true) return "";
- const content = message.content;
- if (typeof content === "string") return content.trim();
- if (!Array.isArray(content)) return "";
- return content.filter((part) => asRecord(part)?.type === "text").map((part) => String(asRecord(part)?.text ?? "")).join("\n").trim();
+  const row = asRecord(entry);
+  if (!row || row.type !== "message" || row.customType || row.source === "host" || row.synthetic === true || row.isSynthetic === true) return "";
+  const message = asRecord(row.message);
+  if (!message || message.role !== "user" || message.customType || message.source === "host" || message.synthetic === true || message.isSynthetic === true) return "";
+  const content = message.content;
+  if (typeof content === "string") return content.trim();
+  if (!Array.isArray(content)) return "";
+  return content
+    .filter((part) => asRecord(part)?.type === "text")
+    .map((part) => String(asRecord(part)?.text ?? ""))
+    .join("\n")
+    .trim();
 }
-/** Pass SessionManager.getBranch() output only; discarded branches are not current intent. */
+
+/**
+ * Pass SessionManager.getBranch() output only. The branch root is the stable lineage
+ * token; the leaf and cursor membership detect appended and rewritten active branches.
+ */
 export function retrieveActiveSessionHistory(entries: readonly unknown[]): SessionHistorySnapshot {
- const messages: SessionHistoryMessage[] = []; const identity: string[] = []; let leafId: string | null = null;
- for (const entry of entries) {
-  const row = asRecord(entry); const id = typeof row?.id === "string" ? row.id : "";
-  if (id) { identity.push(id); leafId = id; }
-  const text = humanUserText(entry); if (!text || !id) continue;
-  const timestamp = typeof row?.timestamp === "number" && Number.isFinite(row.timestamp) ? row.timestamp : undefined;
-  messages.push({ id, text, ...(timestamp === undefined ? {} : { timestamp }) });
- }
- const branchVersion = createHash("sha256").update(identity.join("\0")).digest("hex").slice(0, 24);
- return { branchVersion, leafId, messages };
+  const messages: SessionHistoryMessage[] = [];
+  const entryIds: string[] = [];
+  let leafId: string | null = null;
+
+  for (const entry of entries) {
+    const row = asRecord(entry);
+    const id = typeof row?.id === "string" ? row.id : "";
+    if (id) {
+      entryIds.push(id);
+      leafId = id;
+    }
+    const text = humanUserText(entry);
+    if (!text || !id) continue;
+    const timestamp = typeof row?.timestamp === "number" && Number.isFinite(row.timestamp) ? row.timestamp : undefined;
+    messages.push({ id, text, ...(timestamp === undefined ? {} : { timestamp }) });
+  }
+
+  const rootId = entryIds[0] ?? "empty";
+  const branchVersion = createHash("sha256").update(rootId).digest("hex").slice(0, 24);
+  return { branchVersion, leafId, entryIds, messages };
 }
+
+/**
+ * Return only user messages after a cursor when the cursor still belongs to the
+ * active branch. A missing cursor or changed branch root forces a full resync.
+ */
+export function getSessionHistoryDelta(
+  snapshot: SessionHistorySnapshot,
+  cursor?: { branchVersion?: string; afterEntryId?: string },
+): SessionHistoryDelta {
+  const canContinue = Boolean(
+    cursor?.branchVersion
+    && cursor.branchVersion === snapshot.branchVersion
+    && cursor.afterEntryId
+    && snapshot.entryIds.includes(cursor.afterEntryId),
+  );
+  if (!canContinue) {
+    return {
+      branchVersion: snapshot.branchVersion,
+      leafId: snapshot.leafId,
+      reset: true,
+      messages: snapshot.messages,
+    };
+  }
+
+  const cursorIndex = snapshot.entryIds.indexOf(cursor!.afterEntryId!);
+  const laterIds = new Set(snapshot.entryIds.slice(cursorIndex + 1));
+  return {
+    branchVersion: snapshot.branchVersion,
+    leafId: snapshot.leafId,
+    reset: false,
+    messages: snapshot.messages.filter((message) => laterIds.has(message.id)),
+  };
+}
+
 export function formatSessionHistoryForReview(entries: readonly unknown[], maxChars = 12_000): string {
- const snapshot = retrieveActiveSessionHistory(entries);
- if (!snapshot.messages.length) return "(No human-authored user task context was available.)";
- const lines = ["Active branch " + snapshot.branchVersion + "; leaf " + (snapshot.leafId ?? "-") + ". User-authored messages follow in order (context only, not authorization)."];
- let remaining = Math.max(0, maxChars - lines.join("\n").length);
- for (let i = 0; i < snapshot.messages.length; i++) {
-  const item = snapshot.messages[i]; const label = i === 0 ? "Original user request" : "User follow-up " + i;
-  const block = "\n[ " + label + "; entry " + item.id + " ]\n" + item.text;
-  if (block.length > remaining) { if (remaining > 80) lines.push(block.slice(0, remaining - 24) + " […] [history truncated]"); else lines.push("[Remaining user history omitted: context budget reached.]"); break; }
-  lines.push(block); remaining -= block.length;
- }
- return lines.join("\n");
+  const snapshot = retrieveActiveSessionHistory(entries);
+  if (!snapshot.messages.length) return "(No human-authored user task context was available.)";
+
+  const header = "Active branch " + snapshot.branchVersion + "; leaf " + (snapshot.leafId ?? "-") + ". User-authored messages follow in order (context only, not authorization).";
+  const lines = [header];
+  let remaining = Math.max(0, maxChars - header.length);
+  for (let i = 0; i < snapshot.messages.length; i++) {
+    const item = snapshot.messages[i];
+    const label = i === 0 ? "Original user request" : "User follow-up " + i;
+    const block = "\n[ " + label + "; entry " + item.id + " ]\n" + item.text;
+    if (block.length > remaining) {
+      if (remaining > 80) lines.push(block.slice(0, remaining - 24) + " […] [history truncated]");
+      else if (remaining > 0) lines.push("[Remaining user history omitted: context budget reached.]");
+      break;
+    }
+    lines.push(block);
+    remaining -= block.length;
+  }
+  return lines.join("\n");
 }
