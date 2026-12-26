@@ -513,12 +513,6 @@ export function AppShell() {
   // The user reopened the tree while the panel is narrow; cleared whenever the
   // panel crosses the threshold, so widening and narrowing again re-collapses.
   const [fileTreeNarrowOverride, setFileTreeNarrowOverride] = useState(false);
-  /** The tree's switch for the convention-hidden folders (node_modules, dist, …). */
-  const [fileTreeShowGenerated, setFileTreeShowGenerated] = useState(() =>
-    getPrefBool(APP_PREF_KEYS.fileTreeShowGenerated, false));
-  useEffect(() => {
-    setPref(APP_PREF_KEYS.fileTreeShowGenerated, fileTreeShowGenerated ? "1" : "0");
-  }, [fileTreeShowGenerated]);
   /**
    * The two numbers behind the Git button's badge.
    *
@@ -6912,8 +6906,6 @@ function extensionLanguage(filePath: string, current: string | null | undefined)
                     projectRows={filesProjectMenuRows}
                     panelCwd={panelCwd}
                     onPickFolder={(root) => void handleSelectKnownProject(root)}
-                    showGenerated={fileTreeShowGenerated}
-                    onToggleGenerated={() => setFileTreeShowGenerated((value) => !value)}
                   />
                 )}
                 <button
@@ -6955,7 +6947,6 @@ function extensionLanguage(filePath: string, current: string | null | undefined)
                   onAtMention={isChatWorkspaceActive ? undefined : handleAtMention}
                   onAtMentions={isChatWorkspaceActive ? undefined : handleAtMentions}
                   onUploadBusyChange={setExplorerUploadBusy}
-                  showHidden={fileTreeShowGenerated}
                   // The list's own changed-files section: the header's control for it is
                   // gone (the Git view is where changes are read and acted on), so the
                   // tree keeps the flat listing with its per-file marks.
