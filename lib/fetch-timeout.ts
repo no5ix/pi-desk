@@ -190,9 +190,9 @@ export const DEFAULT_FETCH_RETRY_TIMEOUT_MS = 10_000;
  * forever. Anything whose settlement releases a lock, a loading state, or a disabled control
  * reads the body through this, not through `res.json()`.
  *
- * The caller's cancellation needs no second race: the signal handed to `fetchWithRetry` owns the
- * response's body stream too, so a caller that cancels has `response.json()` reject with its own
- * `AbortError`, which is what the caller wants to see.
+ * Fetch deadlines stop governing once headers arrive, so the owning caller's signal is passed
+ * explicitly here. The body reader listens for that signal and cancels its stream, preserving an
+ * AbortError for a superseded request rather than letting the body wait for its full deadline.
  */
 export interface ReadJsonDeadlineOptions {
   /** Cancels the body read when the owning request/session is no longer current. */
