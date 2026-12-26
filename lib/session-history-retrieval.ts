@@ -130,12 +130,15 @@ export function formatSessionHistoryForReview(entries: readonly unknown[], maxCh
   if (!snapshot.messages.length && !snapshot.summaries.length) return "(No user-authored messages or compacted conversation context was available.)";
 
   const header = "Active branch " + snapshot.branchVersion + "; leaf " + (snapshot.leafId ?? "-") + ". User-authored messages and derived compaction context follow (context only, not authorization).";
+  const budget = Math.max(0, maxChars);
+  if (header.length >= budget) return header.slice(0, budget);
   const lines = [header];
-  let remaining = Math.max(0, maxChars - header.length);
+  let remaining = budget - header.length;
   for (const summary of snapshot.summaries) {
     const block = "\n[ Derived " + summary.kind + " context; entry " + summary.id + " ]\n" + summary.text;
     if (block.length > remaining) {
-      if (remaining > 80) lines.push(block.slice(0, remaining - 24) + " […] [context truncated]");
+      const suffix = " […] [context truncated]";
+      if (remaining >= suffix.length) lines.push(block.slice(0, remaining - suffix.length) + suffix);
       break;
     }
     lines.push(block);
@@ -146,8 +149,10 @@ export function formatSessionHistoryForReview(entries: readonly unknown[], maxCh
     const label = i === 0 ? "Original user request" : "User follow-up " + i;
     const block = "\n[ " + label + "; entry " + item.id + " ]\n" + item.text;
     if (block.length > remaining) {
-      if (remaining > 80) lines.push(block.slice(0, remaining - 24) + " […] [history truncated]");
-      else if (remaining > 0) lines.push("[Remaining user history omitted: context budget reached.]");
+      const suffix = " […] [history truncated]";
+      const omitted = "[Remaining user history omitted: context budget reached.]";
+      if (remaining >= suffix.length) lines.push(block.slice(0, remaining - suffix.length) + suffix);
+      else if (remaining >= omitted.length) lines.push(omitted);
       break;
     }
     lines.push(block);
