@@ -109,7 +109,7 @@ export function PermissionsSettings() {
               Strict: every conversation runs under its own macOS Seatbelt profile, and every
               process it spawns inherits it (the launcher refuses a session whose policy cannot
               be enforced - fail closed). Off: conversations run with normal macOS permissions.
-              This setting never adds a sandbox to the runtime. Switching from Off to Strict restarts the Pi runtime so its trusted session launcher is initialized; active sessions will be interrupted.
+              This setting never adds a sandbox to the runtime. Switching from Off to Strict restarts the Pi runtime so its trusted session launcher is initialized; active sessions will be interrupted. If Strict was already enabled before this update, restart once with `node bin/runtime.mjs restart`.
             </span>
           </span>
           <AppSelect
