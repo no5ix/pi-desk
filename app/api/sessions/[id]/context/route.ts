@@ -25,6 +25,9 @@ export async function GET(
   // Chat-view loads ask for whole turns so a window never cuts a turn in half;
   // without the flag `tail` is an exact cap on the returned ancestor chain.
   const wholeTurns = url.searchParams.has("wholeTurns");
+  if (before && after) {
+    return NextResponse.json({ error: "Specify either before or after, not both." }, { status: 400 });
+  }
 
   try {
     const liveRpc = getLiveRpcSession(id);
