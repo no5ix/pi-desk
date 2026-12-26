@@ -24,6 +24,10 @@ export interface SessionViewSnapshot {
 	/** Oldest entry id currently loaded — the pagination cursor. */
 	oldestEntryId: string | null;
 	hasMore: boolean;
+	/** Newest retained entry when a forward page has been loaded. */
+	newestEntryId?: string | null;
+	/** Whether the active branch has rows newer than this retained window. */
+	hasLater?: boolean;
 	/** Turns before `oldestEntryId` (the server's `turnsBefore`). */
 	turnsBefore?: number;
 	/** Summary-format branch tree (no bodies) when the server sent one. */
@@ -109,6 +113,9 @@ export function setSessionViewSnapshot(snapshot: Omit<SessionViewSnapshot, "save
 	if (snapshot.hasMore && !snapshot.oldestEntryId) return false;
 	const firstAddressedId = snapshot.entryIds.find((id) => typeof id === "string" && id.length > 0) ?? null;
 	if (snapshot.oldestEntryId !== firstAddressedId) return false;
+	const lastAddressedId = [...snapshot.entryIds].reverse().find((id) => typeof id === "string" && id.length > 0) ?? null;
+	if (snapshot.hasLater && !snapshot.newestEntryId) return false;
+	if (snapshot.newestEntryId !== undefined && snapshot.newestEntryId !== lastAddressedId) return false;
 	// A window with no rows is not a snapshot, it is the blank conversation area the fast path would
 	// paint on the next visit — and `revisionUnchanged` refuses to repair it, so the blank is sticky
 	// across visits. Refuse it and let the next read answer for real.
