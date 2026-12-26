@@ -66,6 +66,7 @@ import { cacheSessionPath, getLatestModelChange, getLatestResponseModel, getSess
 import { markSupervisorEvaluatorPolicyInitialized, readSupervisorEvaluatorRecord, resolveSupervisorEvaluatorFile, writeSupervisorEvaluatorRecord } from "./supervisor-evaluator-store.ts";
 import { readSentinelRecord, readSentinelRecords, writeSentinelRecord } from "./sentinel-store.ts";
 import { resolveSentinelTimeoutMs, runSentinelDecisionTurn } from "./sentinel-decision.mjs";
+import { enqueueSentinelRequest } from "./sentinel-queue.mjs";
 import { EVALUATOR_ROW_TITLE_PREFIX, evaluatorTriggerLabel, normalizeEvaluatorRowName } from "./supervisor-evaluator-title.ts";
 import { computeLiveSessionTotalActiveMs } from "./session-timing";
 import { realPathOrResolved } from "./paths";
@@ -6196,43 +6197,6 @@ function sentinelSessions(): Map<string, PersistentSentinel> {
   globals[SENTINELS_KEY] = created;
   return created;
 }
-const SENTINEL_QUEUES_KEY = "__piDeskSentinelQueues";
-function sentinelQueues(): Map<string, Promise<unknown>> {
-  const globals = globalThis as Record<string, unknown>;
-  const existing = globals[SENTINEL_QUEUES_KEY];
-  if (existing instanceof Map) return existing as Map<string, Promise<unknown>>;
-  const created = new Map<string, Promise<unknown>>();
-  globals[SENTINEL_QUEUES_KEY] = created;
-  return created;
-}
-const sentinelCleanupWorkers = new WeakSet<AgentSessionWrapper>();
-function attachSentinelCleanup(worker: AgentSessionWrapper, workerSessionId: string): void {
-  if (sentinelCleanupWorkers.has(worker)) return;
-  sentinelCleanupWorkers.add(worker);
-  worker.onDestroy(() => {
-    const liveReplacement = getLiveRpcSession(workerSessionId);
-    if (liveReplacement && liveReplacement !== worker) {
-      // Transfer cleanup ownership to the replacement wrapper. The listener
-      // resolves the current Sentinel at destruction time rather than capturing
-      // an instance that may have been replaced during the worker's lifetime.
-      attachSentinelCleanup(liveReplacement, workerSessionId);
-      return;
-    }
-    const currentSentinel = sentinelSessions().get(workerSessionId)?.session;
-    if (!currentSentinel) return;
-    sentinelSessions().delete(workerSessionId);
-    void currentSentinel.shutdown().catch((error) => {
-      console.error("[pi-web] failed to release Sentinel session:", error instanceof Error ? error.message : error);
-    });
-  });
-}
-function enqueueSentinelRequest<T>(workerSessionId: string, work: () => Promise<T>): Promise<T> {
-  const queues = sentinelQueues();
-  const previous = queues.get(workerSessionId) ?? Promise.resolve();
-  const next = previous.catch(() => undefined).then(work);
-  queues.set(workerSessionId, next);
-  return next.finally(() => { if (queues.get(workerSessionId) === next) queues.delete(workerSessionId); });
-}
 function sentinelText(entry: unknown): string {
   if (!entry || typeof entry !== "object") return "";
   const value = entry as { type?: unknown; message?: { role?: unknown; content?: unknown } };
@@ -6264,7 +6228,16 @@ async function requestSentinelPermission(
     worker.setSentinelWaiting(true);
     try {
     const workerBranch = worker.inner.sessionManager.getBranch() as unknown as SessionEntry[];
-    const taskContext = workerBranch.map(sentinelText).filter(Boolean).at(-1)?.slice(0, 12_000) ?? "(No user task context was available.)";
+    let taskContext = "(No user task context was available.)";
+    // Walk backwards and stop at the latest user message instead of allocating
+    // mapped and filtered copies of the entire transcript for a 12k-character brief.
+    for (let index = workerBranch.length - 1; index >= 0; index -= 1) {
+      const candidate = sentinelText(workerBranch[index]);
+      if (candidate) {
+        taskContext = candidate.slice(0, 12_000);
+        break;
+      }
+    }
     const workerModel = getLatestModelChange(workerBranch) ?? getLatestResponseModel(workerBranch);
     const workerCwd = worker.cwd;
     if (!workerCwd) return { decision: "deny", reason: "The worker project directory is unavailable.", requestId: decisionRequestId };
@@ -6439,6 +6412,13 @@ async function requestSentinelPermission(
     } finally {
       worker.setSentinelWaiting(false);
     }
+  }, {
+    signal: request.signal,
+    onAbort: () => ({
+      decision: "deny",
+      reason: "The permission request was cancelled.",
+      requestId: decisionRequestId,
+    }),
   });
 }
 
