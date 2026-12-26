@@ -7592,9 +7592,13 @@ export async function startRpcSession(
           sandboxOwnerSessionId ?? sessionId,
           (targetSessionId) => {
             const live = getLiveRpcSession(targetSessionId);
-            return live?.isAlive()
-              ? live.inner.sessionManager.getBranch() as unknown as SessionEntry[]
-              : undefined;
+            if (!live?.isAlive()) return undefined;
+            // The live registry is keyed by the wrapper ID, but verify the
+            // underlying SessionManager identity too before exposing its branch.
+            // If a stale/replaced wrapper is ever present under the wrong key,
+            // fall back to the disk path + header verification in the tool.
+            if (live.inner.sessionManager.getSessionId() !== targetSessionId) return undefined;
+            return live.inner.sessionManager.getBranch() as unknown as SessionEntry[];
           },
         )
       : undefined;
