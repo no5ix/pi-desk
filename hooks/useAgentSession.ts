@@ -1691,7 +1691,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           leafId: d.leafId,
           ...(keptWindow
             ? cachedHistoryFlags()
-            : { oldestEntryId: d.context.oldestEntryId, hasMore: d.context.hasMore, newestEntryId: d.context.newestEntryId ?? null, hasLater: d.context.hasLater === true }),
+            : { oldestEntryId: d.context.oldestEntryId, hasMore: d.context.hasMore, newestEntryId: d.context.newestEntryId ?? newestRetainedEntryId(d.context.entryIds ?? []), hasLater: d.context.hasLater === true, branchToken: d.context.branchToken }),
           summaryTree: d.tree,
           thinkingLevel: d.context.thinkingLevel,
           model: d.context.model,
