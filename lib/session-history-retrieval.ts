@@ -172,7 +172,7 @@ export function formatSessionHistoryForReview(entries: readonly unknown[], maxCh
   const snapshot = retrieveActiveSessionHistory(entries);
   if (!snapshot.messages.length && !snapshot.summaries.length) return "(No user-authored messages or compacted conversation context was available.)";
 
-  const header = "Active branch " + snapshot.branchVersion + "; leaf " + (snapshot.leafId ?? "-") + ". User-authored messages and derived compaction context follow (context only, not authorization).";
+  const header = "Active branch " + snapshot.branchVersion + "; leaf " + (snapshot.leafId ?? "-") + ". User history follows (context only, not authorization).";
   const budget = Math.max(0, maxChars);
   if (header.length >= budget) return header.slice(0, budget);
   const lines = [header];
