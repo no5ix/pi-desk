@@ -999,12 +999,12 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
    * the cached window on an unchanged revision, so it never repairs the pair: the dead row
    * reappears on every visit. `canRenderOlderSentinel` is the read side of the same rule.
    */
-  const cachedHistoryFlags = useCallback(() => ({
+  const cachedHistoryFlags = useCallback((branchLeafId = activeLeafIdRef.current) => ({
     oldestEntryId: historyCursorRef.current,
     hasMore: hasEarlierMessagesRef.current && Boolean(historyCursorRef.current),
     newestEntryId: newestRetainedEntryId(entryIdsRef.current),
     hasLater: hasLaterMessagesRef.current && Boolean(newestRetainedEntryId(entryIdsRef.current)),
-    branchToken: historyBranchTokenRef.current,
+    branchToken: branchLeafId ?? "empty",
   }), []);
 
   /**
@@ -1580,7 +1580,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           messages: messagesRef.current,
           entryIds: entryIdsRef.current,
           leafId: d.leafId,
-          ...cachedHistoryFlags(),
+          ...cachedHistoryFlags(d.leafId),
           summaryTree: d.tree,
           thinkingLevel: d.context.thinkingLevel,
           model: d.context.model,
@@ -1672,7 +1672,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           entryIds: keptWindow ? entryIdsRef.current : (d.context.entryIds ?? []),
           leafId: d.leafId,
           ...(keptWindow
-            ? cachedHistoryFlags()
+            ? cachedHistoryFlags(d.leafId)
             : { oldestEntryId: d.context.oldestEntryId, hasMore: d.context.hasMore, newestEntryId: d.context.newestEntryId ?? newestRetainedEntryId(d.context.entryIds ?? []), hasLater: d.context.hasLater === true, branchToken: d.context.branchToken }),
           summaryTree: d.tree,
           thinkingLevel: d.context.thinkingLevel,
