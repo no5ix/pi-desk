@@ -54,10 +54,10 @@ export async function GET(
       if (!view) {
         return NextResponse.json({ error: "Session not found" }, { status: 404 });
       }
-      const context = view.noticesContext as { oldestEntryId?: string | null; newestEntryId?: string | null; hasMore?: boolean; hasLater?: boolean };
+      const context = view.noticesContext as { oldestEntryId?: string | null; newestEntryId?: string | null; hasMore?: boolean; hasLater?: boolean; cursorFound?: boolean };
       return NextResponse.json({
         context: view.noticesContext, tail, before: before ?? null, after: after ?? null,
-        page: { sessionId: id, leafId: view.leafId, before: before ?? null, after: after ?? null, cursor: context.oldestEntryId ?? null, nextCursor: context.newestEntryId ?? null, hasMore: context.hasMore === true, hasLater: context.hasLater === true },
+        page: { sessionId: id, leafId: view.leafId, before: before ?? null, after: after ?? null, cursor: context.oldestEntryId ?? null, nextCursor: context.newestEntryId ?? null, hasMore: context.hasMore === true, hasLater: context.hasLater === true, cursorFound: context.cursorFound !== false },
       });
     }
 
