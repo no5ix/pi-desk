@@ -373,7 +373,11 @@ export const RUNTIME_START_ARGS = START_ARGS;
 
 function sandboxAgentDir(env) {
   const raw = env.PI_CODING_AGENT_DIR;
-  return raw ? expandHome(raw) : join(homedir(), ".pi", "agent");
+  // Keep the host's sandbox bootstrap on the same agent directory that the
+  // runtime and SDK resolve. defaultHome() honors PI_AGENT_HOME and HOME;
+  // homedir() alone silently ignored both overrides and could make the host
+  // read a different permissions file from rpc-manager's getAgentDir().
+  return raw ? expandHome(raw) : join(defaultHome(), ".pi", "agent");
 }
 
 /**
