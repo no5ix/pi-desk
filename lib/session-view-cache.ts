@@ -102,6 +102,13 @@ export function getSessionViewSnapshot(sessionId: string): SessionViewSnapshot |
 
 /** Store a snapshot; returns false when it was refused (oversize/invalid). */
 export function setSessionViewSnapshot(snapshot: Omit<SessionViewSnapshot, "savedAt">): boolean {
+	// The message/id arrays are one address space. A partial or mismatched pair can restore rows
+	// whose actions point at the wrong session entries, and a hasMore flag without a cursor
+	// restores an older-history affordance that cannot issue a request.
+	if (snapshot.messages.length !== snapshot.entryIds.length) return false;
+	if (snapshot.hasMore && !snapshot.oldestEntryId) return false;
+	const firstAddressedId = snapshot.entryIds.find((id) => typeof id === "string" && id.length > 0) ?? null;
+	if (snapshot.oldestEntryId !== firstAddressedId) return false;
 	// A window with no rows is not a snapshot, it is the blank conversation area the fast path would
 	// paint on the next visit — and `revisionUnchanged` refuses to repair it, so the blank is sticky
 	// across visits. Refuse it and let the next read answer for real.
