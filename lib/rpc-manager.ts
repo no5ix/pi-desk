@@ -6271,19 +6271,33 @@ async function requestSentinelPermission(
       );
       sentinel = started.session;
       let readyTimer: ReturnType<typeof setTimeout> | undefined;
+      let abortStartup: (() => void) | undefined;
       try {
-        await Promise.race([
+        const readiness = [
           sentinel.waitUntilReady(),
           new Promise<never>((_resolve, reject) => {
             readyTimer = setTimeout(() => reject(new Error("Sentinel session startup timed out")), SUPERVISOR_EVALUATOR_RUN_TIMEOUT_MS);
             readyTimer.unref?.();
           }),
-        ]);
+        ];
+        if (request.signal) {
+          readiness.push(new Promise<never>((_resolve, reject) => {
+            abortStartup = () => reject(new Error("Sentinel session startup was cancelled"));
+            if (request.signal!.aborted) abortStartup();
+            else request.signal!.addEventListener("abort", abortStartup, { once: true });
+          }));
+        }
+        await Promise.race(readiness);
       } catch (error) {
         try { sentinel.inner.setSessionName("Sentinel · Error"); } catch {}
+        // A reviewer that never became ready is not registered in sentinelSessions()
+        // and therefore cannot be reached by the normal worker-destroy cleanup.
+        // Dispose it here on timeout, cancellation, or startup failure.
+        await sentinel.shutdown().catch(() => undefined);
         throw error;
       } finally {
         if (readyTimer) clearTimeout(readyTimer);
+        if (abortStartup) request.signal?.removeEventListener("abort", abortStartup);
       }
       sentinelSessions().set(workerSessionId, { session: sentinel });
       writeSentinelRecord(workerSessionId, {
