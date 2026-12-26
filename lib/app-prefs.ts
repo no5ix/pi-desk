@@ -132,6 +132,15 @@ export const APP_PREF_KEYS = {
   editorStaleReload: "pi-web:editor-stale-reload",
   thinkingExpanded: "pi-thinking-expanded",
   toolPreset: "pi-tool-preset",
+  /**
+   * Project root -> the folder the last fresh composer for that project opened
+   * on (`lib/new-session-worktree-memory.ts`). A linked worktree is not a new
+   * project, so the project's "+" has to answer with the checkout the reader
+   * last worked in, not with the primary checkout. Browser-local by design,
+   * like the sidebar folds: this machine's last place, not a preference every
+   * device shares.
+   */
+  lastWorktreeByProject: "pi-web:last-worktree-by-project",
 } as const;
 
 export type AppPrefKey = (typeof APP_PREF_KEYS)[keyof typeof APP_PREF_KEYS];
