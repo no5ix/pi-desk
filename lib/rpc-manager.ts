@@ -176,6 +176,7 @@ import {
 } from "./chat-workspace-policy";
 import { ComposerQueue } from "./composer-queue";
 import type { PendingComposerMessage } from "./composer-queue-types";
+import { setComposerOutboxSteering } from "./composer-outbox-store.ts";
 import { isThinkingLevel } from "./thinking-levels.ts";
 import {
   backgroundTasksLoaderOptions,
@@ -1013,6 +1014,11 @@ export class AgentSessionWrapper {
         errorMessage: errorMessage(error),
       }),
     });
+    // A restart ended the runtime process and with it pi's in-memory steering queues. The store
+    // kept them: rows the reader sent as steer / follow-up into a run that died with the old
+    // process become composer rows at this birth, so the tray met on reopen carries them and
+    // every existing control ("Send now", "Recall to input", edit, delete) reaches them.
+    this.composerQueue.adoptPersistedSteering();
     this.chatOnlyExtensionModel = options.chatOnlyExtensionModel;
     this.sideChat = options.sideChat === true;
     this.livenessNoticeMs = options.liveness?.noticeMs ?? RUN_STALL_NOTICE_MS;
@@ -2560,6 +2566,61 @@ export class AgentSessionWrapper {
     this.emit({ type: "queue_update", ...this.mergedQueuedMessages() });
   }
 
+  /**
+   * The steering rows as the tray shows them - pi's display texts, each paired with the image
+   * blocks of its message in the agent's queue (the private read "queuedQueueImages" already
+   * uses), plus the prompts parked during compaction - written to the composer outbox store.
+   * The store deletes the record when both lists are empty, so a delivered steer, a "clearQueue"
+   * recall and a drained run all leave nothing to restore, and a prompt is never shown twice:
+   * a steering row taken by the next open becomes one composer row, taken once.
+   */
+  private persistSteeringSnapshot(): void {
+    const agent = this.inner.agent as unknown as {
+      steeringQueue?: { readonly messages: readonly PiAgentMessage[] };
+      followUpQueue?: { readonly messages: readonly PiAgentMessage[] };
+    } | undefined;
+    const imagesByMessage = (queue?: { readonly messages: readonly PiAgentMessage[] }) => {
+      const rows: Array<Array<{ type: "image"; data: string; mimeType: string }>> = [];
+      for (const message of queue?.messages ?? []) {
+        // Only the reader's queued prompts pair with the display texts; a custom message
+        // steered into the run has no composer row to return to (as in "queuedQueueImages").
+        if (message.role !== "user") continue;
+        const images: Array<{ type: "image"; data: string; mimeType: string }> = [];
+        if (typeof message.content !== "string") {
+          for (const block of message.content) {
+            if (block.type === "image") images.push({ type: "image", data: block.data, mimeType: block.mimeType });
+          }
+        }
+        rows.push(images);
+      }
+      return rows;
+    };
+    const entryFor = (message: string, imagesByIndex: ReturnType<typeof imagesByMessage>, index: number) => {
+      const images = imagesByIndex[index] ?? [];
+      return { id: randomUUID(), message, ...(images.length ? { images } : {}) };
+    };
+    const parkedEntry = (entry: ParkedPrompt) => ({
+      id: randomUUID(),
+      message: entry.message,
+      ...(entry.images?.length ? { images: entry.images.map((image) => ({ ...image })) } : {}),
+    });
+    const parkedSteering = this.parkedDuringCompaction.filter((entry) => entry.streamingBehavior !== "followUp");
+    const parkedFollowUp = this.parkedDuringCompaction.filter((entry) => entry.streamingBehavior === "followUp");
+    const steeringImages = imagesByMessage(agent?.steeringQueue);
+    const followUpImages = imagesByMessage(agent?.followUpQueue);
+    setComposerOutboxSteering(
+      this.sessionId,
+      [
+        ...this.inner.getSteeringMessages().map((message, index) => entryFor(message, steeringImages, index)),
+        ...parkedSteering.map(parkedEntry),
+      ],
+      [
+        ...this.inner.getFollowUpMessages().map((message, index) => entryFor(message, followUpImages, index)),
+        ...parkedFollowUp.map(parkedEntry),
+      ],
+    );
+  }
+
   private parkDuringCompaction(entry: ParkedPrompt): void {
     this.parkedDuringCompaction.push(entry);
     this.emitQueueUpdate();
@@ -2883,6 +2944,10 @@ export class AgentSessionWrapper {
   }
 
   private emit(event: AgentEvent): void {
+    // Every queue frame the page sees - the SDK's own "queue_update" and this wrapper's park,
+    // recall and clear - passes here, and each one rewrites the restart-safety copy of the
+    // steering rows. The last write before a process dies is the state the next open restores.
+    if (event.type === "queue_update") this.persistSteeringSnapshot();
     for (const listener of this.listeners) {
       try {
         listener(event);

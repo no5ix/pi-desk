@@ -1,6 +1,13 @@
 import { randomUUID } from "node:crypto";
 import type { PendingComposerMessage } from "./composer-queue-types";
 import { registerCachePruner } from "./cache-registry.ts";
+// The .ts specifier keeps this chain loadable under `node --experimental-strip-types`.
+import {
+  getComposerOutboxQueueItems,
+  replaceComposerOutboxQueues,
+  setComposerOutboxQueueItems,
+  takeComposerOutboxSteering,
+} from "./composer-outbox-store.ts";
 
 type QueueState = { items: PendingComposerMessage[]; paused: boolean; version: number };
 
@@ -15,17 +22,51 @@ const registry = globalThis as typeof globalThis & { __piComposerQueues?: Map<st
 function stateFor(id: string): QueueState {
   const queues = registry.__piComposerQueues ??= new Map();
   let state = queues.get(id);
-  if (!state) queues.set(id, state = { items: [], paused: false, version: 0 });
+  if (!state) {
+    // The restart-safety copy: prompts queued before the process died wait in the store, and the
+    // tray shows them the moment anyone asks for this session's queue. Nothing calls `wake()` on
+    // the way in: a restored queue waits for the reader's `Send now` or for a run to end, so a
+    // session reopened after a week never starts a run of its own.
+    queues.set(id, state = { items: getComposerOutboxQueueItems(id), paused: false, version: 0 });
+  }
   state.version ??= 0;
   return state;
 }
 
+/**
+ * Move a session's persisted steering / follow-up rows into its composer queue: the read routes
+ * call this before answering `session.queuedMessages` and the wrapper constructor calls it at
+ * birth, so the tray of a session reopened after a restart carries the steer the reader sent
+ * into the run that died. The steering record is taken, not copied: from here the rows are
+ * composer rows, with the tray's whole set of controls. Returns the number of rows added.
+ */
+export function adoptComposerSteeringIntoQueue(sessionId: string): number {
+  const state = stateFor(sessionId);
+  const taken = takeComposerOutboxSteering(sessionId);
+  const rows = [...taken.steering, ...taken.followUp];
+  if (rows.length === 0) return 0;
+  let added = 0;
+  for (const row of rows) {
+    if (state.items.length >= 100) break;
+    state.items.push({ id: row.id, message: row.message, ...(row.images?.length ? { images: row.images } : {}) });
+    added++;
+  }
+  if (added > 0) {
+    state.version++;
+    setComposerOutboxQueueItems(sessionId, state.items);
+  }
+  return added;
+}
+
 export function getPendingComposerMessages(sessionId: string): PendingComposerMessage[] {
-  return registry.__piComposerQueues?.get(sessionId)?.items.map(item => ({ ...item })) ?? [];
+  // Through stateFor on purpose: a closed session has no ComposerQueue instance, and the routes
+  // read the tray for exactly such sessions - hydration from the restart-safety copy has to
+  // happen on the read, not only at a wrapper's birth.
+  return stateFor(sessionId).items.map(item => ({ ...item }));
 }
 
 export function getComposerQueueVersion(sessionId: string): number {
-  return registry.__piComposerQueues?.get(sessionId)?.version ?? 0;
+  return stateFor(sessionId).version;
 }
 
 /** Editable outbox. Items enter the SDK only when claimed for delivery.
@@ -37,9 +78,11 @@ export class ComposerQueue {
   private delivering = false;
   private readonly state: QueueState;
   private readonly callbacks: ComposerQueueCallbacks;
+  readonly sessionId: string;
 
   constructor(sessionId: string, callbacks: ComposerQueueCallbacks) {
     this.callbacks = callbacks;
+    this.sessionId = sessionId;
     this.state = stateFor(sessionId);
   }
 
@@ -55,6 +98,24 @@ export class ComposerQueue {
     this.changed();
     this.wake();
     return item;
+  }
+
+  /**
+   * A restored row: the same queue, the same controls, and no `wake()` — a steering row from a
+   * run that died with the process must not start a run by itself on the next open.
+   */
+  restore(message: string, images?: PendingComposerMessage["images"], id = randomUUID()) {
+    if (typeof message !== "string" || !message.trim()) return null;
+    if (this.state.items.length >= 100) return null;
+    const item = { id, message, ...(images?.length ? { images } : {}) };
+    this.state.items.push(item);
+    this.changed();
+    return item;
+  }
+
+  /** Steering / follow-up rows left by a dead run become composer rows of this queue. */
+  adoptPersistedSteering(): number {
+    return adoptComposerSteeringIntoQueue(this.sessionId);
   }
 
   take(id: string) {
@@ -109,7 +170,11 @@ export class ComposerQueue {
     }
   }
 
-  private changed() { this.state.version++; this.callbacks.changed(this.snapshot(), this.version); }
+  private changed() {
+    this.state.version++;
+    setComposerOutboxQueueItems(this.sessionId, this.state.items);
+    this.callbacks.changed(this.snapshot(), this.version);
+  }
 
   dispose() {
     this.disposed = true;
@@ -159,6 +224,11 @@ export function shrinkComposerQueues(targetBytes: number): number {
     total -= freedBy(state);
     queues.delete(id);
   }
+  // The disk copy follows the valve: a queue the memory-pressure policy dropped must not
+  // resurrect itself on the next boot.
+  replaceComposerOutboxQueues(
+    [...queues.entries()].map(([id, state]): [string, readonly PendingComposerMessage[]] => [id, state.items]),
+  );
   return Math.max(0, before - total);
 }
 

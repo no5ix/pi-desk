@@ -65,7 +65,8 @@ import {
   type RpcSessionStartOptions,
 } from "../lib/rpc-manager.ts";
 import { getSessionExecutorRegistry, requestChildLauncherStatus, sessionSandboxActive } from "../lib/sandbox/session-executor-registry.mjs";
-import { getComposerQueueVersion, getPendingComposerMessages } from "../lib/composer-queue.ts";
+import { adoptComposerSteeringIntoQueue, getComposerQueueVersion, getPendingComposerMessages } from "../lib/composer-queue.ts";
+import { configureComposerOutboxStore } from "../lib/composer-outbox-store.ts";
 import { noteSupervisorSwitchChanged } from "../lib/agent-supervisor.ts";
 import { generateSessionTitle } from "../lib/session-title.ts";
 import { getSessionIdsWithUnsettledSubagentRuns, hasUnsettledSubagentRun } from "../lib/subagent-runtime.ts";
@@ -324,6 +325,11 @@ export class RuntimeHost {
    */
   boot(): void {
     mkdirSync(this.options.stateDir, { recursive: true, mode: 0o700 });
+    // The composer's outbox - queued prompts and the steering rows of a run that died with the
+    // process - is written to disk beside pi's state. Restarting pi-desk ended the runtime, and
+    // the reader who reopened a session met an empty tray with the prompt they queued and the
+    // steer they sent gone. The store is enabled here, at boot, before any session opens.
+    configureComposerOutboxStore(this.options.agentDir, this.options.log);
     const previous = this.readStateRecord();
     if (previous && previous.runtimeId !== this.options.runtimeId && previous.closedAt === null) {
       this.interruptedFromPreviousRun = previous.running.map((session) => ({
@@ -1909,6 +1915,9 @@ function flag(wrapper: unknown, read: () => boolean): boolean {
       case "session.queuedMessages": {
         // The queue belongs to the session's wrapper, in this process.
         const sessionId = required(params.sessionId, "sessionId");
+        // Steering rows the old process lost become composer rows for this read: the page that
+        // opens the session asks this route for the tray, and the tray it paints carries them.
+        adoptComposerSteeringIntoQueue(sessionId);
         return {
           pending: getPendingComposerMessages(sessionId),
           pendingVersion: getComposerQueueVersion(sessionId),
