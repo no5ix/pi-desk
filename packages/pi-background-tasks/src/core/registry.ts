@@ -221,7 +221,7 @@ export type CompletionNotificationSender = (
 
 export interface BackgroundTaskRegistryOptions {
   /** Host preflight over the original command before any child process is spawned. */
-  beforeSpawn?: (command: string, cwd: string) => Promise<void>;
+  beforeSpawn?: (command: string, cwd: string, signal?: AbortSignal) => Promise<void>;
   onChange?: () => void;
   sendCompletionNotification: CompletionNotificationSender;
   publishTerminal?: (task: BgTaskSnapshot) => void;
@@ -1527,7 +1527,8 @@ export class BackgroundTaskRegistry {
     let abortListener: (() => void) | undefined;
     try {
       // Reloadable shell tasks share the same policy gate as ordinary bg_run tasks.
-      await this.beforeSpawn?.(normalizedCommand, ctx.cwd);
+      await this.beforeSpawn?.(normalizedCommand, ctx.cwd, admission.controller.signal);
+      this.assertTaskAdmissionOpen('a reloadable background task', admission);
       execution = await createReloadableShellExecutionV1({
         task,
         identity: this.reloadShellIdentity,
@@ -1760,7 +1761,8 @@ export class BackgroundTaskRegistry {
     try {
       this.assertTaskAdmissionOpen('a background task', admission);
       // Run policy analysis against the original command before shell/telemetry wrapping.
-      await this.beforeSpawn?.(normalizedCommand, ctx.cwd);
+      await this.beforeSpawn?.(normalizedCommand, ctx.cwd, admission.controller.signal);
+      this.assertTaskAdmissionOpen('a background task', admission);
       const child = await this.spawn(invocation.shell, invocation.args, {
         cwd: ctx.cwd,
         detached: this.platform !== 'win32',
