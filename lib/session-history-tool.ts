@@ -9,7 +9,7 @@ function validSessionId(value: string): boolean {
   return /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(value) && !value.includes("..");
 }
 
-function boundedTextItems<T extends { id: string; text: string }>(
+export function boundedTextItems<T extends { id: string; text: string }>(
   items: T[],
   maxChars: number,
 ): { items: T[]; truncated: boolean; firstOmittedId?: string } {
