@@ -6901,6 +6901,7 @@ function extensionLanguage(filePath: string, current: string | null | undefined)
                     width={filesProjectMenu.width}
                     maxHeight={filesProjectMenu.maxHeight}
                     closing={filesProjectMenu.closing}
+                    open={filesProjectMenu.open}
                     onClose={filesProjectMenu.close}
                     onOpenFolder={() => void handleOpenFolderFromComputer({ newTab: !desktopMode })}
                     projectRows={filesProjectMenuRows}
