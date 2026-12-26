@@ -1454,10 +1454,36 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
     const lock = olderPageLockRef.current;
     const owner = lock?.claim(sid);
     if (!owner) return;
+    const startedAt = Date.now();
+    emitHistoryPaginationDiagnostic({
+      phase: "request-start",
+      sessionId: sid,
+      leafId: activeLeafId,
+      requestId: owner.requestId,
+      cursor: historyAfterCursor,
+      loadedCount: messages.length,
+      visibleCount,
+    });
     setLoadingNewer(true);
+    let result: Awaited<ReturnType<typeof loadNewerMessages>> = false;
     try {
-      await loadNewerMessages({ tail: 200 });
+      result = await loadNewerMessages({ tail: 200 });
     } finally {
+      const landed = Boolean(result && typeof result === "object" && "messages" in result && Array.isArray(result.messages) && result.messages.length > 0);
+      emitHistoryPaginationDiagnostic({
+        phase: "request-settled",
+        sessionId: sid,
+        leafId: activeLeafId,
+        requestId: owner.requestId,
+        cursor: historyAfterCursor,
+        loadedCount: messages.length,
+        visibleCount,
+        outcome: landed ? "loaded" : "empty",
+        progress: landed,
+        returnedCount: landed && typeof result === "object" && "messages" in result && Array.isArray(result.messages) ? result.messages.length : 0,
+        nextCursor: historyAfterCursor,
+        elapsedMs: Date.now() - startedAt,
+      });
       lock?.release(owner);
       setLoadingNewer(false);
       setOlderSettleSeq((seq) => seq + 1);
