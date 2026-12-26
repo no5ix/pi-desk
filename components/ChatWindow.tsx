@@ -80,6 +80,7 @@ import {
   type OlderPageLock,
 } from "@/lib/history-page-control";
 import { sessionVisibleCounts } from "@/lib/scroll-memory";
+import { emitHistoryPaginationDiagnostic } from "@/lib/history-pagination-diagnostics";
 import { isImeComposing } from "@/lib/ime";
 import { useChatAccess } from "@/hooks/useChatAccess";
 import { useSelectionToolbar } from "@/hooks/useSelectionToolbar";
@@ -1367,6 +1368,10 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
     const token = lock.claim(sid, { force, now });
     if (!token) return;
     olderAskRef.current = { token: oldestId, at: now };
+    emitHistoryPaginationDiagnostic({
+      phase: "request-start", sessionId: sid, leafId: activeLeafId,
+      requestId: token.requestId, cursor: oldestId, loadedCount: messages.length, visibleCount,
+    });
     // Remembered for the settle: the cursor this ask started from is what the window has to
     // move past for the page to have gained the reader anything.
     lastAskCursorRef.current = oldestId;
@@ -1393,6 +1398,14 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
         // session/branch switch. It must not change the new reader's retry state.
         if (lock.owner() !== token) return;
         const settled = olderPageOutcome(context, oldestId, { aborted: controller.signal.aborted });
+        emitHistoryPaginationDiagnostic({
+          phase: "request-settled", sessionId: sid, leafId: activeLeafId,
+          requestId: token.requestId, cursor: oldestId, outcome: settled.outcome,
+          progress: settled.progress,
+          returnedCount: context && context !== false ? context.messages?.length ?? 0 : 0,
+          nextCursor: context && context !== false ? context.oldestEntryId ?? null : null,
+          elapsedMs: Date.now() - token.at,
+        });
         // A page that made no progress stays retryable. Keep its cursor latched with a timestamp:
         // planOlderAsk applies bounded exponential backoff, then the visible sentinel can retry
         // automatically. Dropping the latch here made every re-check immediately retry, while
