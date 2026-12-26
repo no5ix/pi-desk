@@ -7089,6 +7089,7 @@ export async function startRpcSession(
   // registers no record (fail closed: its in-process tools run with the
   // runtime's normal permissions and no relay, not some other session's roots).
   // The runtime process itself is unsandboxed; this is the only OS boundary.
+  const permissionSettings = readPermissionSettings(getAgentDir());
   const sessionSandbox = sessionSandboxActive() && !chatWorkspace
     ? (() => {
         const ownSessionId = sessionManager.getSessionId();
@@ -7096,7 +7097,6 @@ export async function startRpcSession(
         if (ownership.state === "invalid") return null;
         const ownerSessionId = ownership.state === "owned" ? ownership.ownerSessionId : ownSessionId;
         const registry = getSessionExecutorRegistry();
-        const permissionSettings = readPermissionSettings(getAgentDir());
         // The per-session policy switch: strict mode enforces the Seatbelt profile.
         if (permissionSettings.mode !== SANDBOX_MODE_STRICT) return null;
         if (ownerSessionId === ownSessionId) {
@@ -7277,7 +7277,7 @@ export async function startRpcSession(
     const backgroundTasksSource = subagentResources || chatOnly || isSupervisorEvaluator || isSentinel
       ? { entryPath: null as string | null, reason: null as "disabled" | "not-installed" | null }
       : resolveBackgroundTasksExtension(process.env, sessionCwd);
-    const strictSandboxRequired = readPermissionSettings(getAgentDir()).mode === SANDBOX_MODE_STRICT;
+    const strictSandboxRequired = permissionSettings.mode === SANDBOX_MODE_STRICT;
     // Never let a strict-mode session fall back to the package's ordinary host
     // spawn when its owning Seatbelt executor could not be established (for
     // example, invalid subagent ownership metadata or an unavailable launcher).
