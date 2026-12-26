@@ -123,3 +123,54 @@ export function writeAddedProjects(list: readonly string[], storage: StorageLike
     return false;
   }
 }
+
+// ============================================================================
+// The composer project menu: added roots that are linked checkouts fold up.
+//
+// The app creates its linked checkouts at `<repo>-worktrees/<dir>`
+// (lib/worktree.ts resolveWorktreeBaseDir; lib/worktree-folder.ts keeps this
+// client half naming the folder the same way). A folder adopted through Open
+// Folder can therefore be a checkout, not a project: the sidebar folds it into
+// its repository's group (project identity is the repo root), and the branch
+// chip's picker is where a checkout is chosen. Listing the checkout as its own
+// row is the menu that reads "so many worktrees", and clicking that row moves
+// the composer into a worktree the reader did not name.
+// ============================================================================
+
+/** The default base-folder suffix of a repository's linked checkouts. */
+export const WORKTREE_BASE_SUFFIX = "-worktrees";
+
+/** A comparison form: separators unified, trailing slashes gone, Windows
+ *  drives (and UNC paths) case-insensitive, POSIX kept case-sensitive. */
+function pathMatchForm(value: string): string {
+  const trimmed = (value ?? "").trim().replace(/[\\/]+$/g, "").replace(/\\/g, "/");
+  if (!trimmed) return "";
+  const windows = /^[a-zA-Z]:\//.test(trimmed) || trimmed.startsWith("//");
+  return windows ? trimmed.toLowerCase() : trimmed;
+}
+
+/**
+ * Is `candidate` a linked checkout of `projectRoot` — a direct child of its
+ * `<repo>-worktrees` folder? The repo root itself answers false.
+ */
+export function isCheckoutOfProject(
+  candidate: string,
+  projectRoot: string,
+  suffix: string = WORKTREE_BASE_SUFFIX,
+): boolean {
+  const base = pathMatchForm(projectRoot) + suffix.trim();
+  const path = pathMatchForm(candidate);
+  if (!base || !path || !suffix.trim() || path === base) return false;
+  const parentEnd = path.lastIndexOf("/");
+  if (parentEnd <= 0) return false;
+  return path.slice(0, parentEnd) === base;
+}
+
+/**
+ * The added roots that are projects, not checkouts of the `listed` projects.
+ * Folders the app knows nothing about (no listed root claims them) stay —
+ * a folder adopted with Open Folder before any session is a switch target.
+ */
+export function filterAddedProjectRoots(added: readonly string[], listed: readonly string[]): string[] {
+  return added.filter((root) => !listed.some((known) => known && isCheckoutOfProject(root, known)));
+}

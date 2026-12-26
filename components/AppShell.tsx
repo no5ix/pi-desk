@@ -214,6 +214,7 @@ import {
 import { closeEditorDocumentsNotIn, reportEditorDocumentText } from "@/lib/editor/model-registry";
 import type { IndentSetting } from "@/lib/editor/document-settings";
 import {
+  filterAddedProjectRoots,
   mergeProjectRoots,
   readAddedProjects,
   removeAddedProject,
@@ -4987,23 +4988,27 @@ function extensionLanguage(filePath: string, current: string | null | undefined)
     : newSessionCwd ?? visibleProjectCwd;
   const composerProjectIdentity = useProjectIdentity(composerProjectCwd);
   // The New Session composer's project menu is the sidebar's project list: the
-  // folders the user added (pi-web:added-projects, the same list the sidebar
-  // groups under) plus the project the composer stands on. It is NOT every
-  // folder that ever held a session: availableProjectRoots carries each worktree
-  // checkout where a session ran, and a linked worktree is not a project — the
-  // branch chip's worktree picker is where a checkout is chosen. Listing those
-  // worktrees as rows made one read as a project: clicking "auto-toc" moved the
-  // composer into that worktree and the chip's label — which names the repository
-  // a worktree belongs to, not the checkout — jumped to "sadoyo", the report "if
-  // I click the auto-toc, it would switch to sadoyo". Folders added with Open
-  // Folder stay offered before any session exists (the inert-chip fix), and the
-  // composer's own project root keeps its current-marked row.
+  // projects the sidebar shows (availableProjectRoots — its reported groups,
+  // worktrees folded into their repository) plus the project the composer
+  // stands on, plus the folders added with Open Folder that are projects in
+  // their own right. The added list is stored raw, and an adopted folder can
+  // be a linked checkout (<repo>-worktrees/<dir>): the sidebar folds those
+  // into their repository's group, so listing them as rows made the menu read
+  // "so many worktrees", and one row's click moved the composer into a checkout
+  // the reader did not name — the report "if I click the auto-toc, it would
+  // switch to sadoyo". filterAddedProjectRoots folds the same way the sidebar
+  // does; an added folder no listed project claims stays a switch target (the
+  // inert-chip fix: a folder with no session yet must be pickable).
   const composerProjectOptions = useMemo(
     () => mergeProjectRoots(
       composerProjectIdentity.projectRoot ? [composerProjectIdentity.projectRoot] : [],
-      addedProjectRoots,
+      availableProjectRoots,
+      filterAddedProjectRoots(addedProjectRoots, [
+        ...(composerProjectIdentity.projectRoot ? [composerProjectIdentity.projectRoot] : []),
+        ...availableProjectRoots,
+      ]),
     ),
-    [composerProjectIdentity.projectRoot, addedProjectRoots],
+    [composerProjectIdentity.projectRoot, addedProjectRoots, availableProjectRoots],
   );
   // The composer's project picker lists PROJECT ROOTS while the fresh composer
   // stands on a checkout — the primary folder, or the worktree this browser

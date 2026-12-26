@@ -3,15 +3,15 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 // The New Session composer's project menu is the sidebar's project list: the
-// folders added to the sidebar (pi-web:added-projects) plus the project the
-// composer stands on. It is NOT the shell's whole session-derived root list:
-// availableProjectRoots carries every folder that ever held a session, and a
-// linked worktree checkout where a session ran is not a project. Listing those
-// worktrees as rows made one read as a project — clicking "auto-toc" moved the
-// composer into that worktree and the chip's label, which names the repository
-// a worktree belongs to, jumped to "sadoyo": the report "if I click the
-// auto-toc, it would switch to sadoyo", over a menu of a dozen wt-* rows the
-// sidebar never shows.
+// projects the sidebar shows (its reported groups — worktrees folded into
+// their repository) plus the project the composer stands on, plus the folders
+// added with Open Folder that are projects in their own right. The added list
+// is stored raw, and an adopted folder can be a linked checkout
+// (<repo>-worktrees/<dir>): listed raw, the menu read "so many worktrees",
+// and the row's click moved the composer into a checkout the reader did not
+// name — the report "in the project picker, if I click the auto-toc, it would
+// switch to sadoyo". The shell folds added checkouts with the same rule the
+// sidebar folds groups.
 
 const appShell = await readFile(new URL("./AppShell.tsx", import.meta.url), "utf8");
 
@@ -23,17 +23,17 @@ function memoBlock(source, name) {
   return source.slice(start, end + 4);
 }
 
-test("the composer's project menu is the sidebar's added projects", () => {
+test("the composer's project menu is the sidebar's projects", () => {
   const block = memoBlock(appShell, "composerProjectOptions");
-  assert.ok(block.includes("addedProjectRoots"),
-    "folders added with Open Folder stay offered before any session exists (the inert-chip fix)");
+  assert.ok(block.includes("availableProjectRoots"),
+    "the menu takes the projects the sidebar reports — the list the user calls the sidebar's projects");
   assert.ok(block.includes("composerProjectIdentity.projectRoot"),
     "the project the composer stands on keeps its current-marked row");
-  assert.ok(!block.includes("availableProjectRoots"),
-    "the menu never takes the session-derived list: every worktree checkout where a session ran is not a sidebar project");
+  assert.ok(block.includes("filterAddedProjectRoots(addedProjectRoots,"),
+    "the raw added list is folded: a <repo>-worktrees checkout is not a project row");
 });
 
 test("the added list is the sidebar's own record", () => {
   assert.match(appShell, /const \[addedProjectRoots, setAddedProjectRoots\] = useState<string\[\]>\(\(\) => readAddedProjects\(\)\);/,
-    "the menu's list is the same pi-web:added-projects the sidebar groups under");
+    "the menu's added half is the same pi-web:added-projects the shell persists for Open Folder");
 });
