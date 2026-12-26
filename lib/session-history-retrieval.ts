@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { isSupervisorContinuationPrompt } from "./agent-supervisor.ts";
 
 export interface SessionHistoryMessage {
   id: string;
@@ -24,26 +25,33 @@ function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" ? value as Record<string, unknown> : null;
 }
 
-function humanUserText(entry: unknown): string {
+function humanUserText(entry: unknown, sessionId?: string): string {
   const row = asRecord(entry);
   if (!row || row.type !== "message" || row.customType || row.source === "host" || row.synthetic === true || row.isSynthetic === true) return "";
   const message = asRecord(row.message);
   if (!message || message.role !== "user" || message.customType || message.source === "host" || message.synthetic === true || message.isSynthetic === true) return "";
   const content = message.content;
-  if (typeof content === "string") return content.trim();
-  if (!Array.isArray(content)) return "";
-  return content
-    .filter((part) => asRecord(part)?.type === "text")
-    .map((part) => String(asRecord(part)?.text ?? ""))
-    .join("\n")
-    .trim();
+  const text = typeof content === "string"
+    ? content.trim()
+    : Array.isArray(content)
+      ? content
+        .filter((part) => asRecord(part)?.type === "text")
+        .map((part) => String(asRecord(part)?.text ?? ""))
+        .join("\n")
+        .trim()
+      : "";
+  if (sessionId && isSupervisorContinuationPrompt(sessionId, text)) return "";
+  return text;
 }
 
 /**
  * Pass SessionManager.getBranch() output only. The branch root is the stable lineage
  * token; the leaf and cursor membership detect appended and rewritten active branches.
  */
-export function retrieveActiveSessionHistory(entries: readonly unknown[]): SessionHistorySnapshot {
+export function retrieveActiveSessionHistory(
+  entries: readonly unknown[],
+  options: { sessionId?: string } = {},
+): SessionHistorySnapshot {
   const messages: SessionHistoryMessage[] = [];
   const entryIds: string[] = [];
   let leafId: string | null = null;
@@ -55,7 +63,7 @@ export function retrieveActiveSessionHistory(entries: readonly unknown[]): Sessi
       entryIds.push(id);
       leafId = id;
     }
-    const text = humanUserText(entry);
+    const text = humanUserText(entry, options.sessionId);
     if (!text || !id) continue;
     const timestamp = typeof row?.timestamp === "number" && Number.isFinite(row.timestamp) ? row.timestamp : undefined;
     messages.push({ id, text, ...(timestamp === undefined ? {} : { timestamp }) });
