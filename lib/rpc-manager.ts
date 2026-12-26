@@ -7278,8 +7278,7 @@ export async function startRpcSession(
     const backgroundTasksSource = subagentResources || chatOnly || isSupervisorEvaluator || isSentinel
       ? { entryPath: null as string | null, reason: null as "disabled" | "not-installed" | null }
       : resolveBackgroundTasksExtension(process.env, sessionCwd);
-    const strictSandboxRequired = !chatWorkspace
-      && readPermissionSettings(getAgentDir()).mode === SANDBOX_MODE_STRICT;
+    const strictSandboxRequired = readPermissionSettings(getAgentDir()).mode === SANDBOX_MODE_STRICT;
     // Never let a strict-mode session fall back to the package's ordinary host
     // spawn when its owning Seatbelt executor could not be established (for
     // example, invalid subagent ownership metadata or an unavailable launcher).
