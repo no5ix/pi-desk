@@ -979,7 +979,7 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
               <path d="m7 10 5 5 5-5" />
             </svg>
           </button>
-          {reposOpen ? createPortal(
+          {reposOpen && typeof document !== "undefined" ? createPortal(
             <div
               ref={repoMenuRef}
               className="native-popover app-menu git-repo-menu"
