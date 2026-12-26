@@ -7283,7 +7283,8 @@ export async function startRpcSession(
     // spawn when its owning Seatbelt executor could not be established (for
     // example, invalid subagent ownership metadata or an unavailable launcher).
     const backgroundTasksSandboxUnavailable = strictSandboxRequired && !sessionSandbox;
-    const backgroundTasksEventBus = backgroundTasksSource.entryPath ? createEventBus() : undefined;
+    const backgroundTasksAvailable = Boolean(backgroundTasksSource.entryPath) && !backgroundTasksSandboxUnavailable;
+    const backgroundTasksEventBus = backgroundTasksAvailable ? createEventBus() : undefined;
     const backgroundTasksOptions = backgroundTasksSandboxUnavailable
       ? {}
       : backgroundTasksLoaderOptions(backgroundTasksSource);
@@ -7294,7 +7295,7 @@ export async function startRpcSession(
     // into its whole process tree). The executor is started eagerly here
     // because the spawn callback needs the capability synchronously; a session
     // without background tasks keeps the normal lazy launch.
-    const sessionScopedBackgroundTasks = sessionSandbox && backgroundTasksSource.entryPath
+    const sessionScopedBackgroundTasks = sessionSandbox && backgroundTasksAvailable
       ? await (async () => {
           try {
             await sessionSandbox.registry.ensureSession(sessionSandbox.ownerSessionId);
@@ -7353,7 +7354,7 @@ export async function startRpcSession(
               // it: say so once, in the app's words, so a request for a background task is
               // answered with the switch the user can reach and not a lecture about schemas.
               noContextFiles: true,
-              systemPrompt: chatWorkspacePrompt(chatFilesEnabled, { folder: chatFolder, unlocked: chatUnlocked, backgroundTasks: Boolean(backgroundTasksSource.entryPath) }),
+              systemPrompt: chatWorkspacePrompt(chatFilesEnabled, { folder: chatFolder, unlocked: chatUnlocked, backgroundTasks: backgroundTasksAvailable }),
               extensionFactories: [
                 ...(builtins?.extensions ?? []),
                 // pi-desk owns shell execution: an unlocked chat's `bash` is this tool, with
