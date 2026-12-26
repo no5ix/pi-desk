@@ -256,6 +256,7 @@ export async function resolveSessionTaskSpawnCapability(
 export function createSessionScopedBackgroundTasksExtension(
   entryPath: string,
   ownerSessionId: string,
+  beforeSpawn?: (command: string, cwd: string) => Promise<void>,
 ): InlineExtension {
   return {
     name: "pi-desk-session-background-tasks",
@@ -283,7 +284,10 @@ export function createSessionScopedBackgroundTasksExtension(
         const capability = await resolveSessionTaskSpawnCapability(ownerSessionId);
         return sandboxTaskChildSpawn(command, args, { ...(options ?? {}), sessionCapability: capability });
       };
-      await loaded.default(pi, { spawn });
+      await loaded.default(pi, {
+        spawn,
+        beforeSpawn: beforeSpawn ? async (command, cwd) => beforeSpawn(command, cwd) : undefined,
+      });
     },
   };
 }

@@ -76,6 +76,7 @@ import { announceAttention, announceRunEnd, noteComposerWorkPending, noteConvers
 import type { AgentRunOutcome, AgentTaskSnapshot } from "./types";
 import { errorMessage } from "./errors.ts";
 import { PRESET_READ_ONLY } from "./tool-presets";
+import { analyzeBashCommand } from "./sandbox/sentinel-command-analysis.mjs";
 import { formatSessionHistoryForReview } from "./session-history-retrieval.ts";
 export type { AgentRunOutcome, AgentTaskSnapshot } from "./types";
 import { isVerboseLogging } from "../bin/pi-web-options.js";
@@ -7297,6 +7298,18 @@ export async function startRpcSession(
           return createSessionScopedBackgroundTasksExtension(
             backgroundTasksSource.entryPath!,
             sessionSandbox.ownerSessionId,
+            async (command, cwd) => {
+              const analysis = analyzeBashCommand({
+                command,
+                cwd,
+                workspaceRoots: sessionSandbox.registry.getSessionWritableRoots(sessionSandbox.ownerSessionId),
+              });
+              if (!analysis.requiresSentinel) return;
+              const verdict = await requestSentinelPermission(sessionSandbox.ownerSessionId, { command, cwd, analysis });
+              if (verdict.decision !== "approve") {
+                throw new Error(verdict.reason || "Sentinel denied this background command; nothing was executed.");
+              }
+            },
           );
         })()
       : null;

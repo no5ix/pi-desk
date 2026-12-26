@@ -220,6 +220,8 @@ export type CompletionNotificationSender = (
 ) => void;
 
 export interface BackgroundTaskRegistryOptions {
+  /** Host preflight over the original command before any child process is spawned. */
+  beforeSpawn?: (command: string, cwd: string) => Promise<void>;
   onChange?: () => void;
   sendCompletionNotification: CompletionNotificationSender;
   publishTerminal?: (task: BgTaskSnapshot) => void;
@@ -808,6 +810,7 @@ export class BackgroundTaskRegistry {
     reason: TerminalPublicationClosureReason,
   ) => void = () => {};
   private readonly spawn: BackgroundTaskSpawn;
+  private readonly beforeSpawn: BackgroundTaskRegistryOptions["beforeSpawn"];
   private readonly killProcess: KillProcessFn;
   private readonly killTree: KillTreeFn;
   private readonly platform: NodeJS.Platform;
@@ -844,6 +847,7 @@ export class BackgroundTaskRegistry {
     this.terminalPublicationClosedSignal = new Promise((resolve) => {
       this.resolveTerminalPublicationClosedSignal = resolve;
     });
+    this.beforeSpawn = options.beforeSpawn;
     this.spawn =
       options.spawn ?? ((command, args, spawnOptions) => {
         const seam = (globalThis as { __piDeskTaskChildSpawn?: unknown }).__piDeskTaskChildSpawn;
@@ -1753,6 +1757,8 @@ export class BackgroundTaskRegistry {
     let unbindAdmissionCancellation = (): void => undefined;
     try {
       this.assertTaskAdmissionOpen('a background task', admission);
+      // Run policy analysis against the original command before shell/telemetry wrapping.
+      await this.beforeSpawn?.(normalizedCommand, ctx.cwd);
       const child = await this.spawn(invocation.shell, invocation.args, {
         cwd: ctx.cwd,
         detached: this.platform !== 'win32',
