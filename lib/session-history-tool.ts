@@ -62,17 +62,23 @@ export function createSessionHistoryTool(
       if (!validSessionId(targetSessionId)) {
         return { content: [{ type: "text", text: "Invalid session ID. No session was read." }], isError: true };
       }
-      const filePath = await resolveSessionPath(targetSessionId);
-      if (!filePath) {
-        return { content: [{ type: "text", text: "The requested session ID was not found in the session catalogue." }], isError: true };
-      }
-      const header = readSessionHeader(filePath);
-      if (!header || header.id !== targetSessionId) {
-        return { content: [{ type: "text", text: "The session identity could not be verified. No history was returned." }], isError: true };
-      }
-
       const liveEntries = getLiveEntries?.(targetSessionId);
-      const entries = liveEntries ?? SessionManager.open(filePath, undefined).getBranch();
+      let entries: readonly unknown[];
+      if (liveEntries !== undefined) {
+        // The host's live registry lookup is keyed by the exact session ID, so
+        // no path resolution or second SessionManager parse is needed.
+        entries = liveEntries;
+      } else {
+        const filePath = await resolveSessionPath(targetSessionId);
+        if (!filePath) {
+          return { content: [{ type: "text", text: "The requested session ID was not found in the session catalogue." }], isError: true };
+        }
+        const header = readSessionHeader(filePath);
+        if (!header || header.id !== targetSessionId) {
+          return { content: [{ type: "text", text: "The session identity could not be verified. No history was returned." }], isError: true };
+        }
+        entries = SessionManager.open(filePath, undefined).getBranch();
+      }
       const snapshot = retrieveActiveSessionHistory(entries, { sessionId: targetSessionId });
       const delta = getSessionHistoryDelta(snapshot, {
         branchVersion: params.known_branch_version,
