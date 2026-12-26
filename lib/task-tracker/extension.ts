@@ -198,6 +198,11 @@ export function createTaskTrackerExtension(): InlineExtension {
       // `advance_task` never sees it again, and a reader's transcript gains no note about the card.
       pi.on("context", (event) => {
         const plan = publishedPlan;
+        // While the identical-resend loop is armed, no reminder may ask for the very call the
+        // tool refuses: in session 01a2b475 the nudge ladder beats (6/18/36) re-armed the loop —
+        // the model's only way to answer "please update the plan" was the refused resend. The
+        // ladder resumes once a real plan change resets the resend counter.
+        if (identicalPlanResends >= 2) return undefined;
         if (!planNudgeDue(turnsSincePlanChange, nudgesThisRun)) return undefined;
         const text = !planTouchedForCurrentRequest
           ? plan
@@ -218,7 +223,7 @@ export function createTaskTrackerExtension(): InlineExtension {
         // Plan mutations must be callable directly by the model, never through codemode.
         exposure: "model-only",
         label: "Update task plan",
-        description: "Create or replace the complete model-authored plan for the current request. Recommended at the beginning of every request, including simple one-step requests, and whenever the plan needs to reflect changed scope or progress. This tool is optional; you can use all other tools and complete the request without calling it. Send the complete list each time and set statuses explicitly to reflect what you have actually done, including work completed before the plan was created. Pending tasks remain pending unless you explicitly change them. Preserve blocked tasks until their blockers are resolved. The tasks list may be an array of task objects or that array as a JSON string. Sending the list unchanged from the plan you already sent is a no-op answered with 'Task plan unchanged': send an update only when a status or the list itself changes.",
+        description: "Create or replace the complete model-authored plan for the current request. Recommended at the beginning of every request, including simple one-step requests, and whenever the plan needs to reflect changed scope or progress. This tool is optional; you can use all other tools and complete the request without calling it. Send the complete list each time and set statuses explicitly to reflect what you have actually done, including work completed before the plan was created. Pending tasks remain pending unless you explicitly change them. Preserve blocked tasks until their blockers are resolved. The tasks list may be an array of task objects or that array as a JSON string. Sending the list unchanged from the plan you already sent is a no-op answered with 'Task plan unchanged': send an update only when a status or the list itself changes. A third identical resend is refused and ends the run.",
         parameters: Type.Object({
           title: Type.String({ description: "Short title for the overall task." }),
           tasks: taskPlanItems,
@@ -243,6 +248,23 @@ export function createTaskTrackerExtension(): InlineExtension {
               planTouchedForCurrentRequest = true;
               const completed = plan.tasks.filter((task) => task.status === "completed").length;
               const active = plan.tasks.find((task) => task.status === "in_progress");
+              // Third and later identical resends get a terminal refusal: one constant
+              // sentence (no counter to complete), isError so the model reads it as a failure,
+              // and terminate so the agent loop stops after this batch. The measured session
+              // 01a2b475 looped ~45 times on the escalating counter — a quantized local model
+              // keeps emitting a call the host answers with a predictable continuation — and
+              // only the user's abort ended the run.
+              if (identicalPlanResends >= 3) {
+                return {
+                  content: [{
+                    type: "text",
+                    text: "update_plan refused: the plan is already exactly this, and repeated identical resends write nothing. Ending this run to break the repetition loop; do not send this list again.",
+                  }],
+                  details: publishedPlan,
+                  isError: true,
+                  terminate: true,
+                };
+              }
               const text = identicalPlanResends === 1
                 ? `Task plan unchanged: this is exactly your current plan (${completed}/${plan.tasks.length} completed), so nothing was written`
                   + (active ? ` — task "${active.title}" is already in progress` : "")
