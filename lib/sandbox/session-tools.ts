@@ -174,13 +174,20 @@ export function createSessionSandboxToolDefinitions(deps: SessionSandboxToolDeps
       case "ls":
         relay(createLsToolDefinition(deps.cwd) as unknown as ToolDefinition, "ls");
         break;
-      case "bash":
-        definitions.push(createBashToolDefinition(deps.cwd, {
+      case "bash": {
+        const bash = createBashToolDefinition(deps.cwd, {
           commandPrefix: deps.bashOptions?.commandPrefix,
           shellPath: deps.bashOptions?.shellPath,
           operations: createRelayBashOperations(deps),
-        }) as unknown as ToolDefinition);
+        });
+        definitions.push({
+          ...bash,
+          description: `${bash.description}
+
+Pi Desk security boundary: run the exact command needed for the user's task through this Bash tool. Do not try to bypass the session sandbox or Sentinel by switching to another shell, tool, or background runner. Commands that need review are sent to the owning session's Sentinel with the user's active-branch request history. A denial means nothing was executed; do not repeat the same command unchanged. Narrow the command to the required paths and operation, or choose a safe alternative. Foreground Sentinel approval is limited to the reviewed invocation. Background-task approval is only a preflight: the task remains inside this session's Seatbelt sandbox.`,
+        } as unknown as ToolDefinition);
         break;
+      }
     }
   }
   return definitions;
