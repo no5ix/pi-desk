@@ -1489,8 +1489,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         if (showLoading) {
           setData(null);
           setActiveLeafId(null);
-          setMessages([]);
-          setEntryIds([]);
+          dispatchHistoryRows({ type: "replace", messages: [], entryIds: [] });
           resetLiveEntryIds();
           setTaskPlanSeed(null);
           setHistorySessionId(sid);
@@ -1622,8 +1621,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         // its background-task notice never left until a session switch. Apply the empty window;
         // the composer's re-queued prompt lands as the first live row of the new branch.
         if (options?.rebranch) {
-          setMessages([]);
-          setEntryIds([]);
+          dispatchHistoryRows({ type: "replace", messages: [], entryIds: [] });
           resetLiveEntryIds();
           setHistoryCursor(d.context.oldestEntryId ?? d.leafId ?? null);
           setHasEarlierMessages(Boolean(d.context.hasMore));
