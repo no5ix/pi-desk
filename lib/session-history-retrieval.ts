@@ -120,7 +120,13 @@ export function getSessionHistoryDelta(
     && pendingIndex === afterIndex + 1
     && Number.isInteger(cursor.pendingEntryOffset)
     && (cursor.pendingEntryOffset ?? -1) >= 0
-    && (cursor.pendingEntryOffset ?? Number.POSITIVE_INFINITY) <= pendingTextLength,
+    && (cursor.pendingEntryOffset ?? Number.POSITIVE_INFINITY) < pendingTextLength,
+  );
+  const emptyBranchCursor = Boolean(
+    cursor?.branchVersion === snapshot.branchVersion
+    && cursor.afterEntryId === null
+    && !cursor.pendingEntryId
+    && snapshot.entryIds.length === 0,
   );
   const canContinue = Boolean(
     cursor?.branchVersion
@@ -128,6 +134,7 @@ export function getSessionHistoryDelta(
     && (
       hasPendingCursor
       || (cursor.afterEntryId && afterIndex >= 0 && !cursor.pendingEntryId)
+      || emptyBranchCursor
     ),
   );
   if (!canContinue) {
