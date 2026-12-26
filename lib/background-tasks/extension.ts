@@ -256,14 +256,14 @@ export async function resolveSessionTaskSpawnCapability(
 export function createSessionScopedBackgroundTasksExtension(
   entryPath: string,
   ownerSessionId: string,
-  beforeSpawn?: (command: string, cwd: string) => Promise<void>,
+  beforeSpawn?: (command: string, cwd: string, signal?: AbortSignal) => Promise<void>,
 ): InlineExtension {
   return {
     name: "pi-desk-session-background-tasks",
     hidden: true,
     factory: async (pi: ExtensionAPI) => {
       const loaded = await import(pathToFileURL(entryPath).href) as {
-        default?: (api: ExtensionAPI, options?: { spawn?: (command: string, args: string[], options?: Record<string, unknown>) => unknown; beforeSpawn?: (command: string, cwd: string) => Promise<void> }) => Promise<void> | void;
+        default?: (api: ExtensionAPI, options?: { spawn?: (command: string, args: string[], options?: Record<string, unknown>) => unknown; beforeSpawn?: (command: string, cwd: string, signal?: AbortSignal) => Promise<void> }) => Promise<void> | void;
       };
       if (typeof loaded.default !== "function") {
         throw new Error("The bundled background-task extension has no callable default export.");
@@ -286,7 +286,7 @@ export function createSessionScopedBackgroundTasksExtension(
       };
       await loaded.default(pi, {
         spawn,
-        beforeSpawn: beforeSpawn ? async (command, cwd) => beforeSpawn(command, cwd) : undefined,
+        beforeSpawn: beforeSpawn ? async (command, cwd, signal) => beforeSpawn(command, cwd, signal) : undefined,
       });
     },
   };
