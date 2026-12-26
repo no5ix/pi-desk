@@ -1636,12 +1636,18 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           resetLiveEntryIds();
           setHistoryCursor(d.context.oldestEntryId ?? d.leafId ?? null);
           setHasEarlierMessages(Boolean(d.context.hasMore));
+          setHistoryAfterCursor(d.context.newestEntryId ?? newestRetainedEntryId(d.context.entryIds ?? []));
+          setHasLaterMessages(d.context.hasLater === true);
+          setHistoryBranchToken(d.context.branchToken ?? null);
         }
       } else {
         dispatchHistoryRows({ type: "replace", messages: persistedMessages, entryIds: d.context.entryIds ?? [] });
         resetLiveEntryIds();
         setHistoryCursor(d.context.oldestEntryId);
         setHasEarlierMessages(d.context.hasMore);
+        setHistoryAfterCursor(d.context.newestEntryId ?? newestRetainedEntryId(d.context.entryIds ?? []));
+        setHasLaterMessages(d.context.hasLater === true);
+        setHistoryBranchToken(d.context.branchToken ?? null);
       }
       // Tool-preset state is independent of the view cache: it must be applied
       // on every read, cached window or not (#700).
