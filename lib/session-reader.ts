@@ -990,10 +990,14 @@ export function buildSessionContext(
   options: BuildSessionContextOptions = {},
 ): SessionContext {
   const { tail, excludeLeaf, wholeTurns } = options;
-  const branchLeafId = options.branchLeafId !== undefined ? options.branchLeafId : leafId;
-  const cursorFound = !excludeLeaf || Boolean(
-    branchLeafId && sliceActiveBranch(entries, branchLeafId, entries.length).some((entry) => entry.id === leafId),
-  );
+  const branchLeafId = options.branchLeafId !== undefined
+    ? options.branchLeafId
+    : leafId ?? entries[entries.length - 1]?.id ?? null;
+  const activeBranch = branchLeafId === null ? [] : sliceActiveBranch(entries, branchLeafId, entries.length);
+  const cursorTarget = excludeLeaf ? leafId : branchLeafId;
+  const cursorFound = cursorTarget === null
+    ? entries.length === 0
+    : activeBranch.some((entry) => entry.id === cursorTarget);
   // History pages retain the original branch order, including compacted messages.
   // SDK context filtering can drop a page's messages when firstKeptEntryId is outside it.
   const sliced = leafId === null || !cursorFound ? [] : sliceActiveBranch(
@@ -1001,7 +1005,7 @@ export function buildSessionContext(
   );
   const hasMore = Boolean(tail && tail > 0 && sliced[0]?.parentId);
   const turnsBefore = hasMore ? countTurnsBefore(entries, sliced[0]) : 0;
-  const settingsLeafId = options.branchLeafId !== undefined ? options.branchLeafId : leafId;
+  const settingsLeafId = branchLeafId;
 
   // Convert messages and their IDs together to keep fork/navigation targets aligned.
   const messages: AgentMessage[] = [];
@@ -1021,7 +1025,7 @@ export function buildSessionContext(
     oldestEntryId: sliced[0]?.id ?? null,
     hasMore,
     cursorFound,
-    branchToken: activeBranchToken(entries, options.branchLeafId !== undefined ? options.branchLeafId : leafId),
+    branchToken: activeBranchToken(entries, branchLeafId),
     turnsBefore,
     ...getSessionSettings(entries, settingsLeafId),
   };
