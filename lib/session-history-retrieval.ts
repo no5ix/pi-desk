@@ -109,12 +109,18 @@ export function getSessionHistoryDelta(
   const pendingIndex = cursor?.pendingEntryId
     ? snapshot.entryIds.indexOf(cursor.pendingEntryId)
     : -1;
+  const pendingTextLength = cursor?.pendingEntryId
+    ? snapshot.messages.find((item) => item.id === cursor.pendingEntryId)?.text.length
+      ?? snapshot.summaries.find((item) => item.id === cursor.pendingEntryId)?.text.length
+      ?? -1
+    : -1;
   const hasPendingCursor = Boolean(
     cursor?.pendingEntryId
     && pendingIndex >= 0
     && pendingIndex === afterIndex + 1
     && Number.isInteger(cursor.pendingEntryOffset)
-    && (cursor.pendingEntryOffset ?? -1) >= 0,
+    && (cursor.pendingEntryOffset ?? -1) >= 0
+    && (cursor.pendingEntryOffset ?? Number.POSITIVE_INFINITY) <= pendingTextLength,
   );
   const canContinue = Boolean(
     cursor?.branchVersion
