@@ -997,6 +997,7 @@ export function buildSessionContext(
   );
   const hasMore = Boolean(tail && tail > 0 && sliced[0]?.parentId);
   const turnsBefore = hasMore ? countTurnsBefore(entries, sliced[0]) : 0;
+  const settingsLeafId = options.branchLeafId !== undefined ? options.branchLeafId : leafId;
 
   // Convert messages and their IDs together to keep fork/navigation targets aligned.
   const messages: AgentMessage[] = [];
@@ -1017,7 +1018,7 @@ export function buildSessionContext(
     hasMore,
     branchToken: activeBranchToken(entries, options.branchLeafId !== undefined ? options.branchLeafId : leafId),
     turnsBefore,
-    ...getSessionSettings(entries, leafId),
+    ...getSessionSettings(entries, settingsLeafId),
   };
 }
 
