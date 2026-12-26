@@ -1,28 +1,11 @@
 "use client";
 
 /**
- * The file list's `Open Project/Folder` menu (2026-01, by request): three parts.
- *
- * 1. `Open Folder` — the existing row: a folder from this computer, unchanged.
- * 2. `Recent External Folders` — a row whose submenu slides out to the left with
- *    the folders opened from this computer, the 30 most recent
- *    (`lib/recent-external-folders.ts`). A folder that is the folder of an added
- *    project — and, once the git read answers, a folder that is one of an added
- *    project's worktrees — is not external and drops out of the list.
- * 3. `Projects` — the new GitViewWorktree UI, the Git view's switcher design
- *    (components/GitPanel.tsx): every added project, and pressing one slides its
- *    checkouts — every worktree with the primary checkout — out to the left.
- *    Pressing a worktree opens that folder in the file list.
- *
- * The rows are the composer hub's design (components/ComposerPlusMenu.tsx) on the
- * switcher's surfaces (`.git-repo-menu`, `.git-repo-submenu`): icon, name, and
- * the chevron that says a list sits behind it, pointing at the side the list
- * slides out on. The whole menu is window-level fixed — the panel clips, and a
- * menu placed inside it is cut at the panel's edge — and every submenu's right
- * edge lands on its parent's left edge, so the slide leaves from the menu.
+ * The file list project picker is a single anchored panel. Selecting a category
+ * or project replaces the panel contents; it never mounts a second popover.
  */
 
-import { useCallback, useEffect, useMemo, useState, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useI18n } from "@/hooks/useI18n";
 import { popClass } from "@/hooks/usePopTransition";
 import type { AnchoredMenuPos } from "@/hooks/useAnchoredMenu";
@@ -76,6 +59,8 @@ export function FileListProjectMenu({
   projectRows, panelCwd, onPickFolder, showGenerated, onToggleGenerated,
 }: Props) {
   const { t } = useI18n();
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const [menuAt, setMenuAt] = useState(pos);
   const [page, setPage] = useState<"root" | "recent" | "projects" | "worktrees">("root");
   const [subProject, setSubProject] = useState<string | null>(null);
   const [recentFolders] = useState<string[]>(() => readRecentExternalFolders());
@@ -117,6 +102,15 @@ export function FileListProjectMenu({
     return () => { cancelled = true; };
   }, [page, subProject]);
 
+  useLayoutEffect(() => {
+    const panel = panelRef.current;
+    if (!panel) return;
+    const rect = panel.getBoundingClientRect();
+    const margin = 8;
+    const left = Math.max(margin, Math.min(pos.left, window.innerWidth - rect.width - margin));
+    const top = Math.max(margin, Math.min(pos.top, window.innerHeight - rect.height - margin));
+    setMenuAt((current) => Math.abs(current.left - left) < 0.5 && Math.abs(current.top - top) < 0.5 ? current : { left, top });
+  }, [page, pos, visibleRecents, worktreeList, worktreeLoading]);
   const closeAll = useCallback(() => {
     setPage("root");
     setSubProject(null);
@@ -147,10 +141,10 @@ export function FileListProjectMenu({
 
   return (
     <div ref={menuRef} className="file-list-project-menu-host">
-      <div className={`native-popover app-menu git-repo-menu file-list-project-menu${popClass(closing)}`}
+      <div ref={panelRef} className={`native-popover app-menu git-repo-menu file-list-project-menu${popClass(closing)}`}
         role="menu"
         aria-label={page === "root" ? t("files.openProjectFolderTitle") : page === "recent" ? t("files.recentExternalFolders") : page === "projects" ? t("files.projectsMenu") : projectName}
-        style={{ top: pos.top, left: pos.left, minWidth: width, maxHeight }}>
+        style={{ top: menuAt.top, left: menuAt.left, minWidth: page === "root" ? width : undefined, maxHeight }}>
         <div className="git-repo-menu-content">
           {page === "root" ? (
             <>
