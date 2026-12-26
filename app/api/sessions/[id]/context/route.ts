@@ -87,7 +87,7 @@ export async function GET(
 
     return NextResponse.json({
       context, tail, before: before ?? null, after: after ?? null,
-      page: { sessionId: id, leafId: activeLeafId, before: before ?? null, after: after ?? null, cursor: context.oldestEntryId ?? null, nextCursor: context.newestEntryId ?? null, hasMore: context.hasMore === true, hasLater: context.hasLater === true },
+      page: { sessionId: id, leafId: activeLeafId, before: before ?? null, after: after ?? null, cursor: context.oldestEntryId ?? null, nextCursor: context.newestEntryId ?? null, hasMore: context.hasMore === true, hasLater: context.hasLater === true, cursorFound: context.cursorFound !== false },
     });
   } catch (error) {
     // History paging rides this route; a runtime outage used to answer a bare 500 with the raw
