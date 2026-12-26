@@ -952,6 +952,36 @@ export interface BuildSessionContextOptions {
   sessionId?: string;
 }
 
+/**
+ * Stable identity for the active branch used to reject pages assembled across a rebranch.
+ * It hashes the ordered ancestor IDs, not transcript bodies or timestamps.
+ */
+function activeBranchToken(entries: SessionEntry[], leafId?: string | null): string {
+  if (leafId === null) return "empty";
+  const resolvedLeaf = leafId ?? entries[entries.length - 1]?.id;
+  if (!resolvedLeaf) return "empty";
+  const byId = new Map<string, SessionEntry>();
+  for (const entry of entries) byId.set(entry.id, entry);
+  const ids: string[] = [];
+  const seen = new Set<string>();
+  let current = byId.get(resolvedLeaf);
+  while (current && !seen.has(current.id) && ids.length <= entries.length) {
+    ids.push(current.id);
+    seen.add(current.id);
+    current = current.parentId ? byId.get(current.parentId) : undefined;
+  }
+  let hash = 2166136261;
+  for (const id of ids.reverse()) {
+    for (let index = 0; index < id.length; index += 1) {
+      hash ^= id.charCodeAt(index);
+      hash = Math.imul(hash, 16777619) >>> 0;
+    }
+    hash ^= 0;
+    hash = Math.imul(hash, 16777619) >>> 0;
+  }
+  return `${ids.length}:${hash.toString(16)}`;
+}
+
 export function buildSessionContext(
   entries: SessionEntry[],
   leafId?: string | null,
@@ -983,6 +1013,7 @@ export function buildSessionContext(
     entryIds,
     oldestEntryId: sliced[0]?.id ?? null,
     hasMore,
+    branchToken: activeBranchToken(entries, leafId),
     turnsBefore,
     ...getSessionSettings(entries, leafId),
   };
@@ -1004,7 +1035,7 @@ export function buildSessionContextAfter(
   if (cursorIndex < 0) {
     return {
       messages: [], entryIds: [], oldestEntryId: null, hasMore: false,
-      hasLater: false, newestEntryId: null, cursorFound: false, turnsBefore: 0,
+      hasLater: false, newestEntryId: null, cursorFound: false, branchToken: activeBranchToken(entries, leafId), turnsBefore: 0,
       ...getSessionSettings(entries, leafId),
     };
   }
@@ -1053,6 +1084,7 @@ export function buildSessionContextAfter(
     hasLater,
     newestEntryId,
     cursorFound: true,
+    branchToken: activeBranchToken(entries, leafId),
     turnsBefore: selected.length ? countTurnsBefore(entries, selected[0]) : 0,
     ...getSessionSettings(entries, leafId),
   };
