@@ -184,6 +184,7 @@ import type { PendingComposerMessage } from "./composer-queue-types";
 import { setComposerOutboxSteering } from "./composer-outbox-store.ts";
 import { isThinkingLevel } from "./thinking-levels.ts";
 import {
+  backgroundTasksLoadPlan,
   backgroundTasksLoaderOptions,
   createSessionScopedBackgroundTasksExtension,
   resolveBackgroundTasksExtension,
@@ -7285,14 +7286,13 @@ export async function startRpcSession(
       ? { entryPath: null as string | null, reason: null as "disabled" | "not-installed" | null }
       : resolveBackgroundTasksExtension(process.env, sessionCwd);
     const strictSandboxRequired = permissionSettings.mode === SANDBOX_MODE_STRICT;
-    // Never let a strict-mode session fall back to the package's ordinary host
-    // spawn when its owning Seatbelt executor could not be established.
-    let backgroundTasksSandboxUnavailable = strictSandboxRequired && !sessionSandbox;
+    let sessionExecutorReady = false;
     let sessionScopedBackgroundTasks: ReturnType<typeof createSessionScopedBackgroundTasksExtension> | null = null;
-    if (sessionSandbox && backgroundTasksSource.entryPath && !backgroundTasksSandboxUnavailable) {
+    if (sessionSandbox && backgroundTasksSource.entryPath) {
       try {
         // Establish the executor before exposing any background-task extension.
         await sessionSandbox.registry.ensureSession(sessionSandbox.ownerSessionId);
+        sessionExecutorReady = true;
         sessionScopedBackgroundTasks = createSessionScopedBackgroundTasksExtension(
           backgroundTasksSource.entryPath,
           sessionSandbox.ownerSessionId,
@@ -7316,18 +7316,23 @@ export async function startRpcSession(
           },
         );
       } catch (error) {
-        // A failed executor must disable this extension completely. Loading the
-        // path-based package after this failure would silently use its host spawn.
-        backgroundTasksSandboxUnavailable = true;
+        // The load plan below deliberately withholds the ordinary path-based
+        // extension when a strict session cannot establish its executor.
+        sessionExecutorReady = false;
         sessionScopedBackgroundTasks = null;
         console.warn("pi-desk: session sandbox executor unavailable; background tasks disabled:", String(error));
       }
     }
-    const backgroundTasksAvailable = Boolean(backgroundTasksSource.entryPath) && !backgroundTasksSandboxUnavailable;
+    const backgroundTasksPlan = backgroundTasksLoadPlan(backgroundTasksSource, {
+      strictSandboxRequired,
+      sessionSandboxAvailable: Boolean(sessionSandbox),
+      sessionExecutorReady,
+    });
+    const backgroundTasksAvailable = backgroundTasksPlan.available;
     const backgroundTasksEventBus = backgroundTasksAvailable ? createEventBus() : undefined;
-    const backgroundTasksOptions = backgroundTasksSandboxUnavailable
-      ? {}
-      : backgroundTasksLoaderOptions(backgroundTasksSource);
+    const backgroundTasksOptions = backgroundTasksPlan.loadPath
+      ? backgroundTasksLoaderOptions({ ...backgroundTasksSource, entryPath: backgroundTasksPlan.loadPath })
+      : {};
     const services = await createAgentSessionServices({
       cwd: sessionCwd,
       agentDir,
