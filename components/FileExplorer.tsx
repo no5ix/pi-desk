@@ -347,11 +347,8 @@ function OutsideLinkIcon({ size = 11 }: { size?: number }) {
   );
 }
 
-// The list shows a folder Git ignores by dimming its name and naming the reason in
-// the row's tooltip; the row carries no mark of its own. The words "Git excluded" on
-// every such row cost the name 70px of a narrow column, and the circle-slash beside it
-// said what the dimmed name and the tooltip already say — so the row is the name, and
-// the reason stays where it is read: on the name itself.
+// Git-ignored entries are dimmed and identify the reason in the name's tooltip.
+// Other entries, including generated folder names outside Git, use normal ink.
 
 // Listed only while the explorer shows ignored files: dimmed like VS Code's
 // ignored entries, the reason in the name's tooltip.
