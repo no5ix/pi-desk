@@ -183,7 +183,7 @@ export async function runSupervisorEvaluationTurn(
 
   // 1. A run in flight belongs to an earlier escalation, and its answer is not this one's.
   if (session.isRunning()) {
-    if (!await awaitSettle(session, deps, timeoutMs, maxWaitMs, "the inspection already in flight", log)) {
+    if (!await awaitSettle(session, deps, timeoutMs, maxWaitMs, "the inspection already in flight", log, undefined, true)) {
       return { kind: "none", reason: `The evaluator's inspection that was already running never settled within ${formatBound(maxWaitMs)}, so this escalation got no verdict.` };
     }
     if (session.isRunning()) {
