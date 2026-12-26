@@ -1743,7 +1743,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
   // The root listing, with the panel's keep-in-memory rule (the tree is kept mounted by
   // `components/AppShell.tsx`). It lists when the tree is first shown, when its folder
   // changes — a session of a different project on the left sidebar, with the panel open
-  // — when the hidden-entries switch moves, and on the tree's own refresh. A hidden tree
+  // — and on the tree's own refresh. A hidden tree
   // lists nothing, and showing a listed tree again is not a listing: that was the
   // report, that every open of the file list read the folder from disk again.
   const listedSignatureRef = useRef<string | null>(null);
@@ -1763,7 +1763,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
    *
    * So a re-run for the signature this tree already asked for **attaches to the
    * answer on its way**, and the request itself is never cancelled by a re-run.
-   * Only the newest signature owns the tree: an answer for a folder, a switch, or a
+   * Only the newest signature owns the tree: an answer for a folder or a
    * bump that has since been superseded is dropped, never painted.
    */
   const listingRequestRef = useRef<{ signature: string; promise: Promise<FileNode[]> } | null>(null);
@@ -1846,8 +1846,8 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
      * A mount reuses a listing that is still valid, then converges.
      *
      * The tree used to force the root listing on every mount, so opening the
-     * Files panel, switching project, switching session, or flipping the hidden
-     * switch paid a directory read plus `git check-ignore` and `git ls-files`
+     * Files panel, switching project or switching session paid a directory read
+     * plus `git check-ignore` and `git ls-files`
      * before its first row — for a folder the cache had listed seconds ago. The
      * cache answers 15 s of re-openings, so a mount paints from it and the forced
      * read that follows is what the request ends with: a folder that changed while
