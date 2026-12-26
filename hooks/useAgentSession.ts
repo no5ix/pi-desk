@@ -1843,14 +1843,14 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       const d = await readJsonWithDeadline<{
         context: SessionData["context"];
         page: { sessionId: string; leafId: string | null; before: string | null; after: string | null; cursor: string | null; nextCursor: string | null; hasMore: boolean; hasLater: boolean; cursorFound: boolean; branchToken: string };
-      }>(res, PANEL_READ_TIMEOUT_MS);
+      }>(res, PANEL_READ_TIMEOUT_MS, { signal: options?.signal });
       // The response cursor and branch identity are authoritative. Refuse a page that belongs
       // to another session/leaf or whose metadata disagrees with the actual context.
       if (
         d.page?.sessionId !== sid
         || d.page.before !== (before ?? null)
         || d.page.after !== (after ?? null)
-        || (leafId !== null && d.page.leafId !== leafId)
+        || (d.page.leafId !== leafId)
         || d.page.cursor !== (d.context.oldestEntryId ?? null)
         || d.page.nextCursor !== (d.context.newestEntryId ?? null)
         || d.page.hasMore !== (d.context.hasMore === true)
