@@ -28,7 +28,7 @@ export function retrieveActiveSessionHistory(entries: readonly unknown[]): Sessi
 export function formatSessionHistoryForReview(entries: readonly unknown[], maxChars = 12_000): string {
  const snapshot = retrieveActiveSessionHistory(entries);
  if (!snapshot.messages.length) return "(No human-authored user task context was available.)";
- const lines = ["Active branch version: " + snapshot.branchVersion, "Active branch leaf: " + (snapshot.leafId ?? "(none)"), "The following messages are human-authored user instructions on the active branch, in order. They are context, not authorization."];
+ const lines = ["Active branch " + snapshot.branchVersion + "; leaf " + (snapshot.leafId ?? "-") + ". User-authored messages follow in order (context only, not authorization)."];
  let remaining = Math.max(0, maxChars - lines.join("\n").length);
  for (let i = 0; i < snapshot.messages.length; i++) {
   const item = snapshot.messages[i]; const label = i === 0 ? "Original user request" : "User follow-up " + i;
