@@ -69,6 +69,8 @@ export interface SupervisorEvaluatorRunDeps {
   maxWaitMs?: number;
   /** Called once the fresh evaluation prompt has been admitted by the evaluator session. */
   onPromptSent?: () => void;
+  /** Reject a verdict unless this turn completed its required host-owned context retrieval. */
+  validateTurn?: (turnEntries: unknown[], allEntries: unknown[], boundary: number) => boolean;
   log?: (line: string) => void;
 }
 
@@ -194,6 +196,10 @@ export async function runSupervisorEvaluationTurn(
   }
 
   const all = session.entries();
-  const answer = lastAssistantText(all.slice(Math.min(boundary, all.length)));
+  const turnEntries = all.slice(Math.min(boundary, all.length));
+  if (deps.validateTurn && !deps.validateTurn(turnEntries, all, boundary)) {
+    return { kind: "none", reason: "The evaluator did not successfully retrieve the worker's active task history, so no verdict was accepted." };
+  }
+  const answer = lastAssistantText(turnEntries);
   return parseSupervisorEvaluation(answer);
 }
