@@ -28999,3 +28999,27 @@ html.dark .res-arch-total--app { background: var(--res-arch-total-bg); }
 .git-repo-menu-back:hover { background: var(--bg-hover); color: var(--text); }
 .git-repo-menu-back:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 @media (prefers-reduced-motion: reduce) { .git-repo-menu { transition: none; } }
+
+
+/* A back-navigation heading is one target: both the arrow and project name take the user back. */
+.git-repo-menu-page-title {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  min-height: 32px;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: var(--fs-small);
+  text-align: left;
+  cursor: pointer;
+}
+.git-repo-menu-page-title:hover { background: var(--bg-hover); color: var(--text); }
+.git-repo-menu-page-title:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.git-repo-menu-page-title > svg { flex: 0 0 auto; }
+.git-repo-menu-page-title > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
