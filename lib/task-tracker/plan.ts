@@ -106,6 +106,25 @@ export function createTaskPlan(input: {
   return { version: 1, title, tasks, updatedAt: now, revision, ...(stale ? { stale } : {}) };
 }
 
+/** True when two plans state the same thing: the same title, and the same tasks with the same
+ *  id, title, status and description in the same order. `revision` and `updatedAt` are the host's
+ *  bookkeeping, not the model's statement, so a resend of an unchanged plan compares equal across
+ *  revisions. The `update_plan` tool uses this to answer a no-op resend with its own distinct
+ *  text: byte-identical answers to byte-identical calls are the repetition attractor a small
+ *  local model cannot climb out of (measured: 439 identical update_plan calls in one run, the
+ *  plan's revision climbing to 216, the transcript growing a 1.6 MB rhythm the model fed on). */
+export function sameTaskPlanStatement(a: TaskPlan, b: TaskPlan): boolean {
+  if (a.title !== b.title) return false;
+  if (a.tasks.length !== b.tasks.length) return false;
+  for (let i = 0; i < a.tasks.length; i += 1) {
+    const x = a.tasks[i];
+    const y = b.tasks[i];
+    if (x.id !== y.id || x.title !== y.title || x.status !== y.status) return false;
+    if ((x.description ?? "") !== (y.description ?? "")) return false;
+  }
+  return true;
+}
+
 /** One fenced code block around a JSON body, as models wrap the task list. */
 function stripJsonFence(text: string): string {
   const trimmed = text.trim();
