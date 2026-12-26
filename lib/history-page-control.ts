@@ -39,9 +39,6 @@ import { MAX_NAVIGATED_LOADED_MESSAGES, OLDER_PAGE_RETRY_MS } from "./chat-lazy-
  */
 export const OLDER_PAGE_LOCK_STALE_MS = 8_000;
 
-/** Consecutive settles that made no progress before the row stops asking on its own. */
-export const OLDER_PAGE_NO_PROGRESS_AUTO_ASKS = 2;
-
 export interface OlderPageLockOwner {
   readonly sessionId: string;
   readonly requestId: number;
@@ -142,8 +139,6 @@ export interface OlderAskState {
   latch: { token: string; at: number } | null;
   /** Consecutive no-progress settles so far. */
   noProgress?: number;
-  /** The most no-progress settles the row may keep asking about on its own. */
-  noProgressBudget?: number;
 }
 
 export type OlderAskDecision =
@@ -155,7 +150,7 @@ export type OlderAskDecision =
   | { action: "done" }
   /** A request owns the row. */
   | { action: "busy" }
-  /** This exact ask was already made inside the cooldown, or the no-progress budget is spent. */
+  /** This exact ask was already made inside the bounded retry cooldown. */
   | { action: "throttled" };
 
 /**
