@@ -7321,6 +7321,7 @@ export async function startRpcSession(
               throw new Error(verdict.reason || "Sentinel denied this background command; nothing was executed.");
             }
           },
+          Boolean(sessionSandbox),
         );
       } catch (error) {
         // The load plan below withholds the ordinary path-based extension when
