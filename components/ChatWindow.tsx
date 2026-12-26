@@ -1460,6 +1460,7 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
     const lock = historyPageLockRef.current;
     const owner = lock?.claim(sid);
     if (!owner) return;
+    setLoadingOlder(false);
     const startedAt = Date.now();
     emitHistoryPaginationDiagnostic({
       phase: "request-start",
