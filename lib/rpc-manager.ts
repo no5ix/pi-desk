@@ -65,7 +65,7 @@ import { COMMAND_CEILING_MS, COMMAND_TIMEOUT_MS, SHELL_TOOL_NAMES, shellToolCall
 import { cacheSessionPath, getLatestModelChange, getLatestResponseModel, getSessionListVersion, invalidateSessionListCache, invalidateSessionManagerCache, invalidateSessionPathCache, readLatestSessionEntryId, readSessionHeader, resolveSessionPath } from "./session-reader";
 import { markSupervisorEvaluatorPolicyInitialized, readSupervisorEvaluatorRecord, resolveSupervisorEvaluatorFile, writeSupervisorEvaluatorRecord } from "./supervisor-evaluator-store.ts";
 import { readSentinelRecord, readSentinelRecords, writeSentinelRecord } from "./sentinel-store.ts";
-import { runSentinelDecisionTurn } from "./sentinel-decision.mjs";
+import { resolveSentinelTimeoutMs, runSentinelDecisionTurn } from "./sentinel-decision.mjs";
 import { EVALUATOR_ROW_TITLE_PREFIX, evaluatorTriggerLabel, normalizeEvaluatorRowName } from "./supervisor-evaluator-title.ts";
 import { computeLiveSessionTotalActiveMs } from "./session-timing";
 import { realPathOrResolved } from "./paths";
@@ -6159,6 +6159,7 @@ const SUPERVISOR_EVALUATOR_TIMEOUT_MS = 5 * 60_000;
  * is that it waits for the run — a bound that runs out is no verdict, never a verdict of the coordinator's.
  */
 const SUPERVISOR_EVALUATOR_RUN_TIMEOUT_MS = 10 * 60_000;
+const SENTINEL_RUN_TIMEOUT_MS = resolveSentinelTimeoutMs(process.env.PI_WEB_SENTINEL_TIMEOUT_MS);
 const SUPERVISOR_EVALUATOR_TOOL_NAMES = [...PRESET_READ_ONLY];
 const SENTINEL_TOOL_NAMES = ["read", "grep", "find", "ls"] as const;
 
@@ -6276,7 +6277,7 @@ async function requestSentinelPermission(
         const readiness = [
           sentinel.waitUntilReady(),
           new Promise<never>((_resolve, reject) => {
-            readyTimer = setTimeout(() => reject(new Error("Sentinel session startup timed out")), SUPERVISOR_EVALUATOR_RUN_TIMEOUT_MS);
+            readyTimer = setTimeout(() => reject(new Error("Sentinel session startup timed out")), SENTINEL_RUN_TIMEOUT_MS);
             readyTimer.unref?.();
           }),
         ];
@@ -6367,7 +6368,7 @@ async function requestSentinelPermission(
         },
         prompt,
         {
-          timeoutMs: SUPERVISOR_EVALUATOR_RUN_TIMEOUT_MS,
+          timeoutMs: SENTINEL_RUN_TIMEOUT_MS,
           signal: request.signal,
           runSettles: () => armSupervisorEvaluatorSettle(judge.sessionId),
         },
