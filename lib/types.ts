@@ -505,7 +505,7 @@ export interface SessionContext {
   newestEntryId?: string | null;
   /** False when a forward cursor is not on the requested active branch. */
   cursorFound?: boolean;
-  /** Stable hash of the ordered active-branch entry IDs used by pagination. */
+  /** Active leaf ID used to bind pagination cursors to a branch. */
   branchToken?: string;
   /** Turns on the branch before `oldestEntryId`, not loaded (the minimap numbers from it). */
   turnsBefore: number;
