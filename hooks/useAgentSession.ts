@@ -742,7 +742,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const [hasEarlierMessages, setHasEarlierMessages] = useState(false);
   const [historyAfterCursor, setHistoryAfterCursor] = useState<string | null>(null);
   const [hasLaterMessages, setHasLaterMessages] = useState(false);
-  const [historyBranchToken, setHistoryBranchToken] = useState<string | null>(null);
   // The streamed reply lives outside React state: a chunk updates only the components that
   // subscribe to the part of it they show (StreamingReply, and the boolean selectors ChatWindow
   // asks for), not the hook body, the transcript loop and the composer. Chunks that land between
@@ -1009,7 +1008,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   hasEarlierMessagesRef.current = hasEarlierMessages;
   historyAfterCursorRef.current = historyAfterCursor;
   hasLaterMessagesRef.current = hasLaterMessages;
-  historyBranchTokenRef.current = historyBranchToken;
+  historyBranchTokenRef.current = activeLeafId ?? "empty";
 
   /**
    * The history pair as the view cache and the freshness check store it, written together and
@@ -1027,7 +1026,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     hasMore: hasEarlierMessagesRef.current && Boolean(historyCursorRef.current),
     newestEntryId: newestRetainedEntryId(entryIdsRef.current),
     hasLater: hasLaterMessagesRef.current && Boolean(historyAfterCursorRef.current),
-    branchToken: historyBranchTokenRef.current ?? undefined,
+    branchToken: historyBranchTokenRef.current,
   }), []);
 
   /**
@@ -1298,7 +1297,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     setHasEarlierMessages(false);
     setHistoryAfterCursor(null);
     setHasLaterMessages(false);
-    setHistoryBranchToken(null);
     historyWindowDirectionRef.current = "newer";
     pendingStreamingResetRef.current = true;
     setAgentRunning(false);
@@ -1515,7 +1513,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           setHasEarlierMessages(false);
           setHistoryAfterCursor(null);
           setHasLaterMessages(false);
-          setHistoryBranchToken(null);
           historyWindowDirectionRef.current = "newer";
           setError(null);
         }
@@ -1649,7 +1646,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           setHasEarlierMessages(Boolean(d.context.hasMore));
           setHistoryAfterCursor(d.context.newestEntryId ?? newestRetainedEntryId(d.context.entryIds ?? []));
           setHasLaterMessages(d.context.hasLater === true);
-          setHistoryBranchToken(d.context.branchToken ?? null);
         }
       } else {
         dispatchHistoryRows({ type: "replace", messages: persistedMessages, entryIds: d.context.entryIds ?? [] });
@@ -1658,7 +1654,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         setHasEarlierMessages(d.context.hasMore);
         setHistoryAfterCursor(d.context.newestEntryId ?? newestRetainedEntryId(d.context.entryIds ?? []));
         setHasLaterMessages(d.context.hasLater === true);
-        setHistoryBranchToken(d.context.branchToken ?? null);
       }
       // Tool-preset state is independent of the view cache: it must be applied
       // on every read, cached window or not (#700).
@@ -1861,7 +1856,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         || d.page.hasMore !== (d.context.hasMore === true)
         || d.page.hasLater !== (d.context.hasLater === true)
         || (d.page.cursorFound !== true)
-        || (isPage && d.page.branchToken.length === 0)
+        || (isPage && d.page.branchToken !== historyBranchTokenRef.current)
       ) {
         throw new Error("The session history response did not match the requested page.");
       }
@@ -1893,7 +1888,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // `canRenderOlderSentinel` refuses to draw (`lib/history-page-control.ts:228`). The
       // eviction effect republishes the cursor from the retained window; this write keeps the same
       // rule as the settle it reports.
-      setHistoryBranchToken(d.page.branchToken);
       if (!after) setHistoryCursor(before && d.context.messages.length === 0
         ? (historyCursorRef.current ?? d.context.oldestEntryId)
         : d.context.oldestEntryId);
@@ -4613,7 +4607,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         setHasEarlierMessages(cached.hasMore);
         setHistoryAfterCursor(cached.newestEntryId ?? newestRetainedEntryId(cached.entryIds));
         setHasLaterMessages(cached.hasLater === true);
-        setHistoryBranchToken(cached.branchToken ?? null);
         setError(null);
         setLoading(false);
       }
