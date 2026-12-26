@@ -948,6 +948,8 @@ export interface BuildSessionContextOptions {
    * (file-diff, references) pass nothing and get the entries untouched.
    */
   payloadLimitBytes?: number;
+  /** Active leaf used to fingerprint the branch when `leafId` is a before cursor. */
+  branchLeafId?: string | null;
   /** Session id used to build lazy URLs for historical tool-result images. */
   sessionId?: string;
 }
@@ -1013,7 +1015,7 @@ export function buildSessionContext(
     entryIds,
     oldestEntryId: sliced[0]?.id ?? null,
     hasMore,
-    branchToken: activeBranchToken(entries, leafId),
+    branchToken: activeBranchToken(entries, options.branchLeafId !== undefined ? options.branchLeafId : leafId),
     turnsBefore,
     ...getSessionSettings(entries, leafId),
   };
