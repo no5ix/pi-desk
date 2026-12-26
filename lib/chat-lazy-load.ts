@@ -136,6 +136,15 @@ export function oldestRetainedEntryId(entryIds: readonly (string | null | undefi
   return null;
 }
 
+/** The newest addressed row, skipping optimistic live-append slots. */
+export function newestRetainedEntryId(entryIds: readonly (string | null | undefined)[]): string | null {
+  for (let index = entryIds.length - 1; index >= 0; index -= 1) {
+    const id = entryIds[index];
+    if (typeof id === "string" && id) return id;
+  }
+  return null;
+}
+
 /**
  * The loaded-window retention policy (Phase 6).
  *
