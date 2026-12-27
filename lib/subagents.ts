@@ -857,6 +857,23 @@ interface SubagentExtensionLike {
   tools: Map<string, unknown>;
 }
 
+/** Sandboxed tools are registered by one inline proxy, but retain their original package identity. */
+function extensionForTool(extension: SubagentExtensionLike, toolName: string): SubagentExtensionLike {
+  const registration = extension.tools.get(toolName);
+  if (!isRecord(registration)) return extension;
+  const definition = isRecord(registration.definition) ? registration.definition : registration;
+  const info = isRecord(definition.sourceInfo) ? definition.sourceInfo : undefined;
+  if (!info) return extension;
+  return {
+    ...extension,
+    path: typeof info.path === "string" ? info.path : extension.path,
+    sourceInfo: {
+      ...(typeof info.source === "string" ? { source: info.source } : {}),
+      ...(typeof info.origin === "string" ? { origin: info.origin } : {}),
+    },
+  };
+}
+
 /**
  * Normalize one `ext:` selector to its body: a trailing slash and a trailing star-segment
  * are dropped, so `ext:name`, `ext:name/` and `ext:name/*` are one selector. Shared by the
@@ -966,7 +983,14 @@ export function selectSubagentExtensionTools(
   const denied = normalizeAll(deniedSelectors);
   if (wanted.length === 0) return [];
   const loaded = [...extensions];
-  const owners = extensionNameOwners(loaded);
+  // A sandboxed plugin worker is represented by one inline proxy extension. Resolve each
+  // registered tool against the original source metadata carried on its definition instead
+  // of treating every worker tool as belonging to that generic inline proxy.
+  const toolEntries = loaded.flatMap((extension) => [...extension.tools.keys()].map((toolName) => ({
+    toolName,
+    extension: extensionForTool(extension, toolName),
+  })));
+  const owners = extensionNameOwners(toolEntries.map((entry) => entry.extension));
   const addressable = new Set([...owners].filter(([, claimed]) => claimed.size === 1).map(([name]) => name));
   const everyExtension = wanted.includes("*");
   const denyEveryExtension = denied.includes("*");
@@ -981,20 +1005,18 @@ export function selectSubagentExtensionTools(
   const denials = resolveAll(denied);
 
   const selected: string[] = [];
-  for (const extension of loaded) {
-    const toolNames = [...extension.tools.keys()];
+  for (const { extension, toolName } of toolEntries) {
     const owned = new Set(extensionCandidateNames(extension).filter((name) => addressable.has(name)));
     const ownedMatches = matches.filter((match) => owned.has(match.name));
     if (!everyExtension && ownedMatches.length === 0) continue;
     const ownedDenials = denials.filter((match) => owned.has(match.name));
-    const covers = (match: ExtensionSelectorMatch, toolName: string) => (
+    const covers = (match: ExtensionSelectorMatch) => (
       match.toolName === undefined || match.toolName === toolName
     );
-    selected.push(...toolNames.filter((toolName) => {
-      const granted = everyExtension || ownedMatches.some((match) => covers(match, toolName));
-      if (!granted || denyEveryExtension) return false;
-      return !ownedDenials.some((match) => covers(match, toolName));
-    }));
+    const granted = everyExtension || ownedMatches.some(covers);
+    if (!granted || denyEveryExtension) continue;
+    if (ownedDenials.some(covers)) continue;
+    selected.push(toolName);
   }
   return [...new Set(selected)];
 }
