@@ -388,4 +388,4 @@ When false, the per-session Seatbelt executor and plugin worker remain active. O
 
 Strict-sandbox sessions additionally receive explicit `host_bash`, `host_write`, and `host_edit` tools. These run outside Seatbelt only when the agent deliberately calls them. Host file mutation still rejects credential stores, Pi agent data, Git metadata, hard-linked files, and another live session's workspace. Ordinary sandbox-writable paths should continue to use the ordinary tools.
 
-Set `security.sentinelEnabled` to `true` to restore the retained Sentinel approval flow and the Pi Desk-managed Context Mode and background-task integrations. The gate does not disable the per-session executor or plugin-worker process.
+Set `security.sentinelEnabled` to `true` to restore the retained Sentinel approval flow and the Pi Desk-managed Context Mode and background-task integrations. Restart the runtime after changing the setting so every session and the module-level subagent controller use the same configuration snapshot. The gate does not disable the per-session executor or plugin-worker process.
