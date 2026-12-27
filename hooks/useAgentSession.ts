@@ -2067,7 +2067,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           messages: [...prev.context.messages, ...pageContext.messages],
           entryIds: [...prev.context.entryIds, ...pageContext.entryIds],
           hasLater: pageContext.hasLater,
-          newestEntryId: pageContext.newestEntryId,
+          newestEntryId: pageContext.newestEntryId ?? newestRetainedEntryId(pageContext.entryIds ?? []),
           branchToken: pageContext.branchToken,
         } : d.context;
         return { ...prev, context };
