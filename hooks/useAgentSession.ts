@@ -28,7 +28,7 @@ import {
   setSessionViewSnapshot,
 } from "@/lib/session-view-cache";
 import { createLoadSequence } from "@/lib/session-load-order";
-import { deduplicateHistoryPageRows, historyRowsReducer, type HistoryRowsUpdate, type HistoryValueUpdate } from "@/lib/history-rows";
+import { deduplicateHistoryPageRows, historyRowsReducer, type HistoryRowsUpdate } from "@/lib/history-rows";
 import { planLoadedWindowMerge } from "@/lib/history-page-control";
 import { liveTailAheadOfRead } from "@/lib/history-page-control";
 import type { TaskPlan } from "@/lib/task-tracker/plan";
@@ -726,10 +726,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const hasEarlierMessages = historyRows.hasOlder ?? false;
   const historyAfterCursor = historyRows.newerCursor ?? null;
   const hasLaterMessages = historyRows.hasNewer ?? false;
-  const setHistoryCursor = useCallback((value: HistoryValueUpdate<string | null>) => dispatchHistoryRows({ type: "olderCursor", value }), []);
-  const setHasEarlierMessages = useCallback((value: HistoryValueUpdate<boolean>) => dispatchHistoryRows({ type: "hasOlder", value }), []);
-  const setHistoryAfterCursor = useCallback((value: HistoryValueUpdate<string | null>) => dispatchHistoryRows({ type: "newerCursor", value }), []);
-  const setHasLaterMessages = useCallback((value: HistoryValueUpdate<boolean>) => dispatchHistoryRows({ type: "hasNewer", value }), []);
+
   // The streamed reply lives outside React state: a chunk updates only the components that
   // subscribe to the part of it they show (StreamingReply, and the boolean selectors ChatWindow
   // asks for), not the hook body, the transcript loop and the composer. Chunks that land between
@@ -1042,7 +1039,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   // those rows when the reader later moves forward.
   useEffect(() => {
     const newest = newestRetainedEntryId(entryIds);
-    if (newest && newest !== historyAfterCursorRef.current) setHistoryAfterCursor(newest);
+    if (newest && newest !== historyAfterCursorRef.current) dispatchHistoryRows({ type: "newerCursor", value: newest });
   }, [entryIds]);
 
   useEffect(() => {
