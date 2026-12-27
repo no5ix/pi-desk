@@ -141,6 +141,28 @@ test("live appends do not advance a cursor while the retained window has a forwa
     "the SessionData mirror uses the same boundary-aware merge as the history reducer");
 });
 
+test("forward pages advance their boundary through rows already present in the live window", () => {
+  assert.match(
+    hook,
+    /newerBoundaryEntryIdRef\.current = pageContext\.hasLater[\s\S]*?newestRetainedEntryId\(d\.context\.entryIds \?\? \[\]\)/,
+    "the boundary is derived from the raw server page even when response rows are deduplicated against live IDs");
+  assert.match(
+    hook,
+    /newerBoundaryEntryId: pageContext\.hasLater[\s\S]*?newestRetainedEntryId\(d\.context\.entryIds \?\? \[\]\)/,
+    "the reducer receives the same authoritative boundary as SessionData");
+});
+
+test("the cached forward boundary survives a session switch and restore", () => {
+  assert.match(
+    hook,
+    /newerBoundaryEntryId: hasLaterMessagesRef\.current[\s\S]*?newerBoundaryEntryIdRef\.current/,
+    "cache writes retain the boundary separately from the raw cursor");
+  assert.match(
+    hook,
+    /newerBoundaryEntryId: cached\.newerBoundaryEntryId[\s\S]*?cached\.lastRetainedEntryId/,
+    "cache restore reinstates the exact visible insertion point");
+});
+
 test("history pages deduplicate against entry IDs queued by the live stream before row alignment", () => {
   assert.match(
     hook,
