@@ -210,6 +210,14 @@ test("the older sentinel clears a superseded newer-page spinner", () => {
     "a reclaimed older-page lock cannot leave the previous newer request visibly loading");
 });
 
+test("search navigation clears stale spinners when it takes the shared request lease", () => {
+  const start = source.indexOf("if (!searchTarget || loading) return;");
+  const end = source.indexOf("useLayoutEffect(() => {", start);
+  const effect = source.slice(start, end);
+  assert.match(effect, /searchLease = lock\?\.begin\(searchTarget\.sessionId[\s\S]*?if \(searchLease\) \{\s*setLoadingOlder\(false\);\s*setLoadingNewer\(false\);/,
+    "a stale request reclaimed by search navigation must not leave an old pagination spinner visible");
+});
+
 test("the find-panel older-page request is abortable and releases only its own paging lock", () => {
   const start = source.indexOf("onLoadEarlier={async () => {");
   assert.notEqual(start, -1, "the find panel owns a distinct manual pagination path");
