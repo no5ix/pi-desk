@@ -218,8 +218,6 @@ test("the find-panel older-page request is abortable and releases only its own p
   const loader = source.slice(start, end);
   assert.match(loader, /const lease = lock\?\.begin\(session\.id/);
   assert.match(loader, /const \{ owner: token, controller \} = lease;/);
-  assert.match(loader, /lock\?\.begin\(session\.id/);
-  assert.match(loader, /const \{ owner: token, controller \} = lease;/);
   assert.match(loader, /signal: controller\.signal,/,
     "switching sessions or branches must cancel the find-panel request, not leave it queued");
   assert.match(loader, /setLoadingNewer\(false\);\s*setLoadingOlder\(true\);/,
