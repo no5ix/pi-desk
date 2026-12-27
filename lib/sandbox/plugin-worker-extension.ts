@@ -190,7 +190,7 @@ function applyWorkerActions(actions: unknown, pi: ExtensionAPI, ctx?: any): void
           pi.setActiveTools?.(next);
           break;
         }
-        case "refreshTools": pi.refreshTools?.(); break;
+        case "refreshTools": (pi as any).refreshTools?.(); break;
         case "setSessionName": pi.setSessionName?.(action.name); break;
         case "setLabel": pi.setLabel?.(action.targetId, action.label); break;
         case "notify": ctx?.ui?.notify?.(String(action.message ?? ""), action.level ?? "info"); break;
