@@ -7237,7 +7237,7 @@ export async function startRpcSession(
     // Seatbelt executor. When the general Permissions switch is off, the plugin
     // executor still gets its own strict profile with no extra writable roots.
     const pluginExtensionPlan = chatOnly
-      ? { sandboxedPaths: [], sandboxedRoots: [], unsandboxedPaths: [] }
+      ? { sandboxedPaths: [], sandboxedRoots: [], sandboxedSources: [], unsandboxedPaths: [] }
       : await resolveSessionPluginExtensionPaths(sessionCwd, agentDir, settingsManager);
     let pluginWorkerProxy: ReturnType<typeof createPluginWorkerProxyExtension> | undefined;
     // Here the allow-list is the point: extensions stay loaded, their tools and what
@@ -7404,6 +7404,7 @@ export async function startRpcSession(
             ownerSessionId: pluginWorkerSessionId,
             registry,
             paths: pluginExtensionPlan.sandboxedPaths,
+            extensionSources: pluginExtensionPlan.sandboxedSources,
             cwd: sessionCwd,
             allowedRoots: [...new Set([sessionCwd, agentDir, ...pluginExtensionPlan.sandboxedRoots])],
             projectTrusted: settingsManager.isProjectTrusted(),
