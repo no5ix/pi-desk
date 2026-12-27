@@ -10,13 +10,12 @@
 //    delegate command execution to remote systems") - so truncation, the full
 //    output file, PI_* environment, timeouts, and cancellation behave exactly like
 //    pi, while the process itself spawns inside the session's OS profile.
-//  - For read/write/edit/grep/find/ls the tool implementation (including the
-//    ripgrep/find processes grep and find spawn) runs INSIDE the session executor,
-//    one RPC per call, on the vendored pi tool bundle - a model-controlled fs
-//    operation never touches the shared runtime's filesystem.
-//  - Routing is by closure over the trusted owner session id. The tool arguments
-//    cannot select an executor, and a missing/dead executor fails closed: there is
-//    no local fallback path in these definitions.
+//  - read/grep/find/ls run inside the owning session executor. write/edit also
+//    use that path for permitted roots; an external target is reviewed as a
+//    structured operation by Sentinel, then runs once through Pi's original
+//    file-tool implementation in the trusted host.
+//  - Routing and authorization are bound to the trusted owner session id. Tool
+//    arguments cannot select an executor, and missing session context fails closed.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -100,6 +99,9 @@ function assertHostFileMutationMayBeReviewed(registry: ReturnType<typeof getSess
 /** Run Pi's original write/edit implementation in the trusted host only after exact Sentinel approval. */
 async function runSentinelApprovedFileMutation(deps: SessionSandboxToolDeps, toolName: "write" | "edit", toolCallId: string, params: Record<string, unknown>, signal: AbortSignal | undefined): Promise<{ content: unknown[]; details?: unknown; structuredContent?: unknown }> {
   const registry = getSessionExecutorRegistry();
+  if (!registry.getSession(deps.ownerSessionId)) {
+    throw new Error("no sandbox session context for this file mutation (fail closed: nothing ran)");
+  }
   const targetPath = canonicalMutationTarget(params.path, deps.cwd);
   assertHostFileMutationMayBeReviewed(registry, deps.ownerSessionId, targetPath);
   if (!deps.requestSentinelApproval) throw new Error("Sentinel approval is required for this external file mutation, but no Sentinel evaluator is available; nothing was executed");
