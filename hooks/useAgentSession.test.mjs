@@ -200,7 +200,7 @@ test("a running session's settle keeps the pages the reader scrolled in", () => 
   assert.ok(mergeStart > 0 && replaceStart > mergeStart, "the merge branch lands before the wholesale replace");
   // The slice stops at the empty-read guard's branch, which legitimately resets the live entry
   // ids with the window it applies (a rebranch read answering the system anchor's empty leaf).
-  const guardStart = loadSessionSource.indexOf("} else if (d.context.messages.length === 0 && messagesRef.current.length > 0) {");
+  const guardStart = loadSessionSource.indexOf("} else if (d.context.messages.length === 0 && messagesRef.current.length > 0 && !branchChanged) {");
   assert.ok(guardStart > mergeStart, "the empty-read guard branch lands after the merge");
   const mergeBranch = loadSessionSource.slice(mergeStart, Math.min(replaceStart, guardStart));
   assert.match(mergeBranch, /messagesRef\.current\.slice\(0, windowMerge\.keepPrefix\)/);
