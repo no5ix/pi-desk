@@ -551,11 +551,10 @@ test("a page the reader scrolled up for is rendered in the commit that prepends 
     loadContextSource.indexOf("if (before) {\n        // Older page: prepend"),
     loadContextSource.indexOf("// The page came from this session's file"),
   );
-  assert.match(prepend, /setMessages\(\(prev\) => \[\.\.\.d\.context\.messages, \.\.\.prev\]\);/);
-  assert.match(prepend, /setEntryIds\(\(prev\) => \[\.\.\.d\.context\.entryIds, \.\.\.prev\]\);/);
-  assert.match(prepend, /const pageBytes = d\.context\.messages\.reduce\(\(sum, message\) => sum \+ estimatePayloadBytes\.current\(message\), 0\);/,
+  assert.match(prepend, /dispatchHistoryRows\(\{ type: "prepend", messages: pageContext\.messages, entryIds: pageContext\.entryIds \?\? \[\] \}\)/);
+  assert.match(prepend, /const pageBytes = pageContext\.messages\.reduce\(\(sum, message\) => sum \+ estimatePayloadBytes\.current\(message\), 0\);/,
     "the page's payload travels with its row count, because the byte budget's floor is the rendered window");
-  assert.match(prepend, /options\?\.onLanded\?\.\(d\.context\.messages\.length, pageBytes\);/,
+  assert.match(prepend, /options\?\.onLanded\?\.\(pageContext\.messages\.length, pageBytes\);/,
     "onLanded is called in the same batch as the prepend, not from a later promise");
   assert.ok(prepend.indexOf("options?.onLanded?.(") > prepend.indexOf("setEntryIds((prev) =>"),
     "the window is told after the rows are in state, so its growth is measured against the prepended list");
@@ -582,7 +581,7 @@ test("a full bounded window continues paging with a bounded retry schedule", () 
   assert.match(historyPageControlSource, /export function historyPageRetryDelay/);
   assert.match(historyPageControlSource, /Math\.min\(Math\.max\(noProgress, 0\), 3\)/,
     "the retry delay grows after failures but has a strict ceiling");
-  assert.match(historyPageControlSource, /The window is bidirectional:[\\s\\S]*?therefore never ends older navigation/);
+  assert.match(historyPageControlSource, /The window is bidirectional:[\s\S]*?therefore never ends older navigation/);
   assert.doesNotMatch(historyPageControlSource, /loadedWindowFull\) return \{ action: "done" \}/);
 });
 
