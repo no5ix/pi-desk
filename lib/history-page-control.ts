@@ -329,7 +329,7 @@ export function isLaggingLiveBranchRead(input: {
   loadedIds: string[];
   freshIds: string[];
 }): boolean {
-  return input.requestBranchToken === input.responseBranchToken
+  return (input.requestBranchToken === null || input.requestBranchToken === input.responseBranchToken)
     && input.currentBranchToken !== input.responseBranchToken
     && liveTailAheadOfRead(input.loadedIds, input.freshIds);
 }
