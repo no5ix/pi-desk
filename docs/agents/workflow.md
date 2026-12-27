@@ -58,6 +58,18 @@ The `background-task` profile is intentionally constrained: it uses the parent m
 
 Delegate bounded work with clear inputs, outputs, acceptance criteria, and file ownership. Avoid multiple agents editing the same files concurrently. The parent remains responsible for integrating results, running verification, reviewing the diff, and reporting completion.
 
+## Code navigation with CodeGraph
+
+The agent environment ships a CodeGraph index (`@vndv/pi-codegraph`, the plugin list in `README.md`) and the `codegraph_*` tools. For structural questions answer them with CodeGraph **before** grep/read — this is part of step 1 of the implementation sequence ("inspect current behavior and relevant tests before editing"):
+
+- Architecture and "how does this area work": `codegraph_explore` — source for several related symbols, grouped by file.
+- "Where is X": `codegraph_search` by symbol name, then `codegraph_node` for one known symbol with its callers and callees trail.
+- Call flow and change radius: `codegraph_callers` (who calls this) and `codegraph_callees` (what it calls); `codegraph_impact` for the radius a change reaches. Read the impact before editing a shared symbol, and use the named call sites to pick the focused tests the change must cover.
+- Project layout: `codegraph_files`.
+- Index health: `codegraph_status`.
+
+`grep`/`read` stay the right tool for literal text (log strings, config keys, doc prose, generated code), for files CodeGraph does not index, and when the index is missing, stale, or returns nothing for a search you know exists — symbol search can miss literal constants and generated names; fall back to grep/read then. CodeGraph ranking includes file recency, not semantic relevance, and it describes the code, not its behavior: read the source it names before relying on it, and keep tests and direct runtime checks as the verification. A CodeGraph answer is never proof of runtime behavior.
+
 ## Pi SDK and extension compatibility
 
 Do not upgrade Pi packages merely because a newer version exists. Inspect the upstream GitHub commits, release notes, changelog, and relevant source changes; identify the concrete bug or capability the upgrade addresses. Check every installed `@earendil-works/*` package and the SDK's directly related packages as a compatible set.

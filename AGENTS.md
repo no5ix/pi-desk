@@ -237,6 +237,12 @@ pinned by `lib/background-tasks/integration.test.mjs`.
 
 ---
 
+## Code navigation: CodeGraph first
+
+For architecture, call flow, where-is-symbol, and impact questions, answer with the `codegraph_*` tools (the `@vndv/pi-codegraph` plugin) **before** grep/read: `codegraph_explore` for broad "how does this area work", `codegraph_search` for a symbol name, `codegraph_node` for one symbol with its callers/callees trail, `codegraph_callers` / `codegraph_callees` for call flow, `codegraph_impact` for the radius a change reaches, `codegraph_files` for layout, `codegraph_status` for index health. Fall back to `grep`/`read` for literal text, non-code files, and when the index is missing, stale, or misses a symbol you know exists. CodeGraph describes the code, not its behavior — reading the source it names, then tests, stays the verification. Full rules: [workflow.md](docs/agents/workflow.md) (Code navigation with CodeGraph).
+
+---
+
 ## File Map
 
 ```
