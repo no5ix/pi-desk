@@ -1362,6 +1362,7 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
     // tab holds *while revealing can do something* (at the window cap growing the window changes
     // nothing, and the older page the server would answer must then be asked for, not revealed
     // for ever); ask the server from the cursor; or say there is nothing this ask can reach.
+    const sid = session?.id ?? sessionIdRef.current;
     const now = Date.now();
     const decision = planOlderAsk({
       hiddenRows: hiddenRowsAboveRef.current,
@@ -1370,7 +1371,7 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
       windowCap: MAX_NAVIGATED_LOADED_MESSAGES,
       hasEarlierMessages,
       cursor: historyCursor,
-      loading: lock.isBusy({ force, now, sessionId: sid }),
+      loading: lock.isBusy({ force, now, sessionId: sid ?? undefined }),
       force,
       now,
       latch: olderAskRef.current,
@@ -1390,7 +1391,6 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
     if (decision.action !== "fetch") return;
 
     const oldestId = decision.cursor;
-    const sid = session?.id ?? sessionIdRef.current;
     if (!sid) return;
     // The right is claimed for this request. A straggler settlement cannot release a right it
     // does not own, and a reader's click may take the row back from a hold older than the
@@ -1484,7 +1484,7 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
     const decision = planNewerAsk({
       hasLaterMessages,
       cursor: askedCursor,
-      loading: loadingNewer || sessionBusy || Boolean(lock?.isBusy({ now, sessionId: sid })),
+      loading: loadingNewer || sessionBusy || Boolean(lock?.isBusy({ now, sessionId: sid ?? undefined })),
       now,
       retryUntil: newerRetryUntilRef.current,
     });
