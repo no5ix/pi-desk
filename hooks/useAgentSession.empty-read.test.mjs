@@ -179,6 +179,7 @@ test('an empty older page that claims more without moving its cursor is rejected
   assert.equal(result, undefined, 'the inconsistent page is treated as a failed read, not end-of-history');
   assert.deepEqual(h.calls.setHistoryCursor, []);
   assert.deepEqual(h.calls.setHasEarlierMessages, []);
+  assert.deepEqual(h.calls.setData, []);
 });
 
 test('an empty newer page that claims more without moving its cursor is rejected', async () => {
