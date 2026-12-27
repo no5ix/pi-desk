@@ -1019,6 +1019,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       newestEntryId,
       lastRetainedEntryId,
       hasLater: hasLaterMessagesRef.current && Boolean(newestEntryId),
+      newerBoundaryEntryId: hasLaterMessagesRef.current
+        ? newerBoundaryEntryIdRef.current ?? lastRetainedEntryId
+        : null,
       branchToken,
     };
   }, []);
@@ -1700,6 +1703,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
             newestEntryId: d.context.newestEntryId ?? newestRetainedEntryId(mergedWindowEntryIds),
             lastRetainedEntryId: newestRetainedEntryId(mergedWindowEntryIds),
             hasLater: d.context.hasLater === true,
+            newerBoundaryEntryId: d.context.hasLater ? newestRetainedEntryId(mergedWindowEntryIds) : null,
             branchToken: nextBranchToken,
           }
         : null;
@@ -1718,6 +1722,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
             newestEntryId: d.context.newestEntryId ?? newestRetainedEntryId(d.context.entryIds ?? []),
             lastRetainedEntryId: newestRetainedEntryId(d.context.entryIds ?? []),
             hasLater: d.context.hasLater === true,
+            newerBoundaryEntryId: d.context.hasLater ? newestRetainedEntryId(d.context.entryIds ?? []) : null,
             branchToken: nextBranchToken,
           };
       setData(keepLiveWindow || windowMerge
@@ -4945,6 +4950,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           hasOlder: cached.hasMore,
           newerCursor: cached.newestEntryId ?? newestRetainedEntryId(cached.entryIds),
           hasNewer: cached.hasLater === true,
+          newerBoundaryEntryId: cached.newerBoundaryEntryId
+            ?? (cached.hasLater ? cached.lastRetainedEntryId ?? newestRetainedEntryId(cached.entryIds) : null),
           branchToken: cached.branchToken ?? cached.leafId ?? "empty",
         });
         setTaskPlanSeed((cached.taskPlan as TaskPlan | null | undefined) ?? null);
