@@ -36,6 +36,7 @@ try {
       const context = {
         scrollContainerRef: { current: container }, lastUserMsgRef: { current: el },
         liveFollowFrameRef: { current: null }, isNearBottomRef: { current: true }, previousScrollTopRef: { current: 0 },
+        composerBandPendingDeltaRef: { current: () => 0 },
       };
       const load = code => new Function(...Object.keys(context), `return ${code}`)(...Object.values(context));
       const anchor = load(callbacks.anchor), tail = load(callbacks.tail), spacerHeight = load(`(${calculate})`);

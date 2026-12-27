@@ -47,6 +47,16 @@ writeFileSync(layoutMarkdownFile, [
 ].join("\n"));
 writeFileSync(join(project, "preview.css"), filePanelStylesheet);
 mkdirSync(sessionDir, { recursive: true });
+// This E2E suite exercises session wrappers, history reads and browser behavior;
+// it does not execute model-controlled tools or prove Seatbelt enforcement.
+// Keep its isolated fixture independent of whether the host can nest sandbox-exec.
+// The strict per-session policy and real OS enforcement are covered by the
+// dedicated macOS sandbox tests (lib/sandbox/session-executor*.test.mjs).
+writeFileSync(join(agentDir, "pi-desk-permissions.json"), JSON.stringify({
+  mode: "off",
+  writableRoots: [],
+  denyRead: [],
+}) + "\n");
 const timestamp = "2026-08-23T00:00:00.000Z";
 const LONG = "e2e-long-session";
 const BRANCH = "e2e-branch-session";
@@ -86,6 +96,37 @@ const serverLog = createWriteStream(join(artifacts, "server.log"));
  * socket, never a deleted endpoint record: the harness owns exactly the runtime its
  * environment keys, and nothing else.
  */
+const nap = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+function runtimeIsRunning() {
+  const status = spawnSync(process.execPath,
+    [join(root, "bin/runtime.mjs"), "status", "--cwd", root, "--mode", mode === "dev" ? "dev" : "prod", "--json"],
+    { cwd: root, env: serverEnv, stdio: ["ignore", "pipe", "pipe"], timeout: 15_000 });
+  try {
+    return JSON.parse(status.stdout.toString()).running === true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * `stop` returns when the runtime answers `/shutdown` — the start of its shutdown
+ * sequence, not its exit. The process keeps flushing sessions, closing MCP children
+ * and unlinking its socket **inside the harness's temp agent dir** for a moment
+ * after; deleting the dir against those writes is the measured teardown crash
+ * (`ENOTEMPTY: Directory not empty` from `rmSync`, which buried the suite's real
+ * report under a loader stack). So wait for the socket to go quiet, then delete.
+ */
+function waitForRuntimeExit(deadlineMs = 20_000) {
+  const deadline = Date.now() + deadlineMs;
+  let running = runtimeIsRunning();
+  while (running && Date.now() < deadline) {
+    nap(250);
+    running = runtimeIsRunning();
+  }
+  appendFileSync(join(artifacts, "runtime.log"), `\n[wait-exit] runtime still running after ${deadlineMs}ms: ${String(running)}\n`);
+}
+
 function stopRuntime() {
   if (!runtimeStarted || !serverEnv) return;
   runtimeStarted = false;
@@ -94,6 +135,7 @@ function stopRuntime() {
     { cwd: root, env: serverEnv, stdio: ["ignore", "pipe", "pipe"], timeout: 30_000 });
   appendFileSync(join(artifacts, "runtime.log"),
     `\n[stop] status ${String(stop.status)}\n${stop.stdout?.toString() ?? ""}${stop.stderr?.toString() ?? ""}\n`);
+  waitForRuntimeExit();
 }
 const interrupt = () => {
   process.exitCode = 1;
@@ -208,13 +250,15 @@ try {
   // the runtime its server will find — keyed to this checkout and the isolated agent dir, the
   // same way scripts/dev-server.mjs does for a user launch — and stops it over its own socket
   // in teardown. A sessions-LIST-only suite would not need it; the live-wrapper section does.
-  const runtimeStart = spawnSync(process.execPath,
-    [join(root, "bin/runtime.mjs"), "start", "--cwd", root, "--mode", mode === "dev" ? "dev" : "prod"],
-    { cwd: root, env: serverEnv, stdio: ["ignore", "pipe", "pipe"], timeout: 120_000 });
-  writeFileSync(join(artifacts, "runtime.log"),
-    `[start] status ${String(runtimeStart.status)}\n${runtimeStart.stdout?.toString() ?? ""}${runtimeStart.stderr?.toString() ?? ""}\n`);
-  assert.equal(runtimeStart.status, 0, `The Pi SDK runtime did not start for the harness; see ${join(artifacts, "runtime.log")}`);
-  runtimeStarted = true;
+  if (process.env.E2E_PAGINATION_ONLY !== "1") {
+    const runtimeStart = spawnSync(process.execPath,
+      [join(root, "bin/runtime.mjs"), "start", "--cwd", root, "--mode", mode === "dev" ? "dev" : "prod"],
+      { cwd: root, env: serverEnv, stdio: ["ignore", "pipe", "pipe"], timeout: 120_000 });
+    writeFileSync(join(artifacts, "runtime.log"),
+      `[start] status ${String(runtimeStart.status)}\n${runtimeStart.stdout?.toString() ?? ""}${runtimeStart.stderr?.toString() ?? ""}\n`);
+    assert.equal(runtimeStart.status, 0, `The Pi SDK runtime did not start for the harness; see ${join(artifacts, "runtime.log")}`);
+    runtimeStarted = true;
+  }
 
   async function api(path, status = 200) {
     const response = await fetch(`${base}${path}`, { signal: AbortSignal.timeout(30_000) });
@@ -229,8 +273,12 @@ try {
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(60_000),
     });
-    assert.ok(response.ok, `POST ${path} -> ${response.status}`);
-    return response.json();
+    const payload = await response.json().catch(() => null);
+    assert.ok(
+      response.ok,
+      `POST ${path} -> ${response.status}: ${JSON.stringify(payload)}`,
+    );
+    return payload;
   }
 
   const deadline = Date.now() + 120_000;
@@ -248,6 +296,7 @@ try {
   }
 
   assert.deepEqual(await api("/api/home"), { home: serverEnv.HOME }, "The app must use the isolated test home");
+  assert.deepEqual(await api("/api/sandbox/permissions"), { mode: "off", writableRoots: [], denyRead: [] }, "The E2E server must load its explicit fixture sandbox policy");
 
   const detail = await api(`/api/sessions/${LONG}?deferThinking=1&deferMedia=1`);
   assert.deepEqual(detail.context.entryIds, ids(4950, 5000));
@@ -258,13 +307,22 @@ try {
   assert.deepEqual(tail.context.entryIds, ids(4950, 5000));
   assert.equal(tail.context.messages.length, 50);
   const selectedBranch = await api(`/api/sessions/${BRANCH}/context?leafId=old`);
+  assert.equal(selectedBranch.page.leafId, "old", "the explicit branch selector reaches the disk-backed route");
   assert.deepEqual(selectedBranch.context.entryIds, ["root", "old"]);
-  const rootPage = await api(`/api/sessions/${BRANCH}/context?before=old&tail=1`);
+  const rootPage = await api(`/api/sessions/${BRANCH}/context?leafId=old&before=old&tail=1`);
   assert.deepEqual(rootPage.context.entryIds, ["root"]);
   assert.equal(rootPage.context.hasMore, false);
-  const beforeRoot = await api(`/api/sessions/${BRANCH}/context?before=root`);
+  const beforeRoot = await api(`/api/sessions/${BRANCH}/context?leafId=old&before=root`);
   assert.deepEqual(beforeRoot.context.entryIds, []);
   assert.equal(beforeRoot.context.hasMore, false);
+  const forwardTail = await api(`/api/sessions/${LONG}/context?after=e4949&tail=50`);
+  assert.deepEqual(forwardTail.context.entryIds, ids(4950, 5000));
+  assert.equal(forwardTail.context.hasLater, false);
+  assert.equal(forwardTail.page.after, "e4949");
+  assert.equal(forwardTail.page.nextCursor, "e4999");
+  await api(`/api/sessions/${LONG}/context?before=e4950&after=e4949&tail=50`, 400);
+  const selectedBranchAfterForward = await api(`/api/sessions/${BRANCH}/context?leafId=old`);
+  assert.deepEqual(selectedBranchAfterForward.context.entryIds, ["root", "old"], "forward paging on another session must not disturb branch selection");
   await api("/api/sessions/e2e-does-not-exist", 404);
   await api("/api/files/..%2F..%2Fetc%2Fpasswd?type=read", 403);
   const compacted = await api(`/api/sessions/${COMPACTED}`);
@@ -272,6 +330,7 @@ try {
   assert.equal(compacted.context.messages.some((entry) => entry.role === "user"), false);
   console.log("PASS: bounded history, branch context, pagination root, and API errors");
 
+  if (process.env.E2E_PAGINATION_ONLY !== "1") {
   // #632 regression: a live wrapper shadows the session file. Ordinary reads
   // keep that snapshot (two processes writing one JSONL is unsupported). A
   // mount/refresh GET (?force=1) must see the external append and stay stable.
@@ -284,8 +343,13 @@ try {
       const snapshot = await fetch(`${base}/api/agent/debug`, { signal: AbortSignal.timeout(5000) })
         .then((response) => (response.ok ? response.json() : null)).catch(() => null);
       const state = snapshot?.server?.runtime?.state;
-      if (state && state !== "unavailable") break;
-      assert.ok(Date.now() < runtimeDeadline, "The Pi SDK runtime never answered the harness server; see runtime.log and server.log");
+      // A stale cached diagnostics object can coexist with a disconnected/reconnecting
+      // client. Only "connected" proves this web process can issue session.start.
+      if (state === "connected") break;
+      assert.ok(
+        Date.now() < runtimeDeadline,
+        `The Pi SDK runtime never connected to the harness server (state: ${String(state ?? "unknown")}); see runtime.log and server.log`,
+      );
       await delay(500);
     }
     const file = join(sessionDir, `2026-08-23T00-00-00-000Z_${APPEND}.jsonl`);
@@ -303,7 +367,11 @@ try {
     assert.deepEqual(again.context.entryIds, ["root", "reply", "external"], "repeated reads must stay stable");
     const appended = await api(`/api/sessions/${APPEND}/context?tail=1`);
     assert.deepEqual(appended.context.entryIds, ["external"], "the appended entry must be readable on its own");
-    console.log("PASS: external session-file appends are visible on force/mount reads");
+    const liveForward = await api(`/api/sessions/${APPEND}/context?after=reply&tail=1`);
+    assert.deepEqual(liveForward.context.entryIds, ["external"], "the runtime projection must page forward from the same branch cursor contract");
+    assert.equal(liveForward.context.hasLater, false);
+    assert.equal(liveForward.page.branchToken, "external");
+    console.log("PASS: external appends and forward pagination are visible on the live runtime projection");
   }
 
   browser = await chromium.launch();
@@ -323,7 +391,13 @@ try {
       // the fixture's relative stylesheet.
       if (/^Blocked script execution in '[^']*\/preview\.html\?type=serve[&']/.test(message)) return;
       if (message.startsWith("Failed to load resource") && event.location().url === `${base}/preview.css`) return;
-      errors.push(message);
+      // A restored shell tab probes its id before showing a shell, and a PTY that died
+      // between the reloads answers 404 by design - "the shell is gone, Restart?",
+      // never a silent replacement (components/TerminalPanel.tsx startRef). The probe's
+      // own 404 is that signal, not a page error.
+      if (message.startsWith("Failed to load resource") && new URL(event.location().url).pathname.match(/^\/api\/terminal\/[a-f0-9]{32}$/)) return;
+      if (message.startsWith("Failed to load resource")) errors.push(`${message} @ ${event.location().url}`);
+      else errors.push(message);
     });
     page.on("response", (response) => {
       if (response.url().startsWith(base) && response.status() >= 500) errors.push(`${response.status()} ${response.url()}`);
@@ -519,7 +593,28 @@ try {
           await collapsed.first().click();
         }
         await page.locator(`[title="${title}"]`).click();
-        await page.locator(`[data-entry-id="${entryId}"]:not([data-message-role])`).waitFor({ state: "visible" });
+        const target = page.locator(`[data-entry-id="${entryId}"]:not([data-message-role])`);
+        try {
+          await target.waitFor({ state: "visible" });
+        } catch (error) {
+          const details = await page.evaluate((wantedEntryId) => {
+            const rows = Array.from(document.querySelectorAll("[data-entry-id]:not([data-message-role])"));
+            const scroll = document.querySelector(".chat-scroll-container");
+            return {
+              url: location.href,
+              heading: document.querySelector("h1")?.textContent?.trim() ?? null,
+              rowCount: rows.length,
+              firstEntryId: rows[0]?.getAttribute("data-entry-id") ?? null,
+              lastEntryId: rows.at(-1)?.getAttribute("data-entry-id") ?? null,
+              targetPresent: Boolean(Array.from(rows).find((row) => row.getAttribute("data-entry-id") === wantedEntryId)),
+              loadEarlierVisible: Boolean(document.querySelector(".chat-load-earlier")),
+              scrollTop: scroll?.scrollTop ?? null,
+              scrollHeight: scroll?.scrollHeight ?? null,
+              clientHeight: scroll?.clientHeight ?? null,
+            };
+          }, entryId);
+          throw new Error(`Session "${title}" did not render entry "${entryId}": ${JSON.stringify(details)}`, { cause: error });
+        }
       };
       const readingOffset = (target) => target.evaluate((element) => (
         element.getBoundingClientRect().top - element.closest(".chat-scroll-container").getBoundingClientRect().top
@@ -601,7 +696,16 @@ try {
         await page.locator(`[title="${text(0)}"]`).click();
         await pendingHistory;
         await page.locator(".app-topbar-more-trigger").click();
-        await page.getByRole("menuitem", { name: /^Branches/ }).click();
+        const branchesItem = page.getByRole("menuitem", { name: /^Branches/ });
+        // The More menu can render before ChatWindow has published its branch tree
+        // to AppShell. Wait for the fixture branch data to reach the menu instead
+        // of racing the initial session hydration with a disabled menu item.
+        await page.waitForFunction(() => {
+          const item = [...document.querySelectorAll('[role="menuitem"]')]
+            .find((element) => element.textContent?.trim().startsWith("Branches"));
+          return Boolean(item && !(item instanceof HTMLButtonElement && item.disabled));
+        });
+        await branchesItem.click();
         await page.getByText("E2E alternate history branch", { exact: true }).click();
         await page.locator("[data-entry-id='alternate']:not([data-message-role])").waitFor({ state: "visible" });
         await page.screenshot({ path: join(artifacts, "scroll-restore-branch.png") });
@@ -647,6 +751,7 @@ try {
     page = undefined;
   }
   await checkMissingWorkspace(browser, base, missingProject);
+  }
 } catch (error) {
   console.error(error);
   process.exitCode = 1;
@@ -662,7 +767,9 @@ try {
   }
   stopRuntime();
   serverLog.end();
-  rmSync(agentDir, { recursive: true, force: true });
+  // The runtime's session flush and socket cleanup can land after its socket closes;
+  // retry so a straggling write cannot crash the teardown over the suite's real report.
+  rmSync(agentDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   process.off("SIGINT", interrupt);
   process.off("SIGTERM", interrupt);
 }

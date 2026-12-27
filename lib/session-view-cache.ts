@@ -24,6 +24,18 @@ export interface SessionViewSnapshot {
 	/** Oldest entry id currently loaded — the pagination cursor. */
 	oldestEntryId: string | null;
 	hasMore: boolean;
+	/** Forward fetch cursor; may be a hidden raw entry beyond the last visible row. */
+	newestEntryId?: string | null;
+	/** First visible row retained in the cached window, separate from its raw fetch cursor. */
+	firstRetainedEntryId?: string | null;
+	/** Last visible row retained in the cached window, separate from its raw forward cursor. */
+	lastRetainedEntryId?: string | null;
+	/** Active leaf ID that the cached cursors belong to. */
+	branchToken?: string;
+	/** Whether the active branch has rows newer than this retained window. */
+	hasLater?: boolean;
+	/** Last visible row before the unloaded forward gap; distinct from a raw hidden-entry cursor. */
+	newerBoundaryEntryId?: string | null;
 	/** Turns before `oldestEntryId` (the server's `turnsBefore`). */
 	turnsBefore?: number;
 	/** Summary-format branch tree (no bodies) when the server sent one. */
@@ -102,15 +114,36 @@ export function getSessionViewSnapshot(sessionId: string): SessionViewSnapshot |
 
 /** Store a snapshot; returns false when it was refused (oversize/invalid). */
 export function setSessionViewSnapshot(snapshot: Omit<SessionViewSnapshot, "savedAt">): boolean {
+	// The message/id arrays are one address space. A partial or mismatched pair can restore rows
+	// whose actions point at the wrong session entries, and a hasMore flag without a cursor
+	// restores an older-history affordance that cannot issue a request.
+	if (snapshot.messages.length !== snapshot.entryIds.length) return false;
+	if (snapshot.hasMore && !snapshot.oldestEntryId) return false;
+	const firstAddressedId = snapshot.entryIds.find((id) => typeof id === "string" && id.length > 0) ?? null;
+	const lastAddressedId = [...snapshot.entryIds].reverse().find((id) => typeof id === "string" && id.length > 0) ?? null;
+	// Fetch cursors can name hidden raw transcript entries that do not render as messages.
+	// Keep the retained visible boundaries alongside them so the cache can still validate
+	// message/id alignment without incorrectly rejecting a valid cursor-only span.
+	if (snapshot.firstRetainedEntryId !== undefined) {
+		if (snapshot.firstRetainedEntryId !== firstAddressedId) return false;
+	} else if (snapshot.oldestEntryId !== firstAddressedId) return false;
+	if (snapshot.lastRetainedEntryId !== undefined) {
+		if (snapshot.lastRetainedEntryId !== lastAddressedId) return false;
+	} else if (snapshot.newestEntryId !== undefined && snapshot.newestEntryId !== lastAddressedId) return false;
+	if (snapshot.hasLater && !snapshot.newestEntryId) return false;
+	if (snapshot.newerBoundaryEntryId != null && !snapshot.entryIds.includes(snapshot.newerBoundaryEntryId)) return false;
+	if (snapshot.branchToken !== undefined && snapshot.branchToken !== (snapshot.leafId ?? "empty")) return false;
 	// A window with no rows is not a snapshot, it is the blank conversation area the fast path would
 	// paint on the next visit — and `revisionUnchanged` refuses to repair it, so the blank is sticky
 	// across visits. Refuse it and let the next read answer for real.
 	if (!snapshot.sessionId || !snapshot.revision || snapshot.messages.length === 0) return false;
 	const store = cache();
-	store.delete(snapshot.sessionId);
 	const entry: SessionViewSnapshot = { ...snapshot, savedAt: Date.now() };
 	const bytes = snapshotBytes(entry);
+	// Refuse an oversized replacement before evicting the last known-good snapshot.
+	// A transient large window must not turn a useful cached conversation into a cache miss.
 	if (bytes > MAX_TOTAL_BYTES) return false;
+	store.delete(snapshot.sessionId);
 	store.set(entry.sessionId, entry);
 	evictToFit();
 	return cache().has(entry.sessionId);

@@ -34,7 +34,12 @@ export async function checkMissingWorkspace(browser, base, folder) {
     await composer.press("Enter");
     assert.equal(await composer.inputValue(), draft, "A blocked send keeps the draft");
 
-    await mkdir(folder);
+    // The recreation is the app's (opening the session hands the cwd to pi's
+    // services, which create it when a provider is configured), so the restore
+    // step re-takes the "folder is gone" state and rebuilds it, instead of
+    // assuming nothing in between wrote the directory.
+    await rm(folder, { recursive: true, force: true });
+    await mkdir(folder, { recursive: true });
     await notice.getByRole("button", { name: "Check again", exact: true }).click();
     await notice.waitFor({ state: "detached" });
     assert.equal(await send.isDisabled(), false, "Restoring the folder unlocks Send");

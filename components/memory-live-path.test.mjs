@@ -90,10 +90,33 @@ test("the loaded window is bounded by the navigation cap, on both sides", () => 
     "the rendered window must not follow the loaded count past the navigation bound");
   assert.match(chatWindow, /loadedWindow/, "the page hands the retention policy its live window size");
   const trim = block(reducer, "trimLoadedWindow(messages, entryIds", "loaded window trim effect");
-  assert.match(trim, /const retained = oldestRetainedEntryId\(trimmed\.entryIds\);[\s\S]*?nextCursor = retained;/,
+  assert.match(trim, /const retained = direction === "newer" \? oldestRetainedEntryId\(trimmed\.entryIds\) : newestRetainedEntryId\(trimmed\.entryIds\);[\s\S]*?if \(retained\) nextCursor = retained;/,
     "the earlier-messages cursor follows the window, or paging re-requests the same page");
-  assert.match(trim, /if \(nextCursor\) setHistoryCursor\(nextCursor\);/, "the cursor is published once, after both trims");
-  assert.match(trim, /setHasEarlierMessages/, "the sentinel follows the server, not the cap");
+  assert.match(trim, /const retainedOlderCursor(?:: string \| null)? =\s*direction === "newer"\s*\? nextCursor \?\? historyCursorRef\.current/);
+  assert.match(trim, /const retainedNewerCursor(?:: string \| null)? =\s*direction === "older"\s*\? nextCursor \?\? historyAfterCursorRef\.current/);
+  assert.match(trim, /dispatchHistoryRows\(\{[\s\S]*?type: "page",[\s\S]*?direction: "replace",[\s\S]*?\.\.\.\(direction === "newer" \? \{ olderCursor: retainedOlderCursor, hasOlder: retainedHasOlder \} : \{\}\),[\s\S]*?\.\.\.\(direction === "older" \? \{ newerCursor: retainedNewerCursor, hasNewer: retainedHasNewer \} : \{\}\),/,
+    "the cursor is published on the edge opposite the retained page in the same reducer transition");
+  assert.match(trim, /hasOlder: retainedHasOlder/, "the sentinel follows the server's cursor pair, not the cap");
+});
+
+test("protected rows trigger a bounded retention recheck after their anchor window", () => {
+  const trim = block(reducer, "trimLoadedWindow(messages, entryIds", "loaded window trim effect");
+  assert.match(trim, /if \(keepIds\.length > 0\)[\s\S]*?setTimeout\(\(\) => setRetentionRetryTick/);
+  assert.match(trim, /return \(\) => clearTimeout\(timer\)/,
+    "the retry is cancelled when the effect is replaced or the hook unmounts");
+  assert.match(trim, /retentionRetryTick/,
+    "the retry forces a new render so the retention policy can observe the released anchor ref");
+});
+
+test("trimming the rendered window also trims the retained data snapshot", () => {
+  const trim = block(reducer, "trimLoadedWindow(messages, entryIds", "loaded window trim effect");
+  assert.match(trim, /dispatchHistoryRows\(\{[\s\S]*?type: "page",[\s\S]*?direction: "replace",[\s\S]*?messages: nextMessages,[\s\S]*?entryIds: nextEntryIds,/);
+  assert.match(trim, /setData\(\(previous\) => previous \? \{[\s\S]*?messages: nextMessages,[\s\S]*?entryIds: nextEntryIds,/,
+    "the duplicate context snapshot cannot retain pages evicted from the visible window");
+  assert.match(trim, /const retainedOlderCursor(?:: string \| null)? =\s*direction === "newer"\s*\? nextCursor \?\? historyCursorRef\.current/);
+  assert.match(trim, /const retainedNewerCursor(?:: string \| null)? =\s*direction === "older"\s*\? nextCursor \?\? historyAfterCursorRef\.current/);
+  assert.match(trim, /oldestEntryId: direction === "newer" \? retainedOlderCursor/);
+  assert.match(trim, /newestEntryId: direction === "older" \? retainedNewerCursor/);
 });
 
 test("the loaded window is bounded in bytes as well as rows, on the same floors", () => {
@@ -105,7 +128,7 @@ test("the loaded window is bounded in bytes as well as rows, on the same floors"
   assert.match(trim, /nextMessages, nextEntryIds/, "the byte pass runs on the rows the row pass kept, not on the stale list");
   assert.match(trim, /keepEntryIds: keepIds/, "a navigation's protected rows are protected from the byte budget too");
   assert.match(trim, /loadedWindowByteCap\(navigated\)/, "a navigation in flight gets the wider budget, or the jump is evicted on arrival");
-  assert.match(trim, /const retained = oldestRetainedEntryId\(byBytes\.entryIds\);[\s\S]*?nextCursor = retained;/,
+  assert.match(trim, /const retained = direction === "newer" \? oldestRetainedEntryId\(byBytes\.entryIds\) : newestRetainedEntryId\(byBytes\.entryIds\);[\s\S]*?if \(retained\) nextCursor = retained;/,
     "a byte eviction moves the fetch watermark, or paging re-requests the page it evicted");
   assert.match(reducer, /createPayloadEstimator\(\)/, "the estimator is created once per hook, so a stable window is map lookups");
 });

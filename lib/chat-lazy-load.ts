@@ -73,7 +73,7 @@ export function loadedWindowCap(
 export interface LoadedWindow<T> {
   messages: T[];
   entryIds: string[];
-  /** Rows dropped from the head; 0 when the window still fits. */
+  /** Rows evicted from the navigation-opposite edge; 0 when the window still fits. */
   evicted: number;
   /**
    * The oldest row this page has ever fetched, kept across eviction: a **watermark**.
@@ -136,15 +136,22 @@ export function oldestRetainedEntryId(entryIds: readonly (string | null | undefi
   return null;
 }
 
+/** The newest addressed row, skipping optimistic live-append slots. */
+export function newestRetainedEntryId(entryIds: readonly (string | null | undefined)[]): string | null {
+  for (let index = entryIds.length - 1; index >= 0; index -= 1) {
+    const id = entryIds[index];
+    if (typeof id === "string" && id) return id;
+  }
+  return null;
+}
+
 /**
  * The loaded-window retention policy (Phase 6).
  *
- * Eviction is from the head only, because the rendered window is the tail
- * (`getVisibleRenderWindow`): the rows the reader stands on, the rows they are
- * reading, and the streaming tail are never touched. Rows named by
- * `keepEntryIds` (an anchor the viewport is attached to, a search target) are
- * protected too: eviction stops in front of the earliest of them, so a
- * navigation in flight cannot be evicted out from under the reader.
+ * The default direction evicts from the head so the rendered tail and streaming end survive.
+ * Older-page navigation reverses that direction and evicts from the newer edge, preserving the
+ * page the reader just reached. Rows named by `keepEntryIds` (a viewport anchor or search
+ * target) are protected, so retention cannot evict the row a navigation is attached to.
  *
  * A row that leaves the window is not lost: the session file is the store, the
  * history cursor names where to fetch from, and the sentinel keeps offering the
@@ -159,6 +166,7 @@ export function trimLoadedWindow<T>(
     max?: number;
     navigated?: number;
     keepEntryIds?: Iterable<string>;
+    direction?: "older" | "newer";
   },
 ): LoadedWindow<T> {
   const cap = loadedWindowCap(options.visibleCount, options.max, options.navigated);
@@ -168,27 +176,34 @@ export function trimLoadedWindow<T>(
   // cursor is the oldest entry that survives the trim. The two are reported apart because
   // only the second can be fetched from — see `LoadedWindow`.
   const fetchedOldestEntryId = entryIds.length ? entryIds[0] : null;
+  if (kept.length !== keptIds.length) {
+    return { messages: kept, entryIds: keptIds, evicted: 0, oldestEntryId: fetchedOldestEntryId, keptOldestEntryId: oldestRetainedEntryId(keptIds) };
+  }
   let evict = Math.max(0, kept.length - cap);
+  const direction = options.direction ?? "newer";
   if (evict > 0) {
     const keep = options.keepEntryIds ? new Set(options.keepEntryIds) : null;
     if (keep && keep.size > 0) {
-      for (let index = 0; index < keptIds.length; index += 1) {
-        if (keptIds[index] && keep.has(keptIds[index])) {
-          // Eviction stops in front of a protected row.
-          evict = Math.min(evict, index);
-          break;
+      if (direction === "newer") {
+        for (let index = 0; index < keptIds.length; index += 1) {
+          if (keptIds[index] && keep.has(keptIds[index])) { evict = Math.min(evict, index); break; }
+        }
+      } else {
+        for (let index = keptIds.length - 1; index >= 0; index -= 1) {
+          if (keptIds[index] && keep.has(keptIds[index])) { evict = Math.min(evict, keptIds.length - index - 1); break; }
         }
       }
     }
   }
-  if (evict <= 0) {
-    return {
-      messages: kept, entryIds: keptIds, evicted: 0,
-      oldestEntryId: fetchedOldestEntryId, keptOldestEntryId: oldestRetainedEntryId(keptIds),
-    };
+  if (evict > 0) {
+    if (direction === "newer") {
+      kept.splice(0, evict);
+      keptIds.splice(0, evict);
+    } else {
+      kept.splice(kept.length - evict, evict);
+      keptIds.splice(keptIds.length - evict, evict);
+    }
   }
-  kept.splice(0, evict);
-  keptIds.splice(0, evict);
   return {
     messages: kept, entryIds: keptIds, evicted: evict,
     oldestEntryId: fetchedOldestEntryId, keptOldestEntryId: oldestRetainedEntryId(keptIds),
@@ -276,43 +291,91 @@ const PAYLOAD_STRING_WIDE_WINDOW = 4_096;
  * compaction with 204 rows of real history behind it.
  */
 function payloadStringBytes(value: string): number {
-  const limit = Math.min(value.length, PAYLOAD_STRING_WIDE_WINDOW);
-  for (let index = 0; index < limit; index += 1) {
-    if (value.charCodeAt(index) > 0xff) return value.length * 2;
+  const length = value.length;
+  const window = Math.min(length, PAYLOAD_STRING_WIDE_WINDOW);
+  const starts = length <= window
+    ? [0]
+    : [0, Math.floor((length - window) / 2), length - window];
+  for (const start of starts) {
+    const end = Math.min(length, start + window);
+    for (let index = start; index < end; index += 1) {
+      if (value.charCodeAt(index) > 0xff) return length * 2;
+    }
   }
-  return value.length;
+  return length;
 }
 
 interface WalkBudget {
   nodes: number;
+  sampledLeafBytes: number;
+  sampledLeaves: number;
+  pending: number;
 }
 
 /**
  * The walk behind `estimateMessageBytes`: linear in the value, bounded in the nodes.
  *
- * A leaf is a fixed cost, a string costs `payloadStringBytes`, and a structure spends one
- * node of `PAYLOAD_ESTIMATE_NODE_BUDGET` and walks its entries. Past the budget the walk
- * answers 0 for what it did not read: it under-counts the rare deep object and never
- * blocks a frame, which is the point of a bound on a per-event measurement.
+ * Every visited value spends one node of `PAYLOAD_ESTIMATE_NODE_BUDGET`; strings cost
+ * `payloadStringBytes`. A wide array's unread tail is priced at the mean of the bounded leaf
+ * sample, while an object with unread properties is conservatively under-counted. This bounds
+ * per-event work without making a large flat array disappear from the retained-byte estimate.
  */
 function walkPayload(value: unknown, budget: WalkBudget): number {
-  if (value === null || value === undefined) return 8;
-  if (typeof value === "string") return payloadStringBytes(value);
-  if (typeof value === "number" || typeof value === "boolean") return 8;
-  if (budget.nodes <= 0) return 0;
+  // Every visited value spends budget, including primitive leaves. Spending only on containers
+  // left wide arrays/objects effectively unbounded: a million short strings still meant a million
+  // iterations and string reads on every streamed event.
+  if (budget.nodes <= 0) {
+    budget.pending += 1;
+    return 0;
+  }
   budget.nodes -= 1;
+  if (value === null || value === undefined) {
+    budget.sampledLeafBytes += 8;
+    budget.sampledLeaves += 1;
+    return 8;
+  }
+  if (typeof value === "string") {
+    const bytes = payloadStringBytes(value);
+    budget.sampledLeafBytes += bytes;
+    budget.sampledLeaves += 1;
+    return bytes;
+  }
+  if (typeof value === "number" || typeof value === "boolean") {
+    budget.sampledLeafBytes += 8;
+    budget.sampledLeaves += 1;
+    return 8;
+  }
   if (Array.isArray(value)) {
     let total = 0;
-    for (const item of value) total += walkPayload(item, budget);
+    let index = 0;
+    for (const item of value) {
+      if (budget.nodes <= 0) {
+        // Array length is known without walking the unread tail. Price the remaining items at
+        // the mean of the bounded sample instead of making the cost of this estimator O(n).
+        budget.pending += value.length - index;
+        break;
+      }
+      total += walkPayload(item, budget);
+      index += 1;
+    }
     return total;
   }
   if (typeof value === "object") {
     let total = 0;
-    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
-      total += payloadStringBytes(key) + walkPayload(item, budget);
+    for (const key in value as Record<string, unknown>) {
+      if (!Object.prototype.hasOwnProperty.call(value, key)) continue;
+      if (budget.nodes <= 0) {
+        // We cannot know the remaining property count without enumerating the object; account
+        // for at least one unread branch and keep the walk bounded.
+        budget.pending += 1;
+        break;
+      }
+      total += payloadStringBytes(key) + walkPayload((value as Record<string, unknown>)[key], budget);
     }
     return total;
   }
+  budget.sampledLeafBytes += 8;
+  budget.sampledLeaves += 1;
   return 8;
 }
 
@@ -325,7 +388,17 @@ function walkPayload(value: unknown, budget: WalkBudget): number {
  * is noise next to a screenshot.
  */
 export function estimateMessageBytes(message: unknown): number {
-  return walkPayload(message, { nodes: PAYLOAD_ESTIMATE_NODE_BUDGET });
+  const budget: WalkBudget = {
+    nodes: PAYLOAD_ESTIMATE_NODE_BUDGET,
+    sampledLeafBytes: 0,
+    sampledLeaves: 0,
+    pending: 0,
+  };
+  const measured = walkPayload(message, budget);
+  const estimatedUnread = budget.pending > 0 && budget.sampledLeaves > 0
+    ? Math.ceil((budget.sampledLeafBytes / budget.sampledLeaves) * budget.pending)
+    : 0;
+  return measured + estimatedUnread;
 }
 
 /**
@@ -365,9 +438,9 @@ export function loadedWindowByteCap(
 /**
  * The payload half of the retention policy: the same sliding window, bounded in bytes.
  *
- * Eviction is from the head, exactly as `trimLoadedWindow` evicts, so the rows the reader
- * stands on, the rows they are reading and the streaming tail are never touched. Three
- * floors stop the byte budget becoming a way to evict what is on screen:
+ * Eviction follows the requested direction, exactly as `trimLoadedWindow` does: newer/live
+ * navigation evicts from the head; older navigation evicts from the tail. Three floors stop
+ * the byte budget becoming a way to evict what is on screen:
  *
  *  - the row floor: never fewer than `visibleCount + LOADED_WINDOW_SLACK` rows, so a page
  *    of a hundred 100 KB screenshots still shows the page the reader is looking at;
@@ -389,6 +462,7 @@ export function trimLoadedWindowByBytes<T>(
     bytes?: number;
     keepEntryIds?: Iterable<string>;
     slack?: number;
+    direction?: "older" | "newer";
   },
 ): LoadedWindow<T> & { bytes: number; over: boolean } {
   const cap = options.bytes ?? LOADED_WINDOW_MAX_BYTES;
@@ -398,6 +472,9 @@ export function trimLoadedWindowByBytes<T>(
   const fetchedOldestEntryId = entryIds.length ? entryIds[0] : null;
   const bytes = kept.map(bytesOf);
   let total = bytes.reduce((sum, value) => sum + value, 0);
+  if (kept.length !== keptIds.length) {
+    return { messages: kept, entryIds: keptIds, evicted: 0, oldestEntryId: fetchedOldestEntryId, keptOldestEntryId: oldestRetainedEntryId(keptIds), bytes: total, over: true };
+  }
   if (total <= cap) {
     return {
       messages: kept, entryIds: keptIds, evicted: 0,
@@ -412,11 +489,13 @@ export function trimLoadedWindowByBytes<T>(
   const rowLimit = Math.max(0, kept.length - floor);
   const keep = options.keepEntryIds ? new Set(options.keepEntryIds) : null;
   let evict = 0;
+  const direction = options.direction ?? "newer";
   while (total > cap && evict < rowLimit) {
+    const index = direction === "newer" ? evict : kept.length - evict - 1;
     // A protected row is the stop line: the eviction that would take it is the eviction
     // that pulls a navigation out from under the reader.
-    if (keep && keptIds[evict] && keep.has(keptIds[evict])) break;
-    total -= bytes[evict];
+    if (keep && keptIds[index] && keep.has(keptIds[index])) break;
+    total -= bytes[index];
     evict += 1;
   }
   if (evict <= 0) {
@@ -426,8 +505,8 @@ export function trimLoadedWindowByBytes<T>(
       bytes: total, over: total > cap,
     };
   }
-  kept.splice(0, evict);
-  keptIds.splice(0, evict);
+  if (direction === "newer") { kept.splice(0, evict); keptIds.splice(0, evict); }
+  else { kept.splice(kept.length - evict, evict); keptIds.splice(keptIds.length - evict, evict); }
   return {
     messages: kept, entryIds: keptIds, evicted: evict,
     oldestEntryId: fetchedOldestEntryId, keptOldestEntryId: oldestRetainedEntryId(keptIds),

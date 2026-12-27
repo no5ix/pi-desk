@@ -196,19 +196,38 @@ test("a running session's settle keeps the pages the reader scrolled in", () => 
     /const windowMerge = planLoadedWindowMerge\(entryIdsRef\.current, d\.context\.entryIds \?\? \[\]\);/,
   );
   const mergeStart = loadSessionSource.indexOf("} else if (windowMerge) {");
-  const replaceStart = loadSessionSource.indexOf("setMessages(persistedMessages);\n        setEntryIds(d.context.entryIds ?? []);\n        resetLiveEntryIds();");
+  const replaceStart = loadSessionSource.indexOf('type: "page", direction: "replace", messages: persistedMessages, entryIds: d.context.entryIds');
   assert.ok(mergeStart > 0 && replaceStart > mergeStart, "the merge branch lands before the wholesale replace");
   // The slice stops at the empty-read guard's branch, which legitimately resets the live entry
   // ids with the window it applies (a rebranch read answering the system anchor's empty leaf).
-  const guardStart = loadSessionSource.indexOf("} else if (d.context.messages.length === 0 && messagesRef.current.length > 0) {");
+  const guardStart = loadSessionSource.indexOf("} else if (d.context.messages.length === 0 && messagesRef.current.length > 0 && !branchChanged) {");
   assert.ok(guardStart > mergeStart, "the empty-read guard branch lands after the merge");
   const mergeBranch = loadSessionSource.slice(mergeStart, Math.min(replaceStart, guardStart));
-  assert.match(mergeBranch, /messagesRef\.current\.slice\(0, windowMerge\.keepPrefix\)/);
-  assert.match(mergeBranch, /entryIdsRef\.current\.slice\(0, windowMerge\.keepPrefix\)/);
-  assert.ok(!mergeBranch.includes("resetLiveEntryIds"), "a merge keeps the live entry ids whose rows survive");
+  assert.match(loadSessionSource, /const mergedWindowMessages = windowMerge[\s\S]*?messagesRef\.current\.slice\(0, windowMerge\.keepPrefix\)/);
+  assert.match(loadSessionSource, /const mergedWindowEntryIds = windowMerge[\s\S]*?entryIdsRef\.current\.slice\(0, windowMerge\.keepPrefix\)/);
+  assert.match(mergeBranch, /messages: persistedMessages,[\s\S]*?entryIds: persistedEntryIds,[\s\S]*?olderCursor: persistedHistoryFlags\.oldestEntryId/);
+  assert.match(mergeBranch, /if \(branchChanged\) resetLiveEntryIds\(\)/,
+    "only a branch change resets the old stream queue; same-branch settles keep it");
   assert.ok(!mergeBranch.includes("setHistoryCursor"), "the reader keeps the watermark for the rows the server already gave");
   assert.ok(!mergeBranch.includes("setHasEarlierMessages"), "the reader keeps the promise for the rows the server already gave");
 });
+test("a same-session branch change replaces the abandoned tail but retains a proven common prefix", () => {
+  const loadSessionSource = source.slice(
+    source.indexOf("  const loadSession = useCallback"),
+    source.indexOf("  const loadContext = useCallback"),
+  );
+  assert.match(loadSessionSource, /const branchChanged = messagesRef\.current\.length > 0[\s\S]*?historyBranchTokenRef\.current !== nextBranchToken[\s\S]*?!readLaggedBehindLiveAppend/);
+  assert.match(loadSessionSource, /if \(branchChanged && !options\?\.rebranch\) \{\s*contextPageIdRef\.current \+= 1;\s*contextLoadIdRef\.current \+= 1;/,
+    "a refresh-discovered branch change retires both in-flight page and replacement reads before publishing the new branch");
+  assert.match(loadSessionSource, /const revisionUnchanged = !options\?\.rebranch && !branchChanged/);
+  assert.match(loadSessionSource, /const keepLiveTail = !options\?\.rebranch && !branchChanged/);
+  assert.match(loadSessionSource, /const windowMerge = planLoadedWindowMerge/);
+  assert.match(loadSessionSource, /const mergedWindowFlags = windowMerge && mergedWindowEntryIds/);
+  assert.match(loadSessionSource, /branchToken: nextBranchToken/);
+  assert.match(loadSessionSource, /d\.context\.messages\.length === 0 && messagesRef\.current\.length > 0 && !branchChanged/,
+    "an empty response for a different branch must clear the abandoned branch's rows");
+});
+
 test("only the session-mount load and the navigate rebranch read force a disk probe", () => {
   const loadSessionSource = source.slice(
     source.indexOf("  const loadSession = useCallback"),
@@ -514,10 +533,14 @@ test("uses server pagination state instead of guessing from rendered rows", () =
     source.indexOf("const loadContext = useCallback"),
     source.indexOf("const loadTools = useCallback"),
   );
-  assert.match(source, /const \[hasEarlierMessages, setHasEarlierMessages\] = useState\(false\)/);
-  assert.match(source, /setHasEarlierMessages\(d\.context\.hasMore\)/);
-  assert.match(source, /setHistoryCursor\(d\.context\.oldestEntryId\)/);
-  assert.match(loadContextSource, /setData\(\(prev\) => \{[\s\S]*messages: \[\.\.\.d\.context\.messages, \.\.\.prev\.context\.messages\]/);
+  assert.match(source, /const hasEarlierMessages = historyRows\.hasOlder \?\? false/);
+  assert.match(source, /const historyCursor = historyRows\.olderCursor \?\? null/);
+  assert.match(source, /const historyAfterCursor = historyRows\.newerCursor \?\? null/);
+  assert.match(loadContextSource, /type: "page"[\s\S]*?olderCursor,[\s\S]*?hasOlder,[\s\S]*?newerCursor,[\s\S]*?hasNewer/);
+  assert.match(loadContextSource, /const isPage = Boolean\(before \|\| after\)/);
+  assert.match(loadContextSource, /messages: \[\.\.\.committedPage\.messages, \.\.\.prev\.context\.messages\]/);
+  assert.match(loadContextSource, /insertNewerHistoryPageRows\([\s\S]*?d\.context\.messages[\s\S]*?d\.context\.entryIds[\s\S]*?prev\.context\.messages[\s\S]*?after/,
+    "newer rows retain overlap evidence so the visible insertion boundary advances through live rows");
   // The cursor the page asks from is the history watermark, never a row's own id. The ask
   // consults `planOlderAsk` with it (`lib/history-page-control.ts`), so the pin is on the state
   // handed to the plan, not on a hand-written guard inside the loader.
@@ -527,12 +550,29 @@ test("uses server pagination state instead of guessing from rendered rows", () =
   // The row is drawn from the server's pagination state plus the rows this tab holds — and, since
   // the dead-sentinel fix, only when some ask can actually reach something: a row over a `null`
   // cursor promised a page it could never fetch.
-  assert.match(chatWindowSource, /canRenderOlderSentinel\(\{[\s\S]*?atWindowCeiling: visibleCount >= MAX_NAVIGATED_LOADED_MESSAGES && messages\.length >= MAX_NAVIGATED_LOADED_MESSAGES,[\s\S]*?\}\)/);
+  assert.match(chatWindowSource, /const hasMore = canRenderOlderSentinel\(\{\s*startIndex, hasEarlierMessages, cursor: historyCursor,/);
+  assert.doesNotMatch(chatWindowSource, /atWindowCeiling:/,
+    "the bidirectional sliding window can fetch at the retention ceiling instead of treating it as end-of-history");
   assert.match(chatWindowSource, /loadedCount: messages\.length/,
     "the ask's ceiling is judged on the loaded window, not the remembered rendered size");
   assert.match(historyPageControlSource, /export function planOlderAsk/,
     "the ask's decision is the pure module's, where it is enumerated and tested");
   assert.doesNotMatch(chatWindowSource, /rendered\.length >= visibleCount/);
+});
+
+test("cursor-only pages advance both raw history boundaries", () => {
+  const loadContextSource = source.slice(
+    source.indexOf("const loadContext = useCallback"),
+    source.indexOf("const loadTools = useCallback"),
+  );
+  assert.match(loadContextSource, /if \(d\.context\.hasMore\)[\s\S]*?nextCursor === before[\s\S]*?type: "page", direction: "older"[\s\S]*?olderCursor: nextCursor, hasOlder: true/,
+    "an older page with no visible rows commits its raw cursor atomically");
+  assert.match(loadContextSource, /if \(d\.context\.hasLater && nextCursor && nextCursor !== after\)[\s\S]*?type: "page", direction: "newer"[\s\S]*?newerCursor: nextCursor, hasNewer: true/,
+    "a newer page with no visible rows commits its raw cursor atomically");
+  assert.match(loadContextSource, /const cursor = historyAfterCursorRef\.current \?\? newestRetainedEntryId\(entryIdsRef\.current\)/,
+    "the next forward read starts from the server's raw cursor, not the last visible row");
+  assert.match(chatWindowSource, /const advancedCursor = Boolean\(result[\s\S]*?result\.newestEntryId !== askedCursor\)/,
+    "cursor-only forward pages count as progress and do not enter the retry backoff");
 });
 
 test("a page the reader scrolled up for is rendered in the commit that prepends it", () => {
@@ -545,18 +585,18 @@ test("a page the reader scrolled up for is rendered in the commit that prepends 
     source.indexOf("const loadContext = useCallback"),
     source.indexOf("const loadTools = useCallback"),
   );
-  const prepend = loadContextSource.slice(
-    loadContextSource.indexOf("if (before) {\n        // Older page: prepend"),
-    loadContextSource.indexOf("// The page came from this session's file"),
-  );
-  assert.match(prepend, /setMessages\(\(prev\) => \[\.\.\.d\.context\.messages, \.\.\.prev\]\);/);
-  assert.match(prepend, /setEntryIds\(\(prev\) => \[\.\.\.d\.context\.entryIds, \.\.\.prev\]\);/);
-  assert.match(prepend, /const pageBytes = d\.context\.messages\.reduce\(\(sum, message\) => sum \+ estimatePayloadBytes\.current\(message\), 0\);/,
+  const pageCommitStart = loadContextSource.indexOf('dispatchHistoryRows({\n        type: "page",\n        direction: before ? "older"');
+  const pageCommitEnd = loadContextSource.indexOf("// The page came from this session's file", pageCommitStart);
+  const pageCommit = loadContextSource.slice(pageCommitStart, pageCommitEnd);
+  assert.ok(pageCommitStart >= 0 && pageCommitEnd > pageCommitStart, "directional page commit is present");
+  assert.match(pageCommit, /direction: before \? "older" : after \? "newer" : "replace"/);
+  assert.match(pageCommit, /messages: pageContext\.messages,[\s\S]*?entryIds: pageContext\.entryIds \?\? \[\]/);
+  assert.match(pageCommit, /const pageBytes = pageContext\.messages\.reduce\(\(sum, message\) => sum \+ estimatePayloadBytes\.current\(message\), 0\);/,
     "the page's payload travels with its row count, because the byte budget's floor is the rendered window");
-  assert.match(prepend, /options\?\.onLanded\?\.\(d\.context\.messages\.length, pageBytes\);/,
+  assert.match(pageCommit, /options\?\.onLanded\?\.\(pageContext\.messages\.length, pageBytes\);/,
     "onLanded is called in the same batch as the prepend, not from a later promise");
-  assert.ok(prepend.indexOf("options?.onLanded?.(") > prepend.indexOf("setEntryIds((prev) =>"),
-    "the window is told after the rows are in state, so its growth is measured against the prepended list");
+  assert.ok(pageCommit.indexOf("options?.onLanded?.(") > pageCommit.indexOf('dispatchHistoryRows({'),
+    "the window is told after the atomic page commit, so its growth is measured against the updated list");
   const loader = chatWindowSource.slice(
     chatWindowSource.indexOf("  const loadOlderPage = useCallback((options?: { force?: boolean }) => {"),
     chatWindowSource.indexOf("  // IntersectionObserver on the sentinel div"),
@@ -565,24 +605,24 @@ test("a page the reader scrolled up for is rendered in the commit that prepends 
     "the sentinel's page grows the rendered window by the rows that landed, within the window's byte budget");
   assert.match(chatWindowSource, /landedRowsToRender,/, "the render-window growth is the shared policy's rule");
   // The find panel's own older page is the same rule, and its post-hoc growth is the bug.
-  assert.match(chatWindowSource, /await loadContext\(session\.id, activeLeafId, historyCursor, \{\n\s*tail: 200,\n\s*\/\/ Rendered with the prepend/);
+  assert.match(chatWindowSource, /const lease = lock\?\.begin\(session\.id[\s\S]*?const \{ owner: token, controller \} = lease;[\s\S]*?await loadContext\(session\.id, activeLeafId, historyCursor, \{\n\s*tail: 200,\n\s*signal: controller\.signal,[\s\S]*?\/\/ Rendered with the prepend/);
   assert.doesNotMatch(chatWindowSource, /if \(context\) setVisibleCount\(\(count\) => count \+ context\.messages\.length\);/,
     "growth after the load is a later commit: the trim has already dropped the page");
 });
 
-test("a page that lands on a full window spends the row's no-progress budget", () => {
-  // At the window's ceiling the trim takes back exactly what the page brought, so the cursor the
-  // window publishes is the cursor the ask started from. The server's answer says it moved; the
-  // page's rows did not stay. Counted from the published cursor, that is a settle with no
-  // progress, and the row stops asking on its own instead of refetching one page per cooldown.
+test("a full bounded window continues paging with a bounded retry schedule", () => {
+  // Reaching the retention cap is not the end of history: older pages evict from the newer
+  // edge, and the opposite cursor makes those rows reachable again. Only transient no-progress
+  // results are throttled, with a bounded exponential delay rather than a permanent stop.
   assert.match(chatWindowSource, /lastAskCursorRef\.current = oldestId;/);
-  assert.match(chatWindowSource, /const lastAskCursorRef = useRef<string \| null>\(null\);/);
   assert.match(chatWindowSource, /if \(historyCursor === asked\) noProgressRef\.current \+= 1;/);
-  assert.match(chatWindowSource, /\}, \[historyCursor, olderSettleSeq\]\);/);
-  assert.match(historyPageControlSource, /if \(state\.visibleCount >= cap && state\.hiddenRows === 0 && loadedWindowFull\) return \{ action: "done" \};/,
-    "at the loaded window's ceiling, with nothing hidden, the ask is done — not a fetch the trim cancels");
-  assert.match(historyPageControlSource, /const loadedWindowFull = state\.loadedCount === undefined \|\| state\.loadedCount >= cap;/,
-    "the ceiling is judged on the loaded window, so a remembered rendered size over a fresh tail still fetches");
+  assert.match(chatWindowSource, /noProgress: noProgressRef\.current/);
+  assert.match(historyPageControlSource, /export function historyPageRetryDelay/);
+  assert.match(historyPageControlSource, /Math\.min\(Math\.max\(noProgress, 0\), 3\)/,
+    "the retry delay grows after failures but has a strict ceiling");
+  assert.match(historyPageControlSource, /export function canRenderOlderSentinel[\s\S]*?return state\.hasEarlierMessages && Boolean\(state\.cursor\)/,
+    "a full retained window still exposes an older page whenever the server supplies a cursor");
+  assert.doesNotMatch(historyPageControlSource, /loadedWindowFull\) return \{ action: "done" \}/);
 });
 
 test("keeps the selected session warm while idle and renews its lease", () => {
@@ -925,7 +965,7 @@ test("restores an in-page session viewport without the default tail jump", () =>
   // left the conversation an empty box — header, task card and composer painted normally, no
   // spinner and no Retry — for as long as the session stayed open. A walk that fails is a scroll
   // that did not happen, never a lost conversation.
-  assert.match(chatWindowSource, /\}\s*catch\s*\{[\s\S]*?\} finally \{\s*lock\?\.release\(token\);[\s\S]*?if \(reveal && !controller\.signal\.aborted\) \{\s*scrollToBottom\("instant"\);\s*setPendingScrollRestore\(null\);/);
+  assert.match(chatWindowSource, /\}\s*catch\s*\{[\s\S]*?\} finally \{[\s\S]*?if \(lock\?\.owner\(\) === token\) \{[\s\S]*?lock\.finish\(token\);[\s\S]*?if \(reveal && !controller\.signal\.aborted\) \{\s*scrollToBottom\("instant"\);\s*setPendingScrollRestore\(null\);/);
   assert.match(chatWindowSource, /scrollToMessage\(element, position\.anchorOffset\)/);
   assert.match(chatWindowSource, /visibility: pendingScrollRestore && !loading \? "hidden" : undefined/);
 });

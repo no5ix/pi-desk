@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { resolveSessionPath, openSessionManager, buildSessionContext } from "@/lib/session-reader";
+import { resolveSessionPath, openSessionManager, buildSessionContext, buildSessionContextAfter } from "@/lib/session-reader";
 import { getLiveRpcSession, requestRuntimeSessionView } from "@/lib/runtime-client";
 import { runtimeFailureResponse } from "@/lib/runtime-http";
 import { attachTranscriptNotices, readSessionTranscriptNotices } from "@/lib/transcript-notices-server";
@@ -21,9 +21,13 @@ export async function GET(
   const rawTail = Number(url.searchParams.get("tail"));
   const tail = Number.isFinite(rawTail) && rawTail > 0 ? Math.min(rawTail, 1000) : 50;
   const before = url.searchParams.get("before") ?? undefined;
+  const after = url.searchParams.get("after") ?? undefined;
   // Chat-view loads ask for whole turns so a window never cuts a turn in half;
   // without the flag `tail` is an exact cap on the returned ancestor chain.
   const wholeTurns = url.searchParams.has("wholeTurns");
+  if (before && after) {
+    return NextResponse.json({ error: "Specify either before or after, not both." }, { status: 400 });
+  }
 
   try {
     const liveRpc = getLiveRpcSession(id);
@@ -45,34 +49,49 @@ export async function GET(
         deferMedia: deferToolResultImages,
         leafId: leafId ?? null,
         before: before ?? null,
+        after: after ?? null,
       });
       if (!view) {
         return NextResponse.json({ error: "Session not found" }, { status: 404 });
       }
-      return NextResponse.json({ context: view.noticesContext, tail, before: before ?? null });
+      const context = view.noticesContext as { oldestEntryId?: string | null; newestEntryId?: string | null; hasMore?: boolean; hasLater?: boolean; cursorFound?: boolean; branchToken?: string };
+      return NextResponse.json({
+        context: view.noticesContext, tail, before: before ?? null, after: after ?? null,
+        page: { sessionId: id, leafId: view.leafId, before: before ?? null, after: after ?? null, cursor: context.oldestEntryId ?? null, nextCursor: context.newestEntryId ?? null, hasMore: context.hasMore === true, hasLater: context.hasLater === true, cursorFound: context.cursorFound !== false, branchToken: context.branchToken ?? "" },
+      });
     }
 
     const sm = openSessionManager(filePath!);
     // `before` is the oldest entry already on the client; fetch its ancestors
     // only (excludeLeaf) so prepending the page does not duplicate `before`.
     const entries = sm.getEntries();
+    // Resolve the active branch once for the entire request. Transcript notices and the page
+    // traversal must never observe different leaves if the session changes during this read.
+    const activeLeafId = leafId ?? sm.getLeafId();
     const transcriptNotices = readSessionTranscriptNotices({
       entries: entries as unknown as SessionEntry[],
       cwd: sm.getHeader()?.cwd ?? "",
-      leafId: leafId ?? sm.getLeafId(),
+      leafId: activeLeafId,
       models: undefined,
     });
-    const context = attachTranscriptNotices(buildSessionContext(entries as never, before ?? leafId, {
+    const pageOptions = {
       deferThinking,
       deferToolResultImages,
       tail,
       excludeLeaf: Boolean(before),
+      branchLeafId: activeLeafId,
       wholeTurns,
       sessionId: id,
       payloadLimitBytes: resolveSessionPageToolResultBytes(process.env.PI_WEB_MAX_EVENT_PAYLOAD_BYTES),
-    }), transcriptNotices);
+    };
+    const context = attachTranscriptNotices(after
+      ? buildSessionContextAfter(entries as never, activeLeafId, after, pageOptions)
+      : buildSessionContext(entries as never, before ?? activeLeafId, pageOptions), transcriptNotices);
 
-    return NextResponse.json({ context, tail, before: before ?? null });
+    return NextResponse.json({
+      context, tail, before: before ?? null, after: after ?? null,
+      page: { sessionId: id, leafId: activeLeafId, before: before ?? null, after: after ?? null, cursor: context.oldestEntryId ?? null, nextCursor: context.newestEntryId ?? null, hasMore: context.hasMore === true, hasLater: context.hasLater === true, cursorFound: context.cursorFound !== false, branchToken: context.branchToken ?? "" },
+    });
   } catch (error) {
     // History paging rides this route; a runtime outage used to answer a bare 500 with the raw
     // sentence, and the sentinel just stopped spinning with no message. The runtime's failures

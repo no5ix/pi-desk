@@ -155,7 +155,16 @@ export function useSelectionToolbar({ enabled, rootRef, toolbarRef, autoHideMs =
     const onSelectionChange = () => dispatch({ type: "selectionchange", selectionGone: pageSelectionGone(), inputOpen: inputOpenRef.current });
     const onScroll = (event: Event) => dispatch({ type: "scroll", insideToolbar: insideToolbar(event.target), inputOpen: inputOpenRef.current });
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || isImeComposing(event)) return;
+      if (event.key !== "Escape" || event.defaultPrevented || isImeComposing(event)) return;
+      // Only a live strip takes the key. The old unconditional take — preventDefault
+      // and stopPropagation before dispatching — swallowed every Escape on a chat
+      // page: Settings' document-bubble listener registers later than this one and
+      // obeys `defaultPrevented` (lib/stacked-dialog `listenForPanelEscape`), so with
+      // an idle strip mounted the dialog, every menu registered after it, and the
+      // global agent-stop behind them all ignored the key (measured: Escape landed on
+      // a Settings slider as `prevented=true` at document, and the dialog never
+      // closed). An idle strip leaves the key to the page.
+      if (selectionRef.current === null) return;
       event.preventDefault();
       event.stopPropagation();
       dispatch({ type: "escape", submitting: submittingRef.current });
