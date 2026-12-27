@@ -38,7 +38,16 @@ export async function checkFilePanel(page, filePath) {
   // The file tree normalizes Windows separators to forward slashes.
   await panel.getByRole("button").and(panel.getByTitle(filePath.replaceAll("\\", "/"), { exact: true })).click();
   const iframe = panel.locator("iframe");
-  await iframe.waitFor();
+  // Desktop browsers intentionally open files in Edit mode. This check exercises
+  // the HTML preview, so select it explicitly instead of relying on the shell's
+  // host-dependent default (web/touch opens Preview; desktop opens Edit).
+  const modeButton = panel.locator(".file-viewer-mode-button");
+  if (await modeButton.getAttribute("data-mode") !== "preview") {
+    await modeButton.click();
+    // The mode menu is portalled to the document, outside #file-panel.
+    await page.getByRole("menuitemcheckbox", { name: "Preview", exact: true }).click();
+  }
+  await iframe.waitFor({ state: "visible" });
   const frame = await (await iframe.elementHandle()).contentFrame();
   await frame.locator("#notes").waitFor();
   // Static preview: local CSS resolves, scripts stay off (sandbox + route CSP).
