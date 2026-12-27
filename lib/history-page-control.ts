@@ -372,7 +372,7 @@ export function liveTailAheadOfRead(loadedIds: string[], freshIds: string[]): bo
     freshIndex -= 1;
     loadedIndex -= 1;
   }
-  if (overlap === 0) return false;
+  if (overlap < 2) return false;
 
   // The retained window has addressed rows after the fresh read's tail, or an unaddressed
   // optimistic/live row occupies the final slot while stream alignment is still pending.
