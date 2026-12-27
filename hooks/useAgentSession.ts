@@ -1165,6 +1165,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       : historyAfterCursorRef.current;
     const retainedHasOlder = direction === "newer" ? Boolean(retainedOlderCursor) : hasEarlierMessagesRef.current;
     const retainedHasNewer = direction === "older" ? (nextCursor ? true : hasLaterMessagesRef.current) : hasLaterMessagesRef.current;
+    if (direction === "older") {
+      newerBoundaryEntryIdRef.current = retainedHasNewer ? retainedNewerCursor : null;
+    }
     dispatchHistoryRows({
       type: "page",
       direction: "replace",
@@ -2109,6 +2112,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
             return pageContext;
           }
           if (!d.context.hasLater) {
+            newerBoundaryEntryIdRef.current = null;
             const retainedForwardCursor = newestRetainedEntryId(entryIdsRef.current);
             dispatchHistoryRows({
               type: "page", direction: "newer", messages: [], entryIds: [],
@@ -2133,6 +2137,11 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // Commit the row pair and every cursor/availability field affected by this page in one
       // reducer transition. The opposite edge is deliberately omitted so a directional page
       // cannot overwrite the cursor for the other side of the retained window.
+      if (after) {
+        newerBoundaryEntryIdRef.current = pageContext.hasLater
+          ? newestRetainedEntryId(pageContext.entryIds ?? []) ?? newerBoundaryEntryIdRef.current
+          : null;
+      }
       const olderCursor = before
         ? pageContext.oldestEntryId
         : !after ? pageContext.oldestEntryId : undefined;
