@@ -970,8 +970,8 @@ export function createSubagentController(
             cwd: childCwd,
             allowedRoots: [...new Set([childCwd, agentDir, ...pluginExtensionPlan.sandboxedRoots])],
             projectTrusted: settingsManager.isProjectTrusted(),
-            // Load session_start-created plugin tools before the child SDK applies its
-            // fixed tool allowlist (notably Context Mode's ctx_* tools).
+            // Run plugin startup and first-turn hooks before the child SDK applies its
+            // fixed tool allowlist, so lazily registered tools are included too.
             prepareSessionStart: true,
             prepareBeforeAgentStart: true,
             firstPrompt: delegatedTask,
