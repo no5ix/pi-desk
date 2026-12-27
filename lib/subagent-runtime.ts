@@ -941,7 +941,7 @@ export function createSubagentController(
       // are loaded by the child ResourceLoader below.
       const pluginExtensionPlan = profile.loadExtensions
         ? await resolveSessionPluginExtensionPaths(childCwd, agentDir, settingsManager)
-        : { sandboxedPaths: [], sandboxedRoots: [], unsandboxedPaths: [] };
+        : { sandboxedPaths: [], sandboxedRoots: [], sandboxedSources: [], unsandboxedPaths: [] };
       let pluginWorkerProxy: ReturnType<typeof createPluginWorkerProxyExtension> | undefined;
       if (pluginExtensionPlan.sandboxedPaths.length > 0) {
         if (!sessionSandboxActive()) {
