@@ -5459,7 +5459,7 @@ const SUBAGENT_CONTROLLER = createSubagentController({
   resolveSessionPath,
   invalidateSessionList: invalidateSessionListCache,
   isBuiltInSubagentsEnabled,
-  ...(isPiDeskSentinelEnabledSync() ? { requestSentinelApproval: (ownerSessionId, request) => requestSentinelPermission(ownerSessionId, request) } : {}),
+  ...(isPiDeskSentinelEnabledSync() ? { requestSentinelApproval: (ownerSessionId: string, request: any) => requestSentinelPermission(ownerSessionId, request) } : {}),
 });
 
 export function getSubagentRun(sessionId: string) {
