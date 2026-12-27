@@ -6316,15 +6316,24 @@ function attachSentinelCleanup(worker: AgentSessionWrapper, workerSessionId: str
 
 async function requestSentinelPermission(
   workerSessionId: string,
-  request: { command: string; cwd: string; env?: NodeJS.ProcessEnv; analysis: { complete: boolean; reasons: string[]; paths: string[] }; signal?: AbortSignal; executionBoundary?: "unsandboxed-approved" | "session-sandboxed-background" },
+  request: {
+    command: string;
+    cwd: string;
+    env?: NodeJS.ProcessEnv;
+    analysis: { complete: boolean; reasons: string[]; paths: string[] };
+    signal?: AbortSignal;
+    operation?: { kind: "file.write"; path: string; content: string } | { kind: "file.edit"; path: string; edits: unknown[] };
+    executionBoundary?: "unsandboxed-approved" | "session-sandboxed-background" | "host-approved-file-operation" | "host-approved-background-task";
+  },
 ): Promise<{ decision: "approve" | "deny"; reason: string; requestId: string }> {
   const decisionRequestId = randomUUID();
   // Sentinel must see the entire command it is authorizing. Never approve a
   // truncated preview while the launcher would execute the full payload.
-  if (request.command.length > 20_000) {
+  const operationBytes = request.operation ? JSON.stringify(request.operation).length : 0;
+  if (request.command.length > 20_000 || operationBytes > 20_000) {
     return Promise.resolve({
       decision: "deny",
-      reason: "The Bash command is too long for Sentinel to review in full; nothing was executed.",
+      reason: "The exact operation is too large for Sentinel to review in full; nothing was executed.",
       requestId: decisionRequestId,
     });
   }
@@ -7346,13 +7355,16 @@ export async function startRpcSession(
               env,
               analysis,
               signal,
-              executionBoundary: sessionSandbox
-                ? "session-sandboxed-background"
-                : "unsandboxed-approved",
+              executionBoundary: "host-approved-background-task",
             });
             if (verdict.decision !== "approve") {
               throw new Error(verdict.reason || "Sentinel denied this background command; nothing was executed.");
             }
+            return {
+              kind: "sentinel-approved" as const,
+              requestId: verdict.requestId,
+              sessionId: backgroundTaskOwnerSessionId,
+            };
           },
           Boolean(sessionSandbox),
         );
