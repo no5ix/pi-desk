@@ -27,12 +27,6 @@ export const SESSION_SCOPED_BACKGROUND_TASKS_EXTENSION_PATH = "<inline:pi-desk-s
 /** The package's own name for that resource (`pi.extensions[].name` in its package.json). */
 export const BACKGROUND_TASKS_EXTENSION_RESOURCE_NAME = "background-tasks";
 
-/** Set to `1`/`true` to keep the extension out of every session — the panel then says so. */
-export function isBackgroundTasksDisabled(env: NodeJS.ProcessEnv = process.env): boolean {
-  const value = (env.PI_WEB_DISABLE_BACKGROUND_TASKS ?? "").trim().toLowerCase();
-  return value === "1" || value === "true" || value === "yes" || value === "on";
-}
-
 /** A checkout to load instead of the installed package, for developing against an unreleased version. */
 export function backgroundTasksOverridePath(env: NodeJS.ProcessEnv = process.env): string | undefined {
   const value = (env.PI_WEB_BACKGROUND_TASKS_PATH ?? "").trim();
