@@ -58,6 +58,15 @@ test("a conversation with no rows says so instead of painting an empty box", () 
     "the empty window is decided from the loaded rows, not from a loading flag");
 });
 
+test("a leaf change restarts scroll restoration instead of discarding its target", () => {
+  const body = restoreBody();
+  const cleanup = body.slice(body.lastIndexOf("return () => {"));
+  assert.match(cleanup, /controller\.abort\(\);[\s\S]*?restoreStartedRef\.current = false;/,
+    "the interrupted walk releases its own controller and allows the next leaf's effect to restart");
+  assert.doesNotMatch(cleanup, /setPendingScrollRestore\(null\)/,
+    "a live leaf advance must not erase an anchor that may still exist on the new active branch");
+});
+
 test("scroll restoration supersedes an in-flight page and owns the shared lock", () => {
   const locate = restoreBody().slice(restoreBody().indexOf("const locate = async () => {"));
   assert.match(locate, /historyPageAbortRef\.current\?\.abort\(\);[\s\S]*?lock\?\.invalidate\(\);[\s\S]*?const token = lock\?\.claim\(sessionId/);
