@@ -146,6 +146,11 @@ function buildEnv() {
         if (action.direction === 'replace') { env.messagesRef.current = action.messages; env.entryIdsRef.current = action.entryIds; }
         else if (action.direction === 'older' && action.messages.length) { env.messagesRef.current = [...action.messages, ...env.messagesRef.current]; env.entryIdsRef.current = [...action.entryIds, ...env.entryIdsRef.current]; }
         else if (action.direction === 'newer' && action.messages.length) { env.messagesRef.current = [...env.messagesRef.current, ...action.messages]; env.entryIdsRef.current = [...env.entryIdsRef.current, ...action.entryIds]; }
+        if (Object.hasOwn(action, 'olderCursor')) env.historyCursorRef.current = action.olderCursor;
+        if (Object.hasOwn(action, 'hasOlder')) env.hasEarlierMessagesRef.current = action.hasOlder;
+        if (Object.hasOwn(action, 'newerCursor')) env.historyAfterCursorRef.current = action.newerCursor;
+        if (Object.hasOwn(action, 'hasNewer')) env.hasLaterMessagesRef.current = action.hasNewer;
+        if (Object.hasOwn(action, 'branchToken')) env.historyBranchTokenRef.current = action.branchToken;
       } else if (action.type === 'replace') { env.messagesRef.current = action.messages; env.entryIdsRef.current = action.entryIds; }
       else if (action.type === 'prepend') { env.messagesRef.current = [...action.messages, ...env.messagesRef.current]; env.entryIdsRef.current = [...action.entryIds, ...env.entryIdsRef.current]; }
       else if (action.type === 'append') { env.messagesRef.current = [...env.messagesRef.current, ...action.messages]; env.entryIdsRef.current = [...env.entryIdsRef.current, ...action.entryIds]; }
