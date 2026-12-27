@@ -2002,7 +2002,13 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       const pageContext: SessionData["context"] = isPage
         ? {
           ...d.context,
-          ...deduplicateHistoryPageRows(d.context.messages, d.context.entryIds ?? [], entryIdsRef.current),
+          ...deduplicateHistoryPageRows(
+            d.context.messages,
+            d.context.entryIds ?? [],
+            pendingEntryIdsRef.current.length > 0
+              ? [...entryIdsRef.current, ...pendingEntryIdsRef.current]
+              : entryIdsRef.current,
+          ),
         }
         : d.context;
       if (isPage && pageContext.messages.length === 0) {
