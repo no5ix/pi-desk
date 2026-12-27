@@ -7501,7 +7501,9 @@ export async function startRpcSession(
             }
         : {
             noExtensions: true,
-            ...(pluginExtensionPlan.unsandboxedPaths.length ? { additionalExtensionPaths: pluginExtensionPlan.unsandboxedPaths } : {}),
+            ...((pluginExtensionPlan.unsandboxedPaths.length || builtinExtensionPaths.length)
+              ? { additionalExtensionPaths: [...pluginExtensionPlan.unsandboxedPaths, ...builtinExtensionPaths] }
+              : {}),
             extensionFactories: [
               llamaCppExtension,
               ...(builtins?.extensions ?? sideBuiltins),
