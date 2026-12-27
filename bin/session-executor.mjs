@@ -123,7 +123,7 @@ function getTool(name, cwd, opts) {
 /** Live work, keyed so kill/cancel reach exactly one run of THIS session. */
 const active = {
   tools: new Map(), // id -> AbortController
-  pluginTools: new Map(), // id -> AbortController
+  pluginTools: new Map(), // id -> { controller, hostRequests }
   bash: new Map(),  // id -> { controller }
 };
 let shuttingDown = false;
@@ -238,7 +238,7 @@ async function dispatch(socket, message) {
       rss: memory.rss,
       heapUsed: memory.heapUsed,
       bashRuns: active.bash.size,
-      toolRuns: active.tools.size,
+      toolRuns: active.tools.size + active.pluginTools.size,
       shuttingDown,
     }));
     return;
