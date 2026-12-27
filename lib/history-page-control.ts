@@ -192,6 +192,7 @@ export function planHistoryPageRequest(state: {
 export function planOlderAsk(state: OlderAskState): OlderAskDecision {
   const cap = state.windowCap ?? MAX_NAVIGATED_LOADED_MESSAGES;
   const force = state.force === true;
+  if (state.loading) return { action: "busy" };
 
   const canReveal = state.hiddenRows > 0 && state.visibleCount < cap;
   if (canReveal) {
