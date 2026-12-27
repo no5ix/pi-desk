@@ -84,10 +84,10 @@ test("the paging right is owned, bounded, and armed by every settle", () => {
   assert.match(loadContext, /const res = await fetchWithRetry\(url, \{/, "the page read has a deadline");
   assert.match(loadContext, /await readJsonWithDeadline</, "and the body has one too: headers then silence is the starved-connection case");
   // The switch and the unmount end the page.
-  assert.match(source, /olderPageAbortRef\.current\?\.abort\(\);\n    olderPageAbortRef\.current = null;\n    olderPageLockRef\.current\?\.invalidate\(\);/,
+  assert.match(source, /historyPageAbortRef\.current\?\.abort\(\);\n    historyPageAbortRef\.current = null;\n    historyPageLockRef\.current\?\.invalidate\(\);/,
     "a session switch and an unmount abort the page and drop the right it owned");
   // The other three asks share the right, and every one of them releases it in a `finally`.
-  const claims = source.match(/olderPageLockRef\.current\?\.claim\(|lock\?\.claim\(|lock\.claim\(/g) ?? [];
+  const claims = source.match(/historyPageLockRef\.current\?\.claim\(|lock\?\.claim\(|lock\.claim\(/g) ?? [];
   assert.ok(claims.length >= 4, `the sentinel, the scroll restore, the search jump and the find panel share one paging right (found ${claims.length})`);
   assert.ok(!/loadingOlderRef/.test(source), "the boolean lock is gone: it had no owner, no age, and one reset");
 });
