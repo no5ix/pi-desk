@@ -163,6 +163,13 @@ test("the cached forward boundary survives a session switch and restore", () => 
     "cache restore reinstates the exact visible insertion point");
 });
 
+test("all-overlap forward pages advance the boundary without inserting duplicate rows", () => {
+  assert.match(
+    hook,
+    /if \(after\)[\s\S]*?const nextBoundary = newestRetainedEntryId\(d\.context\.entryIds \?\? \[\]\)[\s\S]*?newerBoundaryEntryId: nextBoundary/,
+    "a page whose visible rows were already streamed still advances the boundary through its raw IDs");
+});
+
 test("history pages deduplicate against entry IDs queued by the live stream before row alignment", () => {
   assert.match(
     hook,
