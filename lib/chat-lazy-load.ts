@@ -303,6 +303,9 @@ function payloadStringBytes(value: string): number {
 
 interface WalkBudget {
   nodes: number;
+  sampledLeafBytes: number;
+  sampledLeaves: number;
+  pending: number;
 }
 
 /**
@@ -317,16 +320,39 @@ function walkPayload(value: unknown, budget: WalkBudget): number {
   // Every visited value spends budget, including primitive leaves. Spending only on containers
   // left wide arrays/objects effectively unbounded: a million short strings still meant a million
   // iterations and string reads on every streamed event.
-  if (budget.nodes <= 0) return 0;
+  if (budget.nodes <= 0) {
+    budget.pending += 1;
+    return 0;
+  }
   budget.nodes -= 1;
-  if (value === null || value === undefined) return 8;
-  if (typeof value === "string") return payloadStringBytes(value);
-  if (typeof value === "number" || typeof value === "boolean") return 8;
+  if (value === null || value === undefined) {
+    budget.sampledLeafBytes += 8;
+    budget.sampledLeaves += 1;
+    return 8;
+  }
+  if (typeof value === "string") {
+    const bytes = payloadStringBytes(value);
+    budget.sampledLeafBytes += bytes;
+    budget.sampledLeaves += 1;
+    return bytes;
+  }
+  if (typeof value === "number" || typeof value === "boolean") {
+    budget.sampledLeafBytes += 8;
+    budget.sampledLeaves += 1;
+    return 8;
+  }
   if (Array.isArray(value)) {
     let total = 0;
+    let index = 0;
     for (const item of value) {
-      if (budget.nodes <= 0) break;
+      if (budget.nodes <= 0) {
+        // Array length is known without walking the unread tail. Price the remaining items at
+        // the mean of the bounded sample instead of making the cost of this estimator O(n).
+        budget.pending += value.length - index;
+        break;
+      }
       total += walkPayload(item, budget);
+      index += 1;
     }
     return total;
   }
@@ -334,11 +360,18 @@ function walkPayload(value: unknown, budget: WalkBudget): number {
     let total = 0;
     for (const key in value as Record<string, unknown>) {
       if (!Object.prototype.hasOwnProperty.call(value, key)) continue;
-      if (budget.nodes <= 0) break;
+      if (budget.nodes <= 0) {
+        // We cannot know the remaining property count without enumerating the object; account
+        // for at least one unread branch and keep the walk bounded.
+        budget.pending += 1;
+        break;
+      }
       total += payloadStringBytes(key) + walkPayload((value as Record<string, unknown>)[key], budget);
     }
     return total;
   }
+  budget.sampledLeafBytes += 8;
+  budget.sampledLeaves += 1;
   return 8;
 }
 
@@ -351,7 +384,17 @@ function walkPayload(value: unknown, budget: WalkBudget): number {
  * is noise next to a screenshot.
  */
 export function estimateMessageBytes(message: unknown): number {
-  return walkPayload(message, { nodes: PAYLOAD_ESTIMATE_NODE_BUDGET });
+  const budget: WalkBudget = {
+    nodes: PAYLOAD_ESTIMATE_NODE_BUDGET,
+    sampledLeafBytes: 0,
+    sampledLeaves: 0,
+    pending: 0,
+  };
+  const measured = walkPayload(message, budget);
+  const estimatedUnread = budget.pending > 0 && budget.sampledLeaves > 0
+    ? Math.ceil((budget.sampledLeafBytes / budget.sampledLeaves) * budget.pending)
+    : 0;
+  return measured + estimatedUnread;
 }
 
 /**
