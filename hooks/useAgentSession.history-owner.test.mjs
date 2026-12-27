@@ -78,8 +78,8 @@ test("live message entries advance the branch token used to validate pagination 
     /const liveEntryId = typeof event\.entryId === "string" \? event\.entryId : "";[\s\S]*?historyBranchTokenRef\.current = liveEntryId;[\s\S]*?dispatchHistoryRows\(\{ type: "advance-branch", branchToken: liveEntryId \}\);/,
     "the active leaf moves with persisted stream entries, so pages from the same live branch are not rejected as stale",
   );
-  assert.match(hook, /context: \{ \.\.\.previous\.context, branchToken: liveEntryId \}/,
-    "the SessionData mirror carries the same branch identity as the history reducer");
+  assert.match(hook, /leafId: liveEntryId, context: \{ \.\.\.previous\.context, branchToken: liveEntryId \}/,
+    "the SessionData and cache leaf identity stays aligned with the history reducer");
 });
 
 test("history pages deduplicate against entry IDs queued by the live stream before row alignment", () => {
