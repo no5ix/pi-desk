@@ -217,11 +217,11 @@ export function dedupeBackgroundTasksExtensions(base: LoadExtensionsResult): Loa
 }
 
 /**
- * Load the bundled task extension for ONE worker session with its spawn bound
- * to that session's sandbox executor capability. The capability never enters
- * process.env, the extension API surface, or a process-global lookup: a task
- * started by session A is spawned by the trusted launcher under session A's
- * immutable Seatbelt profile, so it cannot write into session B's worktree.
+ * Load the bundled task extension for ONE worker session. Ordinary task
+ * spawns are bound to that session's sandbox executor capability; an explicit
+ * Sentinel approval is carried as a one-call authorization and uses the trusted
+ * host spawn path. Neither authorization nor capability enters process.env or
+ * a process-global lookup, and the spawn adapter verifies the owning session.
  *
  * The capability is resolved on the spawn itself: a task child of a retired,
  * dead, or still-launching executor relaunches the executor and waits for it,
