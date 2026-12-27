@@ -2100,16 +2100,25 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       const hasNewer = after || !before ? pageContext.hasLater === true : undefined;
       setData((prev) => {
         if (!prev || prev.sessionId !== sid) return prev;
+        // Reconcile again against the SessionData mirror at commit time. A live append can land
+        // after the request's first dedupe (above) but before React applies this functional update;
+        // using the callback's current entry IDs keeps the cache/freshness mirror aligned with
+        // the reducer, which performs the same final dedupe against its own current state.
+        const committedPage = deduplicateHistoryPageRows(
+          pageContext.messages,
+          pageContext.entryIds ?? [],
+          prev.context.entryIds ?? [],
+        );
         const context = before ? {
           ...prev.context,
-          messages: [...pageContext.messages, ...prev.context.messages],
-          entryIds: [...pageContext.entryIds, ...prev.context.entryIds],
+          messages: [...committedPage.messages, ...prev.context.messages],
+          entryIds: [...committedPage.entryIds, ...(prev.context.entryIds ?? [])],
           oldestEntryId: pageContext.oldestEntryId,
           hasMore: pageContext.hasMore,
         } : after ? {
           ...prev.context,
-          messages: [...prev.context.messages, ...pageContext.messages],
-          entryIds: [...prev.context.entryIds, ...pageContext.entryIds],
+          messages: [...prev.context.messages, ...committedPage.messages],
+          entryIds: [...(prev.context.entryIds ?? []), ...committedPage.entryIds],
           hasLater: pageContext.hasLater,
           newestEntryId: pageContext.newestEntryId ?? newestRetainedEntryId(pageContext.entryIds ?? []),
           branchToken: pageContext.branchToken,
