@@ -747,7 +747,7 @@ export function SettingsPanel({
           {/* No project needed: the global mcp.json is listed alone, and a project adds its group. */}
           {sectionHost("mcp", <McpConfig embedded key={cwd ?? ""} cwd={cwd} trust={projectTrust} onTrustProject={onOpenTrustDialog} onProjectTrustChanged={onProjectTrustChanged} onClose={onClose} />)}
           {sectionHost("network", <NetworkSettings />)}
-          {sectionHost("permissions", <PermissionsSettings cwd={cwd} />)}
+          {sectionHost("permissions", <PermissionsSettings />)}
           </ConfigDetailNavigationContext.Provider>
         </main>
       </div>
