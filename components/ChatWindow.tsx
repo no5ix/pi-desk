@@ -1099,9 +1099,18 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
       }
 
       const lock = historyPageLockRef.current;
-      // An app-driven navigation takes the row: the reader asked to be taken somewhere, and a
-      // scroll ask that owns the row is the one thing that must not block that.
+      // An app-driven navigation takes the row. Unlike an ordinary force ask, it supersedes
+      // the in-flight page: abort the old owner before claiming, so this restore never runs
+      // outside the shared lock and a straggler cannot release the restore's paging right.
+      historyPageAbortRef.current?.abort();
+      historyPageAbortRef.current = null;
+      lock?.invalidate();
       const token = lock?.claim(sessionId, { force: true, now: Date.now() }) ?? null;
+      if (!token) {
+        setRestoreAnchorReady(true);
+        return;
+      }
+      historyPageAbortRef.current = controller;
       let before = initialHistory.historyCursor;
       let hasMore = initialHistory.hasEarlierMessages;
       // The transcript is `visibility: hidden` while this runs, so **every** way out of here has to
@@ -1141,8 +1150,11 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
       } catch {
         // A failed page read is not a lost conversation: the `finally` reveals the rows we have.
       } finally {
-        lock?.release(token);
-        setOlderSettleSeq((seq) => seq + 1);
+        if (historyPageAbortRef.current === controller) historyPageAbortRef.current = null;
+        if (lock?.owner() === token) {
+          lock.release(token);
+          setOlderSettleSeq((seq) => seq + 1);
+        }
         if (reveal && !controller.signal.aborted) {
           scrollToBottom("instant");
           setPendingScrollRestore(null);
