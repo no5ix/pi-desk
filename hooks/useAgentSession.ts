@@ -2133,15 +2133,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         // after the request's first dedupe (above) but before React applies this functional update;
         // using the callback's current entry IDs keeps the cache/freshness mirror aligned with
         // the reducer, which performs the same final dedupe against its own current state.
-        const committedExistingIds = new Set([
-          ...(prev.context.entryIds ?? []),
-          ...entryIdsRef.current,
-          ...pendingEntryIdsRef.current,
-        ]);
         const committedPage = deduplicateHistoryPageRows(
           pageContext.messages,
           pageContext.entryIds ?? [],
-          [...committedExistingIds],
+          prev.context.entryIds ?? [],
         );
         const context = before ? {
           ...prev.context,
