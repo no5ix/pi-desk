@@ -179,7 +179,16 @@ export function insertNewerHistoryPageRows(
     ? afterEntryId
     : fallbackBoundaryEntryId;
   const boundaryIndex = boundaryId ? existingEntryIds.lastIndexOf(boundaryId) : -1;
-  if (boundaryIndex < 0) {
+  // A concurrent retention pass may evict the exact boundary after the request starts. If the
+  // page overlaps a live row, insert immediately before the first such row rather than placing
+  // the missing middle after the live suffix.
+  const firstOverlapIndex = boundaryIndex < 0
+    ? entryIds.find((id) => id.length > 0)
+      ? existingEntryIds.findIndex((id) => id.length > 0 && entryIds.includes(id))
+      : -1
+    : -1;
+  const insertionIndex = boundaryIndex >= 0 ? boundaryIndex + 1 : firstOverlapIndex;
+  if (insertionIndex < 0) {
     return {
       messages: [...existingMessages, ...unique.messages],
       entryIds: [...existingEntryIds, ...unique.entryIds],
@@ -187,14 +196,14 @@ export function insertNewerHistoryPageRows(
   }
   return {
     messages: [
-      ...existingMessages.slice(0, boundaryIndex + 1),
+      ...existingMessages.slice(0, insertionIndex),
       ...unique.messages,
-      ...existingMessages.slice(boundaryIndex + 1),
+      ...existingMessages.slice(insertionIndex),
     ],
     entryIds: [
-      ...existingEntryIds.slice(0, boundaryIndex + 1),
+      ...existingEntryIds.slice(0, insertionIndex),
       ...unique.entryIds,
-      ...existingEntryIds.slice(boundaryIndex + 1),
+      ...existingEntryIds.slice(insertionIndex),
     ],
   };
 }
