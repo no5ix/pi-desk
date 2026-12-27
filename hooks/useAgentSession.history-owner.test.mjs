@@ -91,6 +91,8 @@ test("a session read that started before a live append cannot roll the active le
     "a read that returns its starting leaf after a live append is recognized as a lagging snapshot");
   assert.match(hook, /const effectiveBranchToken = readLaggedBehindLiveAppend[\s\S]*?historyBranchTokenRef\.current \?\? nextBranchToken/,
     "the lagging read keeps the newer live branch token");
+  assert.match(hook, /historyBranchTokenRef\.current = effectiveBranchToken;\s*\/\/[\s\S]*?dispatchHistoryRows\(\{ type: "advance-branch", branchToken: effectiveBranchToken \}\);/,
+    "a transient messages/entryIds alignment gap cannot prevent the reducer from advancing its branch token");
   assert.match(hook, /const resolvedLeafId = keepLiveTail && effectiveBranchToken !== "empty"[\s\S]*?setActiveLeafId\(resolvedLeafId\);/,
     "the session's active leaf remains aligned with the retained live window");
 });
