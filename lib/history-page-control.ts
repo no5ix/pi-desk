@@ -97,22 +97,23 @@ export function createOlderPageLock(now: () => number = () => Date.now()): Older
     }
     return true;
   };
+  const claim = (sessionId: string, options?: { force?: boolean; now?: number }): OlderPageLockOwner | null => {
+    // One clock per call, from the caller when it has one: the age test compares this call's
+    // reading with the reading the hold was stamped with, and mixing `performance.now` (the
+    // module default) with the caller's `Date.now` would make every hold look ancient.
+    const at = options?.now ?? now();
+    if (current && current.sessionId === sessionId && at - current.at < OLDER_PAGE_LOCK_STALE_MS) {
+      // A force ask over a *fresh* hold is two asks for the same cursor: the first one is
+      // still in flight, and a second prepend of the same page is a duplicated transcript.
+      return null;
+    }
+    current = { sessionId, requestId: ++sequence, at };
+    return current;
+  };
   return {
-    claim(sessionId, options) {
-      // One clock per call, from the caller when it has one: the age test compares this call's
-      // reading with the reading the hold was stamped with, and mixing `performance.now` (the
-      // module default) with the caller's `Date.now` would make every hold look ancient.
-      const at = options?.now ?? now();
-      if (current && current.sessionId === sessionId && at - current.at < OLDER_PAGE_LOCK_STALE_MS) {
-        // A force ask over a *fresh* hold is two asks for the same cursor: the first one is
-        // still in flight, and a second prepend of the same page is a duplicated transcript.
-        return null;
-      }
-      current = { sessionId, requestId: ++sequence, at };
-      return current;
-    },
+    claim,
     begin(sessionId, options) {
-      const owner = this.claim(sessionId, options);
+      const owner = claim(sessionId, options);
       if (!owner) return null;
       // Claiming a replacement lease and aborting its straggler are one operation. The old
       // request's finally block cannot release the new owner's lock or clear its controller.
