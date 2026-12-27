@@ -178,6 +178,7 @@ function relayToolCall(
       content?: unknown[];
       details?: unknown;
       structuredContent?: unknown;
+      isError?: boolean;
     };
     if (toolName === "read" && Array.isArray(result.content)) {
       const model = deps.getModel?.();
