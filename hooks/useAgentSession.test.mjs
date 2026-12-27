@@ -539,7 +539,8 @@ test("uses server pagination state instead of guessing from rendered rows", () =
   assert.match(loadContextSource, /type: "page"[\s\S]*?olderCursor,[\s\S]*?hasOlder,[\s\S]*?newerCursor,[\s\S]*?hasNewer/);
   assert.match(loadContextSource, /const isPage = Boolean\(before \|\| after\)/);
   assert.match(loadContextSource, /messages: \[\.\.\.committedPage\.messages, \.\.\.prev\.context\.messages\]/);
-  assert.match(loadContextSource, /messages: \[\.\.\.prev\.context\.messages, \.\.\.committedPage\.messages\]/);
+  assert.match(loadContextSource, /insertNewerHistoryPageRows\([\s\S]*?committedPage\.messages[\s\S]*?prev\.context\.messages[\s\S]*?after/,
+    "newer rows are inserted at their requested cursor instead of blindly appended after live rows");
   // The cursor the page asks from is the history watermark, never a row's own id. The ask
   // consults `planOlderAsk` with it (`lib/history-page-control.ts`), so the pin is on the state
   // handed to the plan, not on a hand-written guard inside the loader.
