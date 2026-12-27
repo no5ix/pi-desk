@@ -104,6 +104,9 @@ test("turning permissions off can disable sandboxing for every configured plugin
 
 test("standalone extensions default to sandboxed and can explicitly opt out", async () => {
   const path = join(agentDir, "extensions", "rtk.ts");
+  // The sandbox-all-off test above persisted an explicit `false` for this extension; start from
+  // an empty config so "defaults to sandboxed" is about the missing key, not the last test's write.
+  await writeFile(process.env.PI_DESK_CONFIG_PATH, JSON.stringify({ version: 1 }));
   const before = await GET(new Request(`http://localhost/api/plugins?cwd=${encodeURIComponent(cwd)}`));
   assert.equal((await before.json()).standaloneExtensions[0].sandboxed, true);
 

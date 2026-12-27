@@ -509,7 +509,10 @@ export async function POST(req: Request) {
         updatePiDeskConfigSync((config) => setPluginSandboxed(config, key, body.sandboxed!));
       } else {
         const source = body.source?.trim();
-        if (!source || !packageManager.listConfiguredPackages().some((item) => item.source === source && item.scope === scope)) {
+        // The SDK reports global packages with its own scope word ("user"), while the wire and
+        // the persisted sandbox key use the normalized "global"; compare through toPluginScope
+        // so a global package's sandbox toggle is not refused as "not configured".
+        if (!source || !packageManager.listConfiguredPackages().some((item) => item.source === source && toPluginScope(item.scope) === scope)) {
           return NextResponse.json({ error: "configured plugin source and scope are required" }, { status: 404 });
         }
         const key = packagePluginSandboxKey(scope, source);
