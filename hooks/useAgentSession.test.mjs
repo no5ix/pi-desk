@@ -193,7 +193,7 @@ test("a running session's settle keeps the pages the reader scrolled in", () => 
   );
   assert.match(
     loadSessionSource,
-    /const windowMerge = planLoadedWindowMerge\(entryIdsRef\.current, d\.context\.entryIds \?\? \[\]\);/,
+    /const windowMerge = branchChanged \? null : planLoadedWindowMerge\(entryIdsRef\.current, d\.context\.entryIds \?\? \[\]\);/,
   );
   const mergeStart = loadSessionSource.indexOf("} else if (windowMerge) {");
   const replaceStart = loadSessionSource.indexOf('type: "page", direction: "replace", messages: persistedMessages');
@@ -613,7 +613,8 @@ test("a full bounded window continues paging with a bounded retry schedule", () 
   assert.match(historyPageControlSource, /export function historyPageRetryDelay/);
   assert.match(historyPageControlSource, /Math\.min\(Math\.max\(noProgress, 0\), 3\)/,
     "the retry delay grows after failures but has a strict ceiling");
-  assert.match(historyPageControlSource, /The window is bidirectional:[\s\S]*?therefore never ends older navigation/);
+  assert.match(historyPageControlSource, /export function canRenderOlderSentinel[\s\S]*?return state\.hasEarlierMessages && Boolean\(state\.cursor\)/,
+    "a full retained window still exposes an older page whenever the server supplies a cursor");
   assert.doesNotMatch(historyPageControlSource, /loadedWindowFull\) return \{ action: "done" \}/);
 });
 
