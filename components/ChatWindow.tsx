@@ -1527,7 +1527,10 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
         sessionId: sid,
         leafId: activeLeafId,
         requestId: owner.requestId,
-        cursor: historyAfterCursor,
+        // Report the cursor this request actually claimed, not the mutable cursor that
+        // may have advanced while the page was in flight. This keeps start/settle diagnostics
+        // pairable when live rows or another reconciliation updates the forward edge.
+        cursor: askedCursor,
         loadedCount: messages.length,
         visibleCount,
         outcome: returnedRows ? "loaded" : progressed ? "empty-advanced" : result === false ? "stale" : result ? "empty" : "failed",
