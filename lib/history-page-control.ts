@@ -169,10 +169,29 @@ export type OlderAskDecision =
  * A cursor of `null` is "done", not a silent return: the caller refuses to render a sentinel
  * that cannot issue a request.
  */
+/**
+ * The common request gate for both history directions. Direction-specific affordances (older
+ * local-row reveal) stay outside this function; ownership, cursor validity, and retry timing do
+ * not. Keeping this gate singular prevents older and newer requests from drifting on busy,
+ * terminal, and cooldown semantics.
+ */
+export function planHistoryPageRequest(state: {
+  hasMore: boolean;
+  cursor: string | null;
+  loading: boolean;
+  now: number;
+  retryAfter: number;
+  force?: boolean;
+}): OlderAskDecision {
+  if (state.loading) return { action: "busy" };
+  if (!state.hasMore || !state.cursor) return { action: "done" };
+  if (!state.force && state.now < state.retryAfter) return { action: "throttled" };
+  return { action: "fetch", cursor: state.cursor };
+}
+
 export function planOlderAsk(state: OlderAskState): OlderAskDecision {
   const cap = state.windowCap ?? MAX_NAVIGATED_LOADED_MESSAGES;
   const force = state.force === true;
-  if (state.loading) return { action: "busy" };
 
   const canReveal = state.hiddenRows > 0 && state.visibleCount < cap;
   if (canReveal) {
@@ -183,20 +202,19 @@ export function planOlderAsk(state: OlderAskState): OlderAskDecision {
     return { action: "reveal", token };
   }
 
-  if (!state.hasEarlierMessages || !state.cursor) return { action: "done" };
-
-  // The window is bidirectional: when an older page arrives at capacity, retention
-  // evicts from the newer edge and publishes an after-cursor. Reaching the count or byte
-  // ceiling therefore never ends older navigation; the reader can continue toward the root.
-  // A failed/empty page must remain retryable without requiring the reader to click. Use
-  // bounded exponential backoff instead of permanently disabling automatic asks after a
-  // small number of transient failures. The sentinel may stay visible while the reader is
-  // parked at the top, so the cooldown is also the loop's rate limit.
-  const retryMs = historyPageRetryDelay(state.noProgress ?? 0);
-  if (!force && state.latch?.token === state.cursor && state.now - state.latch.at < retryMs) {
-    return { action: "throttled" };
-  }
-  return { action: "fetch", cursor: state.cursor };
+  // At capacity, directional retention evicts from the newer edge, so older navigation remains
+  // possible. A failed/empty page is retryable after bounded exponential backoff.
+  const retryAfter = state.latch?.token === state.cursor
+    ? state.latch.at + historyPageRetryDelay(state.noProgress ?? 0)
+    : 0;
+  return planHistoryPageRequest({
+    hasMore: state.hasEarlierMessages,
+    cursor: state.cursor,
+    loading: state.loading,
+    now: state.now,
+    retryAfter,
+    force,
+  });
 }
 
 /**
@@ -210,10 +228,13 @@ export function planNewerAsk(state: {
   now: number;
   retryUntil: number;
 }): OlderAskDecision {
-  if (state.loading) return { action: "busy" };
-  if (!state.hasLaterMessages || !state.cursor) return { action: "done" };
-  if (state.now < state.retryUntil) return { action: "throttled" };
-  return { action: "fetch", cursor: state.cursor };
+  return planHistoryPageRequest({
+    hasMore: state.hasLaterMessages,
+    cursor: state.cursor,
+    loading: state.loading,
+    now: state.now,
+    retryAfter: state.retryUntil,
+  });
 }
 
 /**
