@@ -11,6 +11,8 @@ export type HistoryRowsState = {
   /** Raw transcript cursor after the retained window. */
   newerCursor?: string | null;
   hasNewer?: boolean;
+  /** Last visible row before a retained forward gap (may differ from a raw hidden-entry cursor). */
+  newerBoundaryEntryId?: string | null;
   /** Opaque identity of the active transcript branch. */
   branchToken?: string | null;
 };
@@ -33,6 +35,7 @@ export type HistoryRowsAction =
       branchToken?: string | null;
       /** Raw forward-page cursor; insert after this retained boundary, before any live suffix. */
       afterEntryId?: string | null;
+      newerBoundaryEntryId?: string | null;
     };
 
 /**
@@ -106,6 +109,7 @@ export function historyRowsReducer(state: HistoryRowsState, action: HistoryRowsA
               state.messages,
               state.entryIds,
               action.afterEntryId ?? null,
+              state.newerBoundaryEntryId ?? null,
             )
           : pageRows;
       return {
@@ -115,6 +119,17 @@ export function historyRowsReducer(state: HistoryRowsState, action: HistoryRowsA
         ...(action.hasOlder !== undefined ? { hasOlder: action.hasOlder } : {}),
         ...(action.newerCursor !== undefined ? { newerCursor: action.newerCursor } : {}),
         ...(action.hasNewer !== undefined ? { hasNewer: action.hasNewer } : {}),
+        ...(action.newerBoundaryEntryId !== undefined
+          ? { newerBoundaryEntryId: action.newerBoundaryEntryId }
+          : action.direction === "replace"
+            ? { newerBoundaryEntryId: action.hasNewer
+                ? [...rows.entryIds].reverse().find((id) => id.length > 0) ?? null
+                : null }
+            : action.direction === "newer" && action.hasNewer === true
+              ? { newerBoundaryEntryId: pageRows.entryIds.slice().reverse().find((id) => id.length > 0) ?? state.newerBoundaryEntryId ?? null }
+              : action.direction === "newer" && action.hasNewer === false
+                ? { newerBoundaryEntryId: null }
+                : {}),
         ...(action.branchToken !== undefined ? { branchToken: action.branchToken } : {}),
       };
     }
@@ -156,10 +171,14 @@ export function insertNewerHistoryPageRows(
   existingMessages: AgentMessage[],
   existingEntryIds: string[],
   afterEntryId: string | null,
+  fallbackBoundaryEntryId: string | null = null,
 ): { messages: AgentMessage[]; entryIds: string[] } {
   const unique = deduplicateHistoryPageRows(messages, entryIds, existingEntryIds);
   if (unique.messages.length === 0) return { messages: existingMessages, entryIds: existingEntryIds };
-  const boundaryIndex = afterEntryId ? existingEntryIds.lastIndexOf(afterEntryId) : -1;
+  const boundaryId = afterEntryId && existingEntryIds.includes(afterEntryId)
+    ? afterEntryId
+    : fallbackBoundaryEntryId;
+  const boundaryIndex = boundaryId ? existingEntryIds.lastIndexOf(boundaryId) : -1;
   if (boundaryIndex < 0) {
     return {
       messages: [...existingMessages, ...unique.messages],
