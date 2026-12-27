@@ -7822,7 +7822,11 @@ export async function startRpcSession(
         && inner.getAllTools().some((tool) => tool.name === CODEMODE_TOOL)
         ? [CODEMODE_TOOL]
         : [];
-      const hostCapabilityNames = hostCapabilityTools.map((tool) => tool.name);
+      const hostCapabilityNames = hostCapabilityTools
+        .filter((tool) => tool.name === "host_bash" ? activeToolNames.includes("bash")
+          : tool.name === "host_write" ? activeToolNames.includes("write")
+            : tool.name === "host_edit" ? activeToolNames.includes("edit") : false)
+        .map((tool) => tool.name);
       inner.setActiveToolsByName(chatRestricted
         ? restrictToChatTools(inner, [...activeToolNames, ...sideCodemode], chatFolder)
         : [...activeToolNames, ...hostCapabilityNames, ...sideCodemode]);
