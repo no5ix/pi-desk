@@ -152,6 +152,8 @@ function buildEnv() {
     resetLiveEntryIds: () => { env.pendingEntryIdsRef.current = []; },
     setHistoryCursor: (v) => { env.historyCursorRef.current = typeof v === 'function' ? v(env.historyCursorRef.current) : v; },
     setHasEarlierMessages: (v) => { env.hasEarlierMessagesRef.current = typeof v === 'function' ? v(env.hasEarlierMessagesRef.current) : v; },
+    setHistoryAfterCursor: (v) => { env.historyAfterCursorRef.current = typeof v === 'function' ? v(env.historyAfterCursorRef.current) : v; },
+    setHasLaterMessages: (v) => { env.hasLaterMessagesRef.current = typeof v === 'function' ? v(env.hasLaterMessagesRef.current) : v; },
     setTaskPlanSeed: () => {},
     setToolPresetState: () => {},
     setCurrentModelOverride: () => {},
