@@ -1040,6 +1040,7 @@ export function buildSessionContextAfter(
   // after the cursor without allocating a second array for the entire active branch.
   const bufferLimit = rawCap + MAX_TURN_EXTENSION_ENTRIES + 1;
   const reverseAfter: SessionEntry[] = [];
+  let reverseWriteIndex = 0;
   let skippedAfterCursor = false;
   let current = leafId ? byId.get(leafId) : entries[entries.length - 1];
   let cursorFound = false;
@@ -1048,9 +1049,13 @@ export function buildSessionContextAfter(
       cursorFound = true;
       break;
     }
-    reverseAfter.push(current);
-    if (reverseAfter.length > bufferLimit) {
-      reverseAfter.shift();
+    if (reverseAfter.length < bufferLimit) {
+      reverseAfter.push(current);
+    } else {
+      // Ring-buffer replacement keeps the walk O(history) without O(history * pageSize)
+      // array shifts once the bounded page window has filled.
+      reverseAfter[reverseWriteIndex] = current;
+      reverseWriteIndex = (reverseWriteIndex + 1) % bufferLimit;
       skippedAfterCursor = true;
     }
     current = current.parentId ? byId.get(current.parentId) : undefined;
@@ -1063,7 +1068,9 @@ export function buildSessionContextAfter(
     };
   }
 
-  const afterBranch = reverseAfter.reverse();
+  const afterBranch = skippedAfterCursor
+    ? [...reverseAfter.slice(reverseWriteIndex), ...reverseAfter.slice(0, reverseWriteIndex)].reverse()
+    : reverseAfter.reverse();
   const selected: SessionEntry[] = [];
   let visible = 0;
   let index = 0;
