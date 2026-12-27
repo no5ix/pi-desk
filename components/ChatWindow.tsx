@@ -2594,10 +2594,16 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
           const lock = historyPageLockRef.current;
           const token = lock?.claim(session.id, { force: true, now: Date.now() }) ?? null;
           if (!token) return;
+          // Match the sentinel's request lifecycle: reclaiming an expired lock cancels its
+          // straggler, and a session/branch switch aborts this read with the shared controller.
+          const controller = new AbortController();
+          historyPageAbortRef.current?.abort();
+          historyPageAbortRef.current = controller;
           setLoadingOlder(true);
           try {
             await loadContext(session.id, activeLeafId, historyCursor, {
               tail: 200,
+              signal: controller.signal,
               // Rendered with the prepend, for the sentinel's reason: a page the trim drops is
               // a page the find panel will ask for again.
               onLanded: (rows, pageBytes) => {
@@ -2606,9 +2612,14 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
               },
             });
           } finally {
-            lock?.release(token);
-            setLoadingOlder(false);
-            setOlderSettleSeq((seq) => seq + 1);
+            if (historyPageAbortRef.current === controller) historyPageAbortRef.current = null;
+            // A stale find request must not clear the spinner or re-arm pagination for a
+            // newer session/branch request that now owns the shared paging right.
+            if (lock?.owner() === token) {
+              lock.release(token);
+              setLoadingOlder(false);
+              setOlderSettleSeq((seq) => seq + 1);
+            }
           }
         }}
       />
