@@ -82,7 +82,7 @@ function sessionAnswer({ leafId, messages, entryIds, revision, oldestEntryId, ha
 function harness(answer, live) {
   clearSessionViewCache();
   const calls = {
-    setMessages: [], setEntryIds: [], setData: [], setHistoryCursor: [], setHasEarlierMessages: [],
+    setMessages: [], setEntryIds: [], setData: [], setHistoryCursor: [], setHasEarlierMessages: [], setHistoryAfterCursor: [], setHasLaterMessages: [],
     setHistorySessionId: [], resetLiveEntryIds: 0, setLoading: [], setError: [],
   };
   const env = {
