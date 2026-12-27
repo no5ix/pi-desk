@@ -230,7 +230,7 @@ test("the find-panel older-page request is abortable and releases only its own p
     "switching sessions or branches must cancel the find-panel request, not leave it queued");
   assert.match(loader, /setLoadingNewer\(false\);\s*setLoadingOlder\(true\);/,
     "taking the shared lock from a newer request must clear its spinner before showing the older request");
-  assert.match(loader, /if \(lock\?\.owner\(\) === token\) lock\.finish\(token\);/);
+  assert.match(loader, /if \(lock\?\.owner\(\) === token\) \{\s*lock\.finish\(token\);/);
   assert.match(loader, /if \(lock\?\.owner\(\) === token\) \{[\s\S]*?lock\.finish\(token\);[\s\S]*?setLoadingOlder\(false\);[\s\S]*?setOlderSettleSeq/,
     "a stale request cannot clear a newer request's loading state or settle signal");
 });
