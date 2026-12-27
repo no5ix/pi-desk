@@ -166,3 +166,13 @@ test('a hidden-only newer page advances its forward cursor without duplicating r
   assert.deepEqual(h.calls.setHasLaterMessages, [true]);
   assert.deepEqual(h.calls.setMessages, []);
 });
+
+test('an empty older page that claims more without moving its cursor is rejected', async () => {
+  const h = harness({
+    context: { ...emptyContext, oldestEntryId: 'row-100', hasMore: true },
+  });
+  const result = await h.run('row-100');
+  assert.equal(result, undefined, 'the inconsistent page is treated as a failed read, not end-of-history');
+  assert.deepEqual(h.calls.setHistoryCursor, []);
+  assert.deepEqual(h.calls.setHasEarlierMessages, []);
+});
