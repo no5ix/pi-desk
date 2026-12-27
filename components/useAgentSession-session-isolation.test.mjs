@@ -29,7 +29,7 @@ test("context loads ignore stale sessions and out-of-order branch responses", as
   assert.match(body, /sessionGenerationRef\.current === sessionGeneration/,
     "a page from a session the reader left is dropped, not applied to the one they arrived at");
   assert.match(body, /\(isPage \? contextPageIdRef\.current : contextLoadIdRef\.current\) === requestId/);
-  assert.match(body, /if \(!isCurrent\(\)\) return false/);
+  assert.match(body, /if \(!sessionHookMountedRef\.current\) return false;\s*if \(!isCurrent\(\)\)/);
   // The page read is bounded, headers and body: it owns the chat's paging right, and a read
   // queued behind the conversation's SSE streams used to never settle and never give the row back.
   assert.match(body, /const res = await fetchWithRetry\(url, \{/);
@@ -39,13 +39,13 @@ test("context loads ignore stale sessions and out-of-order branch responses", as
 test("a null leaf selector accepts and retains the server-resolved branch token", async () => {
   const source = (await readFile(sourceUrl, "utf8")).replace(/\r\n/g, "\n");
   const body = functionSlice(source, "const loadContext = useCallback", "const loadTools = useCallback");
-  assert.match(body, /leafId !== null && d\\.page\\.leafId !== leafId/,
+  assert.match(body, /leafId !== null && d\.page\.leafId !== leafId/,
     "null means follow the server's active leaf; it is not a literal null branch");
-  assert.match(body, /if \\(!isPage\\) historyBranchTokenRef\\.current = d\\.page\\.branchToken;/,
+  assert.match(body, /if \(!isPage\) historyBranchTokenRef\.current = d\.page\.branchToken;/,
     "the first replacement read pins the actual branch identity");
-  assert.match(body, /historyBranchTokenRef\\.current !== null && d\\.page\\.branchToken !== historyBranchTokenRef\\.current/,
+  assert.match(body, /historyBranchTokenRef\.current !== null && d\.page\.branchToken !== historyBranchTokenRef\.current/,
     "later pages must belong to the same resolved branch");
-  assert.doesNotMatch(source, /historyBranchTokenRef\\.current = activeLeafId \\?\\? "empty"/,
+  assert.doesNotMatch(source, /historyBranchTokenRef\.current = activeLeafId \?\? "empty"/,
     "the nullable UI selector must never overwrite the server's opaque branch token");
 });
 
@@ -55,7 +55,7 @@ test("the history pair the view cache stores is written together, never apart", 
   // answers nothing at all, and the freshness read that follows deliberately keeps the cached
   // window, so the dead row came back on every visit.
   const source = (await readFile(sourceUrl, "utf8")).replace(/\r\n/g, "\n");
-  assert.match(source, /const cachedHistoryFlags = useCallback\(\(branchToken = historyBranchTokenRef\.current \?\? "empty"\) => \(\{[\s\S]*?branchToken,\n  \}\), \[\]\);/);
+  assert.match(source, /const cachedHistoryFlags = useCallback\(\(branchToken = historyBranchTokenRef\.current \?\? activeLeafIdRef\.current \?\? "empty"\) => \(\{[\s\S]*?branchToken,\n  \}\), \[\]\);/);
   const flagsUses = source.match(/\.\.\.cachedHistoryFlags\([^)]*\),/g) ?? [];
   assert.ok(flagsUses.length >= 3, `every write of the pair goes through the pairing (${flagsUses.length} sites)`);
   // The sliding window claims "older exists" and moves the cursor as one fact.
