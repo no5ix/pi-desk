@@ -119,6 +119,12 @@ function harness(answer, pageBranchToken = "branch-a", currentBranchToken = null
       }
     },
     deduplicateHistoryPageRows: (messages, ids) => ({ messages, entryIds: ids }),
+    newestRetainedEntryId: (ids) => {
+      for (let index = ids.length - 1; index >= 0; index -= 1) {
+        if (typeof ids[index] === 'string' && ids[index]) return ids[index];
+      }
+      return null;
+    },
     setHistoryCursor: (value) => calls.setHistoryCursor.push(value),
     setHasEarlierMessages: (value) => calls.setHasEarlierMessages.push(value),
     setHistoryAfterCursor: (value) => calls.setHistoryAfterCursor.push(value),
