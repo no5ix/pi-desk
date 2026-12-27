@@ -33,3 +33,4 @@ jobs:
       - run: npm run test:e2e:pagination
         env:
           E2E_SERVER_MODE: start
+          E2E_PAGINATION_ONLY: "1"
