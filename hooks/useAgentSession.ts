@@ -2134,6 +2134,13 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       const hasNewer = after || !before ? pageContext.hasLater === true : undefined;
       setData((prev) => {
         if (!prev || prev.sessionId !== sid) return prev;
+        // The reducer performs the same branch check when React commits its action. Mirror it
+        // here too: otherwise a branch switch between response validation and this functional
+        // updater could reject the visible rows but still publish the stale page into SessionData.
+        if (isPage && (
+          pageContext.branchToken !== historyBranchTokenRef.current
+          || activeLeafIdRef.current !== leafId
+        )) return prev;
         // Reconcile again against the SessionData mirror at commit time. A live append can land
         // after the request's first dedupe (above) but before React applies this functional update;
         // using the callback's current entry IDs keeps the cache/freshness mirror aligned with
