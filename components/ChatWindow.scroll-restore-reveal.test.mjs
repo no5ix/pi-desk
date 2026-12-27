@@ -61,7 +61,7 @@ test("a conversation with no rows says so instead of painting an empty box", () 
 test("a leaf change restarts scroll restoration instead of discarding its target", () => {
   const body = restoreBody();
   const cleanup = body.slice(body.lastIndexOf("return () => {"));
-  assert.match(cleanup, /controller\.abort\(\);[\s\S]*?restoreStartedRef\.current = false;/,
+  assert.match(cleanup, /restoreLease && historyPageLockRef\.current\?\.owner\(\) === restoreLease\.owner[\s\S]*?historyPageLockRef\.current\.invalidate\(\);[\s\S]*?restoreStartedRef\.current = false;/,
     "the interrupted walk releases its own controller and allows the next leaf's effect to restart");
   assert.doesNotMatch(cleanup, /setPendingScrollRestore\(null\)/,
     "a live leaf advance must not erase an anchor that may still exist on the new active branch");
@@ -69,15 +69,14 @@ test("a leaf change restarts scroll restoration instead of discarding its target
 
 test("scroll restoration supersedes an in-flight page and owns the shared lock", () => {
   const locate = restoreBody().slice(restoreBody().indexOf("const locate = async () => {"));
-  assert.match(locate, /historyPageAbortRef\.current\?\.abort\(\);[\s\S]*?lock\?\.invalidate\(\);[\s\S]*?const token = lock\?\.claim\(sessionId/);
+  assert.match(locate, /lock\?\.invalidate\(\);[\s\S]*?restoreLease = lock\?\.begin\(sessionId/);
   assert.match(locate, /if \(!token\) \{[\s\S]*?setRestoreAnchorReady\(true\);[\s\S]*?return;\s*\}/,
     "a restore must not proceed with no paging right");
-  assert.match(locate, /historyPageAbortRef\.current = controller;/,
-    "the shared session/branch cleanup can abort the restore it owns");
+  assert.match(locate, /const \{ owner: token, controller \} = restoreLease;/,
+    "the shared request lease owns the restore's abort controller");
   assert.match(locate, /lock\?\.invalidate\(\);\s*setLoadingOlder\(false\);\s*setLoadingNewer\(false\);/,
     "superseding either paging direction must not leave its loading indicator stuck");
   const tail = locate.slice(locate.indexOf("} finally {"));
-  assert.match(tail, /if \(historyPageAbortRef\.current === controller\) historyPageAbortRef\.current = null;/);
-  assert.match(tail, /if \(lock\?\.owner\(\) === token\) \{\s*lock\.release\(token\);/,
+  assert.match(tail, /if \(lock\?\.owner\(\) === token\) \{\s*lock\.finish\(token\);/,
     "a stale restore cannot release a newer request's lock");
 });
