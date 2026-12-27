@@ -76,6 +76,16 @@ export function historyRowsReducer(state: HistoryRowsState, action: HistoryRowsA
         && action.branchToken !== state.branchToken
       ) return state;
 
+      // Availability is meaningful only with an addressable edge. Resolve omitted fields
+      // against the current state so a directional update can preserve the opposite edge,
+      // while a replacement cannot publish a dead sentinel or an unreachable forward claim.
+      const nextOlderCursor = action.olderCursor !== undefined ? action.olderCursor : state.olderCursor;
+      const nextHasOlder = action.hasOlder !== undefined ? action.hasOlder : state.hasOlder;
+      const nextNewerCursor = action.newerCursor !== undefined ? action.newerCursor : state.newerCursor;
+      const nextHasNewer = action.hasNewer !== undefined ? action.hasNewer : state.hasNewer;
+      if (nextHasOlder && !nextOlderCursor) return state;
+      if (nextHasNewer && !nextNewerCursor) return state;
+
       const rows = action.direction === "older"
         ? { messages: [...action.messages, ...state.messages], entryIds: [...action.entryIds, ...state.entryIds] }
         : action.direction === "newer"
