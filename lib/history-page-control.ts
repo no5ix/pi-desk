@@ -47,6 +47,12 @@ export interface OlderPageLockOwner {
   readonly at: number;
 }
 
+export interface OlderPageRequestLease {
+  owner: OlderPageLockOwner;
+  controller: AbortController;
+  signal: AbortSignal;
+}
+
 export interface OlderPageLock {
   /**
    * Take the paging right. `null` when someone else holds it and the hold is fresh. Any caller
@@ -55,8 +61,12 @@ export interface OlderPageLock {
    * so a straggler settlement cannot free a right it does not own.
    */
   claim(sessionId: string, options?: { force?: boolean; now?: number }): OlderPageLockOwner | null;
+  /** Claim the right and create its abort signal as one atomic request lease. */
+  begin(sessionId: string, options?: { force?: boolean; now?: number }): OlderPageRequestLease | null;
   /** Release, and only for the current owner. Returns whether this token released. */
   release(owner: OlderPageLockOwner | null | undefined): boolean;
+  /** Finish the owned request and release its controller/lock together. */
+  finish(owner: OlderPageLockOwner | null | undefined): boolean;
   owner(): OlderPageLockOwner | null;
   /**
    * Is the row owned? A stale hold is no longer busy for automatic or forced callers; claim()
@@ -76,6 +86,17 @@ export interface OlderPageLock {
 export function createOlderPageLock(now: () => number = () => Date.now()): OlderPageLock {
   let current: OlderPageLockOwner | null = null;
   let sequence = 0;
+  let activeController: AbortController | null = null;
+  let activeControllerOwner: OlderPageLockOwner | null = null;
+  const release = (owner: OlderPageLockOwner | null | undefined): boolean => {
+    if (!owner || !current || current !== owner) return false;
+    current = null;
+    if (activeControllerOwner === owner) {
+      activeController = null;
+      activeControllerOwner = null;
+    }
+    return true;
+  };
   return {
     claim(sessionId, options) {
       // One clock per call, from the caller when it has one: the age test compares this call's
@@ -90,11 +111,19 @@ export function createOlderPageLock(now: () => number = () => Date.now()): Older
       current = { sessionId, requestId: ++sequence, at };
       return current;
     },
-    release(owner) {
-      if (!owner || !current || current !== owner) return false;
-      current = null;
-      return true;
+    begin(sessionId, options) {
+      const owner = this.claim(sessionId, options);
+      if (!owner) return null;
+      // Claiming a replacement lease and aborting its straggler are one operation. The old
+      // request's finally block cannot release the new owner's lock or clear its controller.
+      activeController?.abort();
+      const controller = new AbortController();
+      activeController = controller;
+      activeControllerOwner = owner;
+      return { owner, controller, signal: controller.signal };
     },
+    release,
+    finish: release,
     owner() {
       return current;
     },
@@ -105,6 +134,9 @@ export function createOlderPageLock(now: () => number = () => Date.now()): Older
     },
     invalidate() {
       current = null;
+      activeController?.abort();
+      activeController = null;
+      activeControllerOwner = null;
     },
   };
 }
