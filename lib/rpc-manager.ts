@@ -5457,6 +5457,7 @@ const SUBAGENT_CONTROLLER = createSubagentController({
   resolveSessionPath,
   invalidateSessionList: invalidateSessionListCache,
   isBuiltInSubagentsEnabled,
+  requestSentinelApproval: (ownerSessionId, request) => requestSentinelPermission(ownerSessionId, request),
 });
 
 export function getSubagentRun(sessionId: string) {
