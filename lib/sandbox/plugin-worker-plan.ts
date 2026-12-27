@@ -12,6 +12,7 @@ import { isPluginSandboxed, packagePluginSandboxKey, standaloneExtensionSandboxK
 export async function resolveSessionPluginExtensionPaths(cwd: string, agentDir: string, settingsManager: any): Promise<{
   sandboxedPaths: string[];
   sandboxedRoots: string[];
+  sandboxedSources: Array<{ path: string; source?: string; origin?: string; scope?: string }>;
   unsandboxedPaths: string[];
 }> {
   const manager = new DefaultPackageManager({ cwd, agentDir, settingsManager });
@@ -19,6 +20,7 @@ export async function resolveSessionPluginExtensionPaths(cwd: string, agentDir: 
   const config = readPiDeskConfigSync();
   const sandboxedPaths: string[] = [];
   const sandboxedRoots: string[] = [];
+  const sandboxedSources: Array<{ path: string; source?: string; origin?: string; scope?: string }> = [];
   const unsandboxedPaths: string[] = [];
   for (const entry of Array.isArray(resolved?.extensions) ? resolved.extensions : []) {
     if (entry?.enabled !== true || typeof entry.path !== "string") continue;
@@ -28,6 +30,12 @@ export async function resolveSessionPluginExtensionPaths(cwd: string, agentDir: 
       : standaloneExtensionSandboxKey(scope, entry.path);
     if (isPluginSandboxed(config, key)) {
       sandboxedPaths.push(entry.path);
+      sandboxedSources.push({
+        path: entry.path,
+        ...(typeof entry.metadata?.source === "string" ? { source: entry.metadata.source } : {}),
+        ...(typeof entry.metadata?.origin === "string" ? { origin: entry.metadata.origin } : {}),
+        ...(typeof entry.metadata?.scope === "string" ? { scope: entry.metadata.scope } : {}),
+      });
       const baseDir = typeof entry.metadata?.baseDir === "string" && isAbsolute(entry.metadata.baseDir)
         ? entry.metadata.baseDir
         : dirname(entry.path);
@@ -41,6 +49,7 @@ export async function resolveSessionPluginExtensionPaths(cwd: string, agentDir: 
   return {
     sandboxedPaths: uniqueSandboxedPaths,
     sandboxedRoots: [...new Set(sandboxedRoots)],
+    sandboxedSources: [...new Map(sandboxedSources.map((item) => [item.path, item])).values()],
     // If one physical entry is configured in more than one scope, the more
     // restrictive sandboxed classification wins; never load it in both hosts.
     unsandboxedPaths: [...new Set(unsandboxedPaths)].filter((path) => !sandboxedPathSet.has(path)),
