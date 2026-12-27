@@ -2145,13 +2145,14 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // Commit the row pair and every cursor/availability field affected by this page in one
       // reducer transition. The opposite edge is deliberately omitted so a directional page
       // cannot overwrite the cursor for the other side of the retained window.
+      const previousNewerBoundaryEntryId = newerBoundaryEntryIdRef.current;
+      const nextNewerBoundaryEntryId = pageContext.hasLater
+        ? newestRetainedEntryId(d.context.entryIds ?? []) ?? previousNewerBoundaryEntryId
+        : null;
       if (after) {
-        // Advance the visible boundary from the raw server page, not its deduplicated rows.
-        // The server may return rows already appended by the live stream; those rows still
-        // prove that the forward gap has been filled through that point.
-        newerBoundaryEntryIdRef.current = pageContext.hasLater
-          ? newestRetainedEntryId(d.context.entryIds ?? []) ?? newerBoundaryEntryIdRef.current
-          : null;
+        // Advance from the raw server page, not its deduplicated rows. Keep the previous boundary
+        // separately for insertion: a hidden raw cursor may not exist in the visible row array.
+        newerBoundaryEntryIdRef.current = nextNewerBoundaryEntryId;
       }
       const olderCursor = before
         ? pageContext.oldestEntryId
@@ -2195,7 +2196,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
             prev.context.messages,
             prev.context.entryIds ?? [],
             after,
-            newerBoundaryEntryIdRef.current,
+            previousNewerBoundaryEntryId,
           ),
           hasLater: pageContext.hasLater,
           newestEntryId: pageContext.newestEntryId ?? newestRetainedEntryId(pageContext.entryIds ?? []),
@@ -2215,9 +2216,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         branchToken: d.page.branchToken,
         ...(after ? {
           afterEntryId: after,
-          newerBoundaryEntryId: pageContext.hasLater
-            ? newestRetainedEntryId(d.context.entryIds ?? []) ?? newerBoundaryEntryIdRef.current
-            : null,
+          newerBoundaryEntryId: nextNewerBoundaryEntryId,
         } : {}),
       });
       // Direction-aware retention evicts from the opposite edge, keeping the rows the reader
