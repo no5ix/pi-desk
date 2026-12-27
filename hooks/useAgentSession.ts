@@ -1920,6 +1920,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         || d.page.hasMore !== (d.context.hasMore === true)
         || d.page.hasLater !== (d.context.hasLater === true)
         || (d.page.cursorFound !== true)
+        || !d.page.branchToken
+        || d.page.branchToken !== d.context.branchToken
+        || d.page.branchToken !== (d.page.leafId ?? "empty")
         || (isPage && historyBranchTokenRef.current !== null && d.page.branchToken !== historyBranchTokenRef.current)
       ) {
         throw new Error("The session history response did not match the requested page.");
