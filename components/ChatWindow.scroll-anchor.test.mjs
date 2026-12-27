@@ -51,8 +51,8 @@ test("an older page is prepended with the row the viewport stands on, recorded f
   assert.match(loader, /noProgress: noProgressRef\.current/, "the shared controller receives no-progress history for bounded backoff");
   assert.match(loader, /const settled = olderPageOutcome\(context, oldestId, \{ aborted: controller\.signal\.aborted \}\);/,
     "the settle is named, and its progress decides the latch");
-  assert.match(loader, /if \(!settled\.progress\) olderAskRef\.current = null;/,
-    "a page that did not move the cursor is askable again — by a scroll, the re-check, or a click");
+  assert.match(loader, /if \(!settled\.progress\) olderAskRef\.current = \{ token: oldestId, at: Date\.now\(\) \};/,
+    "a no-progress page remains retryable after the controller's bounded cooldown");
   assert.match(loader, /if \(!force && \(row\.bottom <= box\.top \|\| row\.top >= box\.bottom\)\) return;/,
     "the re-check asks only for a sentinel the reader can see, measured off the container");
   assert.match(source, /if \(!entries\[0\]\?\.isIntersecting\) return;\n\s*loadOlderPage\(\);/,
