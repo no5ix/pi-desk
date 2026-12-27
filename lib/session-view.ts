@@ -200,10 +200,15 @@ export function buildSessionViewPayload(
   }
 
   if (params.mode === "context") {
+    // Context reads may explicitly project a non-active leaf while the runtime manager keeps
+    // its own active pointer. The page identity must name the branch actually read, not that
+    // manager pointer, or the client correctly rejects every explicit branch-switch response.
+    const contextLeafId = params.leafId ?? leafId;
+    payload.leafId = contextLeafId;
     const notices = readSessionTranscriptNotices({
       entries,
       cwd: String(manager.getHeader()?.cwd ?? identity.cwd),
-      leafId: params.leafId ?? leafId,
+      leafId: contextLeafId,
       models,
     });
     // A request that names no leaf asks for the session's **current** leaf, exactly as the
@@ -213,7 +218,7 @@ export function buildSessionViewPayload(
     // `oldestEntryId: null, hasMore: false`, and the chat's page erased its loaded window
     // and its paging cursor with that empty answer.
     payload.noticesContext = attachTranscriptNotices(params.after
-      ? buildSessionContextAfter(entries as never, params.leafId ?? leafId, params.after, {
+      ? buildSessionContextAfter(entries as never, contextLeafId, params.after, {
         deferThinking: params.deferThinking,
         deferToolResultImages: params.deferMedia,
         tail: params.tail,
@@ -226,7 +231,7 @@ export function buildSessionViewPayload(
         deferToolResultImages: params.deferMedia,
         tail: params.tail,
         excludeLeaf: Boolean(params.before),
-        branchLeafId: params.leafId ?? leafId,
+        branchLeafId: contextLeafId,
         wholeTurns: params.wholeTurns,
         sessionId: identity.sessionId,
         payloadLimitBytes: resolveSessionPageToolResultBytes(process.env.PI_WEB_MAX_EVENT_PAYLOAD_BYTES),
