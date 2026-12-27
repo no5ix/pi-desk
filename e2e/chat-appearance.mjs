@@ -28,7 +28,11 @@ export async function checkChatAppearanceReset(page) {
     appliedWidth: document.documentElement.style.getPropertyValue("--chat-content-max-width"),
     appliedFontSize: document.documentElement.style.getPropertyValue("--chat-content-font-size"),
   })), { width: "820", fontSize: "14", appliedWidth: "820px", appliedFontSize: "14px" });
-  await page.reload({ waitUntil: "networkidle" });
+  // The chat page keeps long-lived SSE streams open (app-events, agent events, file
+  // watches), so "networkidle" is never true here — the same reason the harness
+  // navigates with domcontentloaded everywhere. Wait for what the assertions read.
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.locator(".app-shell").first().waitFor({ state: "visible", timeout: 90000 });
   const showSidebar = page.getByRole("button", { name: "Show sidebar", exact: true });
   if (await showSidebar.isVisible()) await showSidebar.click();
   await openGeneralSettings(page);
@@ -39,11 +43,24 @@ export async function checkChatAppearanceReset(page) {
 }
 
 export async function checkChatAppearance(page) {
+  const startViewport = page.viewportSize();
   await page.setViewportSize({ width: 2560, height: 1100 });
   await checkComposerGeometry(page, { cornerCapable: true });
   const textarea = page.locator(".chat-input-textarea");
   const openSettings = () => openGeneralSettings(page);
-  const closeSettings = () => page.keyboard.press("Escape");
+  // The dialog's exit is a timed pop (AppShell keeps it mounted for SETTINGS_EXIT_MS),
+  // so "closed" is the backdrop leaving the DOM, not the keypress returning. Counting
+  // the click's own frame, or moving on while a swallowed Escape left the modal up,
+  // blocks every later click on the Settings button behind the backdrop.
+  const settingsGone = () => page.waitForFunction(
+    () => !document.querySelector(".settings-dialog-backdrop"),
+    null,
+    { timeout: 15000 },
+  );
+  const closeSettings = async () => {
+    await page.keyboard.press("Escape");
+    await settingsGone();
+  };
   const width = page.getByRole("slider", { name: "Chat content width", exact: true });
   const fontSize = page.getByRole("slider", { name: "Chat font size", exact: true });
   const font = (locator) => locator.evaluate((el) => getComputedStyle(el).fontSize);
@@ -80,7 +97,9 @@ export async function checkChatAppearance(page) {
   await closeSettings();
   assert.equal(await textarea.inputValue(), draft);
   assert.ok(await fittedHeight() < narrowHeight, "Widening must shrink the existing draft");
-  await page.reload({ waitUntil: "networkidle" });
+  // networkidle never lands on a page with live streams; the font checks below read
+  // the rendered transcript, so wait for the transcript itself.
+  await page.reload({ waitUntil: "domcontentloaded" });
   await page.locator(".markdown-code-block pre").waitFor();
   assert.equal(await font(textarea), "18px");
   assert.equal(await font(page.locator(".markdown-user-message")), "18px");
@@ -120,5 +139,10 @@ export async function checkChatAppearance(page) {
   await fittedHeight();
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   await checkComposerGeometry(page, { cornerCapable: true });
+  // The language sweep and the mobile checks end at a phone's width. The checks that
+  // follow measure the shell at the viewport the harness set, and a 320px page hides
+  // the sidebar's controls off-canvas — the next check's Settings button is visible
+  // and stable, just unreachable. Leave the page where the caller left it.
+  if (startViewport) await page.setViewportSize(startViewport);
   console.log("PASS: chat appearance persistence, typography, draft resizing, and short settings panels");
 }

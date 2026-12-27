@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { settlePanelLayout } from "./file-panel.mjs";
 
 /**
  * The panel's editor gets a box with a width in it.
@@ -40,8 +41,35 @@ export async function checkEditorLayout(page, markdownFile) {
   }
 
   await panel.getByRole("button").and(panel.getByTitle(markdownFile.replaceAll("\\", "/"), { exact: true })).first().click();
+  // Same rule as the preview check: the tab's scrollIntoView moves the header's mode
+  // button with the panel; a mode click inside that window opens a menu the scroll
+  // closes (useAnchoredMenu `scrollMovesAnchor`).
+  await settlePanelLayout(page);
   const editorHost = panel.locator(".code-editor-monaco");
-  await panel.locator(".file-viewer-mode-button", { hasText: "Edit" }).click();
+  // The mode control is the header's one menu button — glyph and caret, no word
+  // painted (components/FileViewModeMenu.tsx), so it is addressed by its data-mode,
+  // not by a label. The tab opens before the file read lands, and while the viewer
+  // holds placeholder data it offers only Edit with no mode menu at all, so the menu
+  // is awaited before a mode is chosen. The web shell opens markdown in Preview; this
+  // check measures the editor, so Edit is selected explicitly.
+  const modeButton = panel.locator(".file-viewer-mode-menu[data-mode]");
+  await modeButton.waitFor({ state: "visible", timeout: 30000 });
+  if (await modeButton.getAttribute("data-mode") !== "edit") {
+    // Click and confirm: a panel scroll that carries the button away shuts an open
+    // menu a frame later (useAnchoredMenu `scrollMovesAnchor`), and the trigger opens,
+    // never closes, so a swallowed open is simply repeated.
+    for (let attempt = 0; attempt < 4; attempt++) {
+      if (await modeButton.getAttribute("aria-expanded").catch(() => null) === "true") break;
+      await modeButton.click();
+      await page.waitForTimeout(200);
+    }
+    const modeMenu = page.locator('[role="menu"][aria-label="File view mode"]');
+    await modeMenu.waitFor({ state: "visible" });
+    const editItem = modeMenu.locator(".app-popover-menu-item").filter({ hasText: /^Edit$/ });
+    await editItem.waitFor({ state: "visible" });
+    assert.equal(await editItem.count(), 1, "The file mode menu must offer Edit exactly once");
+    await editItem.click();
+  }
   await editorHost.waitFor({ state: "visible", timeout: 30000 });
   await page.waitForTimeout(600);
 
@@ -83,7 +111,10 @@ export async function checkEditorLayout(page, markdownFile) {
 
   // The text, in one piece. A 0-width layout puts every character on its own line, so
   // the file's own words have to read as words and the line count stays near the file's.
-  const view = await panel.locator(".monaco-editor .view-lines").evaluate((el) => el.innerText);
+  // Monaco's view layer paints its spaces as U+00A0, so a plain-space substring can
+  // never match the innerText. Normalise before reading the file's words out of it.
+  const view = (await panel.locator(".monaco-editor .view-lines").evaluate((el) => el.innerText))
+    .replaceAll("\u00a0", " ");
   const viewLines = view.split("\n").length;
   console.log(`${label}: view lines ${viewLines}`);
   assert.ok(view.includes("Layout notes"), `${label}: the file's words read as words:\n${view.slice(0, 160)}`);

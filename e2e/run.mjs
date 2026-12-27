@@ -96,6 +96,37 @@ const serverLog = createWriteStream(join(artifacts, "server.log"));
  * socket, never a deleted endpoint record: the harness owns exactly the runtime its
  * environment keys, and nothing else.
  */
+const nap = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+function runtimeIsRunning() {
+  const status = spawnSync(process.execPath,
+    [join(root, "bin/runtime.mjs"), "status", "--cwd", root, "--mode", mode === "dev" ? "dev" : "prod", "--json"],
+    { cwd: root, env: serverEnv, stdio: ["ignore", "pipe", "pipe"], timeout: 15_000 });
+  try {
+    return JSON.parse(status.stdout.toString()).running === true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * `stop` returns when the runtime answers `/shutdown` — the start of its shutdown
+ * sequence, not its exit. The process keeps flushing sessions, closing MCP children
+ * and unlinking its socket **inside the harness's temp agent dir** for a moment
+ * after; deleting the dir against those writes is the measured teardown crash
+ * (`ENOTEMPTY: Directory not empty` from `rmSync`, which buried the suite's real
+ * report under a loader stack). So wait for the socket to go quiet, then delete.
+ */
+function waitForRuntimeExit(deadlineMs = 20_000) {
+  const deadline = Date.now() + deadlineMs;
+  let running = runtimeIsRunning();
+  while (running && Date.now() < deadline) {
+    nap(250);
+    running = runtimeIsRunning();
+  }
+  appendFileSync(join(artifacts, "runtime.log"), `\n[wait-exit] runtime still running after ${deadlineMs}ms: ${String(running)}\n`);
+}
+
 function stopRuntime() {
   if (!runtimeStarted || !serverEnv) return;
   runtimeStarted = false;
@@ -104,6 +135,7 @@ function stopRuntime() {
     { cwd: root, env: serverEnv, stdio: ["ignore", "pipe", "pipe"], timeout: 30_000 });
   appendFileSync(join(artifacts, "runtime.log"),
     `\n[stop] status ${String(stop.status)}\n${stop.stdout?.toString() ?? ""}${stop.stderr?.toString() ?? ""}\n`);
+  waitForRuntimeExit();
 }
 const interrupt = () => {
   process.exitCode = 1;
@@ -359,7 +391,13 @@ try {
       // the fixture's relative stylesheet.
       if (/^Blocked script execution in '[^']*\/preview\.html\?type=serve[&']/.test(message)) return;
       if (message.startsWith("Failed to load resource") && event.location().url === `${base}/preview.css`) return;
-      errors.push(message);
+      // A restored shell tab probes its id before showing a shell, and a PTY that died
+      // between the reloads answers 404 by design - "the shell is gone, Restart?",
+      // never a silent replacement (components/TerminalPanel.tsx startRef). The probe's
+      // own 404 is that signal, not a page error.
+      if (message.startsWith("Failed to load resource") && new URL(event.location().url).pathname.match(/^\/api\/terminal\/[a-f0-9]{32}$/)) return;
+      if (message.startsWith("Failed to load resource")) errors.push(`${message} @ ${event.location().url}`);
+      else errors.push(message);
     });
     page.on("response", (response) => {
       if (response.url().startsWith(base) && response.status() >= 500) errors.push(`${response.status()} ${response.url()}`);
@@ -729,7 +767,9 @@ try {
   }
   stopRuntime();
   serverLog.end();
-  rmSync(agentDir, { recursive: true, force: true });
+  // The runtime's session flush and socket cleanup can land after its socket closes;
+  // retry so a straggling write cannot crash the teardown over the suite's real report.
+  rmSync(agentDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   process.off("SIGINT", interrupt);
   process.off("SIGTERM", interrupt);
 }

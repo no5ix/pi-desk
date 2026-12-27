@@ -12,6 +12,38 @@ export const filePanelFixture = `<!doctype html><html><head><link rel="styleshee
 // directory rather than rendered from a detached srcDoc.
 export const filePanelStylesheet = "#notes { outline: 3px solid rgb(1, 2, 3); }";
 
+/**
+ * Opening a file tab scrolls the panel so the tab is visible (the tab strip calls
+ * scrollIntoView and the scrollable `.right-panel-container` follows), and the file
+ * header's mode menu closes on a scroll that carries its button away
+ * (hooks/useAnchoredMenu `scrollMovesAnchor`). Clicking that button inside the scroll
+ * window opens a menu the panel takes away one frame later — the measured flake
+ * (mousedown on the trigger, menu mounted, `scroll:right-panel-container`, menu
+ * unmounted). Panels are measured and clicked only after their layout repeats across
+ * consecutive samples.
+ */
+export async function settlePanelLayout(page, { sampleMs = 100, stable = 4, maxMs = 5000 } = {}) {
+  let last = null;
+  let same = 0;
+  const deadline = Date.now() + maxMs;
+  while (Date.now() < deadline) {
+    const now = await page.evaluate(() => {
+      const parts = [];
+      for (const el of document.querySelectorAll("#file-panel, .right-panel-container")) {
+        const r = el.getBoundingClientRect();
+        parts.push(`${Math.round(r.y * 4)}|${Math.round(r.width * 4)}|${el.scrollTop}`);
+      }
+      const mode = document.querySelector("#file-panel .file-viewer-mode-menu[data-mode]");
+      if (mode) parts.push(`m${Math.round(mode.getBoundingClientRect().y * 4)}`);
+      return parts.join(";");
+    });
+    same = now === last ? same + 1 : 0;
+    last = now;
+    if (same >= stable) return;
+    await page.waitForTimeout(sampleMs);
+  }
+}
+
 export async function checkFilePanel(page, filePath) {
   const hideSidebar = page.getByRole("button", { name: "Hide sidebar", exact: true });
   if (await page.locator("#session-sidebar").evaluate((element) => element.classList.contains("sidebar-open"))) {
@@ -37,6 +69,7 @@ export async function checkFilePanel(page, filePath) {
   if (await showFileList.isVisible()) await showFileList.click();
   // The file tree normalizes Windows separators to forward slashes.
   await panel.getByRole("button").and(panel.getByTitle(filePath.replaceAll("\\", "/"), { exact: true })).click();
+  await settlePanelLayout(page);
   const iframe = panel.locator("iframe");
   // Desktop browsers intentionally open files in Edit mode. This check exercises
   // the HTML preview, so select it explicitly instead of relying on the shell's
@@ -49,7 +82,16 @@ export async function checkFilePanel(page, filePath) {
   await modeButton.waitFor({ state: "visible" });
   assert.equal(await modeButton.count(), 1, "The file view mode control must be unique");
   if (await modeButton.getAttribute("data-mode") !== "preview") {
-    await modeButton.click();
+    // The trigger opens, never closes, its list (FileViewModeMenu: "the press that
+    // shuts the list asks for nothing"), and a panel scroll that carries the button
+    // away shuts an open menu one frame after a good click (useAnchoredMenu
+    // `scrollMovesAnchor`; the preview's own load scrolls the panel). So click and
+    // confirm, and re-click a swallowed open — the gesture a user repeats.
+    for (let attempt = 0; attempt < 4; attempt++) {
+      if (await modeButton.getAttribute("aria-expanded").catch(() => null) === "true") break;
+      await modeButton.click();
+      await page.waitForTimeout(200);
+    }
     // The menu is portalled to document.body. Wait for the trigger's own state
     // first so a failure distinguishes a click/open-state problem from a menu
     // selector or visibility problem.
@@ -58,7 +100,7 @@ export async function checkFilePanel(page, filePath) {
       await page.waitForFunction(() => {
         const trigger = document.querySelector("#file-panel .file-viewer-mode-menu[data-mode]");
         return trigger?.getAttribute("aria-expanded") === "true";
-      }, { timeout: 5000 });
+      }, null, { timeout: 5000 });
     } catch (error) {
       const state = await page.evaluate(() => ({
         trigger: (() => {
@@ -134,6 +176,11 @@ export async function checkFilePanel(page, filePath) {
     for (let i = 0; i < 2; i++) {
       await openSessionInfo();
       await toggle.click();
+      // The dismissal is real (`rightPanelFullWidth` clears the top panel), but the
+      // card plays its pop-close curve and stays in the DOM while it fades
+      // (useShownWhileClosing). Counting it in the click's own frame races that curve;
+      // the check is that the menu is gone once the dismissal lands.
+      await page.waitForFunction(() => !document.querySelector(".session-info-popover"), null, { timeout: 5000 });
       assert.equal(await sessionPopover.count(), 0, "Full-width mode dismisses inert top-bar menus");
       assert.equal(await panel.getByRole("button", { name: "Restore panel width", exact: true }).getAttribute("aria-pressed"), "true");
       assert.equal(Math.round(await width()), page.viewportSize().width);

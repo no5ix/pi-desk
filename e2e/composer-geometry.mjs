@@ -51,12 +51,21 @@ export async function checkComposerGeometry(page, { cornerCapable = false } = {}
           const token = parseFloat(cardStyle.getPropertyValue('--composer-send-size'));
           const coarse = matchMedia('(pointer: coarse)').matches;
           // Buttons inside a popup (the phone's `+` menu, a strip above the row) are not in
-          // the row; the ones in flow are.
+          // the row; the ones in flow are. A button that is **itself** out of flow is out of
+          // the row too: the card's expand corner is a direct `position: absolute` child of
+          // the card (app/native-theme.css `.chat-composer > .chat-composer-expand`), a corner
+          // affordance that rides the card's top-right while the row's controls sit at its
+          // bottom — the walk from the parent upward never saw that position, and the
+          // one-line rule read the corner as a control 70px off Send's line.
+          const outOfFlow = (node) => {
+            const position = getComputedStyle(node).position;
+            return position === 'absolute' || position === 'fixed';
+          };
           const inPopup = (button) => {
+            if (outOfFlow(button)) return true;
             let node = button.parentElement;
             while (node && node !== el) {
-              const position = getComputedStyle(node).position;
-              if (position === 'absolute' || position === 'fixed') return true;
+              if (outOfFlow(node)) return true;
               node = node.parentElement;
             }
             return false;
@@ -102,6 +111,7 @@ export async function checkComposerGeometry(page, { cornerCapable = false } = {}
             rowSpread: centres.length ? Math.max(...centres) - Math.min(...centres) : 99,
             bottomSpread: bottoms.length ? Math.max(...bottoms) - Math.min(...bottoms) : 99,
             flowCount: inFlow.length,
+            flowInfo: inFlow.map((b) => `${b.tagName.toLowerCase()}.${String(b.className).split(" ")[0]}|${b.getAttribute("aria-label") || ""}|y${Math.round(rect(b).y)}|h${Math.round(rect(b).height)}`),
             corner: corner ? {
               rightGap: cardBox.right - rect(corner).right,
               topGap: rect(corner).top - cardBox.top,
@@ -125,7 +135,7 @@ export async function checkComposerGeometry(page, { cornerCapable = false } = {}
         });
         // One row, on every tier: the controls share one line, and the prompt rides it.
         assert.ok(layout.flowCount >= 2, `The row holds the \`+\` and Send at ${size}px: ${layout.flowCount}`);
-        assert.ok(layout.rowSpread <= 2, `Every control in the row shares one line at ${size}px: spread ${layout.rowSpread}`);
+        assert.ok(layout.rowSpread <= 2, `Every control in the row shares one line at ${size}px: spread ${layout.rowSpread} [${(layout.flowInfo || []).join(" ; ")}] draft=${JSON.stringify(draft).slice(0, 20)}`);
         assert.ok(layout.bottomSpread <= 2, `The row's controls sit on one bottom edge at ${size}px: ${layout.bottomSpread}`);
         // The stacked shape is the source of truth, not the box height: a prompt that
         // wraps at the row's recorded width stacks the card even when the stacked
@@ -245,7 +255,14 @@ export async function checkComposerGeometry(page, { cornerCapable = false } = {}
           };
         });
         const matchMediaCoarse = await page.evaluate(() => matchMedia('(pointer: coarse)').matches);
-        const hasCornerLine = cornerCapable && draft.split('\n').length > 3;
+        // The corner's own thresholds, components/ChatInput.tsx `composerCornerMinLines`:
+        // the line **past one** raises it under a pointer, past two under a finger. The
+        // harness drafts include a three-line prompt, which is on the corner's side of
+        // the pointer rule; the old `> 3` here was a threshold the app has not had since
+        // the corner's device split (COMPOSER_CORNER_MIN_LINES = 1 / _MOBILE = 2), and it
+        // failed on every mouse tier's three-line draft.
+        const cornerMinLines = matchMediaCoarse ? 2 : 1;
+        const hasCornerLine = cornerCapable && draft.split('\n').length > cornerMinLines;
         if (hasCornerLine) {
           assert.ok(cornerChrome.present, `A prompt past three lines raises the corner at ${size}px`);
           assert.ok(Math.abs(cornerChrome.rightGap - cornerChrome.topGap) < 1,
@@ -340,6 +357,17 @@ export async function checkComposerGeometry(page, { cornerCapable = false } = {}
     await card.evaluate((el, size) => size ? el.style.setProperty('--chat-content-font-size', size) : el.style.removeProperty('--chat-content-font-size'), previousSize);
     for (const draft of ["Short draft", "First line\nSecond line\nThird line\nFourth line", "A long draft that wraps naturally. ".repeat(80), "Short again"]) {
       await input.fill(draft);
+      // The card animates its height px -> px around every shape change, so two frames
+      // are not the settled box: measured mid-shrink, the one-line "Short again" card
+      // is a few pixels above the resting height and the shrink-back rule fires on the
+      // animation, not the layout. Let the card's animations land (bounded: a live
+      // breathing disc never finishes) before measuring.
+      await page.evaluate(async () => {
+        const card = document.querySelector(".chat-composer");
+        if (!card) return;
+        const settled = Promise.all(card.getAnimations({ subtree: true }).map((a) => a.finished.catch(() => {})));
+        await Promise.race([settled, new Promise((resolve) => setTimeout(resolve, 1500))]);
+      });
       await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       const geometry = await page.locator(".chat-composer").evaluate((card) => {
         const button = card.querySelector(".composer-send-button");
@@ -362,7 +390,7 @@ export async function checkComposerGeometry(page, { cornerCapable = false } = {}
     }
     assert.ok(heights[1] > heights[0], "Newlines must grow the input card");
     assert.ok(heights[2] >= heights[1], "Wrapped text must preserve the geometry through the height limit");
-    assert.ok(Math.abs(heights[3] - heights[0]) < 0.5, "Removing newlines must shrink the card back");
+    assert.ok(Math.abs(heights[3] - heights[0]) < 0.5, `Removing newlines must shrink the card back: ${heights.map((h) => h.toFixed(1)).join(" | ")}`);
 
     // The project a new session picks, and the branch of it, are not in the card: they are
     // the row under it. A card that carries a chip is a card with a second band of chrome,
