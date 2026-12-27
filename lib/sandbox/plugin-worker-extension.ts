@@ -452,6 +452,7 @@ export function createPluginWorkerProxyExtension(options: {
     registerWorkerRegistrations(loaded);
     const subscribedEvents = new Set<string>(loaded?.events ?? []);
     let preplayedSessionStart = false;
+    let preplayedSessionStartResponse: any;
     if (options.prepareSessionStart && subscribedEvents.has("session_start")) {
       // Subagent tool allowlists are resolved immediately after ResourceLoader setup. Some
       // plugins (including Context Mode) only register their agent-facing tools from
@@ -479,11 +480,11 @@ export function createPluginWorkerProxyExtension(options: {
       // This is still extension loading: registrations become part of the proxy extension
       // before the ResourceLoader returns it, so later profile selectors see the real tools.
       registerWorkerRegistrations(response?.registrations);
-      unwrapWorkerEnvelope(response, pi, bootstrapContext);
+      preplayedSessionStartResponse = response;
       preplayedSessionStart = true;
     }
     let preplayedBeforeAgentStart = false;
-    let preplayedBeforeAgentStartResult: unknown;
+    let preplayedBeforeAgentStartResponse: any;
     if (options.prepareBeforeAgentStart && subscribedEvents.has("before_agent_start")) {
       // Some extensions register their tools from before_agent_start rather than at load
       // or session_start. This is the child's first real turn, so run that hook now with
@@ -508,8 +509,7 @@ export function createPluginWorkerProxyExtension(options: {
         onHostRequest: (request: any) => handleWorkerHostRequest(request, bootstrapContext, pi, handlePluginAction),
       });
       registerWorkerRegistrations(response?.registrations);
-      const results = unwrapWorkerEnvelope(response, pi, bootstrapContext);
-      preplayedBeforeAgentStartResult = mergeEventResults("before_agent_start", Array.isArray(results) ? results : []);
+      preplayedBeforeAgentStartResponse = response;
       preplayedBeforeAgentStart = true;
     }
     for (const event of FORWARDED_EVENTS) {
@@ -518,12 +518,16 @@ export function createPluginWorkerProxyExtension(options: {
         if (event === "session_start" && preplayedSessionStart) {
           preplayedSessionStart = false;
           latestContext = ctx;
-          return;
+          const results = unwrapWorkerEnvelope(preplayedSessionStartResponse, pi, ctx);
+          preplayedSessionStartResponse = undefined;
+          return mergeEventResults("session_start", Array.isArray(results) ? results : []);
         }
         if (event === "before_agent_start" && preplayedBeforeAgentStart) {
           preplayedBeforeAgentStart = false;
           latestContext = ctx;
-          return preplayedBeforeAgentStartResult;
+          const results = unwrapWorkerEnvelope(preplayedBeforeAgentStartResponse, pi, ctx);
+          preplayedBeforeAgentStartResponse = undefined;
+          return mergeEventResults("before_agent_start", Array.isArray(results) ? results : []);
         }
         latestContext = ctx;
         await ensureWorkerReady(event !== "session_start");
