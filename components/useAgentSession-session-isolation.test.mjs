@@ -59,8 +59,8 @@ test("the history pair the view cache stores is written together, never apart", 
   const flagsUses = source.match(/\.\.\.cachedHistoryFlags\([^)]*\),/g) ?? [];
   assert.ok(flagsUses.length >= 3, `every write of the pair goes through the pairing (${flagsUses.length} sites)`);
   // The sliding window claims "older exists" and moves the cursor as one fact.
-  assert.match(source, /setHasEarlierMessages\(Boolean\(nextCursor \?\? historyCursorRef\.current\)\);/,
-    "the eviction path never claims older history without a cursor to fetch it with");
+  assert.match(source, /type: "page",[\s\S]*?olderCursor: nextCursor \?\? historyCursorRef\.current,[\s\S]*?hasOlder: Boolean\(nextCursor \?\? historyCursorRef\.current\)/,
+    "the retained rows and the cursor that addresses their older edge are committed together");
 });
 
 test("a kept window's snapshot stores the window's own history pair, never the fresh tail's", async () => {
