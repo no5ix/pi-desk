@@ -2141,8 +2141,11 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // reducer transition. The opposite edge is deliberately omitted so a directional page
       // cannot overwrite the cursor for the other side of the retained window.
       if (after) {
+        // Advance the visible boundary from the raw server page, not its deduplicated rows.
+        // The server may return rows already appended by the live stream; those rows still
+        // prove that the forward gap has been filled through that point.
         newerBoundaryEntryIdRef.current = pageContext.hasLater
-          ? newestRetainedEntryId(pageContext.entryIds ?? []) ?? newerBoundaryEntryIdRef.current
+          ? newestRetainedEntryId(d.context.entryIds ?? []) ?? newerBoundaryEntryIdRef.current
           : null;
       }
       const olderCursor = before
@@ -2182,8 +2185,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         } : after ? {
           ...prev.context,
           ...insertNewerHistoryPageRows(
-            committedPage.messages,
-            committedPage.entryIds,
+            d.context.messages,
+            d.context.entryIds ?? [],
             prev.context.messages,
             prev.context.entryIds ?? [],
             after,
@@ -2205,7 +2208,12 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         newerCursor,
         hasNewer,
         branchToken: d.page.branchToken,
-        ...(after ? { afterEntryId: after } : {}),
+        ...(after ? {
+          afterEntryId: after,
+          newerBoundaryEntryId: pageContext.hasLater
+            ? newestRetainedEntryId(d.context.entryIds ?? []) ?? newerBoundaryEntryIdRef.current
+            : null,
+        } : {}),
       });
       // Direction-aware retention evicts from the opposite edge, keeping the rows the reader
       // just requested. The payload travels with the count so the byte budget can decide how
