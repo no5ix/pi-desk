@@ -78,6 +78,7 @@ import {
   createHistoryPageLock,
   olderPageOutcome,
   planOlderAsk,
+  planNewerAsk,
   historyPageRetryDelay,
   type HistoryPageLock,
 } from "@/lib/history-page-control";
@@ -1478,11 +1479,19 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
   const loadNewerPage = useCallback(async () => {
     const sid = session?.id ?? sessionIdRef.current;
     const askedCursor = historyAfterCursor ?? newestRetainedEntryId(entryIds);
-    if (!sid || !hasLaterMessages || !askedCursor || loadingNewer || sessionBusy || Date.now() < newerRetryUntilRef.current) return;
+    const now = Date.now();
+    const lock = historyPageLockRef.current;
+    const decision = planNewerAsk({
+      hasLaterMessages,
+      cursor: askedCursor,
+      loading: loadingNewer || sessionBusy || Boolean(lock?.isBusy({ now })),
+      now,
+      retryUntil: newerRetryUntilRef.current,
+    });
+    if (!sid || decision.action !== "fetch") return;
     // Older and newer requests share one paging right: their state merges into the same
     // bounded window, so concurrent opposite-edge updates could otherwise race retention.
-    const lock = historyPageLockRef.current;
-    const owner = lock?.claim(sid);
+    const owner = lock?.claim(sid, { now });
     if (!owner) return;
     setLoadingOlder(false);
     const startedAt = Date.now();
