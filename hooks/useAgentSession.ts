@@ -1591,6 +1591,14 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // that row is retained and the abandoned tail is replaced.
       const nextBranchToken = d.context.branchToken ?? d.leafId ?? "empty";
       const branchChanged = messagesRef.current.length > 0 && historyBranchTokenRef.current !== nextBranchToken;
+      // A non-navigation refresh can discover that another client or a hidden transcript entry
+      // moved the active leaf. Retire both page and replacement context reads before tagging the
+      // retained rows with the new branch; otherwise an older in-flight response can be accepted
+      // against the new token and briefly mix two branch windows.
+      if (branchChanged && !options?.rebranch) {
+        contextPageIdRef.current += 1;
+        contextLoadIdRef.current += 1;
+      }
       historyBranchTokenRef.current = nextBranchToken;
       dispatchHistoryRows({
         type: "page", direction: "replace",
