@@ -22,8 +22,8 @@
  * what an ask should do, `canRenderOlderSentinel` refuses the state where the affordance is
  * visible and inert, `olderPageOutcome` names what a settled page did (and therefore whether
  * the reader's next ask has to be a real request), and `createOlderPageLock` is a paging right
- * with an owner and an age, so a reader's click can take the row back from a request that
- * stopped answering.
+ * with an owner and an age, so an automatic re-check can recover a request that stopped
+ * answering without allowing its straggler to release the new owner's right.
  */
 
 import { MAX_NAVIGATED_LOADED_MESSAGES, OLDER_PAGE_RETRY_MS } from "./chat-lazy-load.ts";
@@ -163,8 +163,8 @@ export type OlderAskDecision =
  * reveal that is a no-op must fall through to the page the server would answer — that fall
  * through is the whole reason this function exists.
  *
- * A cursor of `null` is "done", not a silent return: the caller keeps the row for a click and
- * never claims a request.
+ * A cursor of `null` is "done", not a silent return: the caller refuses to render a sentinel
+ * that cannot issue a request.
  */
 export function planOlderAsk(state: OlderAskState): OlderAskDecision {
   const cap = state.windowCap ?? MAX_NAVIGATED_LOADED_MESSAGES;
