@@ -317,6 +317,24 @@ export function planLoadedWindowMerge(
 }
 
 /**
+ * A full-session read can finish with the leaf it started on after a persisted live message has
+ * already advanced the active leaf. Treat that response as a lagging snapshot only when the
+ * request began on the returned leaf and the retained rows prove a contiguous live suffix.
+ * A request that began on another leaf is a real branch change, not a stale-read race.
+ */
+export function isLaggingLiveBranchRead(input: {
+  requestBranchToken: string | null;
+  currentBranchToken: string | null;
+  responseBranchToken: string;
+  loadedIds: string[];
+  freshIds: string[];
+}): boolean {
+  return input.requestBranchToken === input.responseBranchToken
+    && input.currentBranchToken !== input.responseBranchToken
+    && liveTailAheadOfRead(input.loadedIds, input.freshIds);
+}
+
+/**
  * True when the window on screen is **ahead** of the freshly read one, so applying the read
  * would erase live rows the file has not reached.
  *
