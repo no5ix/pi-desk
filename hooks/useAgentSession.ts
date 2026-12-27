@@ -986,7 +986,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   hasEarlierMessagesRef.current = hasEarlierMessages;
   historyAfterCursorRef.current = historyAfterCursor;
   hasLaterMessagesRef.current = hasLaterMessages;
-  historyBranchTokenRef.current = activeLeafId ?? "empty";
 
   /**
    * The history pair as the view cache and the freshness check store it, written together and
@@ -1273,6 +1272,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     setError(null);
     setActiveLeafId(null);
     activeLeafIdRef.current = null;
+    historyBranchTokenRef.current = null;
     dispatchHistoryRows({ type: "replace", messages: [], entryIds: [] });
     setActiveToolResults(new Map());
     resetLiveEntryIds();
@@ -1572,6 +1572,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         : d);
       setActiveLeafId(d.leafId);
       activeLeafIdRef.current = d.leafId;
+      historyBranchTokenRef.current = d.context.branchToken ?? d.leafId ?? "empty";
       // The window on screen — the kept one or the fresh one — is this session's, so
       // this session is what its rows read deferred content from.
       setHistorySessionId(sid);
@@ -1838,13 +1839,13 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         d.page?.sessionId !== sid
         || d.page.before !== (before ?? null)
         || d.page.after !== (after ?? null)
-        || (d.page.leafId !== leafId)
+        || (leafId !== null && d.page.leafId !== leafId)
         || d.page.cursor !== (d.context.oldestEntryId ?? null)
         || d.page.nextCursor !== (d.context.newestEntryId ?? null)
         || d.page.hasMore !== (d.context.hasMore === true)
         || d.page.hasLater !== (d.context.hasLater === true)
         || (d.page.cursorFound !== true)
-        || (isPage && leafId !== null && d.page.branchToken !== historyBranchTokenRef.current)
+        || (isPage && historyBranchTokenRef.current !== null && d.page.branchToken !== historyBranchTokenRef.current)
       ) {
         throw new Error("The session history response did not match the requested page.");
       }
@@ -1853,6 +1854,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         if (isPage) historyWindowDirectionRef.current = "newer";
         return false;
       }
+      // The server resolves a null leaf to the active branch. Keep its opaque branch token
+      // independently of the UI leaf selector (null means "follow the active leaf").
+      if (!isPage) historyBranchTokenRef.current = d.page.branchToken;
       // A "before" request prepends history; it is not a new tail message.
       // Keep the message-length layout effect from pulling the reader back to
       // the bottom before the browser delivers its pending scroll event.
@@ -3842,7 +3846,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     if (!sid) return;
     // A branch switch invalidates both page directions. Clear the old branch window before
     // starting the replacement read so a shared ancestor cursor cannot mix sibling rows.
-    historyBranchTokenRef.current = leafId ?? "empty";
+    historyBranchTokenRef.current = null;
     historyWindowDirectionRef.current = "newer";
     contextPageIdRef.current += 1;
     historyCursorRef.current = null;
