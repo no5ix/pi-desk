@@ -41,7 +41,8 @@ export async function checkFilePanel(page, filePath) {
   // Desktop browsers intentionally open files in Edit mode. This check exercises
   // the HTML preview, so select it explicitly instead of relying on the shell's
   // host-dependent default (web/touch opens Preview; desktop opens Edit).
-  const modeButton = panel.locator(".file-viewer-mode-button");
+  const modeButton = panel.locator(".file-viewer-mode-menu[data-mode]");
+  assert.equal(await modeButton.count(), 1, "The file view mode control must be unique");
   if (await modeButton.getAttribute("data-mode") !== "preview") {
     await modeButton.click();
     // The mode menu is portalled to the document, outside #file-panel.
