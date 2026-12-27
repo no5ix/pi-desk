@@ -112,6 +112,13 @@ test("the SessionData mirror re-deduplicates page rows at functional-update comm
   );
 });
 
+test("a live-window refresh preserves the visible forward boundary", () => {
+  assert.match(
+    hook,
+    /newerCursor: historyAfterCursorRef\.current, hasNewer: hasLaterMessagesRef\.current,\s*newerBoundaryEntryId: hasLaterMessagesRef\.current \? newerBoundaryEntryIdRef\.current : null/,
+    "a refresh that keeps the paged window must not move its forward boundary to the live suffix");
+});
+
 test("live appends do not advance a cursor while the retained window has a forward gap", () => {
   assert.match(
     hook,
