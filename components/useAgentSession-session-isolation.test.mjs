@@ -56,40 +56,34 @@ test("the history pair the view cache stores is written together, never apart", 
   // window, so the dead row came back on every visit.
   const source = (await readFile(sourceUrl, "utf8")).replace(/\r\n/g, "\n");
   assert.match(source, /const cachedHistoryFlags = useCallback\(\(branchToken = historyBranchTokenRef\.current \?\? activeLeafIdRef\.current \?\? "empty"\) => \{[\s\S]*?return \{[\s\S]*?hasLater: hasLaterMessagesRef\.current && Boolean\(newestEntryId\),[\s\S]*?branchToken,\n    \};\n  \}, \[\]\);/);
-  const flagsUses = source.match(/\.\.\.cachedHistoryFlags\([^)]*\),/g) ?? [];
-  assert.ok(flagsUses.length >= 3, `every write of the pair goes through the pairing (${flagsUses.length} sites)`);
-  // The sliding window claims "older exists" and moves the cursor as one fact.
-  assert.match(source, /const retainedOlderCursor(?:: string \| null)? =\s*direction === "newer"\s*\? nextCursor \?\? historyCursorRef\.current/);
-  assert.match(source, /const retainedHasOlder = direction === "newer" \? Boolean\(retainedOlderCursor\)/);
-  assert.match(source, /type: "page",[\s\S]*?olderCursor: retainedOlderCursor,[\s\S]*?hasOlder: retainedHasOlder/,
-    "the retained rows and the cursor that addresses their older edge are committed together");
+  const merge = functionSlice(source, "const windowMerge = planLoadedWindowMerge", "if (revisionUnchanged) {");
+  assert.match(merge, /const mergedWindowFlags = windowMerge && mergedWindowEntryIds/);
+  assert.match(merge, /oldestEntryId: historyCursorRef\.current/);
+  assert.match(merge, /newestEntryId: d\.context\.newestEntryId \?\? newestRetainedEntryId\(mergedWindowEntryIds\)/);
+  assert.match(merge, /const persistedHistoryFlags = keepLiveWindow\s*\?\s*cachedHistoryFlags\(d\.context\.branchToken\)/);
+  assert.match(merge, /messages: persistedMessages,[\s\S]*?entryIds: persistedEntryIds,[\s\S]*?\.\.\.persistedHistoryFlags/);
+  assert.match(merge, /type: "page",[\s\S]*?olderCursor: persistedHistoryFlags\.oldestEntryId,[\s\S]*?hasOlder: persistedHistoryFlags\.hasMore,[\s\S]*?newerCursor: persistedHistoryFlags\.newestEntryId,[\s\S]*?hasNewer: persistedHistoryFlags\.hasLater/,
+    "the retained rows and both cursor edges are committed in one reducer transition");
 });
 
-test("a kept window's snapshot stores the window's own history pair, never the fresh tail's", async () => {
-  // A read that keeps the reader's window (an unchanged revision, or a live tail the file has
-  // not reached yet) stores `messagesRef.current` — the wide window the reader paged in — but
-  // `d.context` is only the fresh tail. Writing the tail's entry ids and history pair beside
-  // the wide window restored, on the next visit, a cursor naming a row already loaded: every
-  // scroll-up fetched the page above that row and prepended rows the window already held,
-  // growing the rendered window on duplicates until it hit the cap and the sentinel vanished
-  // with older history still unfetched. A reload dropped the in-memory snapshot, which is why
-  // it was the only thing that fixed it.
+test("a retained or merged window's snapshot stores its own history pair, never the fresh tail's", async () => {
+  // A freshness keep or shared-prefix merge can retain more rows than the fresh server tail.
+  // The cache must store the exact persisted row pair and its matching cursor pair, not the
+  // fresh tail's ids beside the wider window.
   const source = (await readFile(sourceUrl, "utf8")).replace(/\r\n/g, "\n");
   const write = functionSlice(source,
     'if (d.treeFormat === "summary" && d.snapshotRevision) {',
     "if (d.wrapperRebuilt) {");
-  assert.match(write, /const keptWindow = keepLiveWindow;/,
-    "the summary write asks whether this read kept the reader's window");
-  assert.match(write, /messages: keptWindow \? messagesRef\.current : d\.context\.messages,/,
-    "a kept window stores the window the reader is looking at");
-  assert.match(write, /entryIds: keptWindow \? entryIdsRef\.current : \(d\.context\.entryIds \?\? \[\]\),/,
-    "and its entry ids, parallel to those messages");
-  assert.match(write, /\.\.\.\(keptWindow\n\s*\?\s*cachedHistoryFlags\(d\.context\.branchToken\)/,
-    "and its history pair, written together through the pairing");
-  assert.doesNotMatch(write, /messages: persistedMessages,/,
-    "the fresh tail's pair must never ride beside the reader's window");
-  assert.doesNotMatch(write, /loadedEntryIds: d\.context\.entryIds/,
+  assert.match(write, /messages: persistedMessages,/,
+    "the snapshot stores the exact retained or merged row window");
+  assert.match(write, /entryIds: persistedEntryIds,/,
+    "its entry ids are parallel to the stored messages");
+  assert.match(write, /\.\.\.persistedHistoryFlags,/,
+    "its cursor pair comes from the same retained window");
+  assert.match(write, /loadedEntryIds: persistedEntryIds/,
     "the loaded-entry list names the stored window, not the fresh tail");
+  assert.doesNotMatch(write, /messages: d\.context\.messages,/,
+    "the fresh tail must not be cached beside the wider retained window");
 });
 
 test("the published history cursor names a row the window holds, never the fetch watermark", async () => {
