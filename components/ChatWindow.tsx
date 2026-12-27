@@ -1199,31 +1199,31 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
 
   useEffect(() => {
     if (!searchTarget || loading) return;
-    const controller = new AbortController();
+    let searchLease: ReturnType<HistoryPageLock["begin"]> = null;
     const locate = async () => {
       const history = searchHistoryRef.current;
       let found = history.entryIds.includes(searchTarget.entryId);
       if (!found && !sessionBusy && history.hasEarlierMessages && history.historyCursor) {
         const lock = historyPageLockRef.current;
-        const token = lock?.claim(searchTarget.sessionId, { force: true, now: Date.now() }) ?? null;
+        searchLease = lock?.begin(searchTarget.sessionId, { force: true, now: Date.now() }) ?? null;
         // Claimed and released in a `finally`, and the read is bounded: this await used to be a
         // bare fetch with no deadline, so a page queued behind the conversation's SSE streams
         // never returned and never gave the paging right back — every later scroll-up on the
         // sentinel then met a busy check for the rest of the open conversation.
         try {
-          if (token) {
+          if (searchLease) {
             const container = scrollContainerRef.current;
             if (container) prevScrollDistanceRef.current = captureScrollDistance(container.scrollHeight, container.scrollTop);
             // ponytail: one extra page of 200 entries; deeper or other-branch hits just open the session.
-            const context = await loadContext(searchTarget.sessionId, activeLeafId, history.historyCursor, { tail: 200, signal: controller.signal });
+            const context = await loadContext(searchTarget.sessionId, activeLeafId, history.historyCursor, { tail: 200, signal: searchLease.signal });
             found = Boolean(context && context.entryIds.includes(searchTarget.entryId));
           }
         } finally {
-          lock?.release(token);
+          if (searchLease && lock?.owner() === searchLease.owner) lock.finish(searchLease.owner);
           setOlderSettleSeq((seq) => seq + 1);
         }
       }
-      if (controller.signal.aborted) return;
+      if (searchLease?.signal.aborted) return;
       if (found) {
         prevScrollDistanceRef.current = null;
         growVisibleCount((searchHistoryRef.current.entryIds.length + 200) * 2);
@@ -1233,7 +1233,11 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
       }
     };
     void locate();
-    return () => controller.abort();
+    return () => {
+      if (searchLease && historyPageLockRef.current?.owner() === searchLease.owner) {
+        historyPageLockRef.current.invalidate();
+      }
+    };
   }, [searchTarget, loading, activeLeafId, sessionBusy, loadContext, onSearchTargetHandled, scrollContainerRef, growVisibleCount]);
 
   useLayoutEffect(() => {
