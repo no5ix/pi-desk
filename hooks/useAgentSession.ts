@@ -1332,10 +1332,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     // The rows are gone with the identity, so their owner is gone too: an owner kept
     // from the last conversation would outlive the rows it described.
     setHistorySessionId(isNew ? null : existingSessionId ?? null);
-    setHistoryCursor(null);
-    setHasEarlierMessages(false);
-    setHistoryAfterCursor(null);
-    setHasLaterMessages(false);
     historyWindowDirectionRef.current = "newer";
     pendingStreamingResetRef.current = true;
     setAgentRunning(false);
