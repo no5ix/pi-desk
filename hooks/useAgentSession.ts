@@ -1977,7 +1977,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       setHistorySessionId(sid);
       return pageContext;
     } catch (e) {
-      if (isCurrent()) console.error("Failed to load context:", e);
+      if (isCurrent()) {
+        if (isPage) historyWindowDirectionRef.current = "newer";
+        console.error("Failed to load context:", e);
+      }
     }
   }, [resetLiveEntryIds]);
 
