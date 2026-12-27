@@ -33,6 +33,7 @@ import { mayReadProjectConfigNow } from "./project-trust";
 import { cancellableDelay } from "./cancellable-delay";
 import { errorMessage } from "./errors.ts";
 import { isRecord } from "./is-record.ts";
+import { globalMcpConfigPath } from "./mcp-config-read.ts";
 
 export { canonicalJson };
 
@@ -894,6 +895,11 @@ class HostInstance {
     const projectReadable = this.options.mayReadProjectConfig(ctx.cwd);
     let loaded: ReturnType<McpHostOptions["internals"]["loadMcpConfig"]> | undefined;
     try {
+      // Pi CLI may have added a server directly to ~/.pi/agent/mcp.json since
+      // pi-desk last projected its canonical config. Import those additions
+      // before the SDK reads the file, so every session (including subagents)
+      // sees the same global MCP registry rather than a stale projection.
+      globalMcpConfigPath(this.options.agentDir);
       loaded = this.options.internals.loadMcpConfig({
         // The runtime is unsandboxed: the SDK reads the real agent-dir mcp.json.
         agentDir: this.options.agentDir,
