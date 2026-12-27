@@ -113,8 +113,8 @@ test("trimming the rendered window also trims the retained data snapshot", () =>
   assert.match(trim, /dispatchHistoryRows\(\{[\s\S]*?type: "page",[\s\S]*?direction: "replace",[\s\S]*?messages: nextMessages,[\s\S]*?entryIds: nextEntryIds,/);
   assert.match(trim, /setData\(\(previous\) => previous \? \{[\s\S]*?messages: nextMessages,[\s\S]*?entryIds: nextEntryIds,/,
     "the duplicate context snapshot cannot retain pages evicted from the visible window");
-  assert.match(trim, /const retainedOlderCursor(?:: string \| null)? = direction === "newer" \? nextCursor \?\? historyCursorRef\.current/);
-  assert.match(trim, /const retainedNewerCursor(?:: string \| null)? = direction === "older" \? nextCursor \?\? historyAfterCursorRef\.current/);
+  assert.match(trim, /const retainedOlderCursor(?:: string \| null)? =\s*direction === "newer"\s*\? nextCursor \?\? historyCursorRef\.current/);
+  assert.match(trim, /const retainedNewerCursor(?:: string \| null)? =\s*direction === "older"\s*\? nextCursor \?\? historyAfterCursorRef\.current/);
   assert.match(trim, /oldestEntryId: direction === "newer" \? retainedOlderCursor/);
   assert.match(trim, /newestEntryId: direction === "older" \? retainedNewerCursor/);
 });
