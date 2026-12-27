@@ -57,6 +57,17 @@ function sessionContext(ctx: any, pi?: ExtensionAPI): Record<string, unknown> {
       entries = JSON.parse(JSON.stringify(bounded));
     }
   } catch { /* a plugin receives an empty context snapshot rather than breaking the parent turn */ }
+  let branchEntries: unknown[] = entries;
+  try {
+    const currentBranch = ctx?.sessionManager?.getBranch?.();
+    if (Array.isArray(currentBranch)) {
+      const bounded = currentBranch.slice(-300);
+      while (bounded.length && Buffer.byteLength(JSON.stringify(bounded)) > 3 * 1024 * 1024) {
+        bounded.splice(0, Math.max(1, Math.floor(bounded.length / 4)));
+      }
+      branchEntries = JSON.parse(JSON.stringify(bounded));
+    }
+  } catch { /* fall back to the bounded entry snapshot */ }
   const safeSnapshot = (value: unknown, maxBytes = 2 * 1024 * 1024): any => {
     try {
       const encoded = JSON.stringify(value ?? null);
@@ -86,6 +97,7 @@ function sessionContext(ctx: any, pi?: ExtensionAPI): Record<string, unknown> {
     sessionId: ctx?.sessionManager?.getSessionId?.(),
     leafId: ctx?.sessionManager?.getLeafId?.(),
     sessionEntries: entries,
+    sessionBranch: branchEntries,
     activeTools: (() => { try { return pi?.getActiveTools?.() ?? []; } catch { return []; } })(),
     allTools: (() => { try { return (pi?.getAllTools?.() ?? []).map((tool: any) => tool.name).filter((name: unknown) => typeof name === "string"); } catch { return []; } })(),
     commandNames: (() => { try { return (((pi as any)?.getCommands?.() ?? []) as Array<{ name: string }>).map((command) => command.name); } catch { return []; } })(),
