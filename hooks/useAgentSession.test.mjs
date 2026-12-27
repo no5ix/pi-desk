@@ -571,7 +571,7 @@ test("a page the reader scrolled up for is rendered in the commit that prepends 
   assert.ok(pageCommitStart >= 0 && pageCommitEnd > pageCommitStart, "directional page commit is present");
   assert.match(pageCommit, /direction: before \? "older" : after \? "newer" : "replace"/);
   assert.match(pageCommit, /messages: pageContext\.messages,[\s\S]*?entryIds: pageContext\.entryIds \?\? \[\]/);
-  assert.match(prepend, /const pageBytes = pageContext\.messages\.reduce\(\(sum, message\) => sum \+ estimatePayloadBytes\.current\(message\), 0\);/,
+  assert.match(pageCommit, /const pageBytes = pageContext\.messages\.reduce\(\(sum, message\) => sum \+ estimatePayloadBytes\.current\(message\), 0\);/,
     "the page's payload travels with its row count, because the byte budget's floor is the rendered window");
   assert.match(prepend, /options\?\.onLanded\?\.\(pageContext\.messages\.length, pageBytes\);/,
     "onLanded is called in the same batch as the prepend, not from a later promise");
