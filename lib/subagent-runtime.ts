@@ -42,7 +42,7 @@ import { appendSubagentInputFiles, loadSubagentInputFiles, subagentInputLimits }
 import { projectTrustReloadOptions } from "./project-trust";
 import { createSubagentCodemodeExtension, createSubagentMcpExtensions } from "./builtin-extensions";
 import { createProjectCommandBashExtension } from "./project-command-env";
-import { createSessionSandboxToolDefinitions } from "./sandbox/session-tools";
+import { createSessionSandboxToolDefinitions, type SessionSandboxToolDeps } from "./sandbox/session-tools";
 import { getSessionExecutorRegistry, performSessionWorktreeOperation, sessionSandboxActive } from "./sandbox/session-executor-registry.mjs";
 import { addWorktree, removeWorktree } from "./worktree";
 import { readPermissionSettings, SANDBOX_MODE_STRICT } from "./sandbox/core.mjs";
@@ -85,6 +85,8 @@ export interface SubagentRuntimeDependencies {
   resolveSessionPath(sessionId: string): Promise<string | null>;
   invalidateSessionList(): void;
   isBuiltInSubagentsEnabled?(): boolean;
+  /** Sentinel authorization is always requested against the owning root worker, including from nested children. */
+  requestSentinelApproval?(ownerSessionId: string, request: Parameters<NonNullable<SessionSandboxToolDeps["requestSentinelApproval"]>>[0]): ReturnType<NonNullable<SessionSandboxToolDeps["requestSentinelApproval"]>>;
 }
 
 export interface SubagentController {
@@ -820,6 +822,7 @@ export function createSubagentSandboxToolDefinitions(options: {
   cwd: string;
   agentDir: string;
   bashOptions?: { commandPrefix?: string | undefined; shellPath?: string | undefined };
+  requestSentinelApproval?: SessionSandboxToolDeps["requestSentinelApproval"];
 }) {
   if (!sessionSandboxActive() || readPermissionSettings(options.agentDir).mode !== SANDBOX_MODE_STRICT) return undefined;
   const registry = getSessionExecutorRegistry();
@@ -837,6 +840,7 @@ export function createSubagentSandboxToolDefinitions(options: {
     ownerSessionId: options.ownerSessionId,
     cwd: options.cwd,
     bashOptions: options.bashOptions,
+    requestSentinelApproval: options.requestSentinelApproval,
   });
 }
 
@@ -1056,6 +1060,9 @@ export function createSubagentController(
         ownerWorkspace: sandboxOwner.cwd,
         cwd: childCwd,
         agentDir,
+        requestSentinelApproval: dependencies.requestSentinelApproval
+          ? (permissionRequest) => dependencies.requestSentinelApproval!(sandboxOwnerSessionId, permissionRequest)
+          : undefined,
         bashOptions: {
           commandPrefix: settingsManager.getShellCommandPrefix(),
           shellPath: settingsManager.getShellPath(),
