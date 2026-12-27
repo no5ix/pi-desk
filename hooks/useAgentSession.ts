@@ -1635,6 +1635,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         messages: messagesRef.current, entryIds: entryIdsRef.current,
         olderCursor: historyCursorRef.current, hasOlder: hasEarlierMessagesRef.current,
         newerCursor: historyAfterCursorRef.current, hasNewer: hasLaterMessagesRef.current,
+        newerBoundaryEntryId: hasLaterMessagesRef.current ? newerBoundaryEntryIdRef.current : null,
         branchToken: effectiveBranchToken,
       });
       // Freshness check: when the disk snapshot is unchanged (same opaque
