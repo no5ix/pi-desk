@@ -2109,9 +2109,17 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         if (after) {
           const nextCursor = d.context.newestEntryId ?? null;
           if (d.context.hasLater && nextCursor && nextCursor !== after) {
+            // A deduplicated page may be empty because its visible rows already arrived on the
+            // live stream. Those raw IDs still advance the visible boundary; a hidden-only page
+            // has no IDs and therefore keeps the previous boundary.
+            const nextBoundary = newestRetainedEntryId(d.context.entryIds ?? [])
+              ?? newerBoundaryEntryIdRef.current;
+            newerBoundaryEntryIdRef.current = nextBoundary;
             dispatchHistoryRows({
               type: "page", direction: "newer", messages: [], entryIds: [],
-              newerCursor: nextCursor, hasNewer: true, branchToken: d.page.branchToken,
+              newerCursor: nextCursor, hasNewer: true,
+              newerBoundaryEntryId: nextBoundary,
+              branchToken: d.page.branchToken,
             });
             setData((previous) => previous ? {
               ...previous,
