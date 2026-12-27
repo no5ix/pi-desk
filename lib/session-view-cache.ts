@@ -34,6 +34,8 @@ export interface SessionViewSnapshot {
 	branchToken?: string;
 	/** Whether the active branch has rows newer than this retained window. */
 	hasLater?: boolean;
+	/** Last visible row before the unloaded forward gap; distinct from a raw hidden-entry cursor. */
+	newerBoundaryEntryId?: string | null;
 	/** Turns before `oldestEntryId` (the server's `turnsBefore`). */
 	turnsBefore?: number;
 	/** Summary-format branch tree (no bodies) when the server sent one. */
@@ -129,6 +131,7 @@ export function setSessionViewSnapshot(snapshot: Omit<SessionViewSnapshot, "save
 		if (snapshot.lastRetainedEntryId !== lastAddressedId) return false;
 	} else if (snapshot.newestEntryId !== undefined && snapshot.newestEntryId !== lastAddressedId) return false;
 	if (snapshot.hasLater && !snapshot.newestEntryId) return false;
+	if (snapshot.newerBoundaryEntryId != null && !snapshot.entryIds.includes(snapshot.newerBoundaryEntryId)) return false;
 	if (snapshot.branchToken !== undefined && snapshot.branchToken !== (snapshot.leafId ?? "empty")) return false;
 	// A window with no rows is not a snapshot, it is the blank conversation area the fast path would
 	// paint on the next visit — and `revisionUnchanged` refuses to repair it, so the blank is sticky
