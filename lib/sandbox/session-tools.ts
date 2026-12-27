@@ -11,9 +11,9 @@
 //    output file, PI_* environment, timeouts, and cancellation behave exactly like
 //    pi, while the process itself spawns inside the session's OS profile.
 //  - read/grep/find/ls run inside the owning session executor. write/edit also
-//    use that path for permitted roots; an external target is reviewed as a
-//    structured operation by Sentinel, then runs once through Pi's original
-//    file-tool implementation in the trusted host.
+//    use that path for permitted roots. With Sentinel enabled, external targets
+//    are reviewed before the original host file tool runs; without it, they stay
+//    in the executor and explicit host_write/host_edit tools provide host access.
 //  - Routing and authorization are bound to the trusted owner session id. Tool
 //    arguments cannot select an executor, and missing session context fails closed.
 import { lstatSync, realpathSync, type Stats } from "node:fs";
@@ -231,9 +231,10 @@ function relayToolCall(
 /**
  * bash keeps pi's execute() in the runtime (truncation, the full-output file,
  * PI_* environment, onUpdate streaming, and cancellation). Ordinary commands
- * spawn in the owning session executor; Sentinel-approved commands spawn once
- * through the trusted host launcher without the Seatbelt profile. The project
- * command wrapper continues to own environment sanitization and timeouts.
+ * spawn in the owning session executor. When Sentinel is enabled, an approved
+ * command can use the trusted host launcher; with Sentinel disabled, analyzer-
+ * flagged commands still go through the executor and remain subject to Seatbelt.
+ * The project command wrapper owns environment sanitization and timeouts.
  */
 export function createRelayBashOperations(deps: SessionSandboxToolDeps): BashOperations {
   const sessionSpawn: BashOperations = {
