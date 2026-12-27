@@ -763,6 +763,8 @@ export function PluginsConfig({
   ) => {
     const isStandalone = "path" in target;
     const identity = isStandalone ? extensionKey(target) : packageKey(target);
+    const packageSource = "source" in target ? target.source : undefined;
+    const extensionPath = "path" in target ? target.path : undefined;
     const previousData = data;
     setBusyKey(`sandbox:${identity}`);
     setActionError(null);
@@ -772,11 +774,10 @@ export function PluginsConfig({
     // operation instead of an apparently inert switch.
     setData((current) => current ? {
       ...current,
-      packages: isStandalone ? current.packages : current.packages.map((pkg) =>
-        pkg.scope === target.scope && pkg.source === target.source ? { ...pkg, sandboxed } : pkg),
-      standaloneExtensions: isStandalone ? current.standaloneExtensions.map((extension) =>
-        extension.scope === target.scope && extension.path === target.path ? { ...extension, sandboxed } : extension)
-        : current.standaloneExtensions,
+      packages: packageSource === undefined ? current.packages : current.packages.map((pkg) =>
+        pkg.scope === target.scope && pkg.source === packageSource ? { ...pkg, sandboxed } : pkg),
+      standaloneExtensions: extensionPath === undefined ? current.standaloneExtensions : current.standaloneExtensions.map((extension) =>
+        extension.scope === target.scope && extension.path === extensionPath ? { ...extension, sandboxed } : extension),
     } : current);
     try {
       const res = await fetch("/api/plugins", {
