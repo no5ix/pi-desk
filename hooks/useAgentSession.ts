@@ -30,7 +30,7 @@ import {
 import { createLoadSequence } from "@/lib/session-load-order";
 import { deduplicateHistoryPageRows, historyRowsReducer, type HistoryRowsUpdate } from "@/lib/history-rows";
 import { planLoadedWindowMerge } from "@/lib/history-page-control";
-import { liveTailAheadOfRead } from "@/lib/history-page-control";
+import { isLaggingLiveBranchRead, liveTailAheadOfRead } from "@/lib/history-page-control";
 import type { TaskPlan } from "@/lib/task-tracker/plan";
 import { clearDraft, getDraft, historyEditDraftKey, rekeyDraft, restoreDraftSubmission } from "@/lib/draft-store";
 import { getPreferredToolPreset, setPreferredToolPreset } from "@/lib/tool-preset-preference";
@@ -1593,15 +1593,15 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // a shared trunk: when its first row is inside the loaded window, only the prefix before
       // that row is retained and the abandoned tail is replaced.
       const nextBranchToken = d.context.branchToken ?? d.leafId ?? "empty";
-      const readLaggedBehindLiveAppend = !options?.rebranch
-        && branchTokenAtLoadStart === nextBranchToken
-        && historyBranchTokenRef.current !== nextBranchToken
-        && liveTailAheadOfRead(
-          pendingEntryIdsRef.current.length > 0
-            ? [...entryIdsRef.current, ...pendingEntryIdsRef.current]
-            : entryIdsRef.current,
-          d.context.entryIds ?? [],
-        );
+      const readLaggedBehindLiveAppend = !options?.rebranch && isLaggingLiveBranchRead({
+        requestBranchToken: branchTokenAtLoadStart,
+        currentBranchToken: historyBranchTokenRef.current,
+        responseBranchToken: nextBranchToken,
+        loadedIds: pendingEntryIdsRef.current.length > 0
+          ? [...entryIdsRef.current, ...pendingEntryIdsRef.current]
+          : entryIdsRef.current,
+        freshIds: d.context.entryIds ?? [],
+      });
       const branchChanged = messagesRef.current.length > 0
         && historyBranchTokenRef.current !== nextBranchToken
         && !readLaggedBehindLiveAppend;
