@@ -1149,10 +1149,14 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     }
     // Publish the final retained rows and the matching cursor edge in one reducer transition,
     // after both count- and byte-based trimming have finished. Never expose an intermediate edge.
-    const retainedOlderCursor = direction === "newer" ? nextCursor ?? historyCursorRef.current : undefined;
-    const retainedNewerCursor = direction === "older" ? nextCursor ?? historyAfterCursorRef.current : undefined;
-    const retainedHasOlder = direction === "newer" ? Boolean(retainedOlderCursor) : undefined;
-    const retainedHasNewer = direction === "older" ? (nextCursor ? true : hasLaterMessagesRef.current) : undefined;
+    const retainedOlderCursor: string | null = direction === "newer"
+      ? nextCursor ?? historyCursorRef.current
+      : historyCursorRef.current;
+    const retainedNewerCursor: string | null = direction === "older"
+      ? nextCursor ?? historyAfterCursorRef.current
+      : historyAfterCursorRef.current;
+    const retainedHasOlder = direction === "newer" ? Boolean(retainedOlderCursor) : hasEarlierMessagesRef.current;
+    const retainedHasNewer = direction === "older" ? (nextCursor ? true : hasLaterMessagesRef.current) : hasLaterMessagesRef.current;
     dispatchHistoryRows({
       type: "page",
       direction: "replace",
