@@ -542,7 +542,7 @@ test("cursor-only pages advance both raw history boundaries", () => {
     source.indexOf("const loadContext = useCallback"),
     source.indexOf("const loadTools = useCallback"),
   );
-  assert.match(loadContextSource, /if \(d\.context\.hasMore && nextCursor && nextCursor !== before\)[\s\S]*?setHistoryCursor\(nextCursor\)/,
+  assert.match(loadContextSource, /if \(d\.context\.hasMore\)[\s\S]*?nextCursor === before[\s\S]*?setHistoryCursor\(nextCursor\)/,
     "an older page with no visible rows still advances its raw cursor");
   assert.match(loadContextSource, /if \(d\.context\.hasLater && nextCursor && nextCursor !== after\)[\s\S]*?setHistoryAfterCursor\(nextCursor\)/,
     "a newer page with no visible rows still advances its raw cursor");
