@@ -318,9 +318,9 @@ export function createSessionSandboxToolDefinitions(deps: SessionSandboxToolDeps
         });
         definitions.push({
           ...bash,
-          description: `${bash.description}
-
-Pi Desk security boundary: run the exact command needed for the user's task through this Bash tool. Do not try to bypass the session sandbox or Sentinel by switching to another shell, tool, or background runner. Commands that need review are sent to the owning session's Sentinel, which retrieves active-branch user history through its read-only history tool. A denial or execution error means this invocation is not confirmed to have run; do not retry it through bg_run, a subagent, another shell, or another tool. Never claim that a denied or failed write changed a file, and never infer the file's current contents from a denied command. Verify state with an available read-only tool when necessary. Narrow the command to the required paths and operation, or choose a genuinely safe alternative. Foreground Sentinel approval is limited to the exact reviewed invocation. A Sentinel-approved background task is launched as a tracked host process outside Seatbelt; a background task that does not require Sentinel remains inside this session's Seatbelt sandbox.`,
+          description: `${bash.description}\n\nPi Desk security boundary: ordinary commands run only inside this session's Seatbelt sandbox. ${deps.requestSentinelApproval
+            ? "Commands flagged for review are sent to the owning session's Sentinel; a denial means nothing ran and must not be retried through another tool."
+            : "If an operation genuinely requires host access, deliberately use host_bash, host_write, or host_edit. Those are explicit host-side capabilities; do not silently retry a sandboxed operation through another shell or background runner."} Never claim that a denied or failed operation changed a file. Keep ordinary project work on the sandboxed tools and use host capabilities only for the specific operation that needs host access.`,
         } as unknown as ToolDefinition);
         break;
       }
