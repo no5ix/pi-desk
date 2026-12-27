@@ -96,6 +96,15 @@ test("the loaded window is bounded by the navigation cap, on both sides", () => 
   assert.match(trim, /setHasEarlierMessages/, "the sentinel follows the server, not the cap");
 });
 
+test("protected rows trigger a bounded retention recheck after their anchor window", () => {
+  const trim = block(reducer, "trimLoadedWindow(messages, entryIds", "loaded window trim effect");
+  assert.match(trim, /if \(keepIds\.length > 0\)[\s\S]*?setTimeout\(\(\) => setRetentionRetryTick/);
+  assert.match(trim, /return \(\) => clearTimeout\(timer\)/,
+    "the retry is cancelled when the effect is replaced or the hook unmounts");
+  assert.match(trim, /retentionRetryTick/,
+    "the retry forces a new render so the retention policy can observe the released anchor ref");
+});
+
 test("the loaded window is bounded in bytes as well as rows, on the same floors", () => {
   // A row count bounds rows, not payload: a 588-message session of screenshots is under
   // the 600-row cap and holds 23 MB of base64 in React state. The byte budget is the same
