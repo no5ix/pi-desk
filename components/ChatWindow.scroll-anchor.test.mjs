@@ -72,7 +72,7 @@ test("the paging right is owned, bounded, and armed by every settle", () => {
     "the busy answer is the owner's age, so a reader's click is not shut out by a hold that stopped answering");
   assert.match(loader, /const lease = lock\.begin\(sid, \{ force, now \}\);\n    if \(!lease\) return;[\s\S]*?const \{ owner: token, controller \} = lease;/,
     "the page is claimed for one request; two asks for one cursor never prepend the same page twice");
-  assert.match(loader, /const controller = new AbortController\(\);/, "the page is abortable");
+  assert.match(loader, /const \{ owner: token, controller \} = lease;/, "the lease owns the page's abort controller");
   assert.match(loader, /loadContext\(sid, activeLeafId, oldestId, \{\n\s*signal: controller\.signal,/,
     "the reader's ask hands its own cancellation to the read");
   assert.match(loader, /lock\.finish\(token\);/, "release is by token: a straggler settlement cannot free a right it does not own");
@@ -217,7 +217,7 @@ test("the find-panel older-page request is abortable and releases only its own p
   assert.notEqual(end, -1, "the find-panel callback has a bounded source block");
   const loader = source.slice(start, end);
   assert.match(loader, /const lease = lock\?\.begin\(session\.id/);
-  assert.match(loader, /const controller = new AbortController\(\);/);
+  assert.match(loader, /const \{ owner: token, controller \} = lease;/);
   assert.match(loader, /lock\?\.begin\(session\.id/);
   assert.match(loader, /const \{ owner: token, controller \} = lease;/);
   assert.match(loader, /signal: controller\.signal,/,
@@ -225,7 +225,7 @@ test("the find-panel older-page request is abortable and releases only its own p
   assert.match(loader, /setLoadingNewer\(false\);\s*setLoadingOlder\(true\);/,
     "taking the shared lock from a newer request must clear its spinner before showing the older request");
   assert.match(loader, /if \(lock\?\.owner\(\) === token\) lock\.finish\(token\);/);
-  assert.match(loader, /if \(lock\?\.owner\(\) === token\) \{[\s\S]*?lock\.release\(token\);[\s\S]*?setLoadingOlder\(false\);[\s\S]*?setOlderSettleSeq/,
+  assert.match(loader, /if \(lock\?\.owner\(\) === token\) \{[\s\S]*?lock\.finish\(token\);[\s\S]*?setLoadingOlder\(false\);[\s\S]*?setOlderSettleSeq/,
     "a stale request cannot clear a newer request's loading state or settle signal");
 });
 
