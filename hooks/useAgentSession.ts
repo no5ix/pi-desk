@@ -580,6 +580,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const [error, setError] = useState<string | null>(null);
   const [activeLeafId, setActiveLeafId] = useState<string | null>(null);
   const [historyRows, dispatchHistoryRows] = useReducer(historyRowsReducer, { messages: [], entryIds: [] });
+  const [retentionRetryTick, setRetentionRetryTick] = useState(0);
   const messages = historyRows.messages;
   const entryIds = historyRows.entryIds;
   const setMessages = useCallback((update: HistoryRowsUpdate<AgentMessage>) => dispatchHistoryRows({ type: "messages", update }), []);
@@ -1126,7 +1127,17 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     }
     stillOverBudget = nextMessages.length > loadedWindowCap(visibleCount) || byteBudgetExceeded;
     if (evicted === 0) {
-      if (!stillOverBudget) historyWindowDirectionRef.current = "newer";
+      if (!stillOverBudget) {
+        historyWindowDirectionRef.current = "newer";
+        return;
+      }
+      // A protected viewport/search row can temporarily prevent eviction. Re-check after
+      // the scroll-anchor window expires; otherwise the retained window could stay over
+      // budget forever because clearing a ref does not itself trigger a React render.
+      if (keepIds.length > 0) {
+        const timer = setTimeout(() => setRetentionRetryTick((tick) => tick + 1), 1_600);
+        return () => clearTimeout(timer);
+      }
       return;
     }
     // Publish the cursor once, after both count- and byte-based trimming have
@@ -1143,7 +1154,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     // of the branch), and it used to make that claim with no cursor at all.
     if (direction === "newer") setHasEarlierMessages(Boolean(nextCursor ?? historyCursorRef.current));
     historyWindowDirectionRef.current = stillOverBudget ? direction : "newer";
-  }, [messages, entryIds, loadedWindow]);
+  }, [messages, entryIds, loadedWindow, retentionRetryTick]);
 
   if (!eventConnectionRef.current) {
     eventConnectionRef.current = new AgentEventConnection({
