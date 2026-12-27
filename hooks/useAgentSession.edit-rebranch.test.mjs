@@ -96,6 +96,10 @@ function harness(answer, live) {
     sessionLoadSequenceRef: { current: createLoadSequence() },
     sessionGenerationRef: { current: 1 },
     sessionIdRef: { current: 'session-a' },
+    activeLeafIdRef: { current: null },
+    historyBranchTokenRef: { current: null },
+    historyAfterCursorRef: { current: null },
+    hasLaterMessagesRef: { current: false },
     messagesRef: { current: live.messages },
     entryIdsRef: { current: live.entryIds },
     historyCursorRef: { current: live.oldestEntryId ?? null },
@@ -117,10 +121,16 @@ function harness(answer, live) {
     cachedHistoryFlags: () => ({
       oldestEntryId: env.historyCursorRef.current,
       hasMore: env.hasEarlierMessagesRef.current && Boolean(env.historyCursorRef.current),
+      branchToken: env.historyBranchTokenRef.current ?? 'empty',
     }),
     setLoading: (value) => calls.setLoading.push(value),
     setData: (value) => calls.setData.push(value),
     setActiveLeafId: () => {},
+    dispatchHistoryRows: (action) => {
+      if (action.type === 'replace') { calls.setMessages.push(action.messages); calls.setEntryIds.push(action.entryIds); }
+      else if (action.type === 'prepend') { calls.setMessages.push((previous) => [...action.messages, ...previous]); calls.setEntryIds.push((previous) => [...action.entryIds, ...previous]); }
+      else if (action.type === 'append') { calls.setMessages.push((previous) => [...previous, ...action.messages]); calls.setEntryIds.push((previous) => [...previous, ...action.entryIds]); }
+    },
     setHistorySessionId: (value) => calls.setHistorySessionId.push(value),
     setMessages: (value) => calls.setMessages.push(value),
     setEntryIds: (value) => calls.setEntryIds.push(value),
