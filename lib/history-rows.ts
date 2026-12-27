@@ -31,6 +31,8 @@ export type HistoryRowsAction =
       newerCursor?: string | null;
       hasNewer?: boolean;
       branchToken?: string | null;
+      /** Raw forward-page cursor; insert after this retained boundary, before any live suffix. */
+      afterEntryId?: string | null;
     };
 
 /**
@@ -98,7 +100,13 @@ export function historyRowsReducer(state: HistoryRowsState, action: HistoryRowsA
       const rows = action.direction === "older"
         ? { messages: [...pageRows.messages, ...state.messages], entryIds: [...pageRows.entryIds, ...state.entryIds] }
         : action.direction === "newer"
-          ? { messages: [...state.messages, ...pageRows.messages], entryIds: [...state.entryIds, ...pageRows.entryIds] }
+          ? insertNewerHistoryPageRows(
+              pageRows.messages,
+              pageRows.entryIds,
+              state.messages,
+              state.entryIds,
+              action.afterEntryId ?? null,
+            )
           : pageRows;
       return {
         ...state,
@@ -133,4 +141,41 @@ export function deduplicateHistoryPageRows(
     uniqueEntryIds.push(id);
   }
   return { messages: uniqueMessages, entryIds: uniqueEntryIds };
+}
+
+/**
+ * Insert a forward page immediately after the cursor that requested it. A live stream may have
+ * appended newer rows while the reader was looking at an older retained window; blindly
+ * appending the page would put the missing middle of the transcript after that live suffix.
+ * Deduplication is still against the whole current window, so overlap rows already delivered by
+ * the stream are not rendered twice.
+ */
+export function insertNewerHistoryPageRows(
+  messages: AgentMessage[],
+  entryIds: string[],
+  existingMessages: AgentMessage[],
+  existingEntryIds: string[],
+  afterEntryId: string | null,
+): { messages: AgentMessage[]; entryIds: string[] } {
+  const unique = deduplicateHistoryPageRows(messages, entryIds, existingEntryIds);
+  if (unique.messages.length === 0) return { messages: existingMessages, entryIds: existingEntryIds };
+  const boundaryIndex = afterEntryId ? existingEntryIds.lastIndexOf(afterEntryId) : -1;
+  if (boundaryIndex < 0) {
+    return {
+      messages: [...existingMessages, ...unique.messages],
+      entryIds: [...existingEntryIds, ...unique.entryIds],
+    };
+  }
+  return {
+    messages: [
+      ...existingMessages.slice(0, boundaryIndex + 1),
+      ...unique.messages,
+      ...existingMessages.slice(boundaryIndex + 1),
+    ],
+    entryIds: [
+      ...existingEntryIds.slice(0, boundaryIndex + 1),
+      ...unique.entryIds,
+      ...existingEntryIds.slice(boundaryIndex + 1),
+    ],
+  };
 }
