@@ -21,7 +21,7 @@ import { spawn, execFile } from "node:child_process";
 import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import { consumeSentinelAuthorizationNonce, verifySentinelAuthorization } from "../lib/sandbox/sentinel-authorization.mjs";
+import { consumeSentinelAuthorizationNonce, verifySentinelAuthorization, SENTINEL_ENV_KEY_GRAMMAR, SENTINEL_ENV_MAX_VALUE_LENGTH } from "../lib/sandbox/sentinel-authorization.mjs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -1010,7 +1010,7 @@ function handle(socket, gitSession = null) {
           const validEnv = message.env === undefined || (
             message.env !== null && typeof message.env === "object" && !Array.isArray(message.env)
             && Object.entries(message.env).length <= 512
-            && Object.entries(message.env).every(([key, value]) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(key) && typeof value === "string" && value.length <= 32_768)
+            && Object.entries(message.env).every(([key, value]) => SENTINEL_ENV_KEY_GRAMMAR.test(key) && typeof value === "string" && value.length <= SENTINEL_ENV_MAX_VALUE_LENGTH)
           );
           const validShape = session
             && session.id === message.sessionId
