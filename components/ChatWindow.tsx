@@ -1206,6 +1206,10 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
       if (!found && !sessionBusy && history.hasEarlierMessages && history.historyCursor) {
         const lock = historyPageLockRef.current;
         searchLease = lock?.begin(searchTarget.sessionId, { force: true, now: Date.now() }) ?? null;
+        if (searchLease) {
+          setLoadingOlder(false);
+          setLoadingNewer(false);
+        }
         // Claimed and released in a `finally`, and the read is bounded: this await used to be a
         // bare fetch with no deadline, so a page queued behind the conversation's SSE streams
         // never returned and never gave the paging right back — every later scroll-up on the
