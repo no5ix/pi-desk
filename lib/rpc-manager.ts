@@ -195,6 +195,9 @@ import { attachBackgroundTasksBridge, getBackgroundTasksBridge, readBackgroundTa
 import { runWokeByBackgroundTask } from "./background-tasks/completion-gate";
 import { readPermissionSettings, SANDBOX_MODE_STRICT, canonicalPath } from "./sandbox/core.mjs";
 import { getSessionExecutorRegistry, sessionSandboxActive } from "./sandbox/session-executor-registry.mjs";
+import { computePluginExecutionPlan } from "./plugin-sandbox-plan";
+import { createPartitionedSettingsManager } from "./sandbox/partitioned-settings.mjs";
+import { startExtensionWorkerForSession, stopExtensionWorkerForSession } from "./extension-worker";
 import { createRelayBashOperations, createSessionSandboxToolDefinitions, SESSION_SANDBOX_TOOL_NAMES, type SessionSandboxToolName } from "./sandbox/session-tools";
 
 // ============================================================================
@@ -4247,6 +4250,7 @@ export class AgentSessionWrapper {
     // and releasing them releases nothing here - the worker's release owns the
     // executor. Other sessions' executors are never touched.
     getSessionExecutorRegistry().releaseSession(this.sessionId);
+    void stopExtensionWorkerForSession(this.sessionId).catch(() => undefined);
     // Tell attached SSE listeners to drop this instance so the browser
     // EventSource errors and reconnects instead of staying OPEN on a dead wrapper.
     this.emit({ type: "session_shutdown" });
@@ -7230,7 +7234,16 @@ export async function startRpcSession(
     const chatSessionRef: {
       current?: { resourceLoader: { getSkills(): { skills: { filePath: string; baseDir: string }[] } } };
     } = {};
-    const settingsManager = SettingsManager.create(sessionCwd, agentDir);
+    // Plugin execution plan: Sandboxed=ON plugins must never be imported by
+    // this process. Partition the settings view before the resource loader
+    // discovers extension paths (extensionsOverride runs too late).
+    const pluginPlan = subagentResources || chatOnly
+      ? null
+      : computePluginExecutionPlan(sessionCwd, agentDir);
+    const settingsManager = pluginPlan && pluginPlan.sandboxedIds.length > 0
+      ? createPartitionedSettingsManager({ cwd: sessionCwd, agentDir, mode: "runtime", sandboxedIds: new Set(pluginPlan.sandboxedIds), autoDiscovered: pluginPlan.autoDiscovered, projectTrusted: pluginPlan.projectTrusted })
+      : SettingsManager.create(sessionCwd, agentDir);
+    const sandboxedWorkerIds = pluginPlan && !chatWorkspace ? pluginPlan.sandboxedIds : [];
     // Here the allow-list is the point: extensions stay loaded, their tools and what
     // the parent did not have stay out of the registry.
     if (sideChatTools) toolsOption = resolveShellTools(selectedToolNames ?? [], settingsManager.getDefaultTools());
@@ -7609,9 +7622,28 @@ export async function startRpcSession(
           },
         )
       : undefined;
+    // Start the per-session extension worker before the session exists, so
+    // proxy tools are ready at creation. Failure is fail-closed: the session
+    // refuses to start rather than loading sandboxed plugins in this process.
+    let extensionWorkerTools: ReturnType<import("./extension-worker").ExtensionWorkerClient["createProxyTools"]> = [];
+    if (sandboxedWorkerIds.length > 0) {
+      try {
+        const worker = await startExtensionWorkerForSession({
+          sessionId: sessionManager.getSessionId(), cwd: sessionCwd, agentDir,
+          sandboxedIds: sandboxedWorkerIds,
+          permissionSettings: readPermissionSettings(agentDir) as unknown as Record<string, unknown>,
+          projectTrusted: pluginPlan?.projectTrusted,
+        });
+        extensionWorkerTools = worker.createProxyTools();
+        if (extensionWorkerTools.length === 0) console.warn("pi-desk: extension worker started for session but registered no proxy tools:", sessionManager.getSessionId());
+      } catch (error) {
+        throw new Error("Sandboxed plugins could not be started in an isolated worker; refusing to load them in the runtime: " + (error instanceof Error ? error.message : String(error)));
+      }
+    }
     const customTools = [
       ...(sandboxCustomTools ?? []),
       ...(sessionHistoryTool ? [sessionHistoryTool] : []),
+      ...extensionWorkerTools,
     ];
     const { session: inner } = await createAgentSessionFromServices({
       services,

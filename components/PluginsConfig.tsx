@@ -332,6 +332,7 @@ function PackageDetail({
   checkingUpdate,
   updateError,
   onAction,
+  onSandboxed,
   onCheckUpdate,
   onReloadSession,
 }: {
@@ -345,6 +346,7 @@ function PackageDetail({
   checkingUpdate: boolean;
   updateError: string | null;
   onAction: (action: PluginAction, pkg: PluginPackageInfo) => void;
+  onSandboxed: (pkg: PluginPackageInfo, sandboxed: boolean) => void;
   onCheckUpdate: () => void;
   onReloadSession: () => void;
 }) {
@@ -465,6 +467,12 @@ function PackageDetail({
         >
           {statusLabel(pkg.status, t)}
         </ConfigDetailGridRow>
+        <ConfigDetailGridRow label={t("i18n.sandboxed")} tone="plain">
+          <span style={{ display: "inline-flex", alignItems: "center", gap: "var(--space-2)" }}>
+            <ConfigSwitch checked={pkg.sandboxed} loading={busy || reloadBusy} onChange={(checked) => onSandboxed(pkg, checked)} label={t("i18n.sandboxed")} />
+            {pkg.sandboxed ? t("i18n.sandboxedWorker") : t("i18n.sandboxedRuntime")}
+          </span>
+        </ConfigDetailGridRow>
         <ConfigDetailGridRow
           label={t("i18n.version")}
           tone="plain"
@@ -534,7 +542,7 @@ function PackageDetail({
   );
 }
 
-function StandaloneExtensionDetail({ extension }: { extension: PluginStandaloneExtensionInfo }) {
+function StandaloneExtensionDetail({ extension, onSandboxed, actionMessage }: { extension: PluginStandaloneExtensionInfo; onSandboxed: (extension: PluginStandaloneExtensionInfo, sandboxed: boolean) => void; actionMessage?: string | null }) {
   const { t } = useI18n();
   const status = extension.enabled ? "loaded" : "disabled";
 
@@ -554,6 +562,13 @@ function StandaloneExtensionDetail({ extension }: { extension: PluginStandaloneE
         >
           {statusLabel(status, t)}
         </ConfigDetailGridRow>
+        <ConfigDetailGridRow label={t("i18n.sandboxed")} tone="plain">
+          <span style={{ display: "inline-flex", alignItems: "center", gap: "var(--space-2)" }}>
+            <ConfigSwitch checked={extension.sandboxed} onChange={(checked) => onSandboxed(extension, checked)} label={t("i18n.sandboxed")} />
+            {extension.sandboxed ? t("i18n.sandboxedWorker") : t("i18n.sandboxedRuntime")}
+          </span>
+        </ConfigDetailGridRow>
+        {actionMessage && <div className="config-detail-heading-note">{actionMessage}</div>}
         <ConfigDetailGridRow label={t("i18n.installedPath")} mono>
           {shortenPath(extension.path)}
         </ConfigDetailGridRow>
@@ -734,6 +749,26 @@ export function PluginsConfig({
       setUpdatingAll(false);
     }
   }, [cwd, sessionId, t]);
+
+  const runSandboxed = useCallback(async (identity: string, sandboxed: boolean) => {
+    setBusyKey(`sandboxed:${identity}`);
+    setActionError(null);
+    setActionMessage(null);
+    try {
+      const res = await fetch("/api/plugins", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "set-sandboxed", identity, sandboxed, cwd }),
+      });
+      const next = await readJsonOrThrow<PluginsResponse>(res);
+      setData(next);
+      setActionMessage(t("i18n.sandboxRestartRequired"));
+    } catch (err) {
+      setActionError(errorMessage(err));
+    } finally {
+      setBusyKey(null);
+    }
+  }, [cwd, t]);
 
   const runAction = useCallback(async (action: PluginAction, pkg: PluginPackageInfo) => {
     const key = packageKey(pkg);
@@ -1075,7 +1110,7 @@ export function PluginsConfig({
                 onInstall={installPlugin}
               />
             ) : loading ? null : selectedExtension ? (
-              <StandaloneExtensionDetail extension={selectedExtension} />
+              <StandaloneExtensionDetail extension={selectedExtension} actionMessage={actionMessage} onSandboxed={(extension, sandboxed) => void runSandboxed(extension.identity, sandboxed)} />
             ) : selectedPackage ? (
               <PackageDetail
                 key={packageKey(selectedPackage)}
@@ -1089,6 +1124,7 @@ export function PluginsConfig({
                 checkingUpdate={checkingUpdates.has(packageKey(selectedPackage))}
                 updateError={updateError}
                 onAction={runAction}
+                onSandboxed={(pkg, sandboxed) => void runSandboxed(pkg.identity, sandboxed)}
                 onCheckUpdate={() => void checkForUpdates(selectedPackage)}
                 onReloadSession={reloadSession}
               />

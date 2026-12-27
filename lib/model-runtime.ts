@@ -11,6 +11,8 @@ import { rememberProviderModels } from "./deferred-provider-models";
 import { serializeByKey } from "./key-serializer";
 import { llamaCppExtension } from "./pi-sdk-internals";
 import { getProjectTrustStatus, projectTrustReloadOptions } from "./project-trust";
+import { computePluginExecutionPlan } from "./plugin-sandbox-plan";
+import { createPartitionedSettingsManager } from "./sandbox/partitioned-settings.mjs";
 import { realPathOrResolved } from "./paths";
 
 /**
@@ -34,9 +36,16 @@ export async function createModelRuntimeWithExtensions(
     allowModelNetwork: false,
     refreshOnCreate: false,
   });
+  // Sandboxed plugins must never be imported here: provider discovery runs
+  // extension factories, so this runtime loads only the runtime partition.
+  const planInfo = computePluginExecutionPlan(agentDir);
+  const partitioned = planInfo.sandboxedIds.length > 0
+    ? createPartitionedSettingsManager({ cwd: agentDir, agentDir, mode: "runtime", sandboxedIds: new Set(planInfo.sandboxedIds), autoDiscovered: planInfo.autoDiscovered, projectTrusted: false })
+    : undefined;
   const services = await createAgentSessionServices({
     cwd: agentDir,
     agentDir,
+    ...(partitioned ? { settingsManager: partitioned } : {}),
     modelRuntime: runtime,
     resourceLoaderOptions: {
       extensionFactories: [llamaCppExtension],

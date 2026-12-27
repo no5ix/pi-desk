@@ -10,6 +10,7 @@ const agentDir = join(root, "agent");
 const cwd = join(root, "project");
 const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
 process.env.PI_CODING_AGENT_DIR = agentDir;
+process.env.PI_DESK_CONFIG_PATH = join(root, "pi-desk-conf.json");
 await mkdir(join(agentDir, "extensions"), { recursive: true });
 await mkdir(cwd);
 await writeFile(join(agentDir, "extensions", "rtk.ts"), "export default () => {};\n");
@@ -38,6 +39,8 @@ test("lists auto-discovered top-level extensions", async () => {
     relativePath: "extensions/rtk.ts",
     scope: "global",
     enabled: true,
+    identity: "file:global:extensions/rtk.ts",
+    sandboxed: true,
   }]);
   assert.equal(body.totals.extensions, 1);
 });
@@ -203,4 +206,22 @@ test("enabling keeps an entry's own settings such as autoload", async () => {
   assert.equal(bulk.status, 200);
 
   assert.deepEqual(await readPackages(), [{ source: alpha, autoload: false }, { source: beta, autoload: false }]);
+});
+
+test("set-sandboxed persists to pi-desk-conf.json and defaults ON before any write", async () => {
+  const off = await postPlugins({ action: "set-sandboxed", identity: "file:global:extensions/rtk.ts", sandboxed: false });
+  assert.equal(off.status, 200);
+  const body = await off.json();
+  assert.equal(body.restartRequired, true);
+  assert.equal(body.standaloneExtensions[0].sandboxed, false);
+  const config = JSON.parse(await readFile(join(root, "pi-desk-conf.json"), "utf8"));
+  assert.equal(config.plugins.sandboxed["file:global:extensions/rtk.ts"], false);
+  const on = await postPlugins({ action: "set-sandboxed", identity: "file:global:extensions/rtk.ts", sandboxed: true });
+  assert.equal((await on.json()).standaloneExtensions[0].sandboxed, true);
+});
+
+test("set-sandboxed rejects invalid, unknown and non-boolean updates", async () => {
+  assert.equal((await postPlugins({ action: "set-sandboxed", identity: "../evil", sandboxed: true })).status, 400);
+  assert.equal((await postPlugins({ action: "set-sandboxed", identity: "pkg:global:npm:not-installed", sandboxed: true })).status, 400);
+  assert.equal((await postPlugins({ action: "set-sandboxed", identity: "file:global:extensions/rtk.ts", sandboxed: "yes" })).status, 400);
 });

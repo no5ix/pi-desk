@@ -14,6 +14,8 @@ import { hasJsonContentType, isApiRequestAllowed } from "@/lib/request-security"
 import { getProjectTrustStatus } from "@/lib/project-trust";
 import { isPluginSourceCheckable, toPluginScope } from "@/lib/plugin-updates";
 import { invalidateModelRuntimeWithExtensions } from "@/lib/model-runtime";
+import { readPiDeskConfigSync, updatePiDeskConfigSync } from "@/lib/pi-desk-config/store";
+import { applySandboxedUpdate, isPluginSandboxed, isValidPluginIdentity, pluginIdentityForFile, pluginIdentityForPackage } from "@/lib/plugin-sandbox.mjs";
 import type {
   PluginDiagnostic,
   PluginPackageInfo,
@@ -30,7 +32,7 @@ import { errorMessage } from "@/lib/errors";
 
 export const dynamic = "force-dynamic";
 
-type PluginAction = "install" | "remove" | "update" | "disable" | "enable";
+type PluginAction = "install" | "remove" | "update" | "disable" | "enable" | "set-sandboxed";
 
 function emptyCounts(): PluginResourceCounts {
   return { extensions: 0, skills: 0, prompts: 0, themes: 0 };
@@ -314,9 +316,21 @@ function collectResources(paths: ResolvedPaths): {
       kind: "extension",
       scope: toPluginScope(resource.metadata.scope),
       enabled: resource.enabled,
+      identity: "",
+      sandboxed: true,
     }));
   totals.extensions += standaloneExtensions.filter((extension) => extension.enabled).length;
   return { countsByPackage, resourcesByPackage, standaloneExtensions, totals };
+}
+
+function standaloneIdentity(resource: { path: string; relativePath: string; scope: PluginScope }, cwd: string, agentDir: string): string | null {
+  const rel = resource.relativePath;
+  if (rel && !rel.startsWith("/")) return pluginIdentityForFile(resource.scope, rel);
+  for (const base of [agentDir, join(cwd, ".pi")]) {
+    const inner = relative(base, resource.path);
+    if (inner && !inner.startsWith("..") && inner !== "..") return pluginIdentityForFile(resource.scope, inner);
+  }
+  return null;
 }
 
 async function readPlugins(cwd: string): Promise<PluginsResponse> {
@@ -355,6 +369,12 @@ async function readPlugins(cwd: string): Promise<PluginsResponse> {
     });
   }
 
+  const deskConfig = readPiDeskConfigSync();
+  standaloneExtensions = standaloneExtensions.map((extension) => {
+    const identity = standaloneIdentity(extension, cwd, agentDir) ?? ("file:" + extension.scope + ":" + extension.relativePath);
+    return { ...extension, identity, sandboxed: isPluginSandboxed(deskConfig, identity) };
+  });
+
   const packages = packageManager.listConfiguredPackages().map((pkg) => {
     const scope = toPluginScope(pkg.scope);
     const key = keyFor(pkg.source, scope);
@@ -370,9 +390,12 @@ async function readPlugins(cwd: string): Promise<PluginsResponse> {
         message: "Configured package path was not found.",
       });
     }
+    const identity = pluginIdentityForPackage(pkg.source, scope) ?? ("pkg:" + scope + ":" + pkg.source);
     return {
       source: pkg.source,
       scope,
+      identity,
+      sandboxed: isPluginSandboxed(deskConfig, identity),
       canCheckForUpdates: isPluginSourceCheckable(pkg.source),
       filtered: pkg.filtered,
       disabled,
@@ -427,6 +450,8 @@ export async function POST(req: Request) {
       scope?: PluginScope;
       packages?: unknown;
       cwd?: string;
+      identity?: string;
+      sandboxed?: boolean;
     };
     if (!body.cwd) return NextResponse.json({ error: "cwd required" }, { status: 400 });
     if (!body.action) return NextResponse.json({ error: "action required" }, { status: 400 });
@@ -465,6 +490,18 @@ export async function POST(req: Request) {
         { status: 403 },
       );
     }
+    if (body.action === "set-sandboxed") {
+      if (!isValidPluginIdentity(body.identity)) return NextResponse.json({ error: "invalid plugin identity" }, { status: 400 });
+      if (typeof body.sandboxed !== "boolean") return NextResponse.json({ error: "sandboxed must be a boolean" }, { status: 400 });
+      const identity = body.identity as string;
+      const sandboxed = body.sandboxed;
+      const known = await readPlugins(body.cwd);
+      const knownIds = new Set([...known.packages.map((pkg) => pkg.identity), ...known.standaloneExtensions.map((ext) => ext.identity)]);
+      if (!knownIds.has(identity)) return NextResponse.json({ error: "unknown plugin identity" }, { status: 400 });
+      updatePiDeskConfigSync((config) => { applySandboxedUpdate(config, identity, sandboxed); });
+      return NextResponse.json({ ...(await readPlugins(body.cwd)), restartRequired: true });
+    }
+
     const packageManager = new DefaultPackageManager({
       cwd: body.cwd,
       agentDir,

@@ -27,6 +27,7 @@ export interface PiDeskConfig {
   subagents?: { builtInEnabled?: boolean; disabledBuiltIns?: string[]; maxConcurrent?: number };
   autoCompaction?: Record<string, unknown>;
   mcp?: { global?: Record<string, unknown> };
+  plugins?: { sandboxed?: Record<string, boolean> };
   uiPreferences?: Record<string, unknown>;
   projects?: Record<string, unknown>;
   localNotification?: Record<string, unknown>;

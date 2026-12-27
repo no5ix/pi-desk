@@ -89,6 +89,8 @@ const canonicalScratchRoot = (() => {
 })();
 const BIN_DIR = path.dirname(fileURLToPath(import.meta.url));
 const SESSION_EXECUTOR_PATH = path.join(BIN_DIR, "session-executor.mjs");
+const EXTENSION_WORKER_PATH = path.join(BIN_DIR, "extension-worker.mjs");
+const extensionWorkersBySessionId = new Map();
 const GIT_COMMAND_SCRIPT = path.join(BIN_DIR, "git-command.mjs");
 // Live per-session executors by launcher capability: a `start` request can run
 // under a session's own profile only with the capability the launcher handed
@@ -875,6 +877,68 @@ async function launcherStatus(socket) {
   });
   socket.end();
 }
+
+// One extension worker per logical session, under its own Seatbelt profile
+// built from the same session context rules as the executor. The worker's
+// bootstrap (token + non-secret config) travels through fd 3 and is unlinked
+// after spawn, exactly like the executor token. The runtime learns the token
+// only through this authenticated launch response.
+async function launchExtensionWorker(socket, message) {
+  const sessionId = message.sessionId;
+  if (!isSafeSessionId(sessionId)) { writeFrame(socket, { type: "error", message: "invalid session id for extension worker launch" }); socket.end(); return; }
+  const existing = extensionWorkersBySessionId.get(sessionId);
+  if (existing && existing.exitCode === null) { writeFrame(socket, { type: "error", message: "this session already has an extension worker" }); socket.end(); return; }
+  const raw = message.context;
+  if (!raw || typeof raw !== "object" || typeof raw.workspace !== "string") { writeFrame(socket, { type: "error", message: "extension worker request requires a session context" }); socket.end(); return; }
+  if (!Array.isArray(raw.sandboxedIds) || raw.sandboxedIds.length === 0) { writeFrame(socket, { type: "error", message: "extension worker requires at least one sandboxed plugin" }); socket.end(); return; }
+  if (!canonicalScratchRoot) { writeFrame(socket, { type: "error", message: "extension worker launch requires the scratch root" }); socket.end(); return; }
+  const pluginStateDir = typeof raw.pluginStateDir === "string" && raw.pluginStateDir ? raw.pluginStateDir : path.join(canonicalScratchRoot, "sessions", sessionId, "plugins");
+  const permissionSettings = raw.permissionSettings && typeof raw.permissionSettings === "object" ? raw.permissionSettings : {};
+  const built = buildSessionSecurityContext({
+    sessionId,
+    cwd: raw.workspace,
+    agentDir: process.env.PI_DESK_SANDBOX_AGENT_DIR,
+    permissionSettings: { writableRoots: [...(Array.isArray(permissionSettings.writableRoots) ? permissionSettings.writableRoots : []), pluginStateDir], denyRead: permissionSettings.denyRead },
+    scratch: canonicalScratchRoot,
+  });
+  if (!built.ok) { writeFrame(socket, { type: "error", message: "session context refused: " + built.errors.join("; ") }); socket.end(); return; }
+  const context = built.context;
+  const generation = randomBytes(8).toString("hex");
+  const workerSocket = path.join(canonicalScratchRoot, "sock", "ext-" + sessionId + "-" + generation + ".sock");
+  const profilePath = path.join(canonicalChildProfileDir, "ext-worker-" + sessionId + "-" + generation + ".sb");
+  const tokenPath = path.join(canonicalChildProfileDir, "ext-worker-token-" + sessionId + "-" + generation + ".json");
+  const workerToken = randomBytes(32).toString("hex");
+  let tokenFd; let child;
+  try {
+    const tempDir = ensureSessionTempDir(context.privateTempDir);
+    context.privateTempDir = tempDir;
+    mkdirSync(path.join(canonicalScratchRoot, "sock"), { recursive: true, mode: 0o700 });
+    const baseProfile = readFileSync(canonicalProfilePath, "utf8");
+    writeFileSync(profilePath, baseProfile + buildSessionSeatbeltLayer(context, { sessionSocketPath: workerSocket }), { encoding: "utf8", mode: 0o400, flag: "wx" });
+    checkProfileSyntax(profilePath);
+    writeFileSync(tokenPath, JSON.stringify({ token: workerToken, config: { sessionId, generation, cwd: context.workspace, agentDir: process.env.PI_DESK_SANDBOX_AGENT_DIR, sandboxedIds: raw.sandboxedIds, pluginStateDir, projectTrusted: raw.projectTrusted !== false } }), { encoding: "utf8", mode: 0o600, flag: "wx" });
+    tokenFd = openSync(tokenPath, "r");
+    child = spawn("/usr/bin/sandbox-exec", ["-f", profilePath, process.execPath, EXTENSION_WORKER_PATH, workerSocket, tempDir, context.workspace], {
+      cwd: context.workspace,
+      env: { PATH: process.env.PATH || "/usr/bin:/bin:/usr/sbin:/sbin", HOME: path.join(canonicalScratchRoot, "home"), PI_DESK_SANDBOX: "strict" },
+      detached: true, shell: false, windowsHide: true, stdio: ["ignore", "pipe", "pipe", tokenFd],
+    });
+  } catch (error) {
+    if (tokenFd !== undefined) { try { closeSync(tokenFd); } catch {} }
+    try { unlinkSync(tokenPath); } catch {} try { unlinkSync(profilePath); } catch {}
+    writeFrame(socket, { type: "error", message: "extension worker spawn failed: " + (error instanceof Error ? error.message : String(error)) }); socket.end(); return;
+  }
+  if (tokenFd !== undefined) { try { closeSync(tokenFd); } catch {} }
+  try { unlinkSync(tokenPath); } catch {}
+  if (!child.pid) { try { unlinkSync(profilePath); } catch {} writeFrame(socket, { type: "error", message: "extension worker did not start" }); socket.end(); return; }
+  extensionWorkersBySessionId.set(sessionId, child);
+  let announced = false; let startupStderr = "";
+  child.stdout?.on("data", (chunk) => { if (!announced && String(chunk).includes("pi-desk extension worker ready")) { announced = true; writeFrame(socket, { type: "extension-worker-launched", sessionId, generation, workerSocket, token: workerToken, pid: child.pid, pluginStateDir }); } });
+  child.stderr?.on("data", (chunk) => { startupStderr += String(chunk); });
+  child.once("exit", (code) => { if (extensionWorkersBySessionId.get(sessionId) === child) extensionWorkersBySessionId.delete(sessionId); if (!announced) { writeFrame(socket, { type: "error", message: "extension worker exited before ready (" + code + "): " + startupStderr.slice(-500) }); socket.end(); } });
+  setTimeout(() => { if (!announced) { try { child.kill("SIGTERM"); } catch {} writeFrame(socket, { type: "error", message: "extension worker did not become ready in time" }); socket.end(); } }, 15000).unref();
+}
+
 function handle(socket, gitSession = null) {
   socket.setEncoding("utf8");
   let buffer = "";
@@ -1240,6 +1304,10 @@ function handle(socket, gitSession = null) {
             socket.end();
           });
           return;
+        }
+        if (message.type === "extension-worker") {
+          launchExtensionWorker(socket, message).catch(error=>{writeFrame(socket,{type:"error",message:"extension worker launch failed: "+(error instanceof Error?error.message:String(error))});socket.end()});
+          continue;
         }
         if (message.type === "executor") {
           launchSessionExecutor(socket, message, connection).catch(error=>{writeFrame(socket,{type:"error",message:"session executor launch failed: "+(error instanceof Error?error.message:String(error))});socket.end()});

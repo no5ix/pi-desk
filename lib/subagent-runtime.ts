@@ -45,6 +45,8 @@ import { createProjectCommandBashExtension } from "./project-command-env";
 import { createSessionSandboxToolDefinitions } from "./sandbox/session-tools";
 import { getSessionExecutorRegistry, performSessionWorktreeOperation, sessionSandboxActive } from "./sandbox/session-executor-registry.mjs";
 import { addWorktree, removeWorktree } from "./worktree";
+import { computePluginExecutionPlan } from "./plugin-sandbox-plan";
+import { createPartitionedSettingsManager } from "./sandbox/partitioned-settings.mjs";
 import { readPermissionSettings, SANDBOX_MODE_STRICT } from "./sandbox/core.mjs";
 import type { McpHost } from "./mcp-host";
 import { createSubagentMcpPolicyExtension, isReadOnlySelection, isWriteCapableTool } from "./mcp-read-only-policy";
@@ -876,7 +878,13 @@ export function createSubagentController(
       const turnLimit = profile.maxTurns;
 
       const agentDir = getAgentDir();
-      const settingsManager = SettingsManager.create(childCwd, agentDir);
+      // Sandboxed plugins are withheld from subagent sessions: a child gets no
+      // worker of its own, so loading them here would break the boundary.
+      const childPlan = computePluginExecutionPlan(childCwd, agentDir);
+      const settingsManager = childPlan.sandboxedIds.length > 0
+        ? createPartitionedSettingsManager({ cwd: childCwd, agentDir, mode: "runtime", sandboxedIds: new Set(childPlan.sandboxedIds), autoDiscovered: childPlan.autoDiscovered, projectTrusted: childPlan.projectTrusted })
+        : SettingsManager.create(childCwd, agentDir);
+      if (childPlan.sandboxedIds.length > 0) console.warn("pi-desk: sandboxed plugins withheld from subagent session:", childPlan.sandboxedIds.join(", "));
       const inheritedParentContext = inheritContext
         ? `The following is the active conversation context from the parent session. Use it only as background for the delegated task:\n${parentContextText(parent)}`
         : undefined;
