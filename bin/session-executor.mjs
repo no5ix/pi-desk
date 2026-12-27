@@ -45,7 +45,7 @@
 
 import { chmodSync, closeSync, readFileSync, unlinkSync } from "node:fs";
 import { createServer } from "node:net";
-import { timingSafeEqual } from "node:crypto";
+import { randomUUID, timingSafeEqual } from "node:crypto";
 import {
   createFrameReader,
   encodeFrame,
@@ -61,6 +61,8 @@ import {
   createLsTool,
   createLocalBashOperations,
 } from "../lib/sandbox/vendor/session-tools.bundle.mjs";
+import { createPluginWorkerHost } from "../lib/sandbox/plugin-worker-host.mjs";
+import { validatePluginWorkerRequest } from "../lib/sandbox/plugin-worker-protocol.mjs";
 
 const MAX_BASH_RUNS = 32;
 const MAX_TOOL_RUNS = 64;
@@ -78,6 +80,20 @@ try {
 if (!socketPath || !token || !tempDir || !defaultCwd || !Number.isSafeInteger(ownerPid) || ownerPid <= 0) {
   process.stderr.write("pi-desk session executor: invalid startup configuration\n");
   process.exit(64);
+}
+
+// Keep the Git broker capability in the executor closure. Plugin code shares this
+// process, so these credentials must not remain visible through process.env.
+const gitBrokerEnv = {};
+for (const key of [
+  "PI_DESK_GIT_COMMAND_SOCKET",
+  "PI_DESK_GIT_COMMAND_TOKEN",
+  "PI_DESK_GIT_COMMAND_SCRIPT",
+  "PI_DESK_GIT_COMMAND_NODE",
+  "PI_DESK_GIT_COMMAND_SHIM_DIR",
+]) {
+  if (typeof process.env[key] === "string") gitBrokerEnv[key] = process.env[key];
+  delete process.env[key];
 }
 
 const bashOperations = createLocalBashOperations();
@@ -107,9 +123,19 @@ function getTool(name, cwd, opts) {
 /** Live work, keyed so kill/cancel reach exactly one run of THIS session. */
 const active = {
   tools: new Map(), // id -> AbortController
+  pluginTools: new Map(), // id -> AbortController
   bash: new Map(),  // id -> { controller }
 };
 let shuttingDown = false;
+const pluginHostRequests = new Map();
+const pluginWorker = createPluginWorkerHost({
+  executeTool: async (name, args, options = {}) => {
+    const factory = toolFactories[name];
+    if (!factory) throw new Error("nested tool is not available inside the session executor: " + name);
+    const tool = getTool(name, typeof options.cwd === "string" ? options.cwd : defaultCwd, {});
+    return tool.execute("plugin-nested:" + randomUUID(), args, options.signal, options.onUpdate, {});
+  },
+});
 // The registry's lease: exactly one authenticated connection that declared
 // `lease: true` at hello. Its close is the runtime's retirement signal.
 // Every other authenticated connection is work traffic and never retires
@@ -217,8 +243,19 @@ async function dispatch(socket, message) {
     }));
     return;
   }
+  if (message.op === "plugin.host-response") {
+    const pending = pluginHostRequests.get(message.requestId);
+    if (pending) {
+      clearTimeout(pending.timer);
+      pluginHostRequests.delete(message.requestId);
+      pending.run?.hostRequests?.delete(message.requestId);
+      if (message.ok === true) pending.resolve(message.result);
+      else pending.reject(new Error(String(message.error ?? "plugin host request failed")));
+    }
+    return;
+  }
   if (message.op === "cancel") {
-    const controller = active.tools.get(message.id);
+    const controller = active.tools.get(message.id) ?? active.pluginTools.get(message.id)?.controller;
     if (controller) controller.abort();
     socket.write(encodeFrame({ type: "cancelled", id: message.id }));
     return;
@@ -232,6 +269,94 @@ async function dispatch(socket, message) {
   if (message.op === "bash.stdin") {
     // pi's bash tool has no stdin channel; accepted and ignored so the
     // protocol stays a fixed, closed set.
+    return;
+  }
+  if (message.op === "plugins.init" || message.op === "plugins.call"
+    || message.op === "plugins.event" || message.op === "plugins.shutdown") {
+    const check = validatePluginWorkerRequest(message);
+    if (!check.ok) {
+      socket.write(encodeFrame({ type: "result", id: message.id, ok: false, error: check.error }));
+      return;
+    }
+    if (message.op === "plugins.init") {
+      try {
+        const result = await pluginWorker.initialize(message);
+        socket.write(encodeFrame({ type: "result", id: message.id, ok: true, result }));
+      } catch (error) {
+        socket.write(encodeFrame({ type: "result", id: message.id, ok: false, error: error instanceof Error ? error.message : String(error) }));
+      }
+      return;
+    }
+    if (message.op === "plugins.shutdown") {
+      try {
+        await pluginWorker.shutdown();
+        socket.write(encodeFrame({ type: "result", id: message.id, ok: true, result: { stopped: true } }));
+      } catch (error) {
+        socket.write(encodeFrame({ type: "result", id: message.id, ok: false, error: error instanceof Error ? error.message : String(error) }));
+      }
+      return;
+    }
+    if (message.op === "plugins.call") {
+      if (active.pluginTools.size >= MAX_TOOL_RUNS) {
+        socket.write(encodeFrame({ type: "result", id: message.id, ok: false, error: "session plugin worker is at its concurrent-call limit" }));
+        return;
+      }
+      const controller = new AbortController();
+      const hostRequests = new Map();
+      const run = { controller, hostRequests };
+      active.pluginTools.set(message.id, run);
+      const requestHost = (method, args) => new Promise((resolve, reject) => {
+        const requestId = randomUUID();
+        const timeoutMs = method.startsWith("ui.") || method.startsWith("model.") ? 300000 : 30000;
+        const timer = setTimeout(() => {
+          hostRequests.delete(requestId);
+          pluginHostRequests.delete(requestId);
+          reject(new Error("plugin host request timed out"));
+        }, timeoutMs);
+        timer.unref?.();
+        const pending = { resolve, reject, timer, run, method };
+        hostRequests.set(requestId, pending);
+        pluginHostRequests.set(requestId, pending);
+        socket.write(encodeFrame({ type: "plugin-request", id: message.id, requestId, method, args }));
+      });
+      try {
+        const result = await pluginWorker.call(message, controller.signal, (partial) => {
+          socket.write(encodeFrame({ type: "plugin-output", id: message.id, partial }));
+        }, requestHost);
+        socket.write(encodeFrame({ type: "result", id: message.id, ok: true, result }));
+      } catch (error) {
+        socket.write(encodeFrame({ type: "result", id: message.id, ok: false, error: error instanceof Error ? error.message : String(error) }));
+      } finally {
+        active.pluginTools.delete(message.id);
+      }
+      return;
+    }
+    const controller = new AbortController();
+    const hostRequests = new Map();
+    const run = { controller, hostRequests };
+    active.pluginTools.set(message.id, run);
+    const requestHost = (method, args) => new Promise((resolve, reject) => {
+      const requestId = randomUUID();
+      const timeoutMs = method.startsWith("ui.") || method.startsWith("model.") ? 300000 : 30000;
+      const timer = setTimeout(() => {
+        hostRequests.delete(requestId);
+        pluginHostRequests.delete(requestId);
+        reject(new Error("plugin host request timed out"));
+      }, timeoutMs);
+      timer.unref?.();
+      const pending = { resolve, reject, timer, run, method };
+      hostRequests.set(requestId, pending);
+      pluginHostRequests.set(requestId, pending);
+      socket.write(encodeFrame({ type: "plugin-request", id: message.id, requestId, method, args }));
+    });
+    try {
+      const result = await pluginWorker.emit(message, controller.signal, requestHost);
+      socket.write(encodeFrame({ type: "result", id: message.id, ok: true, result }));
+    } catch (error) {
+      socket.write(encodeFrame({ type: "result", id: message.id, ok: false, error: error instanceof Error ? error.message : String(error) }));
+    } finally {
+      active.pluginTools.delete(message.id);
+    }
     return;
   }
   if (message.op === "tool") {
@@ -285,7 +410,7 @@ async function dispatch(socket, message) {
     // Ordinary Git commands use the authenticated host broker. The actual Git
     // process receives a separate host-built profile with the linked worktree's
     // common metadata directory; this executor itself never gets that allowance.
-    const gitShimDir = process.env.PI_DESK_GIT_COMMAND_SHIM_DIR;
+    const gitShimDir = gitBrokerEnv.PI_DESK_GIT_COMMAND_SHIM_DIR;
     if (typeof gitShimDir === "string" && gitShimDir) {
       env.PATH = gitShimDir + ":" + (env.PATH || process.env.PATH || "/usr/bin:/bin:/usr/sbin:/sbin");
       for (const key of [
@@ -294,7 +419,7 @@ async function dispatch(socket, message) {
         "PI_DESK_GIT_COMMAND_SCRIPT",
         "PI_DESK_GIT_COMMAND_NODE",
       ]) {
-        if (typeof process.env[key] === "string") env[key] = process.env[key];
+        if (typeof gitBrokerEnv[key] === "string") env[key] = gitBrokerEnv[key];
       }
     }
     const run = { controller };
@@ -325,13 +450,25 @@ function shutdown(reason) {
   if (shuttingDown) return;
   shuttingDown = true;
   for (const controller of active.tools.values()) controller.abort();
+  for (const run of active.pluginTools.values()) run.controller.abort();
+  for (const pending of pluginHostRequests.values()) {
+    clearTimeout(pending.timer);
+    pending.reject(new Error("session executor is shutting down"));
+  }
+  pluginHostRequests.clear();
   for (const run of active.bash.values()) run.controller.abort();
   try { server.close(); } catch {}
   try { unlinkSync(socketPath); } catch {}
   process.stdout.write("pi-desk session executor exiting: " + reason + "\n");
-  // Give aborted process trees a beat to die, then end. The launcher's monitor
-  // is the backstop for anything this exit does not reap.
-  setTimeout(() => process.exit(0), 200).unref?.();
+  // Let plugin shutdown hooks release resources, but never keep a dead session
+  // process alive indefinitely if an extension fails to settle.
+  void Promise.race([
+    pluginWorker.shutdown(),
+    new Promise((resolve) => setTimeout(resolve, 1500)),
+  ]).finally(() => {
+    // Give aborted process trees a beat to die; the launcher's monitor is the backstop.
+    setTimeout(() => process.exit(0), 200).unref?.();
+  });
 }
 
 const server = createServer(handle);

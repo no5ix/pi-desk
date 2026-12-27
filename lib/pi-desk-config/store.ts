@@ -31,6 +31,7 @@ export interface PiDeskConfig {
   projects?: Record<string, unknown>;
   localNotification?: Record<string, unknown>;
   networkProxy?: Record<string, unknown>;
+  plugins?: { sandboxed?: Record<string, boolean> };
   [key: string]: unknown;
 }
 

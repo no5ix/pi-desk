@@ -1,0 +1,48 @@
+import { DefaultPackageManager } from "@earendil-works/pi-coding-agent";
+import { dirname, isAbsolute } from "node:path";
+import { readPiDeskConfigSync } from "../pi-desk-config/store";
+import { isPluginSandboxed, packagePluginSandboxKey, standaloneExtensionSandboxKey } from "../plugin-sandbox-settings";
+
+/**
+ * Resolve extension entry points without importing their JavaScript. The SDK's
+ * package resolver provides the same provenance and enable/disable decisions
+ * used by ResourceLoader; the runtime loads explicit opt-outs and the Seatbelt
+ * executor loads the secure-by-default remainder.
+ */
+export async function resolveSessionPluginExtensionPaths(cwd: string, agentDir: string, settingsManager: any): Promise<{
+  sandboxedPaths: string[];
+  sandboxedRoots: string[];
+  unsandboxedPaths: string[];
+}> {
+  const manager = new DefaultPackageManager({ cwd, agentDir, settingsManager });
+  const resolved = await manager.resolve(async () => "skip");
+  const config = readPiDeskConfigSync();
+  const sandboxedPaths: string[] = [];
+  const sandboxedRoots: string[] = [];
+  const unsandboxedPaths: string[] = [];
+  for (const entry of Array.isArray(resolved?.extensions) ? resolved.extensions : []) {
+    if (entry?.enabled !== true || typeof entry.path !== "string") continue;
+    const scope = entry.metadata?.scope === "project" ? "project" : "global";
+    const key = entry.metadata?.origin === "package"
+      ? packagePluginSandboxKey(scope, String(entry.metadata?.source ?? ""))
+      : standaloneExtensionSandboxKey(scope, entry.path);
+    if (isPluginSandboxed(config, key)) {
+      sandboxedPaths.push(entry.path);
+      const baseDir = typeof entry.metadata?.baseDir === "string" && isAbsolute(entry.metadata.baseDir)
+        ? entry.metadata.baseDir
+        : dirname(entry.path);
+      sandboxedRoots.push(baseDir);
+    } else {
+      unsandboxedPaths.push(entry.path);
+    }
+  }
+  const uniqueSandboxedPaths = [...new Set(sandboxedPaths)];
+  const sandboxedPathSet = new Set(uniqueSandboxedPaths);
+  return {
+    sandboxedPaths: uniqueSandboxedPaths,
+    sandboxedRoots: [...new Set(sandboxedRoots)],
+    // If one physical entry is configured in more than one scope, the more
+    // restrictive sandboxed classification wins; never load it in both hosts.
+    unsandboxedPaths: [...new Set(unsandboxedPaths)].filter((path) => !sandboxedPathSet.has(path)),
+  };
+}

@@ -45,6 +45,8 @@ import { backgroundTasksRunningCount, listBackgroundTasksRunning } from "./backg
 import { matchesTaskPattern, readAutoCompactionConfig, resolveAutoCompactionProjectId } from "./auto-compaction";
 import { LongRunningCommandCollector } from "./long-running-command-collector.ts";
 import { getPiDeskConfigPath } from "./pi-desk-config/store.ts";
+import { resolveSessionPluginExtensionPaths } from "./sandbox/plugin-worker-plan.ts";
+import { createPluginWorkerProxyExtension } from "./sandbox/plugin-worker-extension.ts";
 import {
   agentRunPhase,
   decideAgentRunStall,
@@ -4241,12 +4243,6 @@ export class AgentSessionWrapper {
     // scheduled and not yet sent. A closed conversation supervises nothing and sends nothing.
     releaseSupervisedSession(this.sessionId);
     releaseSupervisorEvaluator(this.sessionId);
-    // Retire this session's sandbox executor (and with it its shell process trees)
-    // and its private temp directory. Only a session that OWNS an executor has a
-    // registry record; subagent children and evaluators share their worker's record
-    // and releasing them releases nothing here - the worker's release owns the
-    // executor. Other sessions' executors are never touched.
-    getSessionExecutorRegistry().releaseSession(this.sessionId);
     // Tell attached SSE listeners to drop this instance so the browser
     // EventSource errors and reconnects instead of staying OPEN on a dead wrapper.
     this.emit({ type: "session_shutdown" });
@@ -4265,6 +4261,10 @@ export class AgentSessionWrapper {
       try {
         this.inner.dispose();
       } finally {
+        // Keep the Seatbelt executor alive through the SDK's session_shutdown
+        // hooks: sandboxed plugin workers must release their own resources before
+        // the launcher retires the process tree.
+        getSessionExecutorRegistry().releaseSession(this.sessionId);
         this.fireDestroyCallbacks();
         // Here as well as in the registry's destroy hook, which a replacement swaps out.
         recordSessionClosed(this);
@@ -7131,6 +7131,14 @@ export async function startRpcSession(
       : "the session's sandbox ownership metadata is invalid";
     throw new Error("Strict per-session sandbox could not be established: " + reason + ". Refusing to start with unsandboxed tools.");
   }
+  // Third-party extension code is never imported in the shared runtime. Resolve
+  // entry paths as data, then load and execute them only inside this session's
+  // Seatbelt executor. When the general Permissions switch is off, the plugin
+  // executor still gets its own strict profile with no extra writable roots.
+  const pluginExtensionPlan = chatOnly
+    ? { sandboxedPaths: [], sandboxedRoots: [], unsandboxedPaths: [] }
+    : await resolveSessionPluginExtensionPaths(sessionCwd, agentDir, settingsManager);
+  let pluginWorkerProxy: ReturnType<typeof createPluginWorkerProxyExtension> | undefined;
   // =============================================================================
   // The project Bash extension receives the same host-owned relay as the
   // built-in replacement tool. Ordinary commands execute in the owning session
@@ -7350,12 +7358,63 @@ export async function startRpcSession(
       executionBoundaryReady,
       preflightEnabled: !chatWorkspace,
     });
+    // The background-task package has a pi-desk-owned preflight wrapper and
+    // must never be loaded a second time as an ordinary sandboxed extension.
+    if (backgroundTasksSource.entryPath) {
+      const backgroundTaskEntryPath = canonicalPath(backgroundTasksSource.entryPath);
+      pluginExtensionPlan.sandboxedPaths = pluginExtensionPlan.sandboxedPaths.filter((path) => canonicalPath(path) !== backgroundTaskEntryPath);
+      pluginExtensionPlan.unsandboxedPaths = pluginExtensionPlan.unsandboxedPaths.filter((path) => canonicalPath(path) !== backgroundTaskEntryPath);
+    }
+      if (pluginExtensionPlan.sandboxedPaths.length > 0) {
+        if (!sessionSandboxRuntimeActive) {
+          throw new Error("Sandboxed plugins require the trusted per-session launcher; refusing to import them in the runtime process.");
+        }
+        const ownership = readSubagentSandboxOwnership(sessionEntries, sandboxOwnerSessionId);
+        if (ownership.state === "invalid") {
+          throw new Error("Sandboxed plugins cannot start because the session's sandbox ownership metadata is invalid.");
+        }
+        const ownSessionId = sessionManager.getSessionId();
+        // Each Pi session gets its own plugin worker, even when a subagent shares
+        // its parent's shell executor for ordinary session tools.
+        const pluginWorkerSessionId = ownSessionId;
+        const registry = getSessionExecutorRegistry();
+        try {
+          if (!registry.getSession(pluginWorkerSessionId)) {
+            registry.registerSession(pluginWorkerSessionId, {
+              workspace: canonicalPath(sessionCwd),
+              permissionSettings: {
+                ...permissionSettings,
+                mode: SANDBOX_MODE_STRICT,
+                writableRoots: [],
+              },
+              sharedWritableFiles: [],
+            });
+          }
+          if (!registry.getSession(pluginWorkerSessionId)) {
+            throw new Error("Sandboxed plugin executor could not be registered; refusing to load plugin code in the runtime.");
+          }
+          pluginWorkerProxy = createPluginWorkerProxyExtension({
+            ownerSessionId: pluginWorkerSessionId,
+            registry,
+            paths: pluginExtensionPlan.sandboxedPaths,
+            cwd: sessionCwd,
+            allowedRoots: [...new Set([sessionCwd, agentDir, ...pluginExtensionPlan.sandboxedRoots])],
+            projectTrusted: settingsManager.isProjectTrusted(),
+          });
+        } catch (error) {
+          registry.releaseSession(pluginWorkerSessionId);
+          throw error;
+        }
+      }
+    
     const backgroundTasksAvailable = backgroundTasksPlan.available;
     const backgroundTasksEventBus = backgroundTasksAvailable ? createEventBus() : undefined;
     const backgroundTasksOptions = backgroundTasksPlan.loadPath
       ? backgroundTasksLoaderOptions({ ...backgroundTasksSource, entryPath: backgroundTasksPlan.loadPath })
       : {};
-    const services = await createAgentSessionServices({
+    const services = await (async () => {
+      try {
+        return await createAgentSessionServices({
       cwd: sessionCwd,
       agentDir,
       // The session always runs on a pi-desk-built ModelRuntime: the parent's when a
@@ -7372,7 +7431,9 @@ export async function startRpcSession(
         ? {
             ...subagentExtensionLoaderOptions(subagentResources, configuredPackageRoots(sessionCwd, agentDir, settingsManager)),
             ...skillsBinding!.loaderOptions,
-            extensionFactories: subagentExtensionFactories,
+            noExtensions: true,
+            ...(pluginExtensionPlan.unsandboxedPaths.length ? { additionalExtensionPaths: pluginExtensionPlan.unsandboxedPaths } : {}),
+            extensionFactories: [...subagentExtensionFactories, ...(pluginWorkerProxy ? [pluginWorkerProxy] : [])],
             ...subagentPromptLoaderOptions({
               appendSystemPrompt: subagentResources.appendSystemPrompt,
               exactSystemPrompt: subagentExactPrompt,
@@ -7386,6 +7447,15 @@ export async function startRpcSession(
               // it: say so once, in the app's words, so a request for a background task is
               // answered with the switch the user can reach and not a lecture about schemas.
               noContextFiles: true,
+              noExtensions: true,
+              // This is pi-desk's own preflight-managed background-task package,
+              // not a user extension; chat workspaces retain its dedicated loader.
+              ...((pluginExtensionPlan.unsandboxedPaths.length || backgroundTasksOptions.additionalExtensionPaths?.length)
+                ? { additionalExtensionPaths: [
+                    ...pluginExtensionPlan.unsandboxedPaths,
+                    ...(backgroundTasksOptions.additionalExtensionPaths ?? []),
+                  ] }
+                : {}),
               systemPrompt: chatWorkspacePrompt(chatFilesEnabled, { folder: chatFolder, unlocked: chatUnlocked, backgroundTasks: backgroundTasksAvailable }),
               extensionFactories: [
                 ...(builtins?.extensions ?? []),
@@ -7397,6 +7467,7 @@ export async function startRpcSession(
                 ...(chatGrants && !chatFolder
                   ? [createChatDownloadsExtension({ grants: chatGrants })]
                   : []),
+                ...(pluginWorkerProxy ? [pluginWorkerProxy] : []),
                 createChatWorkspaceExtension({
                   getSkills: () => chatSessionRef.current?.resourceLoader.getSkills().skills ?? [],
                   getCwd: () => sessionCwd,
@@ -7411,9 +7482,6 @@ export async function startRpcSession(
               ...(chatUnlocked
                 ? {}
                 : { extensionsOverride: withBackgroundTasksDedupe((base: LoadExtensionsResult) => withoutAgentDelegation(base, CHAT_DELEGATION_TOOL_NAMES)) }),
-              ...(backgroundTasksOptions.additionalExtensionPaths
-                ? { additionalExtensionPaths: backgroundTasksOptions.additionalExtensionPaths }
-                : {}),
               ...(backgroundTasksEventBus ? { eventBus: backgroundTasksEventBus } : {}),
             }
         : chatOnly
@@ -7422,12 +7490,15 @@ export async function startRpcSession(
               extensionFactories: [exactSystemPromptExtension],
             }
         : {
+            noExtensions: true,
+            ...(pluginExtensionPlan.unsandboxedPaths.length ? { additionalExtensionPaths: pluginExtensionPlan.unsandboxedPaths } : {}),
             extensionFactories: [
               llamaCppExtension,
               ...(builtins?.extensions ?? sideBuiltins),
               createReadOnlyMcpPolicyExtension(),
               createArtifactGuideExtension(),
               createUnparsedToolCallExtension(),
+              ...(pluginWorkerProxy ? [pluginWorkerProxy] : []),
               ...(preflightedBackgroundTasks ? [preflightedBackgroundTasks] : []),
               ...(!isSupervisorEvaluator && !isSentinel
                 ? [
@@ -7449,13 +7520,17 @@ export async function startRpcSession(
               : preferUserBashExtension(preferPiWebSubagentExtension(base))),
             // The inline session-scoped activation replaces the path-loaded one;
             // the dedupe counts both as pi-desk-bundled activations.
-            ...(!preflightedBackgroundTasks && backgroundTasksOptions.additionalExtensionPaths
-              ? { additionalExtensionPaths: backgroundTasksOptions.additionalExtensionPaths }
-              : {}),
             ...(backgroundTasksEventBus ? { eventBus: backgroundTasksEventBus } : {}),
           },
       ...(trustReloadOptions ? { resourceLoaderReloadOptions: trustReloadOptions } : {}),
-    });
+        });
+      } catch (error) {
+        // Extension-worker initialization can fail before the RPC session wrapper
+        // exists. Retire this session's executor so a failed startup cannot leak it.
+        getSessionExecutorRegistry().releaseSession(sessionManager.getSessionId());
+        throw error;
+      }
+    })();
     if (subagentResources?.codemode
       && !services.resourceLoader.getExtensions().extensions.some((extension) => extension.tools.has("codemode"))) {
       throw new Error("Code mode is unavailable: builtin:codemode was not registered");

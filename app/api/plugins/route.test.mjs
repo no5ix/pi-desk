@@ -9,7 +9,9 @@ const root = await mkdtemp(join(tmpdir(), "pi-web-plugin-route-"));
 const agentDir = join(root, "agent");
 const cwd = join(root, "project");
 const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
+const previousConfigPath = process.env.PI_DESK_CONFIG_PATH;
 process.env.PI_CODING_AGENT_DIR = agentDir;
+process.env.PI_DESK_CONFIG_PATH = join(root, "pi-desk-conf.json");
 await mkdir(join(agentDir, "extensions"), { recursive: true });
 await mkdir(cwd);
 await writeFile(join(agentDir, "extensions", "rtk.ts"), "export default () => {};\n");
@@ -22,6 +24,8 @@ allowFileRoot(cwd);
 after(async () => {
   if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
   else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
+  if (previousConfigPath === undefined) delete process.env.PI_DESK_CONFIG_PATH;
+  else process.env.PI_DESK_CONFIG_PATH = previousConfigPath;
   await rm(root, { recursive: true, force: true });
 });
 
@@ -38,6 +42,7 @@ test("lists auto-discovered top-level extensions", async () => {
     relativePath: "extensions/rtk.ts",
     scope: "global",
     enabled: true,
+    sandboxed: true,
   }]);
   assert.equal(body.totals.extensions, 1);
 });
@@ -84,6 +89,33 @@ function postPlugins(body, projectCwd = cwd) {
     body: JSON.stringify({ cwd: projectCwd, ...body }),
   }));
 }
+
+test("standalone extensions default to sandboxed and can explicitly opt out", async () => {
+  const path = join(agentDir, "extensions", "rtk.ts");
+  const before = await GET(new Request(`http://localhost/api/plugins?cwd=${encodeURIComponent(cwd)}`));
+  assert.equal((await before.json()).standaloneExtensions[0].sandboxed, true);
+
+  const changed = await postPlugins({ action: "sandbox", path, scope: "global", sandboxed: false });
+  assert.equal(changed.status, 200);
+  const changedBody = await changed.json();
+  assert.equal(changedBody.standaloneExtensions[0].sandboxed, false);
+
+  const restored = await postPlugins({ action: "sandbox", path, scope: "global", sandboxed: true });
+  assert.equal(restored.status, 200);
+  assert.equal((await restored.json()).standaloneExtensions[0].sandboxed, true);
+});
+
+test("packages default to sandboxed and persist the explicit sandbox choice", async () => {
+  const packageDir = await makePackage("sandbox-toggle-package");
+  await writeFile(settingsPath, JSON.stringify({ packages: [packageDir] }));
+
+  const before = await GET(new Request(`http://localhost/api/plugins?cwd=${encodeURIComponent(cwd)}`));
+  assert.equal((await before.json()).packages.find((pkg) => pkg.source === packageDir).sandboxed, true);
+
+  const changed = await postPlugins({ action: "sandbox", source: packageDir, scope: "global", sandboxed: false });
+  assert.equal(changed.status, 200);
+  assert.equal((await changed.json()).packages.find((pkg) => pkg.source === packageDir).sandboxed, false);
+});
 
 test("bulk disable writes every listed package and reports each one", async () => {
   const [alpha, beta, gamma] = await Promise.all(["bulk-alpha", "bulk-beta", "bulk-gamma"].map(makePackage));

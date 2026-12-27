@@ -1,0 +1,94 @@
+# Per-session plugin worker
+
+## Execution boundary
+
+Third-party extension JavaScript is loaded only in the per-session Seatbelt executor when its
+**Sandboxed** setting is enabled. The Plugins panel exposes this setting for packages and
+standalone extensions. New and existing plugins default to sandboxed; explicit opt-outs are
+stored in `pi-desk-conf.json` under `plugins.sandboxed`, with separate keys for package
+source/scope and standalone extension path/scope.
+
+The main session ResourceLoader uses `noExtensions: true`. It receives only explicitly
+unsandboxed extension paths as `additionalExtensionPaths`; the shared ModelRuntime follows
+the same rule. This prevents sandboxed extensions from being imported during normal session
+startup or provider discovery. The worker receives only paths resolved by
+`DefaultPackageManager` and classified as sandboxed.
+
+Each Pi session has its own plugin worker. In strict Permissions mode, it reuses that session's
+existing executor. When the general Permissions mode is off, pi-desk registers a strict
+per-session executor specifically for sandboxed plugins. Plugin code, native modules, and
+child processes therefore inherit the executor's Seatbelt profile. The runtime refuses to
+start the session if the trusted launcher or worker cannot be established; there is no
+unsandboxed fallback.
+
+The worker loads only explicit paths through the SDK's internal `loadExtensions` loader
+(resolved relative to the installed SDK entry point). It does not use automatic extension
+discovery, which would accidentally import an extension whose setting opted out. The
+runtime receives serializable tool and command metadata plus authenticated IPC proxies.
+Lifecycle hooks are forwarded only for events the worker's extensions actually subscribe to.
+Tool cancellation and partial updates use the existing executor RPC connection.
+
+## Current capability boundary
+
+- Extension tools, slash commands, keyboard shortcuts, standard lifecycle hooks, and event-bus subscriptions
+  execute in the worker. Tool calls can invoke other tools registered in the same worker, and the host bridge
+  supports nested calls to the session executor's built-in filesystem tools. Notifications, status changes, text widgets,
+  messages, active-tool updates, and select/confirm/input/editor prompts are relayed to the parent UI/runtime.
+- Provider/native-provider/virtual-model registrations fail closed because a provider bridge
+  is not implemented. Set such an extension to **Sandboxed off** if it must register a model
+  provider in the main runtime.
+- MCP server registration fails closed until an MCP capability bridge exists.
+- Custom TUI components (ui.custom, custom editor rendering, direct autocomplete-provider registration,
+  widget factories, custom renderers), arbitrary parent-session tool calls, CLI flags, and custom pi.events
+  messages between sandboxed and unsandboxed extension hosts are not bridged. Sandboxed extensions in
+  the same session share their worker-local event bus. The pi-fff-compatible editor adapter extracts and proxies its
+  @ file autocomplete provider without moving editor rendering into the worker. Simple UI prompts, keyboard shortcuts, and model generation
+  through the trusted parent registry are bridged. Model credentials never cross into the worker.
+- The worker runs with a scratch HOME and a minimal environment; the real PI_CODING_AGENT_DIR
+  and user environment variables are not inherited. Plugins that require user-level agent
+  configuration or environment variables should be configured in project scope where possible,
+  or set to Unsandboxed.
+- Seatbelt constrains filesystem and process access; it does not act as a network firewall.
+  Sandboxed plugins may still make network requests.
+- The executor reuses the session's current Seatbelt policy. Workspace writes that the policy
+  permits are still possible from extension code; Sentinel/tool-level checks are not a
+  replacement for the OS boundary.
+
+## IPC contract
+
+`lib/sandbox/plugin-worker-protocol.mjs` defines a closed set of operations:
+
+- `plugins.init` loads a bounded list of host-resolved absolute extension paths.
+- `plugins.call` invokes a registered tool, command, keyboard shortcut, or autocomplete provider by name with JSON arguments. The executor can also issue authenticated host requests for UI prompts, session-scoped model generation, and asynchronous host actions.
+- `plugins.event` forwards an allowlisted lifecycle event and a bounded session-context
+  snapshot.
+- `plugins.shutdown` closes extension-owned resources before the executor retires.
+
+The wire contract carries no session identifier, sandbox profile, writable root, or arbitrary
+shell command. The session identity and Seatbelt policy are fixed by the trusted launcher
+before the worker starts.
+
+
+
+## Phase 1–7 implementation map
+
+1. **Feasibility spike:** confirmed the SDK's explicit extension-loading path and noExtensions/additionalExtensionPaths split; the worker imports only host-resolved paths.
+2. **Configuration and UI:** added per-package/per-extension Sandboxed controls, default-on behavior, and persistence in pi-desk-conf.json.
+3. **Worker lifecycle and IPC:** added a per-session worker host, bounded authenticated RPC, cancellation/partial updates, host-request round trips, and asynchronous action delivery.
+4. **Remote extension registration:** bridged tools, commands, shortcuts, lifecycle hooks, active-tool deltas, text widgets, UI prompts, model generation, and compatible autocomplete providers.
+5. **Split extension loading:** sandboxed paths load only in the session executor; explicitly unsandboxed paths load in the main runtime and ModelRuntime.
+6. **Session lifecycle and security:** added root/path validation, per-session Seatbelt execution, project-trust/session snapshots, lifecycle replay after executor recovery, fail-closed provider/MCP behavior, and host-side model authorization without exporting credentials.
+7. **Plugin integration:** added adapter coverage for pi-fff, Context Mode, pi-lsp-extension, and pi-web-access, plus a worker-host integration test for tools, commands, shortcuts, nested calls, UI/model host requests, async actions, widgets, and autocomplete.
+
+The implementation and test coverage are committed, but tests/build/lint have not been executed in this GitHub-only coding pass. Live package behavior still needs the user's local test run; the remaining unsupported custom TUI surfaces are listed above.
+
+## Phase 7 integration targets
+
+The worker adapter is designed around these real Pi extensions and their primary agent-facing paths:
+
+- **pi-fff** (ShpetimA/pi-fff): fuzzy file/search tools, command handlers, lifecycle startup/shutdown, read/grep enhancements, and its @ file autocomplete provider. The custom editor rendering and interactive /fff-features TUI remain unsupported because arbitrary custom TUI components cannot cross the process boundary.
+- **pi-context-mode** (@zademy/pi-context-mode): its ten pi_ctx_* tools, doctor/stats commands, lifecycle hooks, tool routing/compaction hooks, SQLite store, and compaction sendMessage path.
+- **pi-lsp-extension** (samfoy/pi-lsp-extension): LSP/tree-sitter tools, /lsp* commands, lifecycle cleanup, status/notification updates, and language-server child processes. Child processes inherit the per-session Seatbelt policy.
+- **pi-web-access** (nicobailon/pi-web-access): web tools, slash commands, keyboard shortcuts, browser-cookie consent prompts, host messages, and tool activation changes. Its text-based activity widget is bridged; actual Chrome/Chromium cookie database and Keychain access may be denied by the session Seatbelt profile, so use the per-plugin Unsandboxed setting if that capability is required. Custom TUI surfaces remain unsupported.
+
+These are adapter-coverage targets, not a claim that live package installations have been tested. Run the host integration test and then verify each package against the compatibility limits above in a real session.
