@@ -69,6 +69,7 @@ function sessionAnswer({ leafId, messages, entryIds, revision, oldestEntryId, ha
       entryIds,
       oldestEntryId: oldestEntryId ?? (entryIds[0] ?? null),
       hasMore: hasMore ?? false,
+      branchToken: leafId ?? "empty",
       turnsBefore: 0,
       thinkingLevel: 'off',
       model: null,
