@@ -5,7 +5,7 @@ on:
     branches: [wt/fix-permissions-session-start]
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: pagination-verification-${{ github.event.pull_request.number }}
@@ -18,29 +18,11 @@ jobs:
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.head_ref }}
       - uses: actions/setup-node@v7
         with:
           node-version: 22.19.0
-      # The target branch's package-lock is already out of sync with package.json.
-      # Install from package.json in this isolated verification job so lint, types,
-      # unit tests and Playwright can still validate the pagination changes.
-      - run: npm install --no-audit --no-fund
-      - name: Commit the synchronized npm lockfile
-        if: github.event.pull_request.head.repo.full_name == github.repository
-        env:
-          BRANCH: ${{ github.head_ref }}
-        run: |
-          if git diff --quiet -- package-lock.json; then
-            echo "package-lock.json is already synchronized"
-            exit 0
-          fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add package-lock.json
-          git commit -m "chore: sync npm lockfile"
-          git push origin "HEAD:${BRANCH}"
+      # Use the same locked dependency graph as the repository's normal CI.
+      - run: npm ci --no-audit --no-fund
       - run: npm run lint
       - run: npx tsc --noEmit
       - run: npm test
