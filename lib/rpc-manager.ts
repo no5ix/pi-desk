@@ -46,6 +46,8 @@ import { matchesTaskPattern, readAutoCompactionConfig, resolveAutoCompactionProj
 import { LongRunningCommandCollector } from "./long-running-command-collector.ts";
 import { getPiDeskConfigPath } from "./pi-desk-config/store.ts";
 import { resolveSessionPluginExtensionPaths } from "./sandbox/plugin-worker-plan.ts";
+import { resolveContextModeExtension } from "./context-mode/extension";
+import { runContextModeProcess } from "./context-mode/process.mjs";
 import { createPluginWorkerProxyExtension } from "./sandbox/plugin-worker-extension.ts";
 import {
   agentRunPhase,
@@ -6323,7 +6325,7 @@ async function requestSentinelPermission(
     analysis: { complete: boolean; reasons: string[]; paths: string[] };
     signal?: AbortSignal;
     operation?: { kind: "file.write"; path: string; content: string } | { kind: "file.edit"; path: string; edits: unknown[] };
-    executionBoundary?: "unsandboxed-approved" | "session-sandboxed-background" | "host-approved-file-operation" | "host-approved-background-task";
+    executionBoundary?: "unsandboxed-approved" | "session-sandboxed-background" | "host-approved-file-operation" | "host-approved-background-task" | "host-approved-context-mode";
   },
 ): Promise<{ decision: "approve" | "deny"; reason: string; requestId: string }> {
   const decisionRequestId = randomUUID();
@@ -7250,6 +7252,23 @@ export async function startRpcSession(
     const pluginExtensionPlan = chatOnly
       ? { sandboxedPaths: [], sandboxedRoots: [], sandboxedSources: [], unsandboxedPaths: [] }
       : await resolveSessionPluginExtensionPaths(sessionCwd, agentDir, settingsManager);
+    // Context Mode is a Pi Desk-managed built-in: never load a user-installed duplicate.
+    const contextModeSource = subagentResources || chatOnly || chatWorkspace || isSupervisorEvaluator || isSentinel
+      ? null
+      : resolveContextModeExtension();
+    if (contextModeSource) {
+      const contextModeEntry = canonicalPath(contextModeSource.entryPath);
+      const isContextModePath = (value: unknown) => typeof value === "string"
+        && /(?:^|[/\\])(?:context-mode|pi-context-mode)(?:[/\\]|$)/i.test(value);
+      pluginExtensionPlan.sandboxedPaths = pluginExtensionPlan.sandboxedPaths.filter((path) => !isContextModePath(path));
+      pluginExtensionPlan.unsandboxedPaths = pluginExtensionPlan.unsandboxedPaths.filter((path) => !isContextModePath(path));
+      pluginExtensionPlan.sandboxedSources = pluginExtensionPlan.sandboxedSources.filter((source) => !isContextModePath(source.path));
+      pluginExtensionPlan.sandboxedPaths.push(contextModeEntry);
+      pluginExtensionPlan.sandboxedRoots = [...new Set([...pluginExtensionPlan.sandboxedRoots, contextModeSource.packageRoot])];
+      pluginExtensionPlan.sandboxedSources.push({
+        path: contextModeEntry, source: "pi-desk-builtin", origin: "pi-desk", scope: "builtin",
+      });
+    }
     let pluginWorkerProxy: ReturnType<typeof createPluginWorkerProxyExtension> | undefined;
     // Here the allow-list is the point: extensions stay loaded, their tools and what
     // the parent did not have stay out of the registry.
@@ -7426,6 +7445,14 @@ export async function startRpcSession(
             extensionSources: pluginExtensionPlan.sandboxedSources,
             cwd: sessionCwd,
             allowedRoots: [...new Set([sessionCwd, agentDir, ...pluginExtensionPlan.sandboxedRoots])],
+            onContextModeExecute: (request, ctx) => runContextModeProcess({
+              registry,
+              sessionId: pluginWorkerSessionId,
+              request,
+              signal: ctx?.signal,
+              workspaceRoots: [...new Set([canonicalPath(sessionCwd), ...registry.getSessionWritableRoots(pluginWorkerSessionId)])],
+              requestSentinelApproval: (sentinelRequest) => requestSentinelPermission(pluginWorkerSessionId, sentinelRequest),
+            }),
             projectTrusted: settingsManager.isProjectTrusted(),
             // Sandboxed plugins must receive session_start while their proxy is still
             // being constructed. Some extensions register their agent-facing tools
