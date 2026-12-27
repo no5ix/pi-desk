@@ -19,6 +19,7 @@ export type HistoryRowsAction =
   | { type: "messages"; update: HistoryRowsUpdate<AgentMessage> }
   | { type: "entryIds"; update: HistoryRowsUpdate<string> }
   | { type: "replace" | "prepend" | "append"; messages: AgentMessage[]; entryIds: string[] }
+  | { type: "advance-branch"; branchToken: string }
   | {
       /** Commit a page's rows and every affected pagination boundary in one reducer transition. */
       type: "page";
@@ -63,6 +64,8 @@ export function historyRowsReducer(state: HistoryRowsState, action: HistoryRowsA
         messages: [...state.messages, ...action.messages],
         entryIds: [...state.entryIds, ...action.entryIds],
       };
+    case "advance-branch":
+      return action.branchToken ? { ...state, branchToken: action.branchToken } : state;
     case "page": {
       // A page is a single transcript transaction: reject malformed row pairs and pages
       // addressed to a branch that is no longer active. The request layer performs the same
