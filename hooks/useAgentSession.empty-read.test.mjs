@@ -249,6 +249,18 @@ test('an empty older page that claims more without moving its cursor is rejected
   assert.deepEqual(h.calls.setData, []);
 });
 
+test('an empty terminal forward page may keep its cursor and close the newer edge', async () => {
+  const h = harness({
+    context: { ...emptyContext, newestEntryId: 'row-100', hasLater: false },
+  });
+  const result = await h.run(null, {}, 'row-100');
+  assert.equal(result, false, 'the empty page confirms there is no later history');
+  assert.equal(h.calls.pages.length, 1);
+  assert.equal(h.calls.pages[0].direction, 'newer');
+  assert.equal(h.calls.pages[0].newerCursor, 'row-100');
+  assert.equal(h.calls.pages[0].hasNewer, false);
+});
+
 test('an empty newer page that claims more without moving its cursor is rejected', async () => {
   const h = harness({
     context: { ...emptyContext, newestEntryId: 'row-100', hasLater: true },
