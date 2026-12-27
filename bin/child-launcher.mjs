@@ -41,7 +41,7 @@ import { validateInspectRequest, INSPECT_MAX_OUTPUT_BYTES, INSPECT_TIMEOUT_MS } 
 import { pushPreflightBlockMessage } from "../lib/sandbox/git-push-preflight.mjs";
 import { isSafeSessionId } from "../lib/sandbox/session-protocol.mjs";
 import { cleanupStaleSessionGitSockets } from "../lib/sandbox/git-socket-cleanup.mjs";
-import { checkProfileSyntax } from "../lib/sandbox/launch.mjs";
+import { checkProfileSyntax, SANDBOX_SCRATCH_HOME_NAME, homeExtensionStorePaths } from "../lib/sandbox/launch.mjs";
 import { sbplLiteral } from "../lib/sandbox/seatbelt.mjs";
 
 const [socketPath, workerPidText, childProfileDir, childProfilePathArg, gitHookDirArg, scratchRootArg] = process.argv.slice(2);
@@ -162,6 +162,10 @@ async function launchSessionExecutor(socket, message, connection) {
   let tempDir;
   let gitSocketPath;
   let sockDir;
+  // The executor's HOME: a directory inside this launcher's scratch, so the
+  // session's in-process extension store (~/.context-mode) resolves inside the
+  // scratch subtree the session layer re-allows, never into the host HOME.
+  const scratchHome = path.join(canonicalScratchRoot, SANDBOX_SCRATCH_HOME_NAME);
   // The RPC socket and profile files are generation-owned. A logical session can
   // rotate its executor while the previous child is still exiting; reusing a
   // session-id-only socket path lets the old generation unlink the new generation's endpoint.
@@ -190,6 +194,10 @@ async function launchSessionExecutor(socket, message, connection) {
       gitShimPath: path.join(BIN_DIR, "git"),
       gitBinaryPaths,
       gitSocketPath,
+      // The scratch HOME the executor is about to receive, for the named stores
+      // under it (the base profile's allowances are swallowed by the session
+      // layer's revocation of the shared scratch).
+      homeExtensionStores: homeExtensionStorePaths(scratchHome),
     });
     writeFileSync(profilePath, profileText, { encoding: "utf8", mode: 0o400, flag: "wx" });
     checkProfileSyntax(profilePath);
@@ -233,7 +241,9 @@ async function launchSessionExecutor(socket, message, connection) {
   try {
     writeFileSync(tokenPath, JSON.stringify({ token: execToken }), { encoding: "utf8", mode: 0o600, flag: "wx" });
     tokenFd = openSync(tokenPath, "r");
-    const scratchHome = path.join(canonicalScratchRoot, "home");
+    // Create the HOME host-side (outside Seatbelt): the executor gets only the
+    // named-store allowances under it, so the directory itself must already exist.
+    mkdirSync(scratchHome, { recursive: true, mode: 0o700 });
     child = spawn("/usr/bin/sandbox-exec", [
       "-f", profilePath,
       process.execPath, SESSION_EXECUTOR_PATH,
