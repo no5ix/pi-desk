@@ -1032,9 +1032,23 @@ export function buildSessionContextAfter(
   afterEntryId: string,
   options: BuildSessionContextOptions = {},
 ): SessionContext {
-  const branch = leafId === null ? [] : sliceActiveBranch(entries, leafId, entries.length);
-  const cursorIndex = branch.findIndex((entry) => entry.id === afterEntryId);
-  if (cursorIndex < 0) {
+  // Index the active ancestry as parent -> next child. The previous implementation materialized
+  // the entire active branch just to find the cursor and then sliced the next page from that
+  // array. On a long session, every forward page allocated O(history) extra entries. This index
+  // still validates the cursor against the selected branch, but page construction walks only the
+  // requested raw window.
+  const byId = indexSessionEntries(entries);
+  const childByParent = new Map<string, SessionEntry>();
+  let current = leafId === null ? undefined : byId.get(leafId);
+  let cursorFound = false;
+  while (current) {
+    if (current.id === afterEntryId) cursorFound = true;
+    const parent = current.parentId ? byId.get(current.parentId) : undefined;
+    if (!parent) break;
+    childByParent.set(parent.id, current);
+    current = parent;
+  }
+  if (!cursorFound) {
     return {
       messages: [], entryIds: [], oldestEntryId: null, hasMore: false,
       hasLater: false, newestEntryId: null, cursorFound: false, branchToken: activeBranchToken(entries, leafId), turnsBefore: 0,
@@ -1046,20 +1060,22 @@ export function buildSessionContextAfter(
   const rawCap = rawWindowCap(tail);
   const selected: SessionEntry[] = [];
   let visible = 0;
-  for (let index = cursorIndex + 1; index < branch.length && selected.length < rawCap; index += 1) {
-    const entry = branch[index];
-    selected.push(entry);
-    if (countsTowardTail(entry)) visible += 1;
+  let next = childByParent.get(afterEntryId);
+  while (next && selected.length < rawCap) {
+    selected.push(next);
+    if (countsTowardTail(next)) visible += 1;
     if (visible >= tail) break;
+    next = childByParent.get(next.id);
   }
 
   if (options.wholeTurns && selected.length > 0) {
-    let index = cursorIndex + 1 + selected.length;
-    const extensionLimit = index + MAX_TURN_EXTENSION_ENTRIES;
-    while (index < branch.length && index < extensionLimit) {
-      if (startsTurn(branch[index])) break;
-      selected.push(branch[index]);
-      index += 1;
+    let extension = 0;
+    next = childByParent.get(selected[selected.length - 1].id);
+    while (next && extension < MAX_TURN_EXTENSION_ENTRIES) {
+      if (startsTurn(next)) break;
+      selected.push(next);
+      extension += 1;
+      next = childByParent.get(next.id);
     }
   }
 
@@ -1073,14 +1089,11 @@ export function buildSessionContextAfter(
     entryIds.push(entry.id);
   }
 
-  const lastSelectedIndex = selected.length
-    ? branch.findIndex((entry) => entry.id === selected[selected.length - 1].id)
-    : cursorIndex;
   // The forward cursor is the last raw entry consumed, not merely the last visible message.
   // A page can contain a long run of hidden tool/meta entries; if the cursor stopped at the last
   // visible row, the next request would replay that hidden-only span forever.
   const newestEntryId = selected[selected.length - 1]?.id ?? afterEntryId;
-  const hasLater = Boolean(lastSelectedIndex >= 0 && lastSelectedIndex < branch.length - 1);
+  const hasLater = Boolean(childByParent.has(newestEntryId));
   return {
     messages,
     entryIds,
@@ -1090,7 +1103,7 @@ export function buildSessionContextAfter(
     newestEntryId,
     cursorFound: true,
     branchToken: activeBranchToken(entries, leafId),
-    turnsBefore: selected.length ? countTurnsBefore(entries, selected[0]) : 0,
+    turnsBefore: selected.length ? countTurnsBefore(entries, selected[0], byId) : 0,
     ...getSessionSettings(entries, leafId),
   };
 }
