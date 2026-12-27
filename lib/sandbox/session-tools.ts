@@ -97,7 +97,7 @@ function assertHostFileMutationMayBeReviewed(registry: ReturnType<typeof getSess
 }
 
 /** Run Pi's original write/edit implementation in the trusted host only after exact Sentinel approval. */
-async function runSentinelApprovedFileMutation(deps: SessionSandboxToolDeps, toolName: "write" | "edit", toolCallId: string, params: Record<string, unknown>, signal: AbortSignal | undefined): Promise<{ content: unknown[]; details?: unknown; structuredContent?: unknown }> {
+async function runSentinelApprovedFileMutation(deps: SessionSandboxToolDeps, toolName: "write" | "edit", toolCallId: string, params: Record<string, unknown>, signal: AbortSignal | undefined): Promise<{ content: unknown[]; details?: unknown; structuredContent?: unknown; isError?: boolean }> {
   const registry = getSessionExecutorRegistry();
   if (!registry.getSession(deps.ownerSessionId)) {
     throw new Error("no sandbox session context for this file mutation (fail closed: nothing ran)");
@@ -132,11 +132,18 @@ async function runSentinelApprovedFileMutation(deps: SessionSandboxToolDeps, too
     throw new Error("file mutation target changed while Sentinel was reviewing it; nothing was executed");
   }
   const hostTool = toolName === "write" ? createWriteToolDefinition(deps.cwd) : createEditToolDefinition(deps.cwd);
+  // Do not forward unreviewed fields from the original tool arguments. These
+  // are the complete parameter sets Sentinel evaluated, not merely overrides.
   const approvedParams = approvedOperation.kind === "file.write"
-    ? { ...params, path: targetPath, content: approvedOperation.content }
-    : { ...params, path: targetPath, edits: approvedOperation.edits };
+    ? { path: targetPath, content: approvedOperation.content }
+    : { path: targetPath, edits: approvedOperation.edits };
   const result = await hostTool.execute(toolCallId, approvedParams as never, signal, undefined, { cwd: deps.cwd } as never);
-  return { content: result.content ?? [], details: result.details, structuredContent: (result as { structuredContent?: unknown }).structuredContent };
+  return {
+    content: result.content ?? [],
+    details: result.details,
+    structuredContent: (result as { structuredContent?: unknown }).structuredContent,
+    isError: (result as { isError?: boolean }).isError,
+  };
 }
 
 /** The only fs-tool relay: forward the whole tool call to the owning executor. */
@@ -148,7 +155,7 @@ function relayToolCall(
     toolCallId: string,
     params: Record<string, unknown>,
     signal: AbortSignal | undefined,
-  ): Promise<{ content: unknown[]; details?: unknown; structuredContent?: unknown }> {
+  ): Promise<{ content: unknown[]; details?: unknown; structuredContent?: unknown; isError?: boolean }> {
     const registry = getSessionExecutorRegistry();
     if (signal?.aborted) throw new Error("aborted");
     if (toolName === "write" || toolName === "edit") {
@@ -180,7 +187,7 @@ function relayToolCall(
         result.details = { ...(result.details as object | undefined), imageUnsupportedByModel: model.id };
       }
     }
-    return { content: result.content ?? [], details: result.details, structuredContent: result.structuredContent };
+    return { content: result.content ?? [], details: result.details, structuredContent: result.structuredContent, isError: result.isError };
   };
 }
 
