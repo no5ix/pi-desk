@@ -1609,6 +1609,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           ? [...entryIdsRef.current, ...pendingEntryIdsRef.current]
           : entryIdsRef.current,
         freshIds: d.context.entryIds ?? [],
+        hasLaterMessages: hasLaterMessagesRef.current,
       });
       const branchChanged = messagesRef.current.length > 0
         && historyBranchTokenRef.current !== nextBranchToken
