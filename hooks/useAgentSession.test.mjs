@@ -217,6 +217,8 @@ test("a same-session branch change replaces the abandoned tail but retains a pro
     source.indexOf("  const loadContext = useCallback"),
   );
   assert.match(loadSessionSource, /const branchChanged = messagesRef\.current\.length > 0 && historyBranchTokenRef\.current !== nextBranchToken/);
+  assert.match(loadSessionSource, /if \(branchChanged && !options\?\.rebranch\) \{\s*contextPageIdRef\.current \+= 1;\s*contextLoadIdRef\.current \+= 1;/,
+    "a refresh-discovered branch change retires both in-flight page and replacement reads before publishing the new branch");
   assert.match(loadSessionSource, /const revisionUnchanged = !options\?\.rebranch && !branchChanged/);
   assert.match(loadSessionSource, /const keepLiveTail = !options\?\.rebranch && !branchChanged/);
   assert.match(loadSessionSource, /const windowMerge = planLoadedWindowMerge/);
