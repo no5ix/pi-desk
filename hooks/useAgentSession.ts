@@ -998,12 +998,12 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
    * the cached window on an unchanged revision, so it never repairs the pair: the dead row
    * reappears on every visit. `canRenderOlderSentinel` is the read side of the same rule.
    */
-  const cachedHistoryFlags = useCallback((branchLeafId = activeLeafIdRef.current) => ({
+  const cachedHistoryFlags = useCallback((branchToken = historyBranchTokenRef.current ?? "empty") => ({
     oldestEntryId: historyCursorRef.current,
     hasMore: hasEarlierMessagesRef.current && Boolean(historyCursorRef.current),
     newestEntryId: newestRetainedEntryId(entryIdsRef.current),
     hasLater: hasLaterMessagesRef.current && Boolean(newestRetainedEntryId(entryIdsRef.current)),
-    branchToken: branchLeafId ?? "empty",
+    branchToken,
   }), []);
 
   /**
@@ -1531,6 +1531,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         applyTicket = sessionLoadSequenceRef.current.take();
       }
       if (!isCurrent()) return null;
+      // Pin the exact server-resolved branch identity before any cache decision or snapshot write.
+      historyBranchTokenRef.current = d.context.branchToken ?? d.leafId ?? "empty";
       // Freshness check: when the disk snapshot is unchanged (same opaque
       // revision), keep any history the user already paged in instead of
       // collapsing back to the fresh 50-entry window. The state hooks then
@@ -1572,7 +1574,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         : d);
       setActiveLeafId(d.leafId);
       activeLeafIdRef.current = d.leafId;
-      historyBranchTokenRef.current = d.context.branchToken ?? d.leafId ?? "empty";
       // The window on screen — the kept one or the fresh one — is this session's, so
       // this session is what its rows read deferred content from.
       setHistorySessionId(sid);
@@ -1591,7 +1592,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           messages: messagesRef.current,
           entryIds: entryIdsRef.current,
           leafId: d.leafId,
-          ...cachedHistoryFlags(d.leafId),
+          ...cachedHistoryFlags(d.context.branchToken),
           summaryTree: d.tree,
           thinkingLevel: d.context.thinkingLevel,
           model: d.context.model,
@@ -1683,7 +1684,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           entryIds: keptWindow ? entryIdsRef.current : (d.context.entryIds ?? []),
           leafId: d.leafId,
           ...(keptWindow
-            ? cachedHistoryFlags(d.leafId)
+            ? cachedHistoryFlags(d.context.branchToken)
             : { oldestEntryId: d.context.oldestEntryId, hasMore: d.context.hasMore, newestEntryId: d.context.newestEntryId ?? newestRetainedEntryId(d.context.entryIds ?? []), hasLater: d.context.hasLater === true, branchToken: d.context.branchToken }),
           summaryTree: d.tree,
           thinkingLevel: d.context.thinkingLevel,
