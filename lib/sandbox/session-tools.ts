@@ -16,7 +16,7 @@
 //    file-tool implementation in the trusted host.
 //  - Routing and authorization are bound to the trusted owner session id. Tool
 //    arguments cannot select an executor, and missing session context fails closed.
-import fs from "node:fs";
+import { lstatSync, realpathSync, type Stats } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
@@ -66,16 +66,16 @@ export type SessionSandboxToolDeps = {
 function canonicalMutationTarget(rawPath: unknown, cwd: string): string {
   if (typeof rawPath !== "string" || rawPath.length === 0 || rawPath.includes("\0")) throw new Error("file mutation requires a valid path");
   const absolute = path.resolve(cwd, rawPath);
-  let stat: fs.Stats | undefined;
+  let stat: Stats | undefined;
   try {
-    stat = fs.lstatSync(absolute);
+    stat = lstatSync(absolute);
   } catch (error) {
     if (!(error && typeof error === "object" && "code" in error && error.code === "ENOENT")) {
       throw new Error("cannot safely resolve file mutation target: " + String(error));
     }
   }
   if (stat?.isSymbolicLink()) {
-    try { return fs.realpathSync(absolute); }
+    try { return realpathSync(absolute); }
     catch { throw new Error("refusing to mutate through a broken or unresolved symbolic link"); }
   }
   return canonicalPath(absolute);
