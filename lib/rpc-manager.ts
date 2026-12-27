@@ -7894,6 +7894,9 @@ export async function startRpcSession(
       chatWorkspace,
       chatFolder,
       chatUnlocked,
+      // A reopened subagent needs the same host handle as a freshly spawned child.
+      // Without it, prepareMcpForRun cannot synchronize or wait for its MCP servers.
+      ...(subagentResources && subagentMcp?.mcpHost ? { mcpHost: subagentMcp.mcpHost } : {}),
       ...(!subagentResources && !chatOnly && !isSideChat && !isSupervisorEvaluator && !isSentinel
         ? { onRunStalled: (details: Parameters<NonNullable<AgentSessionWrapperOptions["onRunStalled"]>>[0]) => noteSupervisedStall(supervisedSessionId, details) }
         : {}),
