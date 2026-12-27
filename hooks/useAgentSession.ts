@@ -1323,8 +1323,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     setActiveLeafId(null);
     activeLeafIdRef.current = null;
     historyBranchTokenRef.current = null;
-    dispatchHistoryRows({ type: "branchToken", value: null });
-    dispatchHistoryRows({ type: "replace", messages: [], entryIds: [] });
+    dispatchHistoryRows({
+      type: "page", direction: "replace", messages: [], entryIds: [],
+      olderCursor: null, hasOlder: false, newerCursor: null, hasNewer: false, branchToken: null,
+    });
     setActiveToolResults(new Map());
     resetLiveEntryIds();
     // The rows are gone with the identity, so their owner is gone too: an owner kept
@@ -1542,14 +1544,13 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           setData(null);
           setActiveLeafId(null);
           activeLeafIdRef.current = null;
-          dispatchHistoryRows({ type: "replace", messages: [], entryIds: [] });
+          dispatchHistoryRows({
+            type: "page", direction: "replace", messages: [], entryIds: [],
+            olderCursor: null, hasOlder: false, newerCursor: null, hasNewer: false, branchToken: null,
+          });
           resetLiveEntryIds();
           setTaskPlanSeed(null);
           setHistorySessionId(sid);
-          setHistoryCursor(null);
-          setHasEarlierMessages(false);
-          setHistoryAfterCursor(null);
-          setHasLaterMessages(false);
           historyWindowDirectionRef.current = "newer";
           setError(null);
         }
@@ -1689,20 +1690,26 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         // its background-task notice never left until a session switch. Apply the empty window;
         // the composer's re-queued prompt lands as the first live row of the new branch.
         if (options?.rebranch) {
-          dispatchHistoryRows({ type: "replace", messages: [], entryIds: [] });
+          dispatchHistoryRows({
+            type: "page", direction: "replace", messages: [], entryIds: [],
+            olderCursor: d.context.oldestEntryId ?? d.leafId ?? null,
+            hasOlder: Boolean(d.context.hasMore),
+            newerCursor: d.context.newestEntryId ?? newestRetainedEntryId(d.context.entryIds ?? []),
+            hasNewer: d.context.hasLater === true,
+            branchToken: d.context.branchToken ?? d.leafId ?? "empty",
+          });
           resetLiveEntryIds();
-          setHistoryCursor(d.context.oldestEntryId ?? d.leafId ?? null);
-          setHasEarlierMessages(Boolean(d.context.hasMore));
-          setHistoryAfterCursor(d.context.newestEntryId ?? newestRetainedEntryId(d.context.entryIds ?? []));
-          setHasLaterMessages(d.context.hasLater === true);
         }
       } else {
-        dispatchHistoryRows({ type: "replace", messages: persistedMessages, entryIds: d.context.entryIds ?? [] });
+        dispatchHistoryRows({
+          type: "page", direction: "replace", messages: persistedMessages, entryIds: d.context.entryIds ?? [],
+          olderCursor: d.context.oldestEntryId,
+          hasOlder: d.context.hasMore,
+          newerCursor: d.context.newestEntryId ?? newestRetainedEntryId(d.context.entryIds ?? []),
+          hasNewer: d.context.hasLater === true,
+          branchToken: d.context.branchToken ?? d.leafId ?? "empty",
+        });
         resetLiveEntryIds();
-        setHistoryCursor(d.context.oldestEntryId);
-        setHasEarlierMessages(d.context.hasMore);
-        setHistoryAfterCursor(d.context.newestEntryId ?? newestRetainedEntryId(d.context.entryIds ?? []));
-        setHasLaterMessages(d.context.hasLater === true);
       }
       // Tool-preset state is independent of the view cache: it must be applied
       // on every read, cached window or not (#700).
@@ -3976,17 +3983,15 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     // A branch switch invalidates both page directions. Clear the old branch window before
     // starting the replacement read so a shared ancestor cursor cannot mix sibling rows.
     historyBranchTokenRef.current = null;
-    dispatchHistoryRows({ type: "branchToken", value: null });
     historyWindowDirectionRef.current = "newer";
     contextPageIdRef.current += 1;
     contextLoadIdRef.current += 1;
     historyCursorRef.current = null;
     historyAfterCursorRef.current = null;
-    setHistoryCursor(null);
-    setHistoryAfterCursor(null);
-    setHasEarlierMessages(false);
-    setHasLaterMessages(false);
-    dispatchHistoryRows({ type: "replace", messages: [], entryIds: [] });
+    dispatchHistoryRows({
+      type: "page", direction: "replace", messages: [], entryIds: [],
+      olderCursor: null, hasOlder: false, newerCursor: null, hasNewer: false, branchToken: null,
+    });
     setData((previous) => previous ? {
       ...previous,
       leafId,
@@ -4777,14 +4782,17 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         });
         setActiveLeafId(cached.leafId);
         activeLeafIdRef.current = cached.leafId;
-        dispatchHistoryRows({ type: "replace", messages: cached.messages, entryIds: cached.entryIds });
+        dispatchHistoryRows({
+          type: "page", direction: "replace", messages: cached.messages, entryIds: cached.entryIds,
+          olderCursor: cached.oldestEntryId,
+          hasOlder: cached.hasMore,
+          newerCursor: cached.newestEntryId ?? newestRetainedEntryId(cached.entryIds),
+          hasNewer: cached.hasLater === true,
+          branchToken: cached.branchToken ?? cached.leafId ?? "empty",
+        });
         setTaskPlanSeed((cached.taskPlan as TaskPlan | null | undefined) ?? null);
         resetLiveEntryIds();
         setHistorySessionId(session.id);
-        setHistoryCursor(cached.oldestEntryId);
-        setHasEarlierMessages(cached.hasMore);
-        setHistoryAfterCursor(cached.newestEntryId ?? newestRetainedEntryId(cached.entryIds));
-        setHasLaterMessages(cached.hasLater === true);
         setError(null);
         setLoading(false);
       }
