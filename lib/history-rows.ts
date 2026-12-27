@@ -118,12 +118,14 @@ export function historyRowsReducer(state: HistoryRowsState, action: HistoryRowsA
         : null;
       const retainedBoundary = requestedBoundary && rows.entryIds.includes(requestedBoundary)
         ? requestedBoundary
-        : pageBoundary
-          ?? (state.newerBoundaryEntryId && rows.entryIds.includes(state.newerBoundaryEntryId)
-            ? state.newerBoundaryEntryId
-            : nextHasNewer
-              ? [...rows.entryIds].reverse().find((id) => id.length > 0) ?? null
-              : null);
+        : action.direction === "replace"
+          ? nextHasNewer ? [...rows.entryIds].reverse().find((id) => id.length > 0) ?? null : null
+          : pageBoundary
+            ?? (state.newerBoundaryEntryId && rows.entryIds.includes(state.newerBoundaryEntryId)
+              ? state.newerBoundaryEntryId
+              : nextHasNewer
+                ? [...rows.entryIds].reverse().find((id) => id.length > 0) ?? null
+                : null);
       const nextNewerBoundaryEntryId = action.newerBoundaryEntryId !== undefined
         ? retainedBoundary
         : action.direction === "replace"
