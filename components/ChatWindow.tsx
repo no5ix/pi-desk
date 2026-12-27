@@ -1503,10 +1503,13 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
       result = await loadNewerMessages({ tail: 200, signal: controller.signal });
     } finally {
       if (lock?.owner() !== owner) return;
-      const landed = Boolean(result && typeof result === "object" && "messages" in result && Array.isArray(result.messages) && result.messages.length > 0);
-      if (landed) newerNoProgressRef.current = 0;
+      const returnedRows = Boolean(result && typeof result === "object" && "messages" in result && Array.isArray(result.messages) && result.messages.length > 0);
+      const advancedCursor = Boolean(result && typeof result === "object" && "newestEntryId" in result
+        && typeof result.newestEntryId === "string" && result.newestEntryId !== historyAfterCursor);
+      const progressed = returnedRows || advancedCursor;
+      if (progressed) newerNoProgressRef.current = 0;
       else newerNoProgressRef.current += 1;
-      newerRetryUntilRef.current = landed ? 0 : Date.now() + historyPageRetryDelay(newerNoProgressRef.current);
+      newerRetryUntilRef.current = progressed ? 0 : Date.now() + historyPageRetryDelay(newerNoProgressRef.current);
       emitHistoryPaginationDiagnostic({
         phase: "request-settled",
         direction: "newer",
@@ -1516,9 +1519,9 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
         cursor: historyAfterCursor,
         loadedCount: messages.length,
         visibleCount,
-        outcome: landed ? "loaded" : result === false ? "stale" : result ? "empty" : "failed",
-        progress: landed,
-        returnedCount: landed && typeof result === "object" && "messages" in result && Array.isArray(result.messages) ? result.messages.length : 0,
+        outcome: returnedRows ? "loaded" : progressed ? "empty-advanced" : result === false ? "stale" : result ? "empty" : "failed",
+        progress: progressed,
+        returnedCount: returnedRows && typeof result === "object" && "messages" in result && Array.isArray(result.messages) ? result.messages.length : 0,
         nextCursor: historyAfterCursor,
         elapsedMs: Date.now() - startedAt,
       });
