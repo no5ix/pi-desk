@@ -112,6 +112,13 @@ test("the SessionData mirror re-deduplicates page rows at functional-update comm
   );
 });
 
+test("newer-edge retention preserves the existing forward insertion boundary", () => {
+  assert.match(
+    hook,
+    /newerBoundaryEntryId: retainedHasNewer\s*\?\s*direction === "older" \? retainedNewerCursor : newerBoundaryEntryIdRef\.current\s*:\s*null/,
+    "trimming the old edge must not move the insertion point past a live suffix");
+});
+
 test("a live-window refresh preserves the visible forward boundary", () => {
   assert.match(
     hook,
