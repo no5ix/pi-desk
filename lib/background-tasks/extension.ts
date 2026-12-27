@@ -138,6 +138,12 @@ export function resolveInstalledBackgroundTasksEntry(packageName = BACKGROUND_TA
   }
 }
 
+type SentinelBackgroundTaskAuthorization = {
+  kind: "sentinel-approved";
+  requestId: string;
+  sessionId: string;
+};
+
 export interface BackgroundTasksExtensionSource {
   /** The absolute entrypoint the loader should load, or null when there is nothing to load. */
   entryPath: string | null;
@@ -256,7 +262,7 @@ export async function resolveSessionTaskSpawnCapability(
 export function createPreflightedBackgroundTasksExtension(
   entryPath: string,
   ownerSessionId: string,
-  beforeSpawn: (command: string, cwd: string, signal?: AbortSignal, env?: NodeJS.ProcessEnv) => Promise<void>,
+  beforeSpawn: (command: string, cwd: string, signal?: AbortSignal, env?: NodeJS.ProcessEnv) => Promise<SentinelBackgroundTaskAuthorization | void>,
   useSessionSandbox = true,
 ): InlineExtension {
   return {
@@ -267,23 +273,40 @@ export function createPreflightedBackgroundTasksExtension(
         throw new Error("Host Sentinel preflight is required for this background-task extension; refusing to load without it.");
       }
       const loaded = await import(pathToFileURL(entryPath).href) as {
-        default?: (api: ExtensionAPI, options?: { spawn?: (command: string, args: string[], options?: Record<string, unknown>) => unknown; beforeSpawn?: (command: string, cwd: string, signal?: AbortSignal, env?: NodeJS.ProcessEnv) => Promise<void> }) => Promise<void> | void;
+        default?: (api: ExtensionAPI, options?: { spawn?: (command: string, args: string[], options?: Record<string, unknown>) => unknown; beforeSpawn?: (command: string, cwd: string, signal?: AbortSignal, env?: NodeJS.ProcessEnv) => Promise<SentinelBackgroundTaskAuthorization | void> }) => Promise<void> | void;
       };
       if (typeof loaded.default !== "function") {
         throw new Error("The bundled background-task extension has no callable default export.");
       }
       const spawn = async (command: string, args: string[], options?: Record<string, unknown>) => {
-        // The caller decides the session's boundary from its validated settings.
-        // Strict sessions require the owning executor capability; non-strict
-        // sessions deliberately use a plain host child with runtime coordinates stripped.
+        // The registry attaches this one-call result only after the matching
+        // beforeSpawn review. Consume it here and never pass it to child_process.
+        const spawnOptions = { ...(options ?? {}) };
+        const authorization = spawnOptions.__piDeskSentinelAuthorization;
+        delete spawnOptions.__piDeskSentinelAuthorization;
+        const childEnv = (spawnOptions.env as NodeJS.ProcessEnv | undefined) ?? process.env;
+        if (authorization !== undefined) {
+          const approved = authorization as Partial<SentinelBackgroundTaskAuthorization> | null;
+          if (!approved || approved.kind !== "sentinel-approved"
+            || approved.sessionId !== ownerSessionId
+            || typeof approved.requestId !== "string" || approved.requestId.length === 0) {
+            throw new Error("invalid or mismatched Sentinel background-task authorization; refusing host spawn");
+          }
+          return nodeSpawn(command, args, {
+            ...spawnOptions,
+            env: stripRuntimeCoordinates(childEnv),
+          });
+        }
+        // Without a Sentinel grant, strict sessions always use their own Seatbelt
+        // executor. Non-strict sessions use the normal unsandboxed host boundary.
         if (!useSessionSandbox) {
           return nodeSpawn(command, args, {
-            ...(options ?? {}),
-            env: stripRuntimeCoordinates((options as { env?: NodeJS.ProcessEnv } | undefined)?.env ?? process.env),
+            ...spawnOptions,
+            env: stripRuntimeCoordinates(childEnv),
           });
         }
         const capability = await resolveSessionTaskSpawnCapability(ownerSessionId);
-        return sandboxTaskChildSpawn(command, args, { ...(options ?? {}), sessionCapability: capability });
+        return sandboxTaskChildSpawn(command, args, { ...spawnOptions, sessionCapability: capability });
       };
       await loaded.default(pi, {
         spawn,
