@@ -84,6 +84,7 @@ function harness(answer, pageBranchToken = "branch-a", currentBranchToken = page
     pendingEntryIdsRef: { current: [] },
     historyWindowDirectionRef: { current: 'newer' },
     historyAfterCursorRef: { current: null },
+    newerBoundaryEntryIdRef: { current: null },
     hasLaterMessagesRef: { current: false },
     messagesRef: { current: [{ role: 'user' }, { role: 'assistant' }] },
     historyCursorRef: { current: 'row-100' },
