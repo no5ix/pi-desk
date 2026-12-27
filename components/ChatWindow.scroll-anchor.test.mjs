@@ -109,6 +109,18 @@ test("the sentinel is state, so the observer is pointed at the row on screen", (
   assert.match(css, /\.chat-load-earlier \{[^}]*cursor: pointer;/);
 });
 
+test("both pagination sentinels have observer and passive-scroll triggers", () => {
+  assert.match(source, /observer\.observe\(newerSentinelEl\)/,
+    "the newer edge has an IntersectionObserver");
+  assert.match(source, /rootMargin: "180px 0px"/,
+    "the forward page is prefetched before the reader reaches the exact bottom");
+  const fallback = block("  // IntersectionObserver is the primary trigger");
+  assert.match(fallback, /if \(newerSentinelEl\) \{[\s\S]*?void loadNewerPage\(\);/,
+    "a missed bottom intersection is recovered by the passive scroll listener");
+  assert.match(fallback, /\}, \[loadOlderPage, loadNewerPage, newerSentinelEl, scrollContainerRef\]\);/,
+    "the fallback rebinds when either direction or its sentinel changes");
+});
+
 test("the re-attach is a layout effect, and the row beats the saved distance", () => {
   const restore = block("  // After visibleCount increases (more messages prepended), put the viewport");
   assert.match(source, /useLayoutEffect\(\(\) => \{\n    const container = scrollContainerRef\.current;\n    if \(!container\) return;\n    if \(scrollAnchorRef\.current\) \{\n      applyScrollAnchor\(container\);\n      return;\n    \}/,
