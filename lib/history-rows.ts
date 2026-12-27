@@ -122,7 +122,7 @@ export function historyRowsReducer(state: HistoryRowsState, action: HistoryRowsA
         ...(action.newerBoundaryEntryId !== undefined
           ? { newerBoundaryEntryId: action.newerBoundaryEntryId }
           : action.direction === "replace"
-            ? { newerBoundaryEntryId: action.hasNewer
+            ? { newerBoundaryEntryId: nextHasNewer
                 ? [...rows.entryIds].reverse().find((id) => id.length > 0) ?? null
                 : null }
             : action.direction === "newer" && action.hasNewer === true
