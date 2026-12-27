@@ -50,9 +50,38 @@ export async function checkFilePanel(page, filePath) {
   assert.equal(await modeButton.count(), 1, "The file view mode control must be unique");
   if (await modeButton.getAttribute("data-mode") !== "preview") {
     await modeButton.click();
+    // The menu is portalled to document.body. Wait for the trigger's own state
+    // first so a failure distinguishes a click/open-state problem from a menu
+    // selector or visibility problem.
+    try {
+      await modeButton.waitFor({ state: "visible" });
+      await page.waitForFunction(() => {
+        const trigger = document.querySelector("#file-panel .file-viewer-mode-menu[data-mode]");
+        return trigger?.getAttribute("aria-expanded") === "true";
+      }, { timeout: 5000 });
+    } catch (error) {
+      const state = await page.evaluate(() => ({
+        trigger: (() => {
+          const element = document.querySelector("#file-panel .file-viewer-mode-menu[data-mode]");
+          return element ? {
+            mode: element.getAttribute("data-mode"),
+            expanded: element.getAttribute("aria-expanded"),
+            connected: element.isConnected,
+            rect: element.getBoundingClientRect().toJSON(),
+          } : null;
+        })(),
+        menus: [...document.querySelectorAll('[role="menu"]')].map(element => ({
+          label: element.getAttribute("aria-label"),
+          className: element.className,
+          text: element.textContent?.trim().slice(0, 240),
+          rect: element.getBoundingClientRect().toJSON(),
+        })),
+      }));
+      throw new Error(`File view menu did not enter its open state: ${JSON.stringify(state)}; ${error.message}`);
+    }
     // The mode picker is a custom portalled menu. Select its visible row by
     // rendered label rather than coupling this interaction to its ARIA role.
-    const modeMenu = page.locator(".app-popover-menu");
+    const modeMenu = page.locator('[role="menu"][aria-label="File view mode"]');
     await modeMenu.waitFor({ state: "visible" });
     const previewItem = modeMenu.locator(".app-popover-menu-item").filter({ hasText: /^Preview$/ });
     await previewItem.waitFor({ state: "visible" });
