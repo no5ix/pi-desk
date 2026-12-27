@@ -56,7 +56,7 @@ test("the history pair the view cache stores is written together, never apart", 
   // window, so the dead row came back on every visit.
   const source = (await readFile(sourceUrl, "utf8")).replace(/\r\n/g, "\n");
   assert.match(source, /const cachedHistoryFlags = useCallback\(\(branchToken = historyBranchTokenRef\.current \?\? activeLeafIdRef\.current \?\? "empty"\) => \{[\s\S]*?return \{[\s\S]*?hasLater: hasLaterMessagesRef\.current && Boolean\(newestEntryId\),[\s\S]*?branchToken,\n    \};\n  \}, \[\]\);/);
-  const merge = functionSlice(source, "const windowMerge = planLoadedWindowMerge", "if (revisionUnchanged) {");
+  const merge = functionSlice(source, "const windowMerge = planLoadedWindowMerge", "// Tool-preset state");
   assert.match(merge, /const mergedWindowFlags = windowMerge && mergedWindowEntryIds/);
   assert.match(merge, /oldestEntryId: historyCursorRef\.current/);
   assert.match(merge, /newestEntryId: d\.context\.newestEntryId \?\? newestRetainedEntryId\(mergedWindowEntryIds\)/);
