@@ -105,6 +105,15 @@ test("protected rows trigger a bounded retention recheck after their anchor wind
     "the retry forces a new render so the retention policy can observe the released anchor ref");
 });
 
+test("trimming the rendered window also trims the retained data snapshot", () => {
+  const trim = block(reducer, "trimLoadedWindow(messages, entryIds", "loaded window trim effect");
+  assert.match(trim, /dispatchHistoryRows\(\{ type: "replace", messages: nextMessages, entryIds: nextEntryIds \}\)/);
+  assert.match(trim, /setData\(\(previous\) => previous \? \{[\s\S]*?messages: nextMessages,[\s\S]*?entryIds: nextEntryIds,/,
+    "the duplicate context snapshot cannot retain pages evicted from the visible window");
+  assert.match(trim, /oldestEntryId: direction === "newer" \? nextCursor/);
+  assert.match(trim, /newestEntryId: direction === "older" \? nextCursor/);
+});
+
 test("the loaded window is bounded in bytes as well as rows, on the same floors", () => {
   // A row count bounds rows, not payload: a 588-message session of screenshots is under
   // the 600-row cap and holds 23 MB of base64 in React state. The byte budget is the same
