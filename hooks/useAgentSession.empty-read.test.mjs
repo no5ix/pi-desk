@@ -159,6 +159,23 @@ test('a replacement read that answers rows is written as the file word', async (
   assert.equal(h.calls.pages[0].hasOlder, true);
 });
 
+test('a page with misaligned message and entry-ID arrays is rejected before rendering', async () => {
+  const h = harness({
+    context: {
+      ...emptyContext,
+      messages: [{ role: 'user' }],
+      entryIds: [],
+      oldestEntryId: 'row-9',
+      hasMore: true,
+    },
+  });
+  const result = await h.run(null);
+  assert.equal(result, undefined);
+  assert.deepEqual(h.calls.pages, []);
+  assert.deepEqual(h.calls.setMessages, []);
+  assert.ok(h.calls.errors.some((message) => message.includes('did not match the requested page')));
+});
+
 test('an empty older page without a forward-moving raw cursor is rejected', async () => {
   const h = harness({ context: { ...emptyContext, hasMore: true } });
   const result = await h.run('row-100');
