@@ -357,23 +357,27 @@ export function isLaggingLiveBranchRead(input: {
 export function liveTailAheadOfRead(loadedIds: string[], freshIds: string[]): boolean {
   if (loadedIds.length === 0 || freshIds.length === 0) return false;
 
-  // A missing tail ID alone is not proof that the read is stale: a different branch can have
-  // completely unrelated IDs. Require the fresh page to be a contiguous slice of the retained
-  // window before treating rows after it as live additions. This also covers a retained window
-  // that has older rows before the server's initial tail page.
-  const freshStart = loadedIds.indexOf(freshIds[0]);
-  if (freshStart < 0 || freshStart + freshIds.length > loadedIds.length) return false;
-  for (let index = 0; index < freshIds.length; index += 1) {
-    if (loadedIds[freshStart + index] !== freshIds[index]) return false;
+  // The fresh page may start before the currently retained window (the reader has already
+  // paged/trimmed older rows). Its newest visible row must still overlap the retained window,
+  // and the shared suffix from that row backward must be contiguous on both sides. A missing
+  // tail ID or a single unrelated overlap is not enough to prove that this is the same branch.
+  const freshTailIndex = freshIds.length - 1;
+  const loadedTailIndex = loadedIds.lastIndexOf(freshIds[freshTailIndex]);
+  if (loadedTailIndex < 0) return false;
+  let freshIndex = freshTailIndex;
+  let loadedIndex = loadedTailIndex;
+  let overlap = 0;
+  while (freshIndex >= 0 && loadedIndex >= 0 && freshIds[freshIndex] === loadedIds[loadedIndex]) {
+    overlap += 1;
+    freshIndex -= 1;
+    loadedIndex -= 1;
   }
+  if (overlap === 0) return false;
 
-  const freshEnd = freshStart + freshIds.length - 1;
-  const lastLoadedIndex = loadedIds.length - 1;
-  // The retained window has addressed rows after the fresh read's tail.
-  if (freshEnd < lastLoadedIndex) {
-    return loadedIds.slice(freshEnd + 1).some((id) => id.length > 0);
-  }
-  // The file has not moved past the page's tail and an unaddressed optimistic/live row
-  // rides on top of it. Its slot is intentionally empty until stream alignment completes.
-  return loadedIds[lastLoadedIndex] === "";
+  // The retained window has addressed rows after the fresh read's tail, or an unaddressed
+  // optimistic/live row occupies the final slot while stream alignment is still pending.
+  const hasAddressedSuffix = loadedIds.slice(loadedTailIndex + 1).some((id) => id.length > 0);
+  const hasUnaddressedTail = loadedTailIndex < loadedIds.length - 1
+    && loadedIds[loadedIds.length - 1] === "";
+  return hasAddressedSuffix || hasUnaddressedTail;
 }
