@@ -274,6 +274,10 @@ export function createPluginWorkerProxyExtension(options: {
   projectTrusted: boolean;
   /** Run the worker's startup hook while the parent ResourceLoader is still building the extension registry. */
   prepareSessionStart?: boolean;
+  /** Run the first before_agent_start hook before the SDK snapshots the child tool allowlist. */
+  prepareBeforeAgentStart?: boolean;
+  /** The delegated task used as the child's first prompt. */
+  firstPrompt?: string;
   /** Session snapshot available before the parent AgentSession has been constructed. */
   sessionStartContext?: any;
 }) {
@@ -478,6 +482,36 @@ export function createPluginWorkerProxyExtension(options: {
       unwrapWorkerEnvelope(response, pi, bootstrapContext);
       preplayedSessionStart = true;
     }
+    let preplayedBeforeAgentStart = false;
+    let preplayedBeforeAgentStartResult: unknown;
+    if (options.prepareBeforeAgentStart && subscribedEvents.has("before_agent_start")) {
+      // Some extensions register their tools from before_agent_start rather than at load
+      // or session_start. This is the child's first real turn, so run that hook now with
+      // the delegated prompt, cache its prompt result, and consume the SDK's later event.
+      const bootstrapContext = options.sessionStartContext ?? {
+        sessionManager: {
+          getSessionId: () => options.ownerSessionId,
+          getLeafId: () => undefined,
+          getEntries: () => [],
+          getBranch: () => [],
+        },
+        isProjectTrusted: () => options.projectTrusted,
+        hasUI: false,
+        isIdle: () => false,
+      };
+      latestContext = bootstrapContext;
+      const response = await options.registry.callPluginWorker(options.ownerSessionId, "plugins.event", {
+        event: "before_agent_start",
+        payload: { type: "before_agent_start", prompt: options.firstPrompt ?? "", systemPromptOptions: {} },
+        context: sessionContext(bootstrapContext, pi),
+      }, {
+        onHostRequest: (request: any) => handleWorkerHostRequest(request, bootstrapContext, pi, handlePluginAction),
+      });
+      registerWorkerRegistrations(response?.registrations);
+      const results = unwrapWorkerEnvelope(response, pi, bootstrapContext);
+      preplayedBeforeAgentStartResult = mergeEventResults("before_agent_start", Array.isArray(results) ? results : []);
+      preplayedBeforeAgentStart = true;
+    }
     for (const event of FORWARDED_EVENTS) {
       if (!subscribedEvents.has(event)) continue;
       pi.on(event as any, async (payload: unknown, ctx: any) => {
@@ -485,6 +519,11 @@ export function createPluginWorkerProxyExtension(options: {
           preplayedSessionStart = false;
           latestContext = ctx;
           return;
+        }
+        if (event === "before_agent_start" && preplayedBeforeAgentStart) {
+          preplayedBeforeAgentStart = false;
+          latestContext = ctx;
+          return preplayedBeforeAgentStartResult;
         }
         latestContext = ctx;
         await ensureWorkerReady(event !== "session_start");
