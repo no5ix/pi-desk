@@ -969,6 +969,15 @@ export function createSubagentController(
             cwd: childCwd,
             allowedRoots: [...new Set([childCwd, agentDir, ...pluginExtensionPlan.sandboxedRoots])],
             projectTrusted: settingsManager.isProjectTrusted(),
+            // Load session_start-created plugin tools before the child SDK applies its
+            // fixed tool allowlist (notably Context Mode's ctx_* tools).
+            prepareSessionStart: true,
+            sessionStartContext: {
+              sessionManager,
+              isProjectTrusted: () => settingsManager.isProjectTrusted(),
+              hasUI: false,
+              isIdle: () => true,
+            },
           });
         } catch (error) {
           registry.releaseSession(pluginWorkerSessionId);
