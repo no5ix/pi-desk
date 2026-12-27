@@ -166,6 +166,17 @@ test("a session switch drops the previous session's anchor", () => {
   assert.match(reset, /prevScrollDistanceRef\.current = null;/);
 });
 
+test("a leaf advance preserves the viewport anchor while its row remains retained", () => {
+  const start = source.indexOf("if (appliedHistoryLeafRef.current === activeLeafId) return;");
+  const end = source.indexOf("const searchMessage =", start);
+  const effect = source.slice(start, end);
+  assert.match(effect, /const anchorEntryId = scrollAnchorRef\.current\?\.entryId;/);
+  assert.match(effect, /entryIds\.includes\(anchorEntryId\)/,
+    "a live leaf advance must not discard an anchor that is still in the rendered window");
+  assert.match(effect, /if \(!anchorStillRetained\) \{\s*prevScrollDistanceRef\.current = null;\s*scrollAnchorRef\.current = null;/,
+    "an anchor from a branch no longer represented in the window must still be cleared");
+});
+
 test("an app-driven jump owns the viewport, and ends the prepend's anchor", () => {
   // Restoring a saved position, jumping to a search hit, or landing at the tail
   // are the app moving the view on purpose. An anchor still re-attaching would
