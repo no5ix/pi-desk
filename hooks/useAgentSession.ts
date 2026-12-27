@@ -1964,16 +1964,20 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
             if (!nextCursor || nextCursor === before) {
               throw new Error("The older history page did not advance its cursor.");
             }
-            setHistoryCursor(nextCursor);
-            setHasEarlierMessages(true);
+            dispatchHistoryRows({
+              type: "page", direction: "older", messages: [], entryIds: [],
+              olderCursor: nextCursor, hasOlder: true, branchToken: d.page.branchToken,
+            });
             setData((previous) => previous ? {
               ...previous,
               context: { ...previous.context, oldestEntryId: nextCursor, hasMore: true },
             } : previous);
             return pageContext;
           }
-          setHasEarlierMessages(false);
-          setHistoryCursor(null);
+          dispatchHistoryRows({
+            type: "page", direction: "older", messages: [], entryIds: [],
+            olderCursor: null, hasOlder: false, branchToken: d.page.branchToken,
+          });
           setData((previous) => previous ? {
             ...previous,
             context: { ...previous.context, oldestEntryId: null, hasMore: false },
@@ -1983,8 +1987,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         if (after) {
           const nextCursor = d.context.newestEntryId ?? null;
           if (d.context.hasLater && nextCursor && nextCursor !== after) {
-            setHistoryAfterCursor(nextCursor);
-            setHasLaterMessages(true);
+            dispatchHistoryRows({
+              type: "page", direction: "newer", messages: [], entryIds: [],
+              newerCursor: nextCursor, hasNewer: true, branchToken: d.page.branchToken,
+            });
             setData((previous) => previous ? {
               ...previous,
               context: { ...previous.context, newestEntryId: nextCursor, hasLater: true },
@@ -1993,8 +1999,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           }
           if (!d.context.hasLater) {
             const retainedForwardCursor = newestRetainedEntryId(entryIdsRef.current);
-            setHasLaterMessages(false);
-            setHistoryAfterCursor(retainedForwardCursor);
+            dispatchHistoryRows({
+              type: "page", direction: "newer", messages: [], entryIds: [],
+              newerCursor: retainedForwardCursor, hasNewer: false, branchToken: d.page.branchToken,
+            });
             setData((previous) => previous ? {
               ...previous,
               context: { ...previous.context, newestEntryId: retainedForwardCursor, hasLater: false },
@@ -2011,16 +2019,19 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // `canRenderOlderSentinel` refuses to draw (`lib/history-page-control.ts:228`). The
       // eviction effect republishes the cursor from the retained window; this write keeps the same
       // rule as the settle it reports.
-      if (!after) setHistoryCursor(before && pageContext.messages.length === 0
-        ? (historyCursorRef.current ?? pageContext.oldestEntryId)
-        : pageContext.oldestEntryId);
-      if (after || !before) setHistoryAfterCursor(pageContext.newestEntryId ?? newestRetainedEntryId(pageContext.entryIds ?? []));
-      if (after || !before) setHasLaterMessages(pageContext.hasLater === true);
-      // Both page directions remain available at the retention cap: the retention effect
-      // removes rows from the opposite edge and publishes the matching boundary cursor.
-      if (!after) setHasEarlierMessages(before
+      // Commit the row pair and every cursor/availability field affected by this page in one
+      // reducer transition. The opposite edge is deliberately omitted so a directional page
+      // cannot overwrite the cursor for the other side of the retained window.
+      const olderCursor = before
+        ? pageContext.oldestEntryId
+        : !after ? pageContext.oldestEntryId : undefined;
+      const hasOlder = before
         ? hasEarlierAfterPrepend(messagesRef.current.length + pageContext.messages.length, pageContext.hasMore)
-        : pageContext.hasMore);
+        : !after ? pageContext.hasMore : undefined;
+      const newerCursor = after || !before
+        ? pageContext.newestEntryId ?? newestRetainedEntryId(pageContext.entryIds ?? [])
+        : undefined;
+      const hasNewer = after || !before ? pageContext.hasLater === true : undefined;
       setData((prev) => {
         if (!prev || prev.sessionId !== sid) return prev;
         const context = before ? {
@@ -2039,22 +2050,25 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         } : d.context;
         return { ...prev, context };
       });
-      if (before) {
-        // Older page: prepend so scroll position stays anchored.
-        dispatchHistoryRows({ type: "prepend", messages: pageContext.messages, entryIds: pageContext.entryIds ?? [] });
-        // The paired prepend is committed atomically. Direction-aware retention then evicts
-        // from the newer edge, keeping the rows the reader just requested. The payload travels
-        // with the count so the byte budget can decide how much of a large page is retained.
-        if (pageContext.messages.length > 0) {
-          const pageBytes = pageContext.messages.reduce((sum, message) => sum + estimatePayloadBytes.current(message), 0);
-          options?.onLanded?.(pageContext.messages.length, pageBytes);
-        }
-      } else if (after) {
-        dispatchHistoryRows({ type: "append", messages: pageContext.messages, entryIds: pageContext.entryIds ?? [] });
-      } else {
-        dispatchHistoryRows({ type: "replace", messages: pageContext.messages, entryIds: pageContext.entryIds ?? [] });
-        resetLiveEntryIds();
+      dispatchHistoryRows({
+        type: "page",
+        direction: before ? "older" : after ? "newer" : "replace",
+        messages: pageContext.messages,
+        entryIds: pageContext.entryIds ?? [],
+        olderCursor,
+        hasOlder,
+        newerCursor,
+        hasNewer,
+        branchToken: d.page.branchToken,
+      });
+      // Direction-aware retention evicts from the opposite edge, keeping the rows the reader
+      // just requested. The payload travels with the count so the byte budget can decide how
+      // much of a large page is retained.
+      if (before && pageContext.messages.length > 0) {
+        const pageBytes = pageContext.messages.reduce((sum, message) => sum + estimatePayloadBytes.current(message), 0);
+        options?.onLanded?.(pageContext.messages.length, pageBytes);
       }
+      if (!before && !after) resetLiveEntryIds();
       // The page came from this session's file, and it joined this session's rows: the
       // window's owner is unchanged, and naming it here keeps that a fact rather than an
       // assumption (the same value is a React no-op).
