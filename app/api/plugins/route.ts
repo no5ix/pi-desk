@@ -32,7 +32,7 @@ import { isPluginSandboxed, packagePluginSandboxKey, standaloneExtensionSandboxK
 
 export const dynamic = "force-dynamic";
 
-type PluginAction = "install" | "remove" | "update" | "disable" | "enable" | "sandbox";
+type PluginAction = "install" | "remove" | "update" | "disable" | "enable" | "sandbox" | "sandbox-all-off";
 
 function emptyCounts(): PluginResourceCounts {
   return { extensions: 0, skills: 0, prompts: 0, themes: 0 };
@@ -435,18 +435,32 @@ export async function POST(req: Request) {
       sandboxed?: boolean;
       cwd?: string;
     };
-    if (!body.cwd) return NextResponse.json({ error: "cwd required" }, { status: 400 });
     if (!body.action) return NextResponse.json({ error: "action required" }, { status: 400 });
+    if (!body.cwd && body.action !== "sandbox-all-off") return NextResponse.json({ error: "cwd required" }, { status: 400 });
+    const cwd = body.cwd ?? process.cwd();
     const allowedRoots = await getAllowedFileRoots();
-    if (!isExistingFilePathAllowed(body.cwd, allowedRoots)) {
+    if (!isExistingFilePathAllowed(cwd, allowedRoots)) {
       return NextResponse.json({ error: "Access denied" }, { status: 403 });
     }
 
     const agentDir = getAgentDir();
-    const projectTrust = getProjectTrustStatus(body.cwd, agentDir);
-    const settingsManager = SettingsManager.create(body.cwd, agentDir, {
+    const projectTrust = getProjectTrustStatus(cwd, agentDir);
+    const settingsManager = SettingsManager.create(cwd, agentDir, {
       projectTrusted: projectTrust.trusted,
     });
+
+    if (body.action === "sandbox-all-off") {
+      const current = await readPlugins(cwd);
+      updatePiDeskConfigSync((config) => {
+        for (const pkg of current.packages) {
+          setPluginSandboxed(config, packagePluginSandboxKey(pkg.scope, pkg.source), false);
+        }
+        for (const extension of current.standaloneExtensions) {
+          setPluginSandboxed(config, standaloneExtensionSandboxKey(extension.scope, extension.path), false);
+        }
+      });
+      return NextResponse.json(await readPlugins(cwd));
+    }
 
     if (body.packages !== undefined) {
       if (body.action !== "enable" && body.action !== "disable") {
@@ -462,7 +476,7 @@ export async function POST(req: Request) {
         body.action === "disable",
         projectTrust.trusted,
       );
-      return NextResponse.json({ ...(await readPlugins(body.cwd)), results } satisfies PluginsBulkResponse);
+      return NextResponse.json({ ...(await readPlugins(cwd)), results } satisfies PluginsBulkResponse);
     }
 
     const scope = toPluginScope(body.scope);
@@ -485,7 +499,7 @@ export async function POST(req: Request) {
         if (typeof body.path !== "string" || !body.path.startsWith("/")) {
           return NextResponse.json({ error: "an absolute extension path is required" }, { status: 400 });
         }
-        const current = await readPlugins(body.cwd);
+        const current = await readPlugins(cwd);
         const extension = current.standaloneExtensions.find((item) => item.path === body.path && item.scope === scope);
         if (!extension) return NextResponse.json({ error: "standalone extension was not found in this scope" }, { status: 404 });
         const key = standaloneExtensionSandboxKey(scope, extension.path);
@@ -498,7 +512,7 @@ export async function POST(req: Request) {
         const key = packagePluginSandboxKey(scope, source);
         updatePiDeskConfigSync((config) => setPluginSandboxed(config, key, body.sandboxed!));
       }
-      return NextResponse.json(await readPlugins(body.cwd));
+      return NextResponse.json(await readPlugins(cwd));
     }
     const source = body.source?.trim();
     const local = scope === "project";
@@ -529,7 +543,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: `Unsupported action: ${body.action}` }, { status: 400 });
     }
 
-    return NextResponse.json(await readPlugins(body.cwd));
+    return NextResponse.json(await readPlugins(cwd));
   } catch (error) {
     return NextResponse.json({ error: errorMessage(error) }, { status: 500 });
   } finally {

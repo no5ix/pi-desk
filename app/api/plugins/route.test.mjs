@@ -90,6 +90,18 @@ function postPlugins(body, projectCwd = cwd) {
   }));
 }
 
+test("turning permissions off can disable sandboxing for every configured plugin", async () => {
+  const packageDir = await makePackage("sandbox-all-off-package");
+  await writeFile(settingsPath, JSON.stringify({ packages: [packageDir] }));
+  const path = join(agentDir, "extensions", "rtk.ts");
+
+  const response = await postPlugins({ action: "sandbox-all-off" });
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.packages.find((pkg) => pkg.source === packageDir).sandboxed, false);
+  assert.equal(body.standaloneExtensions.find((extension) => extension.path === path).sandboxed, false);
+});
+
 test("standalone extensions default to sandboxed and can explicitly opt out", async () => {
   const path = join(agentDir, "extensions", "rtk.ts");
   const before = await GET(new Request(`http://localhost/api/plugins?cwd=${encodeURIComponent(cwd)}`));
