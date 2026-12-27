@@ -11,7 +11,7 @@ export interface HistoryPaginationDiagnostic {
   cursor: string | null;
   loadedCount?: number;
   visibleCount?: number;
-  outcome?: "loaded" | "empty" | "stale" | "failed" | "aborted";
+  outcome?: "loaded" | "empty" | "empty-advanced" | "stale" | "failed" | "aborted";
   progress?: boolean;
   returnedCount?: number;
   nextCursor?: string | null;
