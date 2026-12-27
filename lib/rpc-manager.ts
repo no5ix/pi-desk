@@ -44,7 +44,7 @@ import { readSessionUiState } from "./session-ui-state";
 import { backgroundTasksRunningCount, listBackgroundTasksRunning } from "./background-tasks/running-index";
 import { matchesTaskPattern, readAutoCompactionConfig, resolveAutoCompactionProjectId } from "./auto-compaction";
 import { LongRunningCommandCollector } from "./long-running-command-collector.ts";
-import { getPiDeskConfigPath } from "./pi-desk-config/store.ts";
+import { getPiDeskConfigPath, isPiDeskSentinelEnabledSync } from "./pi-desk-config/store.ts";
 import { resolveSessionPluginExtensionPaths } from "./sandbox/plugin-worker-plan.ts";
 import { resolveContextModeExtension } from "./context-mode/extension";
 import { runContextModeProcess } from "./context-mode/process.mjs";
@@ -199,7 +199,7 @@ import { attachBackgroundTasksBridge, getBackgroundTasksBridge, readBackgroundTa
 import { runWokeByBackgroundTask } from "./background-tasks/completion-gate";
 import { readPermissionSettings, SANDBOX_MODE_STRICT, canonicalPath } from "./sandbox/core.mjs";
 import { getSessionExecutorRegistry, sessionSandboxActive } from "./sandbox/session-executor-registry.mjs";
-import { createRelayBashOperations, createSessionSandboxToolDefinitions, SESSION_SANDBOX_TOOL_NAMES, type SessionSandboxToolName } from "./sandbox/session-tools";
+import { createHostCapabilityToolDefinitions, createRelayBashOperations, createSessionSandboxToolDefinitions, SESSION_SANDBOX_TOOL_NAMES, type SessionSandboxToolName } from "./sandbox/session-tools";
 
 // ============================================================================
 // Types
@@ -6329,6 +6329,7 @@ async function requestSentinelPermission(
   },
 ): Promise<{ decision: "approve" | "deny"; reason: string; requestId: string }> {
   const decisionRequestId = randomUUID();
+  if (!isPiDeskSentinelEnabledSync()) return Promise.resolve({ decision: "deny", reason: "Sentinel is disabled by the shared Pi Desk feature gate; nothing was executed.", requestId: decisionRequestId });
   // Sentinel must see the entire command it is authorizing. Never approve a
   // truncated preview while the launcher would execute the full payload.
   const operationPayload = request.operation ? JSON.stringify(request.operation) : undefined;
@@ -7031,6 +7032,7 @@ export async function startRpcSession(
   options: RpcSessionStartOptions = {},
 ): Promise<{ session: AgentSessionWrapper; realSessionId: string }> {
   const { initialModel, allowInitialModelFallback, thinkingLevel } = options;
+  const sentinelEnabled = isPiDeskSentinelEnabledSync();
   const isSupervisorEvaluator = options.internalRole === "supervisor-evaluator";
   const persistedSentinelRecord = options.internalRole === undefined
     ? [...readSentinelRecords().values()].find((record) => record.sentinelSessionId === sessionId)
@@ -7161,7 +7163,7 @@ export async function startRpcSession(
         operations: (shellPath: string | undefined) => createRelayBashOperations({
           ownerSessionId: sessionSandbox.ownerSessionId,
           cwd: sessionCwd,
-          requestSentinelApproval: (request) => requestSentinelPermission(sessionSandbox.ownerSessionId, request),
+          ...(sentinelEnabled ? { requestSentinelApproval: (request: any) => requestSentinelPermission(sessionSandbox.ownerSessionId, request) } : {}),
           bashOptions: { shellPath },
         }),
       }
@@ -7252,14 +7254,16 @@ export async function startRpcSession(
     const pluginExtensionPlan = chatOnly
       ? { sandboxedPaths: [], sandboxedRoots: [], sandboxedSources: [], unsandboxedPaths: [] }
       : await resolveSessionPluginExtensionPaths(sessionCwd, agentDir, settingsManager);
-    // Context Mode is a Pi Desk-managed built-in: never load a user-installed duplicate.
+    // The managed Context Mode replacement belongs to the Sentinel integration.
+    // With the shared gate off, keep the user-installed plugin on its normal path.
     const isContextModePath = (value: unknown) => typeof value === "string"
       && value.toLowerCase().includes("context-mode");
-    // Replace any user-installed copy with the managed, pinned extension.
-    pluginExtensionPlan.sandboxedPaths = pluginExtensionPlan.sandboxedPaths.filter((path) => !isContextModePath(path));
-    pluginExtensionPlan.unsandboxedPaths = pluginExtensionPlan.unsandboxedPaths.filter((path) => !isContextModePath(path));
-    pluginExtensionPlan.sandboxedSources = pluginExtensionPlan.sandboxedSources.filter((source) => !isContextModePath(source.path));
-    const contextModeSource = subagentResources || chatOnly || chatWorkspace || isSupervisorEvaluator || isSentinel
+    if (sentinelEnabled) {
+      pluginExtensionPlan.sandboxedPaths = pluginExtensionPlan.sandboxedPaths.filter((path) => !isContextModePath(path));
+      pluginExtensionPlan.unsandboxedPaths = pluginExtensionPlan.unsandboxedPaths.filter((path) => !isContextModePath(path));
+      pluginExtensionPlan.sandboxedSources = pluginExtensionPlan.sandboxedSources.filter((source) => !isContextModePath(source.path));
+    }
+    const contextModeSource = !sentinelEnabled || subagentResources || chatOnly || chatWorkspace || isSupervisorEvaluator || isSentinel
       ? null
       : resolveContextModeExtension();
     if (contextModeSource) {
@@ -7345,8 +7349,8 @@ export async function startRpcSession(
     // that bus it has to own the instance, so the session gets a bus from here and the
     // extension's entrypoint as an extra loader path. A subagent run and a Chat-only session
     // load no extensions at all, so they get neither.
-    const backgroundTasksSource = subagentResources || chatOnly || isSupervisorEvaluator || isSentinel
-      ? { entryPath: null as string | null, reason: null as "disabled" | "not-installed" | null }
+    const backgroundTasksSource = !sentinelEnabled || subagentResources || chatOnly || isSupervisorEvaluator || isSentinel
+      ? { entryPath: null as string | null, reason: "disabled" as const }
       : resolveBackgroundTasksExtension(process.env, sessionCwd);
     const strictSandboxRequired = permissionSettings.mode === SANDBOX_MODE_STRICT;
     let executionBoundaryReady = !strictSandboxRequired;
@@ -7446,14 +7450,14 @@ export async function startRpcSession(
             extensionSources: pluginExtensionPlan.sandboxedSources,
             cwd: sessionCwd,
             allowedRoots: [...new Set([sessionCwd, agentDir, ...pluginExtensionPlan.sandboxedRoots])],
-            onContextModeExecute: (request, ctx, signal) => runContextModeProcess({
+            ...(sentinelEnabled ? { onContextModeExecute: (request: any, ctx: any, signal?: AbortSignal) => runContextModeProcess({
               registry,
               sessionId: pluginWorkerSessionId,
               request,
               signal: signal ?? ctx?.signal,
               workspaceRoots: [...new Set([canonicalPath(sessionCwd), ...registry.getSessionWritableRoots(pluginWorkerSessionId)])],
-              requestSentinelApproval: (sentinelRequest) => requestSentinelPermission(pluginWorkerSessionId, sentinelRequest),
-            }),
+              requestSentinelApproval: (sentinelRequest: any) => requestSentinelPermission(pluginWorkerSessionId, sentinelRequest),
+            }) } : {}),
             projectTrusted: settingsManager.isProjectTrusted(),
             // Sandboxed plugins must receive session_start while their proxy is still
             // being constructed. Some extensions register their agent-facing tools
@@ -7558,7 +7562,9 @@ export async function startRpcSession(
               // An unlocked chat has every tool, so extensions that hand work to an agent may load too.
               ...(chatUnlocked
                 ? {}
-                : { extensionsOverride: withBackgroundTasksDedupe((base: LoadExtensionsResult) => withoutAgentDelegation(base, CHAT_DELEGATION_TOOL_NAMES)) }),
+                : { extensionsOverride: sentinelEnabled
+                    ? withBackgroundTasksDedupe((base: LoadExtensionsResult) => withoutAgentDelegation(base, CHAT_DELEGATION_TOOL_NAMES))
+                    : (base: LoadExtensionsResult) => withoutAgentDelegation(base, CHAT_DELEGATION_TOOL_NAMES) }),
               ...(backgroundTasksEventBus ? { eventBus: backgroundTasksEventBus } : {}),
             }
         : chatOnly
@@ -7726,11 +7732,18 @@ export async function startRpcSession(
     // executor (custom tools registered under the built-in names REPLACE the
     // built-ins in pi's registry; the tool allow-list, presets, and the chat and
     // evaluator rules keep deciding which are active).
+    const hostCapabilityTools = sessionSandbox && !sentinelEnabled && !subagentResources && !isSupervisorEvaluator && !isSentinel && !chatOnly
+      ? createHostCapabilityToolDefinitions({
+          ownerSessionId: sessionSandbox.ownerSessionId,
+          cwd: sessionCwd,
+          bashOptions: { commandPrefix: settingsManager.getShellCommandPrefix(), shellPath: settingsManager.getShellPath() },
+        })
+      : [];
     const sandboxCustomTools = sessionSandbox
       ? createSessionSandboxToolDefinitions({
           ownerSessionId: sessionSandbox.ownerSessionId,
           cwd: sessionCwd,
-          requestSentinelApproval: (request) => requestSentinelPermission(sessionSandbox.ownerSessionId, request),
+          ...(sentinelEnabled ? { requestSentinelApproval: (request: any) => requestSentinelPermission(sessionSandbox.ownerSessionId, request) } : {}),
           names: isSentinel
             ? SENTINEL_TOOL_NAMES
             : isSupervisorEvaluator
@@ -7765,6 +7778,7 @@ export async function startRpcSession(
       : undefined;
     const customTools = [
       ...(sandboxCustomTools ?? []),
+      ...hostCapabilityTools,
       ...(sessionHistoryTool ? [sessionHistoryTool] : []),
     ];
     const { session: inner } = await createAgentSessionFromServices({
@@ -7808,9 +7822,10 @@ export async function startRpcSession(
         && inner.getAllTools().some((tool) => tool.name === CODEMODE_TOOL)
         ? [CODEMODE_TOOL]
         : [];
+      const hostCapabilityNames = hostCapabilityTools.map((tool) => tool.name);
       inner.setActiveToolsByName(chatRestricted
         ? restrictToChatTools(inner, [...activeToolNames, ...sideCodemode], chatFolder)
-        : [...activeToolNames, ...sideCodemode]);
+        : [...activeToolNames, ...hostCapabilityNames, ...sideCodemode]);
     }
 
     skillsBinding?.setActiveToolsGetter(() => inner.getActiveToolNames());
