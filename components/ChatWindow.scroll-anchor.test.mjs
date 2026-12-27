@@ -114,10 +114,9 @@ test("both pagination sentinels have observer and passive-scroll triggers", () =
     "the newer edge has an IntersectionObserver");
   assert.match(source, /rootMargin: "180px 0px"/,
     "the forward page is prefetched before the reader reaches the exact bottom");
-  const fallback = block("  // IntersectionObserver is the primary trigger");
-  assert.match(fallback, /if \(newerSentinelEl\) \{[\s\S]*?void loadNewerPage\(\);/,
+  assert.match(source, /const onScroll = \(\) => \{[\s\S]*?if \(newerSentinelEl\) \{[\s\S]*?void loadNewerPage\(\);/,
     "a missed bottom intersection is recovered by the passive scroll listener");
-  assert.match(fallback, /\}, \[loadOlderPage, loadNewerPage, newerSentinelEl, scrollContainerRef\]\);/,
+  assert.match(source, /\}, \[loadOlderPage, loadNewerPage, newerSentinelEl, scrollContainerRef\]\);/,
     "the fallback rebinds when either direction or its sentinel changes");
 });
 
