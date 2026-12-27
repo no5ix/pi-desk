@@ -7408,6 +7408,17 @@ export async function startRpcSession(
             cwd: sessionCwd,
             allowedRoots: [...new Set([sessionCwd, agentDir, ...pluginExtensionPlan.sandboxedRoots])],
             projectTrusted: settingsManager.isProjectTrusted(),
+            // Sandboxed plugins must receive session_start while their proxy is still
+            // being constructed. Some extensions register their agent-facing tools
+            // from that hook; waiting for the SDK's later session_start leaves those
+            // tools out of the initial session tool registry.
+            prepareSessionStart: true,
+            sessionStartContext: {
+              sessionManager,
+              isProjectTrusted: () => settingsManager.isProjectTrusted(),
+              hasUI: false,
+              isIdle: () => true,
+            },
           });
         } catch (error) {
           registry.releaseSession(pluginWorkerSessionId);
