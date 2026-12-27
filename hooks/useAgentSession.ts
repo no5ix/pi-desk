@@ -1913,7 +1913,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         historyWindowDirectionRef.current = "newer";
         if (before) {
           const nextCursor = d.context.oldestEntryId ?? null;
-          if (d.context.hasMore && nextCursor && nextCursor !== before) {
+          if (d.context.hasMore) {
+            if (!nextCursor || nextCursor === before) {
+              throw new Error("The older history page did not advance its cursor.");
+            }
             setHistoryCursor(nextCursor);
             setHasEarlierMessages(true);
             return pageContext;
