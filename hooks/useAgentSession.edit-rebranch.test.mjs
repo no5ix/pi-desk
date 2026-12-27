@@ -139,6 +139,8 @@ function harness(answer, live) {
     resetLiveEntryIds: () => { calls.resetLiveEntryIds += 1; },
     setHistoryCursor: (value) => calls.setHistoryCursor.push(value),
     setHasEarlierMessages: (value) => calls.setHasEarlierMessages.push(value),
+    setHistoryAfterCursor: (value) => calls.setHistoryAfterCursor?.push(value),
+    setHasLaterMessages: (value) => calls.setHasLaterMessages?.push(value),
     setTaskPlanSeed: () => {},
     setToolPresetState: () => {},
     setCurrentModelOverride: () => {},
