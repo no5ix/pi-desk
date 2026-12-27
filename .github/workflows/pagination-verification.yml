@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: pagination-verification-${{ github.event.pull_request.number }}
+  group: pagination-verification-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -27,9 +27,9 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: npm run lint
       - run: npx tsc --noEmit
-      - run: npm test
+      - run: npm run test:pagination
       - run: npx playwright install --with-deps chromium
       - run: npm run build
-      - run: npm run test:e2e
+      - run: npm run test:e2e:pagination
         env:
           E2E_SERVER_MODE: start
