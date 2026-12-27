@@ -378,7 +378,7 @@ export function createPluginWorkerProxyExtension(options: {
           latestContext = ctx;
           await ensureWorkerReady();
           const response = await options.registry.callPluginWorker(options.ownerSessionId, "plugins.call", {
-            kind: "command", tool: command.name, args: { args }, toolCallId: "command:" + command.name,
+            kind: "command", tool: command.name, args: { args },
             context: sessionContext(ctx, pi),
           }, { onHostRequest: (request: any) => handleWorkerHostRequest(request, ctx, pi, handlePluginAction) });
           return unwrapWorkerEnvelope(response, pi, ctx);
@@ -392,7 +392,7 @@ export function createPluginWorkerProxyExtension(options: {
           latestContext = ctx;
           await ensureWorkerReady();
           const response = await options.registry.callPluginWorker(options.ownerSessionId, "plugins.call", {
-            kind: "shortcut", tool: shortcut.key, args: {}, toolCallId: "shortcut:" + shortcut.key,
+            kind: "shortcut", tool: shortcut.key, args: {},
             context: sessionContext(ctx, pi),
           }, { onHostRequest: (request: any) => handleWorkerHostRequest(request, ctx, pi, handlePluginAction) });
           return unwrapWorkerEnvelope(response, pi, ctx);
