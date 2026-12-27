@@ -272,6 +272,7 @@ export function createPluginWorkerProxyExtension(options: {
   cwd: string;
   allowedRoots: string[];
   projectTrusted: boolean;
+  extensionSources?: Array<{ path: string; source?: string; origin?: string; scope?: string }>;
   /** Run the worker's startup hook while the parent ResourceLoader is still building the extension registry. */
   prepareSessionStart?: boolean;
   /** Run the first before_agent_start hook before the SDK snapshots the child tool allowlist. */
@@ -381,9 +382,18 @@ export function createPluginWorkerProxyExtension(options: {
       if (!tool || typeof tool.name !== "string" || workerToolNames.has(tool.name)) return;
       // The SDK allows extension tools to replace built-ins; pi-fff relies on this for read/grep.
       workerToolNames.add(tool.name);
+      const workerSourceInfo = tool.sourceInfo && typeof tool.sourceInfo === "object" ? tool.sourceInfo : undefined;
+      const workerSourcePath = typeof workerSourceInfo?.path === "string" ? workerSourceInfo.path : undefined;
+      const configuredSourceInfo = workerSourcePath
+        ? options.extensionSources?.find((source) => source.path === workerSourcePath)
+        : undefined;
+      const sourceInfo = configuredSourceInfo
+        ? { ...workerSourceInfo, ...configuredSourceInfo, path: workerSourcePath }
+        : workerSourceInfo;
       pi.registerTool({
         name: tool.name, label: tool.label, description: tool.description,
         parameters: rehydrateSchema(tool.parameters) as any,
+        ...(sourceInfo ? { sourceInfo } : {}),
         ...(tool.promptSnippet ? { promptSnippet: tool.promptSnippet } : {}),
         ...(tool.promptGuidelines ? { promptGuidelines: tool.promptGuidelines } : {}),
         ...(tool.exposure ? { exposure: tool.exposure as any } : {}),
