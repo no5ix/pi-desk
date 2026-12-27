@@ -152,6 +152,10 @@ test('a replacement read that answers rows is written as the file word', async (
   assert.deepEqual(h.calls.setHasEarlierMessages, [true]);
   assert.equal(h.calls.setMessages.length, 1, 'the window is replaced');
   assert.equal(h.calls.resetLiveEntryIds, 1);
+  assert.equal(h.calls.pages.length, 1, 'the page and its metadata are committed in one reducer action');
+  assert.equal(h.calls.pages[0].direction, 'replace');
+  assert.equal(h.calls.pages[0].olderCursor, 'row-9');
+  assert.equal(h.calls.pages[0].hasOlder, true);
 });
 
 test('an empty older page without a forward-moving raw cursor is rejected', async () => {
@@ -173,6 +177,10 @@ test('a hidden-only older page advances its raw cursor without replacing visible
   assert.deepEqual(h.calls.setHasEarlierMessages, [true]);
   assert.deepEqual(h.calls.setMessages, [], 'no visible rows are fabricated');
   assert.equal(h.calls.setData.length, 1, 'the authoritative raw cursor is mirrored into the context snapshot');
+  assert.equal(h.calls.pages.length, 1);
+  assert.equal(h.calls.pages[0].direction, 'older');
+  assert.equal(h.calls.pages[0].olderCursor, 'row-50');
+  assert.equal(h.calls.pages[0].hasOlder, true);
 });
 
 test('a hidden-only newer page advances its forward cursor without duplicating rows', async () => {
@@ -185,6 +193,10 @@ test('a hidden-only newer page advances its forward cursor without duplicating r
   assert.deepEqual(h.calls.setHasLaterMessages, [true]);
   assert.deepEqual(h.calls.setMessages, []);
   assert.equal(h.calls.setData.length, 1, 'the forward cursor and hasLater flag are mirrored into the context snapshot');
+  assert.equal(h.calls.pages.length, 1);
+  assert.equal(h.calls.pages[0].direction, 'newer');
+  assert.equal(h.calls.pages[0].newerCursor, 'row-200');
+  assert.equal(h.calls.pages[0].hasNewer, true);
 });
 
 test('an empty older page that claims more without moving its cursor is rejected', async () => {
