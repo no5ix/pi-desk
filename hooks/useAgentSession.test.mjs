@@ -517,7 +517,9 @@ test("uses server pagination state instead of guessing from rendered rows", () =
   assert.match(source, /const \[hasEarlierMessages, setHasEarlierMessages\] = useState\(false\)/);
   assert.match(source, /setHasEarlierMessages\(d\.context\.hasMore\)/);
   assert.match(source, /setHistoryCursor\(d\.context\.oldestEntryId\)/);
-  assert.match(loadContextSource, /const isPage = Boolean\(before \|\| after\)/);\n  assert.match(loadContextSource, /messages: \[\.\.\.pageContext\.messages, \.\.\.prev\.context\.messages\]/);\n  assert.match(loadContextSource, /messages: \[\.\.\.prev\.context\.messages, \.\.\.pageContext\.messages\]/);
+  assert.match(loadContextSource, /const isPage = Boolean\(before \|\| after\)/);
+  assert.match(loadContextSource, /messages: \[\.\.\.pageContext\.messages, \.\.\.prev\.context\.messages\]/);
+  assert.match(loadContextSource, /messages: \[\.\.\.prev\.context\.messages, \.\.\.pageContext\.messages\]/);
   // The cursor the page asks from is the history watermark, never a row's own id. The ask
   // consults `planOlderAsk` with it (`lib/history-page-control.ts`), so the pin is on the state
   // handed to the plan, not on a hand-written guard inside the loader.
