@@ -44,7 +44,7 @@ const emptyContext = {
 };
 
 /** The hook's `loadContext` over a fake read; the calls it makes are collected for the asserts. */
-function harness(answer, pageBranchToken = "branch-a") {
+function harness(answer, pageBranchToken = "branch-a", currentBranchToken = null, contextBranchToken = pageBranchToken) {
   const calls = {
     setMessages: [], setEntryIds: [], setHistoryCursor: [], setHasEarlierMessages: [], setHistoryAfterCursor: [], setHasLaterMessages: [],
     setData: [], resetLiveEntryIds: 0, setHistorySessionId: [], errors: [], pages: [],
@@ -57,10 +57,10 @@ function harness(answer, pageBranchToken = "branch-a") {
     fetchWithRetry: async (url) => { requestUrl = new URL(url, 'http://local'); return { ok: true }; },
     readJsonWithDeadline: async () => ({
       ...answer,
-      context: { ...answer.context, branchToken: "branch-a" },
+      context: { ...answer.context, branchToken: contextBranchToken },
       page: {
         sessionId: 'session-a',
-        leafId: 'branch-a',
+        leafId: pageBranchToken,
         before: requestUrl?.searchParams.get('before') ?? null,
         after: requestUrl?.searchParams.get('after') ?? null,
         cursor: answer.context.oldestEntryId ?? null,
@@ -80,7 +80,7 @@ function harness(answer, pageBranchToken = "branch-a") {
     contextPageIdRef: { current: 0 },
     contextLoadIdRef: { current: 0 },
     activeLeafIdRef: { current: null },
-    historyBranchTokenRef: { current: null },
+    historyBranchTokenRef: { current: currentBranchToken },
     historyWindowDirectionRef: { current: 'newer' },
     historyAfterCursorRef: { current: null },
     hasLaterMessagesRef: { current: false },
@@ -185,10 +185,20 @@ test('an empty older page without a forward-moving raw cursor is rejected', asyn
   assert.deepEqual(h.calls.setData, []);
 });
 
+test('an empty replacement read clears rows when the active branch has changed', async () => {
+  const h = harness({ context: emptyContext }, 'branch-b', 'branch-a', 'branch-b');
+  const result = await h.run(null);
+  assert.ok(result, 'an empty response is authoritative for a different branch');
+  assert.equal(h.calls.pages.length, 1);
+  assert.equal(h.calls.pages[0].direction, 'replace');
+  assert.deepEqual(h.calls.setMessages[0], [], 'rows from the abandoned branch are cleared');
+  assert.equal(h.calls.pages[0].branchToken, 'branch-b');
+});
+
 test('a page whose response and context branch tokens disagree is rejected', async () => {
   const h = harness({
     context: { ...emptyContext, messages: [{ role: 'user' }], entryIds: ['row-9'], oldestEntryId: 'row-9', hasMore: true },
-  }, 'branch-b');
+  }, 'branch-b', null, 'branch-a');
   const result = await h.run(null);
   assert.equal(result, undefined, 'a cursor response cannot claim a different branch from its context');
   assert.deepEqual(h.calls.pages, []);
