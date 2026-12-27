@@ -545,10 +545,10 @@ test("cursor-only pages advance both raw history boundaries", () => {
     source.indexOf("const loadContext = useCallback"),
     source.indexOf("const loadTools = useCallback"),
   );
-  assert.match(loadContextSource, /if \(d\.context\.hasMore\)[\s\S]*?nextCursor === before[\s\S]*?setHistoryCursor\(nextCursor\)/,
-    "an older page with no visible rows still advances its raw cursor");
-  assert.match(loadContextSource, /if \(d\.context\.hasLater && nextCursor && nextCursor !== after\)[\s\S]*?setHistoryAfterCursor\(nextCursor\)/,
-    "a newer page with no visible rows still advances its raw cursor");
+  assert.match(loadContextSource, /if \(d\.context\.hasMore\)[\s\S]*?nextCursor === before[\s\S]*?type: "page", direction: "older"[\s\S]*?olderCursor: nextCursor, hasOlder: true/,
+    "an older page with no visible rows commits its raw cursor atomically");
+  assert.match(loadContextSource, /if \(d\.context\.hasLater && nextCursor && nextCursor !== after\)[\s\S]*?type: "page", direction: "newer"[\s\S]*?newerCursor: nextCursor, hasNewer: true/,
+    "a newer page with no visible rows commits its raw cursor atomically");
   assert.match(loadContextSource, /const cursor = historyAfterCursorRef\.current \?\? newestRetainedEntryId\(entryIdsRef\.current\)/,
     "the next forward read starts from the server's raw cursor, not the last visible row");
   assert.match(chatWindowSource, /const advancedCursor = Boolean\(result[\s\S]*?result\.newestEntryId !== askedCursor\)/,
