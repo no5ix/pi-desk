@@ -83,7 +83,7 @@ function canonicalMutationTarget(rawPath: unknown, cwd: string): string {
 
 /** Keep host-side approval from overriding hard-denied paths or another session's workspace. */
 function assertHostFileMutationMayBeReviewed(registry: ReturnType<typeof getSessionExecutorRegistry>, ownerSessionId: string, targetPath: string): void {
-  const foreignRoots = registry.foreignRootsFor?.(ownerSessionId) ?? [];
+  const foreignRoots = registry.foreignRootsFor(ownerSessionId);
   if (foreignRoots.some((root) => isPathInside(root, targetPath))) throw new Error("file mutation targets another live session's workspace; Sentinel cannot override session ownership");
   const agentDir = canonicalPath(process.env.PI_CODING_AGENT_DIR || path.join(os.homedir(), ".pi", "agent"));
   if (isPathInside(agentDir, targetPath)) throw new Error("file mutations inside the Pi agent data directory are not eligible for Sentinel override");
