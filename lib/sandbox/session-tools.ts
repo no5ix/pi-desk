@@ -93,16 +93,16 @@ function assertHostFileMutationMayBeReviewed(registry: ReturnType<typeof getSess
   }
   // A hard link can name the same inode through an otherwise harmless path.
   // Never let an external host write mutate a credential file through an alias.
+  let targetStat: Stats | undefined;
   try {
-    const targetStat = lstatSync(targetPath);
-    if (targetStat.isFile() && targetStat.nlink > 1) {
-      throw new Error("file mutation is blocked: hard-linked files are not eligible for Sentinel override");
-    }
+    targetStat = lstatSync(targetPath);
   } catch (error) {
-    if (error instanceof Error && error.message.includes("hard-linked files")) throw error;
     if (!(error && typeof error === "object" && "code" in error && error.code === "ENOENT")) {
       throw new Error("cannot safely inspect file mutation target: " + String(error));
     }
+  }
+  if (targetStat?.isFile() && targetStat.nlink > 1) {
+    throw new Error("file mutation is blocked: hard-linked files are not eligible for Sentinel override");
   }
   const foreignRoots = registry.foreignRootsFor(ownerSessionId);
   if (foreignRoots.some((root) => isPathInside(root, targetPath))) throw new Error("file mutation targets another live session's workspace; Sentinel cannot override session ownership");
