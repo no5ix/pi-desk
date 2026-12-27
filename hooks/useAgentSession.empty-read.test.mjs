@@ -44,7 +44,7 @@ const emptyContext = {
 };
 
 /** The hook's `loadContext` over a fake read; the calls it makes are collected for the asserts. */
-function harness(answer, pageBranchToken = "branch-a", currentBranchToken = null, contextBranchToken = pageBranchToken) {
+function harness(answer, pageBranchToken = "branch-a", currentBranchToken = pageBranchToken, contextBranchToken = pageBranchToken) {
   const calls = {
     setMessages: [], setEntryIds: [], setHistoryCursor: [], setHasEarlierMessages: [], setHistoryAfterCursor: [], setHasLaterMessages: [],
     setData: [], resetLiveEntryIds: 0, setHistorySessionId: [], errors: [], pages: [],
