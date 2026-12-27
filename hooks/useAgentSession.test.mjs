@@ -604,7 +604,7 @@ test("a page the reader scrolled up for is rendered in the commit that prepends 
     "the sentinel's page grows the rendered window by the rows that landed, within the window's byte budget");
   assert.match(chatWindowSource, /landedRowsToRender,/, "the render-window growth is the shared policy's rule");
   // The find panel's own older page is the same rule, and its post-hoc growth is the bug.
-  assert.match(chatWindowSource, /const controller = new AbortController\(\);[\s\S]*?await loadContext\(session\.id, activeLeafId, historyCursor, \{\n\s*tail: 200,\n\s*signal: controller\.signal,[\s\S]*?\/\/ Rendered with the prepend/);
+  assert.match(chatWindowSource, /const lease = lock\?\.begin\(session\.id[\s\S]*?const \{ owner: token, controller \} = lease;[\s\S]*?await loadContext\(session\.id, activeLeafId, historyCursor, \{\n\s*tail: 200,\n\s*signal: controller\.signal,[\s\S]*?\/\/ Rendered with the prepend/);
   assert.doesNotMatch(chatWindowSource, /if \(context\) setVisibleCount\(\(count\) => count \+ context\.messages\.length\);/,
     "growth after the load is a later commit: the trim has already dropped the page");
 });
@@ -964,7 +964,7 @@ test("restores an in-page session viewport without the default tail jump", () =>
   // left the conversation an empty box — header, task card and composer painted normally, no
   // spinner and no Retry — for as long as the session stayed open. A walk that fails is a scroll
   // that did not happen, never a lost conversation.
-  assert.match(chatWindowSource, /\}\s*catch\s*\{[\s\S]*?\} finally \{[\s\S]*?if \(historyPageAbortRef\.current === controller\) historyPageAbortRef\.current = null;[\s\S]*?if \(lock\?\.owner\(\) === token\) \{[\s\S]*?lock\.release\(token\);[\s\S]*?if \(reveal && !controller\.signal\.aborted\) \{\s*scrollToBottom\("instant"\);\s*setPendingScrollRestore\(null\);/);
+  assert.match(chatWindowSource, /\}\s*catch\s*\{[\s\S]*?\} finally \{[\s\S]*?if \(lock\?\.owner\(\) === token\) \{[\s\S]*?lock\.finish\(token\);[\s\S]*?if \(reveal && !controller\.signal\.aborted\) \{\s*scrollToBottom\("instant"\);\s*setPendingScrollRestore\(null\);/);
   assert.match(chatWindowSource, /scrollToMessage\(element, position\.anchorOffset\)/);
   assert.match(chatWindowSource, /visibility: pendingScrollRestore && !loading \? "hidden" : undefined/);
 });
