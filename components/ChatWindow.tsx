@@ -1033,9 +1033,16 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
     newerNoProgressRef.current = 0;
     setLoadingOlder(false);
     setLoadingNewer(false);
-    prevScrollDistanceRef.current = null;
-    scrollAnchorRef.current = null;
-  }, [activeLeafId]);
+    // A live append advances the active leaf without changing the row the reader is anchored to.
+    // Keep that anchor when its entry is still retained; a real branch switch whose anchor is no
+    // longer present still clears it so the new branch cannot inherit an obsolete viewport.
+    const anchorEntryId = scrollAnchorRef.current?.entryId;
+    const anchorStillRetained = Boolean(anchorEntryId && entryIds.includes(anchorEntryId));
+    if (!anchorStillRetained) {
+      prevScrollDistanceRef.current = null;
+      scrollAnchorRef.current = null;
+    }
+  }, [activeLeafId, entryIds]);
 
   const searchMessage = messages[entryIds.indexOf(pendingSearchScroll?.entryId ?? "")];
   const searchBlock = searchMessage?.role === "assistant"
