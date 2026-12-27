@@ -311,10 +311,10 @@ interface WalkBudget {
 /**
  * The walk behind `estimateMessageBytes`: linear in the value, bounded in the nodes.
  *
- * A leaf is a fixed cost, a string costs `payloadStringBytes`, and a structure spends one
- * node of `PAYLOAD_ESTIMATE_NODE_BUDGET` and walks its entries. Past the budget the walk
- * answers 0 for what it did not read: it under-counts the rare deep object and never
- * blocks a frame, which is the point of a bound on a per-event measurement.
+ * Every visited value spends one node of `PAYLOAD_ESTIMATE_NODE_BUDGET`; strings cost
+ * `payloadStringBytes`. A wide array's unread tail is priced at the mean of the bounded leaf
+ * sample, while an object with unread properties is conservatively under-counted. This bounds
+ * per-event work without making a large flat array disappear from the retained-byte estimate.
  */
 function walkPayload(value: unknown, budget: WalkBudget): number {
   // Every visited value spends budget, including primitive leaves. Spending only on containers
