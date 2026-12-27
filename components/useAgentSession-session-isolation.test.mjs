@@ -59,7 +59,7 @@ test("the history pair the view cache stores is written together, never apart", 
   const flagsUses = source.match(/\.\.\.cachedHistoryFlags\([^)]*\),/g) ?? [];
   assert.ok(flagsUses.length >= 3, `every write of the pair goes through the pairing (${flagsUses.length} sites)`);
   // The sliding window claims "older exists" and moves the cursor as one fact.
-  assert.match(source, /const retainedOlderCursor = direction === "newer" \? nextCursor \?\? historyCursorRef\.current/);
+  assert.match(source, /const retainedOlderCursor(?:: string \| null)? =\s*direction === "newer"\s*\? nextCursor \?\? historyCursorRef\.current/);
   assert.match(source, /const retainedHasOlder = direction === "newer" \? Boolean\(retainedOlderCursor\)/);
   assert.match(source, /type: "page",[\s\S]*?olderCursor: retainedOlderCursor,[\s\S]*?hasOlder: retainedHasOlder/,
     "the retained rows and the cursor that addresses their older edge are committed together");
