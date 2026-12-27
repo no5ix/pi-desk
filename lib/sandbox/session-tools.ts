@@ -45,7 +45,7 @@ export type SessionSandboxToolDeps = {
    *  is the owning worker's id - host code, never a model argument. */
   ownerSessionId: string;
   cwd: string;
-  /** Trusted runtime callback; absence means out-of-sandbox commands fail closed. */
+  /** Trusted runtime callback; when absent, flagged commands stay inside Seatbelt and external file mutations fail through the executor. */
   requestSentinelApproval?: (request: {
     command: string;
     cwd: string;
