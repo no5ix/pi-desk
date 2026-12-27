@@ -24,8 +24,12 @@ export interface SessionViewSnapshot {
 	/** Oldest entry id currently loaded — the pagination cursor. */
 	oldestEntryId: string | null;
 	hasMore: boolean;
-	/** Newest retained entry when a forward page has been loaded. */
+	/** Forward fetch cursor; may be a hidden raw entry beyond the last visible row. */
 	newestEntryId?: string | null;
+	/** First visible row retained in the cached window, separate from its raw fetch cursor. */
+	firstRetainedEntryId?: string | null;
+	/** Last visible row retained in the cached window, separate from its raw forward cursor. */
+	lastRetainedEntryId?: string | null;
 	/** Active leaf ID that the cached cursors belong to. */
 	branchToken?: string;
 	/** Whether the active branch has rows newer than this retained window. */
@@ -114,10 +118,17 @@ export function setSessionViewSnapshot(snapshot: Omit<SessionViewSnapshot, "save
 	if (snapshot.messages.length !== snapshot.entryIds.length) return false;
 	if (snapshot.hasMore && !snapshot.oldestEntryId) return false;
 	const firstAddressedId = snapshot.entryIds.find((id) => typeof id === "string" && id.length > 0) ?? null;
-	if (snapshot.oldestEntryId !== firstAddressedId) return false;
 	const lastAddressedId = [...snapshot.entryIds].reverse().find((id) => typeof id === "string" && id.length > 0) ?? null;
+	// Fetch cursors can name hidden raw transcript entries that do not render as messages.
+	// Keep the retained visible boundaries alongside them so the cache can still validate
+	// message/id alignment without incorrectly rejecting a valid cursor-only span.
+	if (snapshot.firstRetainedEntryId !== undefined) {
+		if (snapshot.firstRetainedEntryId !== firstAddressedId) return false;
+	} else if (snapshot.oldestEntryId !== firstAddressedId) return false;
+	if (snapshot.lastRetainedEntryId !== undefined) {
+		if (snapshot.lastRetainedEntryId !== lastAddressedId) return false;
+	} else if (snapshot.newestEntryId !== undefined && snapshot.newestEntryId !== lastAddressedId) return false;
 	if (snapshot.hasLater && !snapshot.newestEntryId) return false;
-	if (snapshot.newestEntryId !== undefined && snapshot.newestEntryId !== lastAddressedId) return false;
 	if (snapshot.branchToken !== undefined && snapshot.branchToken !== (snapshot.leafId ?? "empty")) return false;
 	// A window with no rows is not a snapshot, it is the blank conversation area the fast path would
 	// paint on the next visit — and `revisionUnchanged` refuses to repair it, so the blank is sticky
