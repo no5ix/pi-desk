@@ -81,6 +81,7 @@ function harness(answer, pageBranchToken = "branch-a", currentBranchToken = page
     contextLoadIdRef: { current: 0 },
     activeLeafIdRef: { current: null },
     historyBranchTokenRef: { current: currentBranchToken },
+    pendingEntryIdsRef: { current: [] },
     historyWindowDirectionRef: { current: 'newer' },
     historyAfterCursorRef: { current: null },
     hasLaterMessagesRef: { current: false },
