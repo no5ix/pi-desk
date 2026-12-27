@@ -68,7 +68,7 @@ test("the paging right is owned, bounded, and armed by every settle", () => {
   // was a bare fetch with no deadline, the check sat before the click's bypass, and the sole
   // reset lived in the session-switch block.
   const loader = block("  const loadOlderPage = useCallback((options?: { force?: boolean }) => {");
-  assert.match(loader, /loading: lock\.isBusy\(\{ force, now \}\)/,
+  assert.match(loader, /loading: lock\.isBusy\(\{ force, now, sessionId: sid \?\? undefined \}\)/,
     "the busy answer is the owner's age, so a reader's click is not shut out by a hold that stopped answering");
   assert.match(loader, /const token = lock\.claim\(sid, \{ force, now \}\);\n    if \(!token\) return;/,
     "the page is claimed for one request; two asks for one cursor never prepend the same page twice");
