@@ -3199,6 +3199,17 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         // by the alignment effect below, because a message can land before React
         // has rendered the message it belongs to.
         const liveEntryId = typeof event.entryId === "string" ? event.entryId : "";
+        // The branch token is the server's active leaf ID, not a stable branch root. Every
+        // persisted live message can advance that leaf while a page request is in flight.
+        // Keep the reducer/ref/cache identity current so a valid page from the advanced branch
+        // is accepted, while the reducer still rejects a response from the previous leaf.
+        if (liveEntryId && liveEntryId !== historyBranchTokenRef.current) {
+          historyBranchTokenRef.current = liveEntryId;
+          dispatchHistoryRows({ type: "advance-branch", branchToken: liveEntryId });
+          setData((previous) => previous && previous.sessionId === sessionIdRef.current
+            ? { ...previous, context: { ...previous.context, branchToken: liveEntryId } }
+            : previous);
+        }
         const marker = event.payloadTruncated as PayloadTruncation | undefined;
         // The stream's marker belongs on the message the card renders, so a
         // shortened value cannot look complete (Phase 7). It rides on the
