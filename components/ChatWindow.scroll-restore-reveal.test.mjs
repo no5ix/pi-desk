@@ -57,3 +57,16 @@ test("a conversation with no rows says so instead of painting an empty box", () 
   assert.match(source, /\)\s*:\s*messages\.length === 0 \? \(/,
     "the empty window is decided from the loaded rows, not from a loading flag");
 });
+
+test("scroll restoration supersedes an in-flight page and owns the shared lock", () => {
+  const locate = restoreBody().slice(restoreBody().indexOf("const locate = async () => {"));
+  assert.match(locate, /historyPageAbortRef\.current\?\.abort\(\);[\s\S]*?lock\?\.invalidate\(\);[\s\S]*?const token = lock\?\.claim\(sessionId/);
+  assert.match(locate, /if \(!token\) \{[\s\S]*?setRestoreAnchorReady\(true\);[\s\S]*?return;\s*\}/,
+    "a restore must not proceed with no paging right");
+  assert.match(locate, /historyPageAbortRef\.current = controller;/,
+    "the shared session/branch cleanup can abort the restore it owns");
+  const tail = locate.slice(locate.indexOf("} finally {"));
+  assert.match(tail, /if \(historyPageAbortRef\.current === controller\) historyPageAbortRef\.current = null;/);
+  assert.match(tail, /if \(lock\?\.owner\(\) === token\) \{\s*lock\.release\(token\);/,
+    "a stale restore cannot release a newer request's lock");
+});
