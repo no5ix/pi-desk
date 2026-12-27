@@ -998,7 +998,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
    * the cached window on an unchanged revision, so it never repairs the pair: the dead row
    * reappears on every visit. `canRenderOlderSentinel` is the read side of the same rule.
    */
-  const cachedHistoryFlags = useCallback((branchToken = historyBranchTokenRef.current ?? "empty") => ({
+  const cachedHistoryFlags = useCallback((branchToken = historyBranchTokenRef.current ?? activeLeafIdRef.current ?? "empty") => ({
     oldestEntryId: historyCursorRef.current,
     hasMore: hasEarlierMessagesRef.current && Boolean(historyCursorRef.current),
     newestEntryId: newestRetainedEntryId(entryIdsRef.current),
@@ -4730,7 +4730,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
             revision: currentData.snapshotRevision,
             messages: messagesRef.current,
             entryIds: entryIdsRef.current,
-            leafId: activeLeafIdRef.current,
+            leafId: historyBranchTokenRef.current && historyBranchTokenRef.current !== "empty" ? historyBranchTokenRef.current : null,
             ...cachedHistoryFlags(),
             summaryTree: currentData.tree,
             thinkingLevel: currentData.context.thinkingLevel,
