@@ -1509,6 +1509,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     const inflight = options?.force ? undefined : loadFlightsRef.current.get(flightKey);
     if (inflight) return await inflight;
     const loadTicket = sessionLoadSequenceRef.current.take();
+    // Capture the active leaf before the read. A live append may advance it while this request
+    // is in flight, making the response a lagging snapshot rather than a branch switch.
+    const branchTokenAtLoadStart = historyBranchTokenRef.current;
     // The ticket this read answers by. A rebranch read claims a fresh one on return (below),
     // because a background read that started after the reader moved the leaf must not refuse
     // the navigate's window by ticket age.
@@ -1590,22 +1593,35 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // a shared trunk: when its first row is inside the loaded window, only the prefix before
       // that row is retained and the abandoned tail is replaced.
       const nextBranchToken = d.context.branchToken ?? d.leafId ?? "empty";
-      const branchChanged = messagesRef.current.length > 0 && historyBranchTokenRef.current !== nextBranchToken;
-      // A non-navigation refresh can discover that another client or a hidden transcript entry
-      // moved the active leaf. Retire both page and replacement context reads before tagging the
-      // retained rows with the new branch; otherwise an older in-flight response can be accepted
-      // against the new token and briefly mix two branch windows.
+      const readLaggedBehindLiveAppend = !options?.rebranch
+        && branchTokenAtLoadStart === nextBranchToken
+        && historyBranchTokenRef.current !== nextBranchToken
+        && liveTailAheadOfRead(
+          pendingEntryIdsRef.current.length > 0
+            ? [...entryIdsRef.current, ...pendingEntryIdsRef.current]
+            : entryIdsRef.current,
+          d.context.entryIds ?? [],
+        );
+      const branchChanged = messagesRef.current.length > 0
+        && historyBranchTokenRef.current !== nextBranchToken
+        && !readLaggedBehindLiveAppend;
+      // A non-navigation refresh can discover that another client moved the active leaf. Retire
+      // in-flight reads for that branch change. If this read started on the leaf it returned and
+      // a live append advanced the leaf while it was in flight, preserve the newer live tail.
       if (branchChanged && !options?.rebranch) {
         contextPageIdRef.current += 1;
         contextLoadIdRef.current += 1;
       }
-      historyBranchTokenRef.current = nextBranchToken;
+      const effectiveBranchToken = readLaggedBehindLiveAppend
+        ? historyBranchTokenRef.current ?? nextBranchToken
+        : nextBranchToken;
+      historyBranchTokenRef.current = effectiveBranchToken;
       dispatchHistoryRows({
         type: "page", direction: "replace",
         messages: messagesRef.current, entryIds: entryIdsRef.current,
         olderCursor: historyCursorRef.current, hasOlder: hasEarlierMessagesRef.current,
         newerCursor: historyAfterCursorRef.current, hasNewer: hasLaterMessagesRef.current,
-        branchToken: nextBranchToken,
+        branchToken: effectiveBranchToken,
       });
       // Freshness check: when the disk snapshot is unchanged (same opaque
       // revision), keep any history the user already paged in instead of
@@ -1634,7 +1650,15 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // snapshot never saw. The tail swap and the wholesale replace below both cut to the
       // snapshot's tail — which is how a steer "disappears until I reload". A read that is
       // behind the live tail keeps the live rows (its leaf/stats/plan meta still apply).
-      const keepLiveTail = !options?.rebranch && !branchChanged && liveTailAheadOfRead(entryIdsRef.current, d.context.entryIds ?? []);
+      const keepLiveTail = !options?.rebranch && !branchChanged && (
+        readLaggedBehindLiveAppend
+        || liveTailAheadOfRead(
+          pendingEntryIdsRef.current.length > 0
+            ? [...entryIdsRef.current, ...pendingEntryIdsRef.current]
+            : entryIdsRef.current,
+          d.context.entryIds ?? [],
+        )
+      );
       const keepLiveWindow = revisionUnchanged || keepLiveTail;
       // A fresh tail can replace the abandoned branch while retaining a proven shared prefix.
       // Compute the merged row pair and its cursor metadata once so the reducer, SessionData
@@ -1664,7 +1688,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         ? entryIdsRef.current
         : mergedWindowEntryIds ?? (d.context.entryIds ?? []);
       const persistedHistoryFlags = keepLiveWindow
-        ? cachedHistoryFlags(d.context.branchToken)
+        ? cachedHistoryFlags(effectiveBranchToken)
         : mergedWindowFlags ?? {
             oldestEntryId: d.context.oldestEntryId,
             hasMore: d.context.hasMore,
@@ -1677,11 +1701,13 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       setData(keepLiveWindow || windowMerge
         ? {
             ...d,
+            ...(keepLiveTail ? { leafId: effectiveBranchToken === "empty" ? null : effectiveBranchToken } : {}),
             context: {
               ...d.context,
               messages: persistedMessages,
               entryIds: persistedEntryIds,
               ...persistedHistoryFlags,
+              branchToken: effectiveBranchToken,
             },
           }
         : d);
@@ -1699,7 +1725,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           messages: messagesRef.current,
           entryIds: entryIdsRef.current,
           leafId: d.leafId,
-          ...cachedHistoryFlags(d.context.branchToken),
+          ...cachedHistoryFlags(effectiveBranchToken),
           summaryTree: d.tree,
           thinkingLevel: d.context.thinkingLevel,
           model: d.context.model,
