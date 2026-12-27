@@ -196,7 +196,7 @@ test("a running session's settle keeps the pages the reader scrolled in", () => 
     /const windowMerge = planLoadedWindowMerge\(entryIdsRef\.current, d\.context\.entryIds \?\? \[\]\);/,
   );
   const mergeStart = loadSessionSource.indexOf("} else if (windowMerge) {");
-  const replaceStart = loadSessionSource.indexOf('dispatchHistoryRows({ type: "replace", messages: persistedMessages, entryIds: d.context.entryIds ?? [] });');
+  const replaceStart = loadSessionSource.indexOf('type: "page", direction: "replace", messages: persistedMessages');
   assert.ok(mergeStart > 0 && replaceStart > mergeStart, "the merge branch lands before the wholesale replace");
   // The slice stops at the empty-read guard's branch, which legitimately resets the live entry
   // ids with the window it applies (a rebranch read answering the system anchor's empty leaf).
@@ -565,17 +565,18 @@ test("a page the reader scrolled up for is rendered in the commit that prepends 
     source.indexOf("const loadContext = useCallback"),
     source.indexOf("const loadTools = useCallback"),
   );
-  const prepend = loadContextSource.slice(
-    loadContextSource.indexOf("if (before) {\n        // Older page: prepend"),
-    loadContextSource.indexOf("// The page came from this session's file"),
-  );
-  assert.match(prepend, /dispatchHistoryRows\(\{ type: "prepend", messages: pageContext\.messages, entryIds: pageContext\.entryIds \?\? \[\] \}\)/);
+  const pageCommitStart = loadContextSource.indexOf('dispatchHistoryRows({\n        type: "page",\n        direction: before ? "older"');
+  const pageCommitEnd = loadContextSource.indexOf("// The page came from this session's file", pageCommitStart);
+  const pageCommit = loadContextSource.slice(pageCommitStart, pageCommitEnd);
+  assert.ok(pageCommitStart >= 0 && pageCommitEnd > pageCommitStart, "directional page commit is present");
+  assert.match(pageCommit, /direction: before \? "older" : after \? "newer" : "replace"/);
+  assert.match(pageCommit, /messages: pageContext\.messages,[\s\S]*?entryIds: pageContext\.entryIds \?\? \[\]/);
   assert.match(prepend, /const pageBytes = pageContext\.messages\.reduce\(\(sum, message\) => sum \+ estimatePayloadBytes\.current\(message\), 0\);/,
     "the page's payload travels with its row count, because the byte budget's floor is the rendered window");
   assert.match(prepend, /options\?\.onLanded\?\.\(pageContext\.messages\.length, pageBytes\);/,
     "onLanded is called in the same batch as the prepend, not from a later promise");
-  assert.ok(prepend.indexOf("options?.onLanded?.(") > prepend.indexOf('dispatchHistoryRows({ type: "prepend"'),
-    "the window is told after the rows are in state, so its growth is measured against the prepended list");
+  assert.ok(pageCommit.indexOf("options?.onLanded?.(") > pageCommit.indexOf('dispatchHistoryRows({'),
+    "the window is told after the atomic page commit, so its growth is measured against the updated list");
   const loader = chatWindowSource.slice(
     chatWindowSource.indexOf("  const loadOlderPage = useCallback((options?: { force?: boolean }) => {"),
     chatWindowSource.indexOf("  // IntersectionObserver on the sentinel div"),
