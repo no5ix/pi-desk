@@ -3893,6 +3893,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     historyBranchTokenRef.current = null;
     historyWindowDirectionRef.current = "newer";
     contextPageIdRef.current += 1;
+    contextLoadIdRef.current += 1;
     historyCursorRef.current = null;
     historyAfterCursorRef.current = null;
     setHistoryCursor(null);
