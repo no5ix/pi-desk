@@ -44,7 +44,7 @@ const emptyContext = {
 };
 
 /** The hook's `loadContext` over a fake read; the calls it makes are collected for the asserts. */
-function harness(answer) {
+function harness(answer, pageBranchToken = "branch-a") {
   const calls = {
     setMessages: [], setEntryIds: [], setHistoryCursor: [], setHasEarlierMessages: [], setHistoryAfterCursor: [], setHasLaterMessages: [],
     setData: [], resetLiveEntryIds: 0, setHistorySessionId: [], errors: [], pages: [],
@@ -57,6 +57,7 @@ function harness(answer) {
     fetchWithRetry: async (url) => { requestUrl = new URL(url, 'http://local'); return { ok: true }; },
     readJsonWithDeadline: async () => ({
       ...answer,
+      context: { ...answer.context, branchToken: "branch-a" },
       page: {
         sessionId: 'session-a',
         leafId: null,
@@ -67,7 +68,7 @@ function harness(answer) {
         hasMore: answer.context.hasMore === true,
         hasLater: answer.context.hasLater === true,
         cursorFound: true,
-        branchToken: 'branch-a',
+        branchToken: pageBranchToken,
       },
     }),
     hasEarlierAfterPrepend: (loadedCount, hasMore) => hasMore,
@@ -165,6 +166,17 @@ test('an empty older page without a forward-moving raw cursor is rejected', asyn
   assert.deepEqual(h.calls.setHistoryCursor, []);
   assert.deepEqual(h.calls.setHasEarlierMessages, []);
   assert.deepEqual(h.calls.setData, []);
+});
+
+test('a page whose response and context branch tokens disagree is rejected', async () => {
+  const h = harness({
+    context: { ...emptyContext, messages: [{ role: 'user' }], entryIds: ['row-9'], oldestEntryId: 'row-9', hasMore: true },
+  }, 'branch-b');
+  const result = await h.run(null);
+  assert.equal(result, undefined, 'a cursor response cannot claim a different branch from its context');
+  assert.deepEqual(h.calls.pages, []);
+  assert.deepEqual(h.calls.setMessages, []);
+  assert.ok(h.calls.errors.some((message) => message.includes('did not match the requested page')));
 });
 
 test('a hidden-only older page advances its raw cursor without replacing visible rows', async () => {
