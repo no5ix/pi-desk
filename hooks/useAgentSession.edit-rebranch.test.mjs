@@ -138,7 +138,11 @@ function harness(answer, live) {
         if (action.direction === 'replace') {
           // loadSession first publishes the existing row pair with the newly resolved branch
           // token. That reducer transition is metadata-only when the arrays are unchanged.
-          if (action.messages !== env.messagesRef.current || action.entryIds !== env.entryIdsRef.current) {
+          const sameMessages = action.messages.length === env.messagesRef.current.length
+            && action.messages.every((row, index) => JSON.stringify(row) === JSON.stringify(env.messagesRef.current[index]));
+          const sameEntryIds = action.entryIds.length === env.entryIdsRef.current.length
+            && action.entryIds.every((id, index) => id === env.entryIdsRef.current[index]);
+          if (!sameMessages || !sameEntryIds) {
             calls.setMessages.push(action.messages);
             calls.setEntryIds.push(action.entryIds);
             env.messagesRef.current = action.messages;
