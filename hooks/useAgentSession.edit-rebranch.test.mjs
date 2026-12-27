@@ -22,6 +22,7 @@ import { createJiti } from 'jiti';
 
 const jiti = createJiti(import.meta.url);
 const { liveTailAheadOfRead, planLoadedWindowMerge } = await jiti.import('../lib/history-page-control.ts');
+const { oldestRetainedEntryId, newestRetainedEntryId } = await jiti.import('../lib/chat-lazy-load.ts');
 const { createLoadSequence } = await jiti.import('../lib/session-load-order.ts');
 const {
   getSessionViewSnapshot,
@@ -118,6 +119,8 @@ function harness(answer, live) {
     asConcreteThinkingLevel: (level) => level,
     liveTailAheadOfRead,
     planLoadedWindowMerge,
+    oldestRetainedEntryId,
+    newestRetainedEntryId,
     getSessionViewSnapshot,
     setSessionViewSnapshot,
     deleteSessionViewSnapshot: () => {},
