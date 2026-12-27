@@ -1039,7 +1039,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   // those rows when the reader later moves forward.
   useEffect(() => {
     const newest = newestRetainedEntryId(entryIds);
-    if (newest && newest !== historyAfterCursorRef.current) dispatchHistoryRows({ type: "newerCursor", value: newest });
+    if (newest && newest !== historyAfterCursorRef.current) dispatchHistoryRows({ type: "page", direction: "newer", messages: [], entryIds: [], newerCursor: newest });
   }, [entryIds]);
 
   useEffect(() => {
