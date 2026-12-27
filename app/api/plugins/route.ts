@@ -451,11 +451,14 @@ export async function POST(req: Request) {
 
     if (body.action === "sandbox-all-off") {
       const current = await readPlugins(cwd);
+      const globalOnly = body.cwd === undefined;
       updatePiDeskConfigSync((config) => {
         for (const pkg of current.packages) {
+          if (globalOnly && pkg.scope !== "global") continue;
           setPluginSandboxed(config, packagePluginSandboxKey(pkg.scope, pkg.source), false);
         }
         for (const extension of current.standaloneExtensions) {
+          if (globalOnly && extension.scope !== "global") continue;
           setPluginSandboxed(config, standaloneExtensionSandboxKey(extension.scope, extension.path), false);
         }
       });
