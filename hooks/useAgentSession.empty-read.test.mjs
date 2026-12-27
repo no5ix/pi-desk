@@ -49,12 +49,27 @@ function harness(answer) {
     setMessages: [], setEntryIds: [], setHistoryCursor: [], setHasEarlierMessages: [],
     setData: [], resetLiveEntryIds: 0, setHistorySessionId: [],
   };
+  let requestUrl = null;
   const env = {
     console: { error() {}, warn() {} },
     URLSearchParams, Error, TypeError, Promise,
     PANEL_READ_TIMEOUT_MS: 1000,
-    fetchWithRetry: async () => ({ ok: true }),
-    readJsonWithDeadline: async () => answer,
+    fetchWithRetry: async (url) => { requestUrl = new URL(url, 'http://local'); return { ok: true }; },
+    readJsonWithDeadline: async () => ({
+      ...answer,
+      page: {
+        sessionId: 'session-a',
+        leafId: null,
+        before: requestUrl?.searchParams.get('before') ?? null,
+        after: requestUrl?.searchParams.get('after') ?? null,
+        cursor: answer.context.oldestEntryId ?? null,
+        nextCursor: answer.context.newestEntryId ?? null,
+        hasMore: answer.context.hasMore === true,
+        hasLater: answer.context.hasLater === true,
+        cursorFound: true,
+        branchToken: 'branch-a',
+      },
+    }),
     hasEarlierAfterPrepend: (loadedCount, hasMore) => hasMore,
     estimatePayloadBytes: { current: () => 10 },
     isNearBottomRef: { current: true },
@@ -63,12 +78,34 @@ function harness(answer) {
     sessionGenerationRef: { current: 1 },
     contextPageIdRef: { current: 0 },
     contextLoadIdRef: { current: 0 },
+    activeLeafIdRef: { current: null },
+    historyBranchTokenRef: { current: null },
+    historyWindowDirectionRef: { current: 'newer' },
+    historyAfterCursorRef: { current: null },
+    hasLaterMessagesRef: { current: false },
     messagesRef: { current: [{ role: 'user' }, { role: 'assistant' }] },
     historyCursorRef: { current: 'row-100' },
+    entryIdsRef: { current: ['row-100'] },
+    hasEarlierMessagesRef: { current: true },
     setMessages: (value) => calls.setMessages.push(value),
     setEntryIds: (value) => calls.setEntryIds.push(value),
+    dispatchHistoryRows: (action) => {
+      if (action.type === 'replace') {
+        calls.setMessages.push(action.messages);
+        calls.setEntryIds.push(action.entryIds);
+      } else if (action.type === 'prepend') {
+        calls.setMessages.push((previous) => [...action.messages, ...previous]);
+        calls.setEntryIds.push((previous) => [...action.entryIds, ...previous]);
+      } else if (action.type === 'append') {
+        calls.setMessages.push((previous) => [...previous, ...action.messages]);
+        calls.setEntryIds.push((previous) => [...previous, ...action.entryIds]);
+      }
+    },
+    deduplicateHistoryPageRows: (messages, ids) => ({ messages, entryIds: ids }),
     setHistoryCursor: (value) => calls.setHistoryCursor.push(value),
     setHasEarlierMessages: (value) => calls.setHasEarlierMessages.push(value),
+    setHistoryAfterCursor: () => {},
+    setHasLaterMessages: () => {},
     setData: (value) => calls.setData.push(value),
     setHistorySessionId: (value) => calls.setHistorySessionId.push(value),
     resetLiveEntryIds: () => { calls.resetLiveEntryIds += 1; },
