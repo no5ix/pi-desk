@@ -7131,14 +7131,6 @@ export async function startRpcSession(
       : "the session's sandbox ownership metadata is invalid";
     throw new Error("Strict per-session sandbox could not be established: " + reason + ". Refusing to start with unsandboxed tools.");
   }
-  // Third-party extension code is never imported in the shared runtime. Resolve
-  // entry paths as data, then load and execute them only inside this session's
-  // Seatbelt executor. When the general Permissions switch is off, the plugin
-  // executor still gets its own strict profile with no extra writable roots.
-  const pluginExtensionPlan = chatOnly
-    ? { sandboxedPaths: [], sandboxedRoots: [], unsandboxedPaths: [] }
-    : await resolveSessionPluginExtensionPaths(sessionCwd, agentDir, settingsManager);
-  let pluginWorkerProxy: ReturnType<typeof createPluginWorkerProxyExtension> | undefined;
   // =============================================================================
   // The project Bash extension receives the same host-owned relay as the
   // built-in replacement tool. Ordinary commands execute in the owning session
@@ -7239,6 +7231,14 @@ export async function startRpcSession(
       current?: { resourceLoader: { getSkills(): { skills: { filePath: string; baseDir: string }[] } } };
     } = {};
     const settingsManager = SettingsManager.create(sessionCwd, agentDir);
+    // Third-party extension code is never imported in the shared runtime. Resolve
+    // entry paths as data, then load and execute them only inside this session's
+    // Seatbelt executor. When the general Permissions switch is off, the plugin
+    // executor still gets its own strict profile with no extra writable roots.
+    const pluginExtensionPlan = chatOnly
+      ? { sandboxedPaths: [], sandboxedRoots: [], unsandboxedPaths: [] }
+      : await resolveSessionPluginExtensionPaths(sessionCwd, agentDir, settingsManager);
+    let pluginWorkerProxy: ReturnType<typeof createPluginWorkerProxyExtension> | undefined;
     // Here the allow-list is the point: extensions stay loaded, their tools and what
     // the parent did not have stay out of the registry.
     if (sideChatTools) toolsOption = resolveShellTools(selectedToolNames ?? [], settingsManager.getDefaultTools());
