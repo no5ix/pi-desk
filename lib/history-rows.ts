@@ -113,20 +113,23 @@ export function historyRowsReducer(state: HistoryRowsState, action: HistoryRowsA
             )
           : pageRows;
       const requestedBoundary = action.newerBoundaryEntryId;
+      const pageBoundary = action.direction === "newer" && action.hasNewer === true
+        ? action.entryIds.slice().reverse().find((id) => id.length > 0 && rows.entryIds.includes(id)) ?? null
+        : null;
       const retainedBoundary = requestedBoundary && rows.entryIds.includes(requestedBoundary)
         ? requestedBoundary
-        : state.newerBoundaryEntryId && rows.entryIds.includes(state.newerBoundaryEntryId)
-          ? state.newerBoundaryEntryId
-          : nextHasNewer
-            ? [...rows.entryIds].reverse().find((id) => id.length > 0) ?? null
-            : null;
+        : pageBoundary
+          ?? (state.newerBoundaryEntryId && rows.entryIds.includes(state.newerBoundaryEntryId)
+            ? state.newerBoundaryEntryId
+            : nextHasNewer
+              ? [...rows.entryIds].reverse().find((id) => id.length > 0) ?? null
+              : null);
       const nextNewerBoundaryEntryId = action.newerBoundaryEntryId !== undefined
         ? retainedBoundary
         : action.direction === "replace"
           ? retainedBoundary
           : action.direction === "newer" && action.hasNewer === true
-            ? action.entryIds.slice().reverse().find((id) => id.length > 0 && rows.entryIds.includes(id))
-              ?? retainedBoundary
+            ? pageBoundary ?? retainedBoundary
             : action.direction === "newer" && action.hasNewer === false
               ? null
               : nextHasNewer
