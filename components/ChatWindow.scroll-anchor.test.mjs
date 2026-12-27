@@ -190,3 +190,20 @@ test("newer-page diagnostics pair settlement with the cursor claimed at request 
     "the forward cursor may change while the read is in flight; diagnostics must retain the request's original cursor");
   assert.doesNotMatch(settleBlock, /cursor: historyAfterCursor/);
 });
+
+test("the find-panel older-page request is abortable and releases only its own paging lock", () => {
+  const start = source.indexOf("onLoadEarlier={async () => {");
+  assert.notEqual(start, -1, "the find panel owns a distinct manual pagination path");
+  const end = source.indexOf("\n        }}\n      />", start);
+  assert.notEqual(end, -1, "the find-panel callback has a bounded source block");
+  const loader = source.slice(start, end);
+  assert.match(loader, /const token = lock\?\.claim\(session\.id/);
+  assert.match(loader, /const controller = new AbortController\(\);/);
+  assert.match(loader, /historyPageAbortRef\.current\?\.abort\(\);/);
+  assert.match(loader, /historyPageAbortRef\.current = controller;/);
+  assert.match(loader, /signal: controller\.signal,/,
+    "switching sessions or branches must cancel the find-panel request, not leave it queued");
+  assert.match(loader, /if \(historyPageAbortRef\.current === controller\) historyPageAbortRef\.current = null;/);
+  assert.match(loader, /if \(lock\?\.owner\(\) === token\) \{[\s\S]*?lock\.release\(token\);[\s\S]*?setLoadingOlder\(false\);[\s\S]*?setOlderSettleSeq/,
+    "a stale request cannot clear a newer request's loading state or settle signal");
+});
