@@ -36,6 +36,19 @@ test("context loads ignore stale sessions and out-of-order branch responses", as
   assert.match(body, /await readJsonWithDeadline</);
 });
 
+test("a null leaf selector accepts and retains the server-resolved branch token", async () => {
+  const source = (await readFile(sourceUrl, "utf8")).replace(/\\r\\n/g, "\\n");
+  const body = functionSlice(source, "const loadContext = useCallback", "const loadTools = useCallback");
+  assert.match(body, /leafId !== null && d\\.page\\.leafId !== leafId/,
+    "null means follow the server's active leaf; it is not a literal null branch");
+  assert.match(body, /if \\(!isPage\\) historyBranchTokenRef\\.current = d\\.page\\.branchToken;/,
+    "the first replacement read pins the actual branch identity");
+  assert.match(body, /historyBranchTokenRef\\.current !== null && d\\.page\\.branchToken !== historyBranchTokenRef\\.current/,
+    "later pages must belong to the same resolved branch");
+  assert.doesNotMatch(source, /historyBranchTokenRef\\.current = activeLeafId \\?\\? "empty"/,
+    "the nullable UI selector must never overwrite the server's opaque branch token");
+});
+
 test("the history pair the view cache stores is written together, never apart", async () => {
   // "Older history exists" cannot be kept without the watermark to ask with. A snapshot written
   // as `hasMore: true` with a `null` `oldestEntryId` restores a "Load earlier messages" row that
