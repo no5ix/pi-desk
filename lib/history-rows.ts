@@ -175,6 +175,7 @@ export function insertNewerHistoryPageRows(
 ): { messages: AgentMessage[]; entryIds: string[] } {
   const unique = deduplicateHistoryPageRows(messages, entryIds, existingEntryIds);
   if (unique.messages.length === 0) return { messages: existingMessages, entryIds: existingEntryIds };
+  const pageIds = new Set(entryIds.filter((id) => id.length > 0));
   const boundaryId = afterEntryId && existingEntryIds.includes(afterEntryId)
     ? afterEntryId
     : fallbackBoundaryEntryId;
@@ -183,9 +184,7 @@ export function insertNewerHistoryPageRows(
   // page overlaps a live row, insert immediately before the first such row rather than placing
   // the missing middle after the live suffix.
   const firstOverlapIndex = boundaryIndex < 0
-    ? entryIds.find((id) => id.length > 0)
-      ? existingEntryIds.findIndex((id) => id.length > 0 && entryIds.includes(id))
-      : -1
+    ? existingEntryIds.findIndex((id) => id.length > 0 && pageIds.has(id))
     : -1;
   const insertionIndex = boundaryIndex >= 0 ? boundaryIndex + 1 : firstOverlapIndex;
   if (insertionIndex < 0) {
