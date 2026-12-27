@@ -1719,7 +1719,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           hasNewer: persistedHistoryFlags.hasLater,
           branchToken: nextBranchToken,
         });
-        resetLiveEntryIds();
+        if (branchChanged) resetLiveEntryIds();
       } else if (d.context.messages.length === 0 && messagesRef.current.length > 0 && !branchChanged) {
         // A whole-file read that carries **no rows** is not the file's word about a session that
         // has them — measured: the runtime's context view answered a live 1,200-entry session
@@ -1779,18 +1779,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // overwritten by the file's, and a live session simply answers without this field.
       if (d.contextUsage) setContextUsage(d.contextUsage);
       if (d.treeFormat === "summary" && d.snapshotRevision) {
-        // A snapshot must describe the window it stores. When this read kept the
-        // reader's window (an unchanged revision, or a live tail the file has not
-        // reached yet), `persistedMessages` is that wider window, but `d.context`
-        // is only the fresh tail: storing the tail's entry ids and history pair
-        // beside the wide window restored a conversation whose cursor named a row
-        // already loaded. The next scroll-up fetched the page above that row and
-        // prepended rows the window already held, growing the rendered window on
-        // duplicates until it hit the cap and the sentinel vanished with older
-        // history still unfetched — "scroll up many times, nothing loads", fixed
-        // only by a reload, which drops the in-memory snapshot. Keep the window
-        // and the pair together, as the freshness branch above already does.
-        const keptWindow = keepLiveWindow || Boolean(windowMerge);
+        // A snapshot must describe the exact retained window. A freshness keep or a
+        // shared-prefix merge can contain more rows than the fresh server tail, so the
+        // persisted row pair and cursor pair below must travel together.
         setSessionViewSnapshot({
           sessionId: sid,
           revision: d.snapshotRevision,
