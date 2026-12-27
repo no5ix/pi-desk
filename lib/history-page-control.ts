@@ -316,24 +316,6 @@ export function planLoadedWindowMerge(
   return { keepPrefix };
 }
 
-/**
- * A full-session read can finish with the leaf it started on after a persisted live message has
- * already advanced the active leaf. Treat that response as a lagging snapshot only when the
- * request began on the returned leaf (or before the first leaf was resolved) and the retained
- * rows prove a contiguous live suffix. A request that began on another leaf is a real branch
- * change, not a stale-read race.
- */
-export function isLaggingLiveBranchRead(input: {
-  requestBranchToken: string | null;
-  currentBranchToken: string | null;
-  responseBranchToken: string;
-  loadedIds: string[];
-  freshIds: string[];
-}): boolean {
-  return (input.requestBranchToken === null || input.requestBranchToken === input.responseBranchToken)
-    && input.currentBranchToken !== input.responseBranchToken
-    && liveTailAheadOfRead(input.loadedIds, input.freshIds);
-}
 
 /**
  * True when the window on screen is **ahead** of the freshly read one, so applying the read
@@ -346,13 +328,11 @@ export function isLaggingLiveBranchRead(input: {
  * which deletes exactly the rows the page earned after the read began — the report "the session
  * took my steer and the conversation shows nothing until I reload".
  *
- * The page is ahead when its newest addressed row is missing from the read, and — when the
- * read's window ends exactly at that row — when the page carries unaddressed tail slots (`""`
- * from an optimistic send or a claim) on top of it: the file has not moved, the read predates
- * those rows. Once the file moves past the page's addressed tail, the read applies again (its
- * window carries the injected rows), so an unaddressed row can never poison the page's reads.
- * A leaf jump whose live tail legitimately leaves the window goes through the leaf-scoped read,
- * not through this rule.
+ * The page is ahead when the fresh read's newest visible row overlaps a contiguous suffix
+ * of the retained window, and the retained window has addressed rows or an unaddressed optimistic
+ * slot after it. Requiring overlap prevents an unrelated branch with different IDs from being
+ * mistaken for a stale read. A leaf jump whose live tail legitimately leaves the window goes
+ * through the leaf-scoped read, not through this rule.
  */
 export function liveTailAheadOfRead(loadedIds: string[], freshIds: string[]): boolean {
   if (loadedIds.length === 0 || freshIds.length === 0) return false;
@@ -380,4 +360,23 @@ export function liveTailAheadOfRead(loadedIds: string[], freshIds: string[]): bo
   const hasUnaddressedTail = loadedTailIndex < loadedIds.length - 1
     && loadedIds[loadedIds.length - 1] === "";
   return hasAddressedSuffix || hasUnaddressedTail;
+}
+
+/**
+ * A full-session read can finish with the leaf it started on after a persisted live message has
+ * already advanced the active leaf. Treat that response as a lagging snapshot only when the
+ * request began on the returned leaf (or before the first leaf was resolved) and the retained
+ * rows prove a contiguous live suffix. A request that began on another leaf is a real branch
+ * change, not a stale-read race.
+ */
+export function isLaggingLiveBranchRead(input: {
+  requestBranchToken: string | null;
+  currentBranchToken: string | null;
+  responseBranchToken: string;
+  loadedIds: string[];
+  freshIds: string[];
+}): boolean {
+  return (input.requestBranchToken === null || input.requestBranchToken === input.responseBranchToken)
+    && input.currentBranchToken !== input.responseBranchToken
+    && liveTailAheadOfRead(input.loadedIds, input.freshIds);
 }
