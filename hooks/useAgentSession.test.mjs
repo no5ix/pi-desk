@@ -196,7 +196,7 @@ test("a running session's settle keeps the pages the reader scrolled in", () => 
     /const windowMerge = planLoadedWindowMerge\(entryIdsRef\.current, d\.context\.entryIds \?\? \[\]\);/,
   );
   const mergeStart = loadSessionSource.indexOf("} else if (windowMerge) {");
-  const replaceStart = loadSessionSource.indexOf("messages: persistedMessages,");
+  const replaceStart = loadSessionSource.indexOf('type: "page", direction: "replace", messages: persistedMessages, entryIds: d.context.entryIds');
   assert.ok(mergeStart > 0 && replaceStart > mergeStart, "the merge branch lands before the wholesale replace");
   // The slice stops at the empty-read guard's branch, which legitimately resets the live entry
   // ids with the window it applies (a rebranch read answering the system anchor's empty leaf).
