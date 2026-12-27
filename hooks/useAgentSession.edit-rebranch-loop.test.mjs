@@ -108,6 +108,10 @@ function buildEnv() {
     invalidatedReadTicketRef: { current: 0 },
     sessionGenerationRef: { current: 1 },
     sessionIdRef: { current: 'session-a' },
+    activeLeafIdRef: { current: null },
+    historyBranchTokenRef: { current: null },
+    historyAfterCursorRef: { current: null },
+    hasLaterMessagesRef: { current: false },
     sessionHookMountedRef: { current: true },
     messagesRef: { current: [] },
     entryIdsRef: { current: [] },
@@ -130,10 +134,16 @@ function buildEnv() {
     cachedHistoryFlags: () => ({
       oldestEntryId: env.historyCursorRef.current,
       hasMore: env.hasEarlierMessagesRef.current && Boolean(env.historyCursorRef.current),
+      branchToken: env.historyBranchTokenRef.current ?? 'empty',
     }),
     setLoading: () => {},
     setData: (v) => { env.lastData = typeof v === 'function' ? v(env.lastData) : v; },
-    setActiveLeafId: () => {},
+    setActiveLeafId: (leafId) => { env.activeLeafIdRef.current = leafId; },
+    dispatchHistoryRows: (action) => {
+      if (action.type === 'replace') { env.messagesRef.current = action.messages; env.entryIdsRef.current = action.entryIds; }
+      else if (action.type === 'prepend') { env.messagesRef.current = [...action.messages, ...env.messagesRef.current]; env.entryIdsRef.current = [...action.entryIds, ...env.entryIdsRef.current]; }
+      else if (action.type === 'append') { env.messagesRef.current = [...env.messagesRef.current, ...action.messages]; env.entryIdsRef.current = [...env.entryIdsRef.current, ...action.entryIds]; }
+    },
     setHistorySessionId: () => {},
     setMessages: (v) => { env.messagesRef.current = typeof v === 'function' ? v(env.messagesRef.current) : v; },
     setEntryIds: (v) => { env.entryIdsRef.current = typeof v === 'function' ? v(env.entryIdsRef.current) : v; },
