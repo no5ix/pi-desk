@@ -45,7 +45,9 @@ import { createProjectCommandBashExtension } from "./project-command-env";
 import { createSessionSandboxToolDefinitions, type SessionSandboxToolDeps } from "./sandbox/session-tools";
 import { getSessionExecutorRegistry, performSessionWorktreeOperation, sessionSandboxActive } from "./sandbox/session-executor-registry.mjs";
 import { addWorktree, removeWorktree } from "./worktree";
-import { readPermissionSettings, SANDBOX_MODE_STRICT } from "./sandbox/core.mjs";
+import { canonicalPath, readPermissionSettings, SANDBOX_MODE_STRICT } from "./sandbox/core.mjs";
+import { resolveSessionPluginExtensionPaths } from "./sandbox/plugin-worker-plan.ts";
+import { createPluginWorkerProxyExtension } from "./sandbox/plugin-worker-extension.ts";
 import type { McpHost } from "./mcp-host";
 import { createSubagentMcpPolicyExtension, isReadOnlySelection, isWriteCapableTool } from "./mcp-read-only-policy";
 import { readSessionToolSelection } from "./session-tool-selection";
@@ -881,6 +883,10 @@ export function createSubagentController(
 
       const agentDir = getAgentDir();
       const settingsManager = SettingsManager.create(childCwd, agentDir);
+      const sessionManager = isolatedWorktree
+        ? SessionManager.create(childCwd, undefined, { parentSession: parent.sessionFile })
+        : SessionManager.create(parent.cwd, undefined, { parentSession: parent.sessionFile });
+      let pluginWorkerSessionId: string | undefined;
       const inheritedParentContext = inheritContext
         ? `The following is the active conversation context from the parent session. Use it only as background for the delegated task:\n${parentContextText(parent)}`
         : undefined;
@@ -930,6 +936,46 @@ export function createSubagentController(
             codemode: codemodeEnabled,
           })
         : undefined;
+      // Resolve the same enabled plugin set used by ordinary sessions. Sandboxed
+      // extensions execute only in this child's strict plugin worker; explicit opt-outs
+      // are loaded by the child ResourceLoader below.
+      const pluginExtensionPlan = profile.loadExtensions
+        ? await resolveSessionPluginExtensionPaths(childCwd, agentDir, settingsManager)
+        : { sandboxedPaths: [], sandboxedRoots: [], unsandboxedPaths: [] };
+      let pluginWorkerProxy: ReturnType<typeof createPluginWorkerProxyExtension> | undefined;
+      if (pluginExtensionPlan.sandboxedPaths.length > 0) {
+        if (!sessionSandboxActive()) {
+          throw new Error("Sandboxed plugins require the trusted per-session launcher; refusing to import them in the runtime process.");
+        }
+        pluginWorkerSessionId = sessionManager.getSessionId();
+        const registry = getSessionExecutorRegistry();
+        try {
+          registry.registerSession(pluginWorkerSessionId, {
+            workspace: canonicalPath(childCwd),
+            permissionSettings: {
+              ...readPermissionSettings(agentDir),
+              mode: SANDBOX_MODE_STRICT,
+              writableRoots: [],
+            },
+            sharedWritableFiles: [],
+          });
+          if (!registry.getSession(pluginWorkerSessionId)) {
+            throw new Error("Sandboxed plugin executor could not be registered; refusing to load plugin code in the runtime process.");
+          }
+          pluginWorkerProxy = createPluginWorkerProxyExtension({
+            ownerSessionId: pluginWorkerSessionId,
+            registry,
+            paths: pluginExtensionPlan.sandboxedPaths,
+            cwd: childCwd,
+            allowedRoots: [...new Set([childCwd, agentDir, ...pluginExtensionPlan.sandboxedRoots])],
+            projectTrusted: settingsManager.isProjectTrusted(),
+          });
+        } catch (error) {
+          registry.releaseSession(pluginWorkerSessionId);
+          pluginWorkerSessionId = undefined;
+          throw error;
+        }
+      }
       const extensionFactories = [
         // pi-desk owns shell execution: a subagent's `bash` runs the same operations as the
         // parent's, so the installation's command default and ceiling apply here too. The
@@ -938,6 +984,7 @@ export function createSubagentController(
         ...(codemodeExtension ? [codemodeExtension] : []),
         ...(mcp ? [...mcp.extensions, createSubagentMcpPolicyExtension(() => mcpScope)] : []),
         ...(skillsBinding.loaderOptions.extensionFactories ?? []),
+        ...(pluginWorkerProxy ? [pluginWorkerProxy] : []),
       ];
       if (!chatOnly) initTheme();
       const services = await createAgentSessionServices({
@@ -948,6 +995,15 @@ export function createSubagentController(
         resourceLoaderOptions: {
           ...subagentExtensionLoaderOptions({ ...profile, mcp: mcpEnabled }, configuredPackageRoots(childCwd, agentDir, settingsManager)),
           ...skillsBinding.loaderOptions,
+          // Sandbox-aware extension loading mirrors startRpcSession(): never let the
+          // child ResourceLoader auto-discover sandboxed plugin code in the runtime.
+          noExtensions: true,
+          ...(pluginExtensionPlan.unsandboxedPaths.length > 0
+            ? { additionalExtensionPaths: [...new Set([
+                ...(subagentExtensionLoaderOptions({ ...profile, mcp: mcpEnabled }, configuredPackageRoots(childCwd, agentDir, settingsManager)).additionalExtensionPaths ?? []),
+                ...pluginExtensionPlan.unsandboxedPaths,
+              ])] }
+            : {}),
           ...(extensionFactories.length > 0 ? { extensionFactories } : {}),
           ...subagentPromptLoaderOptions({
             appendSystemPrompt,
@@ -982,9 +1038,6 @@ export function createSubagentController(
       mcpScope.tools = activeTools;
       mcpScope.allExtensionTools = allExtensionTools;
 
-      const sessionManager = isolatedWorktree
-        ? SessionManager.create(childCwd, undefined, { parentSession: parent.sessionFile })
-        : SessionManager.create(parent.cwd, undefined, { parentSession: parent.sessionFile });
       // Resolve the root worker owner before the metadata entry is written, so the
       // record carries the exact executor this child's tools will relay to and a
       // resume finds it without walking the parent chain. The immediate parent may
@@ -1242,6 +1295,7 @@ export function createSubagentController(
 
       return { run: stored.run, completion: stored.completion };
     } catch (error) {
+      if (pluginWorkerSessionId) getSessionExecutorRegistry().releaseSession(pluginWorkerSessionId);
       if (isolatedWorktree) {
         try { await removeSubagentWorktree(parentSessionId, parent.cwd, isolatedWorktree.path); } catch { /* preserve setup failure and avoid force deletion */ }
       }
