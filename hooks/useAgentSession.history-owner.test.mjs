@@ -112,6 +112,21 @@ test("the SessionData mirror re-deduplicates page rows at functional-update comm
   );
 });
 
+test("live appends do not advance a cursor while the retained window has a forward gap", () => {
+  assert.match(
+    hook,
+    /if \(hasLaterMessagesRef\.current\) return;[\s\S]*?const newest = newestRetainedEntryId\(entryIds\);/,
+    "the forward cursor stays at the last retained boundary until missing newer pages are loaded");
+  assert.match(
+    hook,
+    /afterEntryId: after/,
+    "forward-page rows are inserted after the exact cursor used for the request");
+  assert.match(
+    hook,
+    /insertNewerHistoryPageRows\([\s\S]*?prev\.context\.entryIds \?\? \[\][\s\S]*?after/,
+    "the SessionData mirror uses the same boundary-aware merge as the history reducer");
+});
+
 test("history pages deduplicate against entry IDs queued by the live stream before row alignment", () => {
   assert.match(
     hook,
