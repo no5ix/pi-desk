@@ -390,9 +390,14 @@ export function createPluginWorkerProxyExtension(options: {
       } as any);
     };
     const workerCommandNames = new Set<string>(pi.getCommands().map((command) => command.name));
+    const registeredWorkerCommandNames = new Set<string>();
     const registerWorkerCommand = (command: { name: string; description?: string }) => {
-      if (!command || typeof command.name !== "string" || workerCommandNames.has(command.name)) return;
+      if (!command || typeof command.name !== "string" || registeredWorkerCommandNames.has(command.name)) return;
+      if (workerCommandNames.has(command.name)) {
+        throw new Error(`sandboxed plugin command "/${command.name}" conflicts with a command already registered in the parent session`);
+      }
       workerCommandNames.add(command.name);
+      registeredWorkerCommandNames.add(command.name);
       pi.registerCommand(command.name, {
         description: command.description ?? "",
         handler: async (args: string, ctx: any) => {
