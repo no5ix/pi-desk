@@ -64,6 +64,18 @@ export function historyRowsReducer(state: HistoryRowsState, action: HistoryRowsA
         entryIds: [...state.entryIds, ...action.entryIds],
       };
     case "page": {
+      // A page is a single transcript transaction: reject malformed row pairs and pages
+      // addressed to a branch that is no longer active. The request layer performs the same
+      // checks before dispatch, but reducer-level validation closes the final race between
+      // response validation and React processing queued updates after a branch switch.
+      if (action.messages.length !== action.entryIds.length) return state;
+      if (
+        action.direction !== "replace"
+        && action.branchToken !== undefined
+        && state.branchToken != null
+        && action.branchToken !== state.branchToken
+      ) return state;
+
       const rows = action.direction === "older"
         ? { messages: [...action.messages, ...state.messages], entryIds: [...action.entryIds, ...state.entryIds] }
         : action.direction === "newer"
