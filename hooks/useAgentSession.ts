@@ -1951,10 +1951,18 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
             }
             setHistoryCursor(nextCursor);
             setHasEarlierMessages(true);
+            setData((previous) => previous ? {
+              ...previous,
+              context: { ...previous.context, oldestEntryId: nextCursor, hasMore: true },
+            } : previous);
             return pageContext;
           }
           setHasEarlierMessages(false);
           setHistoryCursor(null);
+          setData((previous) => previous ? {
+            ...previous,
+            context: { ...previous.context, oldestEntryId: null, hasMore: false },
+          } : previous);
           return false;
         }
         if (after) {
@@ -1962,11 +1970,20 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           if (d.context.hasLater && nextCursor && nextCursor !== after) {
             setHistoryAfterCursor(nextCursor);
             setHasLaterMessages(true);
+            setData((previous) => previous ? {
+              ...previous,
+              context: { ...previous.context, newestEntryId: nextCursor, hasLater: true },
+            } : previous);
             return pageContext;
           }
           if (!d.context.hasLater) {
+            const retainedForwardCursor = newestRetainedEntryId(entryIdsRef.current);
             setHasLaterMessages(false);
-            setHistoryAfterCursor(newestRetainedEntryId(entryIdsRef.current));
+            setHistoryAfterCursor(retainedForwardCursor);
+            setData((previous) => previous ? {
+              ...previous,
+              context: { ...previous.context, newestEntryId: retainedForwardCursor, hasLater: false },
+            } : previous);
             return false;
           }
           throw new Error("The forward history page did not advance its cursor.");
