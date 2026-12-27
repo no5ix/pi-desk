@@ -1558,7 +1558,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         // A cached window of zero rows is never "unchanged": keeping it is keeping the blank
         // conversation area. Fall through to the fresh window, which repairs the cache too.
         && cached.messages.length > 0
-        && cached.entryIds.length >= (d.context.entryIds ?? []).length,
+        && cached.entryIds.length >= (d.context.entryIds ?? []).length
+        && cached.leafId === d.leafId
+        && (!cached.branchToken || cached.branchToken === (d.context.branchToken ?? d.leafId ?? "empty")),
       );
       // The page can be ahead of this read: a steered prompt claimed from the tray is on screen
       // before the file carries it, and the stream's delivered copy names an entry the read's
