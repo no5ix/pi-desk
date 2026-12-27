@@ -555,7 +555,28 @@ try {
           await collapsed.first().click();
         }
         await page.locator(`[title="${title}"]`).click();
-        await page.locator(`[data-entry-id="${entryId}"]:not([data-message-role])`).waitFor({ state: "visible" });
+        const target = page.locator(`[data-entry-id="${entryId}"]:not([data-message-role])`);
+        try {
+          await target.waitFor({ state: "visible" });
+        } catch (error) {
+          const details = await page.evaluate((wantedEntryId) => {
+            const rows = Array.from(document.querySelectorAll("[data-entry-id]:not([data-message-role])"));
+            const scroll = document.querySelector(".chat-scroll-container");
+            return {
+              url: location.href,
+              heading: document.querySelector("h1")?.textContent?.trim() ?? null,
+              rowCount: rows.length,
+              firstEntryId: rows[0]?.getAttribute("data-entry-id") ?? null,
+              lastEntryId: rows.at(-1)?.getAttribute("data-entry-id") ?? null,
+              targetPresent: Boolean(Array.from(rows).find((row) => row.getAttribute("data-entry-id") === wantedEntryId)),
+              loadEarlierVisible: Boolean(document.querySelector(".chat-load-earlier")),
+              scrollTop: scroll?.scrollTop ?? null,
+              scrollHeight: scroll?.scrollHeight ?? null,
+              clientHeight: scroll?.clientHeight ?? null,
+            };
+          }, entryId);
+          throw new Error(`Session "${title}" did not render entry "${entryId}": ${JSON.stringify(details)}`, { cause: error });
+        }
       };
       const readingOffset = (target) => target.evaluate((element) => (
         element.getBoundingClientRect().top - element.closest(".chat-scroll-container").getBoundingClientRect().top
