@@ -419,8 +419,10 @@ export function isLaggingLiveBranchRead(input: {
   responseBranchToken: string;
   loadedIds: string[];
   freshIds: string[];
+  /** The retained window has rows beyond its visible tail because newer history was trimmed. */
+  hasLaterMessages?: boolean;
 }): boolean {
   return (input.requestBranchToken === null || input.requestBranchToken === input.responseBranchToken)
     && input.currentBranchToken !== input.responseBranchToken
-    && liveTailAheadOfRead(input.loadedIds, input.freshIds);
+    && liveTailAheadOfRead(input.loadedIds, input.freshIds, input.hasLaterMessages === true);
 }
