@@ -60,7 +60,7 @@ function harness(answer, pageBranchToken = "branch-a") {
       context: { ...answer.context, branchToken: "branch-a" },
       page: {
         sessionId: 'session-a',
-        leafId: null,
+        leafId: 'branch-a',
         before: requestUrl?.searchParams.get('before') ?? null,
         after: requestUrl?.searchParams.get('after') ?? null,
         cursor: answer.context.oldestEntryId ?? null,
