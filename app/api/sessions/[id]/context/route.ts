@@ -65,13 +65,15 @@ export async function GET(
     // `before` is the oldest entry already on the client; fetch its ancestors
     // only (excludeLeaf) so prepending the page does not duplicate `before`.
     const entries = sm.getEntries();
+    // Resolve the active branch once for the entire request. Transcript notices and the page
+    // traversal must never observe different leaves if the session changes during this read.
+    const activeLeafId = leafId ?? sm.getLeafId();
     const transcriptNotices = readSessionTranscriptNotices({
       entries: entries as unknown as SessionEntry[],
       cwd: sm.getHeader()?.cwd ?? "",
-      leafId: leafId ?? sm.getLeafId(),
+      leafId: activeLeafId,
       models: undefined,
     });
-    const activeLeafId = leafId ?? sm.getLeafId();
     const pageOptions = {
       deferThinking,
       deferToolResultImages,
