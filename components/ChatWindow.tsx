@@ -68,6 +68,7 @@ import {
   getNextVisibleCount,
   isScrollAtTail,
   landedRowsToRender,
+  newestRetainedEntryId,
   restoreScrollTop,
   MAX_NAVIGATED_LOADED_MESSAGES,
   VISIBLE_PAGE_SIZE,
@@ -1476,7 +1477,8 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
 
   const loadNewerPage = useCallback(async () => {
     const sid = session?.id ?? sessionIdRef.current;
-    if (!sid || !hasLaterMessages || loadingNewer || sessionBusy || Date.now() < newerRetryUntilRef.current) return;
+    const askedCursor = historyAfterCursor ?? newestRetainedEntryId(entryIds);
+    if (!sid || !hasLaterMessages || !askedCursor || loadingNewer || sessionBusy || Date.now() < newerRetryUntilRef.current) return;
     // Older and newer requests share one paging right: their state merges into the same
     // bounded window, so concurrent opposite-edge updates could otherwise race retention.
     const lock = historyPageLockRef.current;
@@ -1490,7 +1492,7 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
       sessionId: sid,
       leafId: activeLeafId,
       requestId: owner.requestId,
-      cursor: historyAfterCursor,
+      cursor: askedCursor,
       loadedCount: messages.length,
       visibleCount,
     });
@@ -1505,7 +1507,7 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
       if (lock?.owner() !== owner) return;
       const returnedRows = Boolean(result && typeof result === "object" && "messages" in result && Array.isArray(result.messages) && result.messages.length > 0);
       const advancedCursor = Boolean(result && typeof result === "object" && "newestEntryId" in result
-        && typeof result.newestEntryId === "string" && result.newestEntryId !== historyAfterCursor);
+        && typeof result.newestEntryId === "string" && result.newestEntryId !== askedCursor);
       const progressed = returnedRows || advancedCursor;
       if (progressed) newerNoProgressRef.current = 0;
       else newerNoProgressRef.current += 1;
@@ -1522,7 +1524,7 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
         outcome: returnedRows ? "loaded" : progressed ? "empty-advanced" : result === false ? "stale" : result ? "empty" : "failed",
         progress: progressed,
         returnedCount: returnedRows && typeof result === "object" && "messages" in result && Array.isArray(result.messages) ? result.messages.length : 0,
-        nextCursor: historyAfterCursor,
+        nextCursor: result && typeof result === "object" && "newestEntryId" in result ? result.newestEntryId ?? null : null,
         elapsedMs: Date.now() - startedAt,
       });
       lock?.release(owner);
@@ -1530,7 +1532,7 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
       setLoadingNewer(false);
       setOlderSettleSeq((seq) => seq + 1);
     }
-  }, [activeLeafId, hasLaterMessages, historyAfterCursor, loadingNewer, loadNewerMessages, messages, session, sessionBusy, sessionIdRef, visibleCount]);
+  }, [activeLeafId, entryIds, hasLaterMessages, historyAfterCursor, loadingNewer, loadNewerMessages, messages, session, sessionBusy, sessionIdRef, visibleCount]);
 
   useEffect(() => {
     if (!newerSentinelEl || !hasLaterMessages || !scrollContainerRef.current) return;
