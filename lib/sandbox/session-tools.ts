@@ -362,7 +362,7 @@ export function createHostCapabilityToolDefinitions(deps: { ownerSessionId: stri
     },
   } as ToolDefinition);
   return [
-    { ...hostBash, name: "host_bash", description: String(hostBash.description ?? "") + "\n\nExplicit host-side command execution outside this session's Seatbelt sandbox, using the current macOS user's permissions. Prefer ordinary bash for project work. Use only when the task genuinely requires host access that the sandbox cannot provide. Keep the command narrow." } as ToolDefinition,
+    { ...hostBash, name: "host_bash", description: String(hostBash.description ?? "") + "\n\nExplicit host-side command execution outside this session's Seatbelt sandbox, using the current macOS user's permissions. This shell can access any file or resource that the user account can access; the structured host_write/host_edit path protections do not constrain shell commands. Prefer ordinary bash for project work. Use only when the task genuinely requires host access that the sandbox cannot provide. Keep the command narrow." } as ToolDefinition,
     hostFileMutation("host_write", hostWrite),
     hostFileMutation("host_edit", hostEdit),
   ];
