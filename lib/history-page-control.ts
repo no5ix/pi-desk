@@ -200,6 +200,23 @@ export function planOlderAsk(state: OlderAskState): OlderAskDecision {
 }
 
 /**
+ * The newer-edge half of the same pagination decision. It has no local-row reveal path, but
+ * shares the lock, cursor validity and bounded retry policy with older paging.
+ */
+export function planNewerAsk(state: {
+  hasLaterMessages: boolean;
+  cursor: string | null;
+  loading: boolean;
+  now: number;
+  retryUntil: number;
+}): OlderAskDecision {
+  if (state.loading) return { action: "busy" };
+  if (!state.hasLaterMessages || !state.cursor) return { action: "done" };
+  if (state.now < state.retryUntil) return { action: "throttled" };
+  return { action: "fetch", cursor: state.cursor };
+}
+
+/**
  * The outcome of a settled page, named.
  *
  * The outcome is deliberately independent of retry timing: the caller retains a timestamped
