@@ -295,7 +295,10 @@ function payloadStringBytes(value: string): number {
   for (let index = 0; index < limit; index += 1) {
     if (value.charCodeAt(index) > 0xff) return value.length * 2;
   }
-  return value.length;
+  // A long string can become two-byte because of a character beyond the sample window.
+  // Charge long strings wide, as the shared byte estimator does, rather than silently
+  // undercounting a CJK/emoji suffix and letting the retained window exceed its heap budget.
+  return value.length > PAYLOAD_STRING_WIDE_WINDOW ? value.length * 2 : value.length;
 }
 
 interface WalkBudget {
