@@ -379,3 +379,13 @@ boundary applies to conversations, not to the runtime's integrations.
 Git panel and editor actions initiated by the user execute through the trusted
 host-side services. Do not grant a session executor broad `.git` metadata access to work
 around Git UI failures.
+
+## No-Sentinel host capability mode
+
+The repository-owned `pi-desk-conf.json` setting `security.sentinelEnabled` is the single feature gate for Sentinel approval and Pi Desk's managed Context Mode/background-task integrations. It defaults to `false`.
+
+When false, the per-session Seatbelt executor and plugin worker remain active. Ordinary filesystem and Bash tools continue through the executor; commands the Sentinel analyzer would previously have escalated still run only inside Seatbelt and are never silently moved to the host. Ordinary user-managed Context Mode and pi-background-tasks plugins retain their normal Settings/plugin-worker loading path.
+
+Strict-sandbox sessions additionally receive explicit `host_bash`, `host_write`, and `host_edit` tools. These run outside Seatbelt only when the agent deliberately calls them. Host file mutation still rejects credential stores, Pi agent data, Git metadata, hard-linked files, and another live session's workspace. Ordinary sandbox-writable paths should continue to use the ordinary tools.
+
+Set `security.sentinelEnabled` to `true` to restore the retained Sentinel approval flow and the Pi Desk-managed Context Mode and background-task integrations. The gate does not disable the per-session executor or plugin-worker process.
