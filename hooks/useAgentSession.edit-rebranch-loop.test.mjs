@@ -148,7 +148,7 @@ function buildEnv() {
         else if (action.direction === 'newer' && action.messages.length) { env.messagesRef.current = [...env.messagesRef.current, ...action.messages]; env.entryIdsRef.current = [...env.entryIdsRef.current, ...action.entryIds]; }
       } else if (action.type === 'replace') { env.messagesRef.current = action.messages; env.entryIdsRef.current = action.entryIds; }
       else if (action.type === 'prepend') { env.messagesRef.current = [...action.messages, ...env.messagesRef.current]; env.entryIdsRef.current = [...action.entryIds, ...env.entryIdsRef.current]; }
-      else if (action.type === 'append') { env.messagesRef.current = [...env.messagesRef.current, ...action.messages]; env.entryIdsRef.current = [...env.entryIds.current, ...action.entryIds]; }
+      else if (action.type === 'append') { env.messagesRef.current = [...env.messagesRef.current, ...action.messages]; env.entryIdsRef.current = [...env.entryIdsRef.current, ...action.entryIds]; }
     },
     setHistorySessionId: () => {},
     setMessages: (v) => { env.messagesRef.current = typeof v === 'function' ? v(env.messagesRef.current) : v; },
