@@ -529,7 +529,9 @@ test("uses server pagination state instead of guessing from rendered rows", () =
   // The row is drawn from the server's pagination state plus the rows this tab holds — and, since
   // the dead-sentinel fix, only when some ask can actually reach something: a row over a `null`
   // cursor promised a page it could never fetch.
-  assert.match(chatWindowSource, /canRenderOlderSentinel\(\{[\s\S]*?atWindowCeiling: visibleCount >= MAX_NAVIGATED_LOADED_MESSAGES && messages\.length >= MAX_NAVIGATED_LOADED_MESSAGES,[\s\S]*?\}\)/);
+  assert.match(chatWindowSource, /const hasMore = canRenderOlderSentinel\(\{\s*startIndex, hasEarlierMessages, cursor: historyCursor,/);
+  assert.doesNotMatch(chatWindowSource, /atWindowCeiling:/,
+    "the bidirectional sliding window can fetch at the retention ceiling instead of treating it as end-of-history");
   assert.match(chatWindowSource, /loadedCount: messages\.length/,
     "the ask's ceiling is judged on the loaded window, not the remembered rendered size");
   assert.match(historyPageControlSource, /export function planOlderAsk/,
