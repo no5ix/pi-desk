@@ -7253,16 +7253,17 @@ export async function startRpcSession(
       ? { sandboxedPaths: [], sandboxedRoots: [], sandboxedSources: [], unsandboxedPaths: [] }
       : await resolveSessionPluginExtensionPaths(sessionCwd, agentDir, settingsManager);
     // Context Mode is a Pi Desk-managed built-in: never load a user-installed duplicate.
+    const isContextModePath = (value: unknown) => typeof value === "string"
+      && value.toLowerCase().includes("context-mode");
+    // Replace any user-installed copy with the managed, pinned extension.
+    pluginExtensionPlan.sandboxedPaths = pluginExtensionPlan.sandboxedPaths.filter((path) => !isContextModePath(path));
+    pluginExtensionPlan.unsandboxedPaths = pluginExtensionPlan.unsandboxedPaths.filter((path) => !isContextModePath(path));
+    pluginExtensionPlan.sandboxedSources = pluginExtensionPlan.sandboxedSources.filter((source) => !isContextModePath(source.path));
     const contextModeSource = subagentResources || chatOnly || chatWorkspace || isSupervisorEvaluator || isSentinel
       ? null
       : resolveContextModeExtension();
     if (contextModeSource) {
       const contextModeEntry = canonicalPath(contextModeSource.entryPath);
-      const isContextModePath = (value: unknown) => typeof value === "string"
-        && value.toLowerCase().includes("context-mode");
-      pluginExtensionPlan.sandboxedPaths = pluginExtensionPlan.sandboxedPaths.filter((path) => !isContextModePath(path));
-      pluginExtensionPlan.unsandboxedPaths = pluginExtensionPlan.unsandboxedPaths.filter((path) => !isContextModePath(path));
-      pluginExtensionPlan.sandboxedSources = pluginExtensionPlan.sandboxedSources.filter((source) => !isContextModePath(source.path));
       pluginExtensionPlan.sandboxedPaths.push(contextModeEntry);
       pluginExtensionPlan.sandboxedRoots = [...new Set([...pluginExtensionPlan.sandboxedRoots, contextModeSource.packageRoot])];
       pluginExtensionPlan.sandboxedSources.push({

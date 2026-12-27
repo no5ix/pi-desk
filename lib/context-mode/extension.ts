@@ -16,6 +16,11 @@ export interface ContextModeExtensionSource {
 
 /** Resolve only the Pi Desk-shipped package; never select a user-installed copy. */
 export function resolveContextModeExtension(): ContextModeExtensionSource | null {
+  const [major, minor] = process.versions.node.split(".").map(Number);
+  if (!Number.isFinite(major) || major < 24 || (major === 24 && minor < 15)) {
+    console.warn(`pi-desk: Context Mode requires Node.js >=24.15.0; current runtime is ${process.versions.node}. The managed extension was not loaded.`);
+    return null;
+  }
   try {
     const require = createRequire(resolve(process.cwd(), "package.json"));
     const manifestPath = require.resolve(`${CONTEXT_MODE_PACKAGE_NAME}/package.json`);
