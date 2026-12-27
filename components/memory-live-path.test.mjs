@@ -93,7 +93,7 @@ test("the loaded window is bounded by the navigation cap, on both sides", () => 
   assert.match(trim, /const retained = direction === "newer" \? oldestRetainedEntryId\(trimmed\.entryIds\) : newestRetainedEntryId\(trimmed\.entryIds\);[\s\S]*?if \(retained\) nextCursor = retained;/,
     "the earlier-messages cursor follows the window, or paging re-requests the same page");
   assert.match(trim, /const retainedOlderCursor(?:: string \| null)? =\s*direction === "newer" \? nextCursor \?\? historyCursorRef\.current/);
-  assert.match(trim, /const retainedNewerCursor(?:: string \| null)? = direction === "older" \? nextCursor \?\? historyAfterCursorRef\.current/);
+  assert.match(trim, /const retainedNewerCursor(?:: string \| null)? =\s*direction === "older" \? nextCursor \?\? historyAfterCursorRef\.current/);
   assert.match(trim, /dispatchHistoryRows\(\{[\s\S]*?type: "page",[\s\S]*?direction: "replace",[\s\S]*?\.\.\.\(direction === "newer" \? \{ olderCursor: retainedOlderCursor, hasOlder: retainedHasOlder \} : \{\}\),[\s\S]*?\.\.\.\(direction === "older" \? \{ newerCursor: retainedNewerCursor, hasNewer: retainedHasNewer \} : \{\}\),/,
     "the cursor is published on the edge opposite the retained page in the same reducer transition");
   assert.match(trim, /hasOlder: retainedHasOlder/, "the sentinel follows the server's cursor pair, not the cap");
