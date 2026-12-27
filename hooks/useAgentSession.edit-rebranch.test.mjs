@@ -101,7 +101,7 @@ function harness(answer, live) {
     contextLoadIdRef: { current: 0 },
     sessionIdRef: { current: 'session-a' },
     activeLeafIdRef: { current: null },
-    historyBranchTokenRef: { current: null },
+    historyBranchTokenRef: { current: live.branchToken ?? answer.context?.branchToken ?? answer.leafId ?? "empty" },
     historyAfterCursorRef: { current: null },
     hasLaterMessagesRef: { current: false },
     messagesRef: { current: live.messages },
@@ -240,7 +240,7 @@ test('the post-navigate read replaces the window so the abandoned branch leaves 
   });
   const h = harness(
     sessionAnswer({ leafId: 'e_U1', messages: [u1], entryIds: ['e_U1'], revision: 'rev-new-leaf' }),
-    { messages: [u1, a1], entryIds: ['e_U1', 'e_A1'] },
+    { messages: [u1, a1], entryIds: ['e_U1', 'e_A1'], branchToken: 'e_A1' },
   );
   await h.run({ force: true, rebranch: true });
 
@@ -291,6 +291,7 @@ test('the rebranch read keeps the head the reader paged in above the branch poin
     {
       messages: [{ role: 'user', content: 'r', timestamp: -1 }, t2, u1, a1],
       entryIds: ['e_R', 'e_T2', 'e_U1', 'e_A1'],
+      branchToken: 'e_A1',
     },
   );
   await h.run({ force: true, rebranch: true });
