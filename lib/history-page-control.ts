@@ -337,19 +337,24 @@ export function planLoadedWindowMerge(
  */
 export function liveTailAheadOfRead(loadedIds: string[], freshIds: string[]): boolean {
   if (loadedIds.length === 0 || freshIds.length === 0) return false;
-  const freshLast = freshIds[freshIds.length - 1];
-  let realTail: string | null = null;
-  for (let i = loadedIds.length - 1; i >= 0; i -= 1) {
-    const id = loadedIds[i];
-    if (id) {
-      realTail = id;
-      break;
-    }
+
+  // A missing tail ID alone is not proof that the read is stale: a different branch can have
+  // completely unrelated IDs. Require the fresh page to be a contiguous slice of the retained
+  // window before treating rows after it as live additions. This also covers a retained window
+  // that has older rows before the server's initial tail page.
+  const freshStart = loadedIds.indexOf(freshIds[0]);
+  if (freshStart < 0 || freshStart + freshIds.length > loadedIds.length) return false;
+  for (let index = 0; index < freshIds.length; index += 1) {
+    if (loadedIds[freshStart + index] !== freshIds[index]) return false;
   }
-  if (realTail === null) return false;
-  // The page's newest addressed row is beyond this read: the read predates it.
-  if (realTail !== freshLast) return !freshIds.includes(realTail);
-  // The file has not moved past the page's tail and the page carries unaddressed
-  // rows on top of it (a claim, an optimistic send): this read predates them.
-  return loadedIds[loadedIds.length - 1] === "";
+
+  const freshEnd = freshStart + freshIds.length - 1;
+  const lastLoadedIndex = loadedIds.length - 1;
+  // The retained window has addressed rows after the fresh read's tail.
+  if (freshEnd < lastLoadedIndex) {
+    return loadedIds.slice(freshEnd + 1).some((id) => id.length > 0);
+  }
+  // The file has not moved past the page's tail and an unaddressed optimistic/live row
+  // rides on top of it. Its slot is intentionally empty until stream alignment completes.
+  return loadedIds[lastLoadedIndex] === "";
 }
