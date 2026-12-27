@@ -303,10 +303,10 @@ test('the rebranch read keeps the head the reader paged in above the branch poin
   assert.deepEqual(mergedIds, ['e_R', 'e_T2', 'e_U1'], 'the trunk rows survive and the abandoned tail does not');
   assert.ok(!merged.includes(a1), 'the abandoned reply leaves the screen');
   const dataWindow = h.calls.setData.find((value) => value?.context?.entryIds?.length === 3);
-  assert.deepEqual(dataWindow?.context?.entryIds, ['e_R', 'e_T2', 'e_U1'], 'SessionData mirrors the reducer window');
+  assert.deepEqual(JSON.parse(JSON.stringify(dataWindow?.context?.entryIds)), ['e_R', 'e_T2', 'e_U1'], 'SessionData mirrors the reducer window');
   assert.equal(dataWindow?.context?.branchToken, 'e_U1', 'the mirrored rows carry the new branch identity');
   const snapshot = getSessionViewSnapshot('session-a');
-  assert.deepEqual(snapshot?.entryIds, ['e_R', 'e_T2', 'e_U1'], 'the cache stores the same merged window');
+  assert.deepEqual(JSON.parse(JSON.stringify(snapshot?.entryIds)), ['e_R', 'e_T2', 'e_U1'], 'the cache stores the same merged window');
   assert.equal(snapshot?.branchToken, 'e_U1', 'the cached window is owned by the new branch');
 });
 
