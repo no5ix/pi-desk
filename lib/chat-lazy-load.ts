@@ -314,20 +314,28 @@ interface WalkBudget {
  * blocks a frame, which is the point of a bound on a per-event measurement.
  */
 function walkPayload(value: unknown, budget: WalkBudget): number {
+  // Every visited value spends budget, including primitive leaves. Spending only on containers
+  // left wide arrays/objects effectively unbounded: a million short strings still meant a million
+  // iterations and string reads on every streamed event.
+  if (budget.nodes <= 0) return 0;
+  budget.nodes -= 1;
   if (value === null || value === undefined) return 8;
   if (typeof value === "string") return payloadStringBytes(value);
   if (typeof value === "number" || typeof value === "boolean") return 8;
-  if (budget.nodes <= 0) return 0;
-  budget.nodes -= 1;
   if (Array.isArray(value)) {
     let total = 0;
-    for (const item of value) total += walkPayload(item, budget);
+    for (const item of value) {
+      if (budget.nodes <= 0) break;
+      total += walkPayload(item, budget);
+    }
     return total;
   }
   if (typeof value === "object") {
     let total = 0;
-    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
-      total += payloadStringBytes(key) + walkPayload(item, budget);
+    for (const key in value as Record<string, unknown>) {
+      if (!Object.prototype.hasOwnProperty.call(value, key)) continue;
+      if (budget.nodes <= 0) break;
+      total += payloadStringBytes(key) + walkPayload((value as Record<string, unknown>)[key], budget);
     }
     return total;
   }
