@@ -1920,6 +1920,11 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         || d.page.hasMore !== (d.context.hasMore === true)
         || d.page.hasLater !== (d.context.hasLater === true)
         || (d.page.cursorFound !== true)
+        || d.context.messages.length !== (d.context.entryIds?.length ?? 0)
+        || (d.context.hasMore && !d.context.oldestEntryId)
+        || (d.context.hasLater && !d.context.newestEntryId)
+        || (before !== undefined && d.context.oldestEntryId === before)
+        || (after !== null && d.context.newestEntryId === after)
         || !d.page.branchToken
         || d.page.branchToken !== d.context.branchToken
         || d.page.branchToken !== (d.page.leafId ?? "empty")
