@@ -1668,6 +1668,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
             ? [...entryIdsRef.current, ...pendingEntryIdsRef.current]
             : entryIdsRef.current,
           d.context.entryIds ?? [],
+          hasLaterMessagesRef.current,
         )
       );
       const keepLiveWindow = revisionUnchanged || keepLiveTail;
