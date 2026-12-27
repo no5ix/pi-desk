@@ -107,6 +107,12 @@ export function createOlderPageLock(now: () => number = () => Date.now()): Older
       // still in flight, and a second prepend of the same page is a duplicated transcript.
       return null;
     }
+    // Any successful ownership change retires the previous transport, even when a caller uses
+    // the lower-level claim API instead of begin(). This keeps the lock and request lifecycle
+    // inseparable for every consumer of the shared controller.
+    activeController?.abort();
+    activeController = null;
+    activeControllerOwner = null;
     current = { sessionId, requestId: ++sequence, at };
     return current;
   };
@@ -115,9 +121,8 @@ export function createOlderPageLock(now: () => number = () => Date.now()): Older
     begin(sessionId, options) {
       const owner = claim(sessionId, options);
       if (!owner) return null;
-      // Claiming a replacement lease and aborting its straggler are one operation. The old
-      // request's finally block cannot release the new owner's lock or clear its controller.
-      activeController?.abort();
+      // The claim has already retired the previous transport. This controller is now the sole
+      // abort signal associated with the new owner's paging right.
       const controller = new AbortController();
       activeController = controller;
       activeControllerOwner = owner;
