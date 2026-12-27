@@ -1147,6 +1147,21 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       else { setHistoryAfterCursor(nextCursor); setHasLaterMessages(true); }
     }
     dispatchHistoryRows({ type: "replace", messages: nextMessages, entryIds: nextEntryIds });
+    // Keep the data snapshot and the rendered row reducer in the same bounded address space.
+    // Otherwise each page would remain retained in data.context after the visible window
+    // evicted it, silently defeating the memory cap and leaving stale cursors for consumers.
+    setData((previous) => previous ? {
+      ...previous,
+      context: {
+        ...previous.context,
+        messages: nextMessages,
+        entryIds: nextEntryIds,
+        oldestEntryId: direction === "newer" ? nextCursor : previous.context.oldestEntryId,
+        hasMore: direction === "newer" ? Boolean(nextCursor) : previous.context.hasMore,
+        newestEntryId: direction === "older" ? nextCursor : previous.context.newestEntryId,
+        hasLater: direction === "older" ? Boolean(nextCursor) : previous.context.hasLater,
+      },
+    } : previous);
     // Older history still exists: the sentinel stays, and it fetches from the
     // cursor the window left behind. The claim is only made when there is a cursor
     // to fetch from — this line is the only writer in the app that can put
@@ -1154,7 +1169,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     // of the branch), and it used to make that claim with no cursor at all.
     if (direction === "newer") setHasEarlierMessages(Boolean(nextCursor ?? historyCursorRef.current));
     historyWindowDirectionRef.current = stillOverBudget ? direction : "newer";
-  }, [messages, entryIds, loadedWindow, retentionRetryTick]);
+  }, [messages, entryIds, loadedWindow, retentionRetryTick, setData]);
 
   if (!eventConnectionRef.current) {
     eventConnectionRef.current = new AgentEventConnection({
