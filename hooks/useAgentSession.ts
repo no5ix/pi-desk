@@ -998,13 +998,20 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
    * the cached window on an unchanged revision, so it never repairs the pair: the dead row
    * reappears on every visit. `canRenderOlderSentinel` is the read side of the same rule.
    */
-  const cachedHistoryFlags = useCallback((branchToken = historyBranchTokenRef.current ?? activeLeafIdRef.current ?? "empty") => ({
-    oldestEntryId: historyCursorRef.current,
-    hasMore: hasEarlierMessagesRef.current && Boolean(historyCursorRef.current),
-    newestEntryId: newestRetainedEntryId(entryIdsRef.current),
-    hasLater: hasLaterMessagesRef.current && Boolean(newestRetainedEntryId(entryIdsRef.current)),
-    branchToken,
-  }), []);
+  const cachedHistoryFlags = useCallback((branchToken = historyBranchTokenRef.current ?? activeLeafIdRef.current ?? "empty") => {
+    const firstRetainedEntryId = oldestRetainedEntryId(entryIdsRef.current);
+    const lastRetainedEntryId = newestRetainedEntryId(entryIdsRef.current);
+    const newestEntryId = historyAfterCursorRef.current ?? lastRetainedEntryId;
+    return {
+      oldestEntryId: historyCursorRef.current,
+      hasMore: hasEarlierMessagesRef.current && Boolean(historyCursorRef.current),
+      firstRetainedEntryId,
+      newestEntryId,
+      lastRetainedEntryId,
+      hasLater: hasLaterMessagesRef.current && Boolean(newestEntryId),
+      branchToken,
+    };
+  }, []);
 
   /**
    * `entryIds` is parallel to `messages` (SessionContext). Two paths break the
@@ -1685,7 +1692,15 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           leafId: d.leafId,
           ...(keptWindow
             ? cachedHistoryFlags(d.context.branchToken)
-            : { oldestEntryId: d.context.oldestEntryId, hasMore: d.context.hasMore, newestEntryId: d.context.newestEntryId ?? newestRetainedEntryId(d.context.entryIds ?? []), hasLater: d.context.hasLater === true, branchToken: d.context.branchToken }),
+            : {
+              oldestEntryId: d.context.oldestEntryId,
+              hasMore: d.context.hasMore,
+              firstRetainedEntryId: oldestRetainedEntryId(d.context.entryIds ?? []),
+              newestEntryId: d.context.newestEntryId ?? newestRetainedEntryId(d.context.entryIds ?? []),
+              lastRetainedEntryId: newestRetainedEntryId(d.context.entryIds ?? []),
+              hasLater: d.context.hasLater === true,
+              branchToken: d.context.branchToken,
+            }),
           summaryTree: d.tree,
           thinkingLevel: d.context.thinkingLevel,
           model: d.context.model,
