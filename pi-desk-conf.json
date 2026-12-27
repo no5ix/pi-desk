@@ -194,5 +194,19 @@
   },
   "sessions": {
     "autoTitle": true
+  },
+  "plugins": {
+    "sandboxed": {
+      "[\"package\",\"global\",\"npm:pi-web-access\"]": true,
+      "[\"package\",\"global\",\"https://github.com/trotsky1997/pi-lsp-extension\"]": true,
+      "[\"package\",\"global\",\"npm:context-mode\"]": true,
+      "[\"package\",\"global\",\"npm:@ff-labs/pi-fff\"]": true,
+      "[\"package\",\"global\",\"npm:@vndv/pi-codegraph\"]": true,
+      "[\"package\",\"global\",\"npm:pi-better-harness\"]": true,
+      "[\"package\",\"global\",\"npm:pi-background-tasks\"]": true
+    }
+  },
+  "subagents": {
+    "disabledBuiltIns": []
   }
 }
