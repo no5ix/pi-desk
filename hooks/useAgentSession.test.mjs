@@ -196,7 +196,7 @@ test("a running session's settle keeps the pages the reader scrolled in", () => 
     /const windowMerge = planLoadedWindowMerge\(entryIdsRef\.current, d\.context\.entryIds \?\? \[\]\);/,
   );
   const mergeStart = loadSessionSource.indexOf("} else if (windowMerge) {");
-  const replaceStart = loadSessionSource.indexOf("setMessages(persistedMessages);\n        setEntryIds(d.context.entryIds ?? []);\n        resetLiveEntryIds();");
+  const replaceStart = loadSessionSource.indexOf('dispatchHistoryRows({ type: "replace", messages: persistedMessages, entryIds: d.context.entryIds ?? [] });');
   assert.ok(mergeStart > 0 && replaceStart > mergeStart, "the merge branch lands before the wholesale replace");
   // The slice stops at the empty-read guard's branch, which legitimately resets the live entry
   // ids with the window it applies (a rebranch read answering the system anchor's empty leaf).
@@ -517,7 +517,7 @@ test("uses server pagination state instead of guessing from rendered rows", () =
   assert.match(source, /const \[hasEarlierMessages, setHasEarlierMessages\] = useState\(false\)/);
   assert.match(source, /setHasEarlierMessages\(d\.context\.hasMore\)/);
   assert.match(source, /setHistoryCursor\(d\.context\.oldestEntryId\)/);
-  assert.match(loadContextSource, /setData\(\(prev\) => \{[\s\S]*messages: \[\.\.\.d\.context\.messages, \.\.\.prev\.context\.messages\]/);
+  assert.match(loadContextSource, /const isPage = Boolean\(before \|\| after\)/);\n  assert.match(loadContextSource, /messages: \[\.\.\.pageContext\.messages, \.\.\.prev\.context\.messages\]/);\n  assert.match(loadContextSource, /messages: \[\.\.\.prev\.context\.messages, \.\.\.pageContext\.messages\]/);
   // The cursor the page asks from is the history watermark, never a row's own id. The ask
   // consults `planOlderAsk` with it (`lib/history-page-control.ts`), so the pin is on the state
   // handed to the plan, not on a hand-written guard inside the loader.
@@ -570,19 +570,18 @@ test("a page the reader scrolled up for is rendered in the commit that prepends 
     "growth after the load is a later commit: the trim has already dropped the page");
 });
 
-test("a page that lands on a full window spends the row's no-progress budget", () => {
-  // At the window's ceiling the trim takes back exactly what the page brought, so the cursor the
-  // window publishes is the cursor the ask started from. The server's answer says it moved; the
-  // page's rows did not stay. Counted from the published cursor, that is a settle with no
-  // progress, and the row stops asking on its own instead of refetching one page per cooldown.
+test("a full bounded window continues paging with a bounded retry schedule", () => {
+  // Reaching the retention cap is not the end of history: older pages evict from the newer
+  // edge, and the opposite cursor makes those rows reachable again. Only transient no-progress
+  // results are throttled, with a bounded exponential delay rather than a permanent stop.
   assert.match(chatWindowSource, /lastAskCursorRef\.current = oldestId;/);
-  assert.match(chatWindowSource, /const lastAskCursorRef = useRef<string \| null>\(null\);/);
   assert.match(chatWindowSource, /if \(historyCursor === asked\) noProgressRef\.current \+= 1;/);
-  assert.match(chatWindowSource, /\}, \[historyCursor, olderSettleSeq\]\);/);
-  assert.match(historyPageControlSource, /if \(state\.visibleCount >= cap && state\.hiddenRows === 0 && loadedWindowFull\) return \{ action: "done" \};/,
-    "at the loaded window's ceiling, with nothing hidden, the ask is done — not a fetch the trim cancels");
-  assert.match(historyPageControlSource, /const loadedWindowFull = state\.loadedCount === undefined \|\| state\.loadedCount >= cap;/,
-    "the ceiling is judged on the loaded window, so a remembered rendered size over a fresh tail still fetches");
+  assert.match(chatWindowSource, /noProgress: noProgressRef\.current/);
+  assert.match(historyPageControlSource, /export function historyPageRetryDelay/);
+  assert.match(historyPageControlSource, /Math\.min\(Math\.max\(noProgress, 0\), 3\)/,
+    "the retry delay grows after failures but has a strict ceiling");
+  assert.match(historyPageControlSource, /The window is bidirectional:[\\s\\S]*?therefore never ends older navigation/);
+  assert.doesNotMatch(historyPageControlSource, /loadedWindowFull\) return \{ action: "done" \}/);
 });
 
 test("keeps the selected session warm while idle and renews its lease", () => {
