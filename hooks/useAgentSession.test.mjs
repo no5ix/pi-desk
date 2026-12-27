@@ -209,6 +209,19 @@ test("a running session's settle keeps the pages the reader scrolled in", () => 
   assert.ok(!mergeBranch.includes("setHistoryCursor"), "the reader keeps the watermark for the rows the server already gave");
   assert.ok(!mergeBranch.includes("setHasEarlierMessages"), "the reader keeps the promise for the rows the server already gave");
 });
+test("a same-session branch change invalidates the previous loaded window", () => {
+  const loadSessionSource = source.slice(
+    source.indexOf("  const loadSession = useCallback"),
+    source.indexOf("  const loadContext = useCallback"),
+  );
+  assert.match(loadSessionSource, /const branchChanged = messagesRef\.current\.length > 0 && historyBranchTokenRef\.current !== nextBranchToken/);
+  assert.match(loadSessionSource, /const revisionUnchanged = !options\?\.rebranch && !branchChanged/);
+  assert.match(loadSessionSource, /const keepLiveTail = !options\?\.rebranch && !branchChanged/);
+  assert.match(loadSessionSource, /const windowMerge = branchChanged \? null : planLoadedWindowMerge/);
+  assert.match(loadSessionSource, /d\.context\.messages\.length === 0 && messagesRef\.current\.length > 0 && !branchChanged/,
+    "an empty response for a different branch must clear the abandoned branch's rows");
+});
+
 test("only the session-mount load and the navigate rebranch read force a disk probe", () => {
   const loadSessionSource = source.slice(
     source.indexOf("  const loadSession = useCallback"),
