@@ -95,6 +95,11 @@ function sessionContext(ctx: any, pi?: ExtensionAPI): Record<string, unknown> {
     scopedModels,
     projectTrusted: (() => { try { return ctx?.isProjectTrusted?.() === true; } catch { return false; } })(),
     hasUI: ctx?.hasUI === true,
+    isIdle: (() => {
+      try {
+        return typeof ctx?.isIdle === "function" ? ctx.isIdle() === true : ctx?.isIdle === true;
+      } catch { return false; }
+    })(),
   };
 }
 
