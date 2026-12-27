@@ -26,6 +26,21 @@ function serializable(value: unknown): Record<string, unknown> {
   }
 }
 
+/**
+ * The SDK's extension runtime answers action methods (getSettings, getActiveTools,
+ * getAllTools, getCommands) only after the loader binds the runtime; calling one
+ * during extension loading throws "Extension runtime not initialized.". Use this
+ * around every such read that can run while this inline extension is loading, and
+ * keep the load-time fallback small: the value is re-read and pushed after bind.
+ */
+function loadSafe<T>(read: () => T, fallback: T): T {
+  try {
+    return read();
+  } catch {
+    return fallback;
+  }
+}
+
 function rehydrateSchema(value: any): any {
   if (Array.isArray(value)) return value.map(rehydrateSchema);
   if (!value || typeof value !== "object") return value;
@@ -294,6 +309,10 @@ export function createPluginWorkerProxyExtension(options: {
       options.ownerSessionId,
       (request: any) => handleWorkerHostRequest(request, latestContext, pi, handlePluginAction),
     );
+    // The SDK forbids action-method reads while this extension is loading, so these
+    // seeds carry load-time fallbacks. The worker refreshes activeTools/toolNames/
+    // commandNames from the context that accompanies every event and call, and the
+    // real merged settings are pushed after bind by syncSettingsAfterBind.
     const initPayload = {
       paths: options.paths,
       cwd: options.cwd,
@@ -301,10 +320,28 @@ export function createPluginWorkerProxyExtension(options: {
       projectTrusted: options.projectTrusted,
       // Sandboxed extensions still need the same merged Pi settings as their
       // in-process counterparts (including extension-owned configuration).
-      settings: serializable((pi as any).getSettings?.()),
-      activeTools: pi.getActiveTools(),
-      toolNames: pi.getAllTools().map((tool) => tool.name),
-      commandNames: pi.getCommands().map((command) => command.name),
+      settings: serializable(loadSafe(() => (pi as any).getSettings?.(), {})),
+      activeTools: loadSafe(() => pi.getActiveTools(), []),
+      toolNames: loadSafe(() => pi.getAllTools().map((tool) => tool.name), []),
+      commandNames: loadSafe(() => pi.getCommands().map((command) => command.name), []),
+    };
+    let settingsSynced = false;
+    const syncSettingsAfterBind = async () => {
+      if (settingsSynced) return;
+      const settings = loadSafe(() => (pi as any).getSettings?.(), undefined);
+      // undefined: still loading (the stub throws); a real settings object is
+      // serialized here and the worker receives it through plugins.settings.
+      if (settings === undefined) return;
+      settingsSynced = true;
+      try {
+        await options.registry.callPluginWorker(options.ownerSessionId, "plugins.settings", {
+          settings: serializable(settings),
+        }, {
+          onHostRequest: (request: any) => handleWorkerHostRequest(request, latestContext, pi, handlePluginAction),
+        });
+      } catch (error) {
+        console.error("sandboxed plugin settings sync failed:", error);
+      }
     };
     const ensureWorkerReady = async (replaySessionStart = true) => {
       await options.registry.ensureSession(options.ownerSessionId);
@@ -336,6 +373,9 @@ export function createPluginWorkerProxyExtension(options: {
         }
         await initializationPromise;
       }
+      // The first use after the SDK binds the extension runtime can read the real
+      // parent settings; deliver them to the worker once.
+      await syncSettingsAfterBind();
       return loaded;
     };
     await ensureWorkerReady();
@@ -410,10 +450,22 @@ export function createPluginWorkerProxyExtension(options: {
         },
       } as any);
     };
-    const workerCommandNames = new Set<string>(pi.getCommands().map((command) => command.name));
+    // The parent's command list is an action-method read: unavailable while this
+    // extension is loading. Seed the conflict set lazily once the runtime is bound;
+    // registrations that arrive during load keep only the proxy's own dedupe.
+    const workerCommandNames = new Set<string>();
+    let parentCommandsLoaded = false;
+    const noteParentCommands = () => {
+      if (parentCommandsLoaded) return;
+      const names = loadSafe(() => pi.getCommands().map((command) => command.name), null);
+      if (names === null) return;
+      parentCommandsLoaded = true;
+      for (const name of names) workerCommandNames.add(name);
+    };
     const registeredWorkerCommandNames = new Set<string>();
     const registerWorkerCommand = (command: { name: string; description?: string }) => {
       if (!command || typeof command.name !== "string" || registeredWorkerCommandNames.has(command.name)) return;
+      noteParentCommands();
       if (workerCommandNames.has(command.name)) {
         throw new Error(`sandboxed plugin command "/${command.name}" conflicts with a command already registered in the parent session`);
       }

@@ -272,7 +272,8 @@ async function dispatch(socket, message) {
     return;
   }
   if (message.op === "plugins.init" || message.op === "plugins.call"
-    || message.op === "plugins.event" || message.op === "plugins.shutdown") {
+    || message.op === "plugins.event" || message.op === "plugins.settings"
+    || message.op === "plugins.shutdown") {
     const check = validatePluginWorkerRequest(message);
     if (!check.ok) {
       socket.write(encodeFrame({ type: "result", id: message.id, ok: false, error: check.error }));
@@ -292,6 +293,15 @@ async function dispatch(socket, message) {
       try {
         await pluginWorker.shutdown();
         socket.write(encodeFrame({ type: "result", id: message.id, ok: true, result: { stopped: true } }));
+      } catch (error) {
+        socket.write(encodeFrame({ type: "result", id: message.id, ok: false, error: error instanceof Error ? error.message : String(error) }));
+      }
+      return;
+    }
+    if (message.op === "plugins.settings") {
+      try {
+        await pluginWorker.setSettings(message.settings ?? {});
+        socket.write(encodeFrame({ type: "result", id: message.id, ok: true, result: { synced: true } }));
       } catch (error) {
         socket.write(encodeFrame({ type: "result", id: message.id, ok: false, error: error instanceof Error ? error.message : String(error) }));
       }
