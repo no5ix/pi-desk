@@ -156,7 +156,6 @@ export function resolveBackgroundTasksExtension(
   cwd: string = process.cwd(),
   source: Parameters<typeof resolveBackgroundTasksEntryForCwd>[1] = {},
 ): BackgroundTasksExtensionSource {
-  if (isBackgroundTasksDisabled(env)) return { entryPath: null, reason: "disabled" };
   // The development switch points at a working copy of the extension; with no
   // runtime sandbox to protect, the env override is the documented dev path.
   const override = backgroundTasksOverridePath(env);
