@@ -272,6 +272,10 @@ export function createPluginWorkerProxyExtension(options: {
   cwd: string;
   allowedRoots: string[];
   projectTrusted: boolean;
+  /** Run the worker's startup hook while the parent ResourceLoader is still building the extension registry. */
+  prepareSessionStart?: boolean;
+  /** Session snapshot available before the parent AgentSession has been constructed. */
+  sessionStartContext?: any;
 }) {
   return async (pi: ExtensionAPI) => {
     let latestContext: any;
@@ -443,9 +447,45 @@ export function createPluginWorkerProxyExtension(options: {
     };
     registerWorkerRegistrations(loaded);
     const subscribedEvents = new Set<string>(loaded?.events ?? []);
+    let preplayedSessionStart = false;
+    if (options.prepareSessionStart && subscribedEvents.has("session_start")) {
+      // Subagent tool allowlists are resolved immediately after ResourceLoader setup. Some
+      // plugins (including Context Mode) only register their agent-facing tools from
+      // session_start, so replay that one lifecycle event here, before the SDK snapshots
+      // the child's allowed tool names. The real parent session_start is consumed below.
+      const bootstrapContext = options.sessionStartContext ?? {
+        sessionManager: {
+          getSessionId: () => options.ownerSessionId,
+          getLeafId: () => undefined,
+          getEntries: () => [],
+          getBranch: () => [],
+        },
+        isProjectTrusted: () => options.projectTrusted,
+        hasUI: false,
+        isIdle: () => true,
+      };
+      latestContext = bootstrapContext;
+      const response = await options.registry.callPluginWorker(options.ownerSessionId, "plugins.event", {
+        event: "session_start",
+        payload: { type: "session_start", reason: "startup" },
+        context: sessionContext(bootstrapContext, pi),
+      }, {
+        onHostRequest: (request: any) => handleWorkerHostRequest(request, bootstrapContext, pi, handlePluginAction),
+      });
+      // This is still extension loading: registrations become part of the proxy extension
+      // before the ResourceLoader returns it, so later profile selectors see the real tools.
+      registerWorkerRegistrations(response?.registrations);
+      unwrapWorkerEnvelope(response, pi, bootstrapContext);
+      preplayedSessionStart = true;
+    }
     for (const event of FORWARDED_EVENTS) {
       if (!subscribedEvents.has(event)) continue;
       pi.on(event as any, async (payload: unknown, ctx: any) => {
+        if (event === "session_start" && preplayedSessionStart) {
+          preplayedSessionStart = false;
+          latestContext = ctx;
+          return;
+        }
         latestContext = ctx;
         await ensureWorkerReady(event !== "session_start");
         const response = await options.registry.callPluginWorker(options.ownerSessionId, "plugins.event", {
