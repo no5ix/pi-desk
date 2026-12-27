@@ -7254,6 +7254,12 @@ export async function startRpcSession(
     const builtins = subagentResources || chatOnly || sideChatTools || isSupervisorEvaluator || isSentinel
       ? undefined
       : await createPiWebBuiltinExtensions({ agentDir });
+    // noExtensions prevents automatic third-party discovery in the shared runtime.
+    // Built-ins are SDK resources (builtin:<name>), not ordinary inline factories,
+    // so explicitly route the selected built-ins through the loader's CLI paths.
+    const builtinExtensionPaths = (builtins?.extensions ?? []).flatMap((extension) =>
+      typeof extension !== "function" && extension.builtin === true ? [`builtin:${extension.name}`] : [],
+    );
     // A side chat loads only `codemode`, where a normal session loads all three (ADR 0007).
     const sideBuiltins = sideChatTools ? await createSideChatBuiltinExtensions() : [];
     const subagentCodemode = subagentResources?.codemode
@@ -7433,7 +7439,9 @@ export async function startRpcSession(
             ...subagentExtensionLoaderOptions(subagentResources, configuredPackageRoots(sessionCwd, agentDir, settingsManager)),
             ...skillsBinding!.loaderOptions,
             noExtensions: true,
-            ...(pluginExtensionPlan.unsandboxedPaths.length ? { additionalExtensionPaths: pluginExtensionPlan.unsandboxedPaths } : {}),
+            ...((pluginExtensionPlan.unsandboxedPaths.length || builtinExtensionPaths.length)
+              ? { additionalExtensionPaths: [...pluginExtensionPlan.unsandboxedPaths, ...builtinExtensionPaths] }
+              : {}),
             extensionFactories: [...subagentExtensionFactories, ...(pluginWorkerProxy ? [pluginWorkerProxy] : [])],
             ...subagentPromptLoaderOptions({
               appendSystemPrompt: subagentResources.appendSystemPrompt,
@@ -7451,9 +7459,10 @@ export async function startRpcSession(
               noExtensions: true,
               // This is pi-desk's own preflight-managed background-task package,
               // not a user extension; chat workspaces retain its dedicated loader.
-              ...((pluginExtensionPlan.unsandboxedPaths.length || backgroundTasksOptions.additionalExtensionPaths?.length)
+              ...((pluginExtensionPlan.unsandboxedPaths.length || builtinExtensionPaths.length || backgroundTasksOptions.additionalExtensionPaths?.length)
                 ? { additionalExtensionPaths: [
                     ...pluginExtensionPlan.unsandboxedPaths,
+                    ...builtinExtensionPaths,
                     ...(backgroundTasksOptions.additionalExtensionPaths ?? []),
                   ] }
                 : {}),
