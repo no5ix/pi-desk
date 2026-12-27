@@ -1890,14 +1890,34 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         }
         : d.context;
       if (isPage && pageContext.messages.length === 0) {
+        // A bounded page can consist entirely of hidden tool/meta entries. Its visible row
+        // arrays are empty, but the raw branch cursor still moved. Advance that cursor so the
+        // next request walks past the hidden span instead of asking the same page forever.
         historyWindowDirectionRef.current = "newer";
-        if (before && !d.context.hasMore) {
+        if (before) {
+          const nextCursor = d.context.oldestEntryId ?? null;
+          if (d.context.hasMore && nextCursor && nextCursor !== before) {
+            setHistoryCursor(nextCursor);
+            setHasEarlierMessages(true);
+            return pageContext;
+          }
           setHasEarlierMessages(false);
           setHistoryCursor(null);
+          return false;
         }
-        if (after && !d.context.hasLater) {
-          setHasLaterMessages(false);
-          setHistoryAfterCursor(newestRetainedEntryId(entryIdsRef.current));
+        if (after) {
+          const nextCursor = d.context.newestEntryId ?? null;
+          if (d.context.hasLater && nextCursor && nextCursor !== after) {
+            setHistoryAfterCursor(nextCursor);
+            setHasLaterMessages(true);
+            return pageContext;
+          }
+          if (!d.context.hasLater) {
+            setHasLaterMessages(false);
+            setHistoryAfterCursor(newestRetainedEntryId(entryIdsRef.current));
+            return false;
+          }
+          throw new Error("The forward history page did not advance its cursor.");
         }
         return false;
       }
@@ -1963,7 +1983,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
 
   const loadNewerMessages = useCallback(async (options?: { tail?: number; signal?: AbortSignal; onLanded?: (rows: number, pageBytes: number) => void }) => {
     const sid = sessionIdRef.current;
-    const cursor = newestRetainedEntryId(entryIdsRef.current);
+    const cursor = historyAfterCursorRef.current ?? newestRetainedEntryId(entryIdsRef.current);
     if (!sid || !cursor || !hasLaterMessagesRef.current) return false;
     return loadContext(sid, activeLeafIdRef.current, null, { ...options, after: cursor });
   }, [loadContext]);
