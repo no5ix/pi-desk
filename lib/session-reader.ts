@@ -1068,7 +1068,7 @@ export function buildSessionContextAfter(
   // The forward cursor is the last raw entry consumed, not merely the last visible message.
   // A page can contain a long run of hidden tool/meta entries; if the cursor stopped at the last
   // visible row, the next request would replay that hidden-only span forever.
-  const newestEntryId = selected[selected.length - 1]?.id ?? afterEntryId;
+  const newestEntryId = selected[selected.length - 1]?.id ?? (cursorFound ? afterEntryId : null);
   const hasLater = Boolean(lastSelectedIndex >= 0 && lastSelectedIndex < branch.length - 1);
   return {
     messages,
