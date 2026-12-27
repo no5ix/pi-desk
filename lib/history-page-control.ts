@@ -367,7 +367,11 @@ export function planLoadedWindowMerge(
  * mistaken for a stale read. A leaf jump whose live tail legitimately leaves the window goes
  * through the leaf-scoped read, not through this rule.
  */
-export function liveTailAheadOfRead(loadedIds: string[], freshIds: string[]): boolean {
+export function liveTailAheadOfRead(
+  loadedIds: string[],
+  freshIds: string[],
+  hasLaterMessages = false,
+): boolean {
   if (loadedIds.length === 0 || freshIds.length === 0) return false;
 
   // The fresh page may start before the currently retained window (the reader has already
@@ -392,7 +396,14 @@ export function liveTailAheadOfRead(loadedIds: string[], freshIds: string[]): bo
   const hasAddressedSuffix = loadedIds.slice(loadedTailIndex + 1).some((id) => id.length > 0);
   const hasUnaddressedTail = loadedTailIndex < loadedIds.length - 1
     && loadedIds[loadedIds.length - 1] === "";
-  return hasAddressedSuffix || hasUnaddressedTail;
+  if (hasAddressedSuffix || hasUnaddressedTail) return true;
+
+  // The reader may have trimmed the newer edge, then received live rows beyond that gap.
+  // A fresh tail read can overlap the live suffix while containing the missing middle rows.
+  // Keep the current bounded window and its forward cursor in this case; the next forward-page
+  // request fills the gap and is inserted at its retained boundary.
+  return hasLaterMessages && loadedTailIndex === loadedIds.length - 1 && loadedTailIndex > 0
+    && freshIndex >= 0;
 }
 
 /**
