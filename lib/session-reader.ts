@@ -1033,21 +1033,27 @@ export function buildSessionContextAfter(
   options: BuildSessionContextOptions = {},
 ): SessionContext {
   const byId = indexSessionEntries(entries);
-  const childByParent = new Map<string, SessionEntry>();
+  const tail = Math.max(1, Math.floor(options.tail ?? 50));
+  const rawCap = rawWindowCap(tail);
+  // Only the first page-sized segment after the cursor can be returned. While walking backward
+  // from the leaf, retain a bounded reverse window; reversing it yields the earliest descendants
+  // after the cursor without allocating a second array for the entire active branch.
+  const bufferLimit = rawCap + MAX_TURN_EXTENSION_ENTRIES + 1;
+  const reverseAfter: SessionEntry[] = [];
+  let skippedAfterCursor = false;
   let current = leafId ? byId.get(leafId) : entries[entries.length - 1];
   let cursorFound = false;
-
-  // Walk backward from the active leaf only until the requested cursor. Recording the inverse
-  // links gives forward traversal without materializing the entire active branch on every page.
   while (current) {
     if (current.id === afterEntryId) {
       cursorFound = true;
       break;
     }
-    const parent = current.parentId ? byId.get(current.parentId) : undefined;
-    if (!parent) break;
-    childByParent.set(parent.id, current);
-    current = parent;
+    reverseAfter.push(current);
+    if (reverseAfter.length > bufferLimit) {
+      reverseAfter.shift();
+      skippedAfterCursor = true;
+    }
+    current = current.parentId ? byId.get(current.parentId) : undefined;
   }
   if (!cursorFound) {
     return {
@@ -1057,26 +1063,26 @@ export function buildSessionContextAfter(
     };
   }
 
-  const tail = Math.max(1, Math.floor(options.tail ?? 50));
-  const rawCap = rawWindowCap(tail);
+  const afterBranch = reverseAfter.reverse();
   const selected: SessionEntry[] = [];
   let visible = 0;
-  let next = childByParent.get(afterEntryId);
-  while (next && selected.length < rawCap) {
-    selected.push(next);
-    if (countsTowardTail(next)) visible += 1;
+  let index = 0;
+  while (index < afterBranch.length && selected.length < rawCap) {
+    const entry = afterBranch[index];
+    selected.push(entry);
+    if (countsTowardTail(entry)) visible += 1;
+    index += 1;
     if (visible >= tail) break;
-    next = childByParent.get(next.id);
   }
 
   if (options.wholeTurns && selected.length > 0) {
     let extension = 0;
-    next = childByParent.get(selected[selected.length - 1].id);
-    while (next && extension < MAX_TURN_EXTENSION_ENTRIES) {
-      if (startsTurn(next)) break;
-      selected.push(next);
+    while (index < afterBranch.length && extension < MAX_TURN_EXTENSION_ENTRIES) {
+      const entry = afterBranch[index];
+      if (startsTurn(entry)) break;
+      selected.push(entry);
+      index += 1;
       extension += 1;
-      next = childByParent.get(next.id);
     }
   }
 
@@ -1094,7 +1100,7 @@ export function buildSessionContextAfter(
   // A page can contain a long run of hidden tool/meta entries; if the cursor stopped at the last
   // visible row, the next request would replay that hidden-only span forever.
   const newestEntryId = selected[selected.length - 1]?.id ?? afterEntryId;
-  const hasLater = childByParent.has(newestEntryId);
+  const hasLater = skippedAfterCursor || index < afterBranch.length;
   return {
     messages,
     entryIds,
