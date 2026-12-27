@@ -47,11 +47,11 @@ const emptyContext = {
 function harness(answer) {
   const calls = {
     setMessages: [], setEntryIds: [], setHistoryCursor: [], setHasEarlierMessages: [], setHistoryAfterCursor: [], setHasLaterMessages: [],
-    setData: [], resetLiveEntryIds: 0, setHistorySessionId: [],
+    setData: [], resetLiveEntryIds: 0, setHistorySessionId: [], errors: [],
   };
   let requestUrl = null;
   const env = {
-    console: { error() {}, warn() {} },
+    console: { error(...args) { calls.errors.push(args.map((value) => String(value)).join(" ")); }, warn() {} },
     URL, URLSearchParams, Error, TypeError, Promise,
     PANEL_READ_TIMEOUT_MS: 1000,
     fetchWithRetry: async (url) => { requestUrl = new URL(url, 'http://local'); return { ok: true }; },
@@ -131,7 +131,7 @@ test('a replacement read that answers rows is written as the file word', async (
     context: { ...emptyContext, messages: [{ role: 'user' }], entryIds: ['row-9'], oldestEntryId: 'row-9', hasMore: true },
   });
   const result = await h.run(null);
-  assert.ok(result, 'a read that carries rows is a settle with progress');
+  assert.ok(result, `a read that carries rows is a settle with progress; loader errors: ${h.calls.errors.join(" | ") || "none"}`);
   assert.equal(h.calls.setHistoryCursor[0], 'row-9', 'the window floor is the cursor');
   assert.deepEqual(h.calls.setHasEarlierMessages, [true]);
   assert.equal(h.calls.setMessages.length, 1, 'the window is replaced');
