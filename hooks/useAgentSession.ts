@@ -1628,29 +1628,60 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // behind the live tail keeps the live rows (its leaf/stats/plan meta still apply).
       const keepLiveTail = !options?.rebranch && !branchChanged && liveTailAheadOfRead(entryIdsRef.current, d.context.entryIds ?? []);
       const keepLiveWindow = revisionUnchanged || keepLiveTail;
-      const persistedMessages = keepLiveWindow ? messagesRef.current : d.context.messages;
-      setData(keepLiveWindow
+      // A fresh tail can replace the abandoned branch while retaining a proven shared prefix.
+      // Compute the merged row pair and its cursor metadata once so the reducer, SessionData
+      // mirror, and view cache all publish the exact same bounded window.
+      const windowMerge = planLoadedWindowMerge(entryIdsRef.current, d.context.entryIds ?? []);
+      const mergedWindowMessages = windowMerge
+        ? [...messagesRef.current.slice(0, windowMerge.keepPrefix), ...d.context.messages]
+        : null;
+      const mergedWindowEntryIds = windowMerge
+        ? [...entryIdsRef.current.slice(0, windowMerge.keepPrefix), ...(d.context.entryIds ?? [])]
+        : null;
+      const mergedWindowFlags = windowMerge && mergedWindowEntryIds
+        ? {
+            oldestEntryId: historyCursorRef.current,
+            hasMore: hasEarlierMessagesRef.current && Boolean(historyCursorRef.current),
+            firstRetainedEntryId: oldestRetainedEntryId(mergedWindowEntryIds),
+            newestEntryId: d.context.newestEntryId ?? newestRetainedEntryId(mergedWindowEntryIds),
+            lastRetainedEntryId: newestRetainedEntryId(mergedWindowEntryIds),
+            hasLater: d.context.hasLater === true,
+            branchToken: nextBranchToken,
+          }
+        : null;
+      const persistedMessages = keepLiveWindow
+        ? messagesRef.current
+        : mergedWindowMessages ?? d.context.messages;
+      const persistedEntryIds = keepLiveWindow
+        ? entryIdsRef.current
+        : mergedWindowEntryIds ?? (d.context.entryIds ?? []);
+      const persistedHistoryFlags = keepLiveWindow
+        ? cachedHistoryFlags(d.context.branchToken)
+        : mergedWindowFlags ?? {
+            oldestEntryId: d.context.oldestEntryId,
+            hasMore: d.context.hasMore,
+            firstRetainedEntryId: oldestRetainedEntryId(d.context.entryIds ?? []),
+            newestEntryId: d.context.newestEntryId ?? newestRetainedEntryId(d.context.entryIds ?? []),
+            lastRetainedEntryId: newestRetainedEntryId(d.context.entryIds ?? []),
+            hasLater: d.context.hasLater === true,
+            branchToken: nextBranchToken,
+          };
+      setData(keepLiveWindow || windowMerge
         ? {
             ...d,
             context: {
               ...d.context,
-              messages: messagesRef.current,
-              entryIds: entryIdsRef.current,
-              ...cachedHistoryFlags(),
+              messages: persistedMessages,
+              entryIds: persistedEntryIds,
+              ...persistedHistoryFlags,
             },
           }
         : d);
       setActiveLeafId(d.leafId);
       activeLeafIdRef.current = d.leafId;
-      // The window on screen — the kept one or the fresh one — is this session's, so
+      // The window on screen — the kept one, merged one, or fresh one — is this session's, so
       // this session is what its rows read deferred content from.
       setHistorySessionId(sid);
-      // A running session lands a fresh tail window at every background settle (the agent's end,
-      // a reconnect's resnapshot, the reconciliation net). When that window's floor sits inside
-      // the loaded window, the head is older history the reader scrolled in, and the wholesale
-      // replace below erases it on every run end — the reader's scroll-up restarts from the tail
-      // forever ("scrolling up many times loads nothing" on a session that keeps working).
-      const windowMerge = planLoadedWindowMerge(entryIdsRef.current, d.context.entryIds ?? []);
       if (revisionUnchanged) {
         // Refresh the cached snapshot with the newest leaf/tree/stats while
         // preserving the wider loaded window.
@@ -1674,12 +1705,21 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         // live entry-ids queue is untouched — the rows the page earned keep their slots. The
         // next whole-file read (the run's `agent_end`) lands the file's truth behind them.
       } else if (windowMerge) {
-        // Keep the head the reader paid pages for; swap the tail for the file's fresh window.
-        dispatchHistoryRows({ type: "replace", messages: [...messagesRef.current.slice(0, windowMerge.keepPrefix), ...persistedMessages], entryIds: [...entryIdsRef.current.slice(0, windowMerge.keepPrefix), ...(d.context.entryIds ?? [])] });
-        // The reader's pair survives the merge: the cursor row lives in the kept head, so the
-        // "Load earlier messages" row keeps its watermark and its promise. The live entry ids
-        // queue is left alone on purpose - the head rows keep their slots, and the swapped tail
-        // carries the same entry ids the stream named for them.
+        // Keep only the shared head before the fresh floor and replace the abandoned tail.
+        // Rows and both cursor edges move together, so the reducer, context mirror and cache
+        // cannot disagree about which entries are currently retained.
+        dispatchHistoryRows({
+          type: "page",
+          direction: "replace",
+          messages: persistedMessages,
+          entryIds: persistedEntryIds,
+          olderCursor: persistedHistoryFlags.oldestEntryId,
+          hasOlder: persistedHistoryFlags.hasMore,
+          newerCursor: persistedHistoryFlags.newestEntryId,
+          hasNewer: persistedHistoryFlags.hasLater,
+          branchToken: nextBranchToken,
+        });
+        resetLiveEntryIds();
       } else if (d.context.messages.length === 0 && messagesRef.current.length > 0 && !branchChanged) {
         // A whole-file read that carries **no rows** is not the file's word about a session that
         // has them — measured: the runtime's context view answered a live 1,200-entry session
@@ -1750,31 +1790,21 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         // history still unfetched — "scroll up many times, nothing loads", fixed
         // only by a reload, which drops the in-memory snapshot. Keep the window
         // and the pair together, as the freshness branch above already does.
-        const keptWindow = keepLiveWindow;
+        const keptWindow = keepLiveWindow || Boolean(windowMerge);
         setSessionViewSnapshot({
           sessionId: sid,
           revision: d.snapshotRevision,
-          messages: keptWindow ? messagesRef.current : d.context.messages,
-          entryIds: keptWindow ? entryIdsRef.current : (d.context.entryIds ?? []),
+          messages: persistedMessages,
+          entryIds: persistedEntryIds,
           leafId: d.leafId,
-          ...(keptWindow
-            ? cachedHistoryFlags(d.context.branchToken)
-            : {
-              oldestEntryId: d.context.oldestEntryId,
-              hasMore: d.context.hasMore,
-              firstRetainedEntryId: oldestRetainedEntryId(d.context.entryIds ?? []),
-              newestEntryId: d.context.newestEntryId ?? newestRetainedEntryId(d.context.entryIds ?? []),
-              lastRetainedEntryId: newestRetainedEntryId(d.context.entryIds ?? []),
-              hasLater: d.context.hasLater === true,
-              branchToken: d.context.branchToken,
-            }),
+          ...persistedHistoryFlags,
           summaryTree: d.tree,
           thinkingLevel: d.context.thinkingLevel,
           model: d.context.model,
           stats: d.stats,
           totalActiveMs: d.totalActiveMs,
           taskPlan: d.taskPlan ?? null,
-          loadedEntryIds: keptWindow ? entryIdsRef.current : (d.context.entryIds ?? []),
+          loadedEntryIds: persistedEntryIds,
         });
       }
       if (d.wrapperRebuilt) {
