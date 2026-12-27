@@ -980,6 +980,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const historyCursorRef = useRef<string | null>(null);
   const hasEarlierMessagesRef = useRef(false);
   const historyAfterCursorRef = useRef<string | null>(null);
+  const newerBoundaryEntryIdRef = useRef<string | null>(null);
   const hasLaterMessagesRef = useRef(false);
   const historyBranchTokenRef = useRef<string | null>(null);
 
@@ -992,6 +993,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   historyCursorRef.current = historyCursor;
   hasEarlierMessagesRef.current = hasEarlierMessages;
   historyAfterCursorRef.current = historyAfterCursor;
+  newerBoundaryEntryIdRef.current = historyRows.newerBoundaryEntryId ?? null;
   hasLaterMessagesRef.current = hasLaterMessages;
   historyBranchTokenRef.current = historyRows.branchToken ?? null;
 
@@ -2171,6 +2173,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
             prev.context.messages,
             prev.context.entryIds ?? [],
             after,
+            newerBoundaryEntryIdRef.current,
           ),
           hasLater: pageContext.hasLater,
           newestEntryId: pageContext.newestEntryId ?? newestRetainedEntryId(pageContext.entryIds ?? []),
@@ -4119,6 +4122,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     contextLoadIdRef.current += 1;
     historyCursorRef.current = null;
     historyAfterCursorRef.current = null;
+    newerBoundaryEntryIdRef.current = null;
     dispatchHistoryRows({
       type: "page", direction: "replace", messages: [], entryIds: [],
       olderCursor: null, hasOlder: false, newerCursor: null, hasNewer: false, branchToken: null,
