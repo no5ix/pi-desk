@@ -262,6 +262,12 @@ export function createPluginWorkerProxyExtension(options: {
     let loaded: any;
     let initializationPromise: Promise<any> | undefined;
     let handlePluginAction: (action: any, ctx: any) => Promise<boolean> | boolean = async () => false;
+    // Install the fallback before initialization so actions scheduled by an
+    // extension's module initializer still have a route after plugins.init resolves.
+    options.registry.setPluginActionHandler?.(
+      options.ownerSessionId,
+      (request: any) => handleWorkerHostRequest(request, latestContext, pi, handlePluginAction),
+    );
     const initPayload = {
       paths: options.paths,
       cwd: options.cwd,
@@ -406,10 +412,6 @@ export function createPluginWorkerProxyExtension(options: {
         },
       } as any);
     }
-    options.registry.setPluginActionHandler?.(
-      options.ownerSessionId,
-      (request: any) => handleWorkerHostRequest(request, latestContext, pi, handlePluginAction),
-    );
     const subscribedEvents = new Set<string>(loaded?.events ?? []);
     for (const event of FORWARDED_EVENTS) {
       if (!subscribedEvents.has(event)) continue;
