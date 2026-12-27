@@ -257,12 +257,6 @@ try {
   const tail = await api(`/api/sessions/${LONG}/context?tail=50`);
   assert.deepEqual(tail.context.entryIds, ids(4950, 5000));
   assert.equal(tail.context.messages.length, 50);
-  const forwardTail = await api(`/api/sessions/${LONG}/context?after=e4949&tail=50`);
-  assert.deepEqual(forwardTail.context.entryIds, ids(4950, 5000));
-  assert.equal(forwardTail.context.hasLater, false);
-  assert.equal(forwardTail.page.after, "e4949");
-  assert.equal(forwardTail.page.nextCursor, "e4999");
-  await api(`/api/sessions/${LONG}/context?before=e4950&after=e4949&tail=50`, 400);
   const selectedBranch = await api(`/api/sessions/${BRANCH}/context?leafId=old`);
   assert.deepEqual(selectedBranch.context.entryIds, ["root", "old"]);
   const rootPage = await api(`/api/sessions/${BRANCH}/context?before=old&tail=1`);
@@ -271,6 +265,14 @@ try {
   const beforeRoot = await api(`/api/sessions/${BRANCH}/context?before=root`);
   assert.deepEqual(beforeRoot.context.entryIds, []);
   assert.equal(beforeRoot.context.hasMore, false);
+  const forwardTail = await api(`/api/sessions/${LONG}/context?after=e4949&tail=50`);
+  assert.deepEqual(forwardTail.context.entryIds, ids(4950, 5000));
+  assert.equal(forwardTail.context.hasLater, false);
+  assert.equal(forwardTail.page.after, "e4949");
+  assert.equal(forwardTail.page.nextCursor, "e4999");
+  await api(`/api/sessions/${LONG}/context?before=e4950&after=e4949&tail=50`, 400);
+  const selectedBranchAfterForward = await api(`/api/sessions/${BRANCH}/context?leafId=old`);
+  assert.deepEqual(selectedBranchAfterForward.context.entryIds, ["root", "old"], "forward paging on another session must not disturb branch selection");
   await api("/api/sessions/e2e-does-not-exist", 404);
   await api("/api/files/..%2F..%2Fetc%2Fpasswd?type=read", 403);
   const compacted = await api(`/api/sessions/${COMPACTED}`);
