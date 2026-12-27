@@ -1781,6 +1781,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           hasOlder: persistedHistoryFlags.hasMore,
           newerCursor: persistedHistoryFlags.newestEntryId,
           hasNewer: persistedHistoryFlags.hasLater,
+          newerBoundaryEntryId: persistedHistoryFlags.newerBoundaryEntryId ?? null,
           branchToken: nextBranchToken,
         });
         if (branchChanged) resetLiveEntryIds();
@@ -1818,6 +1819,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           hasOlder: d.context.hasMore,
           newerCursor: d.context.newestEntryId ?? newestRetainedEntryId(d.context.entryIds ?? []),
           hasNewer: d.context.hasLater === true,
+          newerBoundaryEntryId: d.context.hasLater
+            ? newestRetainedEntryId(d.context.entryIds ?? [])
+            : null,
           branchToken: d.context.branchToken ?? d.leafId ?? "empty",
         });
         resetLiveEntryIds();
