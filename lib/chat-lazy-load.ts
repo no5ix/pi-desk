@@ -291,14 +291,18 @@ const PAYLOAD_STRING_WIDE_WINDOW = 4_096;
  * compaction with 204 rows of real history behind it.
  */
 function payloadStringBytes(value: string): number {
-  const limit = Math.min(value.length, PAYLOAD_STRING_WIDE_WINDOW);
-  for (let index = 0; index < limit; index += 1) {
-    if (value.charCodeAt(index) > 0xff) return value.length * 2;
+  const length = value.length;
+  const window = Math.min(length, PAYLOAD_STRING_WIDE_WINDOW);
+  const starts = length <= window
+    ? [0]
+    : [0, Math.floor((length - window) / 2), length - window];
+  for (const start of starts) {
+    const end = Math.min(length, start + window);
+    for (let index = start; index < end; index += 1) {
+      if (value.charCodeAt(index) > 0xff) return length * 2;
+    }
   }
-  // A long string can become two-byte because of a character beyond the sample window.
-  // Charge long strings wide, as the shared byte estimator does, rather than silently
-  // undercounting a CJK/emoji suffix and letting the retained window exceed its heap budget.
-  return value.length > PAYLOAD_STRING_WIDE_WINDOW ? value.length * 2 : value.length;
+  return length;
 }
 
 interface WalkBudget {
