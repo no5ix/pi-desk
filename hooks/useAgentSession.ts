@@ -1149,18 +1149,17 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     }
     // Publish the final retained rows and the matching cursor edge in one reducer transition,
     // after both count- and byte-based trimming have finished. Never expose an intermediate edge.
+    const retainedOlderCursor = direction === "newer" ? nextCursor ?? historyCursorRef.current : undefined;
+    const retainedNewerCursor = direction === "older" ? nextCursor ?? historyAfterCursorRef.current : undefined;
+    const retainedHasOlder = direction === "newer" ? Boolean(retainedOlderCursor) : undefined;
+    const retainedHasNewer = direction === "older" ? (nextCursor ? true : hasLaterMessagesRef.current) : undefined;
     dispatchHistoryRows({
       type: "page",
       direction: "replace",
       messages: nextMessages,
       entryIds: nextEntryIds,
-      ...(direction === "newer" ? {
-        olderCursor: nextCursor ?? historyCursorRef.current,
-        hasOlder: Boolean(nextCursor ?? historyCursorRef.current),
-      } : nextCursor ? {
-        newerCursor: nextCursor,
-        hasNewer: true,
-      } : {}),
+      ...(direction === "newer" ? { olderCursor: retainedOlderCursor, hasOlder: retainedHasOlder } : {}),
+      ...(direction === "older" ? { newerCursor: retainedNewerCursor, hasNewer: retainedHasNewer } : {}),
     });
     // Keep the data snapshot and the rendered row reducer in the same bounded address space.
     // Otherwise each page would remain retained in data.context after the visible window
@@ -1171,10 +1170,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         ...previous.context,
         messages: nextMessages,
         entryIds: nextEntryIds,
-        oldestEntryId: direction === "newer" ? nextCursor : previous.context.oldestEntryId,
-        hasMore: direction === "newer" ? Boolean(nextCursor) : previous.context.hasMore,
-        newestEntryId: direction === "older" ? nextCursor : previous.context.newestEntryId,
-        hasLater: direction === "older" ? Boolean(nextCursor) : previous.context.hasLater,
+        oldestEntryId: direction === "newer" ? retainedOlderCursor : previous.context.oldestEntryId,
+        hasMore: direction === "newer" ? retainedHasOlder : previous.context.hasMore,
+        newestEntryId: direction === "older" ? retainedNewerCursor : previous.context.newestEntryId,
+        hasLater: direction === "older" ? retainedHasNewer : previous.context.hasLater,
       },
     } : previous);
     // Older history still exists: the sentinel stays, and it fetches from the
