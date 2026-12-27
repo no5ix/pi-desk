@@ -2583,7 +2583,7 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
             loadOlderPage({ force: true });
             return;
           }
-          if (!session?.id || !historyCursor || historyPageLockRef.current?.isBusy() || sessionBusy) return;
+          if (!session?.id || !historyCursor || historyPageLockRef.current?.isBusy({ sessionId: session.id }) || sessionBusy) return;
           // Share the sentinel's paging lock so search and scroll cannot prepend
           // the same page concurrently. Do not fetch older pages during a run. The release is
           // in a `finally` and the read is bounded, so the find panel's own button — disabled
