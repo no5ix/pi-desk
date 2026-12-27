@@ -87,8 +87,8 @@ function assertHostFileMutationMayBeReviewed(registry: ReturnType<typeof getSess
   // policy aligned with the filesystem rather than relying on case-sensitive
   // regexes used by the diagnostic mirror.
   const lowerTargetPath = targetPath.toLowerCase();
-  if (/(^|\\/)\\.env(?:\\.[-a-z0-9_]+)?$/.test(lowerTargetPath)
-    || /\\.(?:pem|key)$/.test(lowerTargetPath)) {
+  if (/(^|\/)\.env(?:\.[-a-z0-9_]+)?$/.test(lowerTargetPath)
+    || /\.(?:pem|key)$/.test(lowerTargetPath)) {
     throw new Error("file mutation is blocked: sensitive filename pattern");
   }
   // A hard link can name the same inode through an otherwise harmless path.
