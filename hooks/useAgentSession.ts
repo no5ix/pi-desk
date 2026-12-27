@@ -1942,7 +1942,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // token means this is a different branch snapshot, so an empty answer must not preserve rows
       // from the branch the reader has just left.
       const branchChanged = !isPage
-        && historyBranchTokenRef.current !== null
+        && messagesRef.current.length > 0
         && d.page.branchToken !== historyBranchTokenRef.current;
       if (!isPage) historyBranchTokenRef.current = d.page.branchToken;
       // A "before" request prepends history; it is not a new tail message.
