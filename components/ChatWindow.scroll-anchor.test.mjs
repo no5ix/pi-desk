@@ -191,6 +191,14 @@ test("newer-page diagnostics pair settlement with the cursor claimed at request 
   assert.doesNotMatch(settleBlock, /cursor: historyAfterCursor/);
 });
 
+test("the older sentinel clears a superseded newer-page spinner", () => {
+  const start = source.indexOf("const loadOlderPage = useCallback");
+  const end = source.indexOf("// IntersectionObserver on the sentinel div", start);
+  const loader = source.slice(start, end);
+  assert.match(loader, /historyPageAbortRef\.current = controller;\s*setLoadingNewer\(false\);/,
+    "a reclaimed older-page lock cannot leave the previous newer request visibly loading");
+});
+
 test("the find-panel older-page request is abortable and releases only its own paging lock", () => {
   const start = source.indexOf("onLoadEarlier={async () => {");
   assert.notEqual(start, -1, "the find panel owns a distinct manual pagination path");
@@ -203,6 +211,26 @@ test("the find-panel older-page request is abortable and releases only its own p
   assert.match(loader, /historyPageAbortRef\.current = controller;/);
   assert.match(loader, /signal: controller\.signal,/,
     "switching sessions or branches must cancel the find-panel request, not leave it queued");
+  assert.match(loader, /setLoadingNewer\(false\);\s*setLoadingOlder\(true\);/,
+    "taking the shared lock from a newer request must clear its spinner before showing the older request");
+  assert.match(loader, /if \(historyPageAbortRef\.current === controller\) historyPageAbortRef\.current = null;/);
+  assert.match(loader, /if \(lock\?\.owner\(\) === token\) \{[\s\S]*?lock\.release\(token\);[\s\S]*?setLoadingOlder\(false\);[\s\S]*?setOlderSettleSeq/,
+    "a stale request cannot clear a newer request's loading state or settle signal");
+});
+
+  const start = source.indexOf("onLoadEarlier={async () => {");
+  assert.notEqual(start, -1, "the find panel owns a distinct manual pagination path");
+  const end = source.indexOf("\n        }}\n      />", start);
+  assert.notEqual(end, -1, "the find-panel callback has a bounded source block");
+  const loader = source.slice(start, end);
+  assert.match(loader, /const token = lock\?\.claim\(session\.id/);
+  assert.match(loader, /const controller = new AbortController\(\);/);
+  assert.match(loader, /historyPageAbortRef\.current\?\.abort\(\);/);
+  assert.match(loader, /historyPageAbortRef\.current = controller;/);
+  assert.match(loader, /signal: controller\.signal,/,
+    "switching sessions or branches must cancel the find-panel request, not leave it queued");
+  assert.match(loader, /setLoadingNewer\(false\);\s*setLoadingOlder\(true\);/,
+    "taking the shared lock from a newer request must clear its spinner before showing the older request");
   assert.match(loader, /if \(historyPageAbortRef\.current === controller\) historyPageAbortRef\.current = null;/);
   assert.match(loader, /if \(lock\?\.owner\(\) === token\) \{[\s\S]*?lock\.release\(token\);[\s\S]*?setLoadingOlder\(false\);[\s\S]*?setOlderSettleSeq/,
     "a stale request cannot clear a newer request's loading state or settle signal");
