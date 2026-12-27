@@ -243,7 +243,7 @@ export function canRenderOlderSentinel(state: {
   /** Retained for call-site compatibility; bidirectional trimming can always make room. */
   atWindowCeiling?: boolean;
 }): boolean {
-  if (state.startIndex > 0) return true;
+  if (state.startIndex > 0 && !state.atWindowCeiling) return true;
   return state.hasEarlierMessages && Boolean(state.cursor);
 }
 
