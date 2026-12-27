@@ -52,7 +52,7 @@ function harness(answer) {
   let requestUrl = null;
   const env = {
     console: { error() {}, warn() {} },
-    URLSearchParams, Error, TypeError, Promise,
+    URL, URLSearchParams, Error, TypeError, Promise,
     PANEL_READ_TIMEOUT_MS: 1000,
     fetchWithRetry: async (url) => { requestUrl = new URL(url, 'http://local'); return { ok: true }; },
     readJsonWithDeadline: async () => ({
