@@ -28,7 +28,7 @@ import {
   setSessionViewSnapshot,
 } from "@/lib/session-view-cache";
 import { createLoadSequence } from "@/lib/session-load-order";
-import { deduplicateHistoryPageRows, historyRowsReducer, type HistoryRowsUpdate } from "@/lib/history-rows";
+import { deduplicateHistoryPageRows, historyRowsReducer, type HistoryRowsUpdate, type HistoryValueUpdate } from "@/lib/history-rows";
 import { planLoadedWindowMerge } from "@/lib/history-page-control";
 import { liveTailAheadOfRead } from "@/lib/history-page-control";
 import type { TaskPlan } from "@/lib/task-tracker/plan";
@@ -579,7 +579,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const [loading, setLoading] = useState(!isNew);
   const [error, setError] = useState<string | null>(null);
   const [activeLeafId, setActiveLeafId] = useState<string | null>(null);
-  const [historyRows, dispatchHistoryRows] = useReducer(historyRowsReducer, { messages: [], entryIds: [] });
+  const [historyRows, dispatchHistoryRows] = useReducer(historyRowsReducer, {
+    messages: [], entryIds: [], olderCursor: null, hasOlder: false,
+    newerCursor: null, hasNewer: false, branchToken: null,
+  });
   const [retentionRetryTick, setRetentionRetryTick] = useState(0);
   const messages = historyRows.messages;
   const entryIds = historyRows.entryIds;
@@ -717,10 +720,16 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     // The bubble's slot opens now, unfilled: the delivered copy names the entry it became.
     queueLiveEntryId("");
   }, [queueLiveEntryId, setMessages]);
-  const [historyCursor, setHistoryCursor] = useState<string | null>(null);
-  const [hasEarlierMessages, setHasEarlierMessages] = useState(false);
-  const [historyAfterCursor, setHistoryAfterCursor] = useState<string | null>(null);
-  const [hasLaterMessages, setHasLaterMessages] = useState(false);
+  // The pagination metadata shares the same reducer as the message/entry-ID pair. A page
+  // transition can therefore publish its rows and the cursors that address them atomically.
+  const historyCursor = historyRows.olderCursor ?? null;
+  const hasEarlierMessages = historyRows.hasOlder ?? false;
+  const historyAfterCursor = historyRows.newerCursor ?? null;
+  const hasLaterMessages = historyRows.hasNewer ?? false;
+  const setHistoryCursor = useCallback((value: HistoryValueUpdate<string | null>) => dispatchHistoryRows({ type: "olderCursor", value }), []);
+  const setHasEarlierMessages = useCallback((value: HistoryValueUpdate<boolean>) => dispatchHistoryRows({ type: "hasOlder", value }), []);
+  const setHistoryAfterCursor = useCallback((value: HistoryValueUpdate<string | null>) => dispatchHistoryRows({ type: "newerCursor", value }), []);
+  const setHasLaterMessages = useCallback((value: HistoryValueUpdate<boolean>) => dispatchHistoryRows({ type: "hasNewer", value }), []);
   // The streamed reply lives outside React state: a chunk updates only the components that
   // subscribe to the part of it they show (StreamingReply, and the boolean selectors ChatWindow
   // asks for), not the hook body, the transcript loop and the composer. Chunks that land between
