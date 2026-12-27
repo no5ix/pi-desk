@@ -1000,7 +1000,7 @@ export default async function backgroundTasksExtension(
           'bg_run surviveReload must be boolean when present',
         );
       }
-      if (input.surviveReload === true && input.isAgent) {
+      if (input.surviveReload === true && isAgent) {
         throw new ReloadSurvivalError(
           'pi_bg_survive_reload_requires_non_agent',
           'bg_run surviveReload requires isAgent:false',
