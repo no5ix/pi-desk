@@ -32000,13 +32000,22 @@ function startArgv(argv) {
 function runProcess(argv, o) {
   const piDeskBridge = globalThis[Symbol.for("pi-desk.context-mode.process-bridge")];
   if (o.piDeskContextMode && typeof piDeskBridge === "function") {
-    return Promise.resolve().then(() => piDeskBridge(argv, o)).then((result) => ({
-      stdout: Buffer.from(result?.stdoutBase64 ?? "", "base64"),
-      stderr: Buffer.from(result?.stderrBase64 ?? "", "base64"),
-      exitCode: Number.isInteger(result?.exitCode) ? result.exitCode : null,
-      killed: ["timeout", "cancel", "output"].includes(result?.killed) ? result.killed : null,
-      ...(typeof result?.exitSignal === "string" ? { exitSignal: result.exitSignal } : {}),
-    })).catch((error) => ({
+    return Promise.resolve().then(() => piDeskBridge(argv, o)).then((result) => {
+      let stdout = Buffer.from(result?.stdoutBase64 ?? "", "base64");
+      if (typeof result?.stdoutFile === "string") {
+        const fs = process.getBuiltinModule("node:fs");
+        if (!fs) throw new Error("Node.js filesystem module is unavailable for Context Mode output");
+        try { stdout = fs.readFileSync(result.stdoutFile); }
+        finally { try { fs.unlinkSync(result.stdoutFile); } catch {} }
+      }
+      return {
+        stdout,
+        stderr: Buffer.from(result?.stderrBase64 ?? "", "base64"),
+        exitCode: Number.isInteger(result?.exitCode) ? result.exitCode : null,
+        killed: ["timeout", "cancel", "output"].includes(result?.killed) ? result.killed : null,
+        ...(typeof result?.exitSignal === "string" ? { exitSignal: result.exitSignal } : {}),
+      };
+    }).catch((error) => ({
       stdout: Buffer.alloc(0),
       stderr: Buffer.from(error instanceof Error ? error.message : String(error), "utf8"),
       exitCode: 1,
