@@ -942,8 +942,6 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
   // row back once the hold is older than the request's own retry budget.
   const historyPageLockRef = useRef<HistoryPageLock | null>(null);
   if (!historyPageLockRef.current) historyPageLockRef.current = createHistoryPageLock();
-  // The in-flight page's abort, so a session switch and an unmount end it (and its lock) at once.
-  const historyPageAbortRef = useRef<AbortController | null>(null);
   const appliedHistoryLeafRef = useRef(activeLeafId);
   // Settles that left the reader exactly where they were. The row stops asking on its own past a
   // small budget, because a conversation whose server answer is empty is not a loop to hammer.
@@ -1004,8 +1002,6 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
     // End the outgoing conversation's page: abort the request, drop the right it owned, forget
     // its ask latch and its no-progress budget. This is the reset that made a session switch
     // "fix" a dead row, and it must not be the only one.
-    historyPageAbortRef.current?.abort();
-    historyPageAbortRef.current = null;
     historyPageLockRef.current?.invalidate();
     olderAskRef.current = null;
     noProgressRef.current = 0;
@@ -1023,8 +1019,6 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
     appliedHistoryLeafRef.current = activeLeafId;
     // A leaf switch makes both page cursors stale. Abort the shared request and invalidate its
     // lock before the new branch's scroll sentinels can issue another page.
-    historyPageAbortRef.current?.abort();
-    historyPageAbortRef.current = null;
     historyPageLockRef.current?.invalidate();
     olderAskRef.current = null;
     noProgressRef.current = 0;
@@ -1095,7 +1089,7 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
     const sessionId = session?.id;
     if (!position || !sessionId || loading || searchTarget || restoreStartedRef.current) return;
     restoreStartedRef.current = true;
-    const controller = new AbortController();
+    let restoreLease: ReturnType<HistoryPageLock["begin"]> = null;
 
     const locate = async () => {
       const initialHistory = searchHistoryRef.current;
@@ -1109,17 +1103,15 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
       // An app-driven navigation takes the row. Unlike an ordinary force ask, it supersedes
       // the in-flight page: abort the old owner before claiming, so this restore never runs
       // outside the shared lock and a straggler cannot release the restore's paging right.
-      historyPageAbortRef.current?.abort();
-      historyPageAbortRef.current = null;
       lock?.invalidate();
       setLoadingOlder(false);
       setLoadingNewer(false);
-      const token = lock?.claim(sessionId, { force: true, now: Date.now() }) ?? null;
-      if (!token) {
+      restoreLease = lock?.begin(sessionId, { force: true, now: Date.now() }) ?? null;
+      if (!restoreLease) {
         setRestoreAnchorReady(true);
         return;
       }
-      historyPageAbortRef.current = controller;
+      const { owner: token, controller } = restoreLease;
       let before = initialHistory.historyCursor;
       let hasMore = initialHistory.hasEarlierMessages;
       // The transcript is `visibility: hidden` while this runs, so **every** way out of here has to
@@ -1159,9 +1151,8 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
       } catch {
         // A failed page read is not a lost conversation: the `finally` reveals the rows we have.
       } finally {
-        if (historyPageAbortRef.current === controller) historyPageAbortRef.current = null;
         if (lock?.owner() === token) {
-          lock.release(token);
+          lock.finish(token);
           setLoadingOlder(false);
           setOlderSettleSeq((seq) => seq + 1);
         }
@@ -1174,7 +1165,9 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
 
     void locate();
     return () => {
-      controller.abort();
+      if (restoreLease && historyPageLockRef.current?.owner() === restoreLease.owner) {
+        historyPageLockRef.current.invalidate();
+      }
       // A leaf advance can happen while a live message arrives. Keep the requested anchor and
       // let the effect restart against the new leaf; if that branch no longer contains the anchor,
       // the bounded walk reaches its end and reveals the tail. Clearing it here lost valid
@@ -1420,8 +1413,9 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
     // The right is claimed for this request. A straggler settlement cannot release a right it
     // does not own, and a reader's click may take the row back from a hold older than the
     // request's own retry budget.
-    const token = lock.claim(sid, { force, now });
-    if (!token) return;
+    const lease = lock.begin(sid, { force, now });
+    if (!lease) return;
+    const { owner: token, controller } = lease;
     olderAskRef.current = { token: oldestId, at: now };
     emitHistoryPaginationDiagnostic({
       phase: "request-start",
@@ -1434,9 +1428,6 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
     setLoadingOlder(true);
     captureScrollAnchor(container);
     prevScrollDistanceRef.current = captureScrollDistance(container.scrollHeight, container.scrollTop);
-    const controller = new AbortController();
-    historyPageAbortRef.current?.abort();
-    historyPageAbortRef.current = controller;
     setLoadingNewer(false);
     void loadContext(sid, activeLeafId, oldestId, {
       signal: controller.signal,
@@ -1478,8 +1469,7 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
         // A request whose right was reclaimed is a straggler. In particular, it must not clear
         // the loading state or re-arm the sentinel for the newer request that owns the row now.
         if (lock.owner() !== token) return;
-        lock.release(token);
-        if (historyPageAbortRef.current === controller) historyPageAbortRef.current = null;
+        lock.finish(token);
         setLoadingOlder(false);
         // The settle is an arm. The observer fires on a *crossing* and the re-check is keyed to
         // the row's own inputs, so a settle that prepended nothing re-armed nothing: the reader
@@ -1517,8 +1507,9 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
     if (!sid || decision.action !== "fetch") return;
     // Older and newer requests share one paging right: their state merges into the same
     // bounded window, so concurrent opposite-edge updates could otherwise race retention.
-    const owner = lock?.claim(sid, { now });
-    if (!owner) return;
+    const lease = lock?.begin(sid, { now });
+    if (!lease) return;
+    const { owner, controller } = lease;
     setLoadingOlder(false);
     const startedAt = Date.now();
     emitHistoryPaginationDiagnostic({
@@ -1531,9 +1522,6 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
       loadedCount: messages.length,
       visibleCount,
     });
-    const controller = new AbortController();
-    historyPageAbortRef.current?.abort();
-    historyPageAbortRef.current = controller;
     setLoadingNewer(true);
     let result: Awaited<ReturnType<typeof loadNewerMessages>> = false;
     try {
@@ -1565,8 +1553,7 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
         nextCursor: result && typeof result === "object" && "newestEntryId" in result ? result.newestEntryId ?? null : null,
         elapsedMs: Date.now() - startedAt,
       });
-      lock?.release(owner);
-      if (historyPageAbortRef.current === controller) historyPageAbortRef.current = null;
+      lock?.finish(owner);
       setLoadingNewer(false);
       setOlderSettleSeq((seq) => seq + 1);
     }
@@ -1644,8 +1631,6 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
   // the file cleans the paging state up on unmount, and the read is a socket the browser keeps
   // until it answers.
   useEffect(() => () => {
-    historyPageAbortRef.current?.abort();
-    historyPageAbortRef.current = null;
     historyPageLockRef.current?.invalidate();
   }, []);
 
@@ -2618,13 +2603,11 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
           // in a `finally` and the read is bounded, so the find panel's own button — disabled
           // while this promise is pending — can be wedged by a request that never answers.
           const lock = historyPageLockRef.current;
-          const token = lock?.claim(session.id, { force: true, now: Date.now() }) ?? null;
-          if (!token) return;
-          // Match the sentinel's request lifecycle: reclaiming an expired lock cancels its
-          // straggler, and a session/branch switch aborts this read with the shared controller.
-          const controller = new AbortController();
-          historyPageAbortRef.current?.abort();
-          historyPageAbortRef.current = controller;
+          const lease = lock?.begin(session.id, { force: true, now: Date.now() }) ?? null;
+          if (!lease) return;
+          // The shared lease owns both the paging right and its abort signal. Reclaiming an
+          // expired lock cancels the straggler before the new request can land.
+          const { owner: token, controller } = lease;
           setLoadingNewer(false);
           setLoadingOlder(true);
           try {
@@ -2639,11 +2622,10 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
               },
             });
           } finally {
-            if (historyPageAbortRef.current === controller) historyPageAbortRef.current = null;
             // A stale find request must not clear the spinner or re-arm pagination for a
             // newer session/branch request that now owns the shared paging right.
             if (lock?.owner() === token) {
-              lock.release(token);
+              lock.finish(token);
               setLoadingOlder(false);
               setOlderSettleSeq((seq) => seq + 1);
             }
