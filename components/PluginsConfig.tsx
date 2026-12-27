@@ -679,6 +679,12 @@ export function PluginsConfig({
     void loadPlugins();
   }, [cwd]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  useEffect(() => {
+    const refreshSandboxSettings = () => { void loadPlugins(); };
+    window.addEventListener("pi:plugins-sandbox-updated", refreshSandboxSettings);
+    return () => window.removeEventListener("pi:plugins-sandbox-updated", refreshSandboxSettings);
+  }, [loadPlugins]);
+
   // Whether project packages load, and the Project scope can be chosen, follows
   // the folder's trust, which can change while this section stays mounted
   // (hidden) in Settings: trusting from Settings › MCP. A new decision loads the

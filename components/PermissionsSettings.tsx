@@ -82,6 +82,7 @@ export function PermissionsSettings({ cwd }: { cwd: string | null }) {
           body: JSON.stringify({ action: "sandbox-all-off", ...(cwd ? { cwd } : {}) }),
         });
         await readJsonOrThrow(pluginResponse);
+        window.dispatchEvent(new Event("pi:plugins-sandbox-updated"));
       }
       setSettings({
         mode: value.mode === "off" ? "off" : "strict",
