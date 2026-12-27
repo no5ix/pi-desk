@@ -966,6 +966,7 @@ export function createSubagentController(
             ownerSessionId: pluginWorkerSessionId,
             registry,
             paths: pluginExtensionPlan.sandboxedPaths,
+            extensionSources: pluginExtensionPlan.sandboxedSources,
             cwd: childCwd,
             allowedRoots: [...new Set([childCwd, agentDir, ...pluginExtensionPlan.sandboxedRoots])],
             projectTrusted: settingsManager.isProjectTrusted(),
