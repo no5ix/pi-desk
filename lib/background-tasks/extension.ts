@@ -183,8 +183,8 @@ export function isUserInstalledBackgroundTasks(extension: Pick<Extension, "path"
 
 /** True only for the package bundled in this Pi Desk installation. */
 export function isPiDeskBundledBackgroundTasks(extension: Pick<Extension, "path" | "resolvedPath">): boolean {
-  // The per-session inline activation IS the bundled package, loaded through a
-  // spawn callback bound to one worker session's sandbox capability.
+  // The per-session inline activation IS the bundled package, loaded through
+  // a spawn callback bound to one worker session's authorization boundary.
   if (extension.path === SESSION_SCOPED_BACKGROUND_TASKS_EXTENSION_PATH) return true;
   const bundledEntry = resolveInstalledBackgroundTasksEntry();
   const bundledRoot = resolve(process.cwd(), "node_modules", BACKGROUND_TASKS_PACKAGE_NAME) + "/";
