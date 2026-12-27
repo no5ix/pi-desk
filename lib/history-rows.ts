@@ -1,7 +1,6 @@
 import type { AgentMessage } from "./types";
 
 export type HistoryRowsUpdate<T> = T[] | ((previous: T[]) => T[]);
-export type HistoryValueUpdate<T> = T | ((previous: T) => T);
 
 export type HistoryRowsState = {
   messages: AgentMessage[];
@@ -20,11 +19,6 @@ export type HistoryRowsAction =
   | { type: "messages"; update: HistoryRowsUpdate<AgentMessage> }
   | { type: "entryIds"; update: HistoryRowsUpdate<string> }
   | { type: "replace" | "prepend" | "append"; messages: AgentMessage[]; entryIds: string[] }
-  | { type: "olderCursor"; value: HistoryValueUpdate<string | null> }
-  | { type: "hasOlder"; value: HistoryValueUpdate<boolean> }
-  | { type: "newerCursor"; value: HistoryValueUpdate<string | null> }
-  | { type: "hasNewer"; value: HistoryValueUpdate<boolean> }
-  | { type: "branchToken"; value: HistoryValueUpdate<string | null> }
   | {
       /** Commit a page's rows and every affected pagination boundary in one reducer transition. */
       type: "page";
@@ -69,16 +63,6 @@ export function historyRowsReducer(state: HistoryRowsState, action: HistoryRowsA
         messages: [...state.messages, ...action.messages],
         entryIds: [...state.entryIds, ...action.entryIds],
       };
-    case "olderCursor":
-      return { ...state, olderCursor: typeof action.value === "function" ? action.value(state.olderCursor ?? null) : action.value };
-    case "hasOlder":
-      return { ...state, hasOlder: typeof action.value === "function" ? action.value(state.hasOlder ?? false) : action.value };
-    case "newerCursor":
-      return { ...state, newerCursor: typeof action.value === "function" ? action.value(state.newerCursor ?? null) : action.value };
-    case "hasNewer":
-      return { ...state, hasNewer: typeof action.value === "function" ? action.value(state.hasNewer ?? false) : action.value };
-    case "branchToken":
-      return { ...state, branchToken: typeof action.value === "function" ? action.value(state.branchToken ?? null) : action.value };
     case "page": {
       const rows = action.direction === "older"
         ? { messages: [...action.messages, ...state.messages], entryIds: [...action.entryIds, ...state.entryIds] }
