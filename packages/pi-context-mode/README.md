@@ -4,6 +4,7 @@ This package vendors the upstream Context Mode Pi extension bundle from
 [mksglu/context-mode](https://github.com/mksglu/context-mode).
 
 - Upstream version: `2.2.25`
+- Upstream Node.js requirement: `>=24.15.0`
 - Upstream commit: `425b3c7c66605b4b7e894ceac1ba4011dc15782c`
 - Upstream bundle: `plugins/claude-code/pi/index.js`
 - Local entrypoint: `dist/extensions/context-mode.js`

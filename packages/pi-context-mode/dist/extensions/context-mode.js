@@ -32744,7 +32744,7 @@ async function runCommand(cmd, shell, ctx, deadline, boundMs) {
     env: buildChildEnv(process.env),
     signal: ctx.signal,
     timeoutMs: left,
-    piDeskContextMode: { tool: "ctx_batch", command: cmd }
+    piDeskContextMode: { tool: "ctx_batch", command: cmd, maxBytes: COLLECT_MAX_BYTES }
   });
   if (r.killed === "timeout") return stoppedAt(cmd, formatError2("TIMEOUT", { ms: boundMs }));
   if (r.killed === "cancel") return stoppedAt(cmd, CANCELLED_LINE);
@@ -40291,13 +40291,13 @@ async function handler3(raw, ctx) {
     if (input2.background === true) {
       const node2 = nodeLaunch(env);
       const bound = String(input2.timeoutMs ?? 0);
-      const r2 = await runProcess([node2.file, "-e", LAUNCHER, "--", "start", tmpDir ?? "", bound, ...argv], { cwd, env: node2.env, signal: ctx.signal, timeoutMs, piDeskContextMode: { tool: "ctx_execute", language: input2.language, code: input2.code, intent: input2.intent, background: true } });
+      const r2 = await runProcess([node2.file, "-e", LAUNCHER, "--", "start", tmpDir ?? "", bound, ...argv], { cwd, env: node2.env, signal: ctx.signal, timeoutMs, piDeskContextMode: { tool: "ctx_execute", language: input2.language, code: input2.code, intent: input2.intent, background: true, maxBytes: COLLECT_MAX_BYTES } });
       const pid = r2.stdout.toString("utf8");
       if (r2.exitCode !== 0 || pid === "" || !Number.isSafeInteger(Number(pid))) return fail5(spawnFailed(argv[0], cwd), journal);
       handedOff = true;
       return { text: BACKGROUND_REPLY_PREFIX + pid, isError: false, sandboxBytes: 0, journal };
     }
-    const r = await runProcess(argv, { cwd, env, signal: ctx.signal, timeoutMs, piDeskContextMode: { tool: "ctx_execute", language: input2.language, code: input2.code, intent: input2.intent, background: false } });
+    const r = await runProcess(argv, { cwd, env, signal: ctx.signal, timeoutMs, piDeskContextMode: { tool: "ctx_execute", language: input2.language, code: input2.code, intent: input2.intent, background: false, maxBytes: COLLECT_MAX_BYTES } });
     if (r.killed === "timeout") return fail5(new CtxError("TIMEOUT", { ms: timeoutMs }).toLine(), journal);
     if (r.killed === "cancel") return fail5(CANCELLED_LINE, journal);
     if (r.killed === "output") return fail5(formatError2("OUTPUT_TOO_LARGE", { bytes: COLLECT_MAX_BYTES }), journal);

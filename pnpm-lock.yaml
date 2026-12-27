@@ -3674,6 +3674,7 @@ packages:
 
   pi-context-mode@file:packages/pi-context-mode:
     resolution: {directory: packages/pi-context-mode, type: directory}
+    engines: {node: '>=24.15.0'}
 
   pi-background-tasks@file:packages/pi-background-tasks:
     resolution: {directory: packages/pi-background-tasks, type: directory}
