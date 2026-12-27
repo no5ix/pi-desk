@@ -972,11 +972,14 @@ export function createSubagentController(
             // Load session_start-created plugin tools before the child SDK applies its
             // fixed tool allowlist (notably Context Mode's ctx_* tools).
             prepareSessionStart: true,
+            prepareBeforeAgentStart: true,
+            firstPrompt: delegatedTask,
             sessionStartContext: {
               sessionManager,
+              model: parent.inner.model,
               isProjectTrusted: () => settingsManager.isProjectTrusted(),
               hasUI: false,
-              isIdle: () => true,
+              isIdle: () => false,
             },
           });
         } catch (error) {
