@@ -556,7 +556,7 @@ test("a page the reader scrolled up for is rendered in the commit that prepends 
     "the page's payload travels with its row count, because the byte budget's floor is the rendered window");
   assert.match(prepend, /options\?\.onLanded\?\.\(pageContext\.messages\.length, pageBytes\);/,
     "onLanded is called in the same batch as the prepend, not from a later promise");
-  assert.ok(prepend.indexOf("options?.onLanded?.(") > prepend.indexOf("setEntryIds((prev) =>"),
+  assert.ok(prepend.indexOf("options?.onLanded?.(") > prepend.indexOf('dispatchHistoryRows({ type: "prepend"'),
     "the window is told after the rows are in state, so its growth is measured against the prepended list");
   const loader = chatWindowSource.slice(
     chatWindowSource.indexOf("  const loadOlderPage = useCallback((options?: { force?: boolean }) => {"),
