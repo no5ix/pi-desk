@@ -1582,13 +1582,17 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         contextLoadIdRef.current += 1;
       }
       // Pin the exact server-resolved branch identity before any cache decision or snapshot write.
-      historyBranchTokenRef.current = d.context.branchToken ?? d.leafId ?? "empty";
+      // A same-session external branch change invalidates the old window just as surely as an
+      // explicit leaf switch; never merge the old branch's rows merely because some IDs overlap.
+      const nextBranchToken = d.context.branchToken ?? d.leafId ?? "empty";
+      const branchChanged = messagesRef.current.length > 0 && historyBranchTokenRef.current !== nextBranchToken;
+      historyBranchTokenRef.current = nextBranchToken;
       dispatchHistoryRows({
         type: "page", direction: "replace",
         messages: messagesRef.current, entryIds: entryIdsRef.current,
         olderCursor: historyCursorRef.current, hasOlder: hasEarlierMessagesRef.current,
         newerCursor: historyAfterCursorRef.current, hasNewer: hasLaterMessagesRef.current,
-        branchToken: historyBranchTokenRef.current,
+        branchToken: nextBranchToken,
       });
       // Freshness check: when the disk snapshot is unchanged (same opaque
       // revision), keep any history the user already paged in instead of
@@ -1602,7 +1606,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // live-tail keep's own doc says a leaf jump must not go through that rule. Applying the
       // keeps here is the report "Edit from here, and the chat keeps showing the old reply" —
       // only a session switch away and back cleared it, because the switch re-read the leaf.
-      const revisionUnchanged = !options?.rebranch && Boolean(
+      const revisionUnchanged = !options?.rebranch && !branchChanged && Boolean(
         d.snapshotRevision
         && cached?.revision === d.snapshotRevision
         // A cached window of zero rows is never "unchanged": keeping it is keeping the blank
@@ -1617,7 +1621,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // snapshot never saw. The tail swap and the wholesale replace below both cut to the
       // snapshot's tail — which is how a steer "disappears until I reload". A read that is
       // behind the live tail keeps the live rows (its leaf/stats/plan meta still apply).
-      const keepLiveTail = !options?.rebranch && liveTailAheadOfRead(entryIdsRef.current, d.context.entryIds ?? []);
+      const keepLiveTail = !options?.rebranch && !branchChanged && liveTailAheadOfRead(entryIdsRef.current, d.context.entryIds ?? []);
       const keepLiveWindow = revisionUnchanged || keepLiveTail;
       const persistedMessages = keepLiveWindow ? messagesRef.current : d.context.messages;
       setData(keepLiveWindow
@@ -1641,7 +1645,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // the loaded window, the head is older history the reader scrolled in, and the wholesale
       // replace below erases it on every run end — the reader's scroll-up restarts from the tail
       // forever ("scrolling up many times loads nothing" on a session that keeps working).
-      const windowMerge = planLoadedWindowMerge(entryIdsRef.current, d.context.entryIds ?? []);
+      const windowMerge = branchChanged ? null : planLoadedWindowMerge(entryIdsRef.current, d.context.entryIds ?? []);
       if (revisionUnchanged) {
         // Refresh the cached snapshot with the newest leaf/tree/stats while
         // preserving the wider loaded window.
@@ -1671,7 +1675,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         // "Load earlier messages" row keeps its watermark and its promise. The live entry ids
         // queue is left alone on purpose - the head rows keep their slots, and the swapped tail
         // carries the same entry ids the stream named for them.
-      } else if (d.context.messages.length === 0 && messagesRef.current.length > 0) {
+      } else if (d.context.messages.length === 0 && messagesRef.current.length > 0 && !branchChanged) {
         // A whole-file read that carries **no rows** is not the file's word about a session that
         // has them — measured: the runtime's context view answered a live 1,200-entry session
         // with `{ messages: [], oldestEntryId: null, hasMore: false }` because the route's
