@@ -81,3 +81,11 @@ test("live message entries advance the branch token used to validate pagination 
   assert.match(hook, /context: \{ \.\.\.previous\.context, branchToken: liveEntryId \}/,
     "the SessionData mirror carries the same branch identity as the history reducer");
 });
+
+test("history pages deduplicate against entry IDs queued by the live stream before row alignment", () => {
+  assert.match(
+    hook,
+    /pendingEntryIdsRef\.current\.length > 0\s*\? \[\.\.\.entryIdsRef\.current, \.\.\.pendingEntryIdsRef\.current\]\s*:\s*entryIdsRef\.current/,
+    "the stream queues an entry ID before React's alignment effect commits it; a forward page crossing that interval must not append the same row twice",
+  );
+});
