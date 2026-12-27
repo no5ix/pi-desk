@@ -29,7 +29,7 @@ function pathsFromText(value: string): string[] {
  * refuses a sandboxed session when the policy is not enforceable, fail
  * closed; it never runs the conversation unsandboxed under a weakened policy.
  */
-export function PermissionsSettings({ cwd }: { cwd: string | null }) {
+export function PermissionsSettings() {
   const [settings, setSettings] = useState<PermissionSettings>(DEFAULT_SETTINGS);
   const [writableText, setWritableText] = useState("");
   const [denyReadText, setDenyReadText] = useState("");
@@ -75,15 +75,6 @@ export function PermissionsSettings({ cwd }: { cwd: string | null }) {
         body: JSON.stringify(next),
       });
       const value = await readJsonOrThrow<PermissionSettings>(response);
-      if (value.mode === "off") {
-        const pluginResponse = await fetch("/api/plugins", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action: "sandbox-all-off", ...(cwd ? { cwd } : {}) }),
-        });
-        await readJsonOrThrow(pluginResponse);
-        window.dispatchEvent(new Event("pi:plugins-sandbox-updated"));
-      }
       setSettings({
         mode: value.mode === "off" ? "off" : "strict",
         writableRoots: Array.isArray(value.writableRoots) ? value.writableRoots : [],
