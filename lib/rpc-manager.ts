@@ -6329,8 +6329,9 @@ async function requestSentinelPermission(
   const decisionRequestId = randomUUID();
   // Sentinel must see the entire command it is authorizing. Never approve a
   // truncated preview while the launcher would execute the full payload.
-  const operationBytes = request.operation ? JSON.stringify(request.operation).length : 0;
-  if (request.command.length > 20_000 || operationBytes > 20_000) {
+  const operationPayload = request.operation ? JSON.stringify(request.operation) : undefined;
+  const operationBytes = operationPayload === undefined ? 0 : Buffer.byteLength(operationPayload, "utf8");
+  if (Buffer.byteLength(request.command, "utf8") > 20_000 || operationBytes > 20_000) {
     return Promise.resolve({
       decision: "deny",
       reason: "The exact operation is too large for Sentinel to review in full; nothing was executed.",
@@ -6459,6 +6460,7 @@ async function requestSentinelPermission(
       command: request.command,
       cwd: request.cwd,
       analysis: request.analysis,
+      ...(request.operation ? { operation: request.operation } : {}),
       environmentNames: sentinelEnvironmentNames(request.command, request.env, includePolicy),
       executionBoundary: request.executionBoundary ?? "unsandboxed-approved",
     }, { includePolicy });
