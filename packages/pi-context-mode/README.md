@@ -16,9 +16,11 @@ are delegated through the Pi Desk host bridge. Other Context Mode maintenance
 and diagnostic process calls retain their upstream execution behavior.
 
 The bridge preserves Context Mode's argv, cwd, environment, timeout, output
-limit, and cancellation contract. It runs ordinary commands inside the owning
-session executor and routes operations requiring Sentinel approval through the
-trusted host-approved Bash launcher. No global child_process monkey-patching is
-used.
+limit, and cancellation behavior. The existing Pi Desk Bash relay combines
+stdout and stderr into one output stream, so the bridged result follows that
+same relay behavior rather than exposing separate streams. Ordinary commands
+run inside the owning session executor; operations requiring Sentinel approval
+use the trusted host-approved Bash launcher. No global child_process
+monkey-patching is used.
 
 The upstream license is included in `LICENSE`.

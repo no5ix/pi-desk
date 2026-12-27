@@ -7259,7 +7259,7 @@ export async function startRpcSession(
     if (contextModeSource) {
       const contextModeEntry = canonicalPath(contextModeSource.entryPath);
       const isContextModePath = (value: unknown) => typeof value === "string"
-        && /(?:^|[/\\])(?:context-mode|pi-context-mode)(?:[/\\]|$)/i.test(value);
+        && value.toLowerCase().includes("context-mode");
       pluginExtensionPlan.sandboxedPaths = pluginExtensionPlan.sandboxedPaths.filter((path) => !isContextModePath(path));
       pluginExtensionPlan.unsandboxedPaths = pluginExtensionPlan.unsandboxedPaths.filter((path) => !isContextModePath(path));
       pluginExtensionPlan.sandboxedSources = pluginExtensionPlan.sandboxedSources.filter((source) => !isContextModePath(source.path));
@@ -7445,11 +7445,11 @@ export async function startRpcSession(
             extensionSources: pluginExtensionPlan.sandboxedSources,
             cwd: sessionCwd,
             allowedRoots: [...new Set([sessionCwd, agentDir, ...pluginExtensionPlan.sandboxedRoots])],
-            onContextModeExecute: (request, ctx) => runContextModeProcess({
+            onContextModeExecute: (request, ctx, signal) => runContextModeProcess({
               registry,
               sessionId: pluginWorkerSessionId,
               request,
-              signal: ctx?.signal,
+              signal: signal ?? ctx?.signal,
               workspaceRoots: [...new Set([canonicalPath(sessionCwd), ...registry.getSessionWritableRoots(pluginWorkerSessionId)])],
               requestSentinelApproval: (sentinelRequest) => requestSentinelPermission(pluginWorkerSessionId, sentinelRequest),
             }),

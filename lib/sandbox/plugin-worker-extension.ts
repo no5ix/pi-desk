@@ -130,12 +130,12 @@ function sessionContext(ctx: any, pi?: ExtensionAPI): Record<string, unknown> {
   };
 }
 
-async function handleWorkerHostRequest(frame: any, ctx?: any, pi?: ExtensionAPI, onWorkerAction?: (action: any, ctx: any) => Promise<boolean> | boolean, onContextModeExecute?: (request: any, ctx: any) => Promise<unknown>): Promise<unknown> {
+async function handleWorkerHostRequest(frame: any, ctx?: any, pi?: ExtensionAPI, onWorkerAction?: (action: any, ctx: any) => Promise<boolean> | boolean, onContextModeExecute?: (request: any, ctx: any, signal?: AbortSignal) => Promise<unknown>, signal?: AbortSignal): Promise<unknown> {
   const args = frame?.args ?? {};
   const opts = args.opts && typeof args.opts === "object" ? { ...args.opts, signal: ctx?.signal } : { signal: ctx?.signal };
   if (frame.method === "context-mode.execute") {
     if (!onContextModeExecute) throw new Error("Context Mode host execution is not configured for this session");
-    return onContextModeExecute(args, ctx);
+    return onContextModeExecute(args, ctx, signal ?? ctx?.signal);
   }
   if (frame.method === "host.action") {
     if (!pi) throw new Error("plugin host action has no parent runtime");
@@ -301,7 +301,7 @@ export function createPluginWorkerProxyExtension(options: {
   /** Session snapshot available before the parent AgentSession has been constructed. */
   sessionStartContext?: any;
   /** Trusted per-session execution bridge for the Pi Desk-managed Context Mode bundle. */
-  onContextModeExecute?: (request: any, ctx: any) => Promise<unknown>;
+  onContextModeExecute?: (request: any, ctx: any, signal?: AbortSignal) => Promise<unknown>;
 }) {  return async (pi: ExtensionAPI) => {
     let latestContext: any;
     let workerGeneration = -1;
@@ -401,7 +401,7 @@ export function createPluginWorkerProxyExtension(options: {
             context: sessionContext(currentCtx, pi),
           }, {
             ...(signal ? { signal } : {}),
-            onHostRequest: (request: any) => handleWorkerHostRequest(request, currentCtx, pi, handlePluginAction),
+            onHostRequest: (request: any) => handleWorkerHostRequest(request, currentCtx, pi, handlePluginAction, options.onContextModeExecute),
           });
           return unwrapWorkerEnvelope(response, pi, currentCtx);
         },
@@ -413,7 +413,7 @@ export function createPluginWorkerProxyExtension(options: {
             args: { method: "applyCompletion", lines, cursorLine, cursorCol, item, prefix },
             context: sessionContext(currentCtx, pi),
           }, {
-            onHostRequest: (request: any) => handleWorkerHostRequest(request, currentCtx, pi, handlePluginAction),
+            onHostRequest: (request: any) => handleWorkerHostRequest(request, currentCtx, pi, handlePluginAction, options.onContextModeExecute),
           })).catch((error) => console.error("sandboxed autocomplete completion tracking failed:", error));
           return result;
         },
@@ -450,7 +450,7 @@ export function createPluginWorkerProxyExtension(options: {
           await ensureWorkerReady();
           const response = await options.registry.callPluginWorker(options.ownerSessionId, "plugins.call", {
             tool: tool.name, args: params, toolCallId, context: sessionContext(ctx, pi),
-          }, { onUpdate, onHostRequest: (request: any) => handleWorkerHostRequest(request, ctx, pi, handlePluginAction, options.onContextModeExecute), ...(signal ? { signal } : {}) });
+          }, { onUpdate, onHostRequest: (request: any) => handleWorkerHostRequest(request, ctx, pi, handlePluginAction, options.onContextModeExecute, signal), ...(signal ? { signal } : {}) });
           return unwrapWorkerEnvelope(response, pi, ctx);
         },
       } as any);
