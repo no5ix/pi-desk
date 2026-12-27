@@ -134,16 +134,62 @@ function harness(answer, live) {
     setActiveLeafId: () => {},
     dispatchHistoryRows: (action) => {
       if (action.type === 'page') {
-        if (action.direction === 'replace') { calls.setMessages.push(action.messages); calls.setEntryIds.push(action.entryIds); }
-        else if (action.direction === 'older' && action.messages.length) { calls.setMessages.push((previous) => [...action.messages, ...previous]); calls.setEntryIds.push((previous) => [...action.entryIds, ...previous]); }
-        else if (action.direction === 'newer' && action.messages.length) { calls.setMessages.push((previous) => [...previous, ...action.messages]); calls.setEntryIds.push((previous) => [...previous, ...action.entryIds]); }
-      } else if (action.type === 'replace') { calls.setMessages.push(action.messages); calls.setEntryIds.push(action.entryIds); }
-      else if (action.type === 'prepend') { calls.setMessages.push((previous) => [...action.messages, ...previous]); calls.setEntryIds.push((previous) => [...action.entryIds, ...previous]); }
-      else if (action.type === 'append') { calls.setMessages.push((previous) => [...previous, ...action.messages]); calls.setEntryIds.push((previous) => [...previous, ...action.entryIds]); }
+        if (action.direction === 'replace') {
+          // loadSession first publishes the existing row pair with the newly resolved branch
+          // token. That reducer transition is metadata-only when the arrays are unchanged.
+          if (action.messages !== env.messagesRef.current || action.entryIds !== env.entryIdsRef.current) {
+            calls.setMessages.push(action.messages);
+            calls.setEntryIds.push(action.entryIds);
+            env.messagesRef.current = action.messages;
+            env.entryIdsRef.current = action.entryIds;
+          }
+        } else if (action.direction === 'older' && action.messages.length) {
+          const messages = [...action.messages, ...env.messagesRef.current];
+          const entryIds = [...action.entryIds, ...env.entryIdsRef.current];
+          calls.setMessages.push(messages);
+          calls.setEntryIds.push(entryIds);
+          env.messagesRef.current = messages;
+          env.entryIdsRef.current = entryIds;
+        } else if (action.direction === 'newer' && action.messages.length) {
+          const messages = [...env.messagesRef.current, ...action.messages];
+          const entryIds = [...env.entryIdsRef.current, ...action.entryIds];
+          calls.setMessages.push(messages);
+          calls.setEntryIds.push(entryIds);
+          env.messagesRef.current = messages;
+          env.entryIdsRef.current = entryIds;
+        }
+      } else if (action.type === 'replace') {
+        calls.setMessages.push(action.messages);
+        calls.setEntryIds.push(action.entryIds);
+        env.messagesRef.current = action.messages;
+        env.entryIdsRef.current = action.entryIds;
+      } else if (action.type === 'prepend') {
+        const messages = [...action.messages, ...env.messagesRef.current];
+        const entryIds = [...action.entryIds, ...env.entryIdsRef.current];
+        calls.setMessages.push(messages);
+        calls.setEntryIds.push(entryIds);
+        env.messagesRef.current = messages;
+        env.entryIdsRef.current = entryIds;
+      } else if (action.type === 'append') {
+        const messages = [...env.messagesRef.current, ...action.messages];
+        const entryIds = [...env.entryIdsRef.current, ...action.entryIds];
+        calls.setMessages.push(messages);
+        calls.setEntryIds.push(entryIds);
+        env.messagesRef.current = messages;
+        env.entryIdsRef.current = entryIds;
+      }
     },
     setHistorySessionId: (value) => calls.setHistorySessionId.push(value),
-    setMessages: (value) => calls.setMessages.push(value),
-    setEntryIds: (value) => calls.setEntryIds.push(value),
+    setMessages: (value) => {
+      const next = typeof value === 'function' ? value(env.messagesRef.current) : value;
+      calls.setMessages.push(next);
+      env.messagesRef.current = next;
+    },
+    setEntryIds: (value) => {
+      const next = typeof value === 'function' ? value(env.entryIdsRef.current) : value;
+      calls.setEntryIds.push(next);
+      env.entryIdsRef.current = next;
+    },
     resetLiveEntryIds: () => { calls.resetLiveEntryIds += 1; },
     setHistoryCursor: (value) => calls.setHistoryCursor.push(value),
     setHasEarlierMessages: (value) => calls.setHasEarlierMessages.push(value),
