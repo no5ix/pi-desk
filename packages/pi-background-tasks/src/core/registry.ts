@@ -1530,13 +1530,14 @@ export class BackgroundTaskRegistry {
       // pi-desk spawn adapter consumes it once; it is never stored globally.
       const spawnAuthorization = await this.beforeSpawn?.(normalizedCommand, ctx.cwd, admission.controller.signal, this.env);
       this.assertTaskAdmissionOpen('a reloadable background task', admission);
-      const spawnForTask: BackgroundTaskSpawn = (command, args, spawnOptions) => this.spawn(
-        command,
-        args,
-        (spawnAuthorization === undefined
-          ? spawnOptions
-          : { ...spawnOptions, __piDeskSentinelAuthorization: spawnAuthorization }) as SpawnOptions,
-      );
+      let spawnAuthorizationPending = spawnAuthorization !== undefined;
+      const spawnForTask: BackgroundTaskSpawn = (command, args, spawnOptions) => {
+        const options = spawnAuthorizationPending
+          ? { ...spawnOptions, __piDeskSentinelAuthorization: spawnAuthorization } as SpawnOptions
+          : spawnOptions;
+        spawnAuthorizationPending = false;
+        return this.spawn(command, args, options);
+      };
       execution = await createReloadableShellExecutionV1({
         task,
         identity: this.reloadShellIdentity,
