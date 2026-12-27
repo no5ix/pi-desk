@@ -208,13 +208,15 @@ try {
   // the runtime its server will find — keyed to this checkout and the isolated agent dir, the
   // same way scripts/dev-server.mjs does for a user launch — and stops it over its own socket
   // in teardown. A sessions-LIST-only suite would not need it; the live-wrapper section does.
-  const runtimeStart = spawnSync(process.execPath,
-    [join(root, "bin/runtime.mjs"), "start", "--cwd", root, "--mode", mode === "dev" ? "dev" : "prod"],
-    { cwd: root, env: serverEnv, stdio: ["ignore", "pipe", "pipe"], timeout: 120_000 });
-  writeFileSync(join(artifacts, "runtime.log"),
-    `[start] status ${String(runtimeStart.status)}\n${runtimeStart.stdout?.toString() ?? ""}${runtimeStart.stderr?.toString() ?? ""}\n`);
-  assert.equal(runtimeStart.status, 0, `The Pi SDK runtime did not start for the harness; see ${join(artifacts, "runtime.log")}`);
-  runtimeStarted = true;
+  if (process.env.E2E_PAGINATION_ONLY !== "1") {
+    const runtimeStart = spawnSync(process.execPath,
+      [join(root, "bin/runtime.mjs"), "start", "--cwd", root, "--mode", mode === "dev" ? "dev" : "prod"],
+      { cwd: root, env: serverEnv, stdio: ["ignore", "pipe", "pipe"], timeout: 120_000 });
+    writeFileSync(join(artifacts, "runtime.log"),
+      `[start] status ${String(runtimeStart.status)}\n${runtimeStart.stdout?.toString() ?? ""}${runtimeStart.stderr?.toString() ?? ""}\n`);
+    assert.equal(runtimeStart.status, 0, `The Pi SDK runtime did not start for the harness; see ${join(artifacts, "runtime.log")}`);
+    runtimeStarted = true;
+  }
 
   async function api(path, status = 200) {
     const response = await fetch(`${base}${path}`, { signal: AbortSignal.timeout(30_000) });
@@ -281,6 +283,7 @@ try {
   assert.equal(compacted.context.messages.some((entry) => entry.role === "user"), false);
   console.log("PASS: bounded history, branch context, pagination root, and API errors");
 
+  if (process.env.E2E_PAGINATION_ONLY !== "1") {
   // #632 regression: a live wrapper shadows the session file. Ordinary reads
   // keep that snapshot (two processes writing one JSONL is unsupported). A
   // mount/refresh GET (?force=1) must see the external append and stay stable.
@@ -660,6 +663,7 @@ try {
     page = undefined;
   }
   await checkMissingWorkspace(browser, base, missingProject);
+  }
 } catch (error) {
   console.error(error);
   process.exitCode = 1;
