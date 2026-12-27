@@ -514,9 +514,10 @@ test("uses server pagination state instead of guessing from rendered rows", () =
     source.indexOf("const loadContext = useCallback"),
     source.indexOf("const loadTools = useCallback"),
   );
-  assert.match(source, /const \[hasEarlierMessages, setHasEarlierMessages\] = useState\(false\)/);
-  assert.match(source, /setHasEarlierMessages\(d\.context\.hasMore\)/);
-  assert.match(source, /setHistoryCursor\(d\.context\.oldestEntryId\)/);
+  assert.match(source, /const hasEarlierMessages = historyRows\.hasOlder \?\? false/);
+  assert.match(source, /const historyCursor = historyRows\.olderCursor \?\? null/);
+  assert.match(source, /const historyAfterCursor = historyRows\.newerCursor \?\? null/);
+  assert.match(loadContextSource, /type: "page"[\s\S]*?olderCursor,[\s\S]*?hasOlder,[\s\S]*?newerCursor,[\s\S]*?hasNewer/);
   assert.match(loadContextSource, /const isPage = Boolean\(before \|\| after\)/);
   assert.match(loadContextSource, /messages: \[\.\.\.pageContext\.messages, \.\.\.prev\.context\.messages\]/);
   assert.match(loadContextSource, /messages: \[\.\.\.prev\.context\.messages, \.\.\.pageContext\.messages\]/);
