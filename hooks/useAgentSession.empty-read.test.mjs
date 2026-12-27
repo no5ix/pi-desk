@@ -46,7 +46,7 @@ const emptyContext = {
 /** The hook's `loadContext` over a fake read; the calls it makes are collected for the asserts. */
 function harness(answer) {
   const calls = {
-    setMessages: [], setEntryIds: [], setHistoryCursor: [], setHasEarlierMessages: [],
+    setMessages: [], setEntryIds: [], setHistoryCursor: [], setHasEarlierMessages: [], setHistoryAfterCursor: [], setHasLaterMessages: [],
     setData: [], resetLiveEntryIds: 0, setHistorySessionId: [],
   };
   let requestUrl = null;
@@ -104,8 +104,8 @@ function harness(answer) {
     deduplicateHistoryPageRows: (messages, ids) => ({ messages, entryIds: ids }),
     setHistoryCursor: (value) => calls.setHistoryCursor.push(value),
     setHasEarlierMessages: (value) => calls.setHasEarlierMessages.push(value),
-    setHistoryAfterCursor: () => {},
-    setHasLaterMessages: () => {},
+    setHistoryAfterCursor: (value) => calls.setHistoryAfterCursor.push(value),
+    setHasLaterMessages: (value) => calls.setHasLaterMessages.push(value),
     setData: (value) => calls.setData.push(value),
     setHistorySessionId: (value) => calls.setHistorySessionId.push(value),
     resetLiveEntryIds: () => { calls.resetLiveEntryIds += 1; },
@@ -143,4 +143,26 @@ test('a page that answers no rows keeps the cursor it was asked from', async () 
   await h.run('row-100');
   assert.equal(h.calls.setHistoryCursor[0], 'row-100', 'an empty page proves nothing about the floor');
   assert.deepEqual(h.calls.setHasEarlierMessages, [true], 'the row keeps its promise and its watermark');
+});
+
+test('a hidden-only older page advances its raw cursor without replacing visible rows', async () => {
+  const h = harness({
+    context: { ...emptyContext, oldestEntryId: 'row-50', hasMore: true },
+  });
+  const result = await h.run('row-100');
+  assert.equal(result.oldestEntryId, 'row-50', 'the server's raw cursor is returned as progress');
+  assert.deepEqual(h.calls.setHistoryCursor, ['row-50']);
+  assert.deepEqual(h.calls.setHasEarlierMessages, [true]);
+  assert.deepEqual(h.calls.setMessages, [], 'no visible rows are fabricated');
+});
+
+test('a hidden-only newer page advances its forward cursor without duplicating rows', async () => {
+  const h = harness({
+    context: { ...emptyContext, newestEntryId: 'row-200', hasLater: true },
+  });
+  const result = await h.run(null, undefined, 'row-100');
+  assert.equal(result.newestEntryId, 'row-200');
+  assert.deepEqual(h.calls.setHistoryAfterCursor, ['row-200']);
+  assert.deepEqual(h.calls.setHasLaterMessages, [true]);
+  assert.deepEqual(h.calls.setMessages, []);
 });
