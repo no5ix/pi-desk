@@ -195,6 +195,8 @@ test("session loads reject A-B-A responses from an older generation", async () =
   assert.match(body, /const sessionGeneration = sessionGenerationRef\.current/);
   assert.match(body, /sessionGenerationRef\.current === sessionGeneration/);
   assert.match(body, /if \(!isCurrent\(\)\) return null/);
+  assert.match(body, /if \(options\?\.rebranch\)[\s\S]*?contextPageIdRef\.current \+= 1;[\s\S]*?contextLoadIdRef\.current \+= 1;/,
+    "the rebranch snapshot invalidates all reads from the abandoned leaf");
   // The spinner's invariant moved to an ownership pair (loading-ownership rewrite):
   // only a showLoading read takes the flag, and only the flight that owns the flag
   // for this sid — the latest generation — may clear it once rows landed.
