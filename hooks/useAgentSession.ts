@@ -1150,13 +1150,21 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       }
       return;
     }
-    // Publish the cursor once, after both count- and byte-based trimming have
-    // finished. It must describe the final retained window, never an intermediate one.
-    if (nextCursor) {
-      if (direction === "newer") setHistoryCursor(nextCursor);
-      else { setHistoryAfterCursor(nextCursor); setHasLaterMessages(true); }
-    }
-    dispatchHistoryRows({ type: "replace", messages: nextMessages, entryIds: nextEntryIds });
+    // Publish the final retained rows and the matching cursor edge in one reducer transition,
+    // after both count- and byte-based trimming have finished. Never expose an intermediate edge.
+    dispatchHistoryRows({
+      type: "page",
+      direction: "replace",
+      messages: nextMessages,
+      entryIds: nextEntryIds,
+      ...(direction === "newer" ? {
+        olderCursor: nextCursor ?? historyCursorRef.current,
+        hasOlder: Boolean(nextCursor ?? historyCursorRef.current),
+      } : nextCursor ? {
+        newerCursor: nextCursor,
+        hasNewer: true,
+      } : {}),
+    });
     // Keep the data snapshot and the rendered row reducer in the same bounded address space.
     // Otherwise each page would remain retained in data.context after the visible window
     // evicted it, silently defeating the memory cap and leaving stale cursors for consumers.
@@ -1177,7 +1185,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     // to fetch from — this line is the only writer in the app that can put
     // "older exists" back after the server answered `hasMore: false` (the real end
     // of the branch), and it used to make that claim with no cursor at all.
-    if (direction === "newer") setHasEarlierMessages(Boolean(nextCursor ?? historyCursorRef.current));
     historyWindowDirectionRef.current = stillOverBudget ? direction : "newer";
   }, [messages, entryIds, loadedWindow, retentionRetryTick, setData]);
 
