@@ -19,7 +19,7 @@
 // The disk paths are untouched: the runtime holds the session, this answers; it does not, the
 // route reads the file, exactly as before.
 
-import { buildSessionContext, getSessionSettings } from "./session-reader.ts";
+import { buildSessionContext, buildSessionContextAfter, getSessionSettings } from "./session-reader.ts";
 import { readSessionContextUsage } from "./session-context-usage.ts";
 import { computeSessionStats } from "./session-stats.ts";
 import { computeSessionTotalActiveMs } from "./session-timing.ts";
@@ -49,6 +49,8 @@ export interface SessionViewParams {
   leafId?: string | null;
   /** Context mode: page upward - fetch the ancestors of this entry, excluding it. */
   before?: string | null;
+  /** Context mode: page forward from this retained active-branch entry. */
+  after?: string | null;
 }
 
 /** The structural view of a live `SessionManager` this projection reads. */
@@ -198,10 +200,15 @@ export function buildSessionViewPayload(
   }
 
   if (params.mode === "context") {
+    // Context reads may explicitly project a non-active leaf while the runtime manager keeps
+    // its own active pointer. The page identity must name the branch actually read, not that
+    // manager pointer, or the client correctly rejects every explicit branch-switch response.
+    const contextLeafId = params.leafId ?? leafId;
+    payload.leafId = contextLeafId;
     const notices = readSessionTranscriptNotices({
       entries,
       cwd: String(manager.getHeader()?.cwd ?? identity.cwd),
-      leafId: params.leafId ?? leafId,
+      leafId: contextLeafId,
       models,
     });
     // A request that names no leaf asks for the session's **current** leaf, exactly as the
@@ -210,15 +217,25 @@ export function buildSessionViewPayload(
     // measured on a live 1,200-entry session, this call answered 0 messages with
     // `oldestEntryId: null, hasMore: false`, and the chat's page erased its loaded window
     // and its paging cursor with that empty answer.
-    payload.noticesContext = attachTranscriptNotices(buildSessionContext(entries as never, params.before ?? params.leafId ?? leafId, {
-      deferThinking: params.deferThinking,
-      deferToolResultImages: params.deferMedia,
-      tail: params.tail,
-      excludeLeaf: Boolean(params.before),
-      wholeTurns: params.wholeTurns,
-      sessionId: identity.sessionId,
-      payloadLimitBytes: resolveSessionPageToolResultBytes(process.env.PI_WEB_MAX_EVENT_PAYLOAD_BYTES),
-    }), notices);
+    payload.noticesContext = attachTranscriptNotices(params.after
+      ? buildSessionContextAfter(entries as never, contextLeafId, params.after, {
+        deferThinking: params.deferThinking,
+        deferToolResultImages: params.deferMedia,
+        tail: params.tail,
+        wholeTurns: params.wholeTurns,
+        sessionId: identity.sessionId,
+        payloadLimitBytes: resolveSessionPageToolResultBytes(process.env.PI_WEB_MAX_EVENT_PAYLOAD_BYTES),
+      })
+      : buildSessionContext(entries as never, params.before ?? params.leafId ?? leafId, {
+        deferThinking: params.deferThinking,
+        deferToolResultImages: params.deferMedia,
+        tail: params.tail,
+        excludeLeaf: Boolean(params.before),
+        branchLeafId: contextLeafId,
+        wholeTurns: params.wholeTurns,
+        sessionId: identity.sessionId,
+        payloadLimitBytes: resolveSessionPageToolResultBytes(process.env.PI_WEB_MAX_EVENT_PAYLOAD_BYTES),
+      }), notices);
     payload.tail = params.tail;
     payload.before = params.before ?? null;
     return payload;

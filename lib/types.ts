@@ -499,6 +499,14 @@ export interface SessionContext {
   entryIds: string[]; // parallel to messages — the session entry id for each message
   oldestEntryId: string | null;
   hasMore: boolean;
+  /** Newer entries remain after this page when paging forward. */
+  hasLater?: boolean;
+  /** Newest retained entry when a forward page is loaded. */
+  newestEntryId?: string | null;
+  /** False when a forward cursor is not on the requested active branch. */
+  cursorFound?: boolean;
+  /** Active leaf ID used to bind pagination cursors to a branch. */
+  branchToken?: string;
   /** Turns on the branch before `oldestEntryId`, not loaded (the minimap numbers from it). */
   turnsBefore: number;
   thinkingLevel: string;

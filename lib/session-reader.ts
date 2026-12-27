@@ -948,8 +948,19 @@ export interface BuildSessionContextOptions {
    * (file-diff, references) pass nothing and get the entries untouched.
    */
   payloadLimitBytes?: number;
+  /** Active leaf used to fingerprint the branch when `leafId` is a before cursor. */
+  branchLeafId?: string | null;
   /** Session id used to build lazy URLs for historical tool-result images. */
   sessionId?: string;
+}
+
+/**
+ * The active leaf ID is stable while paging a fixed snapshot and changes when the
+ * active branch advances. Cursor membership is validated separately against its ancestry.
+ */
+function activeBranchToken(entries: SessionEntry[], leafId?: string | null): string {
+  if (leafId === null) return "empty";
+  return leafId ?? entries[entries.length - 1]?.id ?? "empty";
 }
 
 export function buildSessionContext(
@@ -958,13 +969,33 @@ export function buildSessionContext(
   options: BuildSessionContextOptions = {},
 ): SessionContext {
   const { tail, excludeLeaf, wholeTurns } = options;
+  const branchLeafId = options.branchLeafId !== undefined
+    ? options.branchLeafId
+    : leafId ?? entries[entries.length - 1]?.id ?? null;
+  // One index serves branch-membership validation, the bounded page walk, and turn counting.
+  // Building a full active-branch array just to call .some() allocated O(history) rows on every
+  // page, then sliceActiveBranch and countTurnsBefore each rebuilt the same index.
+  const byId = indexSessionEntries(entries);
+  const cursorTarget = excludeLeaf ? leafId : branchLeafId;
+  let cursorFound = cursorTarget === null ? entries.length === 0 : false;
+  if (cursorTarget !== null && branchLeafId !== null) {
+    let current = byId.get(branchLeafId);
+    while (current) {
+      if (current.id === cursorTarget) {
+        cursorFound = true;
+        break;
+      }
+      current = current.parentId ? byId.get(current.parentId) : undefined;
+    }
+  }
   // History pages retain the original branch order, including compacted messages.
   // SDK context filtering can drop a page's messages when firstKeptEntryId is outside it.
-  const sliced = leafId === null ? [] : sliceActiveBranch(
-    entries, leafId ?? null, tail && tail > 0 ? tail : entries.length, excludeLeaf, wholeTurns,
+  const sliced = leafId === null || !cursorFound ? [] : sliceActiveBranch(
+    entries, leafId ?? null, tail && tail > 0 ? tail : entries.length, excludeLeaf, wholeTurns, byId,
   );
   const hasMore = Boolean(tail && tail > 0 && sliced[0]?.parentId);
-  const turnsBefore = hasMore ? countTurnsBefore(entries, sliced[0]) : 0;
+  const turnsBefore = hasMore ? countTurnsBefore(entries, sliced[0], byId) : 0;
+  const settingsLeafId = branchLeafId;
 
   // Convert messages and their IDs together to keep fork/navigation targets aligned.
   const messages: AgentMessage[] = [];
@@ -983,7 +1014,110 @@ export function buildSessionContext(
     entryIds,
     oldestEntryId: sliced[0]?.id ?? null,
     hasMore,
+    cursorFound,
+    branchToken: activeBranchToken(entries, branchLeafId),
     turnsBefore,
+    ...getSessionSettings(entries, settingsLeafId),
+  };
+}
+
+/**
+ * Build a forward page on the selected active branch, strictly after a retained entry.
+ * The active branch is walked once and the returned page is bounded by the same visible
+ * message and raw-entry limits as older paging.
+ */
+export function buildSessionContextAfter(
+  entries: SessionEntry[],
+  leafId: string | null,
+  afterEntryId: string,
+  options: BuildSessionContextOptions = {},
+): SessionContext {
+  const byId = indexSessionEntries(entries);
+  const tail = Math.max(1, Math.floor(options.tail ?? 50));
+  const rawCap = rawWindowCap(tail);
+  // Only the first page-sized segment after the cursor can be returned. While walking backward
+  // from the leaf, retain a bounded reverse window; reversing it yields the earliest descendants
+  // after the cursor without allocating a second array for the entire active branch.
+  const bufferLimit = rawCap + MAX_TURN_EXTENSION_ENTRIES + 1;
+  const reverseAfter: SessionEntry[] = [];
+  let reverseWriteIndex = 0;
+  let skippedAfterCursor = false;
+  let current = leafId ? byId.get(leafId) : entries[entries.length - 1];
+  let cursorFound = false;
+  while (current) {
+    if (current.id === afterEntryId) {
+      cursorFound = true;
+      break;
+    }
+    if (reverseAfter.length < bufferLimit) {
+      reverseAfter.push(current);
+    } else {
+      // Ring-buffer replacement keeps the walk O(history) without O(history * pageSize)
+      // array shifts once the bounded page window has filled.
+      reverseAfter[reverseWriteIndex] = current;
+      reverseWriteIndex = (reverseWriteIndex + 1) % bufferLimit;
+      skippedAfterCursor = true;
+    }
+    current = current.parentId ? byId.get(current.parentId) : undefined;
+  }
+  if (!cursorFound) {
+    return {
+      messages: [], entryIds: [], oldestEntryId: null, hasMore: false,
+      hasLater: false, newestEntryId: null, cursorFound: false, branchToken: activeBranchToken(entries, leafId), turnsBefore: 0,
+      ...getSessionSettings(entries, leafId),
+    };
+  }
+
+  const afterBranch = skippedAfterCursor
+    ? [...reverseAfter.slice(reverseWriteIndex), ...reverseAfter.slice(0, reverseWriteIndex)].reverse()
+    : reverseAfter.reverse();
+  const selected: SessionEntry[] = [];
+  let visible = 0;
+  let index = 0;
+  while (index < afterBranch.length && selected.length < rawCap) {
+    const entry = afterBranch[index];
+    selected.push(entry);
+    if (countsTowardTail(entry)) visible += 1;
+    index += 1;
+    if (visible >= tail) break;
+  }
+
+  if (options.wholeTurns && selected.length > 0) {
+    let extension = 0;
+    while (index < afterBranch.length && extension < MAX_TURN_EXTENSION_ENTRIES) {
+      const entry = afterBranch[index];
+      if (startsTurn(entry)) break;
+      selected.push(entry);
+      index += 1;
+      extension += 1;
+    }
+  }
+
+  const messages: AgentMessage[] = [];
+  const entryIds: string[] = [];
+  const payloadLimitBytes = options.payloadLimitBytes ?? 0;
+  for (const entry of selected) {
+    const message = entryToUiMessage(entry, options);
+    if (!message) continue;
+    messages.push(capToolResultMessagePayload(message, entry.id, options.sessionId, payloadLimitBytes));
+    entryIds.push(entry.id);
+  }
+
+  // The forward cursor is the last raw entry consumed, not merely the last visible message.
+  // A page can contain a long run of hidden tool/meta entries; if the cursor stopped at the last
+  // visible row, the next request would replay that hidden-only span forever.
+  const newestEntryId = selected[selected.length - 1]?.id ?? afterEntryId;
+  const hasLater = skippedAfterCursor || index < afterBranch.length;
+  return {
+    messages,
+    entryIds,
+    oldestEntryId: entryIds[0] ?? null,
+    hasMore: false,
+    hasLater,
+    newestEntryId,
+    cursorFound: true,
+    branchToken: activeBranchToken(entries, leafId),
+    turnsBefore: selected.length ? countTurnsBefore(entries, selected[0], byId) : 0,
     ...getSessionSettings(entries, leafId),
   };
 }
@@ -1041,14 +1175,24 @@ function turnAnchorShape(entry: SessionEntry): Parameters<typeof isMessageGroupA
   }
 }
 
+/** Build one request-local transcript index; callers share it across branch walks. */
+function indexSessionEntries(entries: SessionEntry[]): Map<string, SessionEntry> {
+  const byId = new Map<string, SessionEntry>();
+  for (const entry of entries) byId.set(entry.id, entry);
+  return byId;
+}
+
 /**
  * Turns on the branch above `oldest`, the first entry of a page: the anchors
  * the chat would group by (#791). The minimap numbers loaded turns from it, so
  * a turn keeps its number as older pages load.
  */
-function countTurnsBefore(entries: SessionEntry[], oldest: SessionEntry): number {
-  const byId = new Map<string, SessionEntry>();
-  for (const e of entries) byId.set(e.id, e);
+function countTurnsBefore(
+  entries: SessionEntry[],
+  oldest: SessionEntry,
+  entryIndex?: ReadonlyMap<string, SessionEntry>,
+): number {
+  const byId = entryIndex ?? indexSessionEntries(entries);
   let turns = 0;
   let current = oldest.parentId ? byId.get(oldest.parentId) : undefined;
   while (current) {
@@ -1096,10 +1240,10 @@ export function sliceActiveBranch(
   tail: number,
   excludeLeaf = false,
   wholeTurns = false,
+  entryIndex?: ReadonlyMap<string, SessionEntry>,
 ): SessionEntry[] {
   if (tail <= 0) return entries;
-  const byId = new Map<string, SessionEntry>();
-  for (const e of entries) byId.set(e.id, e);
+  const byId = entryIndex ?? indexSessionEntries(entries);
 
   let leaf = leafId ? byId.get(leafId) : entries[entries.length - 1];
   // Pagination: `before` is the oldest entry already loaded, so the next page

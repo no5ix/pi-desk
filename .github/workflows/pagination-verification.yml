@@ -1,0 +1,37 @@
+name: Pagination verification
+
+on:
+  # The repository's normal CI already verifies pull requests. This dedicated,
+  # expensive browser/build suite runs once per feature-branch push to avoid
+  # duplicate push+PR jobs cancelling or competing with each other.
+  push:
+    branches: [wt/new-pagination]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pagination-verification-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22.19.0
+      # Use the same locked dependency graph as the repository's normal CI.
+      - run: npm ci --no-audit --no-fund
+      - run: npm run lint
+      - run: npx tsc --noEmit
+      - run: npm run test:pagination
+      - run: npx playwright install --with-deps chromium
+      - run: npm run build
+      - run: npm run test:e2e:pagination
+        env:
+          E2E_SERVER_MODE: start
+          E2E_PAGINATION_ONLY: "1"

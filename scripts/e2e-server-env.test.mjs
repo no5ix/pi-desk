@@ -25,7 +25,13 @@ test("server defaults stay inside its fixture while the parent/browser environme
       __NEXT_PRIVATE_STANDALONE_CONFIG: '{"parent":true}',
       PI_RUNTIME_CWD: parentHome, PI_RUNTIME_PROJECT_ROOT: parentHome,
       PI_RUNTIME_LOG: join(parentHome, "runtime.log"),
+      PI_RUNTIME_COMBINED_LOG: join(parentHome, "combined.log"),
+      PI_RUNTIME_GATEWAY_LOG: join(parentHome, "gateway.log"),
       PI_RUNTIME_ENDPOINT_FILE: join(parentHome, "endpoint.json"),
+      PI_RUNTIME_INSTANCE_KEY: "parent-runtime",
+      PI_RUNTIME_STATE_DIR: join(parentHome, "runtime-state"),
+      PI_RUNTIME_SOCKET_DIR: join(parentHome, "runtime-sockets"),
+      PI_RUNTIME_TRANSPORT: "tcp",
     });
     const before = { ...parent };
     const env = createE2EServerEnv(parent, agentDir, "dev");
@@ -39,7 +45,9 @@ test("server defaults stay inside its fixture while the parent/browser environme
     assert.equal(env.NEXT_TELEMETRY_DISABLED, "1");
     assert.equal(env.PI_WEB_DESKTOP_BUILD, "1", "keep the documented isolated build selector");
     for (const key of ["PI_OFFLINE", "__NEXT_PRIVATE_ORIGIN", "__NEXT_PRIVATE_STANDALONE_CONFIG",
-      "PI_RUNTIME_CWD", "PI_RUNTIME_PROJECT_ROOT", "PI_RUNTIME_LOG", "PI_RUNTIME_ENDPOINT_FILE"]) {
+      "PI_RUNTIME_CWD", "PI_RUNTIME_PROJECT_ROOT", "PI_RUNTIME_LOG", "PI_RUNTIME_COMBINED_LOG",
+      "PI_RUNTIME_GATEWAY_LOG", "PI_RUNTIME_ENDPOINT_FILE", "PI_RUNTIME_INSTANCE_KEY",
+      "PI_RUNTIME_STATE_DIR", "PI_RUNTIME_SOCKET_DIR", "PI_RUNTIME_TRANSPORT"]) {
       assert.equal(Object.hasOwn(env, key), false, key);
     }
     const output = execFileSync(process.execPath, ["--input-type=module", "-e", `

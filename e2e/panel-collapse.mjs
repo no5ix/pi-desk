@@ -18,7 +18,9 @@ import { chromium } from "playwright";
  *
  *  - the control is one of the topbar's own children, laid out **in flow**;
  *  - it is in the bar's upper-right corner (its right edge inside the bar's padding);
- *  - its centre is its own topmost element — nothing paints over it;
+ *  - a tap at its centre lands on the control — its own plate or its own icon, never
+ *    a foreign element painted over it (the topbar itself covering the plate is an
+ *    ancestor, not a descendant, so containment rejects it);
  *  - where the pointer is coarse, its plate is **the same size as the header's other
  *    chrome buttons** (the More trigger, the sidebar's way back) and the 44px fingertip
  *    is the control's `::before` band, not a plate bigger than its neighbours;
@@ -27,6 +29,20 @@ import { chromium } from "playwright";
  *    the way out — it gets the same hit test);
  *  - the installed app's shape (`html[data-standalone-safe-area]`, the notch inset)
  *    keeps the control in the corner, one inset lower, still topmost.
+ *
+ * Two measurement rules this file's history teaches:
+ *
+ *  - Every pair of boxes a comparison uses (bar + control, strip + ×) is read from
+ *    **one layout pass**, after the shell's open/close cascade has **settled**. Panel
+ *    open/close moves the whole row for ~1.5 s after the state class lands (measured:
+ *    the bar 1052.9 → 1144 → 1279 in 150 ms steps, with the sidebar's follow-up
+ *    behind the panel's width transition); two locator round trips sample two
+ *    instants, and the torn pair reported an 82px "overflow" no settled page has.
+ *  - The centre hit may be the control **or one of its own children** (a tap on a
+ *    button's icon is a tap on the button), and elements are labelled from the
+ *    `class` attribute — an SVGElement's `className` is an SVGAnimatedString, so
+ *    the old label printed the meaningless `svg.[object` while the check rejected
+ *    the icon that every real tap lands on.
  *
  * `npm run test:e2e` runs `checkPanelCollapse` in the harness's own page at 1280px
  * and 390px. Running this file directly (`node e2e/panel-collapse.mjs`) measures the
@@ -41,6 +57,54 @@ const box = (locator) => locator.evaluate((el) => {
   };
 });
 
+/**
+ * The bar, its workspace control, the panel's tab strip and the strip's `×` read in
+ * **one** page evaluation, so every comparison is one snapshot of one layout pass —
+ * never two boxes from two instants of the open/close cascade.
+ */
+const snapshot = (page) => page.evaluate(() => {
+  const read = (el) => {
+    const r = el.getBoundingClientRect();
+    const s = getComputedStyle(el);
+    return {
+      x: r.x, y: r.y, w: r.width, h: r.height, right: r.right, bottom: r.bottom,
+      position: s.position, display: s.display, visibility: s.visibility, opacity: s.opacity,
+      zIndex: s.zIndex, paddingRight: parseFloat(s.paddingRight) || 0,
+    };
+  };
+  const pick = (selector) => {
+    const el = document.querySelector(selector);
+    return el ? read(el) : null;
+  };
+  return {
+    bar: pick(".app-topbar"),
+    control: pick(".app-topbar > button.main-file-toggle"),
+    strip: pick("#file-panel .right-panel-tab-strip"),
+    close: pick('#file-panel .right-panel-tab-strip button[aria-label="Hide workspace"]'),
+  };
+});
+
+/**
+ * Wait until the shell's layout stops moving: the bar's width and the control's
+ * right edge repeat across `stable` consecutive samples.
+ */
+const settleLayout = async (page, { sampleMs = 100, stable = 5, maxMs = 8000 } = {}) => {
+  let last = null;
+  let same = 0;
+  const deadline = Date.now() + maxMs;
+  while (Date.now() < deadline) {
+    const now = await page.evaluate(() => {
+      const bar = document.querySelector(".app-topbar")?.getBoundingClientRect();
+      const control = document.querySelector(".app-topbar > button.main-file-toggle")?.getBoundingClientRect();
+      return `${Math.round((bar?.width ?? 0) * 4)}|${Math.round((control?.right ?? 0) * 4)}`;
+    });
+    same = now === last ? same + 1 : 0;
+    last = now;
+    if (same >= stable) return;
+    await page.waitForTimeout(sampleMs);
+  }
+};
+
 /** The plate plus the `::before` fingertip band the sheet gives a header control. */
 const hitBox = (locator) => locator.evaluate((el) => {
   const r = el.getBoundingClientRect();
@@ -50,20 +114,30 @@ const hitBox = (locator) => locator.evaluate((el) => {
   return { w: r.width + x * 2, h: r.height + y * 2 };
 });
 
-/** The element the browser would hand a tap at this element's centre to. */
+/**
+ * The element the browser would hand a tap at this element's centre to, plus
+ * whether that element is the control **itself** — the plate, or one of its own
+ * children: a tap on a button's icon is a tap on the button. The regression this
+ * guards (the bar painting over the plate) hands the centre to an **ancestor** of
+ * the control, which containment rejects.
+ */
 const topmostAt = (locator) => locator.evaluate((el) => {
   const r = el.getBoundingClientRect();
   const top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
-  if (!top) return "<nothing>";
-  const label = (node) => `${node.tagName.toLowerCase()}${node.className ? `.${String(node.className).split(" ")[0]}` : ""}`;
-  return label(top);
+  if (!top) return { label: "<nothing>", inside: false };
+  const label = (node) => {
+    // An SVGElement's className is an SVGAnimatedString object, so String(node.className)
+    // is "[object SVGAnimatedString]" — the class comes from the attribute.
+    const cls = (node.getAttribute("class") ?? "").trim().split(/\s+/)[0];
+    return `${node.tagName.toLowerCase()}${cls ? `.${cls}` : ""}`;
+  };
+  return { label: label(top), inside: top === el || el.contains(top) };
 });
 
-const isSelf = (label) => label.startsWith("button.main-file-toggle") || label.startsWith("button.file-workbench-icon-button");
+const isSelf = (hit) => hit.inside;
 
 export async function checkPanelCollapse(page, { label = "page", finger = false } = {}) {
   const panel = page.locator("#file-panel");
-  const topbar = page.locator(".app-topbar");
   const toggle = page.locator('.app-topbar > button.main-file-toggle[aria-label="Show workspace"]');
 
   // Closed: the corner control exists, in the bar, in flow, and on top of nothing.
@@ -75,11 +149,13 @@ export async function checkPanelCollapse(page, { label = "page", finger = false 
     if (await closer.count()) await closer.first().click();
     else await page.keyboard.press("Control+\\");
     await page.waitForFunction(() => document.querySelector("#file-panel")?.classList.contains("right-panel-closed"), null, { timeout: 10000 });
-    await page.waitForTimeout(400);
   }
   await toggle.waitFor({ state: "visible", timeout: 30000 });
-  const bar = await box(topbar);
-  const control = await box(toggle);
+  await settleLayout(page);
+  const snap = await snapshot(page);
+  const bar = snap.bar;
+  const control = snap.control;
+  assert.ok(bar && control, `${label}: the topbar and its workspace control are in the page`);
   assert.notEqual(control.position, "fixed",
     `${label}: the workspace control is laid out in the topbar, not pinned over it (position: ${control.position})`);
   assert.ok(control.y >= bar.y - 0.5 && control.bottom <= bar.bottom + 0.5,
@@ -88,7 +164,7 @@ export async function checkPanelCollapse(page, { label = "page", finger = false 
   assert.ok(bar.right - control.right <= 12,
     `${label}: the control is in the topbar's right corner (control right ${control.right.toFixed(1)}, bar right ${bar.right.toFixed(1)})`);
   const hit = await topmostAt(toggle);
-  assert.ok(isSelf(hit), `${label}: a tap at the control's centre lands on it, not on ${hit}`);
+  assert.ok(isSelf(hit), `${label}: a tap at the control's centre lands on it, not on ${hit.label}`);
   if (finger) {
     // The header's chrome buttons are one plate under a finger. The bar's own 44px
     // minimum used to be applied to the More trigger and to this control while the
@@ -109,7 +185,7 @@ export async function checkPanelCollapse(page, { label = "page", finger = false 
       `${label}: a finger gets ${tip.w.toFixed(0)}×${tip.h.toFixed(0)} around the workspace control's ${control.w.toFixed(0)}×${control.h.toFixed(0)} plate`);
   }
   // A phone's topbar must not reserve a lane for a control that is not there.
-  const lane = await topbar.evaluate((el) => parseFloat(getComputedStyle(el).paddingRight));
+  const lane = bar.paddingRight;
   assert.ok(bar.right - control.right + 8 >= lane,
     `${label}: the topbar reserves no empty lane (padding-right ${lane}, free space at the edge ${(bar.right - control.right).toFixed(1)})`);
 
@@ -117,16 +193,18 @@ export async function checkPanelCollapse(page, { label = "page", finger = false 
   await toggle.click();
   await panel.waitFor({ state: "visible" });
   await page.waitForFunction(() => document.querySelector("#file-panel")?.classList.contains("right-panel-open"), null, { timeout: 10000 });
-  await page.waitForTimeout(500);
+  await settleLayout(page);
 
   // The panel's own way out, in its header row's right end — the only one when the
   // panel covers the topbar (a phone, and a full-width desktop panel).
   const close = page.locator('#file-panel .right-panel-tab-strip button[aria-label="Hide workspace"]');
   await close.waitFor({ state: "visible", timeout: 30000 });
-  const strip = await box(page.locator("#file-panel .right-panel-tab-strip"));
-  const closeBox = await box(close);
+  const opened = await snapshot(page);
+  const strip = opened.strip;
+  const closeBox = opened.close;
+  assert.ok(strip && closeBox, `${label}: the panel's header row and its × are in the page`);
   const closeHit = await topmostAt(close);
-  assert.ok(isSelf(closeHit), `${label}: a tap at the panel's × lands on it, not on ${closeHit}`);
+  assert.ok(isSelf(closeHit), `${label}: a tap at the panel's × lands on it, not on ${closeHit.label}`);
   assert.ok(closeBox.y >= strip.y - 0.5 && closeBox.bottom <= strip.bottom + 0.5,
     `${label}: the panel's × is in its header row (× ${closeBox.y.toFixed(1)}..${closeBox.bottom.toFixed(1)}, row ${strip.y.toFixed(1)}..${strip.bottom.toFixed(1)})`);
   assert.ok(strip.right - closeBox.right <= 14,
@@ -137,17 +215,20 @@ export async function checkPanelCollapse(page, { label = "page", finger = false 
   }
   await close.click();
   await page.waitForFunction(() => document.querySelector("#file-panel")?.classList.contains("right-panel-closed"), null, { timeout: 10000 });
+  await settleLayout(page);
 
   // The installed app's shape: the notch inset pushes the bar down, and the control
   // has to come with it (it is a topbar child, so the bar's own inset carries it).
   await page.evaluate(() => document.documentElement.setAttribute("data-standalone-safe-area", "true"));
   await page.waitForTimeout(300);
-  const insetBar = await box(topbar);
-  const insetControl = await box(toggle);
+  await settleLayout(page);
+  const inset = await snapshot(page);
+  const insetBar = inset.bar;
+  const insetControl = inset.control;
   assert.ok(insetControl.y >= insetBar.y - 0.5 && insetControl.bottom <= insetBar.bottom + 0.5,
     `${label} (installed app): the control stays in the inset bar (control ${insetControl.y.toFixed(1)}..${insetControl.bottom.toFixed(1)}, bar ${insetBar.y.toFixed(1)}..${insetBar.bottom.toFixed(1)})`);
   const insetHit = await topmostAt(toggle);
-  assert.ok(isSelf(insetHit), `${label} (installed app): the control stays tappable, not under ${insetHit}`);
+  assert.ok(isSelf(insetHit), `${label} (installed app): the control stays tappable, not under ${insetHit.label}`);
   assert.ok(insetBar.right - insetControl.right <= 12,
     `${label} (installed app): the control stays in the corner (control right ${insetControl.right.toFixed(1)}, bar right ${insetBar.right.toFixed(1)})`);
   await page.evaluate(() => document.documentElement.removeAttribute("data-standalone-safe-area"));
