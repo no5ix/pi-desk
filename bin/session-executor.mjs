@@ -283,6 +283,7 @@ async function dispatch(socket, message) {
         const result = await pluginWorker.initialize(message);
         socket.write(encodeFrame({ type: "result", id: message.id, ok: true, result }));
       } catch (error) {
+        try { await pluginWorker.shutdown(); } catch {}
         socket.write(encodeFrame({ type: "result", id: message.id, ok: false, error: error instanceof Error ? error.message : String(error) }));
       }
       return;
