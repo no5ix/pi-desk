@@ -1616,6 +1616,11 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         ? historyBranchTokenRef.current ?? nextBranchToken
         : nextBranchToken;
       historyBranchTokenRef.current = effectiveBranchToken;
+      // Advance the branch identity independently of the row-pair replacement. The live stream
+      // can leave entryIds temporarily shorter than messages while its alignment queue drains;
+      // the page reducer correctly rejects a malformed pair, but that must not strand its branch
+      // token on the previous leaf.
+      dispatchHistoryRows({ type: "advance-branch", branchToken: effectiveBranchToken });
       dispatchHistoryRows({
         type: "page", direction: "replace",
         messages: messagesRef.current, entryIds: entryIdsRef.current,
