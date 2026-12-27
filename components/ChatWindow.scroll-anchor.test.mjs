@@ -48,7 +48,7 @@ test("an older page is prepended with the row the viewport stands on, recorded f
   // cursor did not move all leave the reader where they were; a latch that outlived them was the
   // sentinel that answered every scroll-up with an instant return for the rest of the session.
   assert.match(loader, /latch: olderAskRef\.current/, "the ask carries its latch");
-  assert.match(loader, /noProgressBudget: OLDER_PAGE_NO_PROGRESS_AUTO_ASKS/, "a row stops asking on its own past a small no-progress budget");
+  assert.match(loader, /noProgress: noProgressRef\.current/, "the shared controller receives no-progress history for bounded backoff");
   assert.match(loader, /const settled = olderPageOutcome\(context, oldestId, \{ aborted: controller\.signal\.aborted \}\);/,
     "the settle is named, and its progress decides the latch");
   assert.match(loader, /if \(!settled\.progress\) olderAskRef\.current = null;/,
