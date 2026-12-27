@@ -26,7 +26,12 @@ The worker loads only explicit paths through the SDK's internal `loadExtensions`
 discovery, which would accidentally import an extension whose setting opted out. The
 runtime receives serializable tool and command metadata plus authenticated IPC proxies.
 Lifecycle hooks are forwarded only for events the worker's extensions actually subscribe to.
-Tool cancellation and partial updates use the existing executor RPC connection.
+After each lifecycle hook, the worker re-reads its live tool, command, and shortcut registries
+and sends a metadata update only when registrations changed. This supports extensions such as
+Context Mode whose MCP bridge starts during `session_start` and registers agent-facing tools
+only after asynchronous startup completes. The parent registers those tools before the next
+model request; execution remains in the same per-session worker. Tool cancellation and partial
+updates use the existing executor RPC connection.
 
 ## Current capability boundary
 

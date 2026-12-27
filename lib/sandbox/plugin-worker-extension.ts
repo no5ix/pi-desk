@@ -366,16 +366,12 @@ export function createPluginWorkerProxyExtension(options: {
       return true;
     };
     const workerToolNames = new Set<string>();
-    for (const tool of (loaded?.tools ?? []) as ExtensionWorkerToolInfo[]) {
-      if (workerToolNames.has(tool.name)) {
-        throw new Error("sandboxed plugins registered a duplicate tool name: " + tool.name);
-      }
+    const registerWorkerTool = (tool: ExtensionWorkerToolInfo) => {
+      if (!tool || typeof tool.name !== "string" || workerToolNames.has(tool.name)) return;
       // The SDK allows extension tools to replace built-ins; pi-fff relies on this for read/grep.
       workerToolNames.add(tool.name);
       pi.registerTool({
-        name: tool.name,
-        label: tool.label,
-        description: tool.description,
+        name: tool.name, label: tool.label, description: tool.description,
         parameters: rehydrateSchema(tool.parameters) as any,
         ...(tool.promptSnippet ? { promptSnippet: tool.promptSnippet } : {}),
         ...(tool.promptGuidelines ? { promptGuidelines: tool.promptGuidelines } : {}),
@@ -387,48 +383,50 @@ export function createPluginWorkerProxyExtension(options: {
           latestContext = ctx;
           await ensureWorkerReady();
           const response = await options.registry.callPluginWorker(options.ownerSessionId, "plugins.call", {
-            tool: tool.name,
-            args: params,
-            toolCallId,
-            context: sessionContext(ctx, pi),
+            tool: tool.name, args: params, toolCallId, context: sessionContext(ctx, pi),
           }, { onUpdate, onHostRequest: (request: any) => handleWorkerHostRequest(request, ctx, pi, handlePluginAction), ...(signal ? { signal } : {}) });
           return unwrapWorkerEnvelope(response, pi, ctx);
         },
       } as any);
-    }
-    const existingCommandNames = new Set<string>(pi.getCommands().map((command) => command.name));
-    for (const command of (loaded?.commands ?? []) as Array<{ name: string; description?: string }>) {
-      if (existingCommandNames.has(command.name)) {
-        throw new Error(`sandboxed plugin command "/${command.name}" conflicts with a command already registered in the parent session`);
-      }
-      existingCommandNames.add(command.name);
+    };
+    const workerCommandNames = new Set<string>(pi.getCommands().map((command) => command.name));
+    const registerWorkerCommand = (command: { name: string; description?: string }) => {
+      if (!command || typeof command.name !== "string" || workerCommandNames.has(command.name)) return;
+      workerCommandNames.add(command.name);
       pi.registerCommand(command.name, {
         description: command.description ?? "",
         handler: async (args: string, ctx: any) => {
           latestContext = ctx;
           await ensureWorkerReady();
           const response = await options.registry.callPluginWorker(options.ownerSessionId, "plugins.call", {
-            kind: "command", tool: command.name, args: { args },
-            context: sessionContext(ctx, pi),
+            kind: "command", tool: command.name, args: { args }, context: sessionContext(ctx, pi),
           }, { onHostRequest: (request: any) => handleWorkerHostRequest(request, ctx, pi, handlePluginAction) });
           return unwrapWorkerEnvelope(response, pi, ctx);
         },
       } as any);
-    }
-    for (const shortcut of (loaded?.shortcuts ?? []) as Array<{ key: string; description?: string }>) {
+    };
+    const workerShortcutKeys = new Set<string>();
+    const registerWorkerShortcut = (shortcut: { key: string; description?: string }) => {
+      if (!shortcut || typeof shortcut.key !== "string" || workerShortcutKeys.has(shortcut.key)) return;
+      workerShortcutKeys.add(shortcut.key);
       pi.registerShortcut(shortcut.key as any, {
         description: shortcut.description ?? "",
         handler: async (ctx: any) => {
           latestContext = ctx;
           await ensureWorkerReady();
           const response = await options.registry.callPluginWorker(options.ownerSessionId, "plugins.call", {
-            kind: "shortcut", tool: shortcut.key, args: {},
-            context: sessionContext(ctx, pi),
+            kind: "shortcut", tool: shortcut.key, args: {}, context: sessionContext(ctx, pi),
           }, { onHostRequest: (request: any) => handleWorkerHostRequest(request, ctx, pi, handlePluginAction) });
           return unwrapWorkerEnvelope(response, pi, ctx);
         },
       } as any);
-    }
+    };
+    const registerWorkerRegistrations = (registrations: any) => {
+      for (const tool of (registrations?.tools ?? []) as ExtensionWorkerToolInfo[]) registerWorkerTool(tool);
+      for (const command of (registrations?.commands ?? []) as Array<{ name: string; description?: string }>) registerWorkerCommand(command);
+      for (const shortcut of (registrations?.shortcuts ?? []) as Array<{ key: string; description?: string }>) registerWorkerShortcut(shortcut);
+    };
+    registerWorkerRegistrations(loaded);
     const subscribedEvents = new Set<string>(loaded?.events ?? []);
     for (const event of FORWARDED_EVENTS) {
       if (!subscribedEvents.has(event)) continue;
@@ -440,6 +438,8 @@ export function createPluginWorkerProxyExtension(options: {
           payload: serializable(payload),
           context: sessionContext(ctx, pi),
         }, { onHostRequest: (request: any) => handleWorkerHostRequest(request, ctx, pi, handlePluginAction) });
+        // Lifecycle hooks can register tools after asynchronous bridge startup.
+        registerWorkerRegistrations(response?.registrations);
         const results = unwrapWorkerEnvelope(response, pi, ctx);
         return mergeEventResults(event, Array.isArray(results) ? results : []);
       });
