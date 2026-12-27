@@ -176,3 +176,13 @@ test('an empty older page that claims more without moving its cursor is rejected
   assert.deepEqual(h.calls.setHistoryCursor, []);
   assert.deepEqual(h.calls.setHasEarlierMessages, []);
 });
+
+test('an empty newer page that claims more without moving its cursor is rejected', async () => {
+  const h = harness({
+    context: { ...emptyContext, newestEntryId: 'row-100', hasLater: true },
+  });
+  const result = await h.run(null, undefined, 'row-100');
+  assert.equal(result, undefined, 'the inconsistent page is treated as a failed read, not a successful settle');
+  assert.deepEqual(h.calls.setHistoryAfterCursor, []);
+  assert.deepEqual(h.calls.setHasLaterMessages, []);
+});
