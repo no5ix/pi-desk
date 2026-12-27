@@ -1938,7 +1938,12 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         return false;
       }
       // The server resolves a null leaf to the active branch. Keep its opaque branch token
-      // independently of the UI leaf selector (null means "follow the active leaf").
+      // independently of the UI leaf selector (null means "follow the active leaf"). A changed
+      // token means this is a different branch snapshot, so an empty answer must not preserve rows
+      // from the branch the reader has just left.
+      const branchChanged = !isPage
+        && historyBranchTokenRef.current !== null
+        && d.page.branchToken !== historyBranchTokenRef.current;
       if (!isPage) historyBranchTokenRef.current = d.page.branchToken;
       // A "before" request prepends history; it is not a new tail message.
       // Keep the message-length layout effect from pulling the reader back to
@@ -1958,7 +1963,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // and the older-exists claim keep what the reader had, and the settle is answered as no
       // progress (`false`), which is what re-arms the reader's next ask (a settle is an arm,
       // `olderSettleSeq` in components/ChatWindow.tsx).
-      if (!before && !after && d.context.messages.length === 0 && messagesRef.current.length > 0) {
+      if (!before && !after && d.context.messages.length === 0 && messagesRef.current.length > 0 && !branchChanged) {
         return false;
       }
 
