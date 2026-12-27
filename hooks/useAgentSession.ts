@@ -996,6 +996,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   hasEarlierMessagesRef.current = hasEarlierMessages;
   historyAfterCursorRef.current = historyAfterCursor;
   hasLaterMessagesRef.current = hasLaterMessages;
+  historyBranchTokenRef.current = historyRows.branchToken ?? null;
 
   /**
    * The history pair as the view cache and the freshness check store it, written together and
@@ -1315,6 +1316,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     setActiveLeafId(null);
     activeLeafIdRef.current = null;
     historyBranchTokenRef.current = null;
+    dispatchHistoryRows({ type: "branchToken", value: null });
     dispatchHistoryRows({ type: "replace", messages: [], entryIds: [] });
     setActiveToolResults(new Map());
     resetLiveEntryIds();
@@ -1581,6 +1583,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       }
       // Pin the exact server-resolved branch identity before any cache decision or snapshot write.
       historyBranchTokenRef.current = d.context.branchToken ?? d.leafId ?? "empty";
+      dispatchHistoryRows({ type: "branchToken", value: historyBranchTokenRef.current });
       // Freshness check: when the disk snapshot is unchanged (same opaque
       // revision), keep any history the user already paged in instead of
       // collapsing back to the fresh 50-entry window. The state hooks then
@@ -1915,7 +1918,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       }
       // The server resolves a null leaf to the active branch. Keep its opaque branch token
       // independently of the UI leaf selector (null means "follow the active leaf").
-      if (!isPage) historyBranchTokenRef.current = d.page.branchToken;
+      if (!isPage) {
+        historyBranchTokenRef.current = d.page.branchToken;
+        dispatchHistoryRows({ type: "branchToken", value: d.page.branchToken });
+      }
       // A "before" request prepends history; it is not a new tail message.
       // Keep the message-length layout effect from pulling the reader back to
       // the bottom before the browser delivers its pending scroll event.
@@ -3949,6 +3955,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     // A branch switch invalidates both page directions. Clear the old branch window before
     // starting the replacement read so a shared ancestor cursor cannot mix sibling rows.
     historyBranchTokenRef.current = null;
+    dispatchHistoryRows({ type: "branchToken", value: null });
     historyWindowDirectionRef.current = "newer";
     contextPageIdRef.current += 1;
     contextLoadIdRef.current += 1;
