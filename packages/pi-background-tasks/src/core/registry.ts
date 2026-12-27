@@ -221,7 +221,7 @@ export type CompletionNotificationSender = (
 
 export interface BackgroundTaskRegistryOptions {
   /** Host preflight over the original command before any child process is spawned. */
-  beforeSpawn?: (command: string, cwd: string, signal?: AbortSignal, env?: NodeJS.ProcessEnv) => Promise<void>;
+  beforeSpawn?: (command: string, cwd: string, signal?: AbortSignal, env?: NodeJS.ProcessEnv) => Promise<unknown>;
   onChange?: () => void;
   sendCompletionNotification: CompletionNotificationSender;
   publishTerminal?: (task: BgTaskSnapshot) => void;
@@ -1526,16 +1526,25 @@ export class BackgroundTaskRegistry {
     let committed = false;
     let abortListener: (() => void) | undefined;
     try {
-      // Reloadable shell tasks share the same policy gate as ordinary bg_run tasks.
-      await this.beforeSpawn?.(normalizedCommand, ctx.cwd, admission.controller.signal, this.env);
+      // Keep the preflight result scoped to this exact task admission. The
+      // pi-desk spawn adapter consumes it once; it is never stored globally.
+      const spawnAuthorization = await this.beforeSpawn?.(normalizedCommand, ctx.cwd, admission.controller.signal, this.env);
       this.assertTaskAdmissionOpen('a reloadable background task', admission);
+      let spawnAuthorizationPending = spawnAuthorization !== undefined;
+      const spawnForTask: BackgroundTaskSpawn = (command, args, spawnOptions) => {
+        const options = spawnAuthorizationPending
+          ? { ...spawnOptions, __piDeskSentinelAuthorization: spawnAuthorization } as SpawnOptions
+          : spawnOptions;
+        spawnAuthorizationPending = false;
+        return this.spawn(command, args, options);
+      };
       execution = await createReloadableShellExecutionV1({
         task,
         identity: this.reloadShellIdentity,
         lease,
         launchNonce,
         invocation,
-        spawn: this.spawn,
+        spawn: spawnForTask,
         killProcess: this.killProcess,
         killTree: this.killTree,
         platform: this.platform,
@@ -1761,7 +1770,7 @@ export class BackgroundTaskRegistry {
     try {
       this.assertTaskAdmissionOpen('a background task', admission);
       // Run policy analysis against the original command before shell/telemetry wrapping.
-      await this.beforeSpawn?.(normalizedCommand, ctx.cwd, admission.controller.signal, this.env);
+      const spawnAuthorization = await this.beforeSpawn?.(normalizedCommand, ctx.cwd, admission.controller.signal, this.env);
       this.assertTaskAdmissionOpen('a background task', admission);
       const child = await this.spawn(invocation.shell, invocation.args, {
         cwd: ctx.cwd,
@@ -1770,7 +1779,8 @@ export class BackgroundTaskRegistry {
         env: this.env,
         windowsHide: true,
         windowsVerbatimArguments: invocation.windowsVerbatimArguments,
-      });
+        ...(spawnAuthorization === undefined ? {} : { __piDeskSentinelAuthorization: spawnAuthorization }),
+      } as SpawnOptions);
 
       this.captureSpawnedChild(task, child);
 

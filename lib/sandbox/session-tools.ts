@@ -10,13 +10,15 @@
 //    delegate command execution to remote systems") - so truncation, the full
 //    output file, PI_* environment, timeouts, and cancellation behave exactly like
 //    pi, while the process itself spawns inside the session's OS profile.
-//  - For read/write/edit/grep/find/ls the tool implementation (including the
-//    ripgrep/find processes grep and find spawn) runs INSIDE the session executor,
-//    one RPC per call, on the vendored pi tool bundle - a model-controlled fs
-//    operation never touches the shared runtime's filesystem.
-//  - Routing is by closure over the trusted owner session id. The tool arguments
-//    cannot select an executor, and a missing/dead executor fails closed: there is
-//    no local fallback path in these definitions.
+//  - read/grep/find/ls run inside the owning session executor. write/edit also
+//    use that path for permitted roots; an external target is reviewed as a
+//    structured operation by Sentinel, then runs once through Pi's original
+//    file-tool implementation in the trusted host.
+//  - Routing and authorization are bound to the trusted owner session id. Tool
+//    arguments cannot select an executor, and missing session context fails closed.
+import { lstatSync, realpathSync, type Stats } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import {
   createBashToolDefinition,
   createEditToolDefinition,
@@ -32,6 +34,7 @@ import { getSessionExecutorRegistry } from "./session-executor-registry.mjs";
 import { createProjectCommandBashOperations } from "../project-command-env.ts";
 import { COMMAND_CEILING_MS, COMMAND_TIMEOUT_MS } from "../command-timeout.ts";
 import { analyzeBashCommand } from "./sentinel-command-analysis.mjs";
+import { canonicalPath, isPathInside, SENSITIVE_READ_DENY, writePermissionReason } from "./core.mjs";
 
 export const SESSION_SANDBOX_TOOL_NAMES = ["read", "write", "edit", "grep", "find", "ls", "bash"] as const;
 export type SessionSandboxToolName = (typeof SESSION_SANDBOX_TOOL_NAMES)[number];
@@ -43,13 +46,141 @@ export type SessionSandboxToolDeps = {
   ownerSessionId: string;
   cwd: string;
   /** Trusted runtime callback; absence means out-of-sandbox commands fail closed. */
-  requestSentinelApproval?: (request: { command: string; cwd: string; env?: NodeJS.ProcessEnv; analysis: ReturnType<typeof analyzeBashCommand>; signal?: AbortSignal }) => Promise<{ decision: "approve" | "deny"; reason?: string; requestId: string }>;
+  requestSentinelApproval?: (request: {
+    command: string;
+    cwd: string;
+    env?: NodeJS.ProcessEnv;
+    analysis: ReturnType<typeof analyzeBashCommand> | { complete: boolean; reasons: string[]; paths: string[] };
+    signal?: AbortSignal;
+    operation?: { kind: "file.write"; path: string; content: string } | { kind: "file.edit"; path: string; edits: unknown[] };
+    executionBoundary?: "unsandboxed-approved" | "session-sandboxed-background" | "host-approved-file-operation" | "host-approved-background-task";
+  }) => Promise<{ decision: "approve" | "deny"; reason?: string; requestId: string }>;
   names?: readonly SessionSandboxToolName[];
   readOptions?: { autoResizeImages?: boolean };
   bashOptions?: { commandPrefix?: string | undefined; shellPath?: string | undefined };
   /** Live read of the session's current model, for the read tool's image rules. */
   getModel?: () => { id: string; input: string[]; inputLimits?: { images?: { resize?: Record<string, unknown> } } } | undefined;
 };
+
+/** Resolve a file mutation target through existing symlinks before deciding its boundary. */
+function canonicalMutationTarget(rawPath: unknown, cwd: string): string {
+  if (typeof rawPath !== "string" || rawPath.length === 0 || rawPath.includes("\0")) throw new Error("file mutation requires a valid path");
+  const absolute = path.resolve(cwd, rawPath);
+  let stat: Stats | undefined;
+  try {
+    stat = lstatSync(absolute);
+  } catch (error) {
+    if (!(error && typeof error === "object" && "code" in error && error.code === "ENOENT")) {
+      throw new Error("cannot safely resolve file mutation target: " + String(error));
+    }
+  }
+  if (stat?.isSymbolicLink()) {
+    try { return realpathSync(absolute); }
+    catch { throw new Error("refusing to mutate through a broken or unresolved symbolic link"); }
+  }
+  return canonicalPath(absolute);
+}
+
+/** Keep host-side approval from overriding hard-denied paths or another session's workspace. */
+function assertHostFileMutationMayBeReviewed(registry: ReturnType<typeof getSessionExecutorRegistry>, ownerSessionId: string, targetPath: string): void {
+  // macOS volumes are commonly case-insensitive. Keep the host-side hard-deny
+  // policy aligned with the filesystem rather than relying on case-sensitive
+  // regexes used by the diagnostic mirror.
+  const lowerTargetPath = targetPath.toLowerCase();
+  if (/(^|\/)\.env(?:\.[-a-z0-9_]+)?$/.test(lowerTargetPath)
+    || /\.(?:pem|key)$/.test(lowerTargetPath)) {
+    throw new Error("file mutation is blocked: sensitive filename pattern");
+  }
+  // A hard link can name the same inode through an otherwise harmless path.
+  // Never let an external host write mutate a credential file through an alias.
+  let targetStat: Stats | undefined;
+  try {
+    targetStat = lstatSync(targetPath);
+  } catch (error) {
+    if (!(error && typeof error === "object" && "code" in error && error.code === "ENOENT")) {
+      throw new Error("cannot safely inspect file mutation target: " + String(error));
+    }
+  }
+  if (targetStat?.isFile() && targetStat.nlink > 1) {
+    throw new Error("file mutation is blocked: hard-linked files are not eligible for Sentinel override");
+  }
+  const foreignRoots = registry.foreignRootsFor(ownerSessionId);
+  if (foreignRoots.some((root) => isPathInside(root, targetPath))) throw new Error("file mutation targets another live session's workspace; Sentinel cannot override session ownership");
+  const agentDir = canonicalPath(process.env.PI_CODING_AGENT_DIR || path.join(os.homedir(), ".pi", "agent"));
+  if (isPathInside(agentDir, targetPath)) throw new Error("file mutations inside the Pi agent data directory are not eligible for Sentinel override");
+  for (const protectedRoot of SENSITIVE_READ_DENY) {
+    if (isPathInside(canonicalPath(protectedRoot), targetPath)) throw new Error("file mutation targets a protected credential store");
+  }
+  if (targetPath.split(path.sep).some((part) => part.toLowerCase() === ".git")) throw new Error("Git metadata is not eligible for Sentinel override");
+  const roots = registry.getSessionWritableRoots(ownerSessionId);
+  const policyResult = writePermissionReason({ projectRoots: roots }, targetPath);
+  if (policyResult !== "denied: outside the writable roots") throw new Error(policyResult.replace(/^denied: /, "file mutation is blocked: "));
+}
+
+/** Run Pi's original write/edit implementation in the trusted host only after exact Sentinel approval. */
+async function runSentinelApprovedFileMutation(deps: SessionSandboxToolDeps, toolName: "write" | "edit", toolCallId: string, params: Record<string, unknown>, signal: AbortSignal | undefined): Promise<{ content: unknown[]; details?: unknown; structuredContent?: unknown; isError?: boolean }> {
+  const registry = getSessionExecutorRegistry();
+  const ownerRecord = registry.getSession(deps.ownerSessionId);
+  if (!ownerRecord) {
+    throw new Error("no sandbox session context for this file mutation (fail closed: nothing ran)");
+  }
+  const targetPath = canonicalMutationTarget(params.path, deps.cwd);
+  assertHostFileMutationMayBeReviewed(registry, deps.ownerSessionId, targetPath);
+  if (!deps.requestSentinelApproval) throw new Error("Sentinel approval is required for this external file mutation, but no Sentinel evaluator is available; nothing was executed");
+  const operation = toolName === "write"
+    ? (() => {
+        if (typeof params.content !== "string") throw new Error("write requires string content");
+        return { kind: "file.write" as const, path: targetPath, content: params.content };
+      })()
+    : (() => {
+        if (!Array.isArray(params.edits)) throw new Error("edit requires an edits array");
+        return { kind: "file.edit" as const, path: targetPath, edits: params.edits };
+      })();
+  // Snapshot the exact JSON-shaped operation before the asynchronous review. The same
+  // immutable payload must be both reviewed and executed; never let a mutable tool
+  // argument change while Sentinel is queued or evaluating it.
+  const approvedOperation = JSON.parse(JSON.stringify(operation)) as typeof operation;
+  const verdict = await deps.requestSentinelApproval({
+    command: `Pi Desk structured ${approvedOperation.kind} operation`,
+    cwd: deps.cwd,
+    analysis: { complete: true, reasons: [`structured ${approvedOperation.kind} operation outside the owning session's writable roots`], paths: [targetPath] },
+    operation: approvedOperation,
+    executionBoundary: "host-approved-file-operation",
+    signal,
+  });
+  if (signal?.aborted) throw new Error("Sentinel file-operation permission request was cancelled");
+  if (verdict?.decision !== "approve") throw new Error(verdict?.reason || "Sentinel denied this file mutation; nothing was executed");
+
+  // Sentinel review is asynchronous. The owning session may have exited or its
+  // registry entry may have been replaced while the reviewer was deciding. Do
+  // not let an old approval authorize a write on behalf of a new session.
+  if (registry.getSession(deps.ownerSessionId) !== ownerRecord) {
+    throw new Error("the owning session changed during Sentinel review; nothing was executed");
+  }
+  const currentWritableRoots = registry.getSessionWritableRoots(deps.ownerSessionId);
+  if (currentWritableRoots.some((root) => isPathInside(root, targetPath))) {
+    throw new Error("file mutation target became session-writable during Sentinel review; retry through the session sandbox");
+  }
+  // Re-evaluate all hard-deny and cross-session ownership rules after the
+  // await, not just the symlink target. Session roots can change during review.
+  assertHostFileMutationMayBeReviewed(registry, deps.ownerSessionId, targetPath);
+  if (canonicalMutationTarget(targetPath, deps.cwd) !== targetPath) {
+    throw new Error("file mutation target changed while Sentinel was reviewing it; nothing was executed");
+  }
+  const hostTool = toolName === "write" ? createWriteToolDefinition(deps.cwd) : createEditToolDefinition(deps.cwd);
+  // Do not forward unreviewed fields from the original tool arguments. These
+  // are the complete parameter sets Sentinel evaluated, not merely overrides.
+  const approvedParams = approvedOperation.kind === "file.write"
+    ? { path: targetPath, content: approvedOperation.content }
+    : { path: targetPath, edits: approvedOperation.edits };
+  const result = await hostTool.execute(toolCallId, approvedParams as never, signal, undefined, { cwd: deps.cwd } as never);
+  return {
+    content: result.content ?? [],
+    details: result.details,
+    structuredContent: (result as { structuredContent?: unknown }).structuredContent,
+    isError: (result as { isError?: boolean }).isError,
+  };
+}
 
 /** The only fs-tool relay: forward the whole tool call to the owning executor. */
 function relayToolCall(
@@ -60,15 +191,22 @@ function relayToolCall(
     toolCallId: string,
     params: Record<string, unknown>,
     signal: AbortSignal | undefined,
-  ): Promise<{ content: unknown[]; details?: unknown; structuredContent?: unknown }> {
+  ): Promise<{ content: unknown[]; details?: unknown; structuredContent?: unknown; isError?: boolean }> {
     const registry = getSessionExecutorRegistry();
+    if (signal?.aborted) throw new Error("aborted");
+    if (toolName === "write" || toolName === "edit") {
+      const targetPath = canonicalMutationTarget(params.path, deps.cwd);
+      const writableRoots = registry.getSessionWritableRoots(deps.ownerSessionId);
+      if (!writableRoots.some((root) => isPathInside(root, targetPath))) {
+        return runSentinelApprovedFileMutation(deps, toolName, toolCallId, params, signal);
+      }
+    }
     const opts = toolName === "read"
       ? {
           autoResizeImages: deps.readOptions?.autoResizeImages ?? true,
           resizeOptions: deps.getModel?.()?.inputLimits?.images?.resize,
         }
       : undefined;
-    if (signal?.aborted) throw new Error("aborted");
     // Fail closed: no record, no executor, no sandboxed execution - and no
     // runtime-local fallback. The error text says so, because a model that sees a
     // bare failure is better informed than one that gets unsandboxed success.
@@ -76,6 +214,7 @@ function relayToolCall(
       content?: unknown[];
       details?: unknown;
       structuredContent?: unknown;
+      isError?: boolean;
     };
     if (toolName === "read" && Array.isArray(result.content)) {
       const model = deps.getModel?.();
@@ -85,7 +224,7 @@ function relayToolCall(
         result.details = { ...(result.details as object | undefined), imageUnsupportedByModel: model.id };
       }
     }
-    return { content: result.content ?? [], details: result.details, structuredContent: result.structuredContent };
+    return { content: result.content ?? [], details: result.details, structuredContent: result.structuredContent, isError: result.isError };
   };
 }
 
@@ -184,7 +323,7 @@ export function createSessionSandboxToolDefinitions(deps: SessionSandboxToolDeps
           ...bash,
           description: `${bash.description}
 
-Pi Desk security boundary: run the exact command needed for the user's task through this Bash tool. Do not try to bypass the session sandbox or Sentinel by switching to another shell, tool, or background runner. Commands that need review are sent to the owning session's Sentinel, which retrieves active-branch user history through its read-only history tool. A denial or execution error means this invocation is not confirmed to have run; do not retry it through bg_run, a subagent, another shell, or another tool. Never claim that a denied or failed write changed a file, and never infer the file's current contents from a denied command. Verify state with an available read-only tool when necessary. Narrow the command to the required paths and operation, or choose a genuinely safe alternative. Foreground Sentinel approval is limited to the exact reviewed invocation. Background-task approval is only a host policy preflight; in strict mode the task remains inside this session's Seatbelt sandbox.`,
+Pi Desk security boundary: run the exact command needed for the user's task through this Bash tool. Do not try to bypass the session sandbox or Sentinel by switching to another shell, tool, or background runner. Commands that need review are sent to the owning session's Sentinel, which retrieves active-branch user history through its read-only history tool. A denial or execution error means this invocation is not confirmed to have run; do not retry it through bg_run, a subagent, another shell, or another tool. Never claim that a denied or failed write changed a file, and never infer the file's current contents from a denied command. Verify state with an available read-only tool when necessary. Narrow the command to the required paths and operation, or choose a genuinely safe alternative. Foreground Sentinel approval is limited to the exact reviewed invocation. A Sentinel-approved background task is launched as a tracked host process outside Seatbelt; a background task that does not require Sentinel remains inside this session's Seatbelt sandbox.`,
         } as unknown as ToolDefinition);
         break;
       }
