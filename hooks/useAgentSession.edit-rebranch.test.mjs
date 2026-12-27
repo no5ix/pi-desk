@@ -133,6 +133,7 @@ function harness(answer, live) {
     setData: (value) => calls.setData.push(value),
     setActiveLeafId: () => {},
     dispatchHistoryRows: (action) => {
+      if (action.branchToken !== undefined) env.historyBranchTokenRef.current = action.branchToken;
       if (action.type === 'page') {
         if (action.direction === 'replace') {
           // loadSession first publishes the existing row pair with the newly resolved branch
