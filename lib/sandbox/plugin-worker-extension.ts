@@ -290,6 +290,9 @@ export function createPluginWorkerProxyExtension(options: {
       cwd: options.cwd,
       allowedRoots: options.allowedRoots,
       projectTrusted: options.projectTrusted,
+      // Sandboxed extensions still need the same merged Pi settings as their
+      // in-process counterparts (including extension-owned configuration).
+      settings: serializable((pi as any).getSettings?.()),
       activeTools: pi.getActiveTools(),
       toolNames: pi.getAllTools().map((tool) => tool.name),
       commandNames: pi.getCommands().map((command) => command.name),
