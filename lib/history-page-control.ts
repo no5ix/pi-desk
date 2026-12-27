@@ -29,13 +29,11 @@
 import { MAX_NAVIGATED_LOADED_MESSAGES, OLDER_PAGE_RETRY_MS } from "./chat-lazy-load.ts";
 
 /**
- * How long a paging right may be held before a reader's click takes it over.
+ * How long a paging right may be held before any caller can recover it.
  *
- * The release lives in the settlement of the request, and the request goes through
- * `fetchWithRetry` (6 s, retried at 10 s). A lock that outlives the retry's own budget has no
- * live owner worth respecting: the reader is standing on the row, and a lock that cannot be
- * reclaimed is the "scroll up many times, nothing happens" report. Eight seconds is the retry
- * budget plus the transport's own slack.
+ * The release normally lives in the request settlement. A request that outlives its expected
+ * transport budget must not block the sentinel indefinitely, so automatic re-checks and manual
+ * asks may both reclaim a stale hold. Eight seconds is the transport budget plus its slack.
  */
 export const OLDER_PAGE_LOCK_STALE_MS = 8_000;
 
@@ -48,11 +46,10 @@ export interface OlderPageLockOwner {
 
 export interface OlderPageLock {
   /**
-   * Take the paging right. `null` when someone else holds it and the hold is fresh: the
-   * request owns the row until it settles, or until a `force` ask (a reader's click, an
-   * app-driven navigation) finds the hold older than {@link OLDER_PAGE_LOCK_STALE_MS} and
-   * takes it. A steal never releases the previous owner's token — `release` is a no-op for a
-   * non-owner, so a straggler settlement cannot free a right it does not own.
+   * Take the paging right. `null` when someone else holds it and the hold is fresh. Any caller
+   * may reclaim an expired hold; `force` only bypasses the retry cooldown in the ask planner.
+   * A steal never releases the previous owner's token — `release` is a no-op for a non-owner,
+   * so a straggler settlement cannot free a right it does not own.
    */
   claim(sessionId: string, options?: { force?: boolean; now?: number }): OlderPageLockOwner | null;
   /** Release, and only for the current owner. Returns whether this token released. */
@@ -229,7 +226,7 @@ export function historyPageRetryDelay(noProgress = 0): number {
   return OLDER_PAGE_RETRY_MS * (2 ** Math.min(Math.max(noProgress, 0), 3));
 }
 
-export type OlderPageOutcome = "loaded" | "empty" | "stale" | "failed" | "aborted";
+export type OlderPageOutcome = "loaded" | "empty" | "empty-advanced" | "stale" | "failed" | "aborted";
 
 export function olderPageOutcome(
   context: { messages?: unknown[]; oldestEntryId?: string | null } | false | null | undefined,
@@ -242,7 +239,10 @@ export function olderPageOutcome(
   if (context === false) return { outcome: "stale", progress: false };
   if (!context) return { outcome: "failed", progress: false };
   const landed = (context.messages?.length ?? 0) > 0;
-  if (!landed) return { outcome: "empty", progress: context.oldestEntryId != null && context.oldestEntryId !== askedCursor };
+  if (!landed) {
+    const progress = context.oldestEntryId != null && context.oldestEntryId !== askedCursor;
+    return { outcome: progress ? "empty-advanced" : "empty", progress };
+  }
   return { outcome: "loaded", progress: context.oldestEntryId !== askedCursor };
 }
 
