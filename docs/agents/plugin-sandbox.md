@@ -30,7 +30,9 @@ view) or keep-only (worker view) sandboxed packages/extensions, and
 force-excludes auto-discovered files with `-<path>` overrides. SettingsManager
 writes go through the storage backend directly, so settings.json is never
 mutated. This view is used by session creation (`lib/rpc-manager.ts`),
-ModelRuntime provider discovery (`lib/model-runtime.ts`), and subagents
+ModelRuntime provider discovery (`lib/model-runtime.ts`, partitioned inside
+`buildProjectModelRuntime` as well as at the shared runtime, so no caller can
+leak sandboxed code), and subagents
 (`lib/subagent-runtime.ts`, where sandboxed plugins are withheld — children
 get no worker).
 
@@ -84,6 +86,14 @@ renderers.
   servers/formatters/debugger subprocesses inherit Seatbelt. Debugger
   features that need host access beyond the session profile are denied by
   the OS profile, not by pi-desk code.
+
+## Diagnostics
+
+`GET /api/agent/[id]/extension-worker` (runtime method
+`extensionWorker.diagnostics`) reports pid, generation, state, loaded
+plugins, unsupported capabilities, diagnostics and restart count — never
+tokens or socket paths. Worker shutdown kills its process group, so plugin
+children never outlive the worker.
 
 ## Performance
 

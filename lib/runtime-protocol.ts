@@ -194,6 +194,7 @@ export const RUNTIME_METHODS = [
   "debug.lifecycle",
   "runtime.memory",
   "runtime.processes",
+  "extensionWorker.diagnostics",
   "runtime.shutdown",
 ] as const;
 

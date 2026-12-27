@@ -65,6 +65,7 @@ import {
   type RpcSessionStartOptions,
 } from "../lib/rpc-manager.ts";
 import { getSessionExecutorRegistry, requestChildLauncherStatus, sessionSandboxActive } from "../lib/sandbox/session-executor-registry.mjs";
+import { extensionWorkerRegistry } from "../lib/extension-worker.ts";
 import { adoptComposerSteeringIntoQueue, getComposerQueueVersion, getPendingComposerMessages } from "../lib/composer-queue.ts";
 import { configureComposerOutboxStore } from "../lib/composer-outbox-store.ts";
 import { noteSupervisorSwitchChanged } from "../lib/agent-supervisor.ts";
@@ -1629,6 +1630,10 @@ export class RuntimeHost {
         // it starts no process, opens no lease beyond one status connection, and
         // carries no token, socket path, profile path, temp dir, or command text.
         return this.processesReport();
+      }
+      case "extensionWorker.diagnostics": {
+        const client = extensionWorkerRegistry().get(String(required(params.sessionId, "sessionId")));
+        return client ? client.diagnosticsReport() : { sessionId: String(params.sessionId), state: "none", pid: null, generation: null, plugins: [], unsupported: [], diagnostics: [], restartCount: 0 };
       }
       case "tasks.snapshots": return getRpcTaskSnapshots();
 

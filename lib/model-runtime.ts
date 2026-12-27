@@ -215,10 +215,16 @@ function buildProjectModelRuntime(
       // The SDK's resource loader imports the project's extensions only once
       // this resolves true, so the per-cwd build stays behind the trust store.
       const trustReloadOptions = projectTrustReloadOptions(cwd, agentDir);
+      // Partition here, not only at call sites: any caller passing an
+      // unpartitioned SettingsManager must still never import sandboxed code.
+      const planInfo = computePluginExecutionPlan(cwd, agentDir);
+      const partitioned = planInfo.sandboxedIds.length > 0
+        ? createPartitionedSettingsManager({ cwd, agentDir, mode: "runtime", sandboxedIds: new Set(planInfo.sandboxedIds), autoDiscovered: planInfo.autoDiscovered, projectTrusted: planInfo.projectTrusted })
+        : settingsManager;
       const services = await createAgentSessionServices({
         cwd,
         agentDir,
-        settingsManager,
+        settingsManager: partitioned,
         resourceLoaderOptions: {
           extensionFactories: [llamaCppExtension],
           noSkills: true,

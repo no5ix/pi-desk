@@ -191,7 +191,7 @@ function handleConnection(socket) {
         if (message.op === "ping") result = { pong: true, loaded: state.loaded, pid: process.pid };
         else if (message.op === "tool") result = await executeTool(message.payload, send);
         else if (message.op === "hook") result = await runHandlers(message.payload?.event, message.payload?.payload);
-        else if (message.op === "shutdown") { await runHandlers("session_shutdown", { reason: "shutdown" }); result = { shutdown: true }; send({ v: 1, type: "response", id: message.id, ok: true, result }); setTimeout(() => process.exit(0), 25); return; }
+        else if (message.op === "shutdown") { await runHandlers("session_shutdown", { reason: "shutdown" }); result = { shutdown: true }; send({ v: 1, type: "response", id: message.id, ok: true, result }); setTimeout(() => { killProcessGroup(); process.exit(0); }, 25); return; }
         else { send({ v: 1, type: "response", id: message.id, ok: false, error: { code: ExtensionWorkerErrorCode.UNSUPPORTED, message: "unsupported operation: " + message.op } }); continue; }
         send({ v: 1, type: "response", id: message.id, ok: true, result: sanitizeForWire(result) });
       } catch (error) {
@@ -211,5 +211,12 @@ server.listen(socketPath, () => {
   process.stdout.write("pi-desk extension worker ready\n");
   state.loadPromise = loadExtensions().catch((error) => { process.stderr.write("pi-desk extension worker load failed: " + String(error?.message ?? error) + "\n"); process.exit(71); });
 });
-process.on("SIGTERM", () => process.exit(0));
-process.on("SIGINT", () => process.exit(0));
+// The launcher spawns the worker detached (its own process group), so every
+// descendant plugin spawned inherits that group. Kill the group on shutdown
+// so a plugin's children never outlive the worker that started them.
+function killProcessGroup() {
+  try { process.kill(-process.pid, "SIGTERM"); } catch {}
+  setTimeout(() => { try { process.kill(-process.pid, "SIGKILL"); } catch {} }, 500).unref();
+}
+process.on("SIGTERM", () => { killProcessGroup(); process.exit(0); });
+process.on("SIGINT", () => { killProcessGroup(); process.exit(0); });
