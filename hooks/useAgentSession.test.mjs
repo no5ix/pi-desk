@@ -216,7 +216,7 @@ test("a same-session branch change replaces the abandoned tail but retains a pro
     source.indexOf("  const loadSession = useCallback"),
     source.indexOf("  const loadContext = useCallback"),
   );
-  assert.match(loadSessionSource, /const branchChanged = messagesRef\.current\.length > 0 && historyBranchTokenRef\.current !== nextBranchToken/);
+  assert.match(loadSessionSource, /const branchChanged = messagesRef\.current\.length > 0[\s\S]*?historyBranchTokenRef\.current !== nextBranchToken[\s\S]*?!readLaggedBehindLiveAppend/);
   assert.match(loadSessionSource, /if \(branchChanged && !options\?\.rebranch\) \{\s*contextPageIdRef\.current \+= 1;\s*contextLoadIdRef\.current \+= 1;/,
     "a refresh-discovered branch change retires both in-flight page and replacement reads before publishing the new branch");
   assert.match(loadSessionSource, /const revisionUnchanged = !options\?\.rebranch && !branchChanged/);
@@ -538,8 +538,8 @@ test("uses server pagination state instead of guessing from rendered rows", () =
   assert.match(source, /const historyAfterCursor = historyRows\.newerCursor \?\? null/);
   assert.match(loadContextSource, /type: "page"[\s\S]*?olderCursor,[\s\S]*?hasOlder,[\s\S]*?newerCursor,[\s\S]*?hasNewer/);
   assert.match(loadContextSource, /const isPage = Boolean\(before \|\| after\)/);
-  assert.match(loadContextSource, /messages: \[\.\.\.pageContext\.messages, \.\.\.prev\.context\.messages\]/);
-  assert.match(loadContextSource, /messages: \[\.\.\.prev\.context\.messages, \.\.\.pageContext\.messages\]/);
+  assert.match(loadContextSource, /messages: \[\.\.\.committedPage\.messages, \.\.\.prev\.context\.messages\]/);
+  assert.match(loadContextSource, /messages: \[\.\.\.prev\.context\.messages, \.\.\.committedPage\.messages\]/);
   // The cursor the page asks from is the history watermark, never a row's own id. The ask
   // consults `planOlderAsk` with it (`lib/history-page-control.ts`), so the pin is on the state
   // handed to the plan, not on a hand-written guard inside the loader.
