@@ -257,6 +257,12 @@ try {
   const tail = await api(`/api/sessions/${LONG}/context?tail=50`);
   assert.deepEqual(tail.context.entryIds, ids(4950, 5000));
   assert.equal(tail.context.messages.length, 50);
+  const forwardTail = await api(`/api/sessions/${LONG}/context?after=e4949&tail=50`);
+  assert.deepEqual(forwardTail.context.entryIds, ids(4950, 5000));
+  assert.equal(forwardTail.context.hasLater, false);
+  assert.equal(forwardTail.page.after, "e4949");
+  assert.equal(forwardTail.page.nextCursor, "e4999");
+  await api(`/api/sessions/${LONG}/context?before=e4950&after=e4949&tail=50`, 400);
   const selectedBranch = await api(`/api/sessions/${BRANCH}/context?leafId=old`);
   assert.deepEqual(selectedBranch.context.entryIds, ["root", "old"]);
   const rootPage = await api(`/api/sessions/${BRANCH}/context?before=old&tail=1`);
@@ -303,7 +309,11 @@ try {
     assert.deepEqual(again.context.entryIds, ["root", "reply", "external"], "repeated reads must stay stable");
     const appended = await api(`/api/sessions/${APPEND}/context?tail=1`);
     assert.deepEqual(appended.context.entryIds, ["external"], "the appended entry must be readable on its own");
-    console.log("PASS: external session-file appends are visible on force/mount reads");
+    const liveForward = await api(`/api/sessions/${APPEND}/context?after=reply&tail=1`);
+    assert.deepEqual(liveForward.context.entryIds, ["external"], "the runtime projection must page forward from the same branch cursor contract");
+    assert.equal(liveForward.context.hasLater, false);
+    assert.equal(liveForward.page.branchToken, "external");
+    console.log("PASS: external appends and forward pagination are visible on the live runtime projection");
   }
 
   browser = await chromium.launch();
