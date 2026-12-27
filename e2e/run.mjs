@@ -260,10 +260,10 @@ try {
   const selectedBranch = await api(`/api/sessions/${BRANCH}/context?leafId=old`);
   assert.equal(selectedBranch.page.leafId, "old", "the explicit branch selector reaches the disk-backed route");
   assert.deepEqual(selectedBranch.context.entryIds, ["root", "old"]);
-  const rootPage = await api(`/api/sessions/${BRANCH}/context?before=old&tail=1`);
+  const rootPage = await api(`/api/sessions/${BRANCH}/context?leafId=old&before=old&tail=1`);
   assert.deepEqual(rootPage.context.entryIds, ["root"]);
   assert.equal(rootPage.context.hasMore, false);
-  const beforeRoot = await api(`/api/sessions/${BRANCH}/context?before=root`);
+  const beforeRoot = await api(`/api/sessions/${BRANCH}/context?leafId=old&before=root`);
   assert.deepEqual(beforeRoot.context.entryIds, []);
   assert.equal(beforeRoot.context.hasMore, false);
   const forwardTail = await api(`/api/sessions/${LONG}/context?after=e4949&tail=50`);
