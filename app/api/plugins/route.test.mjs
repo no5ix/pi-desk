@@ -127,6 +127,14 @@ test("packages default to sandboxed and persist the explicit sandbox choice", as
   const changed = await postPlugins({ action: "sandbox", source: packageDir, scope: "global", sandboxed: false });
   assert.equal(changed.status, 200);
   assert.equal((await changed.json()).packages.find((pkg) => pkg.source === packageDir).sandboxed, false);
+
+  const enabled = await postPlugins({ action: "sandbox", source: packageDir, scope: "global", sandboxed: true });
+  assert.equal(enabled.status, 200);
+  assert.equal((await enabled.json()).packages.find((pkg) => pkg.source === packageDir).sandboxed, true);
+
+  const config = JSON.parse(await readFile(process.env.PI_DESK_CONFIG_PATH, "utf8"));
+  const key = JSON.stringify(["package", "global", packageDir]);
+  assert.equal(config.plugins.sandboxed[key], true, "the enabled preference is persisted in pi-desk-conf.json");
 });
 
 test("bulk disable writes every listed package and reports each one", async () => {
