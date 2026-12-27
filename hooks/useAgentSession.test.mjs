@@ -573,7 +573,7 @@ test("a page the reader scrolled up for is rendered in the commit that prepends 
   assert.match(pageCommit, /messages: pageContext\.messages,[\s\S]*?entryIds: pageContext\.entryIds \?\? \[\]/);
   assert.match(pageCommit, /const pageBytes = pageContext\.messages\.reduce\(\(sum, message\) => sum \+ estimatePayloadBytes\.current\(message\), 0\);/,
     "the page's payload travels with its row count, because the byte budget's floor is the rendered window");
-  assert.match(prepend, /options\?\.onLanded\?\.\(pageContext\.messages\.length, pageBytes\);/,
+  assert.match(pageCommit, /options\?\.onLanded\?\.\(pageContext\.messages\.length, pageBytes\);/,
     "onLanded is called in the same batch as the prepend, not from a later promise");
   assert.ok(pageCommit.indexOf("options?.onLanded?.(") > pageCommit.indexOf('dispatchHistoryRows({'),
     "the window is told after the atomic page commit, so its growth is measured against the updated list");
