@@ -28,7 +28,7 @@ import {
   setSessionViewSnapshot,
 } from "@/lib/session-view-cache";
 import { createLoadSequence } from "@/lib/session-load-order";
-import { deduplicateHistoryPageRows, historyRowsReducer, type HistoryRowsUpdate } from "@/lib/history-rows";
+import { deduplicateHistoryPageRows, historyRowsReducer, insertNewerHistoryPageRows, type HistoryRowsUpdate } from "@/lib/history-rows";
 import { planLoadedWindowMerge } from "@/lib/history-page-control";
 import { isLaggingLiveBranchRead, liveTailAheadOfRead } from "@/lib/history-page-control";
 import type { TaskPlan } from "@/lib/task-tracker/plan";
@@ -1038,8 +1038,14 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   // append rows while the reader is paging older history; a stale after-cursor would replay
   // those rows when the reader later moves forward.
   useEffect(() => {
+    // When the newer edge was trimmed, its cursor is a stable boundary into the missing gap.
+    // Live appends belong after that gap; advancing this cursor to the live tail would make the
+    // intervening transcript entries permanently unreachable.
+    if (hasLaterMessagesRef.current) return;
     const newest = newestRetainedEntryId(entryIds);
-    if (newest && newest !== historyAfterCursorRef.current) dispatchHistoryRows({ type: "page", direction: "newer", messages: [], entryIds: [], newerCursor: newest });
+    if (newest && newest !== historyAfterCursorRef.current) {
+      dispatchHistoryRows({ type: "page", direction: "newer", messages: [], entryIds: [], newerCursor: newest });
+    }
   }, [entryIds]);
 
   useEffect(() => {
@@ -2158,8 +2164,13 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           hasMore: pageContext.hasMore,
         } : after ? {
           ...prev.context,
-          messages: [...prev.context.messages, ...committedPage.messages],
-          entryIds: [...(prev.context.entryIds ?? []), ...committedPage.entryIds],
+          ...insertNewerHistoryPageRows(
+            committedPage.messages,
+            committedPage.entryIds,
+            prev.context.messages,
+            prev.context.entryIds ?? [],
+            after,
+          ),
           hasLater: pageContext.hasLater,
           newestEntryId: pageContext.newestEntryId ?? newestRetainedEntryId(pageContext.entryIds ?? []),
           branchToken: pageContext.branchToken,
@@ -2176,6 +2187,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         newerCursor,
         hasNewer,
         branchToken: d.page.branchToken,
+        ...(after ? { afterEntryId: after } : {}),
       });
       // Direction-aware retention evicts from the opposite edge, keeping the rows the reader
       // just requested. The payload travels with the count so the byte budget can decide how
