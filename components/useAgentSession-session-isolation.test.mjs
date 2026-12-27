@@ -60,7 +60,7 @@ test("the history pair the view cache stores is written together, never apart", 
   assert.match(merge, /const mergedWindowFlags = windowMerge && mergedWindowEntryIds/);
   assert.match(merge, /oldestEntryId: historyCursorRef\.current/);
   assert.match(merge, /newestEntryId: d\.context\.newestEntryId \?\? newestRetainedEntryId\(mergedWindowEntryIds\)/);
-  assert.match(merge, /const persistedHistoryFlags = keepLiveWindow\s*\?\s*cachedHistoryFlags\(d\.context\.branchToken\)/);
+  assert.match(merge, /const persistedHistoryFlags = keepLiveWindow\s*\?\s*cachedHistoryFlags\(effectiveBranchToken\)/);
   assert.match(merge, /messages: persistedMessages,[\s\S]*?entryIds: persistedEntryIds,[\s\S]*?\.\.\.persistedHistoryFlags/);
   assert.match(merge, /type: "page",[\s\S]*?olderCursor: persistedHistoryFlags\.oldestEntryId,[\s\S]*?hasOlder: persistedHistoryFlags\.hasMore,[\s\S]*?newerCursor: persistedHistoryFlags\.newestEntryId,[\s\S]*?hasNewer: persistedHistoryFlags\.hasLater/,
     "the retained rows and both cursor edges are committed in one reducer transition");
