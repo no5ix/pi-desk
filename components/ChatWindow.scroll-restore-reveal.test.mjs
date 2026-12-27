@@ -65,6 +65,8 @@ test("scroll restoration supersedes an in-flight page and owns the shared lock",
     "a restore must not proceed with no paging right");
   assert.match(locate, /historyPageAbortRef\.current = controller;/,
     "the shared session/branch cleanup can abort the restore it owns");
+  assert.match(locate, /lock\?\.invalidate\(\);\s*setLoadingOlder\(false\);/,
+    "superseding a sentinel/find request must not leave its loading indicator stuck");
   const tail = locate.slice(locate.indexOf("} finally {"));
   assert.match(tail, /if \(historyPageAbortRef\.current === controller\) historyPageAbortRef\.current = null;/);
   assert.match(tail, /if \(lock\?\.owner\(\) === token\) \{\s*lock\.release\(token\);/,
