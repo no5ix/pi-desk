@@ -126,7 +126,7 @@ export function historyRowsReducer(state: HistoryRowsState, action: HistoryRowsA
                 ? [...rows.entryIds].reverse().find((id) => id.length > 0) ?? null
                 : null }
             : action.direction === "newer" && action.hasNewer === true
-              ? { newerBoundaryEntryId: pageRows.entryIds.slice().reverse().find((id) => id.length > 0) ?? state.newerBoundaryEntryId ?? null }
+              ? { newerBoundaryEntryId: action.entryIds.slice().reverse().find((id) => id.length > 0 && rows.entryIds.includes(id)) ?? state.newerBoundaryEntryId ?? null }
               : action.direction === "newer" && action.hasNewer === false
                 ? { newerBoundaryEntryId: null }
                 : {}),
