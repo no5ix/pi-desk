@@ -231,8 +231,12 @@ try {
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(60_000),
     });
-    assert.ok(response.ok, `POST ${path} -> ${response.status}`);
-    return response.json();
+    const payload = await response.json().catch(() => null);
+    assert.ok(
+      response.ok,
+      `POST ${path} -> ${response.status}: ${JSON.stringify(payload)}`,
+    );
+    return payload;
   }
 
   const deadline = Date.now() + 120_000;
@@ -296,8 +300,13 @@ try {
       const snapshot = await fetch(`${base}/api/agent/debug`, { signal: AbortSignal.timeout(5000) })
         .then((response) => (response.ok ? response.json() : null)).catch(() => null);
       const state = snapshot?.server?.runtime?.state;
-      if (state && state !== "unavailable") break;
-      assert.ok(Date.now() < runtimeDeadline, "The Pi SDK runtime never answered the harness server; see runtime.log and server.log");
+      // A stale cached diagnostics object can coexist with a disconnected/reconnecting
+      // client. Only "connected" proves this web process can issue session.start.
+      if (state === "connected") break;
+      assert.ok(
+        Date.now() < runtimeDeadline,
+        `The Pi SDK runtime never connected to the harness server (state: ${String(state ?? "unknown")}); see runtime.log and server.log`,
+      );
       await delay(500);
     }
     const file = join(sessionDir, `2026-08-23T00-00-00-000Z_${APPEND}.jsonl`);
