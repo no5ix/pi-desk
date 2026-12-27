@@ -98,7 +98,7 @@ test("a session read that started before a live append cannot roll the active le
 test("the SessionData mirror re-deduplicates page rows at functional-update commit time", () => {
   assert.match(
     hook,
-    /setData\(\(prev\) => \{[\s\S]*?const committedExistingIds = new Set\(\[[\s\S]*?\.\.\.entryIdsRef\.current,[\s\S]*?\.\.\.pendingEntryIdsRef\.current,[\s\S]*?const committedPage = deduplicateHistoryPageRows\([\s\S]*?\[\.\.\.committedExistingIds\][\s\S]*?messages: \[\.\.\.committedPage\.messages/,
+    /setData\(\(prev\) => \{[\s\S]*?const committedPage = deduplicateHistoryPageRows\([\s\S]*?prev\.context\.entryIds \?\? \[\][\s\S]*?messages: \[\.\.\.committedPage\.messages/,
     "a live append queued after response validation must not be duplicated in the SessionData/cache mirror",
   );
 });
