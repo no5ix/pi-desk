@@ -90,6 +90,13 @@ const canonicalScratchRoot = (() => {
 const BIN_DIR = path.dirname(fileURLToPath(import.meta.url));
 const SESSION_EXECUTOR_PATH = path.join(BIN_DIR, "session-executor.mjs");
 const GIT_COMMAND_SCRIPT = path.join(BIN_DIR, "git-command.mjs");
+// The Git broker spawns its host command only after async checks (repository
+// config audit, push preflight), while bin/git-command.mjs streams stdin the
+// moment it connects. Stdin frames that land in that window are buffered here
+// and flushed when the command is adopted; a command that reads stdin
+// (`git commit -F -`) must receive its data and its EOF, and a stream past
+// this bound is refused by name, never silently dropped.
+const MAX_BUFFERED_STDIN_BYTES = 64 * 1024 * 1024;
 // Live per-session executors by launcher capability: a `start` request can run
 // under a session's own profile only with the capability the launcher handed
 // to that session's registry lease. Capabilities are 256-bit random, never
@@ -897,6 +904,11 @@ function handle(socket, gitSession = null) {
   let childExitCode = null;
   let childExitSignal = null;
   let exitIdleTimer = null;
+  // Stdin frames received before the async launch adopts its child (see
+  // MAX_BUFFERED_STDIN_BYTES). Flushed in `adopt`, in arrival order.
+  let bufferedStdin = [];
+  let bufferedStdinBytes = 0;
+  let bufferedStdinEnd = false;
   const cleanup = () => {
     if (child && !normalCompletion) terminate(child);
   };
@@ -905,6 +917,19 @@ function handle(socket, gitSession = null) {
     onOutput() { onChildOutput(); },
     adopt(c) {
       child = c;
+      if (bufferedStdin.length || bufferedStdinEnd) {
+        // The frames arrived during the launch window; hand them to the child
+        // now so a stdin-reading command sees its data and its end-of-file.
+        if (c.stdin && !c.stdin.destroyed) {
+          try {
+            for (const chunk of bufferedStdin) c.stdin.write(chunk);
+            if (bufferedStdinEnd) c.stdin.end();
+          } catch { /* a child whose stdin died reports through its exit path */ }
+        }
+        bufferedStdin = [];
+        bufferedStdinBytes = 0;
+        bufferedStdinEnd = false;
+      }
       c.once("exit", (code, signal) => {
         childExited = true;
         childExitCode = code;
@@ -1377,10 +1402,24 @@ function handle(socket, gitSession = null) {
         // connection is refused by name (never silently dropped).
         writeFrame(socket, { type: "error", message: "only one inspect command is allowed per broker connection" });
         return;
-      } else if (message.type === "stdin" && typeof message.data === "string" && child?.stdin && !child.stdin.destroyed) {
-        try { child.stdin.write(Buffer.from(message.data, "base64")); } catch {}
+      } else if (message.type === "stdin" && typeof message.data === "string") {
+        const chunk = Buffer.from(message.data, "base64");
+        if (child) {
+          if (child.stdin && !child.stdin.destroyed) { try { child.stdin.write(chunk); } catch {} }
+        } else if (bufferedStdinBytes + chunk.length > MAX_BUFFERED_STDIN_BYTES) {
+          writeFrame(socket, { type: "error", message: "Git stdin arrived before the command spawned and exceeded the buffer limit" });
+          socket.end();
+          return;
+        } else {
+          bufferedStdin.push(chunk);
+          bufferedStdinBytes += chunk.length;
+        }
       } else if (message.type === "stdin-end") {
-        try { child?.stdin?.end(); } catch {}
+        if (child) {
+          try { child.stdin?.end(); } catch {}
+        } else {
+          bufferedStdinEnd = true;
+        }
       } else if (message.type === "signal" && ["SIGINT", "SIGTERM", "SIGHUP"].includes(message.signal)) {
         terminate(child, message.signal);
       }
