@@ -78,8 +78,21 @@ test("live message entries advance the branch token used to validate pagination 
     /const liveEntryId = typeof event\.entryId === "string" \? event\.entryId : "";[\s\S]*?historyBranchTokenRef\.current = liveEntryId;[\s\S]*?dispatchHistoryRows\(\{ type: "advance-branch", branchToken: liveEntryId \}\);/,
     "the active leaf moves with persisted stream entries, so pages from the same live branch are not rejected as stale",
   );
+  assert.match(hook, /activeLeafIdRef\.current = liveEntryId;\s*setActiveLeafId\(liveEntryId\);/,
+    "future page requests must use the live active leaf rather than a leaf from before the append");
   assert.match(hook, /leafId: liveEntryId, context: \{ \.\.\.previous\.context, branchToken: liveEntryId \}/,
     "the SessionData and cache leaf identity stays aligned with the history reducer");
+});
+
+test("a session read that started before a live append cannot roll the active leaf backward", () => {
+  assert.match(hook, /const branchTokenAtLoadStart = historyBranchTokenRef\.current;/,
+    "the load captures its branch before the network request");
+  assert.match(hook, /branchTokenAtLoadStart === nextBranchToken[\s\S]*?historyBranchTokenRef\.current !== nextBranchToken[\s\S]*?liveTailAheadOfRead\(/,
+    "a read that returns its starting leaf after a live append is recognized as a lagging snapshot");
+  assert.match(hook, /const effectiveBranchToken = readLaggedBehindLiveAppend[\s\S]*?historyBranchTokenRef\.current \?\? nextBranchToken/,
+    "the lagging read keeps the newer live branch token");
+  assert.match(hook, /const resolvedLeafId = keepLiveTail && effectiveBranchToken !== "empty"[\s\S]*?setActiveLeafId\(resolvedLeafId\);/,
+    "the session's active leaf remains aligned with the retained live window");
 });
 
 test("the SessionData mirror re-deduplicates page rows at functional-update commit time", () => {
