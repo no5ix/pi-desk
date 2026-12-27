@@ -27,15 +27,18 @@
  */
 
 import { MAX_NAVIGATED_LOADED_MESSAGES, OLDER_PAGE_RETRY_MS } from "./chat-lazy-load.ts";
+import { PANEL_READ_TIMEOUT_MS } from "./fetch-timeout.ts";
 
 /**
  * How long a paging right may be held before any caller can recover it.
  *
- * The release normally lives in the request settlement. A request that outlives its expected
- * transport budget must not block the sentinel indefinitely, so automatic re-checks and manual
- * asks may both reclaim a stale hold. Eight seconds is the transport budget plus its slack.
+ * The release normally lives in the request settlement. A history read can spend one header
+ * deadline on each of two fetch attempts and another deadline reading the response body. The
+ * lock must outlive that full worst-case lifecycle plus a small scheduling margin; otherwise an
+ * automatic sentinel re-check can start a duplicate page while the original retry is still live.
+ * Session changes are handled separately by session-scoped lock ownership and explicit invalidation.
  */
-export const OLDER_PAGE_LOCK_STALE_MS = 8_000;
+export const OLDER_PAGE_LOCK_STALE_MS = PANEL_READ_TIMEOUT_MS * 3 + 2_000;
 
 export interface OlderPageLockOwner {
   readonly sessionId: string;
