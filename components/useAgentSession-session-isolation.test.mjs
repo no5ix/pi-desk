@@ -139,6 +139,8 @@ test("a stale branch load cannot navigate the newly active session", async () =>
   const source = (await readFile(sourceUrl, "utf8")).replace(/\r\n/g, "\n");
   const body = functionSlice(source, "const handleLeafChange = useCallback", "const handleModelChange = useCallback");
   assert.match(body, /const loaded = await loadContext\(sid, leafId\)/);
+  assert.match(body, /contextPageIdRef\.current \+= 1;[\s\S]*?contextLoadIdRef\.current \+= 1;/,
+    "a branch switch invalidates both page reads and in-flight replacement reads");
   assert.match(body, /loaded && leafId && sessionIdRef\.current === sid/);
 });
 
