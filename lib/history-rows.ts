@@ -89,11 +89,17 @@ export function historyRowsReducer(state: HistoryRowsState, action: HistoryRowsA
       if (nextHasOlder && !nextOlderCursor) return state;
       if (nextHasNewer && !nextNewerCursor) return state;
 
+      // Reconcile against the reducer's current state, not only the request callback's
+      // render-time refs. A live append can be queued after the response was deduplicated but
+      // before React processes this action; this final check closes that race at commit time.
+      const pageRows = action.direction === "replace"
+        ? { messages: action.messages, entryIds: action.entryIds }
+        : deduplicateHistoryPageRows(action.messages, action.entryIds, state.entryIds);
       const rows = action.direction === "older"
-        ? { messages: [...action.messages, ...state.messages], entryIds: [...action.entryIds, ...state.entryIds] }
+        ? { messages: [...pageRows.messages, ...state.messages], entryIds: [...pageRows.entryIds, ...state.entryIds] }
         : action.direction === "newer"
-          ? { messages: [...state.messages, ...action.messages], entryIds: [...state.entryIds, ...action.entryIds] }
-          : { messages: action.messages, entryIds: action.entryIds };
+          ? { messages: [...state.messages, ...pageRows.messages], entryIds: [...state.entryIds, ...pageRows.entryIds] }
+          : pageRows;
       return {
         ...state,
         ...rows,
