@@ -47,7 +47,7 @@ const emptyContext = {
 function harness(answer) {
   const calls = {
     setMessages: [], setEntryIds: [], setHistoryCursor: [], setHasEarlierMessages: [], setHistoryAfterCursor: [], setHasLaterMessages: [],
-    setData: [], resetLiveEntryIds: 0, setHistorySessionId: [], errors: [],
+    setData: [], resetLiveEntryIds: 0, setHistorySessionId: [], errors: [], pages: [],
   };
   let requestUrl = null;
   const env = {
@@ -90,7 +90,23 @@ function harness(answer) {
     setMessages: (value) => calls.setMessages.push(value),
     setEntryIds: (value) => calls.setEntryIds.push(value),
     dispatchHistoryRows: (action) => {
-      if (action.type === 'replace') {
+      if (action.type === 'page') {
+        calls.pages.push(action);
+        if (Object.hasOwn(action, 'olderCursor')) calls.setHistoryCursor.push(action.olderCursor);
+        if (Object.hasOwn(action, 'hasOlder')) calls.setHasEarlierMessages.push(action.hasOlder);
+        if (Object.hasOwn(action, 'newerCursor')) calls.setHistoryAfterCursor.push(action.newerCursor);
+        if (Object.hasOwn(action, 'hasNewer')) calls.setHasLaterMessages.push(action.hasNewer);
+        if (action.direction === 'replace') {
+          calls.setMessages.push(action.messages);
+          calls.setEntryIds.push(action.entryIds);
+        } else if (action.direction === 'older' && action.messages.length) {
+          calls.setMessages.push((previous) => [...action.messages, ...previous]);
+          calls.setEntryIds.push((previous) => [...action.entryIds, ...previous]);
+        } else if (action.direction === 'newer' && action.messages.length) {
+          calls.setMessages.push((previous) => [...previous, ...action.messages]);
+          calls.setEntryIds.push((previous) => [...previous, ...action.entryIds]);
+        }
+      } else if (action.type === 'replace') {
         calls.setMessages.push(action.messages);
         calls.setEntryIds.push(action.entryIds);
       } else if (action.type === 'prepend') {
