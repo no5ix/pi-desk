@@ -196,20 +196,22 @@ test("a running session's settle keeps the pages the reader scrolled in", () => 
     /const windowMerge = planLoadedWindowMerge\(entryIdsRef\.current, d\.context\.entryIds \?\? \[\]\);/,
   );
   const mergeStart = loadSessionSource.indexOf("} else if (windowMerge) {");
-  const replaceStart = loadSessionSource.indexOf('type: "page", direction: "replace", messages: persistedMessages');
+  const replaceStart = loadSessionSource.indexOf("messages: persistedMessages,");
   assert.ok(mergeStart > 0 && replaceStart > mergeStart, "the merge branch lands before the wholesale replace");
   // The slice stops at the empty-read guard's branch, which legitimately resets the live entry
   // ids with the window it applies (a rebranch read answering the system anchor's empty leaf).
   const guardStart = loadSessionSource.indexOf("} else if (d.context.messages.length === 0 && messagesRef.current.length > 0 && !branchChanged) {");
   assert.ok(guardStart > mergeStart, "the empty-read guard branch lands after the merge");
   const mergeBranch = loadSessionSource.slice(mergeStart, Math.min(replaceStart, guardStart));
-  assert.match(mergeBranch, /messagesRef\.current\.slice\(0, windowMerge\.keepPrefix\)/);
-  assert.match(mergeBranch, /entryIdsRef\.current\.slice\(0, windowMerge\.keepPrefix\)/);
-  assert.ok(!mergeBranch.includes("resetLiveEntryIds"), "a merge keeps the live entry ids whose rows survive");
+  assert.match(loadSessionSource, /const mergedWindowMessages = windowMerge[\s\S]*?messagesRef\.current\.slice\(0, windowMerge\.keepPrefix\)/);
+  assert.match(loadSessionSource, /const mergedWindowEntryIds = windowMerge[\s\S]*?entryIdsRef\.current\.slice\(0, windowMerge\.keepPrefix\)/);
+  assert.match(mergeBranch, /messages: persistedMessages,[\s\S]*?entryIds: persistedEntryIds,[\s\S]*?olderCursor: persistedHistoryFlags\.oldestEntryId/);
+  assert.match(mergeBranch, /if \(branchChanged\) resetLiveEntryIds\(\)/,
+    "only a branch change resets the old stream queue; same-branch settles keep it");
   assert.ok(!mergeBranch.includes("setHistoryCursor"), "the reader keeps the watermark for the rows the server already gave");
   assert.ok(!mergeBranch.includes("setHasEarlierMessages"), "the reader keeps the promise for the rows the server already gave");
 });
-test("a same-session branch change invalidates the previous loaded window", () => {
+test("a same-session branch change replaces the abandoned tail but retains a proven common prefix", () => {
   const loadSessionSource = source.slice(
     source.indexOf("  const loadSession = useCallback"),
     source.indexOf("  const loadContext = useCallback"),
@@ -217,7 +219,9 @@ test("a same-session branch change invalidates the previous loaded window", () =
   assert.match(loadSessionSource, /const branchChanged = messagesRef\.current\.length > 0 && historyBranchTokenRef\.current !== nextBranchToken/);
   assert.match(loadSessionSource, /const revisionUnchanged = !options\?\.rebranch && !branchChanged/);
   assert.match(loadSessionSource, /const keepLiveTail = !options\?\.rebranch && !branchChanged/);
-  assert.match(loadSessionSource, /const windowMerge = branchChanged \? null : planLoadedWindowMerge/);
+  assert.match(loadSessionSource, /const windowMerge = planLoadedWindowMerge/);
+  assert.match(loadSessionSource, /const mergedWindowFlags = windowMerge && mergedWindowEntryIds/);
+  assert.match(loadSessionSource, /branchToken: nextBranchToken/);
   assert.match(loadSessionSource, /d\.context\.messages\.length === 0 && messagesRef\.current\.length > 0 && !branchChanged/,
     "an empty response for a different branch must clear the abandoned branch's rows");
 });
