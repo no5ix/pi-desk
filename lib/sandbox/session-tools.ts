@@ -197,7 +197,7 @@ function relayToolCall(
     if (toolName === "write" || toolName === "edit") {
       const targetPath = canonicalMutationTarget(params.path, deps.cwd);
       const writableRoots = registry.getSessionWritableRoots(deps.ownerSessionId);
-      if (!writableRoots.some((root) => isPathInside(root, targetPath))) {
+      if (!writableRoots.some((root) => isPathInside(root, targetPath)) && deps.requestSentinelApproval) {
         return runSentinelApprovedFileMutation(deps, toolName, toolCallId, params, signal);
       }
     }
@@ -240,10 +240,7 @@ export function createRelayBashOperations(deps: SessionSandboxToolDeps): BashOpe
     async exec(command, cwd, { onData, signal, timeout, env }) {
       const registry = getSessionExecutorRegistry();
       const analysis = analyzeBashCommand({ command, cwd, workspaceRoots: registry.getSessionWritableRoots(deps.ownerSessionId) });
-      if (analysis.requiresSentinel) {
-        if (!deps.requestSentinelApproval) {
-          throw new Error("Sentinel approval is required for this command, but no Sentinel evaluator is available; nothing was executed");
-        }
+      if (analysis.requiresSentinel && deps.requestSentinelApproval) {
         const verdict = await deps.requestSentinelApproval({ command, cwd, env, analysis, signal });
         if (signal?.aborted) throw new Error("Sentinel permission request was cancelled");
         if (verdict?.decision !== "approve") {
@@ -330,4 +327,42 @@ Pi Desk security boundary: run the exact command needed for the user's task thro
     }
   }
   return definitions;
+}
+
+export const HOST_CAPABILITY_TOOL_NAMES = ["host_bash", "host_write", "host_edit"] as const;
+
+/** Explicit host-side alternatives, registered only when Sentinel is disabled. */
+export function createHostCapabilityToolDefinitions(deps: { ownerSessionId: string; cwd: string; bashOptions?: { commandPrefix?: string; shellPath?: string } }): ToolDefinition[] {
+  const hostBash = createBashToolDefinition(deps.cwd, {
+    commandPrefix: deps.bashOptions?.commandPrefix,
+    shellPath: deps.bashOptions?.shellPath,
+    operations: createProjectCommandBashOperations({ shellPath: deps.bashOptions?.shellPath }),
+  });
+  const hostWrite = createWriteToolDefinition(deps.cwd) as unknown as ToolDefinition;
+  const hostEdit = createEditToolDefinition(deps.cwd) as unknown as ToolDefinition;
+  const hostFileMutation = (toolName: "host_write" | "host_edit", base: ToolDefinition): ToolDefinition => ({
+    ...base,
+    name: toolName,
+    description: String(base.description ?? "") + "\n\nExplicit host-side file capability outside the session Seatbelt sandbox. Use only when the task genuinely requires a path outside this session's writable roots. Credential stores, Pi agent data, Git metadata, hard-linked files, and another live session's workspace remain blocked.",
+    execute: async (toolCallId: string, params: Record<string, unknown>, signal?: AbortSignal, onUpdate?: any, ctx?: any) => {
+      if (signal?.aborted) throw new Error("aborted");
+      const registry = getSessionExecutorRegistry();
+      const ownerRecord = registry.getSession(deps.ownerSessionId);
+      if (!ownerRecord) throw new Error("the owning session is unavailable; refusing host file mutation");
+      const targetPath = canonicalMutationTarget(params.path, deps.cwd);
+      assertHostFileMutationMayBeReviewed(registry, deps.ownerSessionId, targetPath);
+      if (registry.getSessionWritableRoots(deps.ownerSessionId).some((root) => isPathInside(root, targetPath))) throw new Error("this path is writable through the session sandbox; use the ordinary write/edit tool instead");
+      if (canonicalMutationTarget(targetPath, deps.cwd) !== targetPath) throw new Error("host file mutation target changed during validation; nothing was written");
+      const exactParams = toolName === "host_write" ? { path: targetPath, content: params.content } : { path: targetPath, edits: params.edits };
+      if (toolName === "host_write" && typeof exactParams.content !== "string") throw new Error("host_write requires string content");
+      if (toolName === "host_edit" && !Array.isArray(exactParams.edits)) throw new Error("host_edit requires an edits array");
+      if (registry.getSession(deps.ownerSessionId) !== ownerRecord) throw new Error("the owning session changed; refusing host file mutation");
+      return base.execute(toolCallId, exactParams as never, signal, onUpdate, ctx as never);
+    },
+  } as ToolDefinition);
+  return [
+    { ...hostBash, name: "host_bash", description: String(hostBash.description ?? "") + "\n\nExplicit host-side command execution outside this session's Seatbelt sandbox, using the current macOS user's permissions. Prefer ordinary bash for project work. Use only when the task genuinely requires host access that the sandbox cannot provide. Keep the command narrow." } as ToolDefinition,
+    hostFileMutation("host_write", hostWrite),
+    hostFileMutation("host_edit", hostEdit),
+  ];
 }
