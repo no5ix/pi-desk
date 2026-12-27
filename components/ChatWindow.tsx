@@ -1105,6 +1105,7 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
       historyPageAbortRef.current?.abort();
       historyPageAbortRef.current = null;
       lock?.invalidate();
+      setLoadingOlder(false);
       const token = lock?.claim(sessionId, { force: true, now: Date.now() }) ?? null;
       if (!token) {
         setRestoreAnchorReady(true);
@@ -1153,6 +1154,7 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
         if (historyPageAbortRef.current === controller) historyPageAbortRef.current = null;
         if (lock?.owner() === token) {
           lock.release(token);
+          setLoadingOlder(false);
           setOlderSettleSeq((seq) => seq + 1);
         }
         if (reveal && !controller.signal.aborted) {
