@@ -144,11 +144,11 @@ test("live appends do not advance a cursor while the retained window has a forwa
 test("forward pages advance their boundary through rows already present in the live window", () => {
   assert.match(
     hook,
-    /newerBoundaryEntryIdRef\.current = pageContext\.hasLater[\s\S]*?newestRetainedEntryId\(d\.context\.entryIds \?\? \[\]\)/,
+    /const nextNewerBoundaryEntryId = pageContext\.hasLater[\s\S]*?newestRetainedEntryId\(d\.context\.entryIds \?\? \[\]\)[\s\S]*?newerBoundaryEntryIdRef\.current = nextNewerBoundaryEntryId/,
     "the boundary is derived from the raw server page even when response rows are deduplicated against live IDs");
   assert.match(
     hook,
-    /newerBoundaryEntryId: pageContext\.hasLater[\s\S]*?newestRetainedEntryId\(d\.context\.entryIds \?\? \[\]\)/,
+    /newerBoundaryEntryId: nextNewerBoundaryEntryId/,
     "the reducer receives the same authoritative boundary as SessionData");
 });
 
