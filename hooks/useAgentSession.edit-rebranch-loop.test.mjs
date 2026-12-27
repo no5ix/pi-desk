@@ -107,6 +107,8 @@ function buildEnv() {
     sessionLoadSequenceRef: { current: createLoadSequence() },
     invalidatedReadTicketRef: { current: 0 },
     sessionGenerationRef: { current: 1 },
+    contextPageIdRef: { current: 0 },
+    contextLoadIdRef: { current: 0 },
     sessionIdRef: { current: 'session-a' },
     activeLeafIdRef: { current: null },
     historyBranchTokenRef: { current: null },
