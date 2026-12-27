@@ -537,6 +537,21 @@ test("uses server pagination state instead of guessing from rendered rows", () =
   assert.doesNotMatch(chatWindowSource, /rendered\.length >= visibleCount/);
 });
 
+test("cursor-only pages advance both raw history boundaries", () => {
+  const loadContextSource = source.slice(
+    source.indexOf("const loadContext = useCallback"),
+    source.indexOf("const loadTools = useCallback"),
+  );
+  assert.match(loadContextSource, /if \(d\.context\.hasMore && nextCursor && nextCursor !== before\)[\s\S]*?setHistoryCursor\(nextCursor\)/,
+    "an older page with no visible rows still advances its raw cursor");
+  assert.match(loadContextSource, /if \(d\.context\.hasLater && nextCursor && nextCursor !== after\)[\s\S]*?setHistoryAfterCursor\(nextCursor\)/,
+    "a newer page with no visible rows still advances its raw cursor");
+  assert.match(loadContextSource, /const cursor = historyAfterCursorRef\.current \?\? newestRetainedEntryId\(entryIdsRef\.current\)/,
+    "the next forward read starts from the server's raw cursor, not the last visible row");
+  assert.match(chatWindowSource, /const advancedCursor = Boolean\(result[\s\S]*?result\.newestEntryId !== historyAfterCursor\)/,
+    "cursor-only forward pages count as progress and do not enter the retry backoff");
+});
+
 test("a page the reader scrolled up for is rendered in the commit that prepends it", () => {
   // The retention policy evicts from the head, and after a prepend the head is the page that
   // just arrived. A session whose whole-turn pages are 300-411 rows against a 600-row cap had
