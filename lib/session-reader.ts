@@ -972,18 +972,29 @@ export function buildSessionContext(
   const branchLeafId = options.branchLeafId !== undefined
     ? options.branchLeafId
     : leafId ?? entries[entries.length - 1]?.id ?? null;
-  const activeBranch = branchLeafId === null ? [] : sliceActiveBranch(entries, branchLeafId, entries.length);
+  // One index serves branch-membership validation, the bounded page walk, and turn counting.
+  // Building a full active-branch array just to call .some() allocated O(history) rows on every
+  // page, then sliceActiveBranch and countTurnsBefore each rebuilt the same index.
+  const byId = new Map(entries.map((entry) => [entry.id, entry]));
   const cursorTarget = excludeLeaf ? leafId : branchLeafId;
-  const cursorFound = cursorTarget === null
-    ? entries.length === 0
-    : activeBranch.some((entry) => entry.id === cursorTarget);
+  let cursorFound = cursorTarget === null ? entries.length === 0 : false;
+  if (cursorTarget !== null && branchLeafId !== null) {
+    let current = byId.get(branchLeafId);
+    while (current) {
+      if (current.id === cursorTarget) {
+        cursorFound = true;
+        break;
+      }
+      current = current.parentId ? byId.get(current.parentId) : undefined;
+    }
+  }
   // History pages retain the original branch order, including compacted messages.
   // SDK context filtering can drop a page's messages when firstKeptEntryId is outside it.
   const sliced = leafId === null || !cursorFound ? [] : sliceActiveBranch(
-    entries, leafId ?? null, tail && tail > 0 ? tail : entries.length, excludeLeaf, wholeTurns,
+    entries, leafId ?? null, tail && tail > 0 ? tail : entries.length, excludeLeaf, wholeTurns, byId,
   );
   const hasMore = Boolean(tail && tail > 0 && sliced[0]?.parentId);
-  const turnsBefore = hasMore ? countTurnsBefore(entries, sliced[0]) : 0;
+  const turnsBefore = hasMore ? countTurnsBefore(entries, sliced[0], byId) : 0;
   const settingsLeafId = branchLeafId;
 
   // Convert messages and their IDs together to keep fork/navigation targets aligned.
@@ -1142,9 +1153,11 @@ function turnAnchorShape(entry: SessionEntry): Parameters<typeof isMessageGroupA
  * the chat would group by (#791). The minimap numbers loaded turns from it, so
  * a turn keeps its number as older pages load.
  */
-function countTurnsBefore(entries: SessionEntry[], oldest: SessionEntry): number {
-  const byId = new Map<string, SessionEntry>();
-  for (const e of entries) byId.set(e.id, e);
+function countTurnsBefore(
+  entries: SessionEntry[],
+  oldest: SessionEntry,
+  byId: ReadonlyMap<string, SessionEntry> = new Map(entries.map((entry) => [entry.id, entry])),
+): number {
   let turns = 0;
   let current = oldest.parentId ? byId.get(oldest.parentId) : undefined;
   while (current) {
@@ -1192,10 +1205,10 @@ export function sliceActiveBranch(
   tail: number,
   excludeLeaf = false,
   wholeTurns = false,
+  entryIndex?: ReadonlyMap<string, SessionEntry>,
 ): SessionEntry[] {
   if (tail <= 0) return entries;
-  const byId = new Map<string, SessionEntry>();
-  for (const e of entries) byId.set(e.id, e);
+  const byId = entryIndex ?? new Map(entries.map((entry) => [entry.id, entry]));
 
   let leaf = leafId ? byId.get(leafId) : entries[entries.length - 1];
   // Pagination: `before` is the oldest entry already loaded, so the next page
