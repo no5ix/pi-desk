@@ -144,6 +144,7 @@ test('an empty older page without a forward-moving raw cursor is rejected', asyn
   assert.equal(result, undefined, 'hasMore without an addressable next cursor is an invalid server response');
   assert.deepEqual(h.calls.setHistoryCursor, []);
   assert.deepEqual(h.calls.setHasEarlierMessages, []);
+  assert.deepEqual(h.calls.setData, []);
 });
 
 test('a hidden-only older page advances its raw cursor without replacing visible rows', async () => {
@@ -155,6 +156,7 @@ test('a hidden-only older page advances its raw cursor without replacing visible
   assert.deepEqual(h.calls.setHistoryCursor, ['row-50']);
   assert.deepEqual(h.calls.setHasEarlierMessages, [true]);
   assert.deepEqual(h.calls.setMessages, [], 'no visible rows are fabricated');
+  assert.equal(h.calls.setData.length, 1, 'the authoritative raw cursor is mirrored into the context snapshot');
 });
 
 test('a hidden-only newer page advances its forward cursor without duplicating rows', async () => {
@@ -166,6 +168,7 @@ test('a hidden-only newer page advances its forward cursor without duplicating r
   assert.deepEqual(h.calls.setHistoryAfterCursor, ['row-200']);
   assert.deepEqual(h.calls.setHasLaterMessages, [true]);
   assert.deepEqual(h.calls.setMessages, []);
+  assert.equal(h.calls.setData.length, 1, 'the forward cursor and hasLater flag are mirrored into the context snapshot');
 });
 
 test('an empty older page that claims more without moving its cursor is rejected', async () => {
@@ -186,4 +189,5 @@ test('an empty newer page that claims more without moving its cursor is rejected
   assert.equal(result, undefined, 'the inconsistent page is treated as a failed read, not a successful settle');
   assert.deepEqual(h.calls.setHistoryAfterCursor, []);
   assert.deepEqual(h.calls.setHasLaterMessages, []);
+  assert.deepEqual(h.calls.setData, []);
 });
