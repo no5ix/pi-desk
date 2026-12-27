@@ -490,7 +490,7 @@ export async function POST(req: Request) {
       );
     }
     const packageManager = new DefaultPackageManager({
-      cwd: body.cwd,
+      cwd,
       agentDir,
       settingsManager,
     });
