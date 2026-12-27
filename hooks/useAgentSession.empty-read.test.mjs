@@ -138,11 +138,12 @@ test('a replacement read that answers rows is written as the file word', async (
   assert.equal(h.calls.resetLiveEntryIds, 1);
 });
 
-test('a page that answers no rows keeps the cursor it was asked from', async () => {
+test('an empty older page without a forward-moving raw cursor is rejected', async () => {
   const h = harness({ context: { ...emptyContext, hasMore: true } });
-  await h.run('row-100');
-  assert.equal(h.calls.setHistoryCursor[0], 'row-100', 'an empty page proves nothing about the floor');
-  assert.deepEqual(h.calls.setHasEarlierMessages, [true], 'the row keeps its promise and its watermark');
+  const result = await h.run('row-100');
+  assert.equal(result, undefined, 'hasMore without an addressable next cursor is an invalid server response');
+  assert.deepEqual(h.calls.setHistoryCursor, []);
+  assert.deepEqual(h.calls.setHasEarlierMessages, []);
 });
 
 test('a hidden-only older page advances its raw cursor without replacing visible rows', async () => {
