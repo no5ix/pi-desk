@@ -545,7 +545,7 @@ function PackageDetail({
   );
 }
 
-function StandaloneExtensionDetail({ extension, busy, onSandboxedChange }: { extension: PluginStandaloneExtensionInfo; busy: boolean; onSandboxedChange: (extension: PluginStandaloneExtensionInfo, sandboxed: boolean) => void }) {
+function StandaloneExtensionDetail({ extension, busy, actionError, actionMessage, onSandboxedChange }: { extension: PluginStandaloneExtensionInfo; busy: boolean; actionError: string | null; actionMessage: string | null; onSandboxedChange: (extension: PluginStandaloneExtensionInfo, sandboxed: boolean) => void }) {
   const { t } = useI18n();
   const status = extension.enabled ? "loaded" : "disabled";
 
@@ -565,6 +565,8 @@ function StandaloneExtensionDetail({ extension, busy, onSandboxedChange }: { ext
           />
         </ConfigDetailActions>
       </ConfigDetailHeader>
+      {actionMessage && <div role="status" className="config-detail-heading-note">{actionMessage}</div>}
+      {actionError && <div role="alert" className="config-detail-heading-note" style={{ color: "var(--danger)" }}>{actionError}</div>}
       <div className="config-detail-heading-note">
         When enabled, extension code runs inside the session's Seatbelt worker. Filesystem and child-process access are restricted; network access is not blocked. Restart the session after changing this setting.
       </div>
@@ -1145,7 +1147,7 @@ export function PluginsConfig({
                 onInstall={installPlugin}
               />
             ) : loading ? null : selectedExtension ? (
-              <StandaloneExtensionDetail extension={selectedExtension} busy={busyKey === `sandbox:${extensionKey(selectedExtension)}`} onSandboxedChange={setPluginSandboxed} />
+              <StandaloneExtensionDetail extension={selectedExtension} busy={busyKey === `sandbox:${extensionKey(selectedExtension)}`} actionError={actionError} actionMessage={actionMessage} onSandboxedChange={setPluginSandboxed} />
             ) : selectedPackage ? (
               <PackageDetail
                 key={packageKey(selectedPackage)}
