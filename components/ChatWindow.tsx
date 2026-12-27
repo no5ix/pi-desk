@@ -1574,6 +1574,15 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
       frame = window.requestAnimationFrame(() => {
         frame = 0;
         loadOlderPage();
+        // WebKit can miss the bottom sentinel transition too. Use the same scrollport
+        // geometry as the older fallback, with the observer's 180px prefetch margin.
+        if (newerSentinelEl) {
+          const row = newerSentinelEl.getBoundingClientRect();
+          const box = container.getBoundingClientRect();
+          if (row.top <= box.bottom + 180 && row.bottom >= box.top - 180) {
+            void loadNewerPage();
+          }
+        }
       });
     };
     container.addEventListener("scroll", onScroll, { passive: true });
@@ -1581,7 +1590,7 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
       container.removeEventListener("scroll", onScroll);
       if (frame) window.cancelAnimationFrame(frame);
     };
-  }, [loadOlderPage, scrollContainerRef]);
+  }, [loadOlderPage, loadNewerPage, newerSentinelEl, scrollContainerRef]);
   // The page that just landed, or the window that just grew, may have left the
   // sentinel in view: re-ask it (a tick later, so the prepended rows, their heights
   // and the scroll anchor are settled). `olderSettleSeq` is the settle of a page that
