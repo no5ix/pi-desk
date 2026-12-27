@@ -224,11 +224,10 @@ const BUILTIN_PROFILES: SubagentProfile[] = [
     tools: DEFAULT_TOOLS,
     loadSkills: false,
     // General-purpose workers inherit Code Mode from their parent and may use MCP.
-    // Load only Context Mode, not every installed extension, so ctx_execute is
-    // available without broadening the worker's extension-tool surface.
+    // Load every enabled Pi extension, while each extension still obeys its configured
+    // sandbox mode: sandboxed code runs in the child plugin worker, explicit opt-outs
+    // run in the child ResourceLoader.
     loadExtensions: true,
-    extensions: ["context-mode"],
-    extensionTools: ["ext:context-mode"],
     codemode: "inherit",
     mcp: "on",
     promptMode: "append",
