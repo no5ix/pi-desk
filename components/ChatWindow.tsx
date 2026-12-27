@@ -1106,6 +1106,7 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
       historyPageAbortRef.current = null;
       lock?.invalidate();
       setLoadingOlder(false);
+      setLoadingNewer(false);
       const token = lock?.claim(sessionId, { force: true, now: Date.now() }) ?? null;
       if (!token) {
         setRestoreAnchorReady(true);
@@ -1426,6 +1427,7 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
     const controller = new AbortController();
     historyPageAbortRef.current?.abort();
     historyPageAbortRef.current = controller;
+    setLoadingNewer(false);
     void loadContext(sid, activeLeafId, oldestId, {
       signal: controller.signal,
       // The rows the reader scrolled up for are rendered in the same commit that prepends them.
@@ -2613,6 +2615,7 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
           const controller = new AbortController();
           historyPageAbortRef.current?.abort();
           historyPageAbortRef.current = controller;
+          setLoadingNewer(false);
           setLoadingOlder(true);
           try {
             await loadContext(session.id, activeLeafId, historyCursor, {
