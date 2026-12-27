@@ -1923,7 +1923,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         || d.context.messages.length !== (d.context.entryIds?.length ?? 0)
         || (d.context.hasMore && !d.context.oldestEntryId)
         || (d.context.hasLater && !d.context.newestEntryId)
-        || (before !== undefined && d.context.oldestEntryId === before)
+        || (typeof before === "string" && d.context.oldestEntryId === before)
         || (after !== null && d.context.newestEntryId === after)
         || !d.page.branchToken
         || d.page.branchToken !== d.context.branchToken
