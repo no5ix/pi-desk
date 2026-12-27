@@ -87,7 +87,7 @@ test("live message entries advance the branch token used to validate pagination 
 test("a session read that started before a live append cannot roll the active leaf backward", () => {
   assert.match(hook, /const branchTokenAtLoadStart = historyBranchTokenRef\.current;/,
     "the load captures its branch before the network request");
-  assert.match(hook, /branchTokenAtLoadStart === nextBranchToken[\s\S]*?historyBranchTokenRef\.current !== nextBranchToken[\s\S]*?liveTailAheadOfRead\(/,
+  assert.match(hook, /isLaggingLiveBranchRead\(\{[\s\S]*?requestBranchToken: branchTokenAtLoadStart,[\s\S]*?currentBranchToken: historyBranchTokenRef\.current,[\s\S]*?responseBranchToken: nextBranchToken/,
     "a read that returns its starting leaf after a live append is recognized as a lagging snapshot");
   assert.match(hook, /const effectiveBranchToken = readLaggedBehindLiveAppend[\s\S]*?historyBranchTokenRef\.current \?\? nextBranchToken/,
     "the lagging read keeps the newer live branch token");
