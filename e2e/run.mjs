@@ -637,7 +637,16 @@ try {
         await page.locator(`[title="${text(0)}"]`).click();
         await pendingHistory;
         await page.locator(".app-topbar-more-trigger").click();
-        await page.getByRole("menuitem", { name: /^Branches/ }).click();
+        const branchesItem = page.getByRole("menuitem", { name: /^Branches/ });
+        // The More menu can render before ChatWindow has published its branch tree
+        // to AppShell. Wait for the fixture branch data to reach the menu instead
+        // of racing the initial session hydration with a disabled menu item.
+        await page.waitForFunction(() => {
+          const item = [...document.querySelectorAll('[role="menuitem"]')]
+            .find((element) => element.textContent?.trim().startsWith("Branches"));
+          return Boolean(item && !(item instanceof HTMLButtonElement && item.disabled));
+        });
+        await branchesItem.click();
         await page.getByText("E2E alternate history branch", { exact: true }).click();
         await page.locator("[data-entry-id='alternate']:not([data-message-role])").waitFor({ state: "visible" });
         await page.screenshot({ path: join(artifacts, "scroll-restore-branch.png") });
