@@ -975,7 +975,7 @@ export function buildSessionContext(
   // One index serves branch-membership validation, the bounded page walk, and turn counting.
   // Building a full active-branch array just to call .some() allocated O(history) rows on every
   // page, then sliceActiveBranch and countTurnsBefore each rebuilt the same index.
-  const byId = new Map(entries.map((entry) => [entry.id, entry]));
+  const byId = indexSessionEntries(entries);
   const cursorTarget = excludeLeaf ? leafId : branchLeafId;
   let cursorFound = cursorTarget === null ? entries.length === 0 : false;
   if (cursorTarget !== null && branchLeafId !== null) {
@@ -1148,6 +1148,13 @@ function turnAnchorShape(entry: SessionEntry): Parameters<typeof isMessageGroupA
   }
 }
 
+/** Build one request-local transcript index; callers share it across branch walks. */
+function indexSessionEntries(entries: SessionEntry[]): Map<string, SessionEntry> {
+  const byId = new Map<string, SessionEntry>();
+  for (const entry of entries) byId.set(entry.id, entry);
+  return byId;
+}
+
 /**
  * Turns on the branch above `oldest`, the first entry of a page: the anchors
  * the chat would group by (#791). The minimap numbers loaded turns from it, so
@@ -1156,8 +1163,9 @@ function turnAnchorShape(entry: SessionEntry): Parameters<typeof isMessageGroupA
 function countTurnsBefore(
   entries: SessionEntry[],
   oldest: SessionEntry,
-  byId: ReadonlyMap<string, SessionEntry> = new Map(entries.map((entry) => [entry.id, entry])),
+  entryIndex?: ReadonlyMap<string, SessionEntry>,
 ): number {
+  const byId = entryIndex ?? indexSessionEntries(entries);
   let turns = 0;
   let current = oldest.parentId ? byId.get(oldest.parentId) : undefined;
   while (current) {
@@ -1208,7 +1216,7 @@ export function sliceActiveBranch(
   entryIndex?: ReadonlyMap<string, SessionEntry>,
 ): SessionEntry[] {
   if (tail <= 0) return entries;
-  const byId = entryIndex ?? new Map(entries.map((entry) => [entry.id, entry]));
+  const byId = entryIndex ?? indexSessionEntries(entries);
 
   let leaf = leafId ? byId.get(leafId) : entries[entries.length - 1];
   // Pagination: `before` is the oldest entry already loaded, so the next page
