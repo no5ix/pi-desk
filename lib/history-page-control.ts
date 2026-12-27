@@ -301,9 +301,10 @@ export function canRenderOlderSentinel(state: {
  * head rows (`0..keepPrefix`) and swaps the tail for the fresh window's rows; the history pair
  * stays the reader's, because the cursor row lives in the kept head.
  *
- * `null` means "replace": the fresh floor is not inside the loaded window (a leaf jump, a
- * navigation, a branch switch - the fresh window is the truth), the loaded window is empty, or
- * both windows start at the same row (there is nothing above to keep).
+ * `null` means "replace": the fresh floor is not inside the loaded window (there is no
+ * demonstrated shared prefix), the loaded window is empty, or both windows start at the same row
+ * (there is nothing above to keep). This also works across a branch change: rows before a fresh
+ * floor found inside the loaded window are the shared trunk; only the abandoned tail is replaced.
  */
 export function planLoadedWindowMerge(
   loadedIds: string[],
