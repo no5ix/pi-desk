@@ -1032,7 +1032,8 @@ export function buildSessionContextAfter(
   afterEntryId: string,
   options: BuildSessionContextOptions = {},
 ): SessionContext {
-  const branch = sliceActiveBranch(entries, leafId, entries.length);
+  const byId = indexSessionEntries(entries);
+  const branch = sliceActiveBranch(entries, leafId, entries.length, false, false, byId);
   const cursorIndex = branch.findIndex((entry) => entry.id === afterEntryId);
   if (cursorIndex < 0) {
     return {
@@ -1090,7 +1091,7 @@ export function buildSessionContextAfter(
     newestEntryId,
     cursorFound: true,
     branchToken: activeBranchToken(entries, leafId),
-    turnsBefore: selected.length ? countTurnsBefore(entries, selected[0]) : 0,
+    turnsBefore: selected.length ? countTurnsBefore(entries, selected[0], byId) : 0,
     ...getSessionSettings(entries, leafId),
   };
 }
