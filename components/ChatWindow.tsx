@@ -1175,8 +1175,11 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
     void locate();
     return () => {
       controller.abort();
-      // A branch change cancels restoration and must reveal the new context.
-      setPendingScrollRestore(null);
+      // A leaf advance can happen while a live message arrives. Keep the requested anchor and
+      // let the effect restart against the new leaf; if that branch no longer contains the anchor,
+      // the bounded walk reaches its end and reveals the tail. Clearing it here lost valid
+      // restoration targets whenever a run appended a message during the walk.
+      restoreStartedRef.current = false;
     };
   }, [activeLeafId, loadContext, loading, pendingScrollRestore, scrollToBottom, searchTarget, session?.id, growVisibleCount]);
 
