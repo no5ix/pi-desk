@@ -1,6 +1,8 @@
 name: Pagination verification
 
 on:
+  push:
+    branches: [wt/new-pagination]
   pull_request:
     branches: [wt/fix-permissions-session-start]
 
@@ -13,7 +15,7 @@ concurrency:
 
 jobs:
   verify:
-    if: github.head_ref == 'wt/new-pagination'
+    if: github.event_name == 'push' || github.head_ref == 'wt/new-pagination'
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
