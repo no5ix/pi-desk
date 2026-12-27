@@ -1711,8 +1711,11 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
             },
           }
         : d);
-      setActiveLeafId(d.leafId);
-      activeLeafIdRef.current = d.leafId;
+      const resolvedLeafId = keepLiveTail && effectiveBranchToken !== "empty"
+        ? effectiveBranchToken
+        : d.leafId;
+      setActiveLeafId(resolvedLeafId);
+      activeLeafIdRef.current = resolvedLeafId;
       // The window on screen — the kept one, merged one, or fresh one — is this session's, so
       // this session is what its rows read deferred content from.
       setHistorySessionId(sid);
@@ -3254,6 +3257,11 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         // is accepted, while the reducer still rejects a response from the previous leaf.
         if (liveEntryId && liveEntryId !== historyBranchTokenRef.current) {
           historyBranchTokenRef.current = liveEntryId;
+          // The active leaf is also the cursor scope used by subsequent older/newer reads.
+          // Keep it current so a later forward page does not query the leaf from before this
+          // live append. An in-flight page for the prior leaf will fail its generation check.
+          activeLeafIdRef.current = liveEntryId;
+          setActiveLeafId(liveEntryId);
           dispatchHistoryRows({ type: "advance-branch", branchToken: liveEntryId });
           setData((previous) => previous && previous.sessionId === sessionIdRef.current
             ? { ...previous, leafId: liveEntryId, context: { ...previous.context, branchToken: liveEntryId } }
