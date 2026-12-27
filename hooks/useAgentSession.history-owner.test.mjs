@@ -97,6 +97,13 @@ test("a session read that started before a live append cannot roll the active le
     "the session's active leaf remains aligned with the retained live window");
 });
 
+test("the SessionData mirror rejects a page whose branch changed before commit", () => {
+  assert.match(
+    hook,
+    /if \(isPage && \(\s*pageContext\.branchToken !== historyBranchTokenRef\.current\s*\|\| activeLeafIdRef\.current !== leafId\s*\)\) return prev;/,
+    "the cache/freshness mirror must not accept a page that the history reducer will reject as stale");
+});
+
 test("the SessionData mirror re-deduplicates page rows at functional-update commit time", () => {
   assert.match(
     hook,
