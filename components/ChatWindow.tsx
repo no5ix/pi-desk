@@ -1370,7 +1370,7 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
       windowCap: MAX_NAVIGATED_LOADED_MESSAGES,
       hasEarlierMessages,
       cursor: historyCursor,
-      loading: lock.isBusy({ force, now }),
+      loading: lock.isBusy({ force, now, sessionId: sid }),
       force,
       now,
       latch: olderAskRef.current,
@@ -1484,7 +1484,7 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
     const decision = planNewerAsk({
       hasLaterMessages,
       cursor: askedCursor,
-      loading: loadingNewer || sessionBusy || Boolean(lock?.isBusy({ now })),
+      loading: loadingNewer || sessionBusy || Boolean(lock?.isBusy({ now, sessionId: sid })),
       now,
       retryUntil: newerRetryUntilRef.current,
     });
