@@ -47,6 +47,16 @@ writeFileSync(layoutMarkdownFile, [
 ].join("\n"));
 writeFileSync(join(project, "preview.css"), filePanelStylesheet);
 mkdirSync(sessionDir, { recursive: true });
+// This E2E suite exercises session wrappers, history reads and browser behavior;
+// it does not execute model-controlled tools or prove Seatbelt enforcement.
+// Keep its isolated fixture independent of whether the host can nest sandbox-exec.
+// The strict per-session policy and real OS enforcement are covered by the
+// dedicated macOS sandbox tests (lib/sandbox/session-executor*.test.mjs).
+writeFileSync(join(agentDir, "pi-desk-permissions.json"), JSON.stringify({
+  mode: "off",
+  writableRoots: [],
+  denyRead: [],
+}) + "\n");
 const timestamp = "2026-08-23T00:00:00.000Z";
 const LONG = "e2e-long-session";
 const BRANCH = "e2e-branch-session";
@@ -254,6 +264,7 @@ try {
   }
 
   assert.deepEqual(await api("/api/home"), { home: serverEnv.HOME }, "The app must use the isolated test home");
+  assert.deepEqual(await api("/api/sandbox/permissions"), { mode: "off", writableRoots: [], denyRead: [] }, "The E2E server must load its explicit fixture sandbox policy");
 
   const detail = await api(`/api/sessions/${LONG}?deferThinking=1&deferMedia=1`);
   assert.deepEqual(detail.context.entryIds, ids(4950, 5000));
