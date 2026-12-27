@@ -99,7 +99,8 @@ function assertHostFileMutationMayBeReviewed(registry: ReturnType<typeof getSess
 /** Run Pi's original write/edit implementation in the trusted host only after exact Sentinel approval. */
 async function runSentinelApprovedFileMutation(deps: SessionSandboxToolDeps, toolName: "write" | "edit", toolCallId: string, params: Record<string, unknown>, signal: AbortSignal | undefined): Promise<{ content: unknown[]; details?: unknown; structuredContent?: unknown; isError?: boolean }> {
   const registry = getSessionExecutorRegistry();
-  if (!registry.getSession(deps.ownerSessionId)) {
+  const ownerRecord = registry.getSession(deps.ownerSessionId);
+  if (!ownerRecord) {
     throw new Error("no sandbox session context for this file mutation (fail closed: nothing ran)");
   }
   const targetPath = canonicalMutationTarget(params.path, deps.cwd);
@@ -128,6 +129,20 @@ async function runSentinelApprovedFileMutation(deps: SessionSandboxToolDeps, too
   });
   if (signal?.aborted) throw new Error("Sentinel file-operation permission request was cancelled");
   if (verdict?.decision !== "approve") throw new Error(verdict?.reason || "Sentinel denied this file mutation; nothing was executed");
+
+  // Sentinel review is asynchronous. The owning session may have exited or its
+  // registry entry may have been replaced while the reviewer was deciding. Do
+  // not let an old approval authorize a write on behalf of a new session.
+  if (registry.getSession(deps.ownerSessionId) !== ownerRecord) {
+    throw new Error("the owning session changed during Sentinel review; nothing was executed");
+  }
+  const currentWritableRoots = registry.getSessionWritableRoots(deps.ownerSessionId);
+  if (currentWritableRoots.some((root) => isPathInside(root, targetPath))) {
+    throw new Error("file mutation target became session-writable during Sentinel review; retry through the session sandbox");
+  }
+  // Re-evaluate all hard-deny and cross-session ownership rules after the
+  // await, not just the symlink target. Session roots can change during review.
+  assertHostFileMutationMayBeReviewed(registry, deps.ownerSessionId, targetPath);
   if (canonicalMutationTarget(targetPath, deps.cwd) !== targetPath) {
     throw new Error("file mutation target changed while Sentinel was reviewing it; nothing was executed");
   }
