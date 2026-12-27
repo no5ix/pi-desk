@@ -107,11 +107,13 @@ test("protected rows trigger a bounded retention recheck after their anchor wind
 
 test("trimming the rendered window also trims the retained data snapshot", () => {
   const trim = block(reducer, "trimLoadedWindow(messages, entryIds", "loaded window trim effect");
-  assert.match(trim, /dispatchHistoryRows\(\{ type: "replace", messages: nextMessages, entryIds: nextEntryIds \}\)/);
+  assert.match(trim, /dispatchHistoryRows\(\{[\s\S]*?type: "page",[\s\S]*?direction: "replace",[\s\S]*?messages: nextMessages,[\s\S]*?entryIds: nextEntryIds,/);
   assert.match(trim, /setData\(\(previous\) => previous \? \{[\s\S]*?messages: nextMessages,[\s\S]*?entryIds: nextEntryIds,/,
     "the duplicate context snapshot cannot retain pages evicted from the visible window");
-  assert.match(trim, /oldestEntryId: direction === "newer" \? nextCursor/);
-  assert.match(trim, /newestEntryId: direction === "older" \? nextCursor/);
+  assert.match(trim, /const retainedOlderCursor = direction === "newer" \? nextCursor \?\? historyCursorRef\.current/);
+  assert.match(trim, /const retainedNewerCursor = direction === "older" \? nextCursor \?\? historyAfterCursorRef\.current/);
+  assert.match(trim, /oldestEntryId: direction === "newer" \? retainedOlderCursor/);
+  assert.match(trim, /newestEntryId: direction === "older" \? retainedNewerCursor/);
 });
 
 test("the loaded window is bounded in bytes as well as rows, on the same floors", () => {
