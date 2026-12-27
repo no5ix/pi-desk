@@ -114,11 +114,15 @@ async function runSentinelApprovedFileMutation(deps: SessionSandboxToolDeps, too
         if (!Array.isArray(params.edits)) throw new Error("edit requires an edits array");
         return { kind: "file.edit" as const, path: targetPath, edits: params.edits };
       })();
+  // Snapshot the exact JSON-shaped operation before the asynchronous review. The same
+  // immutable payload must be both reviewed and executed; never let a mutable tool
+  // argument change while Sentinel is queued or evaluating it.
+  const approvedOperation = JSON.parse(JSON.stringify(operation)) as typeof operation;
   const verdict = await deps.requestSentinelApproval({
-    command: `Pi Desk structured ${operation.kind} operation`,
+    command: `Pi Desk structured ${approvedOperation.kind} operation`,
     cwd: deps.cwd,
-    analysis: { complete: true, reasons: [`structured ${operation.kind} operation outside the owning session's writable roots`], paths: [targetPath] },
-    operation,
+    analysis: { complete: true, reasons: [`structured ${approvedOperation.kind} operation outside the owning session's writable roots`], paths: [targetPath] },
+    operation: approvedOperation,
     executionBoundary: "host-approved-file-operation",
     signal,
   });
@@ -128,7 +132,10 @@ async function runSentinelApprovedFileMutation(deps: SessionSandboxToolDeps, too
     throw new Error("file mutation target changed while Sentinel was reviewing it; nothing was executed");
   }
   const hostTool = toolName === "write" ? createWriteToolDefinition(deps.cwd) : createEditToolDefinition(deps.cwd);
-  const result = await hostTool.execute(toolCallId, { ...params, path: targetPath } as never, signal, undefined, { cwd: deps.cwd } as never);
+  const approvedParams = approvedOperation.kind === "file.write"
+    ? { ...params, path: targetPath, content: approvedOperation.content }
+    : { ...params, path: targetPath, edits: approvedOperation.edits };
+  const result = await hostTool.execute(toolCallId, approvedParams as never, signal, undefined, { cwd: deps.cwd } as never);
   return { content: result.content ?? [], details: result.details, structuredContent: (result as { structuredContent?: unknown }).structuredContent };
 }
 
