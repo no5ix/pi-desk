@@ -41,6 +41,7 @@ function leafChangeHarness({ pendingSummarySessionId, currentSessionId }) {
     historyBranchTokenRef: { current: null },
     historyWindowDirectionRef: { current: "newer" },
     contextPageIdRef: { current: 0 },
+    contextLoadIdRef: { current: 0 },
     historyCursorRef: { current: "old-cursor" },
     historyAfterCursorRef: { current: "new-cursor" },
     summarizeAndNavigate: async (leafId) => { calls.summarize.push(leafId); },
