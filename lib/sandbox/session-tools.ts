@@ -354,9 +354,14 @@ export function createHostCapabilityToolDefinitions(deps: { ownerSessionId: stri
       assertHostFileMutationMayBeReviewed(registry, deps.ownerSessionId, targetPath);
       if (registry.getSessionWritableRoots(deps.ownerSessionId).some((root) => isPathInside(root, targetPath))) throw new Error("this path is writable through the session sandbox; use the ordinary write/edit tool instead");
       if (canonicalMutationTarget(targetPath, deps.cwd) !== targetPath) throw new Error("host file mutation target changed during validation; nothing was written");
-      const exactParams = toolName === "host_write" ? { path: targetPath, content: params.content } : { path: targetPath, edits: params.edits };
-      if (toolName === "host_write" && typeof exactParams.content !== "string") throw new Error("host_write requires string content");
-      if (toolName === "host_edit" && !Array.isArray(exactParams.edits)) throw new Error("host_edit requires an edits array");
+      let exactParams: Record<string, unknown>;
+      if (toolName === "host_write") {
+        if (typeof params.content !== "string") throw new Error("host_write requires string content");
+        exactParams = { path: targetPath, content: params.content };
+      } else {
+        if (!Array.isArray(params.edits)) throw new Error("host_edit requires an edits array");
+        exactParams = { path: targetPath, edits: params.edits };
+      }
       if (registry.getSession(deps.ownerSessionId) !== ownerRecord) throw new Error("the owning session changed; refusing host file mutation");
       return base.execute(toolCallId, exactParams as never, signal, onUpdate, ctx as never);
     },
