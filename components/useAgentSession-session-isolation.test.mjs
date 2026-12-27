@@ -22,7 +22,7 @@ test("context loads ignore stale sessions and out-of-order branch responses", as
   // page stale and dropped its rows — and a dropped page writes no state, so the row that asked
   // for it was never re-asked. Pinned: each read is judged by its own counter, plus the session
   // generation, plus the caller's abort.
-  assert.match(body, /const isPage = Boolean\(before\);/);
+  assert.match(body, /const isPage = Boolean\(before || after\);/);
   assert.match(body, /const requestId = isPage \? \+\+contextPageIdRef\.current : \+\+contextLoadIdRef\.current;/,
     "an older page and a replacement read do not share a staleness counter");
   assert.match(body, /sessionIdRef\.current === sid/);
@@ -43,7 +43,7 @@ test("the history pair the view cache stores is written together, never apart", 
   // window, so the dead row came back on every visit.
   const source = (await readFile(sourceUrl, "utf8")).replace(/\r\n/g, "\n");
   assert.match(source, /const cachedHistoryFlags = useCallback\(\(\) => \(\{\n    oldestEntryId: historyCursorRef\.current,\n    hasMore: hasEarlierMessagesRef\.current && Boolean\(historyCursorRef\.current\),\n  \}\), \[\]\);/);
-  const flagsUses = source.match(/\.\.\.cachedHistoryFlags\(\),/g) ?? [];
+  const flagsUses = source.match(/\.\.\.cachedHistoryFlags\([^)]*\),/g) ?? [];
   assert.ok(flagsUses.length >= 3, `every write of the pair goes through the pairing (${flagsUses.length} sites)`);
   // The sliding window claims "older exists" and moves the cursor as one fact.
   assert.match(source, /setHasEarlierMessages\(Boolean\(nextCursor \?\? historyCursorRef\.current\)\);/,
@@ -69,7 +69,7 @@ test("a kept window's snapshot stores the window's own history pair, never the f
     "a kept window stores the window the reader is looking at");
   assert.match(write, /entryIds: keptWindow \? entryIdsRef\.current : \(d\.context\.entryIds \?\? \[\]\),/,
     "and its entry ids, parallel to those messages");
-  assert.match(write, /\.\.\.\(keptWindow\n\s*\?\s*cachedHistoryFlags\(\)/,
+  assert.match(write, /\.\.\.\(keptWindow\n\s*\?\s*cachedHistoryFlags\(d\.context\.branchToken\)/,
     "and its history pair, written together through the pairing");
   assert.doesNotMatch(write, /messages: persistedMessages,/,
     "the fresh tail's pair must never ride beside the reader's window");
@@ -88,10 +88,10 @@ test("the published history cursor names a row the window holds, never the fetch
   const source = (await readFile(sourceUrl, "utf8")).replace(/\r\n/g, "\n");
   const effect = functionSlice(source,
     "  useEffect(() => {\n    const visibleCount = loadedWindow?.visibleCount()",
-    "    if (evicted === 0) return;");
-  assert.match(effect, /const retained = oldestRetainedEntryId\(trimmed\.entryIds\);/,
+    "    if (evicted === 0) {");
+  assert.match(effect, /const retained = direction === "newer" \? oldestRetainedEntryId\(trimmed\.entryIds\) : newestRetainedEntryId\(trimmed\.entryIds\);/,
     "the count trim publishes the oldest row that survived");
-  assert.match(effect, /const retained = oldestRetainedEntryId\(byBytes\.entryIds\);/,
+  assert.match(effect, /const retained = direction === "newer" \? oldestRetainedEntryId\(byBytes\.entryIds\) : newestRetainedEntryId\(byBytes\.entryIds\);/,
     "and so does the byte trim, which runs second");
   assert.doesNotMatch(effect, /nextCursor = trimmed\.oldestEntryId;/,
     "the watermark is not a fetchable cursor once a trim has taken rows");
@@ -138,7 +138,7 @@ test("returning to a session restores its last scroll position", async () => {
   const resetBlock = functionSlice(source, "if (sessionIdentity !== appliedIdentity)", "const currentModel =");
   assert.match(resetBlock, /rememberScrollPosition\(previousIdentity, container\)/);
   assert.match(resetBlock, /opts\.onScrollPositionChange\(previousIdentity/);
-  assert.match(resetBlock, /setMessages\(\[\]\)/);
+  assert.match(resetBlock, /dispatchHistoryRows\(\{ type: "replace", messages: \[\], entryIds: \[\] \}\)/);
   assert.match(resetBlock, /setData\(null\)/);
   assert.match(resetBlock, /sessionIdRef\.current = isNew \? null : existingSessionId \?\? null/);
   assert.match(resetBlock, /initialScrollDoneRef\.current = Boolean\(opts\.deferInitialScroll\)/);
