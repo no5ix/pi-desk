@@ -548,7 +548,7 @@ test("cursor-only pages advance both raw history boundaries", () => {
     "a newer page with no visible rows still advances its raw cursor");
   assert.match(loadContextSource, /const cursor = historyAfterCursorRef\.current \?\? newestRetainedEntryId\(entryIdsRef\.current\)/,
     "the next forward read starts from the server's raw cursor, not the last visible row");
-  assert.match(chatWindowSource, /const advancedCursor = Boolean\(result[\s\S]*?result\.newestEntryId !== historyAfterCursor\)/,
+  assert.match(chatWindowSource, /const advancedCursor = Boolean\(result[\s\S]*?result\.newestEntryId !== askedCursor\)/,
     "cursor-only forward pages count as progress and do not enter the retry backoff");
 });
 
