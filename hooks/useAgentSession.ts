@@ -1586,8 +1586,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         contextLoadIdRef.current += 1;
       }
       // Pin the exact server-resolved branch identity before any cache decision or snapshot write.
-      // A same-session external branch change invalidates the old window just as surely as an
-      // explicit leaf switch; never merge the old branch's rows merely because some IDs overlap.
+      // A branch change invalidates revision and live-tail keeps, but the new page can still prove
+      // a shared trunk: when its first row is inside the loaded window, only the prefix before
+      // that row is retained and the abandoned tail is replaced.
       const nextBranchToken = d.context.branchToken ?? d.leafId ?? "empty";
       const branchChanged = messagesRef.current.length > 0 && historyBranchTokenRef.current !== nextBranchToken;
       historyBranchTokenRef.current = nextBranchToken;
