@@ -111,7 +111,7 @@ function harness(answer) {
     resetLiveEntryIds: () => { calls.resetLiveEntryIds += 1; },
   };
   const loadContext = new Script(loadContextSource).runInNewContext(env);
-  return { calls, run: (before, options) => loadContext('session-a', null, before, options) };
+  return { calls, run: (before, options, after) => loadContext('session-a', null, before, { ...options, after }) };
 }
 
 test('a replacement read that answers no rows leaves the rows and the paging pair alone', async () => {
