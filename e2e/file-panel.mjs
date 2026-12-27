@@ -42,17 +42,17 @@ export async function checkFilePanel(page, filePath) {
   // the HTML preview, so select it explicitly instead of relying on the shell's
   // host-dependent default (web/touch opens Preview; desktop opens Edit).
   const modeButton = panel.locator(".file-viewer-mode-menu[data-mode]");
-  const modeButtonCount = await modeButton.count();
-  assert.ok(modeButtonCount <= 1, "The file view mode control must not be duplicated");
-  if (modeButtonCount === 1 && await modeButton.getAttribute("data-mode") !== "preview") {
+  // The file row opens its tab before the read request has returned. While the
+  // viewer still has placeholder data it only offers Edit, so the mode button
+  // is not rendered yet. Wait for the HTML read to populate the available modes
+  // before deciding whether Preview needs to be selected.
+  await modeButton.waitFor({ state: "visible" });
+  assert.equal(await modeButton.count(), 1, "The file view mode control must be unique");
+  if (await modeButton.getAttribute("data-mode") !== "preview") {
     await modeButton.click();
     // The mode menu is portalled to the document, outside #file-panel.
     await page.getByRole("menuitemcheckbox", { name: "Preview", exact: true }).click();
   }
-  // The mode menu is intentionally omitted when this file has only one
-  // available view (for example, a read-only HTML file with Preview only).
-  // In that case the viewer should already be in Preview; the iframe check
-  // below verifies that state rather than requiring a nonexistent control.
   await iframe.waitFor({ state: "visible" });
   const frame = await (await iframe.elementHandle()).contentFrame();
   await frame.locator("#notes").waitFor();
