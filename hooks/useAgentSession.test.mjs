@@ -193,7 +193,7 @@ test("a running session's settle keeps the pages the reader scrolled in", () => 
   );
   assert.match(
     loadSessionSource,
-    /const windowMerge = branchChanged \? null : planLoadedWindowMerge\(entryIdsRef\.current, d\.context\.entryIds \?\? \[\]\);/,
+    /const windowMerge = planLoadedWindowMerge\(entryIdsRef\.current, d\.context\.entryIds \?\? \[\]\);/,
   );
   const mergeStart = loadSessionSource.indexOf("} else if (windowMerge) {");
   const replaceStart = loadSessionSource.indexOf('type: "page", direction: "replace", messages: persistedMessages');
