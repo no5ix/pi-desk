@@ -59,7 +59,7 @@ export interface OlderPageLock {
    * Is the row owned? A stale hold is no longer busy for automatic or forced callers; claim()
    * then replaces its owner token.
    */
-  isBusy(options?: { force?: boolean; now?: number }): boolean;
+  isBusy(options?: { force?: boolean; now?: number; sessionId?: string }): boolean;
   /** Drop the right: a session switch, an unmount. A straggler settlement must not own it. */
   invalidate(): void;
 }
@@ -79,7 +79,7 @@ export function createOlderPageLock(now: () => number = () => Date.now()): Older
       // reading with the reading the hold was stamped with, and mixing `performance.now` (the
       // module default) with the caller's `Date.now` would make every hold look ancient.
       const at = options?.now ?? now();
-      if (current && at - current.at < OLDER_PAGE_LOCK_STALE_MS) {
+      if (current && current.sessionId === sessionId && at - current.at < OLDER_PAGE_LOCK_STALE_MS) {
         // A force ask over a *fresh* hold is two asks for the same cursor: the first one is
         // still in flight, and a second prepend of the same page is a duplicated transcript.
         return null;
@@ -96,7 +96,7 @@ export function createOlderPageLock(now: () => number = () => Date.now()): Older
       return current;
     },
     isBusy(options) {
-      if (!current) return false;
+      if (!current || (options?.sessionId && current.sessionId !== options.sessionId)) return false;
       const at = options?.now ?? now();
       return at - current.at < OLDER_PAGE_LOCK_STALE_MS;
     },
