@@ -319,8 +319,9 @@ export function planLoadedWindowMerge(
 /**
  * A full-session read can finish with the leaf it started on after a persisted live message has
  * already advanced the active leaf. Treat that response as a lagging snapshot only when the
- * request began on the returned leaf and the retained rows prove a contiguous live suffix.
- * A request that began on another leaf is a real branch change, not a stale-read race.
+ * request began on the returned leaf (or before the first leaf was resolved) and the retained
+ * rows prove a contiguous live suffix. A request that began on another leaf is a real branch
+ * change, not a stale-read race.
  */
 export function isLaggingLiveBranchRead(input: {
   requestBranchToken: string | null;
