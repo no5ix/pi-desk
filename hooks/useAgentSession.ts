@@ -3221,7 +3221,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           historyBranchTokenRef.current = liveEntryId;
           dispatchHistoryRows({ type: "advance-branch", branchToken: liveEntryId });
           setData((previous) => previous && previous.sessionId === sessionIdRef.current
-            ? { ...previous, context: { ...previous.context, branchToken: liveEntryId } }
+            ? { ...previous, leafId: liveEntryId, context: { ...previous.context, branchToken: liveEntryId } }
             : previous);
         }
         const marker = event.payloadTruncated as PayloadTruncation | undefined;
