@@ -1033,9 +1033,23 @@ export function buildSessionContextAfter(
   options: BuildSessionContextOptions = {},
 ): SessionContext {
   const byId = indexSessionEntries(entries);
-  const branch = sliceActiveBranch(entries, leafId, entries.length, false, false, byId);
-  const cursorIndex = branch.findIndex((entry) => entry.id === afterEntryId);
-  if (cursorIndex < 0) {
+  const childByParent = new Map<string, SessionEntry>();
+  let current = leafId ? byId.get(leafId) : entries[entries.length - 1];
+  let cursorFound = false;
+
+  // Walk backward from the active leaf only until the requested cursor. Recording the inverse
+  // links gives forward traversal without materializing the entire active branch on every page.
+  while (current) {
+    if (current.id === afterEntryId) {
+      cursorFound = true;
+      break;
+    }
+    const parent = current.parentId ? byId.get(current.parentId) : undefined;
+    if (!parent) break;
+    childByParent.set(parent.id, current);
+    current = parent;
+  }
+  if (!cursorFound) {
     return {
       messages: [], entryIds: [], oldestEntryId: null, hasMore: false,
       hasLater: false, newestEntryId: null, cursorFound: false, branchToken: activeBranchToken(entries, leafId), turnsBefore: 0,
@@ -1047,23 +1061,22 @@ export function buildSessionContextAfter(
   const rawCap = rawWindowCap(tail);
   const selected: SessionEntry[] = [];
   let visible = 0;
-  let index = cursorIndex + 1;
-  while (index < branch.length && selected.length < rawCap) {
-    const entry = branch[index];
-    selected.push(entry);
-    if (countsTowardTail(entry)) visible += 1;
-    index += 1;
+  let next = childByParent.get(afterEntryId);
+  while (next && selected.length < rawCap) {
+    selected.push(next);
+    if (countsTowardTail(next)) visible += 1;
     if (visible >= tail) break;
+    next = childByParent.get(next.id);
   }
 
   if (options.wholeTurns && selected.length > 0) {
     let extension = 0;
-    while (index < branch.length && extension < MAX_TURN_EXTENSION_ENTRIES) {
-      const entry = branch[index];
-      if (startsTurn(entry)) break;
-      selected.push(entry);
-      index += 1;
+    next = childByParent.get(selected[selected.length - 1].id);
+    while (next && extension < MAX_TURN_EXTENSION_ENTRIES) {
+      if (startsTurn(next)) break;
+      selected.push(next);
       extension += 1;
+      next = childByParent.get(next.id);
     }
   }
 
@@ -1081,7 +1094,7 @@ export function buildSessionContextAfter(
   // A page can contain a long run of hidden tool/meta entries; if the cursor stopped at the last
   // visible row, the next request would replay that hidden-only span forever.
   const newestEntryId = selected[selected.length - 1]?.id ?? afterEntryId;
-  const hasLater = index < branch.length;
+  const hasLater = childByParent.has(newestEntryId);
   return {
     messages,
     entryIds,
