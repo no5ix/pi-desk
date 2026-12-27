@@ -1175,6 +1175,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       entryIds: nextEntryIds,
       ...(direction === "newer" ? { olderCursor: retainedOlderCursor, hasOlder: retainedHasOlder } : {}),
       ...(direction === "older" ? { newerCursor: retainedNewerCursor, hasNewer: retainedHasNewer } : {}),
+      newerBoundaryEntryId: retainedHasNewer
+        ? direction === "older" ? retainedNewerCursor : newerBoundaryEntryIdRef.current
+        : null,
     });
     // Keep the data snapshot and the rendered row reducer in the same bounded address space.
     // Otherwise each page would remain retained in data.context after the visible window
