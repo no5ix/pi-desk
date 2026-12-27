@@ -50,8 +50,14 @@ export async function checkFilePanel(page, filePath) {
   assert.equal(await modeButton.count(), 1, "The file view mode control must be unique");
   if (await modeButton.getAttribute("data-mode") !== "preview") {
     await modeButton.click();
-    // The mode menu is portalled to the document, outside #file-panel.
-    await page.getByRole("menuitemcheckbox", { name: "Preview", exact: true }).click();
+    // The mode picker is a custom portalled menu. Select its visible row by
+    // rendered label rather than coupling this interaction to its ARIA role.
+    const modeMenu = page.locator(".app-popover-menu");
+    await modeMenu.waitFor({ state: "visible" });
+    const previewItem = modeMenu.locator(".app-popover-menu-item").filter({ hasText: /^Preview$/ });
+    await previewItem.waitFor({ state: "visible" });
+    assert.equal(await previewItem.count(), 1, "The file mode menu must offer Preview exactly once");
+    await previewItem.click();
   }
   await iframe.waitFor({ state: "visible" });
   const frame = await (await iframe.elementHandle()).contentFrame();
