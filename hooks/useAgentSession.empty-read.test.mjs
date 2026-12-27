@@ -150,7 +150,7 @@ test('a hidden-only older page advances its raw cursor without replacing visible
     context: { ...emptyContext, oldestEntryId: 'row-50', hasMore: true },
   });
   const result = await h.run('row-100');
-  assert.equal(result.oldestEntryId, 'row-50', 'the server's raw cursor is returned as progress');
+  assert.equal(result.oldestEntryId, 'row-50', "the server's raw cursor is returned as progress");
   assert.deepEqual(h.calls.setHistoryCursor, ['row-50']);
   assert.deepEqual(h.calls.setHasEarlierMessages, [true]);
   assert.deepEqual(h.calls.setMessages, [], 'no visible rows are fabricated');
