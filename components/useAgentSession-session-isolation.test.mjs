@@ -37,7 +37,7 @@ test("context loads ignore stale sessions and out-of-order branch responses", as
 });
 
 test("a null leaf selector accepts and retains the server-resolved branch token", async () => {
-  const source = (await readFile(sourceUrl, "utf8")).replace(/\\r\\n/g, "\\n");
+  const source = (await readFile(sourceUrl, "utf8")).replace(/\r\n/g, "\n");
   const body = functionSlice(source, "const loadContext = useCallback", "const loadTools = useCallback");
   assert.match(body, /leafId !== null && d\\.page\\.leafId !== leafId/,
     "null means follow the server's active leaf; it is not a literal null branch");
