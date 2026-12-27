@@ -1538,6 +1538,12 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         applyTicket = sessionLoadSequenceRef.current.take();
       }
       if (!isCurrent()) return null;
+      if (options?.rebranch) {
+        // The navigate command moved the server's branch before this read began. Invalidate
+        // pages and replacement reads from the abandoned leaf before publishing the new window.
+        contextPageIdRef.current += 1;
+        contextLoadIdRef.current += 1;
+      }
       // Pin the exact server-resolved branch identity before any cache decision or snapshot write.
       historyBranchTokenRef.current = d.context.branchToken ?? d.leafId ?? "empty";
       // Freshness check: when the disk snapshot is unchanged (same opaque
