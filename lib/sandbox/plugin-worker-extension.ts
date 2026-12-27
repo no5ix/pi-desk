@@ -426,10 +426,17 @@ export function createPluginWorkerProxyExtension(options: {
         },
       } as any);
     };
-    const registerWorkerRegistrations = (registrations: any) => {
+    const registerWorkerRegistrations = (registrations: any, refreshTools = false) => {
+      const before = workerToolNames.size + registeredWorkerCommandNames.size + workerShortcutKeys.size;
       for (const tool of (registrations?.tools ?? []) as ExtensionWorkerToolInfo[]) registerWorkerTool(tool);
       for (const command of (registrations?.commands ?? []) as Array<{ name: string; description?: string }>) registerWorkerCommand(command);
       for (const shortcut of (registrations?.shortcuts ?? []) as Array<{ key: string; description?: string }>) registerWorkerShortcut(shortcut);
+      const after = workerToolNames.size + registeredWorkerCommandNames.size + workerShortcutKeys.size;
+      // Tools registered from a forwarded lifecycle hook (notably Context Mode's
+      // before_agent_start hook) arrive after the SDK created the session. Rebuild
+      // the parent agent's tool surface after adding them so Code Mode/tool search
+      // can discover them in the very turn that triggered registration.
+      if (refreshTools && after > before) (pi as any).refreshTools?.();
     };
     registerWorkerRegistrations(loaded);
     const subscribedEvents = new Set<string>(loaded?.events ?? []);
@@ -444,7 +451,7 @@ export function createPluginWorkerProxyExtension(options: {
           context: sessionContext(ctx, pi),
         }, { onHostRequest: (request: any) => handleWorkerHostRequest(request, ctx, pi, handlePluginAction) });
         // Lifecycle hooks can register tools after asynchronous bridge startup.
-        registerWorkerRegistrations(response?.registrations);
+        registerWorkerRegistrations(response?.registrations, true);
         const results = unwrapWorkerEnvelope(response, pi, ctx);
         return mergeEventResults(event, Array.isArray(results) ? results : []);
       });
