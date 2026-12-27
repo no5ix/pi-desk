@@ -82,6 +82,14 @@ test("live message entries advance the branch token used to validate pagination 
     "the SessionData and cache leaf identity stays aligned with the history reducer");
 });
 
+test("the SessionData mirror re-deduplicates page rows at functional-update commit time", () => {
+  assert.match(
+    hook,
+    /setData\(\(prev\) => \{[\s\S]*?const committedPage = deduplicateHistoryPageRows\([\s\S]*?prev\.context\.entryIds \?\? \[\][\s\S]*?messages: \[\.\.\.committedPage\.messages/,
+    "a live append queued after response validation must not be duplicated in the SessionData/cache mirror",
+  );
+});
+
 test("history pages deduplicate against entry IDs queued by the live stream before row alignment", () => {
   assert.match(
     hook,
