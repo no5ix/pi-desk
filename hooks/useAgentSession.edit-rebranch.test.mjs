@@ -95,6 +95,8 @@ function harness(answer, live) {
     loadFlightsRef: { current: new Map() },
     sessionLoadSequenceRef: { current: createLoadSequence() },
     sessionGenerationRef: { current: 1 },
+    contextPageIdRef: { current: 0 },
+    contextLoadIdRef: { current: 0 },
     sessionIdRef: { current: 'session-a' },
     activeLeafIdRef: { current: null },
     historyBranchTokenRef: { current: null },
