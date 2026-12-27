@@ -130,7 +130,11 @@ function harness(answer, live) {
     setData: (value) => calls.setData.push(value),
     setActiveLeafId: () => {},
     dispatchHistoryRows: (action) => {
-      if (action.type === 'replace') { calls.setMessages.push(action.messages); calls.setEntryIds.push(action.entryIds); }
+      if (action.type === 'page') {
+        if (action.direction === 'replace') { calls.setMessages.push(action.messages); calls.setEntryIds.push(action.entryIds); }
+        else if (action.direction === 'older' && action.messages.length) { calls.setMessages.push((previous) => [...action.messages, ...previous]); calls.setEntryIds.push((previous) => [...action.entryIds, ...previous]); }
+        else if (action.direction === 'newer' && action.messages.length) { calls.setMessages.push((previous) => [...previous, ...action.messages]); calls.setEntryIds.push((previous) => [...previous, ...action.entryIds]); }
+      } else if (action.type === 'replace') { calls.setMessages.push(action.messages); calls.setEntryIds.push(action.entryIds); }
       else if (action.type === 'prepend') { calls.setMessages.push((previous) => [...action.messages, ...previous]); calls.setEntryIds.push((previous) => [...action.entryIds, ...previous]); }
       else if (action.type === 'append') { calls.setMessages.push((previous) => [...previous, ...action.messages]); calls.setEntryIds.push((previous) => [...previous, ...action.entryIds]); }
     },
