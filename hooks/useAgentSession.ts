@@ -1650,7 +1650,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // the loaded window, the head is older history the reader scrolled in, and the wholesale
       // replace below erases it on every run end — the reader's scroll-up restarts from the tail
       // forever ("scrolling up many times loads nothing" on a session that keeps working).
-      const windowMerge = branchChanged ? null : planLoadedWindowMerge(entryIdsRef.current, d.context.entryIds ?? []);
+      const windowMerge = planLoadedWindowMerge(entryIdsRef.current, d.context.entryIds ?? []);
       if (revisionUnchanged) {
         // Refresh the cached snapshot with the newest leaf/tree/stats while
         // preserving the wider loaded window.
