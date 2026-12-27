@@ -112,6 +112,26 @@ export function historyRowsReducer(state: HistoryRowsState, action: HistoryRowsA
               state.newerBoundaryEntryId ?? null,
             )
           : pageRows;
+      const requestedBoundary = action.newerBoundaryEntryId;
+      const retainedBoundary = requestedBoundary && rows.entryIds.includes(requestedBoundary)
+        ? requestedBoundary
+        : state.newerBoundaryEntryId && rows.entryIds.includes(state.newerBoundaryEntryId)
+          ? state.newerBoundaryEntryId
+          : nextHasNewer
+            ? [...rows.entryIds].reverse().find((id) => id.length > 0) ?? null
+            : null;
+      const nextNewerBoundaryEntryId = action.newerBoundaryEntryId !== undefined
+        ? retainedBoundary
+        : action.direction === "replace"
+          ? retainedBoundary
+          : action.direction === "newer" && action.hasNewer === true
+            ? action.entryIds.slice().reverse().find((id) => id.length > 0 && rows.entryIds.includes(id))
+              ?? retainedBoundary
+            : action.direction === "newer" && action.hasNewer === false
+              ? null
+              : state.newerBoundaryEntryId && rows.entryIds.includes(state.newerBoundaryEntryId)
+                ? state.newerBoundaryEntryId
+                : null;
       return {
         ...state,
         ...rows,
@@ -119,17 +139,7 @@ export function historyRowsReducer(state: HistoryRowsState, action: HistoryRowsA
         ...(action.hasOlder !== undefined ? { hasOlder: action.hasOlder } : {}),
         ...(action.newerCursor !== undefined ? { newerCursor: action.newerCursor } : {}),
         ...(action.hasNewer !== undefined ? { hasNewer: action.hasNewer } : {}),
-        ...(action.newerBoundaryEntryId !== undefined
-          ? { newerBoundaryEntryId: action.newerBoundaryEntryId }
-          : action.direction === "replace"
-            ? { newerBoundaryEntryId: nextHasNewer
-                ? [...rows.entryIds].reverse().find((id) => id.length > 0) ?? null
-                : null }
-            : action.direction === "newer" && action.hasNewer === true
-              ? { newerBoundaryEntryId: action.entryIds.slice().reverse().find((id) => id.length > 0 && rows.entryIds.includes(id)) ?? state.newerBoundaryEntryId ?? null }
-              : action.direction === "newer" && action.hasNewer === false
-                ? { newerBoundaryEntryId: null }
-                : {}),
+        newerBoundaryEntryId: nextNewerBoundaryEntryId,
         ...(action.branchToken !== undefined ? { branchToken: action.branchToken } : {}),
       };
     }
