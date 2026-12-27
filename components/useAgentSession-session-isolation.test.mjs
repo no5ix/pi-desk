@@ -155,7 +155,7 @@ test("returning to a session restores its last scroll position", async () => {
   const resetBlock = functionSlice(source, "if (sessionIdentity !== appliedIdentity)", "const currentModel =");
   assert.match(resetBlock, /rememberScrollPosition\(previousIdentity, container\)/);
   assert.match(resetBlock, /opts\.onScrollPositionChange\(previousIdentity/);
-  assert.match(resetBlock, /dispatchHistoryRows\(\{ type: "replace", messages: \[\], entryIds: \[\] \}\)/);
+  assert.match(resetBlock, /dispatchHistoryRows\(\{ type: "page", direction: "replace", messages: \[\], entryIds: \[\]/);
   assert.match(resetBlock, /setData\(null\)/);
   assert.match(resetBlock, /sessionIdRef\.current = isNew \? null : existingSessionId \?\? null/);
   assert.match(resetBlock, /initialScrollDoneRef\.current = Boolean\(opts\.deferInitialScroll\)/);
