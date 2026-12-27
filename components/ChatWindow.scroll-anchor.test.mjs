@@ -176,3 +176,17 @@ test("an app-driven jump owns the viewport, and ends the prepend's anchor", () =
   const search = block("  useLayoutEffect(() => {\n    if (!pendingSearchScroll");
   assert.ok(search.indexOf("scrollAnchorRef.current = null;") < search.indexOf("scrollToMessage(element);"));
 });
+
+test("newer-page diagnostics pair settlement with the cursor claimed at request start", () => {
+  const loader = block("  const loadNewerPage = useCallback(async () => {");
+  const start = loader.indexOf('phase: "request-start"');
+  const settled = loader.indexOf('phase: "request-settled"');
+  assert.notEqual(start, -1);
+  assert.notEqual(settled, -1);
+  const startBlock = loader.slice(start, loader.indexOf("});", start));
+  const settleBlock = loader.slice(settled, loader.indexOf("});", settled));
+  assert.match(startBlock, /cursor: askedCursor/);
+  assert.match(settleBlock, /cursor: askedCursor/,
+    "the forward cursor may change while the read is in flight; diagnostics must retain the request's original cursor");
+  assert.doesNotMatch(settleBlock, /cursor: historyAfterCursor/);
+});
