@@ -279,7 +279,9 @@ export function createPluginWorkerProxyExtension(options: {
         if (!initializationPromise) {
           initializationPromise = (async () => {
             const previous = loaded;
-            const next = await options.registry.callPluginWorker(options.ownerSessionId, "plugins.init", initPayload);
+            const next = await options.registry.callPluginWorker(options.ownerSessionId, "plugins.init", initPayload, {
+              onHostRequest: (request: any) => handleWorkerHostRequest(request, latestContext, pi, handlePluginAction),
+            });
             if (previous && JSON.stringify(previous) !== JSON.stringify(next)) {
               throw new Error("sandboxed plugin metadata changed after executor restart; reload this Pi session to refresh its tools");
             }
@@ -317,7 +319,10 @@ export function createPluginWorkerProxyExtension(options: {
             kind: "autocomplete", tool: "autocomplete",
             args: { method: "getSuggestions", lines, cursorLine, cursorCol },
             context: sessionContext(currentCtx, pi),
-          }, signal ? { signal } : {});
+          }, {
+            ...(signal ? { signal } : {}),
+            onHostRequest: (request: any) => handleWorkerHostRequest(request, currentCtx, pi, handlePluginAction),
+          });
           return unwrapWorkerEnvelope(response, pi, currentCtx);
         },
         applyCompletion: (lines: string[], cursorLine: number, cursorCol: number, item: any, prefix: string) => {
@@ -327,6 +332,8 @@ export function createPluginWorkerProxyExtension(options: {
             kind: "autocomplete", tool: "autocomplete",
             args: { method: "applyCompletion", lines, cursorLine, cursorCol, item, prefix },
             context: sessionContext(currentCtx, pi),
+          }, {
+            onHostRequest: (request: any) => handleWorkerHostRequest(request, currentCtx, pi, handlePluginAction),
           })).catch((error) => console.error("sandboxed autocomplete completion tracking failed:", error));
           return result;
         },
