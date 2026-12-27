@@ -96,7 +96,7 @@ test("the loaded window is bounded by the navigation cap, on both sides", () => 
   assert.match(trim, /const retainedNewerCursor(?:: string \| null)? = direction === "older" \? nextCursor \?\? historyAfterCursorRef\.current/);
   assert.match(trim, /dispatchHistoryRows\(\{[\s\S]*?type: "page",[\s\S]*?direction: "replace",[\s\S]*?\.\.\.\(direction === "newer" \? \{ olderCursor: retainedOlderCursor, hasOlder: retainedHasOlder \} : \{\}\),[\s\S]*?\.\.\.\(direction === "older" \? \{ newerCursor: retainedNewerCursor, hasNewer: retainedHasNewer \} : \{\}\),/,
     "the cursor is published on the edge opposite the retained page in the same reducer transition");
-  assert.match(trim, /setHasEarlierMessages/, "the sentinel follows the server, not the cap");
+  assert.match(trim, /hasOlder: retainedHasOlder/, "the sentinel follows the server's cursor pair, not the cap");
 });
 
 test("protected rows trigger a bounded retention recheck after their anchor window", () => {
