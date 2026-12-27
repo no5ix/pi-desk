@@ -763,9 +763,21 @@ export function PluginsConfig({
   ) => {
     const isStandalone = "path" in target;
     const identity = isStandalone ? extensionKey(target) : packageKey(target);
+    const previousData = data;
     setBusyKey(`sandbox:${identity}`);
     setActionError(null);
-    setActionMessage(null);
+    setActionMessage("Saving sandbox setting…");
+    // Reflect the user's click immediately; roll back if the server refuses the
+    // change. This also makes a slow config-lock/API failure visible as a failed
+    // operation instead of an apparently inert switch.
+    setData((current) => current ? {
+      ...current,
+      packages: isStandalone ? current.packages : current.packages.map((pkg) =>
+        pkg.scope === target.scope && pkg.source === target.source ? { ...pkg, sandboxed } : pkg),
+      standaloneExtensions: isStandalone ? current.standaloneExtensions.map((extension) =>
+        extension.scope === target.scope && extension.path === target.path ? { ...extension, sandboxed } : extension)
+        : current.standaloneExtensions,
+    } : current);
     try {
       const res = await fetch("/api/plugins", {
         method: "POST",
@@ -784,6 +796,8 @@ export function PluginsConfig({
         ? "Sandbox setting saved. Restart the session for the change to take effect."
         : "Sandbox setting saved.");
     } catch (err) {
+      if (previousData) setData(previousData);
+      setActionMessage(null);
       setActionError(errorMessage(err));
     } finally {
       setBusyKey(null);

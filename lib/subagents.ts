@@ -223,9 +223,14 @@ const BUILTIN_PROFILES: SubagentProfile[] = [
     systemPrompt: "Work autonomously on the delegated task. Keep the final answer concise and include important files, decisions, and remaining risks.",
     tools: DEFAULT_TOOLS,
     loadSkills: false,
-    loadExtensions: false,
-    codemode: "off",
-    mcp: "off",
+    // General-purpose workers inherit Code Mode from their parent and may use MCP.
+    // Load only Context Mode, not every installed extension, so ctx_execute is
+    // available without broadening the worker's extension-tool surface.
+    loadExtensions: true,
+    extensions: ["context-mode"],
+    extensionTools: ["ext:context-mode"],
+    codemode: "inherit",
+    mcp: "on",
     promptMode: "append",
     inheritContext: false,
     runInBackground: false,
