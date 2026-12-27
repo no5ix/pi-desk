@@ -70,12 +70,12 @@ test("the paging right is owned, bounded, and armed by every settle", () => {
   const loader = block("  const loadOlderPage = useCallback((options?: { force?: boolean }) => {");
   assert.match(loader, /loading: lock\.isBusy\(\{ force, now, sessionId: sid \?\? undefined \}\)/,
     "the busy answer is the owner's age, so a reader's click is not shut out by a hold that stopped answering");
-  assert.match(loader, /const token = lock\.claim\(sid, \{ force, now \}\);\n    if \(!token\) return;/,
+  assert.match(loader, /const lease = lock\.begin\(sid, \{ force, now \}\);\n    if \(!lease\) return;[\s\S]*?const \{ owner: token, controller \} = lease;/,
     "the page is claimed for one request; two asks for one cursor never prepend the same page twice");
   assert.match(loader, /const controller = new AbortController\(\);/, "the page is abortable");
   assert.match(loader, /loadContext\(sid, activeLeafId, oldestId, \{\n\s*signal: controller\.signal,/,
     "the reader's ask hands its own cancellation to the read");
-  assert.match(loader, /lock\.release\(token\);/, "release is by token: a straggler settlement cannot free a right it does not own");
+  assert.match(loader, /lock\.finish\(token\);/, "release is by token: a straggler settlement cannot free a right it does not own");
   assert.match(loader, /setOlderSettleSeq\(\(seq\) => seq \+ 1\);/,
     "the settle is an arm: a page that prepended nothing changed no dep of any trigger, so the row met silence");
   // The read behind that ask is bounded in the hook, headers and body.
@@ -84,10 +84,10 @@ test("the paging right is owned, bounded, and armed by every settle", () => {
   assert.match(loadContext, /const res = await fetchWithRetry\(url, \{/, "the page read has a deadline");
   assert.match(loadContext, /await readJsonWithDeadline</, "and the body has one too: headers then silence is the starved-connection case");
   // The switch and the unmount end the page.
-  assert.match(source, /historyPageAbortRef\.current\?\.abort\(\);\n    historyPageAbortRef\.current = null;\n    historyPageLockRef\.current\?\.invalidate\(\);/,
+  assert.match(source, /historyPageLockRef\.current\?\.invalidate\(\);/,
     "a session switch and an unmount abort the page and drop the right it owned");
   // The other three asks share the right, and every one of them releases it in a `finally`.
-  const claims = source.match(/historyPageLockRef\.current\?\.claim\(|lock\?\.claim\(|lock\.claim\(/g) ?? [];
+  const claims = source.match(/historyPageLockRef\.current\?\.begin\(|lock\?\.begin\(|lock\.begin\(/g) ?? [];
   assert.ok(claims.length >= 4, `the sentinel, the scroll restore, the search jump and the find panel share one paging right (found ${claims.length})`);
   assert.ok(!/loadingOlderRef/.test(source), "the boolean lock is gone: it had no owner, no age, and one reset");
 });
@@ -206,7 +206,7 @@ test("the older sentinel clears a superseded newer-page spinner", () => {
   const start = source.indexOf("const loadOlderPage = useCallback");
   const end = source.indexOf("// IntersectionObserver on the sentinel div", start);
   const loader = source.slice(start, end);
-  assert.match(loader, /historyPageAbortRef\.current = controller;\s*setLoadingNewer\(false\);/,
+  assert.match(loader, /const \{ owner: token, controller \} = lease;[\s\S]*?setLoadingNewer\(false\);/,
     "a reclaimed older-page lock cannot leave the previous newer request visibly loading");
 });
 
@@ -216,15 +216,15 @@ test("the find-panel older-page request is abortable and releases only its own p
   const end = source.indexOf("\n        }}\n      />", start);
   assert.notEqual(end, -1, "the find-panel callback has a bounded source block");
   const loader = source.slice(start, end);
-  assert.match(loader, /const token = lock\?\.claim\(session\.id/);
+  assert.match(loader, /const lease = lock\?\.begin\(session\.id/);
   assert.match(loader, /const controller = new AbortController\(\);/);
-  assert.match(loader, /historyPageAbortRef\.current\?\.abort\(\);/);
-  assert.match(loader, /historyPageAbortRef\.current = controller;/);
+  assert.match(loader, /lock\?\.begin\(session\.id/);
+  assert.match(loader, /const \{ owner: token, controller \} = lease;/);
   assert.match(loader, /signal: controller\.signal,/,
     "switching sessions or branches must cancel the find-panel request, not leave it queued");
   assert.match(loader, /setLoadingNewer\(false\);\s*setLoadingOlder\(true\);/,
     "taking the shared lock from a newer request must clear its spinner before showing the older request");
-  assert.match(loader, /if \(historyPageAbortRef\.current === controller\) historyPageAbortRef\.current = null;/);
+  assert.match(loader, /if \(lock\?\.owner\(\) === token\) lock\.finish\(token\);/);
   assert.match(loader, /if \(lock\?\.owner\(\) === token\) \{[\s\S]*?lock\.release\(token\);[\s\S]*?setLoadingOlder\(false\);[\s\S]*?setOlderSettleSeq/,
     "a stale request cannot clear a newer request's loading state or settle signal");
 });
