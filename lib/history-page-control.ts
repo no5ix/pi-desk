@@ -394,7 +394,13 @@ export function liveTailAheadOfRead(
     freshIndex -= 1;
     loadedIndex -= 1;
   }
-  if (overlap < 2) return false;
+  const retainedForwardGap = hasLaterMessages
+    && loadedTailIndex === loadedIds.length - 1
+    && loadedTailIndex > 0;
+  // A forward gap plus an exact live-tail overlap is sufficient even when the fresh read
+  // contains only one visible row (for example, a short tail after a very long trimmed gap).
+  // Without that explicit gap claim, retain the stricter two-row proof against false matches.
+  if (overlap < (retainedForwardGap ? 1 : 2)) return false;
 
   // The retained window has addressed rows after the fresh read's tail, or an unaddressed
   // optimistic/live row occupies the final slot while stream alignment is still pending.
@@ -407,7 +413,7 @@ export function liveTailAheadOfRead(
   // A fresh tail read can overlap the live suffix while containing the missing middle rows.
   // Keep the current bounded window and its forward cursor in this case; the next forward-page
   // request fills the gap and is inserted at its retained boundary.
-  return hasLaterMessages && loadedTailIndex === loadedIds.length - 1 && loadedTailIndex > 0;
+  return retainedForwardGap;
 }
 
 /**
