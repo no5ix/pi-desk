@@ -407,8 +407,7 @@ export function liveTailAheadOfRead(
   // A fresh tail read can overlap the live suffix while containing the missing middle rows.
   // Keep the current bounded window and its forward cursor in this case; the next forward-page
   // request fills the gap and is inserted at its retained boundary.
-  return hasLaterMessages && loadedTailIndex === loadedIds.length - 1 && loadedTailIndex > 0
-    && freshIndex >= 0;
+  return hasLaterMessages && loadedTailIndex === loadedIds.length - 1 && loadedTailIndex > 0;
 }
 
 /**
