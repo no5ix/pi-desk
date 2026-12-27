@@ -135,10 +135,12 @@ export function setSessionViewSnapshot(snapshot: Omit<SessionViewSnapshot, "save
 	// across visits. Refuse it and let the next read answer for real.
 	if (!snapshot.sessionId || !snapshot.revision || snapshot.messages.length === 0) return false;
 	const store = cache();
-	store.delete(snapshot.sessionId);
 	const entry: SessionViewSnapshot = { ...snapshot, savedAt: Date.now() };
 	const bytes = snapshotBytes(entry);
+	// Refuse an oversized replacement before evicting the last known-good snapshot.
+	// A transient large window must not turn a useful cached conversation into a cache miss.
 	if (bytes > MAX_TOTAL_BYTES) return false;
+	store.delete(snapshot.sessionId);
 	store.set(entry.sessionId, entry);
 	evictToFit();
 	return cache().has(entry.sessionId);
