@@ -7304,6 +7304,11 @@ export async function startRpcSession(
         : []),
       ...(skillsBinding?.loaderOptions.extensionFactories ?? []),
     ];
+    // The child's extension-loader options, shared by the plain spread and the plugin-merge
+    // above so the built-in MCP paths can never be lost between the two uses.
+    const subagentLoaderOptions = subagentResources
+      ? subagentExtensionLoaderOptions(subagentResources, configuredPackageRoots(sessionCwd, agentDir, settingsManager))
+      : null;
     // pi-background-tasks: the header's Background Tasks panel reads the extension's host
     // interface over the session's own EventBus (lib/background-tasks/). For the app to read
     // that bus it has to own the instance, so the session gets a bus from here and the
@@ -7448,11 +7453,19 @@ export async function startRpcSession(
       settingsManager,
       resourceLoaderOptions: subagentResources
         ? {
-            ...subagentExtensionLoaderOptions(subagentResources, configuredPackageRoots(sessionCwd, agentDir, settingsManager)),
+            ...subagentLoaderOptions!,
             ...skillsBinding!.loaderOptions,
             noExtensions: true,
+            // Merge, never replace: the profile's `builtin:tool-search`/`builtin:mcp` paths
+            // (subagentExtensionLoaderOptions) and the resolved plugin files go in together, as
+            // the spawn path does (lib/subagent-runtime.ts). Replacing here drops the built-ins,
+            // and a child reopened by `resume` then runs with no MCP host and no tool_search.
             ...((pluginExtensionPlan.unsandboxedPaths.length || builtinExtensionPaths.length)
-              ? { additionalExtensionPaths: [...pluginExtensionPlan.unsandboxedPaths, ...builtinExtensionPaths] }
+              ? { additionalExtensionPaths: [...new Set([
+                  ...(subagentLoaderOptions!.additionalExtensionPaths ?? []),
+                  ...pluginExtensionPlan.unsandboxedPaths,
+                  ...builtinExtensionPaths,
+                ])] }
               : {}),
             extensionFactories: [...subagentExtensionFactories, ...(pluginWorkerProxy ? [pluginWorkerProxy] : [])],
             ...subagentPromptLoaderOptions({
