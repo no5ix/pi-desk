@@ -267,9 +267,9 @@ export function createPluginWorkerProxyExtension(options: {
       cwd: options.cwd,
       allowedRoots: options.allowedRoots,
       projectTrusted: options.projectTrusted,
-      activeTools: [],
-      toolNames: [],
-      commandNames: [],
+      activeTools: pi.getActiveTools(),
+      toolNames: pi.getAllTools().map((tool) => tool.name),
+      commandNames: pi.getCommands().map((command) => command.name),
     };
     const ensureWorkerReady = async (replaySessionStart = true) => {
       await options.registry.ensureSession(options.ownerSessionId);
@@ -366,7 +366,7 @@ export function createPluginWorkerProxyExtension(options: {
         },
       } as any);
     }
-    const existingCommandNames = new Set<string>();
+    const existingCommandNames = new Set<string>(pi.getCommands().map((command) => command.name));
     for (const command of (loaded?.commands ?? []) as Array<{ name: string; description?: string }>) {
       if (existingCommandNames.has(command.name)) {
         throw new Error(`sandboxed plugin command "/${command.name}" conflicts with a command already registered in the parent session`);
