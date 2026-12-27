@@ -55,7 +55,7 @@ test("the history pair the view cache stores is written together, never apart", 
   // answers nothing at all, and the freshness read that follows deliberately keeps the cached
   // window, so the dead row came back on every visit.
   const source = (await readFile(sourceUrl, "utf8")).replace(/\r\n/g, "\n");
-  assert.match(source, /const cachedHistoryFlags = useCallback\(\(branchToken = historyBranchTokenRef\.current \?\? activeLeafIdRef\.current \?\? "empty"\) => \{[\s\S]*?return \{[\s\S]*?hasLater: hasLaterMessagesRef\.current && Boolean\(newestEntryId\),[\s\S]*?branchToken,\n  \};\n  \}, \[\]\);/);
+  assert.match(source, /const cachedHistoryFlags = useCallback\(\(branchToken = historyBranchTokenRef\.current \?\? activeLeafIdRef\.current \?\? "empty"\) => \{[\s\S]*?return \{[\s\S]*?hasLater: hasLaterMessagesRef\.current && Boolean\(newestEntryId\),[\s\S]*?branchToken,\n    \};\n  \}, \[\]\);/);
   const flagsUses = source.match(/\.\.\.cachedHistoryFlags\([^)]*\),/g) ?? [];
   assert.ok(flagsUses.length >= 3, `every write of the pair goes through the pairing (${flagsUses.length} sites)`);
   // The sliding window claims "older exists" and moves the cursor as one fact.
