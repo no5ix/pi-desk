@@ -224,6 +224,25 @@ export function readFileHeadSync(filePath: string, maxBytes = EVALUATOR_BRIEF_HE
   }
 }
 
+/** A bounded tail read for the evaluator marker appended after the inherited branch. */
+export function readFileTailSync(filePath: string, maxBytes = EVALUATOR_BRIEF_HEAD_BYTES): string | null {
+  let fd: number | undefined;
+  try {
+    fd = openSync(filePath, "r");
+    const size = statSync(filePath).size;
+    const start = Math.max(0, size - maxBytes);
+    const buffer = Buffer.alloc(Math.min(maxBytes, size));
+    const bytesRead = readSync(fd, buffer, 0, buffer.length, start);
+    return buffer.subarray(0, bytesRead).toString("utf8");
+  } catch {
+    return null;
+  } finally {
+    if (fd !== undefined) {
+      try { closeSync(fd); } catch { /* the tail read is a lookup, not a transaction */ }
+    }
+  }
+}
+
 // The brief's intro as the coordinator wrote it across formats: the article and any qualifying
 // word ("a temporary, independent, read-only evaluator") move, the role words do not.
 const EVALUATOR_BRIEF_INTRO = /independent, read-only evaluator for a Pi worker session/;
@@ -235,10 +254,10 @@ export function parseEvaluatorBriefWorkerId(text: string): string | null {
   if (!text) return null;
   // One-shot evaluator forks carry an explicit relation entry immediately after the
   // session header. It is part of the branch file, not the worker's first user message.
-  for (const line of text.split("\n").slice(0, 16)) {
+  for (const line of text.split("\n")) {
     try {
       const entry = JSON.parse(line) as { customType?: unknown; data?: { parentSessionId?: unknown } };
-      if (entry?.customType === "pi-web:evaluator"
+      if (entry?.type === "custom" && entry.customType === "pi-web:evaluator"
         && typeof entry.data?.parentSessionId === "string"
         && entry.data.parentSessionId.trim()) {
         return entry.data.parentSessionId.trim();
@@ -299,6 +318,12 @@ export function deriveEvaluatorParents(
       continue;
     }
     let workerId = parseEvaluatorBriefWorkerId(session.firstMessage ?? "");
+    // New one-shot forks append their relation marker after the inherited branch, so the
+    // current prompt and verdict do not require rewriting or rereading the entire transcript.
+    if (!workerId && session.path) {
+      workerId = parseEvaluatorBriefWorkerId((options.readTail ?? readFileTailSync)(session.path) ?? "");
+    }
+    // Legacy persistent evaluators put the worker id in their first user message.
     if (!workerId && session.path) workerId = parseEvaluatorBriefWorkerId(options.readHead(session.path) ?? "");
     if (workerId === session.id) workerId = null;
     options.memo.set(session.id, workerId);
