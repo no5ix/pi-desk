@@ -28,7 +28,7 @@ import type {
 } from "@/lib/api-types";
 import { errorMessage } from "@/lib/errors";
 import { readPiDeskConfigSync, updatePiDeskConfigSync } from "@/lib/pi-desk-config/store";
-import { isPluginSandboxed, packagePluginSandboxKey, standaloneExtensionSandboxKey, setPluginSandboxed } from "@/lib/plugin-sandbox-settings";
+import { isPluginSandboxed, packagePluginSandboxKey, standaloneExtensionSandboxKey, setPluginSandboxed, PLUGIN_SANDBOX_SETTINGS_ENABLED } from "@/lib/plugin-sandbox-settings";
 
 export const dynamic = "force-dynamic";
 
@@ -450,6 +450,9 @@ export async function POST(req: Request) {
     });
 
     if (body.action === "sandbox-all-off") {
+      if (!PLUGIN_SANDBOX_SETTINGS_ENABLED) {
+        return NextResponse.json({ error: "Per-plugin sandbox settings are currently disabled" }, { status: 404 });
+      }
       const current = await readPlugins(cwd);
       const globalOnly = body.cwd === undefined;
       updatePiDeskConfigSync((config) => {
@@ -495,6 +498,9 @@ export async function POST(req: Request) {
       settingsManager,
     });
     if (body.action === "sandbox") {
+      if (!PLUGIN_SANDBOX_SETTINGS_ENABLED) {
+        return NextResponse.json({ error: "Per-plugin sandbox settings are currently disabled" }, { status: 404 });
+      }
       if (typeof body.sandboxed !== "boolean") {
         return NextResponse.json({ error: "sandboxed must be a boolean" }, { status: 400 });
       }
