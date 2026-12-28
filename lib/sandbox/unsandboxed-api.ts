@@ -371,18 +371,19 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
           const available = new Map<string, ToolDefinition>();
           for (const api of registeredApis) {
             if (!api || typeof api.name !== "string" || typeof api.execute !== "function") continue;
-            // Runtime plugin APIs remain subject to the user's active-tool selection.
-            // Gateway-only APIs (e.g. bg_run) are not standalone Pi tools, so their
-            // availability is governed by the gateway and their own authorization.
-            if ((api as any).__piDeskRequiresActiveTool === true && activeNames && !activeNames.has(api.name)) continue;
-            // Host bash/write/edit retain the matching ordinary capability gate.
-            if (SESSION_EXECUTION_TOOL_NAMES.has(api.name) && activeNames && !activeNames.has(api.name)) continue;
+            // Worker-to-runtime calls carry the private result-bridge credential.
+            // They may call sibling tools owned by their own plugin even when those
+            // tools are not independently active; model-originated gateway calls
+            // remain constrained by the active-tool allowlist.
+            const isWorkerBridgeCall = rawArgs.bridgeToken === state.getBridgeToken();
+            if (!isWorkerBridgeCall
+              && (api as any).__piDeskRequiresActiveTool === true
+              && activeNames && !activeNames.has(api.name)) continue;
+            if (!isWorkerBridgeCall
+              && SESSION_EXECUTION_TOOL_NAMES.has(api.name)
+              && activeNames && !activeNames.has(api.name)) continue;
             // Internal APIs are only visible to a worker whose source path has
             // an explicit capability and which presents the internal API credential.
-            // Worker-to-runtime calls carry the private result-bridge credential.
-            // Worker calls are restricted to the matching host plugin instance or
-            // an internal API with an explicit source-path capability.
-            const isWorkerBridgeCall = rawArgs.bridgeToken === state.getBridgeToken();
             const isInternalApi = (api as any).__piDeskInternalApi === true;
             const callerPath = typeof rawArgs.workerSourcePath === "string"
               ? canonicalExtensionPath(rawArgs.workerSourcePath)
