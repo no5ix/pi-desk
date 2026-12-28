@@ -45,6 +45,7 @@ export function writeEffectiveSystemPromptSnapshot(
   sessionId: string,
   systemPrompt: string,
   cwd?: string,
+  options: { advanceLatest?: boolean } = {},
 ): string | null {
   if (!sessionId || typeof systemPrompt !== "string" || !systemPrompt.trim()) return null;
   try {
@@ -73,8 +74,10 @@ export function writeEffectiveSystemPromptSnapshot(
     if (readEffectiveSystemPromptSnapshotByReference(sessionId, id) !== systemPrompt) {
       writePrivateFileAtomicSync(versionPath(id), JSON.stringify(snapshot) + "\n");
     }
-    const pointer: EffectiveSystemPromptPointer = { version: SNAPSHOT_VERSION, sessionId, snapshotId: id };
-    writePrivateFileAtomicSync(pointerPath(sessionId), JSON.stringify(pointer) + "\n");
+    if (options.advanceLatest !== false) {
+      const pointer: EffectiveSystemPromptPointer = { version: SNAPSHOT_VERSION, sessionId, snapshotId: id };
+      writePrivateFileAtomicSync(pointerPath(sessionId), JSON.stringify(pointer) + "\n");
+    }
     return id;
   } catch {
     // Prompt persistence must never prevent an otherwise healthy session from starting or running.
