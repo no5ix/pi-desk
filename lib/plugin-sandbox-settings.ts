@@ -17,7 +17,7 @@ export function standaloneExtensionSandboxKey(scope: PluginSandboxScope, path: s
   return pluginSandboxConfigKey("extension", scope, path);
 }
 
-/** Third-party extensions are sandboxed unless the user explicitly opts out. */
+/** Third-party extensions use the legacy worker sandbox only when its feature gate is enabled. */
 export function isPluginSandboxed(config: PiDeskConfig, key: string): boolean {
   // Keep the per-plugin worker sandbox implementation and persisted preferences,
   // but route all plugins through the runtime while this legacy setting is gated off.
