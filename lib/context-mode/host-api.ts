@@ -8,7 +8,7 @@ import { canonicalPath } from "../sandbox/core.mjs";
 export function createContextModeHostApiDefinition(options: {
   ownerSessionId: string;
   cwd: string;
-  bridgeToken: string;
+  internalApiToken: string;
   requestSentinelApproval?: (request: any) => Promise<any>;
 }): ToolDefinition {
   return {
@@ -26,7 +26,7 @@ export function createContextModeHostApiDefinition(options: {
       operation: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
     }, { additionalProperties: false }) as any,
     execute: async (_toolCallId: string, params: Record<string, unknown>, signal?: AbortSignal) => {
-      if (params.bridgeToken !== options.bridgeToken) {
+      if (params.bridgeToken !== options.internalApiToken) {
         throw new Error("ctx_execute is an internal Context Mode runtime API; direct invocation is not permitted");
       }
       const { bridgeToken: _bridgeToken, ...request } = params;
