@@ -7388,7 +7388,7 @@ export async function startRpcSession(
                 executionBoundary: "host-approved-background-task",
               })
             : undefined,
-          Boolean(sessionSandbox),
+          false,
           unsandboxedApiState,
         );
       } catch (error) {
