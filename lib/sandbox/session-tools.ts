@@ -247,15 +247,28 @@ export function createRelayBashOperations(deps: SessionSandboxToolDeps): BashOpe
   const sessionSpawn: BashOperations = {
     async exec(command, cwd, { onData, signal, timeout, env }) {
       const registry = getSessionExecutorRegistry();
+      const ownerRecord = registry.getSession(deps.ownerSessionId);
+      if (!ownerRecord) throw new Error("no sandbox session context for this Bash request (fail closed: nothing ran)");
+      const writableRoots = registry.getSessionWritableRoots(deps.ownerSessionId);
+      const rootSnapshot = JSON.stringify(writableRoots.map((root: string) => path.resolve(root)).sort());
       const review = await authorizeSentinelCommand({
         command,
         cwd,
         env,
         signal,
-        workspaceRoots: registry.getSessionWritableRoots(deps.ownerSessionId),
+        workspaceRoots: writableRoots,
         requestSentinelApproval: deps.requestSentinelApproval,
       });
       if (review.cancelled) throw new Error("Sentinel permission request was cancelled");
+      if (registry.getSession(deps.ownerSessionId) !== ownerRecord) {
+        throw new Error("the owning session changed during Sentinel review; refusing Bash execution");
+      }
+      const currentRootSnapshot = JSON.stringify(
+        registry.getSessionWritableRoots(deps.ownerSessionId).map((root: string) => path.resolve(root)).sort(),
+      );
+      if (currentRootSnapshot !== rootSnapshot) {
+        throw new Error("the owning session writable roots changed during Sentinel review; refusing Bash execution");
+      }
       if (review.approval) {
         const result = await registry.runApprovedBash(deps.ownerSessionId, {
           command,
