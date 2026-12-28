@@ -171,46 +171,42 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
           const activeNames = typeof (pi as any).getActiveTools === "function"
             ? new Set<string>((pi as any).getActiveTools())
             : null;
-          const builtinApis = state.snapshot();
-          const builtinByName = new Map<string, ToolDefinition>();
-          for (const api of builtinApis) {
+          // Reconcile the live runtime tool surface into one session-owned registry
+          // before every gateway request. This catches tools registered by lifecycle
+          // hooks after initial extension loading while keeping worker proxies out.
+          // Replacing one owner is atomic, so a name collision cannot partially
+          // publish a new runtime API set.
+          const runtimeTools = pi.getAllTools() as ToolDefinition[];
+          const runtimeDefinitions = runtimeTools
+            .filter((api: any) => api
+              && typeof api.name === "string"
+              && api.name !== TOOL_NAME
+              && typeof api.execute === "function"
+              && api.parameters && typeof api.parameters === "object"
+              && !(SESSION_EXECUTION_TOOL_NAMES.has(api.name) && !api.sourceInfo)
+              && api[WORKER_EXECUTION_MARKER] !== "session-worker"
+              && (api.execute as any)[WORKER_EXECUTION_MARKER] !== "session-worker")
+            .map((api: any) => ({ ...api, __piDeskRequiresActiveTool: true }) as ToolDefinition);
+          state.registerOwner("pi-runtime-plugin-tools", runtimeDefinitions);
+
+          const registeredApis = state.snapshot();
+          const available = new Map<string, ToolDefinition>();
+          for (const api of registeredApis) {
             if (!api || typeof api.name !== "string" || typeof api.execute !== "function") continue;
-            // Registered APIs are intentionally reachable through the one gateway;
-            // active-tool selection applies to the gateway itself, not to each API
-            // name (which is not separately exposed to the model). Preserve the
-            // capability gate for the built-in host shell/file APIs.
+            // Runtime plugin APIs remain subject to the user's active-tool selection.
+            // Gateway-only APIs (e.g. bg_run) are not standalone Pi tools, so their
+            // availability is governed by the gateway and their own authorization.
+            if ((api as any).__piDeskRequiresActiveTool === true && activeNames && !activeNames.has(api.name)) continue;
+            // Host bash/write/edit retain the matching ordinary capability gate.
             if (SESSION_EXECUTION_TOOL_NAMES.has(api.name) && activeNames && !activeNames.has(api.name)) continue;
             // Internal APIs (for example Context Mode's process bridge) are only
             // visible when the caller proves it holds this session's bridge token.
             if ((api as any).__piDeskInternalApi === true && rawArgs.bridgeToken !== state.getBridgeToken()) continue;
-            if (builtinByName.has(api.name)) {
-              throw new Error(`duplicate built-in unsandboxed API registration: ${api.name}`);
+            if (available.has(api.name)) {
+              throw new Error(`duplicate unsandboxed API registration: ${api.name}`);
             }
-            builtinByName.set(api.name, api);
+            available.set(api.name, api);
           }
-
-          const runtimeTools = pi.getAllTools() as ToolDefinition[];
-          const runtimeByName = new Map<string, ToolDefinition>();
-          for (const api of runtimeTools) {
-            if (!api || typeof api.name !== "string" || typeof api.execute !== "function") continue;
-            if (activeNames && !activeNames.has(api.name)) continue;
-            if (api.name === TOOL_NAME) continue;
-            // A plugin may intentionally replace a Pi coding tool (for example,
-            // pi-fff replacing read/grep). Keep those plugin-owned APIs eligible;
-            // exclude only the ordinary session tool definitions themselves.
-            if (SESSION_EXECUTION_TOOL_NAMES.has(api.name) && !(api as any).sourceInfo) continue;
-            if ((api as any)[WORKER_EXECUTION_MARKER] === "session-worker"
-              || (api.execute as any)[WORKER_EXECUTION_MARKER] === "session-worker") continue;
-            if (builtinByName.has(api.name)) {
-              throw new Error(`unsandboxed API name collision between a pi-desk built-in and runtime plugin: ${api.name}`);
-            }
-            runtimeByName.set(api.name, api);
-          }
-
-          const available = new Map<string, ToolDefinition>([
-            ...runtimeByName.entries(),
-            ...builtinByName.entries(),
-          ]);
 
           if (rawArgs.discover === true) {
             const apis = [...available.values()]
@@ -219,7 +215,7 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
                 name: api.name,
                 description: api.description ?? "",
                 parameters: api.parameters ?? null,
-                source: builtinByName.has(api.name) ? "pi-desk" : "runtime-plugin",
+                source: (api as any).__piDeskRequiresActiveTool === true ? "runtime-plugin" : "pi-desk",
               }));
             if (!Array.isArray(rawArgs.calls) || rawArgs.calls.length === 0) {
               return resultText({ apis });
