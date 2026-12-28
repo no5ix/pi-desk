@@ -202,7 +202,7 @@ export function supervisorEvaluatorParentIndex(
  * its own, and a self-reference is refused.
  */
 export const EVALUATOR_BRIEF_HEAD_BYTES = 32 * 1024;
-export const EVALUATOR_RELATION_TAIL_BYTES = 256 * 1024;
+export const EVALUATOR_RELATION_TAIL_BYTES = 32 * 1024;
 
 /** A bounded head read: bytes, not the whole (potentially megabyte) transcript. */
 export function readFileHeadSync(filePath: string, maxBytes = EVALUATOR_BRIEF_HEAD_BYTES): string | null {
