@@ -39,9 +39,8 @@ function logicalExtensionOwnerPath(extensionPath: string): string | undefined {
       try {
         const metadata = JSON.parse(readFileSync(packageJson, "utf8"));
         if (typeof metadata.name === "string" && metadata.name.length > 0) {
-          const version = typeof metadata.version === "string" ? metadata.version : "unknown";
           const entryPoint = relative(directory, extensionPath).split("\\\\").join("/");
-          return `${metadata.name}@${version}:${entryPoint}`;
+          return `${metadata.name}:${entryPoint}`;
         }
       } catch {
         // Ignore malformed package metadata and continue looking upward.
