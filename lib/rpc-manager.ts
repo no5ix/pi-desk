@@ -7234,10 +7234,10 @@ export async function startRpcSession(
       ?? (sideRelation!.parentSystemPromptSnapshotId
         ? readEffectiveSystemPromptSnapshotByReference(sideRelation!.parentSessionId, sideRelation!.parentSystemPromptSnapshotId)
         : null)
-      // If the pinned immutable file is unavailable, the copied branch is safer than
-      // the parent's latest pointer: that pointer may have advanced after this fork.
+      // If the pinned immutable file is unavailable, the copied branch is the
+      // only safe historical fallback. The parent's latest pointer may belong to a
+      // different branch and must never silently replace this branch's prompt.
       ?? extractSystemPromptFromEntries(sessionEntries)
-      ?? readEffectiveSystemPromptSnapshot(sideRelation!.parentSessionId)
       ?? undefined
     : undefined;
   if (isSideChat && inheritedSideSystemPrompt) {
