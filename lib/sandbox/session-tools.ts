@@ -127,7 +127,6 @@ async function runSentinelApprovedFileMutation(deps: SessionSandboxToolDeps, too
   }
   const targetPath = canonicalMutationTarget(params.path, deps.cwd);
   assertHostFileMutationMayBeReviewed(registry, deps.ownerSessionId, targetPath);
-  if (!deps.requestSentinelApproval) throw new Error("Sentinel approval is required for this external file mutation, but no Sentinel evaluator is available; nothing was executed");
   const operation = toolName === "write"
     ? (() => {
         if (typeof params.content !== "string") throw new Error("write requires string content");
