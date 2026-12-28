@@ -7169,7 +7169,6 @@ export async function startRpcSession(
         operations: (shellPath: string | undefined) => createRelayBashOperations({
           ownerSessionId: sessionSandbox.ownerSessionId,
           cwd: sessionCwd,
-          bridgeToken: runtimeApiBridgeToken,
           ...(sentinelEnabled ? { requestSentinelApproval: (request: any) => requestSentinelPermission(sessionSandbox.ownerSessionId, request) } : {}),
           bashOptions: { shellPath },
         }),
@@ -7408,6 +7407,7 @@ export async function startRpcSession(
       pluginExtensionPlan.sandboxedPaths = pluginExtensionPlan.sandboxedPaths.filter((path) => canonicalPath(path) !== backgroundTaskEntryPath);
       pluginExtensionPlan.unsandboxedPaths = pluginExtensionPlan.unsandboxedPaths.filter((path) => canonicalPath(path) !== backgroundTaskEntryPath);
     }
+      let pluginWorkerSessionId: string | undefined;
       if (pluginExtensionPlan.sandboxedPaths.length > 0) {
         if (!sessionSandboxRuntimeActive) {
           throw new Error("Sandboxed plugins require the trusted per-session launcher; refusing to import them in the runtime process.");
@@ -7419,7 +7419,7 @@ export async function startRpcSession(
         const ownSessionId = sessionManager.getSessionId();
         // Each Pi session gets its own plugin worker, even when a subagent shares
         // its parent's shell executor for ordinary session tools.
-        const pluginWorkerSessionId = ownSessionId;
+        pluginWorkerSessionId = ownSessionId;
         const registry = getSessionExecutorRegistry();
         try {
           if (!registry.getSession(pluginWorkerSessionId)) {
@@ -7441,6 +7441,7 @@ export async function startRpcSession(
             registry,
             paths: pluginExtensionPlan.sandboxedPaths,
             runtimeApiBridgeToken,
+            getRuntimeApiGateway: () => unsandboxedApiState.getGateway(),
             ...(contextModeSource
               ? { contextModeSourcePath: canonicalPath(contextModeSource.entryPath) }
               : {}),
@@ -7568,8 +7569,6 @@ export async function startRpcSession(
             ...((pluginExtensionPlan.unsandboxedPaths.length || builtinExtensionPaths.length)
               ? { additionalExtensionPaths: [...pluginExtensionPlan.unsandboxedPaths, ...builtinExtensionPaths] }
               : {}),
-            extensionsOverride: (base: LoadExtensionsResult) =>
-              withUnsandboxedApiRegistryBridge(base, unsandboxedApiState),
             extensionFactories: [
               createUnsandboxedApiExtension(unsandboxedApiState),
               llamaCppExtension,
@@ -7594,9 +7593,13 @@ export async function startRpcSession(
                   ]
                 : []),
             ],
-            extensionsOverride: withBackgroundTasksDedupe((base) => isSupervisorEvaluator || isSentinel
-              ? withoutAgentDelegation(base, CHAT_DELEGATION_TOOL_NAMES)
-              : preferUserBashExtension(preferPiWebSubagentExtension(base))),
+            extensionsOverride: (base: LoadExtensionsResult) =>
+              withUnsandboxedApiRegistryBridge(
+                withBackgroundTasksDedupe((loaded: LoadExtensionsResult) => isSupervisorEvaluator || isSentinel
+                  ? withoutAgentDelegation(loaded, CHAT_DELEGATION_TOOL_NAMES)
+                  : preferUserBashExtension(preferPiWebSubagentExtension(loaded)))(base),
+                unsandboxedApiState,
+              ),
             // The inline session-scoped activation replaces the path-loaded one;
             // the dedupe counts both as pi-desk-bundled activations.
             ...(backgroundTasksEventBus ? { eventBus: backgroundTasksEventBus } : {}),
@@ -7734,13 +7737,13 @@ export async function startRpcSession(
             : {}),
         })
       : [];
-    const contextModeHostApis = contextModeSource && pluginWorkerProxy
+    const contextModeHostApis = contextModeSource && pluginWorkerProxy && pluginWorkerSessionId
       ? [createContextModeHostApiDefinition({
           ownerSessionId: pluginWorkerSessionId,
           cwd: sessionCwd,
           bridgeToken: runtimeApiBridgeToken,
           ...(sentinelEnabled
-            ? { requestSentinelApproval: (request: any) => requestSentinelPermission(pluginWorkerSessionId, request) }
+            ? { requestSentinelApproval: (request: any) => requestSentinelPermission(pluginWorkerSessionId!, request) }
             : {}),
         })]
       : [];
