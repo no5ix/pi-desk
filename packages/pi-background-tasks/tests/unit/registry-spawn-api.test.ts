@@ -1,0 +1,49 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { BackgroundTaskRegistry } from '../../src/core/registry.js';
+
+test('delegate child passes the original command to the generic spawn adapter', async () => {
+  const runtimeRoot = await mkdtemp(join(tmpdir(), 'pi-bg-delegate-spawn-api-'));
+  const workspace = await mkdtemp(join(tmpdir(), 'pi-bg-delegate-workspace-'));
+  let spawnRequest: { command: string; args: string[]; options: Record<string, unknown> } | undefined;
+  const childEnv = { ...process.env, GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'core.hooksPath' };
+  const registry = new BackgroundTaskRegistry({
+    runtimeDirRoot: runtimeRoot,
+    sendCompletionNotification: () => {},
+    spawn: (async (command: string, args: string[], options: Record<string, unknown>) => {
+      spawnRequest = { command, args, options };
+      throw new Error('stop after observing the generic spawn request');
+    }) as never,
+  });
+  const context = {
+    cwd: workspace,
+    sessionId: 'session-a',
+    modelRegistry: { getAll: () => [] },
+  };
+  const request = {
+    name: 'Read-only delegate',
+    argv: ['--mode', 'text', '--print'],
+    stdinBytes: Buffer.from('seed'),
+    env: childEnv,
+    facts: { taskId: 'd' + 'a'.repeat(32) },
+    notifyOnCompletion: true,
+    triggerOnCompletion: false,
+  };
+
+  try {
+    await assert.rejects(
+      registry.startDelegateTask(context, request as never),
+      /stop after observing the generic spawn request/,
+    );
+    assert.ok(spawnRequest);
+    assert.equal(spawnRequest.options.__piDeskOriginalCommand, 'pi --mode text --print');
+    assert.equal(spawnRequest.options.cwd, workspace);
+    assert.equal(spawnRequest.options.env, childEnv);
+  } finally {
+    await rm(runtimeRoot, { recursive: true, force: true });
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
