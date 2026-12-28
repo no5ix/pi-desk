@@ -88,6 +88,38 @@ export function forkSessionBranch(
   )));
 }
 
+const EVALUATOR_META_TYPE = "pi-web:evaluator";
+
+/**
+ * Create a normal Pi branch fork that the session-family reader can keep beneath its worker.
+ * The relation is a hidden custom entry, not a side-chat boundary or a restricted session role.
+ */
+export function createEvaluatorSessionBranch(
+  sourcePath: string,
+  liveLeafId: string,
+  workerSessionId: string,
+  name: string,
+): { sessionId: string; path: string; name: string | undefined } {
+  const copy = copySessionBranch(sourcePath, liveLeafId, () => name);
+  const [header, first, ...rest] = readFileSync(copy.path, "utf8").trimEnd().split("\n");
+  if (!header || !first) throw new Error("The evaluator branch copy is empty");
+  const firstEntry = JSON.parse(first) as { id?: unknown; parentId?: string | null };
+  if (typeof firstEntry.id !== "string") throw new Error("The evaluator branch has no first entry");
+  const metadataId = `evaluator-${randomUUID()}`;
+  const timestamp = new Date().toISOString();
+  const metadata = {
+    type: "custom",
+    customType: EVALUATOR_META_TYPE,
+    data: { version: 1, parentSessionId: workerSessionId, createdAt: timestamp },
+    id: metadataId,
+    parentId: null,
+    timestamp,
+  };
+  firstEntry.parentId = metadataId;
+  writeFileSync(copy.path, [header, JSON.stringify(metadata), JSON.stringify(firstEntry), ...rest].join("\n") + "\n", { encoding: "utf8" });
+  return { sessionId: copy.sessionId, path: copy.path, name: copy.name };
+}
+
 /**
  * The same copy as a side chat (ADR 0007, `lib/side-session.ts`): the metadata
  * entry goes directly after the header, where the list's bounded head read
