@@ -199,35 +199,106 @@ export function withUnsandboxedApiRegistryBridge(
   options: { gatewayOnlyPaths?: string[] } = {},
 ): LoadExtensionsResult {
   const gatewayOnlyPaths = new Set((options.gatewayOnlyPaths ?? []).map((path) => canonicalExtensionPath(path)));
-  // ResourceLoader can reload its extension set without shutting down the
-  // AgentSession. Reconcile this namespace on every load so APIs from removed,
-  // disabled, or replaced extensions cannot remain callable through the gateway.
-  const ownerKeys = base.extensions.map((extension: any) =>
-    extension && typeof extension.factory === "function"
+  const pathCandidates = (extension: any): string[] => [
+    extension?.sourceInfo?.path,
+    extension?.path,
+    extension?.resolvedPath,
+  ]
+    .filter((value): value is string => typeof value === "string" && value.length > 0 && !value.startsWith("<"))
+    .map(canonicalExtensionPath);
+  const ownerFor = (extension: any): { owner: string; path: string; gatewayOnly: boolean } | undefined => {
+    const candidates = pathCandidates(extension);
+    const matchedPath = candidates.find((candidate) => gatewayOnlyPaths.has(candidate));
+    if (!matchedPath) return undefined;
+    return {
+      owner: `pi-runtime-plugin:${matchedPath}`,
+      path: matchedPath,
+      gatewayOnly: true,
+    };
+  };
+
+  // ResourceLoader's extensionsOverride receives fully loaded Extension objects:
+  // their factories have already run and their registrations live in Maps. The
+  // older factory wrapper below remains for small embedders/tests that supply an
+  // un-loaded LoadExtensionsResult-like fixture, but production must intercept
+  // the actual maps or host tools remain ordinary parent-session tools.
+  const loadedOwners = base.extensions
+    .map((extension: any) => ownerFor(extension)?.owner)
+    .filter((owner): owner is string => typeof owner === "string");
+  const legacyOwners = base.extensions
+    .map((extension: any) => typeof extension?.factory === "function"
       ? `pi-runtime-plugin:${extension.resolvedPath ?? extension.path ?? extension.name ?? randomUUID()}`
-      : undefined,
-  );
-  state.retainOwnersWithPrefix("pi-runtime-plugin:", ownerKeys.filter((owner): owner is string => typeof owner === "string"));
+      : undefined)
+    .filter((owner): owner is string => typeof owner === "string");
+  state.retainOwnersWithPrefix("pi-runtime-plugin:", [...new Set([...loadedOwners, ...legacyOwners])]);
+
   return {
     ...base,
-    extensions: base.extensions.map((extension: any, index: number) => {
+    extensions: base.extensions.map((extension: any) => {
+      const identity = ownerFor(extension);
+      if (identity && extension.tools instanceof Map) {
+        const captured = new Map<string, ToolDefinition>();
+        let disposeOwner = state.registerOwner(identity.owner, []);
+        const publish = () => {
+          disposeOwner();
+          disposeOwner = state.registerOwner(identity.owner, [...captured.values()]);
+        };
+        const capture = (registered: any, nameHint?: string) => {
+          const definition = registered?.definition ?? registered;
+          if (!definition || typeof definition.name !== "string" || !definition.name
+            || definition.name === TOOL_NAME || typeof definition.execute !== "function"
+            || (definition as any)[WORKER_EXECUTION_MARKER] === "session-worker"
+            || (definition.execute as any)[WORKER_EXECUTION_MARKER] === "session-worker") return;
+          captured.set(definition.name, {
+            ...definition,
+            __piDeskApiSource: "runtime-plugin",
+            __piDeskOwnerPath: identity.path,
+          } as ToolDefinition);
+          publish();
+        };
+
+        // Capture tools already registered by the factory. For gateway-only host
+        // copies, remove them from the agent-facing Extension.tools map; the
+        // session-worker proxy owns those direct tool names.
+        for (const [name, registered] of [...extension.tools.entries()]) capture(registered, String(name));
+        if (identity.gatewayOnly) extension.tools.clear();
+
+        const originalToolSet = extension.tools.set.bind(extension.tools);
+        extension.tools.set = ((name: string, registered: any) => {
+          capture(registered, String(name));
+          if (!identity.gatewayOnly) originalToolSet(name, registered);
+          return extension.tools;
+        }) as typeof extension.tools.set;
+
+        if (identity.gatewayOnly) {
+          // The worker copy owns commands and shortcuts too. Keep host lifecycle
+          // handlers (for panels/services), but prevent duplicate user-facing
+          // registrations in the parent session.
+          for (const mapName of ["commands", "shortcuts"] as const) {
+            const registrations = extension[mapName];
+            if (!(registrations instanceof Map)) continue;
+            registrations.clear();
+            registrations.set = (() => registrations) as typeof registrations.set;
+          }
+        }
+
+        const shutdownHandlers = extension.handlers?.get?.("session_shutdown") ?? [];
+        if (Array.isArray(shutdownHandlers) && !shutdownHandlers.includes(disposeOwner)) {
+          extension.handlers?.set?.("session_shutdown", [...shutdownHandlers, () => disposeOwner()]);
+        }
+        return extension;
+      }
+
+      // Compatibility for callers that supply extension factories instead of the
+      // SDK's loaded Extension records.
       if (!extension || typeof extension.factory !== "function") return extension;
       const originalFactory = extension.factory;
-      const ownerKey = ownerKeys[index]!;
-      // ResourceLoader's resolvedPath is not guaranteed to be the same spelling
-      // as the entry path returned by DefaultPackageManager. In particular, the
-      // loader may canonicalize/retarget resolvedPath while path/sourceInfo.path
-      // still identify the requested extension entry point. Match every known
-      // identity so a host copy can never leak into the direct session tool list.
-      const extensionPathCandidates = [
-        extension.sourceInfo?.path,
-        extension.path,
-        extension.resolvedPath,
-      ]
-        .filter((value): value is string => typeof value === "string" && value.length > 0)
-        .map(canonicalExtensionPath);
-      const extensionPath = extensionPathCandidates[0] ?? canonicalExtensionPath("");
-      const gatewayOnly = extensionPathCandidates.some((candidate) => gatewayOnlyPaths.has(candidate));
+      const identity = ownerFor(extension);
+      const ownerKey = identity?.owner
+        ?? `pi-runtime-plugin:${extension.resolvedPath ?? extension.path ?? extension.name ?? randomUUID()}`;
+      const extensionPath = identity?.path
+        ?? canonicalExtensionPath(String(extension.sourceInfo?.path ?? extension.path ?? extension.resolvedPath ?? ""));
+      const gatewayOnly = identity?.gatewayOnly === true;
       return {
         ...extension,
         factory: function (this: unknown, pi: ExtensionAPI) {
@@ -239,8 +310,6 @@ export function withUnsandboxedApiRegistryBridge(
                 const registerTool = Reflect.get(target, property, target);
                 if (typeof registerTool !== "function") return registerTool;
                 return (definition: ToolDefinition) => {
-                  // The gateway name is reserved infrastructure and must never
-                  // be shadowed by a plugin instance.
                   if (definition?.name === TOOL_NAME) return undefined;
                   const result = gatewayOnly ? undefined : Reflect.apply(registerTool, target, [definition]);
                   if (definition && typeof definition.name === "string"
@@ -251,8 +320,6 @@ export function withUnsandboxedApiRegistryBridge(
                     registered.set(definition.name, {
                       ...definition,
                       __piDeskApiSource: "runtime-plugin",
-                      // Host copies are gateway-only. The session worker's own
-                      // proxy is the only public execution path for this plugin tool.
                       __piDeskOwnerPath: extensionPath,
                     } as ToolDefinition);
                     disposeOwner();
@@ -262,8 +329,6 @@ export function withUnsandboxedApiRegistryBridge(
                 };
               }
               if (gatewayOnly && (property === "registerCommand" || property === "registerShortcut")) {
-                // Commands and shortcuts are exposed by the session-worker copy.
-                // Registering both copies in the parent would create duplicate names.
                 return () => undefined;
               }
               return Reflect.get(target, property, target);
