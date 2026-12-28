@@ -993,11 +993,13 @@ export function createSubagentController(
         : undefined;
       if (backgroundTasksSource.entryPath && backgroundTasksExtension) {
         const entryPath = canonicalPath(backgroundTasksSource.entryPath);
+        const isBackgroundTaskPath = (path: string) =>
+          canonicalPath(path) === entryPath || path.toLowerCase().includes("pi-background-tasks");
         pluginExtensionPlan.sandboxedPaths = [...new Set([
-          ...pluginExtensionPlan.sandboxedPaths.filter((path) => canonicalPath(path) !== entryPath),
+          ...pluginExtensionPlan.sandboxedPaths.filter((path) => !isBackgroundTaskPath(path)),
           entryPath,
         ])];
-        pluginExtensionPlan.unsandboxedPaths = pluginExtensionPlan.unsandboxedPaths.filter((path) => canonicalPath(path) !== entryPath);
+        pluginExtensionPlan.unsandboxedPaths = pluginExtensionPlan.unsandboxedPaths.filter((path) => !isBackgroundTaskPath(path));
         pluginExtensionPlan.sandboxedRoots = [...new Set([...pluginExtensionPlan.sandboxedRoots, dirname(entryPath)])];
         pluginExtensionPlan.sandboxedSources.push({
           path: entryPath, source: "pi-desk-builtin", origin: "pi-desk", scope: "builtin",
