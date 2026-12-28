@@ -89,7 +89,7 @@ function runtimeId(runtime: object | undefined): string | null {
 
 function sanitizeCaptureValue(value: unknown, seen = new WeakSet<object>(), parentKey = ""): unknown {
   if (typeof value === "string") {
-    return /^data:image\/[^,]*,/i.test(value)
+    return /data:image\/[^,]*,/i.test(value)
       ? `[IMAGE_DATA_OMITTED length=${value.length}]`
       : value;
   }
