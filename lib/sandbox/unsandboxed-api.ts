@@ -7,7 +7,7 @@ import type {
   ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 
-const TOOL_NAME = "run_unsandboxed";
+const TOOL_NAME = "run_in_host";
 const MAX_BATCH_SIZE = 16;
 const SESSION_EXECUTION_TOOL_NAMES = new Set([
   "read", "write", "edit", "grep", "find", "ls", "bash", "run_in_host",
@@ -114,7 +114,7 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
       (pi as any).on?.("session_shutdown", () => state.dispose());
       const gateway: ToolDefinition = {
         name: TOOL_NAME,
-        label: "Run unsandboxed",
+        label: "Run in host",
         defaultActive: false,
         description: [
           "Invoke registered APIs in this Pi session's unsandboxed runtime.",
@@ -169,7 +169,7 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
           for (const api of runtimeTools) {
             if (!api || typeof api.name !== "string" || typeof api.execute !== "function") continue;
             if (activeNames && !activeNames.has(api.name)) continue;
-            if (api.name === TOOL_NAME || api.name === "run_in_host") continue;
+            if (api.name === TOOL_NAME) continue;
             // A plugin may intentionally replace a Pi coding tool (for example,
             // pi-fff replacing read/grep). Keep those plugin-owned APIs eligible;
             // exclude only the ordinary session tool definitions themselves.
@@ -203,15 +203,15 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
 
           const calls = Array.isArray(rawArgs.calls) ? rawArgs.calls as UnsandboxedCall[] : [];
           if (calls.length === 0) {
-            throw new Error("run_unsandboxed requires calls, or discover=true to inspect available APIs");
+            throw new Error("run_in_host requires calls, or discover=true to inspect available APIs");
           }
           if (calls.length > MAX_BATCH_SIZE) {
-            throw new Error(`run_unsandboxed accepts at most ${MAX_BATCH_SIZE} calls per invocation`);
+            throw new Error(`run_in_host accepts at most ${MAX_BATCH_SIZE} calls per invocation`);
           }
 
           const results: Array<{ tool: string; result?: unknown; error?: string; isError?: boolean }> = [];
           for (let index = 0; index < calls.length; index += 1) {
-            if (signal?.aborted) throw new Error("run_unsandboxed was cancelled");
+            if (signal?.aborted) throw new Error("run_in_host was cancelled");
             const call = calls[index];
             if (!call || typeof call.tool !== "string" || call.tool.length === 0) {
               results.push({ tool: String(call?.tool ?? ""), error: "invalid API name", isError: true });
