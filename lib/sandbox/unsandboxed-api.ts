@@ -265,7 +265,7 @@ export function withUnsandboxedApiRegistryBridge(
 
         const originalToolSet = extension.tools.set.bind(extension.tools);
         extension.tools.set = ((name: string, registered: any) => {
-          capture(registered, String(name));
+          capture(registered);
           if (!identity.gatewayOnly) originalToolSet(name, registered);
           return extension.tools;
         }) as typeof extension.tools.set;
