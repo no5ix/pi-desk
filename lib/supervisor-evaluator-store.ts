@@ -160,8 +160,8 @@ export function readSupervisorEvaluatorRecordsCached(
 }
 
 /**
- * `evaluatorSessionId -> workerSessionId`, the record file read from the worker's side.
- * One evaluator per worker, so the map is one entry per pair.
+ * `evaluatorSessionId -> workerSessionId` for legacy persistent evaluator sessions.
+ * New one-shot forks are paired from their own JSONL relation marker instead.
  */
 export function supervisorEvaluatorParentIndex(
   records: Iterable<SupervisorEvaluatorRecord> = readSupervisorEvaluatorRecordsCached().values(),
