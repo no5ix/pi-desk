@@ -49,9 +49,9 @@ updates use the existing executor RPC connection.
   worker-local event bus. The pi-fff-compatible editor adapter extracts and proxies its @ file
   autocomplete provider without moving editor rendering into the worker. Simple UI prompts, keyboard
   shortcuts, model generation through the trusted parent registry, and generic runtime API calls are
-  bridged. The worker-facing `run_in_host` tool delegates to the parent session's `run_in_host`
-  gateway; it can invoke only registered, active runtime APIs and never exposes worker-owned tools.
-  Model credentials never cross into the worker.
+  bridged. The agent uses the same parent-session `run_in_host` tool while its plugin tools execute
+  in the worker; the gateway can invoke only registered, active runtime APIs and never exposes
+  worker-owned tools. Model credentials never cross into the worker.
 - The worker runs with a scratch HOME and a minimal environment; the real PI_CODING_AGENT_DIR
   and user environment variables are not inherited. Plugins that require user-level agent
   configuration or environment variables should be configured in project scope where possible,
