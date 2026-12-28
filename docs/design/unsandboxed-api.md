@@ -54,11 +54,13 @@ supervisor watches. Its tool definitions (including `bg_run`, `bg_status`, `bg_l
 through `run_unsandboxed`; they are not standalone agent tools. A worker invokes them through the
 same generic runtime API bridge as any other explicitly registered parent API.
 
-The session-bound spawn adapter remains an internal execution-policy hook: it selects the owning
-session executor when Seatbelt is active and carries exact Sentinel approval when Sentinel is
-enabled. It is not a separate agent-facing host tool or an alternate API registry. With Sentinel
-disabled, commands that require review are still kept inside the session executor when that
-executor is active; they are not silently promoted to host execution.
+Child process creation is itself an owner-scoped internal API (`spawn_child`) in the same
+session registry. The Background Tasks package calls it through the registry's owner-scoped
+internal invocation method; it does not own a separate preflight callback or alternate spawn RPC.
+The API reviews the original command through the shared Sentinel command-authorization helper,
+then either uses the exact approved host boundary or launches through the owning session executor.
+With Sentinel disabled, commands that would otherwise require review remain inside the session
+executor when one is active; they are not silently promoted to host execution.
 
 ## Explicit non-goals
 
