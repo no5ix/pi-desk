@@ -49,7 +49,7 @@ import { getPiDeskConfigPath, isPiDeskSentinelEnabledSync } from "./pi-desk-conf
 import { resolveSessionPluginExtensionPaths } from "./sandbox/plugin-worker-plan.ts";
 import { createPluginWorkerProxyExtension } from "./sandbox/plugin-worker-extension.ts";
 import { createUnsandboxedApiExtension, createUnsandboxedApiRegistry, withUnsandboxedApiRegistryBridge } from "./sandbox/unsandboxed-api.ts";
- import {
+import {
   agentRunPhase,
   decideAgentRunStall,
   isAgentProgressEvent,
