@@ -5,13 +5,14 @@ import {
   readEffectiveSystemPromptSnapshotForBranch,
 } from "./effective-system-prompt.ts";
 import type { SessionEntry } from "./types";
+import { isThinkingLevel } from "./thinking-levels.ts";
 
 interface LiveWorkerLike {
   getExactSystemPromptOverride(): string | undefined;
   inner: {
     routedModel?: {
       model?: { provider: string; id: string };
-      thinkingLevel?: ThinkingLevel;
+      thinkingLevel?: string;
     };
     model?: { provider: string; id: string };
     agent: {
@@ -76,7 +77,8 @@ export function resolveEvaluatorWorkerInheritance(args: {
     : persistedWorkerModel;
 
   const storedWorkerThinkingLevel = workerBranch.findLast((entry) => entry.type === "thinking_level_change");
-  const thinkingLevel = worker?.inner.routedModel?.thinkingLevel
+  const liveRoutedThinkingLevel = worker?.inner.routedModel?.thinkingLevel;
+  const thinkingLevel = (isThinkingLevel(liveRoutedThinkingLevel) ? liveRoutedThinkingLevel : undefined)
     ?? worker?.inner.agent.state?.thinkingLevel
     ?? (storedWorkerThinkingLevel?.type === "thinking_level_change"
       ? storedWorkerThinkingLevel.thinkingLevel as ThinkingLevel
