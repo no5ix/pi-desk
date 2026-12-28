@@ -130,7 +130,7 @@ function sessionContext(ctx: any, pi?: ExtensionAPI): Record<string, unknown> {
   };
 }
 
-async function handleWorkerHostRequest(frame: any, ctx?: any, pi?: ExtensionAPI, onWorkerAction?: (action: any, ctx: any) => Promise<boolean> | boolean, runtimeApiBridgeToken?: string, signal?: AbortSignal): Promise<unknown> {
+async function handleWorkerHostRequest(frame: any, ctx?: any, pi?: ExtensionAPI, onWorkerAction?: (action: any, ctx: any) => Promise<boolean> | boolean, runtimeApiBridgeToken?: string, signal?: AbortSignal, caller?: { toolName: string; sourcePath?: string }): Promise<unknown> {
   const args = frame?.args ?? {};
   const opts = args.opts && typeof args.opts === "object" ? { ...args.opts, signal: ctx?.signal } : { signal: ctx?.signal };
   if (frame.method === "runtime.api.call") {
@@ -143,10 +143,23 @@ async function handleWorkerHostRequest(frame: any, ctx?: any, pi?: ExtensionAPI,
     if (!gateway || typeof gateway.execute !== "function") {
       throw new Error("the parent unsandboxed API gateway is not registered");
     }
+    const apiName = String(args.name ?? "");
+    const apiArguments = args.arguments && typeof args.arguments === "object" && !Array.isArray(args.arguments)
+      ? { ...args.arguments }
+      : {};
+    if (apiName === "ctx_execute") {
+      const isContextModeCaller = typeof caller?.sourcePath === "string"
+        && caller.sourcePath.toLowerCase().includes("context-mode")
+        && (caller.toolName === "ctx_execute" || caller.toolName === "ctx_batch");
+      if (!isContextModeCaller) {
+        throw new Error("ctx_execute is an internal Context Mode API and may only be called by its own worker tools");
+      }
+      apiArguments.bridgeToken = runtimeApiBridgeToken;
+    }
     const response = await gateway.execute(
-      "worker-runtime-api:" + String(args.name ?? "unknown"),
+      "worker-runtime-api:" + (apiName || "unknown"),
       {
-        calls: [{ tool: String(args.name ?? ""), arguments: { ...(args.arguments ?? {}), bridgeToken: runtimeApiBridgeToken } }],
+        calls: [{ tool: apiName, arguments: apiArguments }],
         includeRawResults: true,
         bridgeToken: runtimeApiBridgeToken,
       },
@@ -512,7 +525,7 @@ export function createPluginWorkerProxyExtension(options: {
           await ensureWorkerReady();
           const response = await options.registry.callPluginWorker(options.ownerSessionId, "plugins.call", {
             tool: tool.name, args: params, toolCallId, context: sessionContext(ctx, pi),
-          }, { onUpdate, onHostRequest: (request: any) => handleWorkerHostRequest(request, ctx, pi, handlePluginAction, options.runtimeApiBridgeToken, signal), ...(signal ? { signal } : {}) });
+          }, { onUpdate, onHostRequest: (request: any) => handleWorkerHostRequest(request, ctx, pi, handlePluginAction, options.runtimeApiBridgeToken, signal, { toolName: tool.name, sourcePath: workerSourcePath }), ...(signal ? { signal } : {}) });
           return unwrapWorkerEnvelope(response, pi, ctx);
         },
       };
