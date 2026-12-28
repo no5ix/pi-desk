@@ -60,8 +60,9 @@ updates use the existing executor RPC connection.
   in the worker; worker-originated API calls are restricted to explicitly worker-callable APIs
   (an API owner must set `__piDeskWorkerCallable: true` on its registered definition to opt in).
   Owner-internal APIs require a distinct internal authorization token, and the Context Mode process
-  API additionally checks the originating worker tool and extension path. Host bash/write/edit and
-  other gateway-only APIs are not implicitly granted to worker code. The gateway never exposes
+  API additionally checks the originating worker tool and extension path. Nested calls cannot
+  borrow another extension's runtime API authority. Host bash/write/edit and other gateway-only APIs
+  are not implicitly granted to worker code. The gateway never exposes
   worker-owned tools. Runtime API registrations are reconciled on ResourceLoader reload, so a
   removed or disabled runtime extension cannot leave a stale executable API behind. Model
   credentials never cross into the worker.
