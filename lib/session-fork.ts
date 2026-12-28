@@ -49,6 +49,15 @@ export async function readForkSourceTitle(sourcePath: string): Promise<string | 
 }
 
 /**
+ * Create a branch copy through the same SDK operation used by Branch in New Chat.
+ * Keeping this seam shared makes the normal branch, side-chat fork, and other
+ * branch-derived sessions use the same history-copy semantics.
+ */
+export function createBranchedSessionFromManager(manager: SessionManager, leafId: string): string | null {
+  return manager.createBranchedSession(leafId);
+}
+
+/**
  * Copies the branch that ends at the leaf into a new session file beside the
  * source (same directory and cwd, header `parentSession` = the source) and
  * names the copy after `sourceTitle` (readForkSourceTitle(); without one, or
@@ -153,7 +162,7 @@ function copySessionBranch(
   const name = nameFor(manager);
   const sourceSessionId = manager.getSessionId();
   const toolSelection = readSessionToolSelection(manager.getEntries() as unknown as SessionEntry[]);
-  const path = manager.createBranchedSession(leafId);
+  const path = createBranchedSessionFromManager(manager, leafId);
   // Appended to the copy's file; a shell-only copy keeps it in memory until
   // it is written below.
   if (name) manager.appendSessionInfo(name);
