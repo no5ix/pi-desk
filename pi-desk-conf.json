@@ -200,7 +200,7 @@
   },
   "plugins": {
     "sandboxed": {
-      "[\"package\",\"global\",\"npm:pi-web-access\"]": true,
+      "[\"package\",\"global\",\"npm:pi-web-access\"]": false,
       "[\"package\",\"global\",\"https://github.com/trotsky1997/pi-lsp-extension\"]": true,
       "[\"package\",\"global\",\"npm:context-mode\"]": true,
       "[\"package\",\"global\",\"npm:@ff-labs/pi-fff\"]": true,
