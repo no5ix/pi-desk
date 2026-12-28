@@ -72,6 +72,7 @@ import { markSupervisorEvaluatorPolicyInitialized, readSupervisorEvaluatorRecord
 import { extractSystemPromptFromEntries, readEffectiveSystemPromptSnapshot, readEffectiveSystemPromptSnapshotByReference, writeEffectiveSystemPromptSnapshot } from "./effective-system-prompt.ts";
 import { resolveEvaluatorWorkerInheritance } from "./evaluator-inheritance.ts";
 import { createProviderRequestCaptureExtension, installProviderRequestCapture, type ProviderRequestCaptureMetadata, type ProviderRequestSessionRole } from "./provider-request-capture.ts";
+import { createPromptSectionOrderExtension } from "./system-prompt-section-order.ts";
 import { readSentinelRecord, readSentinelRecords, writeSentinelRecord } from "./sentinel-store.ts";
 import { resolveSentinelTimeoutMs, runSentinelDecisionTurn } from "./sentinel-decision.mjs";
 import { hasSuccessfulSessionHistoryRead } from "./session-history-tool-validation.mjs";
@@ -7692,6 +7693,7 @@ export async function startRpcSession(
                 : []),
               ...((isSupervisorEvaluator || isSideChat) && exactSystemPromptOverride !== undefined ? [exactSystemPromptExtension] : []),
               createProviderRequestCaptureExtension(providerCaptureMetadata),
+              createPromptSectionOrderExtension(),
             ],
             extensionsOverride: (base: LoadExtensionsResult) =>
               withUnsandboxedApiRegistryBridge(
