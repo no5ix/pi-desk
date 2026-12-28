@@ -242,7 +242,7 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
             // Host bash/write/edit retain the matching ordinary capability gate.
             if (SESSION_EXECUTION_TOOL_NAMES.has(api.name) && activeNames && !activeNames.has(api.name)) continue;
             // Internal APIs (for example Context Mode's process bridge) are only
-            // visible when the caller proves it holds this session's bridge token.
+            // visible when the caller presents the separate internal API credential.
             if ((api as any).__piDeskInternalApi === true && rawArgs.internalApiToken !== state.getBridgeToken()) continue;
             if (available.has(api.name)) {
               throw new Error(`duplicate unsandboxed API registration: ${api.name}`);
