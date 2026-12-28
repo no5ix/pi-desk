@@ -249,8 +249,8 @@ const EVALUATOR_ROW_NAME_PREFIXES = ["Evaluator", "Supervisor evaluator"] as con
 /** The worker named by a persisted evaluator-fork marker or a legacy inspection brief. */
 export function parseEvaluatorBriefWorkerId(text: string): string | null {
   if (!text) return null;
-  // One-shot evaluator forks carry an explicit relation entry immediately after the
-  // session header. It is part of the branch file, not the worker's first user message.
+  // One-shot evaluator forks carry a hidden relation entry at the end of the inherited
+  // branch (and again after the verdict); legacy sessions carry the old brief in a message.
   for (const line of text.split("\n")) {
     try {
       const entry = JSON.parse(line) as { customType?: unknown; data?: { parentSessionId?: unknown } };
@@ -260,7 +260,7 @@ export function parseEvaluatorBriefWorkerId(text: string): string | null {
         return entry.data.parentSessionId.trim();
       }
     } catch {
-      // The bounded head also contains the session header and ordinary transcript lines.
+      // Bounded head/tail windows also contain ordinary transcript lines.
     }
   }
   if (!EVALUATOR_BRIEF_INTRO.test(text)) return null;
@@ -295,14 +295,18 @@ function evaluatorParentMemo(): Map<string, string | null> {
 export function deriveEvaluatorParents(
   sessions: readonly { id: string; relation?: unknown; name?: string; path?: string; firstMessage?: string }[],
   knownParents: ReadonlyMap<string, string>,
-  options: { readHead: (path: string) => string | null; memo: Map<string, string | null>; maxMemo?: number },
+  options: {
+    readHead: (path: string) => string | null;
+    readTail?: (path: string) => string | null;
+    memo: Map<string, string | null>;
+    maxMemo?: number;
+  },
 ): Map<string, string> {
   const derived = new Map<string, string>();
   const maxMemo = options.maxMemo ?? 5000;
-  // The memo is keyed by evaluator id and its entries never expire (the brief is the session's
-  // first entry), so the bound is a clear, not an eviction: a machine with more evaluated
-  // conversations than the bound re-reads heads once per process, which is the same cost as a
-  // first poll.
+  // The memo is keyed by evaluator id and its entries never expire, so the bound is
+  // a clear, not an eviction: a machine with more evaluated conversations than the bound
+  // re-reads one bounded transcript window once per process, which is the same cost as a first poll.
   if (options.memo.size > maxMemo) options.memo.clear();
   for (const session of sessions) {
     if (session.relation) continue;
@@ -342,11 +346,10 @@ export function deriveEvaluatorParentsForList(
  * Give every evaluator session its `evaluator` relation, so the sidebar folds the judge under the
  * worker it inspects instead of painting a second top-level row beside it.
  *
- * The pair lives in `<agentDir>/pi-desk/supervisor-evaluators.json` (`lib/supervisor-evaluator-store.ts`),
- * not in the evaluator's own JSONL: pi names that file and writes no parent header, so the record is
- * the place that knows which conversation a judge belongs to — and for the pairs that predate the
- * record, `deriveEvaluatorParentsForList` recovers the same fact from the inspection brief in the
- * evaluator's own first message, and the caller hands both maps here. The record is attached, never
+ * Legacy evaluator pairs still come from the durable record; one-shot forks carry their
+ * parent marker in the session JSONL and `deriveEvaluatorParentsForList` recovers it with a
+ * bounded tail read. Older persistent evaluator transcripts fall back to their first-message
+ * brief. The caller hands all derived pairs here. The record is attached, never
  * copied into the row: a worker whose row is not in this list leaves the evaluator a row of its own,
  * and `lib/sidebar-session-nodes.ts` resolves a missing ancestor by walking the chain.
  *
