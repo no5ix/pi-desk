@@ -286,10 +286,10 @@ function resultText(value: unknown): { content: Array<{ type: "text"; text: stri
  * here belongs to one AgentSession and its getAllTools() view is never shared with
  * another session.
  *
- * Runtime plugin tools are reconciled from the live Pi registry into a dedicated
- * session owner on each request. Session-worker proxies carry a private
- * execution-location marker and are never eligible. Built-in host APIs are passed
- * separately so ordinary session tools cannot be mistaken for host counterparts.
+ * Host plugin tools are captured at registration time in a dedicated session
+ * owner. Session-worker proxies carry a private execution-location marker and
+ * are never eligible. Host plugin copies are gateway-only; the worker copy owns
+ * the direct tool name, while built-in host APIs are registered separately.
  */
 export function createUnsandboxedApiExtension(state: UnsandboxedApiState): InlineExtension {
   return {
