@@ -10,6 +10,7 @@ import {
   type SimpleStreamOptions,
 } from "@earendil-works/pi-ai";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
+import { registerAuxiliarySystemPrompt } from "./provider-request-capture.ts";
 
 const TITLE_TIMEOUT_MS = 90_000;
 const TITLE_MAX_TOKENS = 256;
@@ -34,6 +35,11 @@ const TRANSCRIPT_HEAD_CHARS = Math.round(TRANSCRIPT_CHARS * 0.4);
 
 const TITLE_SYSTEM_PROMPT =
   "You name chat sessions from a transcript. Reply with the title only.";
+
+// Naming is an auxiliary completion riding the session agent's stream function: declare it
+// so provider request capture skips it and the session's effective prompt snapshot keeps the
+// agent's real prompt after every auto-title.
+registerAuxiliarySystemPrompt(TITLE_SYSTEM_PROMPT);
 
 const ELISION = "[…]";
 const IMAGE_PLACEHOLDER = "[image]";

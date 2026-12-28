@@ -66,6 +66,25 @@ const INSTALLATION_MARK = Symbol.for("pi-desk.provider-request-capture-installed
 const METADATA_MARK = Symbol.for("pi-desk.provider-request-capture-metadata");
 const runtimeIds = new WeakMap<object, string>();
 
+/**
+ * One-shot auxiliary completions (the automatic session title) reuse the session agent's
+ * stream function for transport and auth plumbing, so their requests reach this capture
+ * like the agent loop's. They are not the session's provider requests: their prompts must
+ * never be recorded, and above all never persisted into the effective-prompt store that
+ * Side Chat pinning and Evaluator inheritance read as "the prompt this session shows its
+ * provider". Modules declare their prompts here; capture then recognises them at every stage.
+ */
+const auxiliarySystemPrompts = new Set<string>();
+
+/** Declare a one-shot completion's system prompt as auxiliary: capture skips it at every stage. */
+export function registerAuxiliarySystemPrompt(systemPrompt: string): void {
+  if (systemPrompt.trim()) auxiliarySystemPrompts.add(systemPrompt);
+}
+
+export function isAuxiliarySystemPrompt(systemPrompt: string): boolean {
+  return auxiliarySystemPrompts.has(systemPrompt);
+}
+
 /** Capture is opt-in because prompts and conversation history can contain private user data. */
 export function isProviderRequestCaptureEnabled(): boolean {
   return process.env.PI_DESK_CAPTURE_PROVIDER_REQUESTS === "1";
@@ -238,6 +257,25 @@ function payloadSystemPrompt(payload: Record<string, unknown>, fallback: string)
   return fallback;
 }
 
+function isAuxiliaryRequestContext(context: ProviderRequestContext): boolean {
+  if (auxiliarySystemPrompts.size === 0) return false;
+  try {
+    return isAuxiliarySystemPrompt(getCurrentSystemPrompt(context.messages as never));
+  } catch {
+    // Capture stays out of the request path; a context it cannot read is not an auxiliary one.
+    return false;
+  }
+}
+
+function isAuxiliaryProviderPayload(payload: unknown, getSystemPrompt: () => string): boolean {
+  if (auxiliarySystemPrompts.size === 0) return false;
+  try {
+    return isAuxiliarySystemPrompt(payloadSystemPrompt(payloadRecord(payload), getSystemPrompt()));
+  } catch {
+    return false;
+  }
+}
+
 function payloadToolNames(payload: Record<string, unknown>): string[] {
   const names = new Set<string>();
   for (const key of ["tools", "functions"]) {
@@ -325,6 +363,7 @@ function handleProviderRequestCapture(
 ): void {
   const state = captureState(metadata);
   const resolvedModel = model ?? state.currentModel;
+  if (isAuxiliaryProviderPayload(payload, getSystemPrompt)) return;
   if (!resolvedModel) {
     try {
       const fallbackPrompt = payloadSystemPrompt(payloadRecord(payload), getSystemPrompt());
@@ -427,6 +466,7 @@ export function wrapProviderRequestStreamFunction(
   metadata: ProviderRequestCaptureMetadata,
 ): StreamFn {
   return (model, context, options) => {
+    if (isAuxiliaryRequestContext(context)) return original(model, context, options);
     const state = captureState(metadata);
     state.requestIndex += 1;
     state.payloadIndex = 0;
