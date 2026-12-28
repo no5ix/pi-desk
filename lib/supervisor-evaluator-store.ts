@@ -299,7 +299,7 @@ function evaluatorParentMemo(): Map<string, EvaluatorParentMemoEntry> {
  * contract); the memo keeps it off the disk for every later poll.
  */
 export function deriveEvaluatorParents(
-  sessions: readonly { id: string; relation?: unknown; name?: string; path?: string; firstMessage?: string }[],
+  sessions: readonly { id: string; relation?: unknown; name?: string; path?: string; firstMessage?: string; parentSessionId?: string }[],
   knownParents: ReadonlyMap<string, string>,
   options: {
     readHead: (path: string) => string | null;
@@ -318,7 +318,12 @@ export function deriveEvaluatorParents(
     if (session.relation) continue;
     if (knownParents.has(session.id)) continue;
     const name = session.name;
-    if (!name || !EVALUATOR_ROW_NAME_PREFIXES.some((prefix) => name.startsWith(prefix))) continue;
+    const evaluatorNamed = Boolean(name && EVALUATOR_ROW_NAME_PREFIXES.some((prefix) => name.startsWith(prefix)));
+    // Summary rows defer session_info names, but their parentSession header is already resolved.
+    // Probe only those unnamed child sessions for the one-shot marker; ordinary named rows never
+    // pay a tail read unless they use the evaluator's title prefix.
+    const unnamedChild = !name && typeof session.parentSessionId === "string";
+    if (!evaluatorNamed && !unnamedChild) continue;
     const cached = options.memo.get(session.id);
     if (cached && (cached.workerId !== null || Date.now() - cached.checkedAt < EVALUATOR_PARENT_NEGATIVE_CACHE_MS)) {
       if (cached.workerId && cached.workerId !== session.id) derived.set(session.id, cached.workerId);
@@ -330,8 +335,11 @@ export function deriveEvaluatorParents(
     if (!workerId && session.path) {
       workerId = parseEvaluatorBriefWorkerId((options.readTail ?? readFileTailSync)(session.path) ?? "");
     }
-    // Legacy persistent evaluators put the worker id in their first user message.
-    if (!workerId && session.path) workerId = parseEvaluatorBriefWorkerId(options.readHead(session.path) ?? "");
+    // Legacy persistent evaluators put the worker id in their first user message. Only
+    // evaluator-named rows need this head fallback; unnamed summary child rows use tail markers.
+    if (!workerId && evaluatorNamed && session.path) {
+      workerId = parseEvaluatorBriefWorkerId(options.readHead(session.path) ?? "");
+    }
     if (workerId === session.id) workerId = null;
     options.memo.set(session.id, { workerId, checkedAt: Date.now() });
     if (workerId) derived.set(session.id, workerId);
@@ -341,7 +349,7 @@ export function deriveEvaluatorParents(
 
 /** The route's shape: memoised derivation with bounded head/tail reads. */
 export function deriveEvaluatorParentsForList(
-  sessions: readonly { id: string; relation?: unknown; name?: string; path?: string; firstMessage?: string }[],
+  sessions: readonly { id: string; relation?: unknown; name?: string; path?: string; firstMessage?: string; parentSessionId?: string }[],
   knownParents: ReadonlyMap<string, string>,
   readHead: (path: string) => string | null = readFileHeadSync,
 ): Map<string, string> {
