@@ -24350,10 +24350,16 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
   color: var(--text);
 }
 
-/* The checked-out branch, synced with its remote: the one chip allowed the
-   #CDC12D border. */
-.git-ref-chip.is-synced.is-current {
+/* The checked-out branch wears the #CDC12D border everywhere it stands: its
+   local chip (paired with its remote: solid; unpushed: the dotted square of
+   git-ref-branch) and its remote-tracking chips. No other chip is allowed
+   the colour. */
+.git-ref-chip.is-current.git-ref-branch {
   border-color: var(--git-ref-synced);
+}
+
+.git-ref-chip.is-current.git-ref-remote {
+  border: 2px solid var(--git-ref-synced);
 }
 
 /* The checked-out branch's chip: bolder ink and a 2px border, so the reader sees

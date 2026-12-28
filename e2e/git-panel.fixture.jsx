@@ -70,13 +70,7 @@ const COMMITS = [
     commitDate: "2026-11-20T10:00:00+01:00",
     subject: "merge the panel branch",
     body: "",
-    refs: [
-      { type: "HEAD", name: "HEAD" },
-      { type: "branch", name: MAIN },
-      // The current branch stands at its remote too: the pair is one chip, and
-      // it is the only chip in the log allowed the #CDC12D border.
-      { type: "remote-branch", name: `${REMOTE}/${MAIN}` },
-    ],
+    refs: [{ type: "HEAD", name: "HEAD" }, { type: "branch", name: MAIN }],
   },
   {
     hash: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",

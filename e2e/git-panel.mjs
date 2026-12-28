@@ -243,14 +243,21 @@ async function panel(label, { width, height, touch, theme = "light" }) {
   assert.ok(!/Pick a file to read its diff/.test(panelText), `${label}: the empty diff area says nothing`);
 
   // ─── a branch and its remote, at the same checkpoint, are one chip ───
-  // The asked-for #CDC12D border is the current branch chip alone: a synced
-  // pair on another branch is solid, not yellow.
-  const currentSynced = page.locator("#git-panel .git-ref-chip.is-synced.is-current");
-  assert.equal(await currentSynced.count(), 1, `${label}: the current branch pair is one chip`);
-  assert.equal((await currentSynced.first().innerText()).trim(), "origin & fix/flat-chat-blocks",
-    `${label}: the chip says origin & the branch`);
-  const currentBorder = await currentSynced.first().evaluate((el) => getComputedStyle(el).borderTopColor);
+  // The asked-for #CDC12D border is the checked-out branch alone: its local
+  // chip (here unpushed: the dotted square, yellow), and its remote-tracking
+  // chips (yellow). A synced pair on another branch is solid, not yellow.
+  const currentChip = page.locator("#git-panel .git-ref-chip.is-current.git-ref-branch");
+  assert.equal(await currentChip.count(), 1, `${label}: one chip carries the checked-out branch`);
+  assert.equal((await currentChip.first().innerText()).trim(), "fix/flat-chat-blocks",
+    `${label}: the current branch chip carries the branch name`);
+  const currentBorder = await currentChip.first().evaluate((el) => getComputedStyle(el).borderTopColor);
   assert.equal(currentBorder, "rgb(205, 193, 45)", `${label}: the current branch chip wears the asked-for colour (${currentBorder})`);
+  const currentRemote = page.locator("#git-panel .git-ref-chip.is-current.git-ref-remote");
+  assert.equal(await currentRemote.count(), 1, `${label}: one chip carries the current branch's remote`);
+  assert.equal((await currentRemote.first().innerText()).trim(), "origin/fix/flat-chat-blocks",
+    `${label}: the remote chip carries the remote-tracking name`);
+  const currentRemoteBorder = await currentRemote.first().evaluate((el) => getComputedStyle(el).borderTopColor);
+  assert.equal(currentRemoteBorder, "rgb(205, 193, 45)", `${label}: the current branch's remote chip wears the asked-for colour (${currentRemoteBorder})`);
   const syncedRow = page.locator("#git-panel .git-log-row:has(.git-ref-chip.is-synced:not(.is-current))").first();
   assert.equal(await syncedRow.locator(".git-ref-chip").count(), 2,
     `${label}: the branch and its remote are one chip, not two (${await syncedRow.locator(".git-ref-chip").count()} chips on that row)`);
