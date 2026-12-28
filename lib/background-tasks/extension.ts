@@ -281,7 +281,7 @@ export function createSessionBackgroundTasksExtension(
       // Process creation is a normal owner-scoped runtime API. The task package
       // knows only that it can request a child process; Sentinel and Seatbelt
       // policy remain in this session-owned host API.
-      const spawnApi: ToolDefinition = {
+      const spawnApi = {
         name: BACKGROUND_TASK_SPAWN_API,
         __piDeskInternalApi: true,
         label: "Background task child process",
@@ -322,7 +322,7 @@ export function createSessionBackgroundTasksExtension(
           const capability = await resolveSessionTaskSpawnCapability(ownerSessionId);
           return sandboxTaskChildSpawn(command, args, { ...spawnOptions, sessionCapability: capability });
         },
-      };
+      } as any as ToolDefinition;
       apiRegistry.registerOwner(BACKGROUND_TASK_SPAWN_OWNER, [spawnApi]);
       pi.on("session_shutdown", () => apiRegistry.unregisterOwner(BACKGROUND_TASK_SPAWN_OWNER));
 
@@ -351,7 +351,7 @@ export function createSessionBackgroundTasksExtension(
         return child;
       };
       try {
-        await loaded.default(scopedPi, { spawn });
+        await loaded.default(scopedPi, { spawn: spawn as any });
         if (definitions.length > 0) apiRegistry.registerOwner("pi-background-tasks", definitions);
       } catch (error) {
         apiRegistry.unregisterOwner(BACKGROUND_TASK_SPAWN_OWNER);
