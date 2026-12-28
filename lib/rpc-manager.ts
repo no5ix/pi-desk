@@ -49,6 +49,7 @@ import { resolveSessionPluginExtensionPaths } from "./sandbox/plugin-worker-plan
 import { resolveContextModeExtension } from "./context-mode/extension";
 import { runContextModeProcess } from "./context-mode/process.mjs";
 import { createPluginWorkerProxyExtension } from "./sandbox/plugin-worker-extension.ts";
+import { createUnsandboxedApiExtension } from "./sandbox/unsandboxed-api.ts";
 import {
   agentRunPhase,
   decideAgentRunStall,
@@ -199,7 +200,7 @@ import { attachBackgroundTasksBridge, getBackgroundTasksBridge, readBackgroundTa
 import { runWokeByBackgroundTask } from "./background-tasks/completion-gate";
 import { readPermissionSettings, SANDBOX_MODE_STRICT, canonicalPath } from "./sandbox/core.mjs";
 import { getSessionExecutorRegistry, sessionSandboxActive } from "./sandbox/session-executor-registry.mjs";
-import { createHostCapabilityToolDefinitions, createRelayBashOperations, createSessionSandboxToolDefinitions, SESSION_SANDBOX_TOOL_NAMES, type SessionSandboxToolName } from "./sandbox/session-tools";
+import { createUnsandboxedBuiltinApiDefinitions, createRelayBashOperations, createSessionSandboxToolDefinitions, SESSION_SANDBOX_TOOL_NAMES, type SessionSandboxToolName } from "./sandbox/session-tools";
 
 // ============================================================================
 // Types
@@ -7482,6 +7483,10 @@ export async function startRpcSession(
     const backgroundTasksOptions = backgroundTasksPlan.loadPath
       ? backgroundTasksLoaderOptions({ ...backgroundTasksSource, entryPath: backgroundTasksPlan.loadPath })
       : {};
+    // Shared by the session extension and the host-capability setup below. The
+    // gateway factory is loaded with the resource loader; built-in host APIs are
+    // attached once their session executor and policy are known.
+    const unsandboxedApiState: { current: any[] } = { current: [] };
     const services = await (async () => {
       try {
         return await createAgentSessionServices({
@@ -7578,6 +7583,7 @@ export async function startRpcSession(
               ? { additionalExtensionPaths: [...pluginExtensionPlan.unsandboxedPaths, ...builtinExtensionPaths] }
               : {}),
             extensionFactories: [
+              createUnsandboxedApiExtension(unsandboxedApiState),
               llamaCppExtension,
               ...(builtins?.extensions ?? sideBuiltins),
               createReadOnlyMcpPolicyExtension(),
@@ -7732,13 +7738,14 @@ export async function startRpcSession(
     // executor (custom tools registered under the built-in names REPLACE the
     // built-ins in pi's registry; the tool allow-list, presets, and the chat and
     // evaluator rules keep deciding which are active).
-    const hostCapabilityTools = sessionSandbox && !sentinelEnabled && !subagentResources && !isSupervisorEvaluator && !isSentinel && !chatOnly
-      ? createHostCapabilityToolDefinitions({
+    const hostCapabilityTools = sessionSandbox && !sentinelEnabled && !subagentResources && !isSupervisorEvaluator && !isSentinel && !chatOnly && !chatWorkspace
+      ? createUnsandboxedBuiltinApiDefinitions({
           ownerSessionId: sessionSandbox.ownerSessionId,
           cwd: sessionCwd,
           bashOptions: { commandPrefix: settingsManager.getShellCommandPrefix(), shellPath: settingsManager.getShellPath() },
         })
       : [];
+    unsandboxedApiState.current = hostCapabilityTools;
     const sandboxCustomTools = sessionSandbox
       ? createSessionSandboxToolDefinitions({
           ownerSessionId: sessionSandbox.ownerSessionId,
@@ -7778,7 +7785,6 @@ export async function startRpcSession(
       : undefined;
     const customTools = [
       ...(sandboxCustomTools ?? []),
-      ...hostCapabilityTools,
       ...(sessionHistoryTool ? [sessionHistoryTool] : []),
     ];
     const { session: inner } = await createAgentSessionFromServices({
@@ -7822,14 +7828,12 @@ export async function startRpcSession(
         && inner.getAllTools().some((tool) => tool.name === CODEMODE_TOOL)
         ? [CODEMODE_TOOL]
         : [];
-      const hostCapabilityNames = hostCapabilityTools
-        .filter((tool) => tool.name === "host_bash" ? activeToolNames.includes("bash")
-          : tool.name === "host_write" ? activeToolNames.includes("write")
-            : tool.name === "host_edit" ? activeToolNames.includes("edit") : false)
-        .map((tool) => tool.name);
+      const unsandboxedGatewayAvailable = !subagentResources && !isSupervisorEvaluator && !isSentinel && !chatOnly && !chatWorkspace
+        && (hostCapabilityTools.length > 0 || pluginExtensionPlan.unsandboxedPaths.length > 0);
+      const unsandboxedGatewayNames = unsandboxedGatewayAvailable ? ["run_unsandboxed"] : [];
       inner.setActiveToolsByName(chatRestricted
         ? restrictToChatTools(inner, [...activeToolNames, ...sideCodemode], chatFolder)
-        : [...activeToolNames, ...hostCapabilityNames, ...sideCodemode]);
+        : [...activeToolNames, ...unsandboxedGatewayNames, ...sideCodemode]);
     }
 
     skillsBinding?.setActiveToolsGetter(() => inner.getActiveToolNames());
