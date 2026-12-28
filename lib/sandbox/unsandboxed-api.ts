@@ -273,7 +273,7 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
           // not needed for ordinary agent calls.
           includeRawResults: Type.Optional(Type.Boolean({ description: "Internal worker-bridge flag. Do not set in ordinary agent calls." })),
           bridgeToken: Type.Optional(Type.String({ minLength: 1, description: "Opaque credential for returning raw worker-bridge results. Never set manually." })),
-          internalApiToken: Type.Optional(Type.String({ minLength: 1, description: "Separate credential for explicitly authorized internal APIs. Never set manually." })),
+          internalApiToken: Type.Optional(Type.String({ minLength: 1, description: "Authorization credential for explicitly authorized internal APIs. Never set manually." })),
         }, { additionalProperties: false }) as any,
         execute: async (
           toolCallId: string,
