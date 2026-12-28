@@ -13,6 +13,7 @@ export function createContextModeHostApiDefinition(options: {
 }): ToolDefinition {
   return {
     name: "ctx_execute",
+    __piDeskInternalApi: true,
     label: "Context Mode host process",
     description: "Execute a Context Mode process through the owning session's process boundary. Intended for the Context Mode worker bridge; use the normal ctx_execute tool for agent requests.",
     parameters: Type.Object({
