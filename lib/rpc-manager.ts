@@ -5473,7 +5473,7 @@ const SUBAGENT_CONTROLLER = createSubagentController({
   resolveSessionPath,
   invalidateSessionList: invalidateSessionListCache,
   isBuiltInSubagentsEnabled,
-  ...(isPiDeskSentinelEnabledSync() ? { requestSentinelApproval: (ownerSessionId: string, request: any) => requestSentinelPermission(ownerSessionId, request) } : {}),
+  ...(isPiDeskSentinelEnabledSync() ? { requestSentinelApproval: (ownerSessionId: string, request: SentinelApprovalRequest) => requestSentinelPermission(ownerSessionId, request) } : {}),
 });
 
 export function getSubagentRun(sessionId: string) {
@@ -6330,6 +6330,9 @@ function attachSentinelCleanup(worker: AgentSessionWrapper, workerSessionId: str
   });
 }
 
+/** The approval request the sentinel gate answers; the callback seams below name it instead of `any`. */
+type SentinelApprovalRequest = Parameters<typeof requestSentinelPermission>[1];
+
 async function requestSentinelPermission(
   workerSessionId: string,
   request: {
@@ -7177,7 +7180,7 @@ export async function startRpcSession(
         operations: (shellPath: string | undefined) => createRelayBashOperations({
           ownerSessionId: sessionSandbox.ownerSessionId,
           cwd: sessionCwd,
-          ...(sentinelEnabled ? { requestSentinelApproval: (request: any) => requestSentinelPermission(sessionSandbox.ownerSessionId, request) } : {}),
+          ...(sentinelEnabled ? { requestSentinelApproval: (request: SentinelApprovalRequest) => requestSentinelPermission(sessionSandbox.ownerSessionId, request) } : {}),
           bashOptions: { shellPath },
         }),
       }
@@ -7746,7 +7749,7 @@ export async function startRpcSession(
           cwd: sessionCwd,
           bashOptions: { commandPrefix: settingsManager.getShellCommandPrefix(), shellPath: settingsManager.getShellPath() },
           ...(sentinelEnabled
-            ? { requestSentinelApproval: (request: any) => requestSentinelPermission(sessionSandbox.ownerSessionId, request) }
+            ? { requestSentinelApproval: (request: SentinelApprovalRequest) => requestSentinelPermission(sessionSandbox.ownerSessionId, request) }
             : {}),
         })
       : [];
@@ -7756,7 +7759,7 @@ export async function startRpcSession(
           cwd: sessionCwd,
           internalApiToken,
           ...(sentinelEnabled
-            ? { requestSentinelApproval: (request: any) => requestSentinelPermission(pluginWorkerSessionId!, request) }
+            ? { requestSentinelApproval: (request: SentinelApprovalRequest) => requestSentinelPermission(pluginWorkerSessionId!, request) }
             : {}),
         })]
       : [];
@@ -7766,7 +7769,7 @@ export async function startRpcSession(
       ? createSessionSandboxToolDefinitions({
           ownerSessionId: sessionSandbox.ownerSessionId,
           cwd: sessionCwd,
-          ...(sentinelEnabled ? { requestSentinelApproval: (request: any) => requestSentinelPermission(sessionSandbox.ownerSessionId, request) } : {}),
+          ...(sentinelEnabled ? { requestSentinelApproval: (request: SentinelApprovalRequest) => requestSentinelPermission(sessionSandbox.ownerSessionId, request) } : {}),
           names: isSentinel
             ? SENTINEL_TOOL_NAMES
             : isSupervisorEvaluator
