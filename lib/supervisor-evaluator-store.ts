@@ -319,7 +319,9 @@ export function deriveEvaluatorParents(
     // Summary rows defer session_info names, but their parentSession header is already resolved.
     // Probe only those unnamed child sessions for the one-shot marker; ordinary named rows never
     // pay a tail read unless they use the evaluator's title prefix.
-    const unnamedChild = !name && typeof session.parentSessionId === "string";
+    const unnamedChild = !name && (
+      typeof session.parentSessionId === "string" || relationKind === "fork"
+    );
     if (!evaluatorNamed && !unnamedChild) continue;
     const cached = options.memo.get(session.id);
     if (cached && (cached.workerId !== null || Date.now() - cached.checkedAt < EVALUATOR_PARENT_NEGATIVE_CACHE_MS)) {
