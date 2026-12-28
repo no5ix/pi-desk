@@ -135,10 +135,20 @@ export function buildSessionTree(sessions: SessionInfo[]): SessionTreeNode[] {
     }
   }
 
-  // Sort each level by modified desc
+  // Sort each level by modified desc. Evaluator siblings are the exception: their transcript
+  // timestamps change when they answer, but the sidebar keeps them in the order they were created.
   const sort = (nodes: SessionTreeNode[]) => {
     nodes.sort((a, b) => b.session.modified.localeCompare(a.session.modified));
-    nodes.forEach((n) => sort(n.children));
+    const evaluators = nodes
+      .filter((node) => node.session.relation?.kind === "evaluator")
+      .sort((a, b) => a.session.created.localeCompare(b.session.created) || a.session.id.localeCompare(b.session.id));
+    let evaluatorIndex = 0;
+    for (let index = 0; index < nodes.length; index += 1) {
+      if (nodes[index].session.relation?.kind === "evaluator") {
+        nodes[index] = evaluators[evaluatorIndex++];
+      }
+    }
+    nodes.forEach((node) => sort(node.children));
   };
   sort(roots);
   return roots;
