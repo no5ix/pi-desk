@@ -341,11 +341,50 @@ export function createSessionSandboxToolDefinitions(deps: SessionSandboxToolDeps
 }
 
 /** Built-in unsandboxed APIs. These are invoked only through run_unsandboxed. */
-export function createUnsandboxedBuiltinApiDefinitions(deps: { ownerSessionId: string; cwd: string; bashOptions?: { commandPrefix?: string; shellPath?: string } }): ToolDefinition[] {
+export function createUnsandboxedBuiltinApiDefinitions(deps: {
+  ownerSessionId: string;
+  cwd: string;
+  bashOptions?: { commandPrefix?: string; shellPath?: string };
+  requestSentinelApproval?: (request: {
+    command: string;
+    cwd: string;
+    env?: NodeJS.ProcessEnv;
+    analysis: { complete: boolean; reasons: string[]; paths: string[] };
+    signal?: AbortSignal;
+    operation?: { kind: "file.write"; path: string; content: string } | { kind: "file.edit"; path: string; edits: unknown[] };
+    executionBoundary?: "unsandboxed-approved" | "host-approved-file-operation";
+  }) => Promise<{ decision: "approve" | "deny"; reason?: string; requestId: string }>;
+}): ToolDefinition[] {
+  const hostOperations = createProjectCommandBashOperations({ shellPath: deps.bashOptions?.shellPath });
+  const guardedHostOperations: BashOperations = deps.requestSentinelApproval
+    ? {
+        ...hostOperations,
+        async exec(command, cwd, executionOptions) {
+          const registry = getSessionExecutorRegistry();
+          if (!registry.getSession(deps.ownerSessionId)) {
+            throw new Error("the owning session is unavailable; refusing host command execution");
+          }
+          const review = await authorizeSentinelCommand({
+            command,
+            cwd,
+            env: executionOptions.env,
+            signal: executionOptions.signal,
+            workspaceRoots: registry.getSessionWritableRoots(deps.ownerSessionId),
+            requestSentinelApproval: deps.requestSentinelApproval,
+            executionBoundary: "unsandboxed-approved",
+          });
+          if (review.cancelled) throw new Error("Sentinel host-command review was cancelled");
+          if (registry.getSession(deps.ownerSessionId) === undefined) {
+            throw new Error("the owning session exited during Sentinel review; refusing host command execution");
+          }
+          return hostOperations.exec(command, cwd, executionOptions);
+        },
+      }
+    : hostOperations;
   const hostBash = createBashToolDefinition(deps.cwd, {
     commandPrefix: deps.bashOptions?.commandPrefix,
     shellPath: deps.bashOptions?.shellPath,
-    operations: createProjectCommandBashOperations({ shellPath: deps.bashOptions?.shellPath }),
+    operations: guardedHostOperations,
   });
   const hostWrite = createWriteToolDefinition(deps.cwd) as unknown as ToolDefinition;
   const hostEdit = createEditToolDefinition(deps.cwd) as unknown as ToolDefinition;
@@ -369,6 +408,45 @@ export function createUnsandboxedBuiltinApiDefinitions(deps: { ownerSessionId: s
       } else {
         if (!Array.isArray(params.edits)) throw new Error("edit requires an edits array");
         exactParams = { path: targetPath, edits: params.edits };
+      }
+      if (deps.requestSentinelApproval) {
+        const operation = toolName === "write"
+          ? { kind: "file.write" as const, path: targetPath, content: String(exactParams.content) }
+          : { kind: "file.edit" as const, path: targetPath, edits: JSON.parse(JSON.stringify(exactParams.edits)) as unknown[] };
+        const approvedOperation = JSON.parse(JSON.stringify(operation)) as typeof operation;
+        const authorization = await requestSentinelAuthorization({
+          requestSentinelApproval: deps.requestSentinelApproval,
+          signal,
+          requireApprovalWhenMissing: true,
+          missingMessage: "Sentinel approval is required for this host file mutation; nothing was executed",
+          deniedMessage: "Sentinel denied this host file mutation; nothing was executed",
+          request: {
+            command: `Pi Desk structured ${approvedOperation.kind} operation`,
+            cwd: deps.cwd,
+            analysis: {
+              complete: true,
+              reasons: ["explicit host-side file mutation outside the session writable roots"],
+              paths: [targetPath],
+            },
+            operation: approvedOperation,
+            executionBoundary: "host-approved-file-operation",
+          },
+        });
+        if (authorization.cancelled) throw new Error("Sentinel host file-operation review was cancelled");
+        if (!authorization.approval) throw new Error("Sentinel did not approve this host file mutation");
+        if (registry.getSession(deps.ownerSessionId) !== ownerRecord) {
+          throw new Error("the owning session changed during Sentinel review; nothing was executed");
+        }
+        if (registry.getSessionWritableRoots(deps.ownerSessionId).some((root: string) => isPathInside(root, targetPath))) {
+          throw new Error("file mutation target became session-writable during Sentinel review; retry through the session sandbox");
+        }
+        assertHostFileMutationMayBeReviewed(registry, deps.ownerSessionId, targetPath);
+        if (canonicalMutationTarget(targetPath, deps.cwd) !== targetPath) {
+          throw new Error("host file mutation target changed during Sentinel review; nothing was executed");
+        }
+        exactParams = approvedOperation.kind === "file.write"
+          ? { path: targetPath, content: approvedOperation.content }
+          : { path: targetPath, edits: approvedOperation.edits };
       }
       if (registry.getSession(deps.ownerSessionId) !== ownerRecord) throw new Error("the owning session changed; refusing host file mutation");
       return base.execute(toolCallId, exactParams as never, signal, onUpdate, ctx as never);
