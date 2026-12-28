@@ -6654,11 +6654,9 @@ async function runSupervisorEvaluator(
   try {
     // Read the active leaf from the live wrapper when possible. The fork helper opens a separate
     // SessionManager, so creating the branch never repoints or mutates the worker's manager.
-    const sourceManager = worker?.inner.sessionManager ?? openSessionManager(workerSessionFile);
-    const workerLeafId = sourceManager.getLeafId();
-    if (!workerLeafId) {
-      return { kind: "none", reason: "The worker's active branch has no saved leaf to evaluate." };
-    }
+    // Prefer the live wrapper's branch when its leaf is already persisted. The fork helper
+    // falls back to the latest durable leaf if a running turn has not appended its current leaf yet.
+    const workerLeafId = worker?.inner.sessionManager.getLeafId() ?? undefined;
 
     const test = getSupervisorTestSettingsSync();
     const evaluatorName = `${EVALUATOR_ROW_TITLE_PREFIX}${evaluatorTriggerLabel(trigger.kind)}${evaluatorTitleTestSuffix(test.mode)}`;
