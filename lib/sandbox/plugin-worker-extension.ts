@@ -1,5 +1,4 @@
 import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { resolve as resolvePath } from "node:path";
 import Type from "typebox";
 import type { ExtensionWorkerToolInfo } from "./plugin-worker-types";
 
@@ -131,7 +130,7 @@ function sessionContext(ctx: any, pi?: ExtensionAPI): Record<string, unknown> {
   };
 }
 
-async function handleWorkerHostRequest(frame: any, ctx?: any, pi?: ExtensionAPI, onWorkerAction?: (action: any, ctx: any) => Promise<boolean> | boolean, runtimeApiBridgeToken?: string, internalApiAuthorizationToken?: string, signal?: AbortSignal, caller?: { toolName: string; sourcePath?: string }, contextModeSourcePath?: string, getRuntimeApiGateway?: () => ToolDefinition | undefined): Promise<unknown> {
+async function handleWorkerHostRequest(frame: any, ctx?: any, pi?: ExtensionAPI, onWorkerAction?: (action: any, ctx: any) => Promise<boolean> | boolean, runtimeApiBridgeToken?: string, internalApiAuthorizationToken?: string, signal?: AbortSignal, caller?: { toolName: string; sourcePath?: string }, getRuntimeApiGateway?: () => ToolDefinition | undefined): Promise<unknown> {
   const args = frame?.args ?? {};
   const opts = args.opts && typeof args.opts === "object" ? { ...args.opts, signal: ctx?.signal } : { signal: ctx?.signal };
   if (frame.method === "runtime.api.call") {
@@ -148,26 +147,14 @@ async function handleWorkerHostRequest(frame: any, ctx?: any, pi?: ExtensionAPI,
     const apiArguments = args.arguments && typeof args.arguments === "object" && !Array.isArray(args.arguments)
       ? { ...args.arguments }
       : {};
-    let internalApiToken: string | undefined;
-    if (apiName === "ctx_execute") {
-      const isContextModeCaller = typeof caller?.sourcePath === "string"
-        && typeof contextModeSourcePath === "string"
-        && resolvePath(caller.sourcePath) === resolvePath(contextModeSourcePath)
-        && (caller.toolName === "ctx_execute" || caller.toolName === "ctx_batch");
-      if (!isContextModeCaller) {
-        throw new Error("ctx_execute is an internal Context Mode API and may only be called by its own worker tools");
-      }
-      apiArguments.bridgeToken = internalApiAuthorizationToken;
-      internalApiToken = internalApiAuthorizationToken;
-    }
     const response = await gateway.execute(
       "worker-runtime-api:" + (apiName || "unknown"),
       {
-        calls: [{ tool: apiName === "ctx_execute" ? "ctx_execute_process" : apiName, arguments: apiArguments }],
+        calls: [{ tool: apiName, arguments: apiArguments }],
         includeRawResults: true,
         bridgeToken: runtimeApiBridgeToken,
         ...(typeof caller?.sourcePath === "string" ? { workerSourcePath: caller.sourcePath } : {}),
-        ...(internalApiToken ? { internalApiToken } : {}),
+        ...(internalApiAuthorizationToken ? { internalApiToken: internalApiAuthorizationToken } : {}),
       },
       signal ?? ctx?.signal,
       undefined,
@@ -351,8 +338,6 @@ export function createPluginWorkerProxyExtension(options: {
   internalApiToken?: string;
   /** Resolve the executable gateway definition; getAllTools() exposes metadata only. */
   getRuntimeApiGateway?: () => ToolDefinition | undefined;
-  /** Exact host-resolved Context Mode extension entry allowed to use its internal process API. */
-  contextModeSourcePath?: string;
 }) {  return async (pi: ExtensionAPI) => {
     let latestContext: any;
     let workerGeneration = -1;
@@ -363,7 +348,7 @@ export function createPluginWorkerProxyExtension(options: {
     // extension's module initializer still have a route after plugins.init resolves.
     options.registry.setPluginActionHandler?.(
       options.ownerSessionId,
-      (request: any) => handleWorkerHostRequest(request, latestContext, pi, handlePluginAction, options.runtimeApiBridgeToken, options.internalApiToken, undefined, undefined, options.contextModeSourcePath, options.getRuntimeApiGateway),
+      (request: any) => handleWorkerHostRequest(request, latestContext, pi, handlePluginAction, options.runtimeApiBridgeToken, options.internalApiToken, undefined, undefined, options.getRuntimeApiGateway),
     );
     // The SDK forbids action-method reads while this extension is loading, so these
     // seeds carry load-time fallbacks. The worker refreshes activeTools/toolNames/
@@ -393,7 +378,7 @@ export function createPluginWorkerProxyExtension(options: {
         await options.registry.callPluginWorker(options.ownerSessionId, "plugins.settings", {
           settings: serializable(settings),
         }, {
-          onHostRequest: (request: any) => handleWorkerHostRequest(request, latestContext, pi, handlePluginAction, options.runtimeApiBridgeToken, options.internalApiToken, undefined, undefined, options.contextModeSourcePath, options.getRuntimeApiGateway),
+          onHostRequest: (request: any) => handleWorkerHostRequest(request, latestContext, pi, handlePluginAction, options.runtimeApiBridgeToken, options.internalApiToken, undefined, undefined, options.getRuntimeApiGateway),
         });
       } catch (error) {
         console.error("sandboxed plugin settings sync failed:", error);
@@ -408,7 +393,7 @@ export function createPluginWorkerProxyExtension(options: {
           initializationPromise = (async () => {
             const previous = loaded;
             const next = await options.registry.callPluginWorker(options.ownerSessionId, "plugins.init", initPayload, {
-              onHostRequest: (request: any) => handleWorkerHostRequest(request, latestContext, pi, handlePluginAction, options.runtimeApiBridgeToken, options.internalApiToken, undefined, undefined, options.contextModeSourcePath, options.getRuntimeApiGateway),
+              onHostRequest: (request: any) => handleWorkerHostRequest(request, latestContext, pi, handlePluginAction, options.runtimeApiBridgeToken, options.internalApiToken, undefined, undefined, options.getRuntimeApiGateway),
             });
             if (previous && JSON.stringify(previous) !== JSON.stringify(next)) {
               throw new Error("sandboxed plugin metadata changed after executor restart; reload this Pi session to refresh its tools");
@@ -419,7 +404,7 @@ export function createPluginWorkerProxyExtension(options: {
                 payload: {},
                 context: sessionContext(latestContext, pi),
               }, {
-                onHostRequest: (request: any) => handleWorkerHostRequest(request, latestContext, pi, handlePluginAction, options.runtimeApiBridgeToken, options.internalApiToken, undefined, undefined, options.contextModeSourcePath, options.getRuntimeApiGateway),
+                onHostRequest: (request: any) => handleWorkerHostRequest(request, latestContext, pi, handlePluginAction, options.runtimeApiBridgeToken, options.internalApiToken, undefined, undefined, options.getRuntimeApiGateway),
               });
             }
             loaded = next;
@@ -452,7 +437,7 @@ export function createPluginWorkerProxyExtension(options: {
             context: sessionContext(currentCtx, pi),
           }, {
             ...(signal ? { signal } : {}),
-            onHostRequest: (request: any) => handleWorkerHostRequest(request, currentCtx, pi, handlePluginAction, options.runtimeApiBridgeToken, options.internalApiToken, undefined, undefined, options.contextModeSourcePath, options.getRuntimeApiGateway),
+            onHostRequest: (request: any) => handleWorkerHostRequest(request, currentCtx, pi, handlePluginAction, options.runtimeApiBridgeToken, options.internalApiToken, undefined, undefined, options.getRuntimeApiGateway),
           });
           return unwrapWorkerEnvelope(response, pi, currentCtx);
         },
@@ -464,7 +449,7 @@ export function createPluginWorkerProxyExtension(options: {
             args: { method: "applyCompletion", lines, cursorLine, cursorCol, item, prefix },
             context: sessionContext(currentCtx, pi),
           }, {
-            onHostRequest: (request: any) => handleWorkerHostRequest(request, currentCtx, pi, handlePluginAction, options.runtimeApiBridgeToken, options.internalApiToken, undefined, undefined, options.contextModeSourcePath, options.getRuntimeApiGateway),
+            onHostRequest: (request: any) => handleWorkerHostRequest(request, currentCtx, pi, handlePluginAction, options.runtimeApiBridgeToken, options.internalApiToken, undefined, undefined, options.getRuntimeApiGateway),
           })).catch((error) => console.error("sandboxed autocomplete completion tracking failed:", error));
           return result;
         },
@@ -510,7 +495,7 @@ export function createPluginWorkerProxyExtension(options: {
           await ensureWorkerReady();
           const response = await options.registry.callPluginWorker(options.ownerSessionId, "plugins.call", {
             tool: tool.name, args: params, toolCallId, context: sessionContext(ctx, pi),
-          }, { onUpdate, onHostRequest: (request: any) => handleWorkerHostRequest(request, ctx, pi, handlePluginAction, options.runtimeApiBridgeToken, options.internalApiToken, signal, { toolName: tool.name, sourcePath: workerSourcePath }, options.contextModeSourcePath, options.getRuntimeApiGateway), ...(signal ? { signal } : {}) });
+          }, { onUpdate, onHostRequest: (request: any) => handleWorkerHostRequest(request, ctx, pi, handlePluginAction, options.runtimeApiBridgeToken, options.internalApiToken, signal, { toolName: tool.name, sourcePath: workerSourcePath }, options.getRuntimeApiGateway), ...(signal ? { signal } : {}) });
           return unwrapWorkerEnvelope(response, pi, ctx);
         },
       };
@@ -545,7 +530,7 @@ export function createPluginWorkerProxyExtension(options: {
           await ensureWorkerReady();
           const response = await options.registry.callPluginWorker(options.ownerSessionId, "plugins.call", {
             kind: "command", tool: command.name, args: { args }, context: sessionContext(ctx, pi),
-          }, { onHostRequest: (request: any) => handleWorkerHostRequest(request, ctx, pi, handlePluginAction, options.runtimeApiBridgeToken, options.internalApiToken, undefined, undefined, options.contextModeSourcePath, options.getRuntimeApiGateway) });
+          }, { onHostRequest: (request: any) => handleWorkerHostRequest(request, ctx, pi, handlePluginAction, options.runtimeApiBridgeToken, options.internalApiToken, undefined, undefined, options.getRuntimeApiGateway) });
           return unwrapWorkerEnvelope(response, pi, ctx);
         },
       } as any);
@@ -561,7 +546,7 @@ export function createPluginWorkerProxyExtension(options: {
           await ensureWorkerReady();
           const response = await options.registry.callPluginWorker(options.ownerSessionId, "plugins.call", {
             kind: "shortcut", tool: shortcut.key, args: {}, context: sessionContext(ctx, pi),
-          }, { onHostRequest: (request: any) => handleWorkerHostRequest(request, ctx, pi, handlePluginAction, options.runtimeApiBridgeToken, options.internalApiToken, undefined, undefined, options.contextModeSourcePath, options.getRuntimeApiGateway) });
+          }, { onHostRequest: (request: any) => handleWorkerHostRequest(request, ctx, pi, handlePluginAction, options.runtimeApiBridgeToken, options.internalApiToken, undefined, undefined, options.getRuntimeApiGateway) });
           return unwrapWorkerEnvelope(response, pi, ctx);
         },
       } as any);
@@ -604,7 +589,7 @@ export function createPluginWorkerProxyExtension(options: {
         payload: { type: "session_start", reason: "startup" },
         context: sessionContext(bootstrapContext, pi),
       }, {
-        onHostRequest: (request: any) => handleWorkerHostRequest(request, bootstrapContext, pi, handlePluginAction, options.runtimeApiBridgeToken, options.internalApiToken, undefined, undefined, options.contextModeSourcePath, options.getRuntimeApiGateway),
+        onHostRequest: (request: any) => handleWorkerHostRequest(request, bootstrapContext, pi, handlePluginAction, options.runtimeApiBridgeToken, options.internalApiToken, undefined, undefined, options.getRuntimeApiGateway),
       });
       // This is still extension loading: registrations become part of the proxy extension
       // before the ResourceLoader returns it, so later profile selectors see the real tools.
@@ -635,7 +620,7 @@ export function createPluginWorkerProxyExtension(options: {
         payload: { type: "before_agent_start", prompt: options.firstPrompt ?? "", systemPromptOptions: {} },
         context: sessionContext(bootstrapContext, pi),
       }, {
-        onHostRequest: (request: any) => handleWorkerHostRequest(request, bootstrapContext, pi, handlePluginAction, options.runtimeApiBridgeToken, options.internalApiToken, undefined, undefined, options.contextModeSourcePath, options.getRuntimeApiGateway),
+        onHostRequest: (request: any) => handleWorkerHostRequest(request, bootstrapContext, pi, handlePluginAction, options.runtimeApiBridgeToken, options.internalApiToken, undefined, undefined, options.getRuntimeApiGateway),
       });
       registerWorkerRegistrations(response?.registrations);
       preplayedBeforeAgentStartResponse = response;
@@ -664,7 +649,7 @@ export function createPluginWorkerProxyExtension(options: {
           event,
           payload: serializable(payload),
           context: sessionContext(ctx, pi),
-        }, { onHostRequest: (request: any) => handleWorkerHostRequest(request, ctx, pi, handlePluginAction, options.runtimeApiBridgeToken, options.internalApiToken, undefined, undefined, options.contextModeSourcePath, options.getRuntimeApiGateway) });
+        }, { onHostRequest: (request: any) => handleWorkerHostRequest(request, ctx, pi, handlePluginAction, options.runtimeApiBridgeToken, options.internalApiToken, undefined, undefined, options.getRuntimeApiGateway) });
         // Lifecycle hooks can register tools after asynchronous bridge startup.
         registerWorkerRegistrations(response?.registrations, true);
         const results = unwrapWorkerEnvelope(response, pi, ctx);
