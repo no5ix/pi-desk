@@ -1175,6 +1175,8 @@ export interface RuntimeSessionStartOptions {
   thinkingLevel?: string;
   parentSession?: string;
   allowInitialModelFallback?: boolean;
+  /** Register and connect the session's MCP servers at creation, without waiting (lib/rpc-manager.ts). */
+  warmMcp?: boolean;
   [key: string]: unknown;
 }
 

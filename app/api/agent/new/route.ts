@@ -69,6 +69,9 @@ export async function POST(req: Request) {
       ...(toolNames ? { toolNames } : {}),
       ...(provider && modelId ? { initialModel: { provider, modelId } } : {}),
       ...(explicitThinkingLevel ? { thinkingLevel: explicitThinkingLevel } : {}),
+      // The first prompt follows in this very request: start the MCP servers now so
+      // their cold start overlaps the session's birth, not the first reply (ADR 0006).
+      warmMcp: true,
     });
 
     // Keep the files-route allowed-roots cache (see app/api/files/[...path]/route.ts)
