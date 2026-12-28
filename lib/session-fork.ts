@@ -176,7 +176,7 @@ function copySessionBranch(
   // Read before createBranchedSession() repoints the instance to the copy.
   const name = nameFor(manager);
   const sourceSessionId = manager.getSessionId();
-  const toolSelection = readSessionToolSelection(manager.getEntries() as unknown as SessionEntry[]);
+  const toolSelection = readSessionToolSelection(branch as unknown as SessionEntry[]);
   // The latest provider-visible tool manifest is the source of truth for the parent's
   // active tools, including extension and MCP tools that cannot be represented by the
   // built-in preset pin alone.
