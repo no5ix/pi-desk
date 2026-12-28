@@ -16,6 +16,7 @@ const SESSION_EXECUTION_TOOL_NAMES = new Set([
   "read", "write", "edit", "grep", "find", "ls", "bash",
 ]);
 const WORKER_EXECUTION_MARKER = "__piDeskExecutionLocation";
+const PLATFORM_FALLBACK_API_OWNERS = new Set(["pi-desk-host-capabilities", "pi-background-tasks"]);
 
 function canonicalExtensionPath(value: string): string {
   try {
@@ -72,6 +73,11 @@ export function createUnsandboxedApiRegistry(
       }
       for (const [otherOwner, entries] of owners) {
         if (otherOwner === owner) continue;
+        const pluginCanOverridePlatform = owner.startsWith("pi-runtime-plugin:")
+          && PLATFORM_FALLBACK_API_OWNERS.has(otherOwner);
+        const platformCanDeferToPlugin = PLATFORM_FALLBACK_API_OWNERS.has(owner)
+          && otherOwner.startsWith("pi-runtime-plugin:");
+        if (pluginCanOverridePlatform || platformCanDeferToPlugin) continue;
         for (const name of next.keys()) {
           if (entries.has(name)) throw new Error(`unsandboxed API name collision between owners ${otherOwner} and ${owner}: ${name}`);
         }
@@ -98,7 +104,22 @@ export function createUnsandboxedApiRegistry(
       }
     },
     snapshot() {
-      return [...owners.values()].flatMap((entries) => [...entries.values()]);
+      const selected = new Map<string, { owner: string; definition: ToolDefinition }>();
+      for (const [owner, entries] of owners) {
+        for (const [name, definition] of entries) {
+          const previous = selected.get(name);
+          if (previous && previous.owner.startsWith("pi-runtime-plugin:")
+            && PLATFORM_FALLBACK_API_OWNERS.has(owner)) continue;
+          if (previous && owner.startsWith("pi-runtime-plugin:")
+            && PLATFORM_FALLBACK_API_OWNERS.has(previous.owner)) {
+            selected.set(name, { owner, definition });
+            continue;
+          }
+          if (previous) throw new Error(`duplicate active unsandboxed API: ${name}`);
+          selected.set(name, { owner, definition });
+        }
+      }
+      return [...selected.values()].map((item) => item.definition);
     },
     async invokeOwned(owner, name, args, signal) {
       if (disposed) throw new Error("unsandboxed API registry is disposed");
