@@ -192,7 +192,7 @@ import { isThinkingLevel } from "./thinking-levels.ts";
 import {
   backgroundTasksLoadPlan,
   backgroundTasksLoaderOptions,
-  createPreflightedBackgroundTasksExtension,
+  createSessionBackgroundTasksExtension,
   resolveBackgroundTasksExtension,
   withBackgroundTasksDedupe,
 } from "./background-tasks/extension";
@@ -7361,7 +7361,7 @@ export async function startRpcSession(
       : resolveBackgroundTasksExtension(process.env, sessionCwd);
     const strictSandboxRequired = permissionSettings.mode === SANDBOX_MODE_STRICT;
     let executionBoundaryReady = !strictSandboxRequired;
-    let preflightedBackgroundTasks: ReturnType<typeof createPreflightedBackgroundTasksExtension> | null = null;
+    let sessionBackgroundTasksExtension: ReturnType<typeof createSessionBackgroundTasksExtension> | null = null;
     const backgroundTaskOwnerSessionId = sessionSandbox?.ownerSessionId ?? sessionManager.getSessionId();
     if (!chatWorkspace && backgroundTasksSource.entryPath && (!strictSandboxRequired || sessionSandbox)) {
       try {
@@ -7370,7 +7370,7 @@ export async function startRpcSession(
           await sessionSandbox.registry.ensureSession(sessionSandbox.ownerSessionId);
           executionBoundaryReady = true;
         }
-        preflightedBackgroundTasks = createPreflightedBackgroundTasksExtension(
+        sessionBackgroundTasksExtension = createSessionBackgroundTasksExtension(
           backgroundTasksSource.entryPath,
           backgroundTaskOwnerSessionId,
           async (command, cwd, signal, env) => {
@@ -7409,7 +7409,7 @@ export async function startRpcSession(
         // The load plan below withholds the ordinary path-based extension when
         // a strict session cannot establish its executor or preflight wrapper.
         executionBoundaryReady = false;
-        preflightedBackgroundTasks = null;
+        sessionBackgroundTasksExtension = null;
         console.warn("pi-desk: background-task preflight unavailable; background tasks disabled:", String(error));
       }
     }
@@ -7417,7 +7417,7 @@ export async function startRpcSession(
       strictSandboxRequired,
       sessionSandboxAvailable: Boolean(sessionSandbox),
       executionBoundaryReady,
-      preflightEnabled: !chatWorkspace,
+      hostSpawnAdapterEnabled: !chatWorkspace,
     });
     // The background-task package has a pi-desk-owned preflight wrapper and
     // must never be loaded a second time as an ordinary sandboxed extension.
@@ -7591,7 +7591,7 @@ export async function startRpcSession(
               createArtifactGuideExtension(),
               createUnparsedToolCallExtension(),
               ...(pluginWorkerProxy ? [pluginWorkerProxy] : []),
-              ...(preflightedBackgroundTasks ? [preflightedBackgroundTasks] : []),
+              ...(sessionBackgroundTasksExtension ? [sessionBackgroundTasksExtension] : []),
               ...(!isSupervisorEvaluator && !isSentinel
                 ? [
                     createProjectCommandBashExtension({
