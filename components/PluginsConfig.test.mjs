@@ -16,6 +16,14 @@ const packages = [
   { source: "npm:project-on", scope: "project", disabled: false, filtered: false },
 ];
 
+test("legacy per-plugin sandbox controls stay hidden behind the disabled feature gate", async () => {
+  const { PLUGIN_SANDBOX_SETTINGS_ENABLED } = await jiti.import("../lib/plugin-sandbox-settings.ts");
+  assert.equal(PLUGIN_SANDBOX_SETTINGS_ENABLED, false);
+  assert.match(source, /PLUGIN_SANDBOX_SETTINGS_ENABLED && \(/);
+  assert.equal((source.match(/PLUGIN_SANDBOX_SETTINGS_ENABLED && \(/g) ?? []).length, 4,
+    "both sandbox switches and both explanatory notes must use the same feature gate");
+});
+
 test("a group switch targets the packages that would change", () => {
   assert.deepEqual(packagesToSwitch(packages, true).map((pkg) => pkg.source), ["npm:global-off"]);
   assert.deepEqual(packagesToSwitch(packages, false).map((pkg) => pkg.source), ["npm:global-on", "npm:project-on"]);
