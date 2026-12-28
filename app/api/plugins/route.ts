@@ -334,7 +334,7 @@ async function readPlugins(cwd: string): Promise<PluginsResponse> {
     settingsManager,
   });
 
-  const sandboxConfig = readPiDeskConfigSync();
+  const sandboxConfig = PLUGIN_SANDBOX_SETTINGS_ENABLED ? readPiDeskConfigSync() : undefined;
   const diagnostics: PluginDiagnostic[] = [];
   let countsByPackage = new Map<string, PluginResourceCounts>();
   let resourcesByPackage = new Map<string, PluginResourceInfo[]>();
