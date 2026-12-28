@@ -127,11 +127,10 @@ import {
   subagentToolOptions,
   SUBAGENT_CONTROL_TOOL_NAMES,
 } from "./subagents";
+import { createBranchedSessionFromManager } from "./session-fork";
 import {
-  CODEMODE_TOOL,
   hasSideMetadata,
   readSideRelation,
-  sideToolNames,
 } from "./side-session";
 import { SIDE_SESSION_NAME, sideChatNameFrom } from "./session-family";
 import { promptTitleFromEntries } from "./session-prompt-title";
@@ -145,7 +144,7 @@ import { CHAT_ONLY_RESOURCE_LOADER_OPTIONS, contextFilesSystemPrompt } from "./c
 import { createExactSystemPromptExtension } from "./exact-system-prompt";
 import { createArtifactGuideExtension } from "./artifact-guide-extension";
 import { createUnparsedToolCallExtension } from "./unparsed-tool-call-extension.ts";
-import { createPiWebBuiltinExtensions, createSideChatBuiltinExtensions, createSubagentCodemodeExtension, createSubagentMcpExtensions } from "./builtin-extensions";
+import { createPiWebBuiltinExtensions, createSubagentCodemodeExtension, createSubagentMcpExtensions } from "./builtin-extensions";
 import type { McpHost } from "./mcp-host";
 import type { DebugMcpHost, DebugSessionLifecycle, DebugWrapperSnapshot } from "./debug-types";
 import { mcpPromptPreparation, type McpCommandCandidate } from "./mcp-command";
@@ -590,13 +589,15 @@ export interface RpcSessionStartOptions {
   initialModel?: { provider: string; modelId: string };
   allowInitialModelFallback?: boolean;
   thinkingLevel?: ThinkingLevel;
+  /** Exact parent system prompt for an internal branch that must preserve the model-facing prefix. */
+  exactSystemPrompt?: string;
   /** Header `parentSession` of a brand-new session (ignored when opening a file). */
   parentSession?: string;
   /**
-   * The model runtime a **subagent child** reopens on: the parent's, as at spawn. The parent's
-   * model can come from a provider only the parent's extensions registered, which a child that
-   * loads no extensions cannot register for itself, so a reopened child that built its own
-   * runtime lost the model it was spawned with.
+   * The model runtime an internal child (subagent or evaluator) inherits from its parent.
+   * The parent's model may come from a provider only its extensions registered, which a child
+   * that loads fewer extensions cannot register for itself. Sharing this exact runtime preserves
+   * the parent's model/provider catalog and avoids independently rebuilding the runtime.
    */
   parentModelRuntime?: ModelRuntime;
   /** Internal runtime session that must not enter normal task supervision. */
@@ -3858,7 +3859,7 @@ export class AgentSessionWrapper {
 
         const sessionDir = sessionManager.getSessionDir();
         const sourceManager = SessionManager.open(currentSessionFile, sessionDir);
-        const forkedPath = sourceManager.createBranchedSession(entryId);
+        const forkedPath = createBranchedSessionFromManager(sourceManager, entryId);
         if (!forkedPath) throw new Error("Failed to create forked session");
 
         const newSessionId = SessionManager.open(forkedPath, sessionDir).getSessionId();
@@ -3885,7 +3886,7 @@ export class AgentSessionWrapper {
         return this.withSessionReplacement("clone", async () => {
           const sessionDir = sessionManager.getSessionDir();
           const sourceManager = SessionManager.open(currentSessionFile, sessionDir);
-          const clonedPath = sourceManager.createBranchedSession(leafId);
+          const clonedPath = createBranchedSessionFromManager(sourceManager, leafId);
           if (!clonedPath || !existsSync(clonedPath)) throw new Error("Failed to clone current session branch");
 
           const newSessionId = SessionManager.open(clonedPath, sessionDir).getSessionId();
@@ -6648,6 +6649,9 @@ async function runSupervisorEvaluator(
     return { kind: "none", reason: "The worker's session history could not be found for read-only inspection." };
   }
   const workerCwd = worker?.cwd ?? readSessionHeader(workerSessionFile)?.cwd ?? null;
+  const workerSystemPrompt = worker
+    ? worker.inner.agent.state?.systemPrompt || worker.inner.systemPrompt || undefined
+    : undefined;
   if (!workerCwd) {
     return { kind: "none", reason: "The worker's project directory could not be read from its session header." };
   }
@@ -6693,6 +6697,8 @@ async function runSupervisorEvaluator(
         toolNames: SUPERVISOR_EVALUATOR_TOOL_NAMES,
         ...(workerModel ? { initialModel: workerModel } : {}),
         allowInitialModelFallback: true,
+        ...(worker ? { parentModelRuntime: worker.inner.modelRuntime as ModelRuntime } : {}),
+        ...(workerSystemPrompt ? { exactSystemPrompt: workerSystemPrompt } : {}),
         internalRole: "supervisor-evaluator" as const,
         // Option A: the evaluator's fs tools run through the WORKER's executor.
         sandboxOwnerSessionId: workerSessionId,
@@ -7178,9 +7184,8 @@ export async function startRpcSession(
   // parent's model may come from a provider only the parent's extensions registered. A child
   // whose parent is not open here (after a restart, or a resume from another process) builds its
   // own runtime, as any session does.
-  const parentModelRuntime = subagentResources
-    ? options.parentModelRuntime ?? openParentModelRuntime(sessionEntries)
-    : undefined;
+  const parentModelRuntime = options.parentModelRuntime
+    ?? (subagentResources ? openParentModelRuntime(sessionEntries) : undefined);
   const persistedToolNames = subagentResources
     ? undefined
     : readSessionToolSelection(sessionEntries);
@@ -7201,16 +7206,11 @@ export async function startRpcSession(
     chatOnly: pinnedToolNames?.length === 0 && !subagentLoadsResources,
   });
   const chatOnly = sessionPolicy.kind === "chat-only";
-  // A side chat (ADR 0007) starts as a normal session, or as Chat only, with fewer tools.
-  // A chat folder never holds one.
+  // Side chats share the normal session's complete tool and extension loadout. Their only
+  // session-specific behavior is their family metadata and inherited-history boundary.
   const isSideChat = !chatWorkspace && hasSideMetadata(sessionEntries);
   if (isSideChat && !readSideRelation(sessionEntries)) throw new Error("Invalid side chat metadata");
-  const sideChatTools = isSideChat && !chatOnly;
-  const selectedToolNames = sideChatTools
-    ? sideToolNames(pinnedToolNames, sessionManager.getBranch().flatMap((entry) => (
-        entry.type === "message" && entry.message.role === "system" ? [entry.message] : []
-      )))
-    : pinnedToolNames;
+  const selectedToolNames = pinnedToolNames;
   const finishStartingSession = trackStartingSession(sessionCwd);
   const starting = (async () => {
     // Some extensions access the SDK's global theme even outside the terminal UI.
@@ -7292,7 +7292,6 @@ export async function startRpcSession(
     let pluginWorkerProxy: ReturnType<typeof createPluginWorkerProxyExtension> | undefined;
     // Here the allow-list is the point: extensions stay loaded, their tools and what
     // the parent did not have stay out of the registry.
-    if (sideChatTools) toolsOption = resolveShellTools(selectedToolNames ?? [], settingsManager.getDefaultTools());
     // Chat-only sessions and subagents that replace Pi's prompt send an exact
     // system prompt. The prompt is resolved at prompt time through this inline
     // extension: it may read the session's context files, which exist only
@@ -7301,7 +7300,7 @@ export async function startRpcSession(
     const exactSystemPromptExtension = createExactSystemPromptExtension(() => exactSystemPromptRef.current?.());
     // codemode, tool-search, and mcp, as the pi CLI loads them, and the host that decides
     // which MCP servers the session connects (ADR 0006).
-    const builtins = subagentResources || chatOnly || sideChatTools || isSupervisorEvaluator || isSentinel
+    const builtins = subagentResources || chatOnly || isSupervisorEvaluator || isSentinel
       ? undefined
       : await createPiWebBuiltinExtensions({ agentDir });
     // noExtensions prevents automatic third-party discovery in the shared runtime.
@@ -7310,8 +7309,6 @@ export async function startRpcSession(
     const builtinExtensionPaths = (builtins?.extensions ?? []).flatMap((extension) =>
       typeof extension !== "function" && extension.builtin === true ? [`builtin:${extension.name}`] : [],
     );
-    // A side chat loads only `codemode`, where a normal session loads all three (ADR 0007).
-    const sideBuiltins = sideChatTools ? await createSideChatBuiltinExtensions() : [];
     const subagentCodemode = subagentResources?.codemode
       ? await createSubagentCodemodeExtension({
           agentDir,
@@ -7577,7 +7574,7 @@ export async function startRpcSession(
             extensionFactories: [
               createUnsandboxedApiExtension(unsandboxedApiState),
               llamaCppExtension,
-              ...(builtins?.extensions ?? sideBuiltins),
+              ...(builtins?.extensions ?? []),
               createReadOnlyMcpPolicyExtension(),
               createArtifactGuideExtension(),
               createUnparsedToolCallExtension(),
@@ -7597,6 +7594,7 @@ export async function startRpcSession(
                     ),
                   ]
                 : []),
+              ...(isSupervisorEvaluator && options.exactSystemPrompt !== undefined ? [exactSystemPromptExtension] : []),
             ],
             extensionsOverride: (base: LoadExtensionsResult) =>
               withUnsandboxedApiRegistryBridge(
@@ -7831,27 +7829,24 @@ export async function startRpcSession(
       // A side chat that runs Code mode activates it explicitly: `codemode` registers
       // inactive by its own extension, and resolveActiveToolNames() carries no coding tool
       // through unless it is in the selection, which a pin never names.
-      const sideCodemode = sideChatTools && selectedToolNames?.includes(CODEMODE_TOOL)
-        && !activeToolNames.includes(CODEMODE_TOOL)
-        && inner.getAllTools().some((tool) => tool.name === CODEMODE_TOOL)
-        ? [CODEMODE_TOOL]
-        : [];
       const unsandboxedGatewayAvailable = !subagentResources && !isSupervisorEvaluator && !isSentinel && !chatOnly && !chatWorkspace
-        && (unsandboxedBuiltinApis.length > 0 || contextModeHostApis.length > 0 || pluginExtensionPlan.unsandboxedPaths.length > 0 || backgroundTasksAvailable || (builtins?.extensions?.length ?? sideBuiltins.length) > 0);
+        && (unsandboxedBuiltinApis.length > 0 || contextModeHostApis.length > 0 || pluginExtensionPlan.unsandboxedPaths.length > 0 || backgroundTasksAvailable || (builtins?.extensions?.length ?? 0) > 0);
       const unsandboxedGatewayNames = unsandboxedGatewayAvailable
         ? ["run_unsandboxed"]
         : [];
       inner.setActiveToolsByName(chatRestricted
-        ? restrictToChatTools(inner, [...activeToolNames, ...sideCodemode], chatFolder)
-        : [...activeToolNames, ...unsandboxedGatewayNames, ...sideCodemode]);
+        ? restrictToChatTools(inner, activeToolNames, chatFolder)
+        : [...activeToolNames, ...unsandboxedGatewayNames]);
     }
 
     skillsBinding?.setActiveToolsGetter(() => inner.getActiveToolNames());
-    const exactSystemPrompt = subagentResources
-      ? skillsBinding!.getExactSystemPrompt
-      : chatOnly
-        ? () => contextFilesSystemPrompt(inner.resourceLoader.getAgentsFiles().agentsFiles)
-        : undefined;
+    const exactSystemPrompt = options.exactSystemPrompt !== undefined
+      ? () => options.exactSystemPrompt!
+      : subagentResources
+        ? skillsBinding!.getExactSystemPrompt
+        : chatOnly
+          ? () => contextFilesSystemPrompt(inner.resourceLoader.getAgentsFiles().agentsFiles)
+          : undefined;
     exactSystemPromptRef.current = exactSystemPrompt;
     const mcpHost = builtins?.mcpHost ?? subagentMcp?.mcpHost;
     // The supervisor's view of this conversation. Every part of its decision is a **live read**, so
