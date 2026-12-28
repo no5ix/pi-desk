@@ -334,7 +334,7 @@ export function createPluginWorkerProxyExtension(options: {
   sessionStartContext?: any;
   /** Opaque parent-only credential for returning raw results; never serialized into the plugin worker. */
   runtimeApiBridgeToken?: string;
-  /** Separate parent-only credential for Context Mode's internal process API. */
+  /** Separate parent-only credential for source-scoped internal host APIs. */
   internalApiToken?: string;
   /** Resolve the executable gateway definition; getAllTools() exposes metadata only. */
   getRuntimeApiGateway?: () => ToolDefinition | undefined;
