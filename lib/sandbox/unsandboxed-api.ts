@@ -73,6 +73,19 @@ export function createUnsandboxedApiRegistry(bridgeToken = randomUUID()): Unsand
 
 type UnsandboxedApiState = UnsandboxedApiRegistry;
 
+const API_REGISTRY_BRIDGE = Symbol.for("pi-desk.unsandboxed-api-registry");
+
+/** Register APIs from an in-process extension without exposing them as standalone agent tools. */
+export function registerUnsandboxedApiOwner(
+  pi: ExtensionAPI,
+  owner: string,
+  definitions: ToolDefinition[],
+): void {
+  const bridge = (pi as any)[API_REGISTRY_BRIDGE] as UnsandboxedApiRegistry | undefined;
+  if (!bridge) throw new Error("the Pi Desk API registry is not available in this extension runtime");
+  bridge.registerOwner(owner, definitions);
+}
+
 type UnsandboxedCall = {
   tool: string;
   arguments?: Record<string, unknown>;
@@ -110,6 +123,13 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
     name: "pi-desk-unsandboxed-api",
     hidden: true,
     factory: (pi: ExtensionAPI) => {
+      // Extensions loaded later can register explicit, owner-scoped APIs without
+      // exposing them as separate agent tools. The gateway remains the only
+      // agent-facing entry point for these APIs.
+      Object.defineProperty(pi, API_REGISTRY_BRIDGE, {
+        configurable: true,
+        value: state,
+      });
       // A registry belongs to this AgentSession only. Release all owner entries
       // when the session shuts down so no stale API closure can survive teardown.
       (pi as any).on?.("session_shutdown", () => state.dispose());
@@ -155,7 +175,11 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
           const builtinByName = new Map<string, ToolDefinition>();
           for (const api of builtinApis) {
             if (!api || typeof api.name !== "string" || typeof api.execute !== "function") continue;
-            if (activeNames && !activeNames.has(api.name)) continue;
+            // Registered APIs are intentionally reachable through the one gateway;
+            // active-tool selection applies to the gateway itself, not to each API
+            // name (which is not separately exposed to the model). Preserve the
+            // capability gate for the built-in host shell/file APIs.
+            if (SESSION_EXECUTION_TOOL_NAMES.has(api.name) && activeNames && !activeNames.has(api.name)) continue;
             // Internal APIs (for example Context Mode's process bridge) are only
             // visible when the caller proves it holds this session's bridge token.
             if ((api as any).__piDeskInternalApi === true && rawArgs.bridgeToken !== state.getBridgeToken()) continue;
