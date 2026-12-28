@@ -146,7 +146,7 @@ async function handleWorkerHostRequest(frame: any, ctx?: any, pi?: ExtensionAPI,
     const response = await gateway.execute(
       "worker-runtime-api:" + String(args.name ?? "unknown"),
       {
-        calls: [{ tool: String(args.name ?? ""), arguments: args.arguments ?? {} }],
+        calls: [{ tool: String(args.name ?? ""), arguments: { ...(args.arguments ?? {}), bridgeToken: runtimeApiBridgeToken } }],
         includeRawResults: true,
         bridgeToken: runtimeApiBridgeToken,
       },
