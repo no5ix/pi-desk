@@ -1615,6 +1615,7 @@ export class BackgroundTaskRegistry {
         this.assertTaskAdmissionOpen('a delegate task', admission);
         const launch = resolvePiLaunch({ platform: this.platform });
         assertWindowsCommandLineWithinLimit(launch, request.argv, this.platform, 'bg-delegate');
+        const command = ['pi', ...request.argv].join(' ');
         const dir = await this.awaitTaskAdmissionBoundary(this.ensureRuntimeDir(ctx), admission);
         this.assertTaskAdmissionOpen('a delegate task', admission);
         const id = request.facts.taskId;
@@ -1624,7 +1625,7 @@ export class BackgroundTaskRegistry {
         const task = {
             id,
             name: normalizeTaskName(request.name) ?? 'Delegate task',
-            command: ['pi', ...request.argv].map(shellQuote).join(' '),
+            command,
             status: 'running',
             outputPath,
             outputAbsPath,
