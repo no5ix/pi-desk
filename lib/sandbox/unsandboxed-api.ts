@@ -153,6 +153,9 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
           for (const api of builtinApis) {
             if (!api || typeof api.name !== "string" || typeof api.execute !== "function") continue;
             if (activeNames && !activeNames.has(api.name)) continue;
+            // Internal APIs (for example Context Mode's process bridge) are only
+            // visible when the caller proves it holds this session's bridge token.
+            if ((api as any).__piDeskInternalApi === true && rawArgs.bridgeToken !== state.getBridgeToken()) continue;
             if (builtinByName.has(api.name)) {
               throw new Error(`duplicate built-in unsandboxed API registration: ${api.name}`);
             }
