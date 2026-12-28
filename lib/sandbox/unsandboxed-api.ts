@@ -293,12 +293,12 @@ export function withUnsandboxedApiRegistryBridge(
       // SDK's loaded Extension records.
       if (!extension || typeof extension.factory !== "function") return extension;
       const originalFactory = extension.factory;
-      const identity = ownerFor(extension);
-      const ownerKey = identity?.owner
+      const legacyIdentity = ownerFor(extension);
+      const ownerKey = legacyIdentity?.owner
         ?? `pi-runtime-plugin:${extension.resolvedPath ?? extension.path ?? extension.name ?? randomUUID()}`;
-      const extensionPath = identity?.path
+      const extensionPath = legacyIdentity?.path
         ?? canonicalExtensionPath(String(extension.sourceInfo?.path ?? extension.path ?? extension.resolvedPath ?? ""));
-      const gatewayOnly = identity?.gatewayOnly === true;
+      const gatewayOnly = legacyIdentity?.gatewayOnly === true;
       return {
         ...extension,
         factory: function (this: unknown, pi: ExtensionAPI) {
