@@ -44,7 +44,7 @@ import { createSubagentCodemodeExtension, createSubagentMcpExtensions } from "./
 import { createProjectCommandBashExtension } from "./project-command-env";
 import { createSessionSandboxToolDefinitions, createUnsandboxedBuiltinApiDefinitions, type SessionSandboxToolDeps } from "./sandbox/session-tools";
 import { createUnsandboxedApiExtension, createUnsandboxedApiRegistry, withUnsandboxedApiRegistryBridge } from "./sandbox/unsandboxed-api.ts";
-import { createSessionBackgroundTasksExtension, resolveBackgroundTasksExtension } from "./background-tasks/extension.ts";
+import { resolveBackgroundTasksExtension } from "./background-tasks/extension.ts";
 import { getSessionExecutorRegistry, performSessionWorktreeOperation, sessionSandboxActive } from "./sandbox/session-executor-registry.mjs";
 import { addWorktree, removeWorktree } from "./worktree";
 import { canonicalPath, readPermissionSettings, SANDBOX_MODE_STRICT } from "./sandbox/core.mjs";
@@ -981,31 +981,15 @@ export function createSubagentController(
       const backgroundTasksSource = profile.loadExtensions && !chatOnly
         ? resolveBackgroundTasksExtension(process.env, childCwd)
         : { entryPath: null, reason: "disabled" as const };
-      const backgroundTasksExtension = backgroundTasksSource.entryPath
-        ? createSessionBackgroundTasksExtension(
-            backgroundTasksSource.entryPath,
-            sandboxOwnerSessionId,
-            dependencies.requestSentinelApproval
-              ? (request) => dependencies.requestSentinelApproval!(sandboxOwnerSessionId, request)
-              : undefined,
-            false,
-            unsandboxedApiState,
-          )
-        : undefined;
-      if (backgroundTasksSource.entryPath && backgroundTasksExtension) {
+      if (backgroundTasksSource.entryPath) {
         const entryPath = canonicalPath(backgroundTasksSource.entryPath);
-        const isBackgroundTaskPath = (path: string) =>
-          canonicalPath(path) === entryPath || path.toLowerCase().includes("pi-background-tasks");
-        pluginExtensionPlan.sandboxedPaths = [...new Set([
-          ...pluginExtensionPlan.sandboxedPaths.filter((path) => !isBackgroundTaskPath(path)),
-          entryPath,
-        ])];
-        pluginExtensionPlan.unsandboxedPaths = pluginExtensionPlan.unsandboxedPaths.filter((path) => !isBackgroundTaskPath(path));
-        pluginExtensionPlan.sandboxedSources = pluginExtensionPlan.sandboxedSources.filter((source) => !isBackgroundTaskPath(source.path));
+        pluginExtensionPlan.sandboxedPaths = [...new Set([...pluginExtensionPlan.sandboxedPaths, entryPath])];
+        pluginExtensionPlan.unsandboxedPaths = [...new Set([...pluginExtensionPlan.unsandboxedPaths, entryPath])];
         pluginExtensionPlan.sandboxedRoots = [...new Set([...pluginExtensionPlan.sandboxedRoots, dirname(dirname(entryPath))])];
-        pluginExtensionPlan.sandboxedSources.push({
-          path: entryPath, source: "pi-desk-builtin", origin: "pi-desk", scope: "builtin",
-        });
+        pluginExtensionPlan.sandboxedSources = [
+          ...pluginExtensionPlan.sandboxedSources.filter((source) => canonicalPath(source.path) !== entryPath),
+          { path: entryPath, source: "pi-desk-builtin", origin: "pi-desk", scope: "builtin" },
+        ];
       }
       let pluginWorkerProxy: ReturnType<typeof createPluginWorkerProxyExtension> | undefined;
       if (pluginExtensionPlan.sandboxedPaths.length > 0) {
@@ -1063,7 +1047,6 @@ export function createSubagentController(
       );
       const extensionFactories = [
         createUnsandboxedApiExtension(unsandboxedApiState),
-        ...(backgroundTasksExtension ? [backgroundTasksExtension] : []),
         // pi-desk owns shell execution: a subagent's `bash` runs the same operations as the
         // parent's, so the installation's command default and ceiling apply here too. The
         // loader's override keeps a user extension that owns the name in front of it.
@@ -1109,12 +1092,11 @@ export function createSubagentController(
           : {}),
       });
 
-      // Runtime plugin APIs and the background-task adapter register while the
-      // ResourceLoader starts. Let a plugin that owns a standard tool name win
-      // instead of creating a duplicate host API registration.
+      // Runtime plugin APIs register while the ResourceLoader starts. Let a
+      // plugin that owns a standard tool name win over platform fallback APIs.
       const registeredHostApiNames = new Set(unsandboxedApiState.snapshot().map((api) => api.name));
       unsandboxedApiState.registerOwner(
-        "pi-desk-host-capabilities",
+        "pi-desk-platform:host-capabilities",
         hostBuiltinApis.filter((api) => !registeredHostApiNames.has(api.name)),
       );
 
@@ -1139,7 +1121,7 @@ export function createSubagentController(
       );
       if (codemodeEnabled && !activeTools.includes("codemode")) activeTools.push("codemode");
       if (
-        (pluginExtensionPlan.unsandboxedPaths.length > 0 || hostBuiltinApis.length > 0 || Boolean(backgroundTasksExtension))
+        (pluginExtensionPlan.unsandboxedPaths.length > 0 || hostBuiltinApis.length > 0)
         && !activeTools.includes("run_unsandboxed")
       ) activeTools.push("run_unsandboxed");
       mcpScope.tools = activeTools;
