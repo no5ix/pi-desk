@@ -574,7 +574,7 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
                 parameters: api.parameters ?? null,
                 ...(typeof (api as any).promptSnippet === "string" ? { promptSnippet: (api as any).promptSnippet } : {}),
                 ...(Array.isArray((api as any).promptGuidelines) ? { promptGuidelines: (api as any).promptGuidelines } : {}),
-                source: (api as any).__piDeskRequiresActiveTool === true ? "runtime-plugin" : "pi-desk",
+                source: (api as any).__piDeskApiSource === "runtime-plugin" ? "runtime-plugin" : "pi-desk",
               }))
             : undefined;
           const content: Array<Record<string, unknown>> = [];
