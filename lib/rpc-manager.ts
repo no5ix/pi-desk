@@ -7290,6 +7290,7 @@ export async function startRpcSession(
     sessionId: sessionManager.getSessionId(),
     role: providerCaptureRole,
     cwd: sessionCwd,
+    getBranchAnchorId: () => sessionManager.getLeafId(),
   };
   // Side chats restore the parent's provider-visible tool manifest, including extension
   // and MCP tools, while a built-in preset pin still applies to the coding tools. Legacy
