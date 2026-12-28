@@ -326,7 +326,7 @@ export function createPreflightedBackgroundTasksExtension(
         spawn,
         beforeSpawn: async (command, cwd, signal, env) => beforeSpawn(command, cwd, signal, env),
       });
-      registerUnsandboxedApiOwner(pi, "pi-background-tasks", definitions);
+      if (definitions.length > 0) registerUnsandboxedApiOwner(pi, "pi-background-tasks", definitions);
     },
   };
 }
