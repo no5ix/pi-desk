@@ -9,9 +9,10 @@ crossing, not an arbitrary host shell or JavaScript escape hatch.
   has eligible host/runtime APIs. Agents use this same tool whether their other tools execute in
   the parent runtime or in the isolated plugin worker.
 - It accepts API discovery and a sequential batch of up to 16 named calls. The dispatcher
-  validates every call against the registered TypeBox input schema, checks the session's active
-  tool set, rejects unknown or schema-less APIs, propagates cancellation, and preserves structured
-  results and per-call failures.
+  validates every call against the registered TypeBox input schema, runs the API's optional
+  `prepareArguments` hook and validates its output, checks the session's active tool set, rejects
+  unknown or schema-less APIs, propagates cancellation, and preserves structured results and
+  per-call failures.
 - Worker proxy tools are marked with `__piDeskExecutionLocation: "session-worker"` and are never
   eligible APIs. The gateway itself is excluded from API discovery to prevent recursive calls.
 
