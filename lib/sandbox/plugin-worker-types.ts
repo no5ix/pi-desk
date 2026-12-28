@@ -9,5 +9,6 @@ export interface ExtensionWorkerToolInfo {
   namespace?: unknown;
   annotations?: unknown;
   defaultActive?: boolean;
+  loadMode?: string;
   sourceInfo?: { path?: string; source?: string; scope?: string; origin?: string };
 }
