@@ -464,6 +464,7 @@ export function createPluginWorkerProxyExtension(options: {
           tool: Type.String({ minLength: 1 }),
           arguments: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
         }, { additionalProperties: false }), { maxItems: 16 })),
+        includeRawResults: Type.Optional(Type.Boolean()),
       }, { additionalProperties: false }),
       execute: async (toolCallId: string, params: Record<string, unknown>, signal?: AbortSignal, onUpdate?: (partial: any) => void, ctx?: any) => {
         if (signal?.aborted) throw new Error("run_in_host was cancelled");
