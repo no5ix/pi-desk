@@ -7896,7 +7896,9 @@ export async function startRpcSession(
             chatRestricted
               ? chatFolder ? [...CHAT_FOLDER_TOOL_NAMES] : [CHAT_READ_TOOL_NAME]
               : selectedToolNames ?? initialToolNames,
-            initialToolNames,
+            isSideChat && sideRelation?.parentToolNames
+              ? sideRelation.parentToolNames
+              : initialToolNames,
           );
       // A side chat that runs Code mode activates it explicitly: `codemode` registers
       // inactive by its own extension, and resolveActiveToolNames() carries no coding tool
