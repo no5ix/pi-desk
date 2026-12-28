@@ -131,7 +131,7 @@ function sessionContext(ctx: any, pi?: ExtensionAPI): Record<string, unknown> {
   };
 }
 
-async function handleWorkerHostRequest(frame: any, ctx?: any, pi?: ExtensionAPI, onWorkerAction?: (action: any, ctx: any) => Promise<boolean> | boolean, runtimeApiBridgeToken?: string, signal?: AbortSignal, caller?: { toolName: string; sourcePath?: string }): Promise<unknown> {
+async function handleWorkerHostRequest(frame: any, ctx?: any, pi?: ExtensionAPI, onWorkerAction?: (action: any, ctx: any) => Promise<boolean> | boolean, runtimeApiBridgeToken?: string, signal?: AbortSignal, caller?: { toolName: string; sourcePath?: string }, contextModeSourcePath?: string): Promise<unknown> {
   const args = frame?.args ?? {};
   const opts = args.opts && typeof args.opts === "object" ? { ...args.opts, signal: ctx?.signal } : { signal: ctx?.signal };
   if (frame.method === "runtime.api.call") {
@@ -151,8 +151,8 @@ async function handleWorkerHostRequest(frame: any, ctx?: any, pi?: ExtensionAPI,
     let internalApiToken: string | undefined;
     if (apiName === "ctx_execute") {
       const isContextModeCaller = typeof caller?.sourcePath === "string"
-        && typeof options.contextModeSourcePath === "string"
-        && resolvePath(caller.sourcePath) === resolvePath(options.contextModeSourcePath)
+        && typeof contextModeSourcePath === "string"
+        && resolvePath(caller.sourcePath) === resolvePath(contextModeSourcePath)
         && (caller.toolName === "ctx_execute" || caller.toolName === "ctx_batch");
       if (!isContextModeCaller) {
         throw new Error("ctx_execute is an internal Context Mode API and may only be called by its own worker tools");
@@ -346,6 +346,8 @@ export function createPluginWorkerProxyExtension(options: {
   sessionStartContext?: any;
   /** Opaque parent-only credential; never serialized into the plugin worker. */
   runtimeApiBridgeToken?: string;
+  /** Exact host-resolved Context Mode extension entry allowed to use its internal process API. */
+  contextModeSourcePath?: string;
 }) {  return async (pi: ExtensionAPI) => {
     let latestContext: any;
     let workerGeneration = -1;
@@ -503,7 +505,7 @@ export function createPluginWorkerProxyExtension(options: {
           await ensureWorkerReady();
           const response = await options.registry.callPluginWorker(options.ownerSessionId, "plugins.call", {
             tool: tool.name, args: params, toolCallId, context: sessionContext(ctx, pi),
-          }, { onUpdate, onHostRequest: (request: any) => handleWorkerHostRequest(request, ctx, pi, handlePluginAction, options.runtimeApiBridgeToken, signal, { toolName: tool.name, sourcePath: workerSourcePath }), ...(signal ? { signal } : {}) });
+          }, { onUpdate, onHostRequest: (request: any) => handleWorkerHostRequest(request, ctx, pi, handlePluginAction, options.runtimeApiBridgeToken, signal, { toolName: tool.name, sourcePath: workerSourcePath }, options.contextModeSourcePath), ...(signal ? { signal } : {}) });
           return unwrapWorkerEnvelope(response, pi, ctx);
         },
       };

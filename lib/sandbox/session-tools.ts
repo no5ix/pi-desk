@@ -365,18 +365,26 @@ export function createUnsandboxedBuiltinApiDefinitions(deps: {
           if (!ownerRecord) {
             throw new Error("the owning session is unavailable; refusing host command execution");
           }
+          const writableRoots = registry.getSessionWritableRoots(deps.ownerSessionId);
+          const rootSnapshot = JSON.stringify(writableRoots.map((root: string) => path.resolve(root)).sort());
           const review = await authorizeSentinelCommand({
             command,
             cwd,
             env: executionOptions.env,
             signal: executionOptions.signal,
-            workspaceRoots: registry.getSessionWritableRoots(deps.ownerSessionId),
+            workspaceRoots: writableRoots,
             requestSentinelApproval: deps.requestSentinelApproval,
             executionBoundary: "unsandboxed-approved",
           });
           if (review.cancelled) throw new Error("Sentinel host-command review was cancelled");
           if (registry.getSession(deps.ownerSessionId) !== ownerRecord) {
             throw new Error("the owning session changed during Sentinel review; refusing host command execution");
+          }
+          const currentRootSnapshot = JSON.stringify(
+            registry.getSessionWritableRoots(deps.ownerSessionId).map((root: string) => path.resolve(root)).sort(),
+          );
+          if (currentRootSnapshot !== rootSnapshot) {
+            throw new Error("the owning session writable roots changed during Sentinel review; refusing host command execution");
           }
           return hostOperations.exec(command, cwd, executionOptions);
         },

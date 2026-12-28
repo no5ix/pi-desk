@@ -307,7 +307,27 @@ export function createSessionBackgroundTasksExtension(
           const childEnv = (spawnOptions.env as NodeJS.ProcessEnv | undefined) ?? process.env;
           const cwd = typeof spawnOptions.cwd === "string" ? spawnOptions.cwd : process.cwd();
           const executorRegistry = getSessionExecutorRegistry();
+          const ownerSessionRecord = executorRegistry.getSession?.(ownerSessionId);
+          if (useSessionSandbox && !ownerSessionRecord) {
+            throw new Error("the owning session executor is unavailable; refusing background task spawn");
+          }
           const writableRoots = executorRegistry.getSessionWritableRoots?.(ownerSessionId) ?? [];
+          const rootSnapshot = writableRoots.map((root: string) => resolve(root)).sort();
+          const assertOwnerSessionLease = () => {
+            if (ownerSessionRecord && executorRegistry.getSession?.(ownerSessionId) !== ownerSessionRecord) {
+              throw new Error("the owning session changed during background-task authorization; refusing spawn");
+            }
+            if (ownerSessionRecord) {
+              const currentRoots = (executorRegistry.getSessionWritableRoots?.(ownerSessionId) ?? [])
+                .map((root: string) => resolve(root)).sort();
+              if (JSON.stringify(currentRoots) !== JSON.stringify(rootSnapshot)) {
+                throw new Error("the owning session writable roots changed during background-task authorization; refusing spawn");
+              }
+            }
+            if (useSessionSandbox && !executorRegistry.getSession?.(ownerSessionId)) {
+              throw new Error("the owning session executor exited during background-task authorization; refusing spawn");
+            }
+          };
           const review = await authorizeSentinelCommand({
             command: originalCommand,
             cwd,
@@ -318,6 +338,7 @@ export function createSessionBackgroundTasksExtension(
             executionBoundary: "host-approved-background-task",
           });
           if (review.cancelled) throw new Error("background task spawn was cancelled during Sentinel review");
+          assertOwnerSessionLease();
           if (review.approval) {
             const authorization: SentinelBackgroundTaskAuthorization = {
               kind: "sentinel-approved",
@@ -339,6 +360,7 @@ export function createSessionBackgroundTasksExtension(
             });
           }
           const capability = await resolveSessionTaskSpawnCapability(ownerSessionId);
+          assertOwnerSessionLease();
           return sandboxTaskChildSpawn(command, args, { ...spawnOptions, sessionCapability: capability });
         },
       } as any as ToolDefinition;
