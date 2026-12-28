@@ -22557,11 +22557,6 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
 .app-menu.git-repo-menu .git-repo-row.is-selected {
   background: var(--bg-selected);
 }
-/* The selected project carries the composer project menu's current mark: the
-   selected surface plus a two-pixel accent bar on the row's left edge. */
-.app-menu.git-repo-menu .git-repo-project-row.is-selected {
-  box-shadow: inset 2px 0 0 var(--accent);
-}
 .app-menu.git-repo-menu .git-repo-row.is-open {
   background: var(--bg-hover);
 }
