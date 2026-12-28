@@ -21,6 +21,8 @@ export interface ProviderRequestCaptureMetadata {
   modelRuntime?: object;
   cwd?: string;
   captureState?: { requestIndex: number; payloadIndex: number; currentModel?: ProviderRequestModel };
+  /** Avoid synchronous snapshot-file validation on every request when the prompt is unchanged. */
+  lastSnapshotSha256?: string;
 }
 
 interface ProviderRequestModel {
@@ -131,6 +133,16 @@ function sanitizeCaptureValue(value: unknown, seen = new WeakSet<object>(), pare
 
 function sha256(value: string): string {
   return createHash("sha256").update(value).digest("hex");
+}
+
+/** Persist only when the effective prompt changes; successful writes remain durable across restarts. */
+function persistEffectivePromptSnapshot(metadata: ProviderRequestCaptureMetadata, prompt: string): void {
+  if (!metadata.cwd || (metadata.role !== "branch" && metadata.role !== "side-chat") || !prompt.trim()) return;
+  const promptHash = sha256(prompt);
+  if (metadata.lastSnapshotSha256 === promptHash) return;
+  if (writeEffectiveSystemPromptSnapshot(metadata.sessionId, prompt, metadata.cwd)) {
+    metadata.lastSnapshotSha256 = promptHash;
+  }
 }
 
 function captureState(metadata: ProviderRequestCaptureMetadata): { requestIndex: number; payloadIndex: number; currentModel?: ProviderRequestModel } {
@@ -248,9 +260,7 @@ function captureProviderPayload(
   try {
     const source = payloadRecord(payload);
     const resolvedSystemPrompt = payloadSystemPrompt(source, effectiveSystemPrompt);
-    if (metadata.cwd && (metadata.role === "branch" || metadata.role === "side-chat") && resolvedSystemPrompt.trim()) {
-      writeEffectiveSystemPromptSnapshot(metadata.sessionId, resolvedSystemPrompt, metadata.cwd);
-    }
+    persistEffectivePromptSnapshot(metadata, resolvedSystemPrompt);
     if (!isProviderRequestCaptureEnabled()) return;
     const sanitizedPayload = sanitizeCaptureValue(payload);
     const sanitizedMessages = sanitizeCaptureValue(payloadMessages(source)) as unknown[];
@@ -291,9 +301,7 @@ export function createProviderRequestCaptureExtension(metadata: ProviderRequestC
       if (!model) {
         try {
           const fallbackPrompt = payloadSystemPrompt(payloadRecord(event.payload), context.getSystemPrompt());
-          if (metadata.cwd && (metadata.role === "branch" || metadata.role === "side-chat") && fallbackPrompt.trim()) {
-            writeEffectiveSystemPromptSnapshot(metadata.sessionId, fallbackPrompt, metadata.cwd);
-          }
+          persistEffectivePromptSnapshot(metadata, fallbackPrompt);
         } catch {
           // Snapshot diagnostics must never break a provider request when model metadata is absent.
         }
