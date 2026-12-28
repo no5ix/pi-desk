@@ -91,8 +91,8 @@ function sanitizeCaptureValue(value: unknown, seen = new WeakSet<object>(), pare
   if (typeof value === "string") {
     if (/data:image\\/[^,]*,/i.test(value)) return `[IMAGE_DATA_OMITTED length=${value.length}]`;
     return value
-      .replace(/\\b(Bearer|Basic)\\s+[^\\s"'<>]+/gi, "$1 [REDACTED]")
-      .replace(/([?&](?:api[_-]?key|access[_-]?token|refresh[_-]?token|security[_-]?token|token|secret|password)=)[^&#\\s]*/gi, "$1[REDACTED]");
+      .replace(/\b(Bearer|Basic)\s+[^\s"'<>]+/gi, "$1 [REDACTED]")
+      .replace(/([?&](?:api[_-]?key|access[_-]?token|refresh[_-]?token|security[_-]?token|token|secret|password)=)[^&#\s]*/gi, "$1[REDACTED]");
   }
   if (value === null || typeof value !== "object") return value;
   if (seen.has(value)) return "[Circular]";
