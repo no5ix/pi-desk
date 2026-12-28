@@ -315,7 +315,11 @@ export function deriveEvaluatorParents(
   // The bound is a clear, not an eviction: beyond it, rows simply pay one bounded read again.
   if (options.memo.size > maxMemo) options.memo.clear();
   for (const session of sessions) {
-    if (session.relation) continue;
+    const relationKind = (session.relation as { kind?: unknown } | undefined)?.kind;
+    // Pi marks every ordinary branch copy as a generic fork. The evaluator marker is the
+    // stronger semantic relation and must replace that generic relation; scheduled/subagent
+    // relations remain authoritative and are left untouched.
+    if (session.relation && relationKind !== "fork") continue;
     if (knownParents.has(session.id)) continue;
     const name = session.name;
     const evaluatorNamed = Boolean(name && EVALUATOR_ROW_NAME_PREFIXES.some((prefix) => name.startsWith(prefix)));
@@ -367,8 +371,8 @@ export function deriveEvaluatorParentsForList(
  * copied into the row: a worker whose row is not in this list leaves the evaluator a row of its own,
  * and `lib/sidebar-session-nodes.ts` resolves a missing ancestor by walking the chain.
  *
- * A row that already has a relation keeps it: the record is a pairing, not a fact about how the
- * session was born, and the scheduled/subagent relation the scanner read is the stronger one.
+ * A scheduled or subagent relation keeps precedence. A generic `fork` relation is replaced by
+ * `evaluator`, because the evaluator marker carries the more specific parent-child meaning.
  */
 export function attachSupervisorEvaluatorRelations<T extends { id: string; relation?: unknown }>(
   sessions: readonly T[],
@@ -377,7 +381,8 @@ export function attachSupervisorEvaluatorRelations<T extends { id: string; relat
   if (parents.size === 0) return sessions as T[];
   return sessions.map((session) => {
     const workerSessionId = parents.get(session.id);
-    if (!workerSessionId || session.relation) return session;
+    const relationKind = (session.relation as { kind?: unknown } | undefined)?.kind;
+    if (!workerSessionId || (session.relation && relationKind !== "fork")) return session;
     return { ...session, relation: { kind: "evaluator" as const, parentSessionId: workerSessionId } };
   });
 }
