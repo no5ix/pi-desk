@@ -349,7 +349,7 @@ function handleProviderRequestCapture(
 export function createProviderRequestCaptureExtension(metadata: ProviderRequestCaptureMetadata): ExtensionFactory {
   return (pi: ExtensionAPI) => {
     pi.on("before_provider_request", (event, context) => {
-      handleProviderRequestCapture(metadata, event.payload, context.model, context.getSystemPrompt);
+      handleProviderRequestCapture(metadata, event.payload, context.model, () => context.getSystemPrompt());
     });
   };
 }
