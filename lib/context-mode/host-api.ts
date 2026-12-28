@@ -8,16 +8,17 @@ import { canonicalPath } from "../sandbox/core.mjs";
 export function createContextModeHostApiDefinition(options: {
   ownerSessionId: string;
   cwd: string;
-  internalApiToken: string;
+  workerSourcePath: string;
   requestSentinelApproval?: (request: any) => Promise<any>;
 }): ToolDefinition {
   return {
     name: "ctx_execute_process",
     __piDeskInternalApi: true,
+    __piDeskWorkerToolName: "ctx_execute",
+    __piDeskAllowedWorkerSourcePath: canonicalPath(options.workerSourcePath),
     label: "Context Mode isolated process bridge",
     description: "Internal process bridge for the session-side Context Mode instance. Agent requests use the host or session ctx_execute plugin tool.",
     parameters: Type.Object({
-      bridgeToken: Type.String({ minLength: 1 }),
       argv: Type.Array(Type.String(), { minItems: 1, maxItems: 256 }),
       cwd: Type.String(),
       env: Type.Optional(Type.Record(Type.String(), Type.String())),
@@ -25,11 +26,7 @@ export function createContextModeHostApiDefinition(options: {
       maxBytes: Type.Optional(Type.Number()),
       operation: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
     }, { additionalProperties: false }) as any,
-    execute: async (_toolCallId: string, params: Record<string, unknown>, signal?: AbortSignal) => {
-      if (params.bridgeToken !== options.internalApiToken) {
-        throw new Error("ctx_execute is an internal Context Mode runtime API; direct invocation is not permitted");
-      }
-      const { bridgeToken: _bridgeToken, ...request } = params;
+    execute: async (_toolCallId: string, request: Record<string, unknown>, signal?: AbortSignal) => {
       const registry = getSessionExecutorRegistry();
       if (!registry.getSession(options.ownerSessionId)) {
         throw new Error("the Context Mode session executor is unavailable");
