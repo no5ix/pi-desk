@@ -112,6 +112,7 @@ export function createSideSession(
     `side-${randomUUID()}`,
     firstEntry.parentId ?? null,
     parentPromptSnapshotId,
+    copy.parentToolNames,
   );
   firstEntry.parentId = metadata.id;
   const leaf = JSON.parse(rest.at(-1) ?? first) as { id: string };
@@ -126,7 +127,14 @@ function copySessionBranch(
   sourcePath: string,
   liveLeafId: string | null | undefined,
   nameFor: (source: SessionManager) => string | undefined,
-): { sessionId: string; path: string; name: string | undefined; sourceSessionId: string; toolSelection: string[] | undefined } {
+): {
+  sessionId: string;
+  path: string;
+  name: string | undefined;
+  sourceSessionId: string;
+  toolSelection: string[] | undefined;
+  parentToolNames: string[] | undefined;
+} {
   const live = liveLeafId !== undefined;
   // SessionManager.open() of a missing path silently starts an empty session.
   if (!existsSync(sourcePath)) {
@@ -169,6 +177,10 @@ function copySessionBranch(
   const name = nameFor(manager);
   const sourceSessionId = manager.getSessionId();
   const toolSelection = readSessionToolSelection(manager.getEntries() as unknown as SessionEntry[]);
+  // The latest provider-visible tool manifest is the source of truth for the parent's
+  // active tools, including extension and MCP tools that cannot be represented by the
+  // built-in preset pin alone.
+  const parentToolNames = branchToolNames(branch as unknown as SessionEntry[]);
   const path = createBranchedSessionFromManager(manager, leafId);
   // Appended to the copy's file; a shell-only copy keeps it in memory until
   // it is written below.
@@ -183,5 +195,39 @@ function copySessionBranch(
     }
   }
   if (!path || !existsSync(path)) throw new Error("Failed to fork the session");
-  return { sessionId: manager.getSessionId(), path, name, sourceSessionId, toolSelection };
+  return { sessionId: manager.getSessionId(), path, name, sourceSessionId, toolSelection, parentToolNames };
+}
+
+function branchToolNames(entries: readonly SessionEntry[]): string[] | undefined {
+  const names = new Set<string>();
+  let foundManifest = false;
+  for (const entry of entries) {
+    if (entry.type !== "message" || entry.message.role !== "system") continue;
+    const message = entry.message as typeof entry.message & {
+      toolsAdded?: unknown;
+      toolsRemoved?: unknown;
+    };
+    if (Array.isArray(message.toolsAdded)) {
+      foundManifest = true;
+      for (const tool of message.toolsAdded) {
+        const name = typeof tool === "string"
+          ? tool
+          : typeof tool === "object" && tool !== null && typeof (tool as { name?: unknown }).name === "string"
+            ? (tool as { name: string }).name
+            : undefined;
+        if (name) names.add(name);
+      }
+    }
+    if (Array.isArray(message.toolsRemoved)) {
+      for (const tool of message.toolsRemoved) {
+        const name = typeof tool === "string"
+          ? tool
+          : typeof tool === "object" && tool !== null && typeof (tool as { name?: unknown }).name === "string"
+            ? (tool as { name: string }).name
+            : undefined;
+        if (name) names.delete(name);
+      }
+    }
+  }
+  return foundManifest ? [...names] : undefined;
 }
