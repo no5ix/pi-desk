@@ -182,6 +182,19 @@ function payloadText(content: unknown): string {
 
 function payloadSystemPrompt(payload: Record<string, unknown>, fallback: string): string {
   const messages = payloadMessages(payload);
+  // Explicit provider fields are the serialized system instruction. Prefer them over
+  // the Pi transcript because before_agent_start may replace the provider prompt while
+  // the transcript intentionally retains its original structured sections.
+  for (const key of ["system", "instructions", "system_instruction", "systemInstruction"]) {
+    if (typeof payload[key] === "string") return payload[key] as string;
+    const value = payload[key];
+    if (typeof value === "object" && value !== null) {
+      const record = value as Record<string, unknown>;
+      // Some adapters serialize system prompts as arrays of text blocks; others use { parts }.
+      const text = payloadText(record.content ?? record.parts ?? value);
+      if (text) return text;
+    }
+  }
   if (messages.some((message) => (
     typeof message === "object" && message !== null
     && (message as Record<string, unknown>).role === "system"
@@ -194,21 +207,10 @@ function payloadSystemPrompt(payload: Record<string, unknown>, fallback: string)
       // Fall back to the session context if the provider payload is not a Pi transcript.
     }
   }
-  for (const key of ["system", "instructions", "system_instruction", "systemInstruction"]) {
-    if (typeof payload[key] === "string") return payload[key] as string;
-    const value = payload[key];
-    if (typeof value === "object" && value !== null) {
-      const record = value as Record<string, unknown>;
-      // Some adapters serialize system prompts as arrays of text blocks; others use { parts }.
-      const text = payloadText(record.content ?? record.parts ?? value);
-      if (text) return text;
-    }
-  }
-  for (const message of payloadMessages(payload)) {
+  for (const message of messages) {
     if (typeof message !== "object" || message === null) continue;
     const record = message as Record<string, unknown>;
     if (record.role === "system" || record.role === "developer") {
-      if (record.sections !== undefined && fallback) return fallback;
       const text = payloadText(record.content);
       if (text) return text;
     }
