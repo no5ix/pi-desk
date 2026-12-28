@@ -86,7 +86,7 @@ import { announceAttention, announceRunEnd, noteComposerWorkPending, noteConvers
 import type { AgentRunOutcome, AgentTaskSnapshot } from "./types";
 import { errorMessage } from "./errors.ts";
 import { PRESET_READ_ONLY } from "./tool-presets";
-import { createSessionHistoryTool, SESSION_HISTORY_TOOL_NAME } from "./session-history-tool.ts";
+import { createSessionHistoryToolExtension, SESSION_HISTORY_TOOL_NAME } from "./session-history-tool.ts";
 export type { AgentRunOutcome, AgentTaskSnapshot } from "./types";
 import { isVerboseLogging } from "../bin/pi-web-options.js";
 import { hasActiveSessionLivenessProvider } from "./session-liveness";
@@ -643,7 +643,7 @@ const CUSTOM_UI_KEYBINDINGS = new TuiKeybindingsManager(TUI_KEYBINDINGS);
 // Tools that belong to the session, not to a branch of it: the ones that reach other tools,
 // and pi-web's subagent tools, which the built-in subagent setting switches on for the whole
 // session. Navigation keeps them although the target branch was recorded without them.
-const SESSION_TOOL_NAMES = new Set<string>(["codemode", "tool_search", ...SUBAGENT_CONTROL_TOOL_NAMES]);
+const SESSION_TOOL_NAMES = new Set<string>(["codemode", "tool_search", SESSION_HISTORY_TOOL_NAME, ...SUBAGENT_CONTROL_TOOL_NAMES]);
 
 /**
  * The active tools for a coding tool selection. The selection replaces only the coding
@@ -7699,6 +7699,17 @@ export async function startRpcSession(
                   ]
                 : []),
               ...((isSupervisorEvaluator || isSideChat) && exactSystemPromptOverride !== undefined ? [exactSystemPromptExtension] : []),
+              ...((isSupervisorEvaluator || isSentinel)
+                ? [createSessionHistoryToolExtension(
+                    sandboxOwnerSessionId ?? sessionId,
+                    (targetSessionId) => {
+                      const live = getLiveRpcSession(targetSessionId);
+                      if (!live?.isAlive()) return undefined;
+                      if (live.inner.sessionManager.getSessionId() !== targetSessionId) return undefined;
+                      return live.inner.sessionManager.getBranch() as unknown as SessionEntry[];
+                    },
+                  )]
+                : []),
               createProviderRequestCaptureExtension(providerCaptureMetadata),
               createPromptSectionOrderExtension(),
             ],
@@ -7878,27 +7889,7 @@ export async function startRpcSession(
           } | undefined)?.model,
         })
       : undefined;
-    // Internal reviewers get a host-owned, ID-addressed history reader. It never
-    // accepts file paths and resolves targets through the session catalogue.
-    const sessionHistoryTool = isSentinel || isSupervisorEvaluator
-      ? createSessionHistoryTool(
-          sandboxOwnerSessionId ?? sessionId,
-          (targetSessionId) => {
-            const live = getLiveRpcSession(targetSessionId);
-            if (!live?.isAlive()) return undefined;
-            // The live registry is keyed by the wrapper ID, but verify the
-            // underlying SessionManager identity too before exposing its branch.
-            // If a stale/replaced wrapper is ever present under the wrong key,
-            // fall back to the disk path + header verification in the tool.
-            if (live.inner.sessionManager.getSessionId() !== targetSessionId) return undefined;
-            return live.inner.sessionManager.getBranch() as unknown as SessionEntry[];
-          },
-        )
-      : undefined;
-    const customTools = [
-      ...(sandboxCustomTools ?? []),
-      ...(sessionHistoryTool ? [sessionHistoryTool] : []),
-    ];
+    const customTools = [...(sandboxCustomTools ?? [])];
     const { session: inner } = await createAgentSessionFromServices({
       services,
       sessionManager,
