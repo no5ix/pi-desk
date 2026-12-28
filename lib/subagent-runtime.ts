@@ -1100,12 +1100,12 @@ export function createSubagentController(
           : {}),
       });
 
-      // Runtime plugin APIs register while the ResourceLoader starts. Let a
-      // plugin that owns a standard tool name win over platform fallback APIs.
-      const registeredHostApiNames = new Set(unsandboxedApiState.snapshot().map((api) => api.name));
+      // Keep platform APIs registered as fallbacks even when a plugin owns
+      // the same name. The registry prefers plugin APIs and restores the
+      // platform implementation automatically if that plugin unloads.
       unsandboxedApiState.registerOwner(
         "pi-desk-platform:host-capabilities",
-        hostBuiltinApis.filter((api) => !registeredHostApiNames.has(api.name)),
+        hostBuiltinApis,
       );
 
       if (codemodeEnabled && !services.resourceLoader.getExtensions().extensions.some((extension) => extension.tools.has("codemode"))) {
