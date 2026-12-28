@@ -94,8 +94,9 @@ function resultText(value: unknown): { content: Array<{ type: "text"; text: stri
 }
 
 /**
- * One explicit gateway for APIs whose implementations execute in the unsandboxed
- * runtime. The registry is intentionally session-local: the ExtensionAPI supplied
+ * One explicit gateway for APIs registered in the parent runtime. Each API retains
+ * its own execution boundary; some delegate into the owning session executor. The
+ * registry is intentionally session-local: the ExtensionAPI supplied
  * here belongs to one AgentSession and its getAllTools() view is never shared with
  * another session.
  *
@@ -117,7 +118,7 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
         label: "Run in host",
         defaultActive: false,
         description: [
-          "Invoke registered APIs in this Pi session's unsandboxed runtime.",
+          "Invoke registered APIs in this Pi session's parent runtime. Each API retains its own execution boundary and may delegate to the owning session executor.",
           "Use discover=true to inspect available API names, descriptions, and input schemas.",
           "Use calls to invoke one or more APIs by their exact registered names.",
           "This is an explicit execution-boundary crossing. It does not invoke session-worker proxies, ordinary sandboxed tools, arbitrary JavaScript, imports, or unregistered functions.",
@@ -221,7 +222,7 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
             if (!api) {
               results.push({
                 tool: call.tool,
-                error: "API is not registered in this session's unsandboxed runtime. Use discover=true to inspect available APIs.",
+                error: "API is not registered in this session's parent runtime. Use discover=true to inspect available APIs.",
                 isError: true,
               });
               continue;
