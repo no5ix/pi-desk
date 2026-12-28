@@ -176,20 +176,30 @@ function copySessionBranch(
   // though it is the current selection when the user forks without sending another
   // message. Include only records attached to this branch, never pins from sibling
   // branches.
+  const allEntries = manager.getEntries();
   const branchIds = new Set(branch.map((entry) => entry.id));
-  // Include trailing metadata only when forking the actual current leaf. An
-  // explicitly selected historical leaf must not inherit a tool pin written
-  // later against that same message while another branch is now active.
+  const leafIndex = allEntries.findIndex((entry) => entry.id === leafId);
+  // The SDK may include a custom entry attached to the selected leaf even when
+  // that entry was appended later to represent a tool pin for a subsequent turn.
+  // Historical forks must not see metadata that occurs after their selected leaf.
+  const branchWithHistoricalMetadata = branch.filter((entry) => {
+    if (entry.type !== "custom" || entry.customType !== TOOL_SELECTION_TYPE) return true;
+    const entryIndex = allEntries.findIndex((candidate) => candidate.id === entry.id);
+    return entryIndex >= 0 && entryIndex <= leafIndex;
+  });
+  // A pin written after the current leaf is still active when the user forks the
+  // current session without sending another message. It is not part of a historical
+  // fork, even if its parentId happens to be that historical leaf.
   const isCurrentLeaf = leafId === manager.getLeafId();
-  const leafToolSelectionEntries = isCurrentLeaf
-    ? manager.getEntries().filter((entry) =>
-        entry.type === "custom"
+  const trailingLeafToolSelections = isCurrentLeaf
+    ? allEntries.filter((entry, index) =>
+        index > leafIndex
+        && entry.type === "custom"
         && entry.customType === TOOL_SELECTION_TYPE
-        && typeof entry.parentId === "string"
-        && branchIds.has(entry.parentId),
+        && entry.parentId === leafId,
       )
     : [];
-  const branchWithLeafToolSelection = [...branch, ...leafToolSelectionEntries] as SessionEntry[];
+  const branchWithLeafToolSelection = [...branchWithHistoricalMetadata, ...trailingLeafToolSelections] as SessionEntry[];
   // A copy carrying a subagent's metadata would be read as that subagent and
   // folded, out of sight, into its parent's family.
   if (readSubagentRun(branch as unknown as SessionEntry[], "", sourcePath)) {
