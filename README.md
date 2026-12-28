@@ -287,6 +287,7 @@ Plugins:
 - https://github.com/trotsky1997/pi-lsp-extension
 - npm:context-mode 
 - npm:@ff-labs/pi-fff 
+- npm:pi-background-tasks
 - npm:@vndv/pi-codegraph 
 - npm:pi-better-harness (off on Pi-Desk, only on for Pi CLI)
 

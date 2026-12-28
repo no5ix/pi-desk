@@ -243,7 +243,41 @@ async function panel(label, { width, height, touch, theme = "light" }) {
   assert.ok(!/Pick a file to read its diff/.test(panelText), `${label}: the empty diff area says nothing`);
 
   // ─── a branch and its remote, at the same checkpoint, are one chip ───
-  const syncedRow = page.locator("#git-panel .git-log-row:has(.git-ref-chip.is-synced)").first();
+  // The asked-for #CDC12D border is the checked-out branch alone: its local
+  // chip (here unpushed: the dotted square, yellow), and its remote-tracking
+  // chips (yellow). A synced pair on another branch is solid, not yellow.
+  const currentChip = page.locator("#git-panel .git-ref-chip.is-current.git-ref-branch");
+  assert.equal(await currentChip.count(), 1, `${label}: one chip carries the checked-out branch`);
+  assert.equal((await currentChip.first().innerText()).trim(), "fix/flat-chat-blocks",
+    `${label}: the current branch chip carries the branch name`);
+  const currentBorder = await currentChip.first().evaluate((el) => getComputedStyle(el).borderTopColor);
+  assert.equal(currentBorder, "rgb(205, 193, 45)", `${label}: the current branch chip wears the asked-for colour (${currentBorder})`);
+  const currentRemote = page.locator("#git-panel .git-log-row .git-ref-chip.is-current.git-ref-remote");
+  assert.equal(await currentRemote.count(), 1, `${label}: one chip carries the current branch's remote`);
+  assert.equal((await currentRemote.first().innerText()).trim(), "origin/fix/flat-chat-blocks",
+    `${label}: the remote chip carries the remote-tracking name`);
+  const currentRemoteStyle = await currentRemote.first().evaluate((el) => {
+    const cs = getComputedStyle(el);
+    return { color: cs.borderTopColor, style: cs.borderTopStyle, width: cs.borderTopWidth };
+  });
+  assert.equal(currentRemoteStyle.color, "rgb(205, 193, 45)", `${label}: the current branch's remote chip wears the asked-for colour (${currentRemoteStyle.color})`);
+  assert.equal(currentRemoteStyle.style, "dashed", `${label}: a remote chip keeps the dashed remote edge (${currentRemoteStyle.style})`);
+  assert.equal(currentRemoteStyle.width, "1px", `${label}: the current branch's remote chip is as thin as the other remote chips (${currentRemoteStyle.width})`);
+  // The commit detail's chips are the log's chips: the same component with the
+  // current-branch mark, so both areas draw the checked-out branch identically.
+  await page.locator("#git-panel .git-log-row:has(.git-ref-chip.is-current.git-ref-remote)").first().click();
+  const detailChip = page.locator("#git-panel .git-commit-detail-refs .git-ref-chip.is-current.git-ref-remote");
+  await detailChip.waitFor({ state: "attached", timeout: 5000 });
+  const detailStyle = await detailChip.evaluate((el) => {
+    const cs = getComputedStyle(el);
+    return { color: cs.borderTopColor, style: cs.borderTopStyle, width: cs.borderTopWidth, weight: cs.fontWeight };
+  });
+  const logStyle = await currentRemote.first().evaluate((el) => {
+    const cs = getComputedStyle(el);
+    return { color: cs.borderTopColor, style: cs.borderTopStyle, width: cs.borderTopWidth, weight: cs.fontWeight };
+  });
+  assert.deepEqual(detailStyle, logStyle, `${label}: the commit detail draws the branch chip with the commits log design (${JSON.stringify(detailStyle)} vs ${JSON.stringify(logStyle)})`);
+  const syncedRow = page.locator("#git-panel .git-log-row:has(.git-ref-chip.is-synced:not(.is-current))").first();
   assert.equal(await syncedRow.locator(".git-ref-chip").count(), 2,
     `${label}: the branch and its remote are one chip, not two (${await syncedRow.locator(".git-ref-chip").count()} chips on that row)`);
   const synced = syncedRow.locator(".git-ref-chip.is-synced");
@@ -251,7 +285,7 @@ async function panel(label, { width, height, touch, theme = "light" }) {
   assert.equal((await synced.first().innerText()).trim(), "origin & feat/synced-branch",
     `${label}: the chip says origin & the branch`);
   const syncedBorder = await synced.first().evaluate((el) => getComputedStyle(el).borderTopColor);
-  assert.equal(syncedBorder, "rgb(205, 193, 45)", `${label}: the synced chip's border is the asked-for colour (${syncedBorder})`);
+  assert.notEqual(syncedBorder, "rgb(205, 193, 45)", `${label}: #CDC12D is reserved for the current branch chip (${syncedBorder})`);
 
   // ─── right click is the browser's, not the panel's ───
   // (The phone shows one Git view at a time, so a branch row is only reachable

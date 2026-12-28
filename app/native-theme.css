@@ -24340,13 +24340,27 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
   border: var(--git-ref-remote-edge);
 }
 
-/* A branch and its remote at the same commit: one chip, and a border in the
-   colour the user asked for. The colour is a token so the component draws with
-   a var, as the rest of the app does. */
+/* A branch and its remote at the same commit: one chip with a solid border.
+   The colour the user asked for is a token so the component draws with a var,
+   as the rest of the app does — and it belongs to the current branch chip
+   alone. Every synced pair in the log wore the yellow, and the yellow stopped
+   naming where HEAD stands. */
 .git-ref-chip.is-synced {
-  border-color: var(--git-ref-synced);
   border-style: solid;
   color: var(--text);
+}
+
+/* The checked-out branch wears the #CDC12D ink everywhere it stands: its
+   local chip (paired with its remote: solid; unpushed: the dotted square of
+   git-ref-branch) and its remote-tracking chips. A remote-tracking chip keeps
+   the 1px dashed edge every remote wears — the colour is all that moves. No
+   other chip is allowed the colour. */
+.git-ref-chip.is-current.git-ref-branch {
+  border-color: var(--git-ref-synced);
+}
+
+.git-ref-chip.is-current.git-ref-remote {
+  border: 1px dashed var(--git-ref-synced);
 }
 
 /* The checked-out branch's chip: bolder ink and a 2px border, so the reader sees

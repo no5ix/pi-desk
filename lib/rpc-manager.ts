@@ -614,6 +614,14 @@ export interface RpcSessionStartOptions {
   sandboxOwnerSessionId?: string;
   /** Optional private session directory for a disposable internal session. */
   sessionDir?: string;
+  /**
+   * Start the session's MCP servers at creation, without waiting: `POST /api/agent/new`
+   * passes it because the first prompt follows in the same request, so the server cold
+   * start overlaps the session's birth and the first `prepareForPrompt` joins a sync
+   * already in flight. A session opened for browsing never asks for this: nothing
+   * connects until a prompt (ADR 0006).
+   */
+  warmMcp?: boolean;
 }
 
 const CODING_TOOL_NAMES = ["read", "bash", "powershell", "edit", "write", "grep", "find", "ls"];
@@ -5474,7 +5482,7 @@ const SUBAGENT_CONTROLLER = createSubagentController({
   resolveSessionPath,
   invalidateSessionList: invalidateSessionListCache,
   isBuiltInSubagentsEnabled,
-  ...(isPiDeskSentinelEnabledSync() ? { requestSentinelApproval: (ownerSessionId: string, request: any) => requestSentinelPermission(ownerSessionId, request) } : {}),
+  ...(isPiDeskSentinelEnabledSync() ? { requestSentinelApproval: (ownerSessionId: string, request: SentinelApprovalRequest) => requestSentinelPermission(ownerSessionId, request) } : {}),
 });
 
 export function getSubagentRun(sessionId: string) {
@@ -6330,6 +6338,9 @@ function attachSentinelCleanup(worker: AgentSessionWrapper, workerSessionId: str
     });
   });
 }
+
+/** The approval request the sentinel gate answers; the callback seams below name it instead of `any`. */
+type SentinelApprovalRequest = Parameters<typeof requestSentinelPermission>[1];
 
 async function requestSentinelPermission(
   workerSessionId: string,
@@ -7207,7 +7218,7 @@ export async function startRpcSession(
         operations: (shellPath: string | undefined) => createRelayBashOperations({
           ownerSessionId: sessionSandbox.ownerSessionId,
           cwd: sessionCwd,
-          ...(sentinelEnabled ? { requestSentinelApproval: (request: any) => requestSentinelPermission(sessionSandbox.ownerSessionId, request) } : {}),
+          ...(sentinelEnabled ? { requestSentinelApproval: (request: SentinelApprovalRequest) => requestSentinelPermission(sessionSandbox.ownerSessionId, request) } : {}),
           bashOptions: { shellPath },
         }),
       }
@@ -7822,7 +7833,7 @@ export async function startRpcSession(
           cwd: sessionCwd,
           bashOptions: { commandPrefix: settingsManager.getShellCommandPrefix(), shellPath: settingsManager.getShellPath() },
           ...(sentinelEnabled
-            ? { requestSentinelApproval: (request: any) => requestSentinelPermission(sessionSandbox.ownerSessionId, request) }
+            ? { requestSentinelApproval: (request: SentinelApprovalRequest) => requestSentinelPermission(sessionSandbox.ownerSessionId, request) }
             : {}),
         })
       : [];
@@ -7832,7 +7843,7 @@ export async function startRpcSession(
           cwd: sessionCwd,
           internalApiToken,
           ...(sentinelEnabled
-            ? { requestSentinelApproval: (request: any) => requestSentinelPermission(pluginWorkerSessionId!, request) }
+            ? { requestSentinelApproval: (request: SentinelApprovalRequest) => requestSentinelPermission(pluginWorkerSessionId!, request) }
             : {}),
         })]
       : [];
@@ -7842,7 +7853,7 @@ export async function startRpcSession(
       ? createSessionSandboxToolDefinitions({
           ownerSessionId: sessionSandbox.ownerSessionId,
           cwd: sessionCwd,
-          ...(sentinelEnabled ? { requestSentinelApproval: (request: any) => requestSentinelPermission(sessionSandbox.ownerSessionId, request) } : {}),
+          ...(sentinelEnabled ? { requestSentinelApproval: (request: SentinelApprovalRequest) => requestSentinelPermission(sessionSandbox.ownerSessionId, request) } : {}),
           names: isSentinel
             ? SENTINEL_TOOL_NAMES
             : isSupervisorEvaluator
@@ -8227,6 +8238,21 @@ export async function startRpcSession(
       void wrapper.waitUntilReady()
         .then(() => rememberProviderModels(inner.modelRuntime as ModelRuntime))
         .catch(() => undefined);
+    }
+
+    // A session born to be prompted now (`POST /api/agent/new`) starts its MCP
+    // servers at creation, once session_start has bound the host: the registration
+    // and the transport cold start (an `npx -y` package takes seconds to spawn and
+    // handshake) overlap the session's birth, the model listing and the client's
+    // navigation, and the first prompt's `prepareForPrompt` joins the sync already
+    // running. Never here for a session opened for browsing - nothing connects
+    // until a prompt (ADR 0006), and `wait: false` keeps this off the first reply.
+    if (options.warmMcp && mcpHost) {
+      void wrapper.waitUntilReady()
+        .then(() => mcpHost.prepareForPrompt(new AbortController().signal, { wait: false }))
+        .catch((error: unknown) => {
+          console.error(`[pi-web] the new session ${realSessionId.slice(0, 8)} could not warm its MCP servers:`, error instanceof Error ? error.message : error);
+        });
     }
 
     return { session: wrapper, realSessionId };

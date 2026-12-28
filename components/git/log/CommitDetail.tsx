@@ -41,6 +41,10 @@ interface Props {
   onOpenFileHistory: (filePath: string) => void;
   onOpenBlame: (filePath: string) => void;
   multiHashes: string[];
+  /** The checked-out branch: the pane's chips are the log's chips, and the
+   *  current branch's mark (2px border, semibold ink, #CDC12D) has to reach
+   *  them here too, so the two areas draw the branch the same way. */
+  currentBranch: string | null;
 }
 
 interface CommitDiffResponse {
@@ -62,6 +66,7 @@ export function CommitDetail({
   onOpenFileHistory,
   onOpenBlame,
   multiHashes,
+  currentBranch,
 }: Props) {
   const { t } = useI18n();
   const { menu, open, close } = useGitMenu();
@@ -280,7 +285,11 @@ export function CommitDetail({
           <span>{commit.authorName}</span>
           <span title={formatFullTime(commit.authorDate)}>{formatFullTime(commit.authorDate)}</span>
           {commit.refs.length ? (
-            <CommitRefChips className="git-commit-detail-refs" refs={commit.refs} />
+            <CommitRefChips
+              className="git-commit-detail-refs"
+              refs={commit.refs}
+              currentBranch={currentBranch}
+            />
           ) : null}
         </div>
         {commit.body ? <div className="git-commit-detail-body">{commit.body}</div> : null}
