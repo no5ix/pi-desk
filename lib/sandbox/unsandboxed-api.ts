@@ -150,16 +150,20 @@ export function withUnsandboxedApiRegistryBridge(
                 const registerTool = Reflect.get(target, property, target);
                 if (typeof registerTool !== "function") return registerTool;
                 return (definition: ToolDefinition) => {
+                  const result = Reflect.apply(registerTool, target, [definition]);
                   if (definition && typeof definition.name === "string"
                     && definition.name !== TOOL_NAME
                     && typeof definition.execute === "function"
                     && (definition as any)[WORKER_EXECUTION_MARKER] !== "session-worker"
                     && (definition.execute as any)[WORKER_EXECUTION_MARKER] !== "session-worker") {
-                    registered.set(definition.name, definition);
+                    registered.set(definition.name, {
+                      ...definition,
+                      __piDeskRequiresActiveTool: true,
+                    } as ToolDefinition);
                     disposeOwner();
                     disposeOwner = state.registerOwner(ownerKey, [...registered.values()]);
                   }
-                  return Reflect.apply(registerTool, target, [definition]);
+                  return result;
                 };
               }
               return Reflect.get(target, property, target);
