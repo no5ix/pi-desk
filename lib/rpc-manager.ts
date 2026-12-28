@@ -83,7 +83,6 @@ import { getProjectTrustStatus, projectTrustReloadOptions } from "./project-trus
 import { announceAttention, announceRunEnd, noteComposerWorkPending, noteConversationRunSettled, noteConversationRunStart } from "./task-completion-server";
 import type { AgentRunOutcome, AgentTaskSnapshot } from "./types";
 import { errorMessage } from "./errors.ts";
-import { PRESET_READ_ONLY } from "./tool-presets";
 import { createSessionHistoryToolExtension, SESSION_HISTORY_TOOL_NAME } from "./session-history-tool.ts";
 export type { AgentRunOutcome, AgentTaskSnapshot } from "./types";
 import { isVerboseLogging } from "../bin/pi-web-options.js";
@@ -200,7 +199,7 @@ import { attachBackgroundTasksBridge, getBackgroundTasksBridge, readBackgroundTa
 import { runWokeByBackgroundTask } from "./background-tasks/completion-gate";
 import { readPermissionSettings, SANDBOX_MODE_STRICT, canonicalPath } from "./sandbox/core.mjs";
 import { getSessionExecutorRegistry, sessionSandboxActive } from "./sandbox/session-executor-registry.mjs";
-import { createUnsandboxedBuiltinApiDefinitions, createRelayBashOperations, createSessionSandboxToolDefinitions, SESSION_SANDBOX_TOOL_NAMES, type SessionSandboxToolName } from "./sandbox/session-tools";
+import { createUnsandboxedBuiltinApiDefinitions, createRelayBashOperations, createSessionSandboxToolDefinitions } from "./sandbox/session-tools";
 
 // ============================================================================
 // Types
@@ -603,12 +602,10 @@ export interface RpcSessionStartOptions {
    */
   parentModelRuntime?: ModelRuntime;
   /** Internal runtime session that must not enter normal task supervision. */
-  internalRole?: "supervisor-evaluator" | "sentinel";
+  internalRole?: "sentinel";
   /**
-   * The worker session whose sandbox executor performs this session's filesystem
-   * and shell operations (the supervisor's evaluator shares the worker's OS
-   * permissions - Option A, an accepted application-level read-only boundary).
-   * Trusted host code only; a model can never set it.
+   * The owning session whose sandbox executor performs this session's filesystem
+   * and shell operations. Trusted host code only; a model can never set it.
    */
   sandboxOwnerSessionId?: string;
   /** Optional private session directory for a disposable internal session. */
@@ -6305,8 +6302,6 @@ const SUPERVISOR_EVALUATOR_TIMEOUT_MS = 5 * 60_000;
  */
 const SUPERVISOR_EVALUATOR_RUN_TIMEOUT_MS = 10 * 60_000;
 const SENTINEL_RUN_TIMEOUT_MS = resolveSentinelTimeoutMs(process.env.PI_WEB_SENTINEL_TIMEOUT_MS);
-const SUPERVISOR_EVALUATOR_TOOL_NAMES = [...PRESET_READ_ONLY];
-const SUPERVISOR_EVALUATOR_ACTIVE_TOOL_NAMES = [...SUPERVISOR_EVALUATOR_TOOL_NAMES, SESSION_HISTORY_TOOL_NAME];
 const SENTINEL_TOOL_NAMES = ["read", "grep", "find", "ls"] as const;
 const SENTINEL_ACTIVE_TOOL_NAMES = [...SENTINEL_TOOL_NAMES, SESSION_HISTORY_TOOL_NAME] as const;
 
@@ -6738,7 +6733,6 @@ export async function startRpcSession(
 ): Promise<{ session: AgentSessionWrapper; realSessionId: string }> {
   const { initialModel, allowInitialModelFallback, thinkingLevel } = options;
   const sentinelEnabled = isPiDeskSentinelEnabledSync();
-  const isSupervisorEvaluator = options.internalRole === "supervisor-evaluator";
   const persistedSentinelRecord = options.internalRole === undefined
     ? [...readSentinelRecords().values()].find((record) => record.sentinelSessionId === sessionId)
     : undefined;
@@ -6793,7 +6787,9 @@ export async function startRpcSession(
   }
   const sessionCwd = sessionManager.getCwd();
   const sessionEntries = sessionManager.getEntries() as unknown as SessionEntry[];
-  const isEvaluatorFork = sessionEntries.some((entry) => entry.type === "custom" && entry.customType === "pi-web:evaluator");
+  // The relation marker is inserted immediately after the JSONL header; SessionManager's
+  // entries preserve file order, so this constant-time check avoids scanning large transcripts.
+  const isEvaluatorFork = sessionEntries[0]?.type === "custom" && sessionEntries[0]?.customType === "pi-web:evaluator";
   const chatWorkspace = isChatWorkspacePath(sessionCwd);
   const chatFolder = isChatFolderPath(sessionCwd);
   if (chatWorkspace) await ensureChatCwd(sessionCwd);
@@ -6937,17 +6933,15 @@ export async function startRpcSession(
     chatOnly: pinnedToolNames?.length === 0 && !subagentLoadsResources,
   });
   const chatOnly = sessionPolicy.kind === "chat-only";
-  const providerCaptureRole: ProviderRequestSessionRole = isSupervisorEvaluator
-    ? "evaluator"
-    : isSentinel
-      ? "sentinel"
-      : isSideChat
-        ? "side-chat"
-        : subagentResources
-          ? "subagent"
-          : chatOnly
-            ? "chat-only"
-            : "branch";
+  const providerCaptureRole: ProviderRequestSessionRole = isSentinel
+    ? "sentinel"
+    : isSideChat
+      ? "side-chat"
+      : subagentResources
+        ? "subagent"
+        : chatOnly
+          ? "chat-only"
+          : "branch";
   const providerCaptureMetadata: ProviderRequestCaptureMetadata = {
     sessionId: sessionManager.getSessionId(),
     role: providerCaptureRole,
@@ -7016,7 +7010,7 @@ export async function startRpcSession(
       pluginExtensionPlan.unsandboxedPaths = pluginExtensionPlan.unsandboxedPaths.filter((path) => !isContextModePath(path));
       pluginExtensionPlan.sandboxedSources = pluginExtensionPlan.sandboxedSources.filter((source) => !isContextModePath(source.path));
     }
-    const contextModeSource = !sentinelEnabled || subagentResources || chatOnly || chatWorkspace || isSupervisorEvaluator || isSentinel
+    const contextModeSource = !sentinelEnabled || subagentResources || chatOnly || chatWorkspace || isSentinel
       ? null
       : resolveContextModeExtension();
     if (contextModeSource) {
@@ -7047,7 +7041,7 @@ export async function startRpcSession(
     const exactSystemPromptExtension = createExactSystemPromptExtension(() => exactSystemPromptRef.current?.());
     // codemode, tool-search, and mcp, as the pi CLI loads them, and the host that decides
     // which MCP servers the session connects (ADR 0006).
-    const builtins = subagentResources || chatOnly || isSupervisorEvaluator || isSentinel
+    const builtins = subagentResources || chatOnly || isSentinel
       ? undefined
       : await createPiWebBuiltinExtensions({ agentDir });
     // noExtensions prevents automatic third-party discovery in the shared runtime.
@@ -7108,7 +7102,7 @@ export async function startRpcSession(
     // that bus it has to own the instance, so the session gets a bus from here and the
     // extension's entrypoint as an extra loader path. A subagent run and a Chat-only session
     // load no extensions at all, so they get neither.
-    const backgroundTasksSource = subagentResources || chatOnly || isSupervisorEvaluator || isSentinel
+    const backgroundTasksSource = subagentResources || chatOnly || isSentinel
       ? { entryPath: null as string | null, reason: "disabled" as const }
       : resolveBackgroundTasksExtension(process.env, sessionCwd);
     const strictSandboxRequired = permissionSettings.mode === SANDBOX_MODE_STRICT;
@@ -7327,7 +7321,7 @@ export async function startRpcSession(
               createUnparsedToolCallExtension(),
               ...(pluginWorkerProxy ? [pluginWorkerProxy] : []),
               ...(sessionBackgroundTasksExtension ? [sessionBackgroundTasksExtension] : []),
-              ...(!isSupervisorEvaluator && !isSentinel
+              ...(!isSentinel
                 ? [
                     createProjectCommandBashExtension({
                       cwd: sessionCwd,
@@ -7341,8 +7335,8 @@ export async function startRpcSession(
                     ),
                   ]
                 : []),
-              ...((isSupervisorEvaluator || isSideChat) && exactSystemPromptOverride !== undefined ? [exactSystemPromptExtension] : []),
-              ...((isSupervisorEvaluator || isSentinel)
+              ...(isSideChat && exactSystemPromptOverride !== undefined ? [exactSystemPromptExtension] : []),
+              ...(isSentinel
                 ? [createSessionHistoryToolExtension(
                     sandboxOwnerSessionId ?? sessionId,
                     (targetSessionId) => {
@@ -7358,7 +7352,7 @@ export async function startRpcSession(
             ],
             extensionsOverride: (base: LoadExtensionsResult) =>
               withUnsandboxedApiRegistryBridge(
-                withBackgroundTasksDedupe((loaded: LoadExtensionsResult) => isSupervisorEvaluator || isSentinel
+                withBackgroundTasksDedupe((loaded: LoadExtensionsResult) => isSentinel
                   ? withoutAgentDelegation(loaded, CHAT_DELEGATION_TOOL_NAMES)
                   : preferUserBashExtension(preferPiWebSubagentExtension(loaded)))(base),
                 unsandboxedApiState,
@@ -7490,7 +7484,7 @@ export async function startRpcSession(
     // Ordinary fs/bash tools remain the session-sandboxed definitions above.
     // These separate built-in implementations are held by the run_unsandboxed
     // gateway and are never registered as standalone host_* agent tools.
-    const unsandboxedBuiltinApis = sessionSandbox && !subagentResources && !isSupervisorEvaluator && !isSentinel && !chatOnly && !chatWorkspace
+    const unsandboxedBuiltinApis = sessionSandbox && !subagentResources && !isSentinel && !chatOnly && !chatWorkspace
       ? createUnsandboxedBuiltinApiDefinitions({
           ownerSessionId: sessionSandbox.ownerSessionId,
           cwd: sessionCwd,
@@ -7519,9 +7513,7 @@ export async function startRpcSession(
           ...(sentinelEnabled ? { requestSentinelApproval: (request: SentinelApprovalRequest) => requestSentinelPermission(sessionSandbox.ownerSessionId, request) } : {}),
           names: isSentinel
             ? SENTINEL_TOOL_NAMES
-            : isSupervisorEvaluator
-              ? SUPERVISOR_EVALUATOR_TOOL_NAMES.filter((name) => (SESSION_SANDBOX_TOOL_NAMES as readonly string[]).includes(name)) as SessionSandboxToolName[]
-              : undefined,
+            : undefined,
           readOptions: { autoResizeImages: settingsManager.getImageAutoResize() },
           bashOptions: {
             commandPrefix: settingsManager.getShellCommandPrefix(),
@@ -7559,9 +7551,7 @@ export async function startRpcSession(
       const chatRestricted = chatWorkspace && !chatUnlocked;
       const activeToolNames = isSentinel
         ? SENTINEL_ACTIVE_TOOL_NAMES.filter((name) => inner.getAllTools().some((tool) => tool.name === name))
-        : isSupervisorEvaluator
-          ? SUPERVISOR_EVALUATOR_ACTIVE_TOOL_NAMES.filter((name) => inner.getAllTools().some((tool) => tool.name === name))
-          : resolveActiveToolNames(
+        : resolveActiveToolNames(
             inner,
             chatRestricted
               ? chatFolder ? [...CHAT_FOLDER_TOOL_NAMES] : [CHAT_READ_TOOL_NAME]
@@ -7573,7 +7563,7 @@ export async function startRpcSession(
       // A side chat that runs Code mode activates it explicitly: `codemode` registers
       // inactive by its own extension, and resolveActiveToolNames() carries no coding tool
       // through unless it is in the selection, which a pin never names.
-      const unsandboxedGatewayAvailable = !subagentResources && !isSupervisorEvaluator && !isSentinel && !chatOnly && !chatWorkspace
+      const unsandboxedGatewayAvailable = !subagentResources && !isSentinel && !chatOnly && !chatWorkspace
         && (unsandboxedBuiltinApis.length > 0 || contextModeHostApis.length > 0 || pluginExtensionPlan.unsandboxedPaths.length > 0 || backgroundTasksAvailable || (builtins?.extensions?.length ?? 0) > 0);
       // The host gateway is a runtime capability, not a coding-tool preset.
       // If the same project runtime exposes it to the parent, a Side Chat should
@@ -7601,7 +7591,7 @@ export async function startRpcSession(
     const initialEffectiveSystemPrompt = orderedEffectiveSystemPrompt(inner.agent.state?.messages)
       || inner.agent.state?.systemPrompt
       || inner.systemPrompt;
-    if (!subagentResources && !chatOnly && !chatWorkspace && !isSideChat && !isSupervisorEvaluator && !isSentinel
+    if (!subagentResources && !chatOnly && !chatWorkspace && !isSideChat && !isSentinel
       && initialEffectiveSystemPrompt) {
       writeEffectiveSystemPromptSnapshot(inner.sessionId, initialEffectiveSystemPrompt, sessionCwd);
     }
@@ -7614,7 +7604,7 @@ export async function startRpcSession(
     // The conversations supervision acts on. The same gate registers the host with the coordinator and
     // grants it the revive seam, so a conversation the coordinator never watches (a chat, a side chat, a
     // subagent run, the supervisor's own evaluator) is also never woken by a due check.
-    const canRevive = !subagentResources && !chatOnly && !isSideChat && !isSupervisorEvaluator && !isSentinel && !isEvaluatorFork;
+    const canRevive = !subagentResources && !chatOnly && !isSideChat && !isSentinel && !isEvaluatorFork;
     const supervisorHost: SupervisorHost = {
       sessionId: supervisedSessionId,
       longRunningCommands: () => supervisorWrapper?.longRunningCommandSnapshot() ?? [],
@@ -7760,10 +7750,10 @@ export async function startRpcSession(
       // A reopened subagent needs the same host handle as a freshly spawned child.
       // Without it, prepareMcpForRun cannot synchronize or wait for its MCP servers.
       ...(subagentResources && subagentMcp?.mcpHost ? { mcpHost: subagentMcp.mcpHost } : {}),
-      ...(!subagentResources && !chatOnly && !isSideChat && !isSupervisorEvaluator && !isSentinel && !isEvaluatorFork
+      ...(!subagentResources && !chatOnly && !isSideChat && !isSentinel && !isEvaluatorFork
         ? { onRunStalled: (details: Parameters<NonNullable<AgentSessionWrapperOptions["onRunStalled"]>>[0]) => noteSupervisedStall(supervisedSessionId, details) }
         : {}),
-      ...(isSupervisorEvaluator || isSentinel
+      ...(isSentinel
         ? { liveness: { noticeMs: 0, abortMs: 0, toolNoticeMs: 0, unboundedCommandMs: 0 } }
         : {}),
       onAgentRunComplete: (completedSessionId, outcome, requestedAt, backgroundWorkStarted, composerWorkPending) => {
@@ -7777,7 +7767,7 @@ export async function startRpcSession(
         // transcript already owned by this runtime. Only the two explicit escalation cases (a liveness
         // notice or PI_SUPERVISOR_BLOCKED) create a temporary independent evaluator; the coordinator
         // owns that lifecycle and delivers its result back to this worker.
-        if (!subagentResources && !chatOnly && !isSideChat && !isSupervisorEvaluator && !isSentinel && !isEvaluatorFork) {
+        if (!subagentResources && !chatOnly && !isSideChat && !isSentinel && !isEvaluatorFork) {
           noteSupervisedRunEnd({
             host: supervisorHost,
             outcome: outcome.status,
@@ -7847,7 +7837,7 @@ export async function startRpcSession(
           console.error("[pi-web] failed to send attention push:", error instanceof Error ? error.message : error);
         });
       },
-      suppressCompletionNotifications: Boolean(subagentResources) || isSideChat || isSupervisorEvaluator || isSentinel || isEvaluatorFork,
+      suppressCompletionNotifications: Boolean(subagentResources) || isSideChat || isSentinel || isEvaluatorFork,
       ...(subagentResources
         ? { onDirectTurnSettled: (aborted: boolean) => SUBAGENT_CONTROLLER.settleDirectTurn(inner.sessionId, aborted) }
         : {}),
