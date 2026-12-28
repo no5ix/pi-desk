@@ -6773,7 +6773,7 @@ async function runSupervisorEvaluator(
     // thinking level on every inspection, not only when its session is first created.
     if (workerModel) {
       const currentModel = evaluator.inner.model;
-      if (currentModel?.provider !== workerModel.provider || currentModel.id !== workerModel.modelId) {
+      if (!currentModel || currentModel.provider !== workerModel.provider || currentModel.id !== workerModel.modelId) {
         const targetModel = evaluator.inner.modelRuntime.getModel(workerModel.provider, workerModel.modelId)
           ?? findDeferredModel(evaluator.inner.modelRuntime as ModelRuntime, workerModel.provider, workerModel.modelId);
         if (!targetModel) {
