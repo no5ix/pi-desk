@@ -22,7 +22,7 @@ export function createContextModeHostApiDefinition(options: {
       maxBytes: Type.Optional(Type.Number()),
       operation: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
     }, { additionalProperties: false }) as any,
-    execute: async (_toolCallId, params, signal) => {
+    execute: async (_toolCallId: string, params: Record<string, unknown>, signal?: AbortSignal) => {
       const registry = getSessionExecutorRegistry();
       if (!registry.getSession(options.ownerSessionId)) {
         throw new Error("the Context Mode session executor is unavailable");
