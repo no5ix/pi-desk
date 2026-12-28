@@ -298,7 +298,9 @@ export function createSessionBackgroundTasksExtension(
           const originalCommand = typeof spawnOptions.__piDeskOriginalCommand === "string"
             ? spawnOptions.__piDeskOriginalCommand
             : [command, ...args].join(" ");
-          const policySignal = (spawnOptions.__piDeskPolicySignal as AbortSignal | undefined) ?? signal;
+          const policySignal = (spawnOptions.__piDeskPolicySignal as AbortSignal | undefined)
+            ?? (spawnOptions.signal as AbortSignal | undefined)
+            ?? signal;
           delete spawnOptions.__piDeskOriginalCommand;
           delete spawnOptions.__piDeskPolicySignal;
           const childEnv = (spawnOptions.env as NodeJS.ProcessEnv | undefined) ?? process.env;
@@ -349,7 +351,7 @@ export function createSessionBackgroundTasksExtension(
           command,
           args,
           options: options ?? {},
-        }, options?.__piDeskPolicySignal as AbortSignal | undefined);
+        }, (options?.__piDeskPolicySignal ?? options?.signal) as AbortSignal | undefined);
         return child;
       };
       try {
