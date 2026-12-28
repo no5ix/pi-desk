@@ -178,6 +178,7 @@ export function readEffectiveSystemPromptSnapshotForBranch(
 
 /** Recover the last system message from a persisted Pi branch without rebuilding project context. */
 export function extractSystemPromptFromEntries(entries: readonly unknown[]): string | null {
+  if (!Array.isArray(entries)) return null;
   const messages = entries.flatMap((entry) => {
     const candidate = entry as { type?: unknown; message?: unknown } | null;
     return candidate?.type === "message" && typeof candidate.message === "object" && candidate.message !== null
