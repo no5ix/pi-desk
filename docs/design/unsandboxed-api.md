@@ -24,9 +24,10 @@ Context Mode process API). Runtime plugin tools are reconciled from that same se
 tool registry into a dedicated `pi-runtime-plugin-tools` owner on each gateway request. This
 keeps late lifecycle registrations visible while preserving the SDK's active-tool selection.
 Gateway-only extension APIs register under their own owner and are not separately exposed as
-model tools. Replacing an owner's definitions is atomic; duplicate names across owners are
-rejected. Owners can be unregistered independently, and the registry is disposed on
-`session_shutdown`.
+model tools. Runtime extensions can use `registerUnsandboxedApiOwner` and retain its disposer;
+the disposer is identity-safe, so a late unload callback cannot remove a newer activation.
+Replacing an owner's definitions is atomic; duplicate names across owners are rejected. Owners
+can also be unregistered explicitly, and the registry is disposed on `session_shutdown`.
 
 Ordinary `bash`, `write`, and `edit` remain session-sandboxed. Their host-side counterparts are
 registered as APIs named `bash`, `write`, and `edit` only in sessions where that capability is
@@ -57,8 +58,10 @@ same generic runtime API bridge as any other explicitly registered parent API.
 Child process creation is itself an owner-scoped internal API (`spawn_child`) in the same
 session registry. The Background Tasks package calls it through the registry's owner-scoped
 internal invocation method; it does not own a separate preflight callback or alternate spawn RPC.
-The API reviews the original command through the shared Sentinel command-authorization helper,
+The API reviews the original command through the shared Sentinel authorization helper,
 then either uses the exact approved host boundary or launches through the owning session executor.
+The same approval transport and fail-closed verdict validation also protects structured
+Sentinel-approved file mutations.
 With Sentinel disabled, commands that would otherwise require review remain inside the session
 executor when one is active; they are not silently promoted to host execution. Chat workspaces
 retain their dedicated loader and tool-surface policy rather than using this normal-session
