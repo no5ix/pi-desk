@@ -229,6 +229,9 @@ export function withUnsandboxedApiRegistryBridge(
                 const registerTool = Reflect.get(target, property, target);
                 if (typeof registerTool !== "function") return registerTool;
                 return (definition: ToolDefinition) => {
+                  // The gateway name is reserved infrastructure and must never
+                  // be shadowed by a plugin instance.
+                  if (definition?.name === TOOL_NAME) return undefined;
                   const result = gatewayOnly ? undefined : Reflect.apply(registerTool, target, [definition]);
                   if (definition && typeof definition.name === "string"
                     && definition.name !== TOOL_NAME
