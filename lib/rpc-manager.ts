@@ -7252,7 +7252,7 @@ export async function startRpcSession(
     const pluginExtensionPlan = chatOnly
       ? { sandboxedPaths: [], sandboxedRoots: [], sandboxedSources: [], unsandboxedPaths: [] }
       : await resolveSessionPluginExtensionPaths(sessionCwd, agentDir, settingsManager);
-     const runtimeApiBridgeToken = randomUUID();
+    const runtimeApiBridgeToken = randomUUID();
     const internalApiToken = randomUUID();
     // Keep worker result delivery and owner-internal API authorization on distinct
     // session-local credentials. A worker bridge token alone must never authorize
