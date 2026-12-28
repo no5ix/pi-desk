@@ -79,10 +79,17 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
           onUpdate?: (partial: any) => void,
           ctx?: any,
         ) => {
+          // The gateway must not bypass a session's active-tool selection. This is
+          // especially important for host bash/write/edit: their unsandboxed APIs
+          // are available only when the corresponding ordinary capability is active.
+          const activeNames = typeof (pi as any).getActiveTools === "function"
+            ? new Set<string>((pi as any).getActiveTools())
+            : null;
           const builtinApis = state.current;
           const builtinByName = new Map<string, ToolDefinition>();
           for (const api of builtinApis) {
             if (!api || typeof api.name !== "string" || typeof api.execute !== "function") continue;
+            if (activeNames && !activeNames.has(api.name)) continue;
             if (builtinByName.has(api.name)) {
               throw new Error(`duplicate built-in unsandboxed API registration: ${api.name}`);
             }
@@ -93,6 +100,7 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
           const runtimeByName = new Map<string, ToolDefinition>();
           for (const api of runtimeTools) {
             if (!api || typeof api.name !== "string" || typeof api.execute !== "function") continue;
+            if (activeNames && !activeNames.has(api.name)) continue;
             if (api.name === TOOL_NAME || SESSION_EXECUTION_TOOL_NAMES.has(api.name)) continue;
             if ((api as any)[WORKER_EXECUTION_MARKER] === "session-worker") continue;
             if (builtinByName.has(api.name)) continue;
