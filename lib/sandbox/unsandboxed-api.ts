@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { realpathSync } from "node:fs";
 import { resolve as resolvePath } from "node:path";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
@@ -15,6 +16,14 @@ const SESSION_EXECUTION_TOOL_NAMES = new Set([
   "read", "write", "edit", "grep", "find", "ls", "bash",
 ]);
 const WORKER_EXECUTION_MARKER = "__piDeskExecutionLocation";
+
+function canonicalExtensionPath(value: string): string {
+  try {
+    return realpathSync(value);
+  } catch {
+    return resolvePath(value);
+  }
+}
 
 export type UnsandboxedApiRegistry = {
   /** Atomically replace all APIs owned by one session component. */
@@ -170,7 +179,7 @@ export function withUnsandboxedApiRegistryBridge(
   state: UnsandboxedApiRegistry,
   options: { gatewayOnlyPaths?: string[] } = {},
 ): LoadExtensionsResult {
-  const gatewayOnlyPaths = new Set((options.gatewayOnlyPaths ?? []).map((path) => resolvePath(path)));
+  const gatewayOnlyPaths = new Set((options.gatewayOnlyPaths ?? []).map((path) => canonicalExtensionPath(path)));
   // ResourceLoader can reload its extension set without shutting down the
   // AgentSession. Reconcile this namespace on every load so APIs from removed,
   // disabled, or replaced extensions cannot remain callable through the gateway.
@@ -186,7 +195,7 @@ export function withUnsandboxedApiRegistryBridge(
       if (!extension || typeof extension.factory !== "function") return extension;
       const originalFactory = extension.factory;
       const ownerKey = ownerKeys[index]!;
-      const extensionPath = resolvePath(String(extension.resolvedPath ?? extension.path ?? ""));
+      const extensionPath = canonicalExtensionPath(String(extension.resolvedPath ?? extension.path ?? ""));
       const gatewayOnly = gatewayOnlyPaths.has(extensionPath);
       return {
         ...extension,
@@ -211,7 +220,7 @@ export function withUnsandboxedApiRegistryBridge(
                       // The session worker may invoke only the host-side counterpart
                       // registered by the same extension entry point. This prevents
                       // one plugin from borrowing another plugin's host authority.
-                      __piDeskOwnerPath: resolvePath(String(extension.resolvedPath ?? extension.path ?? "")),
+                      __piDeskOwnerPath: canonicalExtensionPath(String(extension.resolvedPath ?? extension.path ?? "")),
                     } as ToolDefinition);
                     disposeOwner();
                     disposeOwner = state.registerOwner(ownerKey, [...registered.values()]);
@@ -361,10 +370,10 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
             if (isInternalApi && (!isWorkerBridgeCall || rawArgs.internalApiToken !== state.getInternalApiToken())) continue;
             if (isWorkerBridgeCall && !isInternalApi) {
               const ownerPath = typeof (api as any).__piDeskOwnerPath === "string"
-                ? resolvePath((api as any).__piDeskOwnerPath)
+                ? canonicalExtensionPath((api as any).__piDeskOwnerPath)
                 : undefined;
               const callerPath = typeof rawArgs.workerSourcePath === "string"
-                ? resolvePath(rawArgs.workerSourcePath)
+                ? canonicalExtensionPath(rawArgs.workerSourcePath)
                 : undefined;
               // A worker extension can call its own host-side instance, not
               // arbitrary tools registered by other host extensions.
