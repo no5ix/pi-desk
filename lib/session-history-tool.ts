@@ -53,8 +53,8 @@ export function boundedTextItems<T extends { id: string; text: string }>(
 }
 
 /**
- * Read-only, owner-scoped history retrieval for internal reviewers. A caller can
- * request only its owning worker session, never another session or a filesystem
+ * Read-only, session-scoped history retrieval. A caller can request only the
+ * session this tool was provisioned for, never another session or a filesystem
  * path; the host catalogue and file header verify the session identity.
  */
 export function createSessionHistoryTool(
@@ -67,7 +67,7 @@ export function createSessionHistoryTool(
     description: "Retrieve human-authored user requests, follow-ups, and derived compaction summaries from the active branch of the session this tool is bound to (the worker session for internal reviewers). Omit session_id to read that session. The tool is authorized to read only its bound session; a different session_id is rejected. Each response is also capped at 32 summaries and 32 messages to bound metadata overhead. If truncated=true, continue with the returned next_cursor until truncated=false. For incremental updates, pass all fields from next_cursor. If truncated within an entry, pending_entry_id and pending_entry_offset resume at the exact character offset; otherwise after_entry_id marks the last fully consumed entry. If the branch lineage changed or the cursor is no longer present on the active branch, the tool returns a full snapshot with reset=true. This tool is read-only and accepts no filesystem paths.",
     promptSnippet: "Retrieve the active-branch user request history for this session",
     parameters: Type.Object({
-      session_id: Type.Optional(Type.String({ description: "The owning worker session ID. Defaults to the worker session being reviewed; other session IDs are not authorized." })),
+      session_id: Type.Optional(Type.String({ description: "The bound session ID. Defaults to this session; other session IDs are not authorized." })),
       known_branch_version: Type.Optional(Type.String({ description: "branch_version returned by the previous call." })),
       after_entry_id: Type.Optional(Type.Union([Type.String(), Type.Null()], { description: "next_cursor.after_entry_id returned by the previous call." })),
       pending_entry_id: Type.Optional(Type.String({ description: "next_cursor.pending_entry_id when continuing a partially returned entry." })),
@@ -80,7 +80,7 @@ export function createSessionHistoryTool(
         return { content: [{ type: "text", text: "Invalid session ID. No session was read." }], details: undefined, isError: true };
       }
       if (targetSessionId !== defaultSessionId) {
-        return { content: [{ type: "text", text: "This reviewer is only authorized to read its owning worker session. No other session was read." }], details: undefined, isError: true };
+        return { content: [{ type: "text", text: "This tool is only authorized to read its bound session. No other session was read." }], details: undefined, isError: true };
       }
       const liveEntries = getLiveEntries?.(targetSessionId);
       let entries: readonly unknown[];
