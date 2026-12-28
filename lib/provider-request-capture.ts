@@ -20,6 +20,8 @@ export interface ProviderRequestCaptureMetadata {
   role: ProviderRequestSessionRole;
   modelRuntime?: object;
   cwd?: string;
+  /** Current persisted branch leaf, used to bind provider snapshots to their history point. */
+  getBranchAnchorId?: () => string | null | undefined;
   captureState?: { requestIndex: number; payloadIndex: number; currentModel?: ProviderRequestModel };
   /** Avoid synchronous snapshot-file validation on every request when the prompt is unchanged. */
   lastSnapshotSha256?: string;
@@ -143,7 +145,13 @@ function persistEffectivePromptSnapshot(metadata: ProviderRequestCaptureMetadata
   if (!metadata.cwd || (metadata.role !== "branch" && metadata.role !== "side-chat") || !prompt.trim()) return;
   const promptHash = sha256(prompt);
   if (metadata.lastSnapshotSha256 === promptHash) return;
-  if (writeEffectiveSystemPromptSnapshot(metadata.sessionId, prompt, metadata.cwd)) {
+  let branchAnchorId: string | undefined;
+  try {
+    branchAnchorId = metadata.getBranchAnchorId?.() ?? undefined;
+  } catch {
+    // Snapshot persistence is best-effort; a missing anchor must not affect the provider request.
+  }
+  if (writeEffectiveSystemPromptSnapshot(metadata.sessionId, prompt, metadata.cwd, { branchAnchorId })) {
     metadata.lastSnapshotSha256 = promptHash;
   }
 }
