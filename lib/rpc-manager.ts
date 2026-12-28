@@ -1890,7 +1890,13 @@ export class AgentSessionWrapper {
     // A reopened wrapper may already be running (restored mid-run); make
     // connected sidebars reconcile instead of waiting for the next event.
     notifyRunningChange();
-    this.composerQueue.wake();
+    // No composer-queue wake on purpose. The queue this wrapper meets is usually the one the
+    // restart-safety store restored (lib/composer-outbox-store.ts): the reader queued it or
+    // steered into a run, and the process died with it. A restored queue must not drain by
+    // itself on reopen - the reader's "Send now" or a run's end delivers it, never the open -
+    // so waking here auto-sent a restored prompt the moment an idle session was reopened.
+    // Live queues are already woken where they happen: enqueue() wakes on the spot, and the
+    // run's end (agent_settled / finishPrompt) wakes the drain.
   }
 
   /**
