@@ -139,8 +139,8 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
         defaultActive: false,
         description: [
           "Invoke registered APIs in this Pi session's parent runtime. Each API retains its own execution boundary and may delegate to the owning session executor.",
-          "Use discover=true to inspect available API names, descriptions, and input schemas.",
-          "Use calls to invoke one or more APIs by their exact registered names.",
+          "Use discover=true first to inspect available API names, descriptions, input schemas, and usage guidance.",
+          "Use calls to invoke one or more APIs by their exact registered names. APIs may include gateway-only tools such as bg_run; do not call those names as standalone tools.",
           "This is an explicit execution-boundary crossing. It does not invoke session-worker proxies, ordinary sandboxed tools, arbitrary JavaScript, imports, or unregistered functions.",
           "For host shell and file operations, use the registered bash, write, and edit APIs here; ordinary bash/write/edit remain session-sandboxed.",
         ].join(" "),
@@ -214,6 +214,8 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
                 name: api.name,
                 description: api.description ?? "",
                 parameters: api.parameters ?? null,
+                ...(typeof (api as any).promptSnippet === "string" ? { promptSnippet: (api as any).promptSnippet } : {}),
+                ...(Array.isArray((api as any).promptGuidelines) ? { promptGuidelines: (api as any).promptGuidelines } : {}),
                 source: (api as any).__piDeskRequiresActiveTool === true ? "runtime-plugin" : "pi-desk",
               }));
             if (!Array.isArray(rawArgs.calls) || rawArgs.calls.length === 0) {
