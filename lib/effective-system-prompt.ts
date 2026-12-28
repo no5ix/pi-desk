@@ -96,9 +96,8 @@ export function writeEffectiveSystemPromptSnapshot(
     if (readEffectiveSystemPromptSnapshotByReference(sessionId, id) !== systemPrompt) {
       writePrivateFileAtomicSync(versionPath(id), JSON.stringify(snapshot) + "\n");
     }
-    if (options.branchAnchorId) {
+    if (typeof options.branchAnchorId === "string" && options.branchAnchorId.trim()) {
       const anchorId = options.branchAnchorId;
-      if (typeof anchorId !== "string" || !anchorId.trim()) return id;
       const index = readBranchSnapshotIndex(sessionId);
       index.snapshots[anchorId] = id;
       const branchesDirectory = join(getAgentDir(), SNAPSHOT_DIRECTORY, "branches");
