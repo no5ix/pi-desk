@@ -48,7 +48,7 @@ import { getPiDeskConfigPath, isPiDeskSentinelEnabledSync } from "./pi-desk-conf
 import { resolveSessionPluginExtensionPaths } from "./sandbox/plugin-worker-plan.ts";
 import { resolveContextModeExtension } from "./context-mode/extension";
 import { createPluginWorkerProxyExtension } from "./sandbox/plugin-worker-extension.ts";
-import { createUnsandboxedApiExtension } from "./sandbox/unsandboxed-api.ts";
+import { createUnsandboxedApiExtension, createUnsandboxedApiRegistry } from "./sandbox/unsandboxed-api.ts";
 import { createContextModeHostApiDefinition } from "./context-mode/host-api.ts";
 import {
   agentRunPhase,
@@ -7478,7 +7478,7 @@ export async function startRpcSession(
     // Shared by the session extension and the host-capability setup below. The
     // gateway factory is loaded with the resource loader; built-in host APIs are
     // attached once their session executor and policy are known.
-    const unsandboxedApiState: { current: any[] } = { current: [] };
+    const unsandboxedApiState = createUnsandboxedApiRegistry();
     const services = await (async () => {
       try {
         return await createAgentSessionServices({
@@ -7744,7 +7744,8 @@ export async function startRpcSession(
             : {}),
         })]
       : [];
-    unsandboxedApiState.current = [...unsandboxedBuiltinApis, ...contextModeHostApis];
+    unsandboxedApiState.registerOwner("pi-desk-host-capabilities", unsandboxedBuiltinApis);
+    unsandboxedApiState.registerOwner("pi-desk-context-mode", contextModeHostApis);
     const sandboxCustomTools = sessionSandbox
       ? createSessionSandboxToolDefinitions({
           ownerSessionId: sessionSandbox.ownerSessionId,
