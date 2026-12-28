@@ -7363,7 +7363,7 @@ export async function startRpcSession(
     let executionBoundaryReady = !strictSandboxRequired;
     let sessionBackgroundTasksExtension: ReturnType<typeof createSessionBackgroundTasksExtension> | null = null;
     const backgroundTaskOwnerSessionId = sessionSandbox?.ownerSessionId ?? sessionManager.getSessionId();
-    if (!chatWorkspace && backgroundTasksSource.entryPath && (!strictSandboxRequired || sessionSandbox)) {
+    if (backgroundTasksSource.entryPath && (!strictSandboxRequired || sessionSandbox)) {
       try {
         if (sessionSandbox) {
           // Establish the executor before exposing a capability-bound extension.
@@ -7417,7 +7417,7 @@ export async function startRpcSession(
       strictSandboxRequired,
       sessionSandboxAvailable: Boolean(sessionSandbox),
       executionBoundaryReady,
-      hostSpawnAdapterEnabled: !chatWorkspace,
+      hostSpawnAdapterEnabled: true,
     });
     // The background-task package has a Pi Desk-owned session spawn adapter and
     // must never be loaded a second time as an ordinary sandboxed extension.
@@ -7534,8 +7534,8 @@ export async function startRpcSession(
               // answered with the switch the user can reach and not a lecture about schemas.
               noContextFiles: true,
               noExtensions: true,
-              // This is pi-desk's own preflight-managed background-task package,
-              // not a user extension; chat workspaces retain its dedicated loader.
+              // This is Pi Desk's own background-task package, not a user extension;
+              // every activation is wrapped by the session-owned generic spawn API.
               ...((pluginExtensionPlan.unsandboxedPaths.length || builtinExtensionPaths.length || backgroundTasksOptions.additionalExtensionPaths?.length)
                 ? { additionalExtensionPaths: [
                     ...pluginExtensionPlan.unsandboxedPaths,
