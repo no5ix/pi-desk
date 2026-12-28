@@ -7640,13 +7640,12 @@ export async function startRpcSession(
             : {}),
         })
       : [];
-    // A host-side plugin may intentionally own a standard tool name such as
-    // bash/write/edit. Its host instance wins that name; do not fail session
-    // startup by registering a second API with the same name.
-    const registeredHostApiNames = new Set(unsandboxedApiState.snapshot().map((api) => api.name));
+    // Keep platform APIs registered as fallbacks even when a plugin owns the
+    // same name. The registry gives plugin APIs precedence and restores the
+    // platform implementation automatically if that plugin unloads.
     unsandboxedApiState.registerOwner(
       "pi-desk-platform:host-capabilities",
-      unsandboxedBuiltinApis.filter((api) => !registeredHostApiNames.has(api.name)),
+      unsandboxedBuiltinApis,
     );
     const sandboxCustomTools = sessionSandbox
       ? createSessionSandboxToolDefinitions({
