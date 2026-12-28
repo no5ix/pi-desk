@@ -48,7 +48,7 @@ import { getPiDeskConfigPath, isPiDeskSentinelEnabledSync } from "./pi-desk-conf
 import { resolveSessionPluginExtensionPaths } from "./sandbox/plugin-worker-plan.ts";
 import { resolveContextModeExtension } from "./context-mode/extension";
 import { createPluginWorkerProxyExtension } from "./sandbox/plugin-worker-extension.ts";
-import { createUnsandboxedApiExtension, createUnsandboxedApiRegistry } from "./sandbox/unsandboxed-api.ts";
+import { createUnsandboxedApiExtension, createUnsandboxedApiRegistry, withUnsandboxedApiRegistryBridge } from "./sandbox/unsandboxed-api.ts";
 import { createContextModeHostApiDefinition } from "./context-mode/host-api.ts";
 import {
   agentRunPhase,
@@ -7568,6 +7568,8 @@ export async function startRpcSession(
             ...((pluginExtensionPlan.unsandboxedPaths.length || builtinExtensionPaths.length)
               ? { additionalExtensionPaths: [...pluginExtensionPlan.unsandboxedPaths, ...builtinExtensionPaths] }
               : {}),
+            extensionsOverride: (base: LoadExtensionsResult) =>
+              withUnsandboxedApiRegistryBridge(base, unsandboxedApiState),
             extensionFactories: [
               createUnsandboxedApiExtension(unsandboxedApiState),
               llamaCppExtension,
