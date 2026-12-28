@@ -478,7 +478,7 @@ export function createPluginWorkerProxyExtension(options: {
         : workerSourceInfo;
       const workerProxyDefinition = {
         // Explicitly tag this parent-side proxy: it executes in the session worker,
-        // never in the unsandboxed runtime registry exposed by run_unsandboxed.
+        // never in the unsandboxed runtime registry exposed by run_in_host.
         __piDeskExecutionLocation: "session-worker",
         name: tool.name, label: tool.label, description: tool.description,
         parameters: rehydrateSchema(tool.parameters) as any,
