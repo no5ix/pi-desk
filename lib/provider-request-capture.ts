@@ -317,32 +317,60 @@ function captureProviderPayload(
   }
 }
 
+function handleProviderRequestCapture(
+  metadata: ProviderRequestCaptureMetadata,
+  payload: unknown,
+  model: ProviderRequestModel | undefined,
+  getSystemPrompt: () => string,
+): void {
+  const state = captureState(metadata);
+  const resolvedModel = model ?? state.currentModel;
+  if (!resolvedModel) {
+    try {
+      const fallbackPrompt = payloadSystemPrompt(payloadRecord(payload), getSystemPrompt());
+      persistEffectivePromptSnapshot(metadata, fallbackPrompt);
+    } catch {
+      // Snapshot diagnostics must never break a provider request when model metadata is absent.
+    }
+    return;
+  }
+  state.payloadIndex += 1;
+  captureProviderPayload(
+    metadata,
+    state.requestIndex,
+    state.payloadIndex,
+    resolvedModel,
+    getSystemPrompt(),
+    payload,
+  );
+}
+
 /** Register the last extension hook before the provider sends its serialized request body. */
 export function createProviderRequestCaptureExtension(metadata: ProviderRequestCaptureMetadata): ExtensionFactory {
   return (pi: ExtensionAPI) => {
     pi.on("before_provider_request", (event, context) => {
-      const state = captureState(metadata);
-      const model = context.model ?? state.currentModel;
-      if (!model) {
-        try {
-          const fallbackPrompt = payloadSystemPrompt(payloadRecord(event.payload), context.getSystemPrompt());
-          persistEffectivePromptSnapshot(metadata, fallbackPrompt);
-        } catch {
-          // Snapshot diagnostics must never break a provider request when model metadata is absent.
-        }
-        return;
-      }
-      state.payloadIndex += 1;
-      captureProviderPayload(
-        metadata,
-        state.requestIndex,
-        state.payloadIndex,
-        model,
-        context.getSystemPrompt(),
-        event.payload,
-      );
+      handleProviderRequestCapture(metadata, event.payload, context.model, context.getSystemPrompt);
     });
   };
+}
+
+/**
+ * Drive the exact extension handler from a deterministic fake provider in integration
+ * tests. The SDK's StreamFn callback contract differs across versions; tests should
+ * exercise our event handler without depending on an adapter-specific callback shape.
+ */
+export function dispatchProviderRequestCaptureForTesting(
+  agent: CapturableAgent,
+  payload: unknown,
+  model: ProviderRequestModel,
+  effectiveSystemPrompt: string,
+): void {
+  const marked = agent as CapturableAgent & Record<symbol, unknown>;
+  const metadata = marked[METADATA_MARK] as ProviderRequestCaptureMetadata | undefined;
+  if (!metadata || marked[INSTALLATION_MARK] !== true) {
+    throw new Error("Provider request capture is not installed on this agent");
+  }
+  handleProviderRequestCapture(metadata, payload, model, () => effectiveSystemPrompt);
 }
 
 /** Capture the exact normalized transcript passed from Pi's agent loop to Models.streamSimple. */
