@@ -69,6 +69,8 @@ import {
 import { COMMAND_CEILING_MS, COMMAND_TIMEOUT_MS, SHELL_TOOL_NAMES, shellToolCallHasBound } from "./command-timeout";
 import { cacheSessionPath, getLatestModelChange, getLatestResponseModel, getSessionListVersion, invalidateSessionListCache, invalidateSessionManagerCache, invalidateSessionPathCache, openSessionManager, readLatestSessionEntryId, readSessionHeader, resolveSessionPath } from "./session-reader";
 import { markSupervisorEvaluatorPolicyInitialized, readSupervisorEvaluatorRecord, resolveSupervisorEvaluatorFile, writeSupervisorEvaluatorRecord } from "./supervisor-evaluator-store.ts";
+import { extractSystemPromptFromEntries, readEffectiveSystemPromptSnapshot, readEffectiveSystemPromptSnapshotByReference, writeEffectiveSystemPromptSnapshot } from "./effective-system-prompt.ts";
+import { createProviderRequestCaptureExtension, installProviderRequestCapture, type ProviderRequestCaptureMetadata, type ProviderRequestSessionRole } from "./provider-request-capture.ts";
 import { readSentinelRecord, readSentinelRecords, writeSentinelRecord } from "./sentinel-store.ts";
 import { resolveSentinelTimeoutMs, runSentinelDecisionTurn } from "./sentinel-decision.mjs";
 import { hasSuccessfulSessionHistoryRead } from "./session-history-tool-validation.mjs";
@@ -590,7 +592,7 @@ export interface RpcSessionStartOptions {
   allowInitialModelFallback?: boolean;
   thinkingLevel?: ThinkingLevel;
   /** Exact parent system prompt for an internal branch that must preserve the model-facing prefix. */
-  exactSystemPrompt?: string;
+  exactSystemPrompt?: string | (() => string);
   /** Header `parentSession` of a brand-new session (ignored when opening a file). */
   parentSession?: string;
   /**
@@ -1118,6 +1120,11 @@ export class AgentSessionWrapper {
 
   get cwd(): string {
     return this.inner.sessionManager.getCwd();
+  }
+
+  /** The explicit prompt override this session sends before the SDK's transcript prompt. */
+  getExactSystemPromptOverride(): string | undefined {
+    return this.exactSystemPrompt?.();
   }
 
   get streamingMessage() {
@@ -6649,9 +6656,17 @@ async function runSupervisorEvaluator(
     return { kind: "none", reason: "The worker's session history could not be found for read-only inspection." };
   }
   const workerCwd = worker?.cwd ?? readSessionHeader(workerSessionFile)?.cwd ?? null;
+  const workerBranch = worker
+    ? worker.inner.sessionManager.getBranch() as unknown as SessionEntry[]
+    : openSessionManager(workerSessionFile).getBranch() as unknown as SessionEntry[];
+  const storedWorkerPrompt = readEffectiveSystemPromptSnapshot(workerSessionId);
   const workerSystemPrompt = worker
-    ? worker.inner.agent.state?.systemPrompt || worker.inner.systemPrompt || undefined
-    : undefined;
+    ? worker.getExactSystemPromptOverride() || storedWorkerPrompt || worker.inner.agent.state?.systemPrompt
+      || worker.inner.systemPrompt || extractSystemPromptFromEntries(workerBranch) || undefined
+    : storedWorkerPrompt || extractSystemPromptFromEntries(workerBranch) || undefined;
+  if (workerSystemPrompt) {
+    writeEffectiveSystemPromptSnapshot(workerSessionId, workerSystemPrompt, workerCwd ?? undefined);
+  }
   if (!workerCwd) {
     return { kind: "none", reason: "The worker's project directory could not be read from its session header." };
   }
@@ -6689,16 +6704,13 @@ async function runSupervisorEvaluator(
       // Match the model the worker actually uses. Evaluators have their own ModelRuntime,
       // so omitting initialModel makes them independently select the global default; that default
       // can be stale even while the worker is successfully using a deferred extension model.
-      const workerBranch = worker
-        ? worker.inner.sessionManager.getBranch() as unknown as SessionEntry[]
-        : openSessionManager(workerSessionFile).getBranch() as unknown as SessionEntry[];
       const workerModel = getLatestModelChange(workerBranch) ?? getLatestResponseModel(workerBranch);
       const evaluatorOptions = {
         toolNames: SUPERVISOR_EVALUATOR_TOOL_NAMES,
         ...(workerModel ? { initialModel: workerModel } : {}),
         allowInitialModelFallback: true,
         ...(worker ? { parentModelRuntime: worker.inner.modelRuntime as ModelRuntime } : {}),
-        ...(workerSystemPrompt ? { exactSystemPrompt: workerSystemPrompt } : {}),
+        ...(workerSystemPrompt ? { exactSystemPrompt: () => readEffectiveSystemPromptSnapshot(workerSessionId) ?? workerSystemPrompt } : {}),
         internalRole: "supervisor-evaluator" as const,
         // Option A: the evaluator's fs tools run through the WORKER's executor.
         sandboxOwnerSessionId: workerSessionId,
@@ -7184,8 +7196,41 @@ export async function startRpcSession(
   // parent's model may come from a provider only the parent's extensions registered. A child
   // whose parent is not open here (after a restart, or a resume from another process) builds its
   // own runtime, as any session does.
+  const sideRelation = !chatWorkspace ? readSideRelation(sessionEntries) : null;
+  const isSideChat = !chatWorkspace && hasSideMetadata(sessionEntries);
+  if (isSideChat && !sideRelation) throw new Error("Invalid side chat metadata");
+  const sideParent = sideRelation ? getLiveRpcSession(sideRelation.parentSessionId) : undefined;
+  // A side chat is a real branch of its parent, not a fresh project session: reuse the live
+  // parent's provider runtime when available, and otherwise let the normal per-cwd runtime cache
+  // resolve the same provider catalog after the parent has been released.
   const parentModelRuntime = options.parentModelRuntime
+    ?? (sideParent ? sideParent.inner.modelRuntime as ModelRuntime : undefined)
     ?? (subagentResources ? openParentModelRuntime(sessionEntries) : undefined);
+  // The parent prompt snapshot is persisted independently of the worker wrapper. A side chat can
+  // therefore restore the exact inherited prompt after the parent has idled out or the process
+  // has restarted. Legacy branches retain their original system message as a safe fallback.
+  const inheritedSideSystemPrompt = isSideChat
+    ? readEffectiveSystemPromptSnapshot(sessionManager.getSessionId())
+      ?? (sideRelation!.parentSystemPromptSnapshotId
+        ? readEffectiveSystemPromptSnapshotByReference(sideRelation!.parentSessionId, sideRelation!.parentSystemPromptSnapshotId)
+        : null)
+      ?? readEffectiveSystemPromptSnapshot(sideRelation!.parentSessionId)
+      ?? extractSystemPromptFromEntries(sessionEntries)
+      ?? undefined
+    : undefined;
+  if (isSideChat && inheritedSideSystemPrompt) {
+    // Freeze the parent prompt at this side branch's creation point. Later edits to the parent
+    // must not rewrite the historical context this side chat was forked from.
+    writeEffectiveSystemPromptSnapshot(sessionManager.getSessionId(), inheritedSideSystemPrompt, sessionCwd);
+  }
+  const exactSystemPromptOverride = typeof options.exactSystemPrompt === "function"
+    ? options.exactSystemPrompt
+    : options.exactSystemPrompt !== undefined
+      ? () => options.exactSystemPrompt as string
+      : inheritedSideSystemPrompt !== undefined
+        ? () => inheritedSideSystemPrompt
+        : undefined;
+
   const persistedToolNames = subagentResources
     ? undefined
     : readSessionToolSelection(sessionEntries);
@@ -7206,10 +7251,24 @@ export async function startRpcSession(
     chatOnly: pinnedToolNames?.length === 0 && !subagentLoadsResources,
   });
   const chatOnly = sessionPolicy.kind === "chat-only";
+  const providerCaptureRole: ProviderRequestSessionRole = isSupervisorEvaluator
+    ? "evaluator"
+    : isSentinel
+      ? "sentinel"
+      : isSideChat
+        ? "side-chat"
+        : subagentResources
+          ? "subagent"
+          : chatOnly
+            ? "chat-only"
+            : "branch";
+  const providerCaptureMetadata: ProviderRequestCaptureMetadata = {
+    sessionId: sessionManager.getSessionId(),
+    role: providerCaptureRole,
+    cwd: sessionCwd,
+  };
   // Side chats share the normal session's complete tool and extension loadout. Their only
-  // session-specific behavior is their family metadata and inherited-history boundary.
-  const isSideChat = !chatWorkspace && hasSideMetadata(sessionEntries);
-  if (isSideChat && !readSideRelation(sessionEntries)) throw new Error("Invalid side chat metadata");
+  // session-specific behavior is their family metadata, inherited prompt, and history boundary.
   const selectedToolNames = pinnedToolNames;
   const finishStartingSession = trackStartingSession(sessionCwd);
   const starting = (async () => {
@@ -7594,7 +7653,8 @@ export async function startRpcSession(
                     ),
                   ]
                 : []),
-              ...(isSupervisorEvaluator && options.exactSystemPrompt !== undefined ? [exactSystemPromptExtension] : []),
+              ...((isSupervisorEvaluator || isSideChat) && exactSystemPromptOverride !== undefined ? [exactSystemPromptExtension] : []),
+              createProviderRequestCaptureExtension(providerCaptureMetadata),
             ],
             extensionsOverride: (base: LoadExtensionsResult) =>
               withUnsandboxedApiRegistryBridge(
@@ -7806,6 +7866,16 @@ export async function startRpcSession(
     });
 
     chatSessionRef.current = inner;
+    providerCaptureMetadata.sessionId = inner.sessionId;
+    providerCaptureMetadata.modelRuntime = inner.modelRuntime as object;
+    installProviderRequestCapture(inner.agent, providerCaptureMetadata);
+    // Keep a prompt available before the first provider request. The stream-function wrapper
+    // refreshes this snapshot from the provider-facing transcript on every actual model request.
+    const initialEffectiveSystemPrompt = inner.agent.state?.systemPrompt || inner.systemPrompt;
+    if (!subagentResources && !chatOnly && !chatWorkspace && !isSideChat && !isSupervisorEvaluator && !isSentinel
+      && initialEffectiveSystemPrompt) {
+      writeEffectiveSystemPromptSnapshot(inner.sessionId, initialEffectiveSystemPrompt, sessionCwd);
+    }
 
     // A pinned selection replaces only the coding tools of the SDK's initial loadout, which
     // already holds the extension tools pi activates on registration and whatever
@@ -7840,13 +7910,12 @@ export async function startRpcSession(
     }
 
     skillsBinding?.setActiveToolsGetter(() => inner.getActiveToolNames());
-    const exactSystemPrompt = options.exactSystemPrompt !== undefined
-      ? () => options.exactSystemPrompt!
-      : subagentResources
+    const exactSystemPrompt = exactSystemPromptOverride
+      ?? (subagentResources
         ? skillsBinding!.getExactSystemPrompt
         : chatOnly
           ? () => contextFilesSystemPrompt(inner.resourceLoader.getAgentsFiles().agentsFiles)
-          : undefined;
+          : undefined);
     exactSystemPromptRef.current = exactSystemPrompt;
     const mcpHost = builtins?.mcpHost ?? subagentMcp?.mcpHost;
     // The supervisor's view of this conversation. Every part of its decision is a **live read**, so

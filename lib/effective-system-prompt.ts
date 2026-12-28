@@ -1,0 +1,136 @@
+import { createHash } from "node:crypto";
+import { chmodSync, mkdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import { getCurrentSystemPrompt } from "@earendil-works/pi-ai";
+import { writePrivateFileAtomicSync } from "./atomic-file.ts";
+
+const SNAPSHOT_VERSION = 1;
+const SNAPSHOT_DIRECTORY = "pi-desk/effective-system-prompts";
+
+interface EffectiveSystemPromptSnapshot {
+  version: number;
+  sessionId: string;
+  snapshotId: string;
+  cwd: string | null;
+  systemPrompt: string;
+  sha256: string;
+  capturedAt: number;
+}
+
+interface EffectiveSystemPromptPointer {
+  version: number;
+  sessionId: string;
+  snapshotId: string;
+}
+
+function sessionKey(sessionId: string): string {
+  return createHash("sha256").update(sessionId).digest("hex");
+}
+
+function snapshotId(sessionId: string, promptHash: string): string {
+  return createHash("sha256").update(sessionId).update("\0").update(promptHash).digest("hex");
+}
+
+function pointerPath(sessionId: string, agentDir = getAgentDir()): string {
+  return join(agentDir, SNAPSHOT_DIRECTORY, sessionKey(sessionId) + ".json");
+}
+
+function versionPath(id: string, agentDir = getAgentDir()): string {
+  return join(agentDir, SNAPSHOT_DIRECTORY, "versions", id + ".json");
+}
+
+/** Persist an immutable, content-addressed prompt version and advance the session's latest pointer. */
+export function writeEffectiveSystemPromptSnapshot(
+  sessionId: string,
+  systemPrompt: string,
+  cwd?: string,
+): string | null {
+  if (!sessionId || typeof systemPrompt !== "string" || !systemPrompt.trim()) return null;
+  try {
+    const sha256 = createHash("sha256").update(systemPrompt).digest("hex");
+    const id = snapshotId(sessionId, sha256);
+    if (readEffectiveSystemPromptSnapshotReference(sessionId) === id
+      && readEffectiveSystemPromptSnapshotByReference(sessionId, id) === systemPrompt) {
+      return id;
+    }
+    const directory = join(getAgentDir(), SNAPSHOT_DIRECTORY);
+    const versionsDirectory = join(directory, "versions");
+    mkdirSync(versionsDirectory, { recursive: true, mode: 0o700 });
+    chmodSync(directory, 0o700);
+    chmodSync(versionsDirectory, 0o700);
+    const snapshot: EffectiveSystemPromptSnapshot = {
+      version: SNAPSHOT_VERSION,
+      sessionId,
+      snapshotId: id,
+      cwd: cwd ?? null,
+      systemPrompt,
+      sha256,
+      capturedAt: Date.now(),
+    };
+    // Valid version files never change. Repair a missing or corrupted file before advancing
+    // the pointer; side chats may hold this immutable reference for their entire lifetime.
+    if (readEffectiveSystemPromptSnapshotByReference(sessionId, id) !== systemPrompt) {
+      writePrivateFileAtomicSync(versionPath(id), JSON.stringify(snapshot) + "\n");
+    }
+    const pointer: EffectiveSystemPromptPointer = { version: SNAPSHOT_VERSION, sessionId, snapshotId: id };
+    writePrivateFileAtomicSync(pointerPath(sessionId), JSON.stringify(pointer) + "\n");
+    return id;
+  } catch {
+    // Prompt persistence must never prevent an otherwise healthy session from starting or running.
+    return null;
+  }
+}
+
+/** The current immutable snapshot reference for a session, or null for a legacy session. */
+export function readEffectiveSystemPromptSnapshotReference(sessionId: string): string | null {
+  if (!sessionId) return null;
+  try {
+    const pointer = JSON.parse(readFileSync(pointerPath(sessionId), "utf8")) as Partial<EffectiveSystemPromptPointer>;
+    return pointer.version === SNAPSHOT_VERSION && pointer.sessionId === sessionId
+      && typeof pointer.snapshotId === "string" && /^[a-f0-9]{64}$/.test(pointer.snapshotId)
+      ? pointer.snapshotId
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Read one immutable snapshot by the reference stored in a side chat's metadata. */
+export function readEffectiveSystemPromptSnapshotByReference(sessionId: string, id: string): string | null {
+  if (!sessionId || !/^[a-f0-9]{64}$/.test(id)) return null;
+  try {
+    const parsed = JSON.parse(readFileSync(versionPath(id), "utf8")) as Partial<EffectiveSystemPromptSnapshot>;
+    if (parsed.version !== SNAPSHOT_VERSION
+      || parsed.sessionId !== sessionId
+      || parsed.snapshotId !== id
+      || typeof parsed.systemPrompt !== "string"
+      || !parsed.systemPrompt.trim()
+      || typeof parsed.sha256 !== "string"
+      || createHash("sha256").update(parsed.systemPrompt).digest("hex") !== parsed.sha256
+      || snapshotId(sessionId, parsed.sha256) !== id) {
+      return null;
+    }
+    return parsed.systemPrompt;
+  } catch {
+    return null;
+  }
+}
+
+/** Read the latest valid effective prompt for a session. */
+export function readEffectiveSystemPromptSnapshot(sessionId: string): string | null {
+  const id = readEffectiveSystemPromptSnapshotReference(sessionId);
+  return id ? readEffectiveSystemPromptSnapshotByReference(sessionId, id) : null;
+}
+
+/** Recover the last system message from a persisted Pi branch without rebuilding project context. */
+export function extractSystemPromptFromEntries(entries: readonly unknown[]): string | null {
+  const messages = entries.flatMap((entry) => {
+    const candidate = entry as { type?: unknown; message?: unknown };
+    return candidate?.type === "message" && typeof candidate.message === "object" && candidate.message !== null
+      ? [candidate.message]
+      : [];
+  });
+  const prompt = getCurrentSystemPrompt(messages as never);
+  return prompt.trim() ? prompt : null;
+}

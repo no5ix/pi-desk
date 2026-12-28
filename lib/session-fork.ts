@@ -8,6 +8,7 @@ import { readSubagentRun } from "./subagents";
 import { SIDE_SESSION_NAME } from "./session-family";
 import { createSessionToolSelectionEntry, readSessionToolSelection } from "./session-tool-selection";
 import { createSideBoundaryEntry, createSideMetadataEntry, readSideRelation } from "./side-session";
+import { readEffectiveSystemPromptSnapshotReference } from "./effective-system-prompt.ts";
 import type { SessionEntry } from "./types";
 
 /**
@@ -105,7 +106,13 @@ export function createSideSession(
   const copy = copySessionBranch(sourcePath, liveLeafId, () => name);
   const [header, first, ...rest] = readFileSync(copy.path, "utf8").trimEnd().split("\n");
   const firstEntry = JSON.parse(first) as { parentId?: string | null };
-  const metadata = createSideMetadataEntry(copy.sourceSessionId, `side-${randomUUID()}`, firstEntry.parentId ?? null);
+  const parentPromptSnapshotId = readEffectiveSystemPromptSnapshotReference(copy.sourceSessionId);
+  const metadata = createSideMetadataEntry(
+    copy.sourceSessionId,
+    `side-${randomUUID()}`,
+    firstEntry.parentId ?? null,
+    parentPromptSnapshotId,
+  );
   firstEntry.parentId = metadata.id;
   const leaf = JSON.parse(rest.at(-1) ?? first) as { id: string };
   const pin = copy.toolSelection && createSessionToolSelectionEntry(copy.toolSelection, `side-tools-${randomUUID()}`, leaf.id);
