@@ -70,6 +70,7 @@ import { COMMAND_CEILING_MS, COMMAND_TIMEOUT_MS, SHELL_TOOL_NAMES, shellToolCall
 import { cacheSessionPath, getLatestModelChange, getLatestResponseModel, getSessionListVersion, invalidateSessionListCache, invalidateSessionManagerCache, invalidateSessionPathCache, openSessionManager, readLatestSessionEntryId, readSessionHeader, resolveSessionPath } from "./session-reader";
 import { markSupervisorEvaluatorPolicyInitialized, readSupervisorEvaluatorRecord, resolveSupervisorEvaluatorFile, writeSupervisorEvaluatorRecord } from "./supervisor-evaluator-store.ts";
 import { extractSystemPromptFromEntries, readEffectiveSystemPromptSnapshot, readEffectiveSystemPromptSnapshotByReference, writeEffectiveSystemPromptSnapshot } from "./effective-system-prompt.ts";
+import { resolveEvaluatorWorkerInheritance } from "./evaluator-inheritance.ts";
 import { createProviderRequestCaptureExtension, installProviderRequestCapture, type ProviderRequestCaptureMetadata, type ProviderRequestSessionRole } from "./provider-request-capture.ts";
 import { readSentinelRecord, readSentinelRecords, writeSentinelRecord } from "./sentinel-store.ts";
 import { resolveSentinelTimeoutMs, runSentinelDecisionTurn } from "./sentinel-decision.mjs";
@@ -6659,38 +6660,13 @@ async function runSupervisorEvaluator(
   const workerBranch = worker
     ? worker.inner.sessionManager.getBranch() as unknown as SessionEntry[]
     : openSessionManager(workerSessionFile).getBranch() as unknown as SessionEntry[];
-  const storedWorkerPrompt = readEffectiveSystemPromptSnapshot(workerSessionId);
-  const workerSystemPrompt = worker
-    ? worker.getExactSystemPromptOverride() || storedWorkerPrompt || worker.inner.agent.state?.systemPrompt
-      || worker.inner.systemPrompt || extractSystemPromptFromEntries(workerBranch) || undefined
-    : storedWorkerPrompt || extractSystemPromptFromEntries(workerBranch) || undefined;
+  const workerInheritance = resolveEvaluatorWorkerInheritance({ workerSessionId, workerBranch, worker });
+  const workerSystemPrompt = workerInheritance.systemPrompt;
   if (workerSystemPrompt) {
     writeEffectiveSystemPromptSnapshot(workerSessionId, workerSystemPrompt, workerCwd ?? undefined);
   }
-  const liveWorkerModel = worker?.inner.routedModel?.model ?? worker?.inner.model;
-  const latestPersistedModelEntry = workerBranch.findLast((entry) => {
-    if (entry.type === "model_change") return true;
-    if (entry.type !== "message" || entry.message.role !== "assistant") return false;
-    const message = entry.message as { provider?: unknown; model?: unknown };
-    return typeof message.provider === "string" && typeof message.model === "string";
-  });
-  const persistedWorkerModel = latestPersistedModelEntry?.type === "model_change"
-    ? { provider: latestPersistedModelEntry.provider, modelId: latestPersistedModelEntry.modelId }
-    : latestPersistedModelEntry?.type === "message"
-      ? {
-          provider: (latestPersistedModelEntry.message as { provider: string }).provider,
-          modelId: (latestPersistedModelEntry.message as { model: string }).model,
-        }
-      : null;
-  const workerModel = liveWorkerModel
-    ? { provider: liveWorkerModel.provider, modelId: liveWorkerModel.id }
-    : persistedWorkerModel;
-  const storedWorkerThinkingLevel = workerBranch.findLast((entry) => entry.type === "thinking_level_change");
-  const workerThinkingLevel = worker?.inner.routedModel?.thinkingLevel
-    ?? worker?.inner.agent.state?.thinkingLevel
-    ?? (storedWorkerThinkingLevel?.type === "thinking_level_change"
-      ? storedWorkerThinkingLevel.thinkingLevel as ThinkingLevel
-      : undefined);
+  const workerModel = workerInheritance.model;
+  const workerThinkingLevel = workerInheritance.thinkingLevel;
   if (!workerCwd) {
     return { kind: "none", reason: "The worker's project directory could not be read from its session header." };
   }
