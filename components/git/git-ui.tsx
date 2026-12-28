@@ -390,16 +390,6 @@ export function GitShelfIcon() {
   );
 }
 
-/** The Idea Shelf — a patch on disk: the sheet with a corner. */
-export function GitIdeaShelfIcon() {
-  return (
-    <svg {...TAB_ICON}>
-      <path d="M4 1.9h5l3.2 3.2v9H4z" />
-      <path d="M9 2v3.2h3.2M6.2 8.6h4.2M6.2 11.2h4.2" />
-    </svg>
-  );
-}
-
 /** The refresh glyph: the panel's read-again buttons, and the mark that turns
  *  while git is working. One shape for both, so a row that says "Fetch its
  *  remote…" moves the same arrow the button that started it wears. */
