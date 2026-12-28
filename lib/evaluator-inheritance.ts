@@ -40,9 +40,12 @@ export function resolveEvaluatorWorkerInheritance(args: {
   const storedWorkerPrompt = readEffectiveSystemPromptSnapshot(workerSessionId);
   const systemPrompt = worker
     ? worker.getExactSystemPromptOverride()
+      // The durable snapshot is captured from before_provider_request, after prompt
+      // extensions have rewritten the actual provider-facing system instruction.
+      // agent.state.systemPrompt can still be the older structured transcript prompt.
+      ?? storedWorkerPrompt
       ?? worker.inner.agent.state?.systemPrompt
       ?? worker.inner.systemPrompt
-      ?? storedWorkerPrompt
       ?? extractSystemPromptFromEntries(workerBranch)
       ?? undefined
     : storedWorkerPrompt ?? extractSystemPromptFromEntries(workerBranch) ?? undefined;
