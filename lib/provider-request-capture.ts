@@ -25,6 +25,7 @@ export interface ProviderRequestCaptureMetadata {
   captureState?: { requestIndex: number; payloadIndex: number; currentModel?: ProviderRequestModel };
   /** Avoid synchronous snapshot-file validation on every request when the prompt is unchanged. */
   lastSnapshotSha256?: string;
+  lastSnapshotBranchAnchorId?: string;
 }
 
 interface ProviderRequestModel {
@@ -144,15 +145,17 @@ function sha256(value: string): string {
 function persistEffectivePromptSnapshot(metadata: ProviderRequestCaptureMetadata, prompt: string): void {
   if (!metadata.cwd || (metadata.role !== "branch" && metadata.role !== "side-chat") || !prompt.trim()) return;
   const promptHash = sha256(prompt);
-  if (metadata.lastSnapshotSha256 === promptHash) return;
   let branchAnchorId: string | undefined;
   try {
     branchAnchorId = metadata.getBranchAnchorId?.() ?? undefined;
   } catch {
     // Snapshot persistence is best-effort; a missing anchor must not affect the provider request.
   }
+  if (metadata.lastSnapshotSha256 === promptHash
+    && metadata.lastSnapshotBranchAnchorId === branchAnchorId) return;
   if (writeEffectiveSystemPromptSnapshot(metadata.sessionId, prompt, metadata.cwd, { branchAnchorId })) {
     metadata.lastSnapshotSha256 = promptHash;
+    metadata.lastSnapshotBranchAnchorId = branchAnchorId;
   }
 }
 
