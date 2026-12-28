@@ -40,7 +40,7 @@ export function isHiddenRelation(relation: SessionInfo["relation"]): relation is
 
 export interface SessionFamily {
   root: SessionInfo;
-  /** Every hidden member of the family: subagent runs and side chats (ADR 0007). */
+  /** Every hidden member of the family: subagents, side chats, evaluators, and Sentinel. */
   subagents: SessionInfo[];
   latestModified: string;
 }
