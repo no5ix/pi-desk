@@ -501,6 +501,7 @@ export function createPluginWorkerProxyExtension(options: {
         ...(tool.namespace ? { namespace: tool.namespace as any } : {}),
         ...(tool.annotations ? { annotations: tool.annotations as any } : {}),
         ...(tool.defaultActive !== undefined ? { defaultActive: tool.defaultActive } : {}),
+        ...(tool.loadMode !== undefined ? { loadMode: tool.loadMode as any } : {}),
         execute: async (toolCallId: string, params: Record<string, unknown>, signal?: AbortSignal, onUpdate?: (partial: any) => void, ctx?: any) => {
           latestContext = ctx;
           await ensureWorkerReady();
