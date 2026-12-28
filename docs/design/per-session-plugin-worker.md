@@ -57,7 +57,10 @@ updates use the existing executor RPC connection.
   autocomplete provider without moving editor rendering into the worker. Simple UI prompts, keyboard
   shortcuts, model generation through the trusted parent registry, and generic runtime API calls are
   bridged. The agent uses the same parent-session `run_unsandboxed` tool while its plugin tools execute
-  in the worker; the gateway can invoke only registered, active runtime APIs and never exposes
+  in the worker; worker-originated API calls are restricted to explicitly worker-callable APIs.
+  Owner-internal APIs require their separate internal authorization, and the Context Mode process
+  API additionally checks the originating worker tool and extension path. Host bash/write/edit and
+  other gateway-only APIs are not implicitly granted to worker code. The gateway never exposes
   worker-owned tools. Model credentials never cross into the worker.
 - The worker runs with a scratch HOME and a minimal environment; the real PI_CODING_AGENT_DIR
   and user environment variables are not inherited. Plugins that require user-level agent
