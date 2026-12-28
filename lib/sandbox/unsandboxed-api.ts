@@ -452,9 +452,9 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
 
           if (rawArgs.discover === true) {
             const apis = [...available.values()]
-              // An unauthorized worker may still invoke the ordinary public API
-              // by its known name, but discovery must not advertise a name that
-              // is also reserved for a separately authorized internal bridge.
+              // Keep internal worker aliases out of discovery unless the caller
+              // has the separate internal API credential. Public plugin APIs have
+              // already been excluded from every worker-originated request.
               .filter((api) => !(isWorkerBridgeCall
                 && !hasInternalApiCredential
                 && internalWorkerAliases.has(api.name)))
