@@ -6,8 +6,8 @@ import { isPluginSandboxed, packagePluginSandboxKey, standaloneExtensionSandboxK
 /**
  * Resolve extension entry points without importing their JavaScript. The SDK's
  * package resolver provides the same provenance and enable/disable decisions
- * used by ResourceLoader; the runtime loads explicit opt-outs and the Seatbelt
- * executor loads the secure-by-default remainder.
+ * used by ResourceLoader. The shared feature gate decides whether any resolved
+ * extension is classified for the Seatbelt worker or loaded in the runtime.
  */
 export async function resolveSessionPluginExtensionPaths(cwd: string, agentDir: string, settingsManager: any): Promise<{
   sandboxedPaths: string[];
