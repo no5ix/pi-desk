@@ -135,8 +135,8 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
           // Internal worker bridges request the original JSON result rather than
           // the model-facing text envelope. This remains schema-validated and is
           // not needed for ordinary agent calls.
-          includeRawResults: Type.Optional(Type.Boolean()),
-          bridgeToken: Type.Optional(Type.String({ minLength: 1 })),
+          includeRawResults: Type.Optional(Type.Boolean({ description: "Internal worker-bridge flag. Do not set in ordinary agent calls." })),
+          bridgeToken: Type.Optional(Type.String({ minLength: 1, description: "Opaque per-session internal credential. Never set manually." })),
         }, { additionalProperties: false }) as any,
         execute: async (
           toolCallId: string,
