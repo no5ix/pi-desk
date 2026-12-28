@@ -7280,9 +7280,10 @@ export async function startRpcSession(
       // internal API used only by the sandboxed worker's process bridge.
       pluginExtensionPlan.unsandboxedPaths = [...new Set([...pluginExtensionPlan.unsandboxedPaths, contextModeEntry])];
       pluginExtensionPlan.sandboxedRoots = [...new Set([...pluginExtensionPlan.sandboxedRoots, contextModeSource.packageRoot])];
-      pluginExtensionPlan.sandboxedSources.push({
-        path: contextModeEntry, source: "pi-desk-builtin", origin: "pi-desk", scope: "builtin",
-      });
+      pluginExtensionPlan.sandboxedSources = [
+        ...pluginExtensionPlan.sandboxedSources.filter((source) => canonicalPath(source.path) !== contextModeEntry),
+        { path: contextModeEntry, source: "pi-desk-builtin", origin: "pi-desk", scope: "builtin" },
+      ];
     }
     const runtimeApiBridgeToken = randomUUID();
     const internalApiToken = randomUUID();
