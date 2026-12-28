@@ -7357,7 +7357,7 @@ export async function startRpcSession(
       ];
     }
     const backgroundTasksEventBus = backgroundTasksAvailable ? createEventBus() : undefined;
-      let pluginWorkerSessionId: string | undefined;
+    let pluginWorkerSessionId: string | undefined;
       if (pluginExtensionPlan.sandboxedPaths.length > 0) {
         if (!sessionSandboxRuntimeActive) {
           throw new Error("Sandboxed plugins require the trusted per-session launcher; refusing to import them in the runtime process.");
