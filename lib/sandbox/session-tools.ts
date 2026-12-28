@@ -34,7 +34,7 @@ import { getSessionExecutorRegistry } from "./session-executor-registry.mjs";
 import { createProjectCommandBashOperations } from "../project-command-env.ts";
 import { COMMAND_CEILING_MS, COMMAND_TIMEOUT_MS } from "../command-timeout.ts";
 import { analyzeBashCommand } from "./sentinel-command-analysis.mjs";
-import { authorizeSentinelCommand } from "./sentinel-command-authorization.mjs";
+import { authorizeSentinelCommand, requestSentinelAuthorization } from "./sentinel-command-authorization.mjs";
 import { canonicalPath, isPathInside, SENSITIVE_READ_DENY, writePermissionReason } from "./core.mjs";
 
 export const SESSION_SANDBOX_TOOL_NAMES = ["read", "write", "edit", "grep", "find", "ls", "bash"] as const;
@@ -141,16 +141,23 @@ async function runSentinelApprovedFileMutation(deps: SessionSandboxToolDeps, too
   // immutable payload must be both reviewed and executed; never let a mutable tool
   // argument change while Sentinel is queued or evaluating it.
   const approvedOperation = JSON.parse(JSON.stringify(operation)) as typeof operation;
-  const verdict = await deps.requestSentinelApproval({
-    command: `Pi Desk structured ${approvedOperation.kind} operation`,
-    cwd: deps.cwd,
-    analysis: { complete: true, reasons: [`structured ${approvedOperation.kind} operation outside the owning session's writable roots`], paths: [targetPath] },
-    operation: approvedOperation,
-    executionBoundary: "host-approved-file-operation",
+  const authorization = await requestSentinelAuthorization({
+    requestSentinelApproval: deps.requestSentinelApproval,
     signal,
+    requireApprovalWhenMissing: true,
+    missingMessage: "Sentinel approval is required for this external file mutation, but no Sentinel evaluator is available; nothing was executed",
+    deniedMessage: "Sentinel denied this file mutation; nothing was executed",
+    request: {
+      command: `Pi Desk structured ${approvedOperation.kind} operation`,
+      cwd: deps.cwd,
+      analysis: { complete: true, reasons: [`structured ${approvedOperation.kind} operation outside the owning session's writable roots`], paths: [targetPath] },
+      operation: approvedOperation,
+      executionBoundary: "host-approved-file-operation",
+    },
   });
-  if (signal?.aborted) throw new Error("Sentinel file-operation permission request was cancelled");
-  if (verdict?.decision !== "approve") throw new Error(verdict?.reason || "Sentinel denied this file mutation; nothing was executed");
+  if (authorization.cancelled) throw new Error("Sentinel file-operation permission request was cancelled");
+  const verdict = authorization.approval;
+  if (!verdict) throw new Error("Sentinel did not return an approval for this file mutation");
 
   // Sentinel review is asynchronous. The owning session may have exited or its
   // registry entry may have been replaced while the reviewer was deciding. Do
