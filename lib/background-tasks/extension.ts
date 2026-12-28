@@ -364,8 +364,12 @@ export function createSessionBackgroundTasksExtension(
           return sandboxTaskChildSpawn(command, args, { ...spawnOptions, sessionCapability: capability });
         },
       } as any as ToolDefinition;
-      apiRegistry.registerOwner(BACKGROUND_TASK_SPAWN_OWNER, [spawnApi]);
-      (pi as any).on?.("session_shutdown", () => apiRegistry.unregisterOwner(BACKGROUND_TASK_SPAWN_OWNER));
+      const disposeSpawnApi = apiRegistry.registerOwner(BACKGROUND_TASK_SPAWN_OWNER, [spawnApi]);
+      let disposeTaskApis: (() => void) | undefined;
+      (pi as any).on?.("session_shutdown", () => {
+        disposeSpawnApi();
+        disposeTaskApis?.();
+      });
 
       const definitions: any[] = [];
       const scopedPi = new Proxy(pi as any, {
@@ -393,9 +397,11 @@ export function createSessionBackgroundTasksExtension(
       };
       try {
         await loaded.default(scopedPi, { spawn: spawn as any });
-        if (definitions.length > 0) apiRegistry.registerOwner("pi-background-tasks", definitions);
+        if (definitions.length > 0) {
+          disposeTaskApis = apiRegistry.registerOwner("pi-background-tasks", definitions);
+        }
       } catch (error) {
-        apiRegistry.unregisterOwner(BACKGROUND_TASK_SPAWN_OWNER);
+        disposeSpawnApi();
         throw error;
       }
     },
