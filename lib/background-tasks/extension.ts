@@ -135,12 +135,6 @@ export function resolveInstalledBackgroundTasksEntry(packageName = BACKGROUND_TA
   }
 }
 
-type SentinelBackgroundTaskAuthorization = {
-  kind: "sentinel-approved";
-  requestId: string;
-  sessionId: string;
-};
-
 export interface BackgroundTasksExtensionSource {
   /** The absolute entrypoint the loader should load, or null when there is nothing to load. */
   entryPath: string | null;
@@ -340,14 +334,6 @@ export function createSessionBackgroundTasksExtension(
           if (review.cancelled) throw new Error("background task spawn was cancelled during Sentinel review");
           assertOwnerSessionLease();
           if (review.approval) {
-            const authorization: SentinelBackgroundTaskAuthorization = {
-              kind: "sentinel-approved",
-              requestId: review.approval.requestId,
-              sessionId: ownerSessionId,
-            };
-            if (authorization.sessionId !== ownerSessionId || authorization.requestId.length === 0) {
-              throw new Error("invalid or mismatched Sentinel background-task authorization; refusing host spawn");
-            }
             return nodeSpawn(command, args, {
               ...spawnOptions,
               env: stripRuntimeCoordinates(childEnv),
