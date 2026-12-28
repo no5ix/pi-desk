@@ -152,13 +152,6 @@ export function registerUnsandboxedApiOwner(
   return bridge.registerOwner(owner, definitions);
 }
 
-/** Remove all APIs registered by one extension owner during unload or replacement. */
-export function unregisterUnsandboxedApiOwner(pi: ExtensionAPI, owner: string): void {
-  const bridge = (pi as any)[API_REGISTRY_BRIDGE] as UnsandboxedApiRegistry | undefined;
-  if (!bridge) throw new Error("the Pi Desk API registry is not available in this extension runtime");
-  bridge.unregisterOwner(owner);
-}
-
 type UnsandboxedCall = {
   tool: string;
   arguments?: Record<string, unknown>;
