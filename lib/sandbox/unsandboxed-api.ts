@@ -107,10 +107,20 @@ export function registerUnsandboxedApiOwner(
   pi: ExtensionAPI,
   owner: string,
   definitions: ToolDefinition[],
-): void {
+): () => void {
   const bridge = (pi as any)[API_REGISTRY_BRIDGE] as UnsandboxedApiRegistry | undefined;
   if (!bridge) throw new Error("the Pi Desk API registry is not available in this extension runtime");
   bridge.registerOwner(owner, definitions);
+  // Extensions can tie this disposer to their own unload/reload lifecycle.
+  // Session shutdown remains a final safety net through registry.dispose().
+  return () => bridge.unregisterOwner(owner);
+}
+
+/** Remove all APIs registered by one extension owner during unload or replacement. */
+export function unregisterUnsandboxedApiOwner(pi: ExtensionAPI, owner: string): void {
+  const bridge = (pi as any)[API_REGISTRY_BRIDGE] as UnsandboxedApiRegistry | undefined;
+  if (!bridge) throw new Error("the Pi Desk API registry is not available in this extension runtime");
+  bridge.unregisterOwner(owner);
 }
 
 type UnsandboxedCall = {
