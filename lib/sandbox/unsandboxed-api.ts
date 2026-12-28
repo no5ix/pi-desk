@@ -1,4 +1,5 @@
-import { Type, Value } from "typebox";
+import { Type } from "typebox";
+import { Value } from "typebox/value";
 import type {
   ExtensionAPI,
   InlineExtension,
