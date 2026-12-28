@@ -123,6 +123,10 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
             tool: Type.String({ minLength: 1 }),
             arguments: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
           }, { additionalProperties: false }), { maxItems: MAX_BATCH_SIZE })),
+          // Internal worker bridges request the original JSON result rather than
+          // the model-facing text envelope. This remains schema-validated and is
+          // not needed for ordinary agent calls.
+          includeRawResults: Type.Optional(Type.Boolean()),
         }, { additionalProperties: false }) as any,
         execute: async (
           toolCallId: string,
@@ -308,6 +312,7 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
                 ? { structuredContent: nested.structuredContent }
                 : {}),
               ...(nested && nested.details !== undefined ? { details: nested.details } : {}),
+              ...(rawArgs.includeRawResults === true && result !== undefined ? { result } : {}),
               ...(error ? { error } : {}),
               ...(isError ? { isError: true } : {}),
             };
