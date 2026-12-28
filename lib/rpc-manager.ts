@@ -7733,11 +7733,9 @@ export async function startRpcSession(
             : undefined)
         : undefined)
       : undefined;
-    // The session's built-in fs/bash tools, when per-session sandboxing is live,
-    // are pi's own definitions with execution relayed to the owning session's
-    // executor (custom tools registered under the built-in names REPLACE the
-    // built-ins in pi's registry; the tool allow-list, presets, and the chat and
-    // evaluator rules keep deciding which are active).
+    // Ordinary fs/bash tools remain the session-sandboxed definitions above.
+    // These separate built-in implementations are held by the run_unsandboxed
+    // gateway and are never registered as standalone host_* agent tools.
     const hostCapabilityTools = sessionSandbox && !sentinelEnabled && !subagentResources && !isSupervisorEvaluator && !isSentinel && !chatOnly && !chatWorkspace
       ? createUnsandboxedBuiltinApiDefinitions({
           ownerSessionId: sessionSandbox.ownerSessionId,
