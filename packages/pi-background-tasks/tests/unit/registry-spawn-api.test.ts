@@ -28,7 +28,10 @@ test('delegate child passes the original command to the generic spawn adapter', 
     argv: ['--mode', 'text', '--print'],
     stdinBytes: Buffer.from('seed'),
     env: childEnv,
-    facts: { taskId: 'd' + 'a'.repeat(32) },
+    facts: {
+      taskId: 'd' + 'a'.repeat(32),
+      route: { provider: 'test', model: 'test-model', qualifiedId: 'test/test-model' },
+    },
     notifyOnCompletion: true,
     triggerOnCompletion: false,
   };
