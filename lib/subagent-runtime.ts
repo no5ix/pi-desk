@@ -960,6 +960,49 @@ export function createSubagentController(
       const pluginExtensionPlan = profile.loadExtensions
         ? await resolveSessionPluginExtensionPaths(childCwd, agentDir, settingsManager)
         : { sandboxedPaths: [], sandboxedRoots: [], sandboxedSources: [], unsandboxedPaths: [] };
+      const runtimeApiBridgeToken = randomUUID();
+      const internalApiToken = randomUUID();
+      const unsandboxedApiState = createUnsandboxedApiRegistry(runtimeApiBridgeToken, internalApiToken);
+      const hostBuiltinApis = sessionSandboxActive()
+        ? createUnsandboxedBuiltinApiDefinitions({
+            ownerSessionId: sandboxOwnerSessionId,
+            cwd: childCwd,
+            bashOptions: {
+              commandPrefix: settingsManager.getShellCommandPrefix(),
+              shellPath: settingsManager.getShellPath(),
+            },
+            ...(dependencies.requestSentinelApproval
+              ? { requestSentinelApproval: (request) => dependencies.requestSentinelApproval!(sandboxOwnerSessionId, request) }
+              : {}),
+          })
+        : [];
+      unsandboxedApiState.registerOwner("pi-desk-host-capabilities", hostBuiltinApis);
+      const backgroundTasksSource = profile.loadExtensions
+        ? resolveBackgroundTasksExtension(process.env, childCwd)
+        : { entryPath: null, reason: "disabled" as const };
+      const backgroundTasksExtension = backgroundTasksSource.entryPath && sessionSandboxActive()
+        ? createSessionBackgroundTasksExtension(
+            backgroundTasksSource.entryPath,
+            sandboxOwnerSessionId,
+            dependencies.requestSentinelApproval
+              ? (request) => dependencies.requestSentinelApproval!(sandboxOwnerSessionId, request)
+              : undefined,
+            true,
+            unsandboxedApiState,
+          )
+        : undefined;
+      if (backgroundTasksSource.entryPath && backgroundTasksExtension) {
+        const entryPath = canonicalPath(backgroundTasksSource.entryPath);
+        pluginExtensionPlan.sandboxedPaths = [...new Set([
+          ...pluginExtensionPlan.sandboxedPaths.filter((path) => canonicalPath(path) !== entryPath),
+          entryPath,
+        ])];
+        pluginExtensionPlan.unsandboxedPaths = pluginExtensionPlan.unsandboxedPaths.filter((path) => canonicalPath(path) !== entryPath);
+        pluginExtensionPlan.sandboxedRoots = [...new Set([...pluginExtensionPlan.sandboxedRoots, dirname(entryPath)])];
+        pluginExtensionPlan.sandboxedSources.push({
+          path: entryPath, source: "pi-desk-builtin", origin: "pi-desk", scope: "builtin",
+        });
+      }
       let pluginWorkerProxy: ReturnType<typeof createPluginWorkerProxyExtension> | undefined;
       if (pluginExtensionPlan.sandboxedPaths.length > 0) {
         if (!sessionSandboxActive()) {
@@ -985,6 +1028,9 @@ export function createSubagentController(
             registry,
             paths: pluginExtensionPlan.sandboxedPaths,
             extensionSources: pluginExtensionPlan.sandboxedSources,
+            runtimeApiBridgeToken,
+            internalApiToken,
+            getRuntimeApiGateway: () => unsandboxedApiState.getGateway(),
             cwd: childCwd,
             allowedRoots: [...new Set([childCwd, agentDir, ...pluginExtensionPlan.sandboxedRoots])],
             projectTrusted: settingsManager.isProjectTrusted(),
@@ -1008,6 +1054,8 @@ export function createSubagentController(
         }
       }
       const extensionFactories = [
+        createUnsandboxedApiExtension(unsandboxedApiState),
+        ...(backgroundTasksExtension ? [backgroundTasksExtension] : []),
         // pi-desk owns shell execution: a subagent's `bash` runs the same operations as the
         // parent's, so the installation's command default and ceiling apply here too. The
         // loader's override keeps a user extension that owns the name in front of it.
@@ -1036,6 +1084,10 @@ export function createSubagentController(
               ])] }
             : {}),
           ...(extensionFactories.length > 0 ? { extensionFactories } : {}),
+          extensionsOverride: (base: any) =>
+            withUnsandboxedApiRegistryBridge(base, unsandboxedApiState, {
+              gatewayOnlyPaths: pluginExtensionPlan.unsandboxedPaths,
+            }),
           ...subagentPromptLoaderOptions({
             appendSystemPrompt,
             exactSystemPrompt: promptPlan.exactSystemPrompt,
@@ -1066,6 +1118,10 @@ export function createSubagentController(
         settingsManager.getDefaultTools(),
       );
       if (codemodeEnabled && !activeTools.includes("codemode")) activeTools.push("codemode");
+      if (
+        (pluginExtensionPlan.unsandboxedPaths.length > 0 || hostBuiltinApis.length > 0 || Boolean(backgroundTasksExtension))
+        && !activeTools.includes("run_unsandboxed")
+      ) activeTools.push("run_unsandboxed");
       mcpScope.tools = activeTools;
       mcpScope.allExtensionTools = allExtensionTools;
 
