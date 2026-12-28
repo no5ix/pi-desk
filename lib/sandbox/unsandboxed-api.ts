@@ -412,10 +412,16 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
             if (available.has(exposedName)) {
               // A trusted internal process bridge may deliberately shadow the
               // plugin's public host tool for worker-originated calls only.
+              // Keep that precedence deterministic regardless of owner registration
+              // order: plugin reloads and extension-factory ordering must not turn
+              // a valid internal bridge into a duplicate-name failure.
+              const previous = available.get(exposedName);
+              const previousIsInternal = (previous as any)?.__piDeskInternalApi === true;
               if (isWorkerBridgeCall && isInternalApi) {
                 available.set(exposedName, api);
                 continue;
               }
+              if (isWorkerBridgeCall && previousIsInternal) continue;
               throw new Error(`duplicate unsandboxed API registration: ${exposedName}`);
             }
             available.set(exposedName, api);
