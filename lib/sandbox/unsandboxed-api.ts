@@ -95,7 +95,7 @@ export function createUnsandboxedApiRegistry(bridgeToken = randomUUID()): Unsand
         preparedArgs = prepared as Record<string, unknown>;
       }
       if (signal?.aborted) throw new Error("internal API invocation was cancelled");
-      return definition.execute(`internal:${owner}:${randomUUID()}`, preparedArgs, signal, ctx);
+      return definition.execute(`internal:${owner}:${randomUUID()}`, preparedArgs, undefined, ctx, signal);
     },
     getBridgeToken() {
       return activeBridgeToken;
