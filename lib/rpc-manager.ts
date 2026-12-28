@@ -47,7 +47,6 @@ import { matchesTaskPattern, readAutoCompactionConfig, resolveAutoCompactionProj
 import { LongRunningCommandCollector } from "./long-running-command-collector.ts";
 import { getPiDeskConfigPath, isPiDeskSentinelEnabledSync } from "./pi-desk-config/store.ts";
 import { resolveSessionPluginExtensionPaths } from "./sandbox/plugin-worker-plan.ts";
-import { resolveContextModeExtension } from "./context-mode/extension";
 import { createPluginWorkerProxyExtension } from "./sandbox/plugin-worker-extension.ts";
 import { createUnsandboxedApiExtension, createUnsandboxedApiRegistry, withUnsandboxedApiRegistryBridge } from "./sandbox/unsandboxed-api.ts";
  import {
