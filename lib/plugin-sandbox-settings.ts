@@ -1,5 +1,7 @@
 import type { PiDeskConfig } from "./pi-desk-config/store";
 
+export const PLUGIN_SANDBOX_SETTINGS_ENABLED = false;
+
 export type PluginSandboxScope = "global" | "project";
 export type PluginSandboxKind = "package" | "extension";
 
@@ -17,6 +19,9 @@ export function standaloneExtensionSandboxKey(scope: PluginSandboxScope, path: s
 
 /** Third-party extensions are sandboxed unless the user explicitly opts out. */
 export function isPluginSandboxed(config: PiDeskConfig, key: string): boolean {
+  // Keep the per-plugin worker sandbox implementation and persisted preferences,
+  // but route all plugins through the runtime while this legacy setting is gated off.
+  if (!PLUGIN_SANDBOX_SETTINGS_ENABLED) return false;
   return config.plugins?.sandboxed?.[key] !== false;
 }
 
