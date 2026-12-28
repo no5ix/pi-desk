@@ -6,10 +6,9 @@
 
 import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
-import { basename, dirname, extname, isAbsolute, join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 export const BACKGROUND_TASKS_PACKAGE_NAME = "pi-background-tasks";
-/** The manifest entry that registers the task registry, the tools, the dock and the host interface. */
 export const BACKGROUND_TASKS_ENTRY_RELATIVE_PATH = "dist/extensions/background-tasks.js";
 /** A checkout to load instead of the installed package, for developing against an unreleased version. */
 export function backgroundTasksOverridePath(env: NodeJS.ProcessEnv = process.env): string | undefined {
@@ -20,49 +19,6 @@ export function backgroundTasksOverridePath(env: NodeJS.ProcessEnv = process.env
 interface PackageManifest {
   name?: string;
   pi?: { extensions?: unknown };
-}
-
-/** A configured plugin package that points at this extension, and the scope it is installed in. */
-export interface InstalledBackgroundTasksPackage {
-  root: string;
-  scope: "user" | "project";
-}
-
-/**
- * The manifest resource that carries the task registry: the one named `background-tasks`, else
- * the file named `background-tasks*`. A package that lists several resources and names none of
- * them that is not used — loading an unrelated extension and calling it the task registry is
- * worse than the panel saying the extension is not installed.
- */
-export function pickBackgroundTasksExtensionFile(
-  manifest: PackageManifest | undefined,
-  packageRoot: string,
-): string | null {
-  const declared = Array.isArray(manifest?.pi?.extensions) ? (manifest!.pi!.extensions as unknown[]) : [];
-  const candidates: Array<{ name: string; file: string }> = [];
-  for (const item of declared) {
-    const spec = typeof item === "string"
-      ? { name: undefined as string | undefined, path: item }
-      : item && typeof item === "object"
-        ? {
-            name: typeof (item as { name?: unknown }).name === "string" ? (item as { name: string }).name : undefined,
-            path: typeof (item as { path?: unknown }).path === "string" ? (item as { path: string }).path : "",
-          }
-        : { name: undefined, path: "" };
-    if (spec.path.length === 0) continue;
-    const file = isAbsolute(spec.path) ? spec.path : resolve(packageRoot, spec.path.replace(/^\.\//, ""));
-    candidates.push({ name: spec.name ?? basename(file, extname(file)), file });
-  }
-  const named = candidates.find((candidate) => candidate.name === BACKGROUND_TASKS_EXTENSION_RESOURCE_NAME)
-    ?? candidates.find((candidate) => basename(candidate.file).startsWith(BACKGROUND_TASKS_EXTENSION_RESOURCE_NAME));
-  return named ? named.file : null;
-}
-
-/** True when a configured plugin source names this package (`npm:pi-background-tasks`, a git URL). */
-export function backgroundTasksPackageSourceMatches(source: string, packageName = BACKGROUND_TASKS_PACKAGE_NAME): boolean {
-  const tail = source.trim().replace(/\/+$/, "").split("/").pop() ?? "";
-  const name = tail.startsWith("npm:") ? tail.slice("npm:".length) : tail;
-  return name === packageName || name.endsWith(`/${packageName}`);
 }
 
 /** How long a cwd's resolved entrypoint is reused, so a plugin installed while the app runs appears. */
@@ -81,7 +37,7 @@ export function invalidateBackgroundTasksEntryCache(cwd?: string): void {
  */
 export function resolveBackgroundTasksEntryForCwd(
   cwd: string,
-  source: { resolveShippedPackage?: () => string | null; resolveInstalledPackages?: (cwd: string) => InstalledBackgroundTasksPackage[] } = {},
+
 ): string | null {
   const cached = entryPathCache.get(cwd);
   if (cached && Date.now() - cached.at < BACKGROUND_TASKS_ENTRY_TTL_MS) return cached.entryPath;
