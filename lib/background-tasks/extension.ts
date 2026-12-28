@@ -65,11 +65,6 @@ export function backgroundTasksPackageSourceMatches(source: string, packageName 
   return name === packageName || name.endsWith(`/${packageName}`);
 }
 
-/**
- * Background tasks are shipped and versioned with Pi Desk. A user's separately installed
- * pi-background-tasks package is deliberately never selected: it can bypass Pi Desk's
- * hostChildEnv integration and create a second task registry.
- */
 /** How long a cwd's resolved entrypoint is reused, so a plugin installed while the app runs appears. */
 export const BACKGROUND_TASKS_ENTRY_TTL_MS = 30_000;
 const entryPathCache = new Map<string, { at: number; entryPath: string | null }>();
