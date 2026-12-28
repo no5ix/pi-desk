@@ -286,7 +286,7 @@ export function createSessionBackgroundTasksExtension(
           args: Type.Array(Type.String()),
           options: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
         }, { additionalProperties: false }) as any,
-        execute: async (_toolCallId: string, params: Record<string, unknown>, _onUpdate: any, _ctx: any, signal?: AbortSignal) => {
+        execute: async (_toolCallId: string, params: Record<string, unknown>, signal?: AbortSignal) => {
           const command = String(params.command);
           const args = params.args as string[];
           const spawnOptions = { ...((params.options as Record<string, unknown> | undefined) ?? {}) };
@@ -378,7 +378,7 @@ export function createSessionBackgroundTasksExtension(
           command,
           args,
           options: options ?? {},
-        }, undefined as any, (options?.__piDeskPolicySignal ?? options?.signal) as AbortSignal | undefined);
+        }, (options?.__piDeskPolicySignal ?? options?.signal) as AbortSignal | undefined);
         return child;
       };
       try {
