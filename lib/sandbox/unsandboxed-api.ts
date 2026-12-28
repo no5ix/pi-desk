@@ -290,10 +290,31 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
                 continue;
               }
             }
+            let preparedArgs: Record<string, unknown> = args;
+            try {
+              const prepareArguments = (api as any).prepareArguments;
+              if (typeof prepareArguments === "function") {
+                const prepared = prepareArguments(args);
+                if (!prepared || typeof prepared !== "object" || Array.isArray(prepared)) {
+                  throw new Error("prepareArguments must return an argument object");
+                }
+                preparedArgs = prepared as Record<string, unknown>;
+                if (!Value.Check(api.parameters as any, preparedArgs)) {
+                  throw new Error("prepareArguments returned arguments that do not match the registered API schema");
+                }
+              }
+            } catch (error) {
+              results.push({
+                tool: call.tool,
+                error: error instanceof Error ? error.message : String(error),
+                isError: true,
+              });
+              continue;
+            }
             try {
               const result = await api.execute(
                 `${toolCallId}:unsandboxed:${index}`,
-                args,
+                preparedArgs,
                 signal,
                 onUpdate,
                 ctx,
