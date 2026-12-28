@@ -1,5 +1,9 @@
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
-import { extractSystemPromptFromEntries, readEffectiveSystemPromptSnapshot } from "./effective-system-prompt.ts";
+import {
+  extractSystemPromptFromEntries,
+  readEffectiveSystemPromptSnapshot,
+  readEffectiveSystemPromptSnapshotForBranch,
+} from "./effective-system-prompt.ts";
 import type { SessionEntry } from "./types";
 
 interface LiveWorkerLike {
@@ -37,18 +41,20 @@ export function resolveEvaluatorWorkerInheritance(args: {
   worker?: LiveWorkerLike;
 }): EvaluatorWorkerInheritance {
   const { workerSessionId, workerBranch, worker } = args;
+  const branchProviderPrompt = readEffectiveSystemPromptSnapshotForBranch(workerSessionId, workerBranch)?.systemPrompt;
   const storedWorkerPrompt = readEffectiveSystemPromptSnapshot(workerSessionId);
+  const transcriptPrompt = extractSystemPromptFromEntries(workerBranch);
   const systemPrompt = worker
     ? worker.getExactSystemPromptOverride()
-      // The durable snapshot is captured from before_provider_request, after prompt
-      // extensions have rewritten the actual provider-facing system instruction.
-      // agent.state.systemPrompt can still be the older structured transcript prompt.
-      ?? storedWorkerPrompt
+      // Prefer a provider capture anchored in this exact branch. The session-wide latest
+      // pointer may belong to a different branch after a branch switch or historical fork.
+      ?? branchProviderPrompt
       ?? worker.inner.agent.state?.systemPrompt
       ?? worker.inner.systemPrompt
-      ?? extractSystemPromptFromEntries(workerBranch)
+      ?? transcriptPrompt
+      ?? storedWorkerPrompt
       ?? undefined
-    : storedWorkerPrompt ?? extractSystemPromptFromEntries(workerBranch) ?? undefined;
+    : branchProviderPrompt ?? transcriptPrompt ?? storedWorkerPrompt ?? undefined;
 
   const liveWorkerModel = worker?.inner.routedModel?.model ?? worker?.inner.model;
   const latestPersistedModelEntry = workerBranch.findLast((entry) => {
