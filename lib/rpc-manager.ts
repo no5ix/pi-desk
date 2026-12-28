@@ -128,7 +128,7 @@ import {
   subagentToolOptions,
   SUBAGENT_CONTROL_TOOL_NAMES,
 } from "./subagents";
-import { createBranchedSessionFromManager, createEvaluatorSessionBranch } from "./session-fork";
+import { createBranchedSessionFromManager, createEvaluatorSessionBranch, EVALUATOR_SESSION_META_TYPE } from "./session-fork";
 import {
   hasSideMetadata,
   readSideRelation,
@@ -6604,12 +6604,23 @@ function noteSupervisorEvaluatorSettleArms(evaluatorSessionId: string): void {
 }
 
 /** Dispose only the temporary wrapper; its forked transcript remains in the session list. */
-async function closeEvaluatorWrapper(session: AgentSessionWrapper): Promise<void> {
+async function closeEvaluatorWrapper(session: AgentSessionWrapper, workerSessionId: string): Promise<void> {
   noteSupervisorEvaluatorSettleArms(session.sessionId);
   try {
     if (session.isAlive()) await session.shutdown();
   } catch (error) {
     console.error("[supervisor] evaluator shutdown failed:", error instanceof Error ? error.message : error);
+  }
+  try {
+    // Keep the relation marker at the file tail after the evaluator's own prompt and verdict.
+    // The session remains visible under its worker even when the verdict is very large.
+    session.inner.sessionManager.appendCustomEntry(EVALUATOR_SESSION_META_TYPE, {
+      version: 1,
+      parentSessionId: workerSessionId,
+      createdAt: new Date().toISOString(),
+    });
+  } catch (error) {
+    console.error("[supervisor] could not refresh evaluator family metadata:", error instanceof Error ? error.message : error);
   } finally {
     invalidateSessionPathCache(session.sessionId);
     if (session.sessionFile) invalidateSessionManagerCache(session.sessionFile);
@@ -6716,11 +6727,11 @@ async function runSupervisorEvaluator(
   } finally {
     if (timeout) clearTimeout(timeout);
     if (evaluator) {
-      await closeEvaluatorWrapper(evaluator);
+      await closeEvaluatorWrapper(evaluator, workerSessionId);
     } else if (startPromise) {
       // startRpcSession cannot be cancelled. If startup resolves after the deadline, reap the
       // late wrapper without deleting the already-created fork transcript.
-      void startPromise.then(({ session }) => closeEvaluatorWrapper(session), () => undefined);
+      void startPromise.then(({ session }) => closeEvaluatorWrapper(session, workerSessionId), () => undefined);
     }
   }
 }
@@ -6787,9 +6798,9 @@ export async function startRpcSession(
   }
   const sessionCwd = sessionManager.getCwd();
   const sessionEntries = sessionManager.getEntries() as unknown as SessionEntry[];
-  // The relation marker is inserted immediately after the JSONL header; SessionManager's
-  // entries preserve file order, so this constant-time check avoids scanning large transcripts.
-  const isEvaluatorFork = sessionEntries[0]?.type === "custom" && sessionEntries[0]?.customType === "pi-web:evaluator";
+  // The fork helper appends the relation marker after the copied branch, making it the leaf.
+  const lastSessionEntry = sessionEntries.at(-1);
+  const isEvaluatorFork = lastSessionEntry?.type === "custom" && lastSessionEntry.customType === EVALUATOR_SESSION_META_TYPE;
   const chatWorkspace = isChatWorkspacePath(sessionCwd);
   const chatFolder = isChatFolderPath(sessionCwd);
   if (chatWorkspace) await ensureChatCwd(sessionCwd);
