@@ -6667,6 +6667,16 @@ async function runSupervisorEvaluator(
   if (workerSystemPrompt) {
     writeEffectiveSystemPromptSnapshot(workerSessionId, workerSystemPrompt, workerCwd ?? undefined);
   }
+  const liveWorkerModel = worker?.inner.routedModel?.model ?? worker?.inner.model;
+  const workerModel = liveWorkerModel
+    ? { provider: liveWorkerModel.provider, modelId: liveWorkerModel.id }
+    : getLatestModelChange(workerBranch) ?? getLatestResponseModel(workerBranch);
+  const storedWorkerThinkingLevel = workerBranch.findLast((entry) => entry.type === "thinking_level_change");
+  const workerThinkingLevel = worker?.inner.routedModel?.thinkingLevel
+    ?? worker?.inner.agent.state?.thinkingLevel
+    ?? (storedWorkerThinkingLevel?.type === "thinking_level_change"
+      ? storedWorkerThinkingLevel.thinkingLevel as ThinkingLevel
+      : undefined);
   if (!workerCwd) {
     return { kind: "none", reason: "The worker's project directory could not be read from its session header." };
   }
@@ -6704,16 +6714,6 @@ async function runSupervisorEvaluator(
       // Match the model the worker actually uses. Evaluators have their own ModelRuntime,
       // so omitting initialModel makes them independently select the global default; that default
       // can be stale even while the worker is successfully using a deferred extension model.
-      const liveWorkerModel = worker?.inner.routedModel?.model ?? worker?.inner.model;
-      const workerModel = liveWorkerModel
-        ? { provider: liveWorkerModel.provider, modelId: liveWorkerModel.id }
-        : getLatestModelChange(workerBranch) ?? getLatestResponseModel(workerBranch);
-      const storedWorkerThinkingLevel = workerBranch.findLast((entry) => entry.type === "thinking_level_change");
-      const workerThinkingLevel = worker?.inner.routedModel?.thinkingLevel
-        ?? worker?.inner.agent.state?.thinkingLevel
-        ?? (storedWorkerThinkingLevel?.type === "thinking_level_change"
-          ? storedWorkerThinkingLevel.thinkingLevel as ThinkingLevel
-          : undefined);
       const evaluatorOptions = {
         toolNames: SUPERVISOR_EVALUATOR_TOOL_NAMES,
         ...(workerModel ? { initialModel: workerModel } : {}),
@@ -6753,6 +6753,26 @@ async function runSupervisorEvaluator(
           console.error("[supervisor] evaluator session name failed:", error instanceof Error ? error.message : String(error));
         }
       }
+    }
+
+    // A cached evaluator outlives individual worker model changes. Reconcile its model and
+    // thinking level on every inspection, not only when its session is first created.
+    if (workerModel) {
+      const currentModel = evaluator.inner.model;
+      if (currentModel?.provider !== workerModel.provider || currentModel.id !== workerModel.modelId) {
+        const targetModel = evaluator.inner.modelRuntime.getModel(workerModel.provider, workerModel.modelId)
+          ?? findDeferredModel(evaluator.inner.modelRuntime as ModelRuntime, workerModel.provider, workerModel.modelId);
+        if (!targetModel) {
+          return {
+            kind: "none",
+            reason: `The evaluator could not load the worker's active model ${workerModel.provider}/${workerModel.modelId}.`,
+          };
+        }
+        await Promise.race([evaluator.inner.setModel(targetModel), timedOut]);
+      }
+    }
+    if (workerThinkingLevel && evaluator.inner.agent.state?.thinkingLevel !== workerThinkingLevel) {
+      await Promise.race([Promise.resolve(evaluator.inner.setThinkingLevel(workerThinkingLevel)), timedOut]);
     }
 
     // Test Mode is read **here**, once per intervention, so a rehearsal never stamps a real decision and a
