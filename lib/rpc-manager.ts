@@ -7288,7 +7288,7 @@ export async function startRpcSession(
     const internalApiToken = randomUUID();
     // Keep worker result delivery and owner-internal API authorization on distinct
     // session-local credentials. A worker bridge token alone must never authorize
-    // Context Mode's privileged process API.
+    // an internal host API; those also require a source-path capability.
     // Create the registry before extension factories so the bundled background
     // extension can bind its APIs directly to this session, independent of
     // whether the SDK reuses one ExtensionAPI facade across factories.
