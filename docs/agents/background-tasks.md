@@ -76,7 +76,7 @@ conversation's directory, with the plugin install as the named remedy.
 
 `lib/background-tasks/extension.ts` resolves the entrypoint as above and hands it to the session
 as `additionalExtensionPaths`, together with an `extensionsOverride` that keeps **one**
-activation. When Sentinel requires a session-scoped activation, Pi Desk captures the extension's
+activation. Every activation uses a session-scoped host adapter. Pi Desk captures the extension's
 tool definitions into the session-owned API registry; the model invokes those APIs through the
 single `run_unsandboxed` gateway rather than receiving separate `bg_*` tools. Two activations mean two registries and a panel that leases one of them: a task
 started in the conversation would not appear, and a task in the panel would not be stoppable.
