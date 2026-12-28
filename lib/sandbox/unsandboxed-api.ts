@@ -362,7 +362,11 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
           // Model-originated gateway calls must respect the session's active-tool
           // selection. Worker-originated calls use a separate source-path capability
           // and can reach only their own plugin's host-side instance.
-          const activeNames = typeof (pi as any).getActiveTools === "function"
+          // Resolve the bridge capability first. Trusted worker dispatch does
+          // not consult the model's active-tool selection, so avoid an unnecessary
+          // SDK action-method read on this hot path.
+          const isWorkerBridgeCall = rawArgs.bridgeToken === state.getBridgeToken();
+          const activeNames = !isWorkerBridgeCall && typeof (pi as any).getActiveTools === "function"
             ? new Set<string>((pi as any).getActiveTools())
             : null;
           // Runtime extension definitions are captured at registerTool time by
@@ -371,7 +375,6 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
           const registeredApis = state.snapshot();
           // These credentials and the canonical caller identity are constant for
           // the entire invocation. Resolve them once rather than once per API.
-          const isWorkerBridgeCall = rawArgs.bridgeToken === state.getBridgeToken();
           const callerPath = typeof rawArgs.workerSourcePath === "string"
             ? canonicalExtensionPath(rawArgs.workerSourcePath)
             : undefined;
