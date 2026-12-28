@@ -17,16 +17,13 @@ import type { SupervisorEvaluationResult } from "./agent-supervisor.ts";
  *
  * The rule, in the order the code enforces it:
  *
- *  1. **An inspection already in flight is finished first.** The evaluator session is the worker's one
- *     session, reused for every escalation, and a run in flight is deliberately never aborted
- *     (`armDeferredEvaluatorClose` in `lib/rpc-manager.ts` — closing a running evaluator aborts its
- *     verdict). Sending the new brief into that run as a steer, and reading the last assistant message
- *     afterwards, hands the coordinator the *previous* escalation's verdict — an instruction for a trigger
- *     that is not the one in front of it. So the brief is a **prompt**, and only a prompt, and only once
- *     the previous run has settled.
+ *  1. **An inspection already in flight is finished first.** A fork should normally be idle before its
+ *     one evaluation starts, but a duplicate invocation or an SDK retry can still find a run in flight.
+ *     Never steer a new brief into that run: wait for its settle report first so the coordinator cannot
+ *     mistake an earlier answer for this escalation's verdict.
  *  2. **The answer is read after the settle report, from the entries this turn wrote.** The boundary is the
- *     transcript's length before the brief: an evaluator session carries its earlier inspections, and a
- *     verdict for an old trigger is not this escalation's answer.
+ *     transcript's length before the brief, so only the assistant response written for this evaluation is
+ *     parsed.
  *  3. **A turn that never ends is no verdict.** The settle report is bounded; a bound that runs out is
  *     `{ kind: "none" }` — the coordinator sends nothing and ends nothing, and says so in the log.
  *
@@ -258,10 +255,9 @@ function evaluatorTurnQueues(): Map<string, Promise<unknown>> {
 }
 
 /**
- * A persistent evaluator transcript is shared by all triggers for one worker.
- * Serialize at this boundary as well as waiting for an already-running SDK
- * turn: two callers can otherwise both observe idle, send competing prompts,
- * and read the same verdict for different triggers.
+ * Each evaluator fork belongs to one escalation. Serialize duplicate invocations
+ * targeting the same fork as well as waiting for an already-running SDK turn:
+ * two callers must not send competing prompts or read the same verdict.
  */
 export function runSupervisorEvaluationTurn(
   session: SupervisorEvaluatorSession,
