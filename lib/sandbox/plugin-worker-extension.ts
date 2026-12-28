@@ -568,10 +568,9 @@ export function createPluginWorkerProxyExtension(options: {
       for (const command of (registrations?.commands ?? []) as Array<{ name: string; description?: string }>) registerWorkerCommand(command);
       for (const shortcut of (registrations?.shortcuts ?? []) as Array<{ key: string; description?: string }>) registerWorkerShortcut(shortcut);
       const after = workerToolNames.size + registeredWorkerCommandNames.size + workerShortcutKeys.size;
-      // Tools registered from a forwarded lifecycle hook (notably Context Mode's
-      // before_agent_start hook) arrive after the SDK created the session. Rebuild
-      // the parent agent's tool surface after adding them so Code Mode/tool search
-      // can discover them in the very turn that triggered registration.
+      // Tools registered from a forwarded lifecycle hook arrive after the SDK
+      // created the session. Rebuild the parent agent's tool surface after adding
+      // them so tool search can discover them in the turn that triggered registration.
       if (refreshTools && after > before) (pi as any).refreshTools?.();
     };
     registerWorkerRegistrations(loaded);
