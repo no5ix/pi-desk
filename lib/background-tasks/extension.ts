@@ -15,7 +15,8 @@ import { spawn as nodeSpawn } from "node:child_process";
 import { createRequire } from "node:module";
 import { basename, dirname, extname, isAbsolute, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import type { Extension, ExtensionAPI, InlineExtension, LoadExtensionsResult } from "@earendil-works/pi-coding-agent";
+import type { Extension, ExtensionAPI, InlineExtension, LoadExtensionsResult, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { Type } from "typebox";
 import { sandboxTaskChildSpawn, stripRuntimeCoordinates } from "../sandbox/launch.mjs";
 import { getSessionExecutorRegistry } from "../sandbox/session-executor-registry.mjs";
 import { registerUnsandboxedApiOwner, type UnsandboxedApiRegistry } from "../sandbox/unsandboxed-api";
@@ -253,10 +254,13 @@ export async function resolveSessionTaskSpawnCapability(
   return capability;
 }
 
+const BACKGROUND_TASK_SPAWN_OWNER = "pi-desk-background-task-spawn";
+const BACKGROUND_TASK_SPAWN_API = "spawn_child";
+
 export function createPreflightedBackgroundTasksExtension(
   entryPath: string,
   ownerSessionId: string,
-  beforeSpawn: (command: string, cwd: string, signal?: AbortSignal, env?: NodeJS.ProcessEnv) => Promise<SentinelBackgroundTaskAuthorization | void>,
+  authorizeCommand: (command: string, cwd: string, signal?: AbortSignal, env?: NodeJS.ProcessEnv) => Promise<SentinelBackgroundTaskAuthorization | void>,
   useSessionSandbox = true,
   apiRegistry?: UnsandboxedApiRegistry,
 ): InlineExtension {
@@ -264,49 +268,64 @@ export function createPreflightedBackgroundTasksExtension(
     name: "pi-desk-session-background-tasks",
     hidden: true,
     factory: async (pi: ExtensionAPI) => {
-      if (typeof beforeSpawn !== "function") {
-        throw new Error("Host Sentinel preflight is required for this background-task extension; refusing to load without it.");
+      if (!apiRegistry) {
+        throw new Error("the session API registry is required for Background Tasks host process dispatch");
       }
       const loaded = await import(pathToFileURL(entryPath).href) as {
-        default?: (api: ExtensionAPI, options?: { spawn?: (command: string, args: string[], options?: Record<string, unknown>) => unknown; beforeSpawn?: (command: string, cwd: string, signal?: AbortSignal, env?: NodeJS.ProcessEnv) => Promise<SentinelBackgroundTaskAuthorization | void> }) => Promise<void> | void;
+        default?: (api: ExtensionAPI, options?: { spawn?: (command: string, args: string[], options?: Record<string, unknown>) => unknown }) => Promise<void> | void;
       };
       if (typeof loaded.default !== "function") {
         throw new Error("The bundled background-task extension has no callable default export.");
       }
-      const spawn = async (command: string, args: string[], options?: Record<string, unknown>) => {
-        // The registry attaches this one-call result only after the matching
-        // beforeSpawn review. Consume it here and never pass it to child_process.
-        const spawnOptions = { ...(options ?? {}) };
-        const authorization = spawnOptions.__piDeskSentinelAuthorization;
-        delete spawnOptions.__piDeskSentinelAuthorization;
-        const childEnv = (spawnOptions.env as NodeJS.ProcessEnv | undefined) ?? process.env;
-        if (authorization !== undefined) {
-          const approved = authorization as Partial<SentinelBackgroundTaskAuthorization> | null;
-          if (!approved || approved.kind !== "sentinel-approved"
-            || approved.sessionId !== ownerSessionId
-            || typeof approved.requestId !== "string" || approved.requestId.length === 0) {
-            throw new Error("invalid or mismatched Sentinel background-task authorization; refusing host spawn");
+
+      // Process creation is a normal owner-scoped runtime API. The task package
+      // knows only that it can request a child process; Sentinel and Seatbelt
+      // policy remain in this session-owned host API.
+      const spawnApi: ToolDefinition = {
+        name: BACKGROUND_TASK_SPAWN_API,
+        __piDeskInternalApi: true,
+        label: "Background task child process",
+        description: "Create a background-task child process through the owning session's execution policy.",
+        parameters: Type.Object({
+          command: Type.String({ minLength: 1 }),
+          args: Type.Array(Type.String()),
+          options: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
+        }, { additionalProperties: false }) as any,
+        execute: async (_toolCallId: string, params: Record<string, unknown>, signal?: AbortSignal) => {
+          const command = String(params.command);
+          const args = params.args as string[];
+          const spawnOptions = { ...((params.options as Record<string, unknown> | undefined) ?? {}) };
+          const originalCommand = typeof spawnOptions.__piDeskOriginalCommand === "string"
+            ? spawnOptions.__piDeskOriginalCommand
+            : [command, ...args].join(" ");
+          delete spawnOptions.__piDeskOriginalCommand;
+          const childEnv = (spawnOptions.env as NodeJS.ProcessEnv | undefined) ?? process.env;
+          const cwd = typeof spawnOptions.cwd === "string" ? spawnOptions.cwd : process.cwd();
+          const authorization = await authorizeCommand(originalCommand, cwd, signal, childEnv);
+          if (authorization !== undefined) {
+            if (authorization.kind !== "sentinel-approved"
+              || authorization.sessionId !== ownerSessionId
+              || typeof authorization.requestId !== "string" || authorization.requestId.length === 0) {
+              throw new Error("invalid or mismatched Sentinel background-task authorization; refusing host spawn");
+            }
+            return nodeSpawn(command, args, {
+              ...spawnOptions,
+              env: stripRuntimeCoordinates(childEnv),
+            });
           }
-          return nodeSpawn(command, args, {
-            ...spawnOptions,
-            env: stripRuntimeCoordinates(childEnv),
-          });
-        }
-        // Without a Sentinel grant, strict sessions always use their own Seatbelt
-        // executor. Non-strict sessions use the normal unsandboxed host boundary.
-        if (!useSessionSandbox) {
-          return nodeSpawn(command, args, {
-            ...spawnOptions,
-            env: stripRuntimeCoordinates(childEnv),
-          });
-        }
-        const capability = await resolveSessionTaskSpawnCapability(ownerSessionId);
-        return sandboxTaskChildSpawn(command, args, { ...spawnOptions, sessionCapability: capability });
+          if (!useSessionSandbox) {
+            return nodeSpawn(command, args, {
+              ...spawnOptions,
+              env: stripRuntimeCoordinates(childEnv),
+            });
+          }
+          const capability = await resolveSessionTaskSpawnCapability(ownerSessionId);
+          return sandboxTaskChildSpawn(command, args, { ...spawnOptions, sessionCapability: capability });
+        },
       };
-      // Background-task tools are APIs owned by this extension, not standalone
-      // model tools. Capture its registrations and publish them atomically to the
-      // session API registry; the model reaches them only through run_unsandboxed.
-      // All other ExtensionAPI methods retain their original receiver.
+      apiRegistry.registerOwner(BACKGROUND_TASK_SPAWN_OWNER, [spawnApi]);
+      pi.on("session_shutdown", () => apiRegistry.unregisterOwner(BACKGROUND_TASK_SPAWN_OWNER));
+
       const definitions: any[] = [];
       const scopedPi = new Proxy(pi as any, {
         get(target, property, receiver) {
@@ -323,13 +342,20 @@ export function createPreflightedBackgroundTasksExtension(
           return typeof value === "function" ? value.bind(target) : value;
         },
       }) as ExtensionAPI;
-      await loaded.default(scopedPi, {
-        spawn,
-        beforeSpawn: async (command, cwd, signal, env) => beforeSpawn(command, cwd, signal, env),
-      });
-      if (definitions.length > 0) {
-        if (apiRegistry) apiRegistry.registerOwner("pi-background-tasks", definitions);
-        else registerUnsandboxedApiOwner(pi, "pi-background-tasks", definitions);
+      const spawn = async (command: string, args: string[], options?: Record<string, unknown>) => {
+        const child = await apiRegistry.invokeOwned(BACKGROUND_TASK_SPAWN_OWNER, BACKGROUND_TASK_SPAWN_API, {
+          command,
+          args,
+          options: options ?? {},
+        }, options?.signal as AbortSignal | undefined);
+        return child;
+      };
+      try {
+        await loaded.default(scopedPi, { spawn });
+        if (definitions.length > 0) apiRegistry.registerOwner("pi-background-tasks", definitions);
+      } catch (error) {
+        apiRegistry.unregisterOwner(BACKGROUND_TASK_SPAWN_OWNER);
+        throw error;
       }
     },
   };
