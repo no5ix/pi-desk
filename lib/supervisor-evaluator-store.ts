@@ -245,7 +245,7 @@ export function readFileTailSync(filePath: string, maxBytes = EVALUATOR_RELATION
 const EVALUATOR_BRIEF_INTRO = /independent, read-only evaluator for a Pi worker session/;
 const EVALUATOR_WORKER_ID_LINE = /Worker session ID:\s*([0-9a-fA-F][0-9a-fA-F-]{7,63})/;
 const EVALUATOR_ROW_NAME_PREFIXES = ["Evaluator", "Supervisor evaluator"] as const;
-const EVALUATOR_PARENT_NEGATIVE_CACHE_MS = 2_000;
+const EVALUATOR_PARENT_NEGATIVE_CACHE_MS = 500;
 
 interface EvaluatorParentMemoEntry {
   workerId: string | null;
