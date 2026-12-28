@@ -401,21 +401,6 @@ export function GitRefreshIcon() {
   );
 }
 
-/** Unshelve: the work lifted out of the shelf it was put away in. The box is the
- *  shelf icon's box, open at the top, and the arrow is the work leaving it — so the
- *  Shelf and Idea Shelf rows read as one pair: the same box, one glyph going in
- *  (`GitShelfIcon`) and one coming out. */
-export function GitUnshelveIcon() {
-  return (
-    <svg {...TAB_ICON}>
-      <path d="M2.6 7.4v5.4h10.8V7.4" />
-      <path d="M8 10.6V3.4M5.4 5.9 8 3.3l2.6 2.6" />
-    </svg>
-  );
-}
-
-/** Delete: the bin. The Git view's one destructive glyph, so a shelf, a stash or a
- *  branch that is thrown away wears the same shape and the same `--danger` ink. */
 export function GitTrashIcon() {
   return (
     <svg {...TAB_ICON}>
