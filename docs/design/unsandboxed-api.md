@@ -19,10 +19,13 @@ crossing, not an arbitrary host shell or JavaScript escape hatch.
 
 Each AgentSession owns an independent `UnsandboxedApiRegistry`. Pi Desk registers built-in host
 capabilities under explicit owners (currently host file/shell capabilities and the managed
-Context Mode process API). Replacing an owner's definitions is atomic; duplicate names across
-owners are rejected. Owners can be unregistered independently, and the registry is disposed on
-`session_shutdown`. Runtime plugin tools remain in Pi's live per-session tool registry and are
-discovered there, so the SDK remains authoritative for their lifecycle and active-tool selection.
+Context Mode process API). Runtime plugin tools are reconciled from that same session's live Pi
+tool registry into a dedicated `pi-runtime-plugin-tools` owner on each gateway request. This
+keeps late lifecycle registrations visible while preserving the SDK's active-tool selection.
+Gateway-only extension APIs register under their own owner and are not separately exposed as
+model tools. Replacing an owner's definitions is atomic; duplicate names across owners are
+rejected. Owners can be unregistered independently, and the registry is disposed on
+`session_shutdown`.
 
 Ordinary `bash`, `write`, and `edit` remain session-sandboxed. Their host-side counterparts are
 registered as APIs named `bash`, `write`, and `edit` only in sessions where that capability is
@@ -45,8 +48,10 @@ Sentinel approval when required. The Context Mode worker does not have a separat
 
 The `pi-background-tasks` extension is loaded in the parent runtime because its EventBus-backed
 task registry is also the source of truth for the Tasks panel, completion notifications, and
-supervisor watches. Its active tools (including `bg_run`) are therefore ordinary runtime APIs
-that a worker may invoke through `run_in_host` just like any other runtime plugin API.
+supervisor watches. Its tool definitions (including `bg_run`, `bg_status`, `bg_logs`, and
+`bg_kill`) are captured as one `pi-background-tasks` owner registration and are exposed only
+through `run_in_host`; they are not standalone agent tools. A worker invokes them through the
+same generic runtime API bridge as any other explicitly registered parent API.
 
 The session-bound spawn adapter remains an internal execution-policy hook: it selects the owning
 session executor when Seatbelt is active and carries exact Sentinel approval when Sentinel is
@@ -56,8 +61,8 @@ executor is active; they are not silently promoted to host execution.
 
 ## Explicit non-goals
 
-The gateway does not make worker-owned APIs host APIs, does not grant APIs that are absent from
-the active tool set, does not bypass the per-session Seatbelt executor, and does not expose
-arbitrary code evaluation. Plugin authors should register normal Pi tools in the process where
-they are intended to execute; worker plugins use `run_in_host` only for named APIs intentionally
-registered by the parent runtime.
+The gateway does not make worker-owned APIs host APIs, does not grant runtime plugin APIs that
+are absent from the active tool set, does not bypass the per-session Seatbelt executor, and does
+not expose arbitrary code evaluation. Explicit gateway-only APIs are available only when their
+own registration and authorization permit them. Worker plugins use `run_in_host` only for named
+APIs intentionally registered by the parent runtime.
