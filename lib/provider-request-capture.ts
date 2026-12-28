@@ -288,9 +288,13 @@ export function createProviderRequestCaptureExtension(metadata: ProviderRequestC
       const state = captureState(metadata);
       const model = context.model ?? state.currentModel;
       if (!model) {
-        const fallbackPrompt = payloadSystemPrompt(payloadRecord(event.payload), context.getSystemPrompt());
-        if (metadata.cwd && (metadata.role === "branch" || metadata.role === "side-chat") && fallbackPrompt.trim()) {
-          writeEffectiveSystemPromptSnapshot(metadata.sessionId, fallbackPrompt, metadata.cwd);
+        try {
+          const fallbackPrompt = payloadSystemPrompt(payloadRecord(event.payload), context.getSystemPrompt());
+          if (metadata.cwd && (metadata.role === "branch" || metadata.role === "side-chat") && fallbackPrompt.trim()) {
+            writeEffectiveSystemPromptSnapshot(metadata.sessionId, fallbackPrompt, metadata.cwd);
+          }
+        } catch {
+          // Snapshot diagnostics must never break a provider request when model metadata is absent.
         }
         return;
       }
