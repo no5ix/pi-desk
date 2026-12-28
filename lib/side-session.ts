@@ -20,7 +20,14 @@ export const SIDE_META_TYPE = "pi-web:side";
  */
 export const SIDE_BOUNDARY_TEXT = "[Side chat] This is a note from the app, not from the user. Everything above is inherited from a parent session as background, frozen when this side chat started. It is not your current task, and work left unfinished in it is not yours to continue. Only messages after this note are active.";
 
-type SideMetadata = { version: 1; parentSessionId: string; parentSystemPromptSnapshotId?: string; createdAt: string };
+type SideMetadata = {
+  version: 1;
+  parentSessionId: string;
+  parentSystemPromptSnapshotId?: string;
+  /** Provider-visible tool manifest at the fork point, including extension/MCP tools. */
+  parentToolNames?: string[];
+  createdAt: string;
+};
 
 function readSideMetadata(entries: readonly SessionEntry[]): SideMetadata | null {
   const entry = entries.find((item) => item.type === "custom" && item.customType === SIDE_META_TYPE);
@@ -29,6 +36,11 @@ function readSideMetadata(entries: readonly SessionEntry[]): SideMetadata | null
   if (data.version !== 1 || typeof data.parentSessionId !== "string" || typeof data.createdAt !== "string") return null;
   if (data.parentSystemPromptSnapshotId !== undefined
     && (typeof data.parentSystemPromptSnapshotId !== "string" || !/^[a-f0-9]{64}$/.test(data.parentSystemPromptSnapshotId))) return null;
+  if (data.parentToolNames !== undefined && (
+    !Array.isArray(data.parentToolNames)
+    || data.parentToolNames.length > 256
+    || data.parentToolNames.some((name) => typeof name !== "string" || !name.trim() || name.length > 256)
+  )) return null;
   return data as SideMetadata;
 }
 
@@ -36,11 +48,13 @@ function readSideMetadata(entries: readonly SessionEntry[]): SideMetadata | null
 export function readSideRelation(entries: readonly SessionEntry[]): {
   parentSessionId: string;
   parentSystemPromptSnapshotId?: string;
+  parentToolNames?: string[];
 } | null {
   const data = readSideMetadata(entries);
   return data ? {
     parentSessionId: data.parentSessionId,
     ...(data.parentSystemPromptSnapshotId ? { parentSystemPromptSnapshotId: data.parentSystemPromptSnapshotId } : {}),
+    ...(data.parentToolNames ? { parentToolNames: data.parentToolNames } : {}),
   } : null;
 }
 
@@ -55,6 +69,7 @@ export function createSideMetadataEntry(
   id: string,
   parentId: string | null,
   parentSystemPromptSnapshotId?: string | null,
+  parentToolNames?: readonly string[],
 ) {
   const timestamp = new Date().toISOString();
   return {
@@ -64,6 +79,7 @@ export function createSideMetadataEntry(
       version: 1,
       parentSessionId,
       ...(parentSystemPromptSnapshotId ? { parentSystemPromptSnapshotId } : {}),
+      ...(parentToolNames ? { parentToolNames: [...new Set(parentToolNames)] } : {}),
       createdAt: timestamp,
     } satisfies SideMetadata,
     id,
