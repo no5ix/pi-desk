@@ -9,7 +9,7 @@ import type {
 const TOOL_NAME = "run_unsandboxed";
 const MAX_BATCH_SIZE = 16;
 const SESSION_EXECUTION_TOOL_NAMES = new Set([
-  "read", "write", "edit", "grep", "find", "ls", "bash",
+  "read", "write", "edit", "grep", "find", "ls", "bash", "run_in_host",
 ]);
 const WORKER_EXECUTION_MARKER = "__piDeskExecutionLocation";
 
