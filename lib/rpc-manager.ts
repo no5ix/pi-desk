@@ -6814,9 +6814,16 @@ export async function startRpcSession(
   // from just before their unfinished turn; ordinary sessions never pay an O(history) scan.
   const isEvaluatorMarker = (entry: SessionEntry | undefined) =>
     entry?.type === "custom" && entry.customType === EVALUATOR_SESSION_META_TYPE;
-  const isEvaluatorFork = isEvaluatorMarker(sessionEntries.at(-1))
-    || (sessionManager.getSessionName()?.startsWith(EVALUATOR_ROW_TITLE_PREFIX) === true
-      && sessionEntries.some(isEvaluatorMarker));
+  let isEvaluatorFork = isEvaluatorMarker(sessionEntries.at(-1));
+  // A crash can leave a few evaluator-turn entries after the original marker. Check a small
+  // tail window for renamed sessions; only evaluator-named sessions pay for a full-history
+  // fallback when an unusually long interrupted turn pushed the marker farther back.
+  for (let index = sessionEntries.length - 2; !isEvaluatorFork && index >= Math.max(0, sessionEntries.length - 128); index -= 1) {
+    isEvaluatorFork = isEvaluatorMarker(sessionEntries[index]);
+  }
+  if (!isEvaluatorFork && sessionManager.getSessionName()?.startsWith(EVALUATOR_ROW_TITLE_PREFIX)) {
+    isEvaluatorFork = sessionEntries.some(isEvaluatorMarker);
+  }
   const chatWorkspace = isChatWorkspacePath(sessionCwd);
   const chatFolder = isChatFolderPath(sessionCwd);
   if (chatWorkspace) await ensureChatCwd(sessionCwd);
