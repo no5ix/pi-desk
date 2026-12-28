@@ -13,7 +13,7 @@
 //  - read/grep/find/ls run inside the owning session executor. write/edit also
 //    use that path for permitted roots. With Sentinel enabled, external targets
 //    are reviewed before the original host file tool runs; without it, they stay
-//    in the executor and explicit host_write/host_edit tools provide host access.
+//    in the executor; the unsandboxed API gateway provides explicit host access.
 //  - Routing and authorization are bound to the trusted owner session id. Tool
 //    arguments cannot select an executor, and missing session context fails closed.
 import { lstatSync, realpathSync, type Stats } from "node:fs";
@@ -330,10 +330,8 @@ export function createSessionSandboxToolDefinitions(deps: SessionSandboxToolDeps
   return definitions;
 }
 
-export const HOST_CAPABILITY_TOOL_NAMES = ["host_bash", "host_write", "host_edit"] as const;
-
-/** Explicit host-side alternatives, registered only when Sentinel is disabled. */
-export function createHostCapabilityToolDefinitions(deps: { ownerSessionId: string; cwd: string; bashOptions?: { commandPrefix?: string; shellPath?: string } }): ToolDefinition[] {
+/** Built-in unsandboxed APIs. These are invoked only through run_unsandboxed. */
+export function createUnsandboxedBuiltinApiDefinitions(deps: { ownerSessionId: string; cwd: string; bashOptions?: { commandPrefix?: string; shellPath?: string } }): ToolDefinition[] {
   const hostBash = createBashToolDefinition(deps.cwd, {
     commandPrefix: deps.bashOptions?.commandPrefix,
     shellPath: deps.bashOptions?.shellPath,
@@ -341,7 +339,7 @@ export function createHostCapabilityToolDefinitions(deps: { ownerSessionId: stri
   });
   const hostWrite = createWriteToolDefinition(deps.cwd) as unknown as ToolDefinition;
   const hostEdit = createEditToolDefinition(deps.cwd) as unknown as ToolDefinition;
-  const hostFileMutation = (toolName: "host_write" | "host_edit", base: ToolDefinition): ToolDefinition => ({
+  const hostFileMutation = (toolName: "write" | "edit", base: ToolDefinition): ToolDefinition => ({
     ...base,
     name: toolName,
     description: String(base.description ?? "") + "\n\nExplicit host-side file capability outside the session Seatbelt sandbox. Use only when the task genuinely requires a path outside this session's writable roots. Credential stores, Pi agent data, Git metadata, hard-linked files, and another live session's workspace remain blocked.",
@@ -355,11 +353,11 @@ export function createHostCapabilityToolDefinitions(deps: { ownerSessionId: stri
       if (registry.getSessionWritableRoots(deps.ownerSessionId).some((root: string) => isPathInside(root, targetPath))) throw new Error("this path is writable through the session sandbox; use the ordinary write/edit tool instead");
       if (canonicalMutationTarget(targetPath, deps.cwd) !== targetPath) throw new Error("host file mutation target changed during validation; nothing was written");
       let exactParams: Record<string, unknown>;
-      if (toolName === "host_write") {
-        if (typeof params.content !== "string") throw new Error("host_write requires string content");
+      if (toolName === "write") {
+        if (typeof params.content !== "string") throw new Error("write requires string content");
         exactParams = { path: targetPath, content: params.content };
       } else {
-        if (!Array.isArray(params.edits)) throw new Error("host_edit requires an edits array");
+        if (!Array.isArray(params.edits)) throw new Error("edit requires an edits array");
         exactParams = { path: targetPath, edits: params.edits };
       }
       if (registry.getSession(deps.ownerSessionId) !== ownerRecord) throw new Error("the owning session changed; refusing host file mutation");
@@ -367,8 +365,8 @@ export function createHostCapabilityToolDefinitions(deps: { ownerSessionId: stri
     },
   } as ToolDefinition);
   return [
-    { ...hostBash, name: "host_bash", description: String(hostBash.description ?? "") + "\n\nExplicit host-side command execution outside this session's Seatbelt sandbox, using the current macOS user's permissions. This shell can access any file or resource that the user account can access; the structured host_write/host_edit path protections do not constrain shell commands. Prefer ordinary bash for project work. Use only when the task genuinely requires host access that the sandbox cannot provide. Keep the command narrow." } as ToolDefinition,
-    hostFileMutation("host_write", hostWrite),
-    hostFileMutation("host_edit", hostEdit),
+    { ...hostBash, name: "bash", description: String(hostBash.description ?? "") + "\n\nExplicit host-side command execution outside this session's Seatbelt sandbox, using the current macOS user's permissions. This shell can access any file or resource that the user account can access; the structured host_write/host_edit path protections do not constrain shell commands. Prefer ordinary bash for project work. Use only when the task genuinely requires host access that the sandbox cannot provide. Keep the command narrow." } as ToolDefinition,
+    hostFileMutation("write", hostWrite),
+    hostFileMutation("edit", hostEdit),
   ];
 }
