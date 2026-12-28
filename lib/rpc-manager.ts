@@ -7555,6 +7555,7 @@ export async function startRpcSession(
                 : {}),
               systemPrompt: chatWorkspacePrompt(chatFilesEnabled, { folder: chatFolder, unlocked: chatUnlocked, backgroundTasks: backgroundTasksAvailable }),
               extensionFactories: [
+                createUnsandboxedApiExtension(unsandboxedApiState),
                 ...(builtins?.extensions ?? []),
                 // pi-desk owns shell execution: an unlocked chat's `bash` is this tool, with
                 // the installation's default and ceiling; a locked chat's policy withholds it.
@@ -7576,11 +7577,19 @@ export async function startRpcSession(
                 }),
               ],
               // An unlocked chat has every tool, so extensions that hand work to an agent may load too.
-              ...(chatUnlocked
-                ? {}
-                : { extensionsOverride: sentinelEnabled
-                    ? withBackgroundTasksDedupe((base: LoadExtensionsResult) => withoutAgentDelegation(base, CHAT_DELEGATION_TOOL_NAMES))
-                    : (base: LoadExtensionsResult) => withoutAgentDelegation(base, CHAT_DELEGATION_TOOL_NAMES) }),
+              extensionsOverride: (base: LoadExtensionsResult) =>
+                withUnsandboxedApiRegistryBridge(
+                  withBackgroundTasksDedupe((loaded: LoadExtensionsResult) => chatUnlocked
+                    ? loaded
+                    : withoutAgentDelegation(loaded, CHAT_DELEGATION_TOOL_NAMES))(base),
+                  unsandboxedApiState,
+                  {
+                    gatewayOnlyPaths: [
+                      ...pluginExtensionPlan.unsandboxedPaths,
+                      ...(backgroundTasksOptions.additionalExtensionPaths ?? []),
+                    ],
+                  },
+                ),
               ...(backgroundTasksEventBus ? { eventBus: backgroundTasksEventBus } : {}),
             }
         : chatOnly
@@ -7871,7 +7880,8 @@ export async function startRpcSession(
       // A side chat that runs Code mode activates it explicitly: `codemode` registers
       // inactive by its own extension, and resolveActiveToolNames() carries no coding tool
       // through unless it is in the selection, which a pin never names.
-      const unsandboxedGatewayAvailable = !isSupervisorEvaluator && !isSentinel && !chatOnly && !chatWorkspace
+      const unsandboxedGatewayAvailable = !isSupervisorEvaluator && !isSentinel && !chatOnly
+        && (!chatWorkspace || chatUnlocked)
         && (unsandboxedBuiltinApis.length > 0 || contextModeHostApis.length > 0 || pluginExtensionPlan.unsandboxedPaths.length > 0 || backgroundTasksAvailable || (builtins?.extensions?.length ?? 0) > 0);
       const unsandboxedGatewayNames = unsandboxedGatewayAvailable
         ? ["run_unsandboxed"]
