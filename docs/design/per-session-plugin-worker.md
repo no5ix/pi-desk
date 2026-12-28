@@ -2,13 +2,13 @@
 
 ## Execution boundary
 
-The legacy per-plugin Seatbelt worker is currently **disabled** by
+The legacy third-party per-plugin Seatbelt worker is currently **disabled** by
 `PLUGIN_SANDBOX_SETTINGS_ENABLED = false`. All enabled third-party extensions are therefore
 loaded in the main runtime and shared ModelRuntime through the unsandboxed extension path.
 The Plugins panel hides the per-plugin **Sandboxed** controls, and the API rejects legacy
 sandbox-toggle actions while the gate is off.
 
-The worker implementation, per-plugin preference keys in `pi-desk-conf.json`, and UI/API
+The worker implementation (including the separately managed Context Mode worker path when Sentinel is active), per-plugin preference keys in `pi-desk-conf.json`, and UI/API
 handlers are intentionally retained. Setting the central feature gate to `true` restores the
 legacy split-loading behavior: extensions with sandboxing enabled run in their per-session
 Seatbelt worker, while explicit opt-outs load in the main runtime. Saved preferences are not
@@ -46,8 +46,9 @@ updates use the existing executor RPC connection.
   supports nested calls to the session executor's built-in filesystem tools. Notifications, status changes, text widgets,
   messages, active-tool updates, and select/confirm/input/editor prompts are relayed to the parent UI/runtime.
 - Provider/native-provider/virtual-model registrations fail closed because a provider bridge
-  is not implemented. Set such an extension to **Sandboxed off** if it must register a model
-  provider in the main runtime.
+  is not implemented. With the feature gate enabled, such an extension must opt out of worker
+  sandboxing to register a model provider in the main runtime; with the gate disabled, it already
+  loads in the main runtime.
 - MCP server registration fails closed until an MCP capability bridge exists.
 - Custom TUI components (ui.custom, custom editor rendering, direct autocomplete-provider registration,
   widget factories, custom renderers), CLI flags, and custom pi.events messages between sandboxed and
