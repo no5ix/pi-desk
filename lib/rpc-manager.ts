@@ -7747,7 +7747,7 @@ export async function startRpcSession(
     // Ordinary fs/bash tools remain the session-sandboxed definitions above.
     // These separate built-in implementations are held by the run_unsandboxed
     // gateway and are never registered as standalone host_* agent tools.
-    const unsandboxedBuiltinApis = sessionSandbox && !subagentResources && !isSupervisorEvaluator && !isSentinel && !chatOnly && !chatWorkspace
+    const unsandboxedBuiltinApis = sessionSandbox && !isSupervisorEvaluator && !isSentinel && !chatOnly && !chatWorkspace
       ? createUnsandboxedBuiltinApiDefinitions({
           ownerSessionId: sessionSandbox.ownerSessionId,
           cwd: sessionCwd,
@@ -7817,7 +7817,15 @@ export async function startRpcSession(
       ...(initial?.thinkingLevel ? { thinkingLevel: initial.thinkingLevel } : {}),
       ...(scope.scopedModels.length > 0 ? { scopedModels: [...scope.scopedModels] } : {}),
       ...(subagentResources
-        ? subagentToolOptions(subagentResources)
+        ? subagentToolOptions({
+            ...subagentResources,
+            tools: [...new Set([
+              ...subagentResources.tools,
+              ...((unsandboxedBuiltinApis.length > 0 || pluginExtensionPlan.unsandboxedPaths.length > 0)
+                ? ["run_unsandboxed"]
+                : []),
+            ])],
+          })
         : toolsOption !== undefined ? { tools: toolsOption } : {}),
       ...(customTools.length > 0 ? { customTools } : {}),
     });
@@ -7846,7 +7854,7 @@ export async function startRpcSession(
       // A side chat that runs Code mode activates it explicitly: `codemode` registers
       // inactive by its own extension, and resolveActiveToolNames() carries no coding tool
       // through unless it is in the selection, which a pin never names.
-      const unsandboxedGatewayAvailable = !subagentResources && !isSupervisorEvaluator && !isSentinel && !chatOnly && !chatWorkspace
+      const unsandboxedGatewayAvailable = !isSupervisorEvaluator && !isSentinel && !chatOnly && !chatWorkspace
         && (unsandboxedBuiltinApis.length > 0 || contextModeHostApis.length > 0 || pluginExtensionPlan.unsandboxedPaths.length > 0 || backgroundTasksAvailable || (builtins?.extensions?.length ?? 0) > 0);
       const unsandboxedGatewayNames = unsandboxedGatewayAvailable
         ? ["run_unsandboxed"]
