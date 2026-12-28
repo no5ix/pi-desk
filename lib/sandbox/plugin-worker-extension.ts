@@ -147,6 +147,7 @@ async function handleWorkerHostRequest(frame: any, ctx?: any, pi?: ExtensionAPI,
     const apiArguments = args.arguments && typeof args.arguments === "object" && !Array.isArray(args.arguments)
       ? { ...args.arguments }
       : {};
+    let internalApiToken: string | undefined;
     if (apiName === "ctx_execute") {
       const isContextModeCaller = typeof caller?.sourcePath === "string"
         && caller.sourcePath.toLowerCase().includes("context-mode")
@@ -155,6 +156,7 @@ async function handleWorkerHostRequest(frame: any, ctx?: any, pi?: ExtensionAPI,
         throw new Error("ctx_execute is an internal Context Mode API and may only be called by its own worker tools");
       }
       apiArguments.bridgeToken = runtimeApiBridgeToken;
+      internalApiToken = runtimeApiBridgeToken;
     }
     const response = await gateway.execute(
       "worker-runtime-api:" + (apiName || "unknown"),
@@ -162,6 +164,7 @@ async function handleWorkerHostRequest(frame: any, ctx?: any, pi?: ExtensionAPI,
         calls: [{ tool: apiName, arguments: apiArguments }],
         includeRawResults: true,
         bridgeToken: runtimeApiBridgeToken,
+        ...(internalApiToken ? { internalApiToken } : {}),
       },
       signal ?? ctx?.signal,
       undefined,
