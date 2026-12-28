@@ -436,6 +436,9 @@ export async function POST(req: Request) {
       cwd?: string;
     };
     if (!body.action) return NextResponse.json({ error: "action required" }, { status: 400 });
+    if ((body.action === "sandbox" || body.action === "sandbox-all-off") && !PLUGIN_SANDBOX_SETTINGS_ENABLED) {
+      return NextResponse.json({ error: "Per-plugin sandbox settings are currently disabled" }, { status: 404 });
+    }
     if (!body.cwd && body.action !== "sandbox-all-off") return NextResponse.json({ error: "cwd required" }, { status: 400 });
     const cwd = body.cwd ?? process.cwd();
     const allowedRoots = await getAllowedFileRoots();
@@ -450,9 +453,6 @@ export async function POST(req: Request) {
     });
 
     if (body.action === "sandbox-all-off") {
-      if (!PLUGIN_SANDBOX_SETTINGS_ENABLED) {
-        return NextResponse.json({ error: "Per-plugin sandbox settings are currently disabled" }, { status: 404 });
-      }
       const current = await readPlugins(cwd);
       const globalOnly = body.cwd === undefined;
       updatePiDeskConfigSync((config) => {
@@ -498,9 +498,6 @@ export async function POST(req: Request) {
       settingsManager,
     });
     if (body.action === "sandbox") {
-      if (!PLUGIN_SANDBOX_SETTINGS_ENABLED) {
-        return NextResponse.json({ error: "Per-plugin sandbox settings are currently disabled" }, { status: 404 });
-      }
       if (typeof body.sandboxed !== "boolean") {
         return NextResponse.json({ error: "sandboxed must be a boolean" }, { status: 400 });
       }
