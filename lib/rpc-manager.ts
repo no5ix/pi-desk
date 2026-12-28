@@ -7269,8 +7269,9 @@ export async function startRpcSession(
     role: providerCaptureRole,
     cwd: sessionCwd,
   };
-  // Side chats share the normal session's complete tool and extension loadout. Their only
-  // session-specific behavior is their family metadata, inherited prompt, and history boundary.
+  // Side chats restore the parent's provider-visible tool manifest, including extension
+  // and MCP tools, while a built-in preset pin still applies to the coding tools. Legacy
+  // side chats without a manifest fall back to the normal session defaults.
   const selectedToolNames = pinnedToolNames;
   const finishStartingSession = trackStartingSession(sessionCwd);
   const starting = (async () => {
