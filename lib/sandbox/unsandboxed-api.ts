@@ -188,10 +188,10 @@ function attachUnsandboxedApiRegistryBridge(pi: ExtensionAPI, state: Unsandboxed
 }
 
 /**
- * ResourceLoader can give each runtime extension a distinct ExtensionAPI facade.
- * Attach the session registry to every loaded runtime extension before its
- * factory executes; relying only on the gateway extension's facade is order-
- * dependent and can leave runtime plugins unable to register gateway-only APIs.
+ * ResourceLoader's extensionsOverride receives loaded Extension records, after
+ * their factories have populated tools/commands/shortcuts Maps. Intercept those
+ * Maps so host plugin tools are captured by the gateway and removed from the
+ * direct agent tool surface; the worker copy supplies the session-side proxies.
  */
 export function withUnsandboxedApiRegistryBridge(
   base: LoadExtensionsResult,
@@ -243,7 +243,7 @@ export function withUnsandboxedApiRegistryBridge(
           disposeOwner();
           disposeOwner = state.registerOwner(identity.owner, [...captured.values()]);
         };
-        const capture = (registered: any, nameHint?: string) => {
+        const capture = (registered: any) => {
           const definition = registered?.definition ?? registered;
           if (!definition || typeof definition.name !== "string" || !definition.name
             || definition.name === TOOL_NAME || typeof definition.execute !== "function"
@@ -260,7 +260,7 @@ export function withUnsandboxedApiRegistryBridge(
         // Capture tools already registered by the factory. For gateway-only host
         // copies, remove them from the agent-facing Extension.tools map; the
         // session-worker proxy owns those direct tool names.
-        for (const [name, registered] of [...extension.tools.entries()]) capture(registered, String(name));
+        for (const registered of extension.tools.values()) capture(registered);
         if (identity.gatewayOnly) extension.tools.clear();
 
         const originalToolSet = extension.tools.set.bind(extension.tools);
@@ -384,10 +384,11 @@ function resultText(value: unknown): { content: Array<{ type: "text"; text: stri
  * here belongs to one AgentSession and its getAllTools() view is never shared with
  * another session.
  *
- * Host plugin tools are captured at registration time in a dedicated session
- * owner. Session-worker proxies carry a private execution-location marker and
- * are never eligible. Host plugin copies are gateway-only; the worker copy owns
- * the direct tool name, while built-in host APIs are registered separately.
+ * Host plugin tools are captured from their loaded Extension.tools maps (including
+ * registrations added later) in a dedicated session owner. Session-worker proxies
+ * carry a private execution-location marker and are never eligible. Host plugin
+ * copies are gateway-only; the worker copy owns the direct tool name, while built-in
+ * host APIs are registered separately.
  */
 export function createUnsandboxedApiExtension(state: UnsandboxedApiState): InlineExtension {
   return {
