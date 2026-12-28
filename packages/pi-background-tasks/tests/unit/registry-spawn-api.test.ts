@@ -56,8 +56,10 @@ test('ordinary background tasks pass the unwrapped command to the generic spawn 
   const runtimeRoot = await mkdtemp(join(tmpdir(), 'pi-bg-run-spawn-api-'));
   const workspace = await mkdtemp(join(tmpdir(), 'pi-bg-run-workspace-'));
   let spawnRequest: { command: string; args: string[]; options: Record<string, unknown> } | undefined;
+  const childEnv = { ...process.env, PI_BG_TEST_SPAWN_ENV: 'preserved' };
   const registry = new BackgroundTaskRegistry({
     runtimeDirRoot: runtimeRoot,
+    env: childEnv,
     sendCompletionNotification: () => {},
     spawn: (async (command: string, args: string[], options: Record<string, unknown>) => {
       spawnRequest = { command, args, options };
@@ -78,6 +80,7 @@ test('ordinary background tasks pass the unwrapped command to the generic spawn 
     assert.ok(spawnRequest);
     assert.equal(spawnRequest.options.__piDeskOriginalCommand, 'touch ./generated.txt');
     assert.equal(spawnRequest.options.cwd, workspace);
+    assert.equal(spawnRequest.options.env, childEnv);
     assert.ok((spawnRequest.options.__piDeskPolicySignal as AbortSignal) instanceof AbortSignal);
   } finally {
     await rm(runtimeRoot, { recursive: true, force: true });
