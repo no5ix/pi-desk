@@ -198,7 +198,8 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
           // the model-facing text envelope. This remains schema-validated and is
           // not needed for ordinary agent calls.
           includeRawResults: Type.Optional(Type.Boolean({ description: "Internal worker-bridge flag. Do not set in ordinary agent calls." })),
-          bridgeToken: Type.Optional(Type.String({ minLength: 1, description: "Opaque per-session internal credential. Never set manually." })),
+          bridgeToken: Type.Optional(Type.String({ minLength: 1, description: "Opaque credential for returning raw worker-bridge results. Never set manually." })),
+          internalApiToken: Type.Optional(Type.String({ minLength: 1, description: "Separate credential for explicitly authorized internal APIs. Never set manually." })),
         }, { additionalProperties: false }) as any,
         execute: async (
           toolCallId: string,
@@ -242,7 +243,7 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
             if (SESSION_EXECUTION_TOOL_NAMES.has(api.name) && activeNames && !activeNames.has(api.name)) continue;
             // Internal APIs (for example Context Mode's process bridge) are only
             // visible when the caller proves it holds this session's bridge token.
-            if ((api as any).__piDeskInternalApi === true && rawArgs.bridgeToken !== state.getBridgeToken()) continue;
+            if ((api as any).__piDeskInternalApi === true && rawArgs.internalApiToken !== state.getBridgeToken()) continue;
             if (available.has(api.name)) {
               throw new Error(`duplicate unsandboxed API registration: ${api.name}`);
             }
