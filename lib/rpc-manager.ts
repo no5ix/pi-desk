@@ -7277,6 +7277,10 @@ export async function startRpcSession(
       });
     }
     const runtimeApiBridgeToken = randomUUID();
+    // Create the registry before extension factories so the bundled background
+    // extension can bind its APIs directly to this session, independent of
+    // whether the SDK reuses one ExtensionAPI facade across factories.
+    const unsandboxedApiState = createUnsandboxedApiRegistry(runtimeApiBridgeToken);
     let pluginWorkerProxy: ReturnType<typeof createPluginWorkerProxyExtension> | undefined;
     // Here the allow-list is the point: extensions stay loaded, their tools and what
     // the parent did not have stay out of the registry.
@@ -7399,6 +7403,7 @@ export async function startRpcSession(
             };
           },
           Boolean(sessionSandbox),
+          unsandboxedApiState,
         );
       } catch (error) {
         // The load plan below withholds the ordinary path-based extension when
@@ -7481,10 +7486,8 @@ export async function startRpcSession(
     const backgroundTasksOptions = backgroundTasksPlan.loadPath
       ? backgroundTasksLoaderOptions({ ...backgroundTasksSource, entryPath: backgroundTasksPlan.loadPath })
       : {};
-    // Shared by the session extension and the host-capability setup below. The
-    // gateway factory is loaded with the resource loader; built-in host APIs are
-    // attached once their session executor and policy are known.
-    const unsandboxedApiState = createUnsandboxedApiRegistry(runtimeApiBridgeToken);
+    // Built-in host APIs are attached to this session registry once the
+    // session executor and policy are known.
     const services = await (async () => {
       try {
         return await createAgentSessionServices({
