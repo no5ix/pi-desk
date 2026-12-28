@@ -54,7 +54,7 @@ export type SessionSandboxToolDeps = {
     analysis: ReturnType<typeof analyzeBashCommand> | { complete: boolean; reasons: string[]; paths: string[] };
     signal?: AbortSignal;
     operation?: { kind: "file.write"; path: string; content: string } | { kind: "file.edit"; path: string; edits: unknown[] };
-    executionBoundary?: "unsandboxed-approved" | "session-sandboxed-background" | "host-approved-file-operation" | "host-approved-background-task";
+    executionBoundary?: "unsandboxed-approved" | "host-approved-file-operation" | "host-approved-background-task";
   }) => Promise<{ decision: "approve" | "deny"; reason?: string; requestId: string }>;
   names?: readonly SessionSandboxToolName[];
   readOptions?: { autoResizeImages?: boolean };
