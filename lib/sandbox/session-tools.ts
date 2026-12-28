@@ -34,6 +34,7 @@ import { getSessionExecutorRegistry } from "./session-executor-registry.mjs";
 import { createProjectCommandBashOperations } from "../project-command-env.ts";
 import { COMMAND_CEILING_MS, COMMAND_TIMEOUT_MS } from "../command-timeout.ts";
 import { analyzeBashCommand } from "./sentinel-command-analysis.mjs";
+import { authorizeSentinelCommand } from "./sentinel-command-authorization.mjs";
 import { canonicalPath, isPathInside, SENSITIVE_READ_DENY, writePermissionReason } from "./core.mjs";
 
 export const SESSION_SANDBOX_TOOL_NAMES = ["read", "write", "edit", "grep", "find", "ls", "bash"] as const;
@@ -240,13 +241,16 @@ export function createRelayBashOperations(deps: SessionSandboxToolDeps): BashOpe
   const sessionSpawn: BashOperations = {
     async exec(command, cwd, { onData, signal, timeout, env }) {
       const registry = getSessionExecutorRegistry();
-      const analysis = analyzeBashCommand({ command, cwd, workspaceRoots: registry.getSessionWritableRoots(deps.ownerSessionId) });
-      if (analysis.requiresSentinel && deps.requestSentinelApproval) {
-        const verdict = await deps.requestSentinelApproval({ command, cwd, env, analysis, signal });
-        if (signal?.aborted) throw new Error("Sentinel permission request was cancelled");
-        if (verdict?.decision !== "approve") {
-          throw new Error(verdict?.reason || "Sentinel denied this Bash invocation; nothing was executed");
-        }
+      const review = await authorizeSentinelCommand({
+        command,
+        cwd,
+        env,
+        signal,
+        workspaceRoots: registry.getSessionWritableRoots(deps.ownerSessionId),
+        requestSentinelApproval: deps.requestSentinelApproval,
+      });
+      if (review.cancelled) throw new Error("Sentinel permission request was cancelled");
+      if (review.approval) {
         const result = await registry.runApprovedBash(deps.ownerSessionId, {
           command,
           cwd,
@@ -255,7 +259,7 @@ export function createRelayBashOperations(deps: SessionSandboxToolDeps): BashOpe
           onData,
           signal,
           shellPath: deps.bashOptions?.shellPath,
-          requestId: verdict.requestId,
+          requestId: review.approval.requestId,
         });
         return { exitCode: result.exitCode };
       }
