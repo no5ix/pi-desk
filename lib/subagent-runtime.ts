@@ -988,7 +988,7 @@ export function createSubagentController(
             dependencies.requestSentinelApproval
               ? (request) => dependencies.requestSentinelApproval!(sandboxOwnerSessionId, request)
               : undefined,
-            hostCapabilitiesAvailable,
+            false,
             unsandboxedApiState,
           )
         : undefined;
