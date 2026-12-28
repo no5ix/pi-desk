@@ -61,6 +61,14 @@ function harness({ running = true } = {}) {
     assignEntryIdAtIndex() {},
     queueLiveEntryId() {},
     setAgentPhase() {},
+    // A live row's entry id advances the branch leaf (the handler's live-entry block). The
+    // miniature has no loaded history, so the leaf starts as the hook's own initial null and
+    // the advance's setters are inert; the miniature asserts the settle scheduling, not the leaf.
+    historyBranchTokenRef: { current: null },
+    activeLeafIdRef: { current: null },
+    setActiveLeafId() {},
+    dispatchHistoryRows() {},
+    setData() {},
     agentRunningRef,
     sessionIdRef: { current: "s1" },
     reconcileAgentState: async (sid) => { reconciles.push(sid); },
