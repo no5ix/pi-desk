@@ -145,11 +145,9 @@ export function createUnsandboxedApiRegistry(
       // surface, so there is no update callback and no ExtensionToolContext to
       // supply. pi 1.11 types ToolDefinition.execute with a required ctx for
       // model-issued calls, so the internal shape (onUpdate/ctx always undefined)
-      // is asserted here. Every registered internal handler — the background-task
-      // spawn API (lib/background-tasks/extension.ts) and Context Mode's
-      // ctx_execute host API (lib/context-mode/host-api.ts) — takes only
-      // (toolCallId, params, signal) and ignores the two; the run_unsandboxed
-      // gateway keeps handing the real ctx to registered tools it executes.
+      // is asserted here. Internal handlers use the stable
+      // (toolCallId, params, signal) contract; the run_unsandboxed gateway
+      // passes the real context to model-issued tools.
       const executeInternal = definition.execute as unknown as (
         toolCallId: string,
         args: Record<string, unknown>,
