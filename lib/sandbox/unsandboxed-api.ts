@@ -39,7 +39,7 @@ function logicalExtensionOwnerPath(extensionPath: string): string | undefined {
       try {
         const metadata = JSON.parse(readFileSync(packageJson, "utf8"));
         if (typeof metadata.name === "string" && metadata.name.length > 0) {
-          const entryPoint = relative(directory, extensionPath).split("\\\\").join("/");
+          const entryPoint = relative(directory, extensionPath).replaceAll(String.fromCharCode(92), "/");
           return `${metadata.name}:${entryPoint}`;
         }
       } catch {
