@@ -214,8 +214,20 @@ export function withUnsandboxedApiRegistryBridge(
       if (!extension || typeof extension.factory !== "function") return extension;
       const originalFactory = extension.factory;
       const ownerKey = ownerKeys[index]!;
-      const extensionPath = canonicalExtensionPath(String(extension.resolvedPath ?? extension.path ?? ""));
-      const gatewayOnly = gatewayOnlyPaths.has(extensionPath);
+      // ResourceLoader's resolvedPath is not guaranteed to be the same spelling
+      // as the entry path returned by DefaultPackageManager. In particular, the
+      // loader may canonicalize/retarget resolvedPath while path/sourceInfo.path
+      // still identify the requested extension entry point. Match every known
+      // identity so a host copy can never leak into the direct session tool list.
+      const extensionPathCandidates = [
+        extension.sourceInfo?.path,
+        extension.path,
+        extension.resolvedPath,
+      ]
+        .filter((value): value is string => typeof value === "string" && value.length > 0)
+        .map(canonicalExtensionPath);
+      const extensionPath = extensionPathCandidates[0] ?? canonicalExtensionPath("");
+      const gatewayOnly = extensionPathCandidates.some((candidate) => gatewayOnlyPaths.has(candidate));
       return {
         ...extension,
         factory: function (this: unknown, pi: ExtensionAPI) {
