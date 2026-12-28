@@ -7746,7 +7746,7 @@ export async function startRpcSession(
             ...subagentResources,
             tools: [...new Set([
               ...subagentResources.tools,
-              ...((unsandboxedBuiltinApis.length > 0 || pluginExtensionPlan.unsandboxedPaths.length > 0 || backgroundTasksAvailable)
+              ...((unsandboxedBuiltinApis.length > 0 || pluginExtensionPlan.unsandboxedPaths.length > 0)
                 ? ["run_unsandboxed"]
                 : []),
             ])],
