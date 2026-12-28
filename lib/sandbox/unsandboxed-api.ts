@@ -562,7 +562,9 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
                 ? { structuredContent: nested.structuredContent }
                 : {}),
               ...(nested && nested.details !== undefined ? { details: nested.details } : {}),
-              ...(rawArgs.includeRawResults === true && rawArgs.bridgeToken === state.getBridgeToken() && result !== undefined ? { result } : {}),
+              ...(rawArgs.includeRawResults === true && rawArgs.bridgeToken === state.getBridgeToken()
+                ? { result, resultWasUndefined: result === undefined }
+                : {}),
               ...(error ? { error } : {}),
               ...(isError ? { isError: true } : {}),
             };
