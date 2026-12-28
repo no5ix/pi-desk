@@ -1001,7 +1001,7 @@ export function createSubagentController(
           entryPath,
         ])];
         pluginExtensionPlan.unsandboxedPaths = pluginExtensionPlan.unsandboxedPaths.filter((path) => !isBackgroundTaskPath(path));
-        pluginExtensionPlan.sandboxedRoots = [...new Set([...pluginExtensionPlan.sandboxedRoots, dirname(entryPath)])];
+        pluginExtensionPlan.sandboxedRoots = [...new Set([...pluginExtensionPlan.sandboxedRoots, dirname(dirname(entryPath))])];
         pluginExtensionPlan.sandboxedSources.push({
           path: entryPath, source: "pi-desk-builtin", origin: "pi-desk", scope: "builtin",
         });
