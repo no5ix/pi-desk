@@ -321,7 +321,7 @@ export function createSessionSandboxToolDefinitions(deps: SessionSandboxToolDeps
           ...bash,
           description: `${bash.description}\n\nPi Desk security boundary: ordinary commands run only inside this session's Seatbelt sandbox. ${deps.requestSentinelApproval
             ? "Commands flagged for review are sent to the owning session's Sentinel; a denial means nothing ran and must not be retried through another tool."
-            : "If an operation genuinely requires host access, deliberately use host_bash, host_write, or host_edit. Those are explicit host-side capabilities; do not silently retry a sandboxed operation through another shell or background runner."} Never claim that a denied or failed operation changed a file. Keep ordinary project work on the sandboxed tools and use host capabilities only for the specific operation that needs host access.`,
+            : "If an operation genuinely requires host access, deliberately use run_unsandboxed with the corresponding registered API. Do not silently retry a sandboxed operation through another shell or background runner."} Never claim that a denied or failed operation changed a file. Keep ordinary project work on the sandboxed tools and use host capabilities only for the specific operation that needs host access.`,
         } as unknown as ToolDefinition);
         break;
       }
@@ -365,7 +365,7 @@ export function createUnsandboxedBuiltinApiDefinitions(deps: { ownerSessionId: s
     },
   } as ToolDefinition);
   return [
-    { ...hostBash, name: "bash", description: String(hostBash.description ?? "") + "\n\nExplicit host-side command execution outside this session's Seatbelt sandbox, using the current macOS user's permissions. This shell can access any file or resource that the user account can access; the structured host_write/host_edit path protections do not constrain shell commands. Prefer ordinary bash for project work. Use only when the task genuinely requires host access that the sandbox cannot provide. Keep the command narrow." } as ToolDefinition,
+    { ...hostBash, name: "bash", description: String(hostBash.description ?? "") + "\n\nExplicit host-side command execution outside this session's Seatbelt sandbox, using the current macOS user's permissions. This shell can access any file or resource that the user account can access; the structured write/edit path protections do not constrain shell commands. Prefer ordinary bash for project work. Use only when the task genuinely requires host access that the sandbox cannot provide. Keep the command narrow." } as ToolDefinition,
     hostFileMutation("write", hostWrite),
     hostFileMutation("edit", hostEdit),
   ];
