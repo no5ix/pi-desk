@@ -1056,6 +1056,10 @@ export function createSubagentController(
           throw error;
         }
       }
+      const childExtensionLoaderOptions = subagentExtensionLoaderOptions(
+        { ...profile, mcp: mcpEnabled },
+        configuredPackageRoots(childCwd, agentDir, settingsManager),
+      );
       const extensionFactories = [
         createUnsandboxedApiExtension(unsandboxedApiState),
         ...(backgroundTasksExtension ? [backgroundTasksExtension] : []),
@@ -1075,7 +1079,7 @@ export function createSubagentController(
         modelRuntime: parentModelRuntime,
         settingsManager,
         resourceLoaderOptions: {
-          ...subagentExtensionLoaderOptions({ ...profile, mcp: mcpEnabled }, configuredPackageRoots(childCwd, agentDir, settingsManager)),
+          ...childExtensionLoaderOptions,
           ...skillsBinding.loaderOptions,
           // Never let the child ResourceLoader auto-discover extensions. The
           // approved host paths below are explicit; the matching session copies
@@ -1083,15 +1087,17 @@ export function createSubagentController(
           noExtensions: true,
           ...(pluginExtensionPlan.unsandboxedPaths.length > 0
             ? { additionalExtensionPaths: [...new Set([
-                ...(subagentExtensionLoaderOptions({ ...profile, mcp: mcpEnabled }, configuredPackageRoots(childCwd, agentDir, settingsManager)).additionalExtensionPaths ?? []),
+                ...(childExtensionLoaderOptions.additionalExtensionPaths ?? []),
                 ...pluginExtensionPlan.unsandboxedPaths,
               ])] }
             : {}),
           ...(extensionFactories.length > 0 ? { extensionFactories } : {}),
           extensionsOverride: (base: any) =>
-            withUnsandboxedApiRegistryBridge(base, unsandboxedApiState, {
-              gatewayOnlyPaths: pluginExtensionPlan.unsandboxedPaths,
-            }),
+            withUnsandboxedApiRegistryBridge(
+              childExtensionLoaderOptions.extensionsOverride?.(base) ?? base,
+              unsandboxedApiState,
+              { gatewayOnlyPaths: pluginExtensionPlan.unsandboxedPaths },
+            ),
           ...subagentPromptLoaderOptions({
             appendSystemPrompt,
             exactSystemPrompt: promptPlan.exactSystemPrompt,
