@@ -7441,6 +7441,9 @@ export async function startRpcSession(
             registry,
             paths: pluginExtensionPlan.sandboxedPaths,
             runtimeApiBridgeToken,
+            ...(contextModeSource
+              ? { contextModeSourcePath: canonicalPath(contextModeSource.entryPath) }
+              : {}),
             extensionSources: pluginExtensionPlan.sandboxedSources,
             cwd: sessionCwd,
             allowedRoots: [...new Set([sessionCwd, agentDir, ...pluginExtensionPlan.sandboxedRoots])],
