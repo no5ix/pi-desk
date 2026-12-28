@@ -168,6 +168,7 @@ function payloadText(content: unknown): string {
   if (typeof content === "string") return content;
   if (Array.isArray(content)) {
     return content.map((part) => {
+      if (typeof part === "string") return part;
       if (typeof part === "object" && part !== null && typeof (part as { text?: unknown }).text === "string") {
         return (part as { text: string }).text;
       }
