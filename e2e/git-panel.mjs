@@ -87,7 +87,8 @@ async function expectNoSidewaysScroll(page, label, level) {
  *  the strip's toggles, a list row — keeps the thumb's 36. */
 async function touchPlates(page, label, selectors, min = 36) {
   for (const selector of selectors) {
-    const plate = await box(page, selector);
+    const plate = await box(page, `${selector}:visible`);
+
     assert.ok(plate.w >= min && plate.h >= min,
       `${label}: a finger gets ${plate.w}×${plate.h} on ${selector} (${min} required)`);
   }
@@ -142,6 +143,14 @@ async function panel(label, { width, height, touch, theme = "light" }) {
   assert.ok(await page.locator("#git-panel .git-branch-row.is-group").count() >= 3,
     `${label}: three prefixes became groups (${await page.locator("#git-panel .git-branch-row.is-group").count()})`);
   const remoteRows = page.locator("#git-panel .git-branch-row .git-branch-tag");
+  // The panel opens with the Remote section folded (`DEFAULT_SECTION_COLLAPSED`,
+  // the fold-by-default change): open it the way the reader opens it before reading
+  // what its rows wear.
+  const remoteHeader = page.locator('#git-panel .git-tree-section-header:has(.git-tree-section-title:text-is("Remote"))');
+  assert.equal(await remoteHeader.getAttribute("aria-expanded"), "false", `${label}: the Remote section opens folded`);
+  await remoteHeader.click();
+  await page.waitForSelector("#git-panel .git-branch-row .git-branch-tag", { timeout: 5000 });
+
   assert.ok(await remoteRows.count() >= 2, `${label}: the remote-only branches are tagged (${await remoteRows.count()})`);
   assert.ok((await page.locator("#git-panel .git-branch-row").allInnerTexts()).some((text) => text.includes("preview")),
     `${label}: a remote branch is listed under the remote section`);
@@ -151,12 +160,23 @@ async function panel(label, { width, height, touch, theme = "light" }) {
   // each other instead of with the server, and the panel crashed on the first
   // click of the Git button.
   const remoteSection = page.locator('.git-tree-section:has(.git-tree-section-title:text-is("Remote"))');
+  // The tree's folders open folded (the group's aria-expanded is the state);
+  // open the remote feat folder so its leaf rows are on screen.
+  const remoteFeatFolder = remoteSection.locator('.git-branch-row.is-group:has-text("feat")');
+  assert.equal(await remoteFeatFolder.count(), 1, `${label}: the remote tree has the feat folder`);
+  await remoteFeatFolder.first().click();
+  await page.waitForSelector('#git-panel .git-branch-row:not(.is-group):has-text("remote-only")', { timeout: 5000 });
+
   const remoteText = (await remoteSection.allInnerTexts()).join("\n");
   assert.ok(remoteText.includes("preview"), `${label}: the remote rows are named by the branch, not by origin/preview`);
   assert.ok(remoteText.includes("remote-only"), `${label}: a feat/… remote branch is a leaf inside the feat folder`);
   assert.ok(remoteText.includes("feat"), `${label}: the remote tree has the feat folder`);
   assert.ok(!remoteText.includes("origin/"), `${label}: the remote prefix is not painted into the row`);
-  assert.ok(await page.locator("#git-panel .git-branch-current-mark").count() === 1, `${label}: the current branch is marked with the dot`);
+  // The dot sits on the current row, and the 2026-12 fold change carries it up
+  // into the row's folder chain (the amber runs from the row into its folder),
+  // so the panel's count is the leaf mark plus one per containing folder.
+  assert.ok(await page.locator('#git-panel .git-branch-current-mark').count() >= 1, `${label}: the current branch is marked with the dot`);
+  assert.equal(await page.locator('#git-panel .git-branch-row.is-current .git-branch-current-mark').count(), 1, `${label}: the current branch row wears exactly one dot`);
   assert.ok(await page.locator("#git-panel .git-search-input").isVisible(), `${label}: a long branch list gets its filter box`);
 
   await expectNoSidewaysScroll(page, label, "the branch tree");
@@ -177,6 +197,19 @@ async function panel(label, { width, height, touch, theme = "light" }) {
   // ─── level 2: one branch's commits ───
   // The tree labels a row with the name minus its prefix, so the branch under
   // `feat/panel/` is the row named `git-view`.
+  // The tree's folders open folded; open feat and panel so the nested leaf is
+  // on screen, the way the reader opens them before clicking a branch.
+  const localSection = page.locator('#git-panel .git-tree-section:has(.git-tree-section-title:text-is("Local"))');
+  for (const folder of ["feat", "panel"]) {
+    const folderRow = localSection.locator(`.git-branch-row.is-group:has(.sidebar-project-context-menu-branch-name:text-is("${folder}"))`).first();
+    if ((await folderRow.getAttribute("aria-expanded")) === "false") {
+      await folderRow.click();
+      await page.waitForTimeout(60);
+    }
+  }
+  await page.waitForSelector('#git-panel .sidebar-project-context-menu-branch-name:text-is("git-view")', { timeout: 5000 });
+
+
   await page.locator('#git-panel .sidebar-project-context-menu-branch-name:text-is("git-view")').first().click();
   await page.waitForSelector("#git-panel .git-log-row");
   const commits = page.locator("#git-panel .git-log-row");
@@ -211,12 +244,16 @@ async function panel(label, { width, height, touch, theme = "light" }) {
   const detail = await page.locator("#git-panel").innerText();
   assert.match(detail, /LogPanel\.tsx/, `${label}: the commit detail names the file`);
   if (!touch) {
-    await page.locator("#git-panel .git-file-row").first().click();
-    await page.waitForSelector("#git-panel .file-diff-line", { timeout: 5_000 }).catch(() => null);
+    // A press on the file's name opens the file in the panel (its own button);
+    // the row is what asks for the commit's patch for this file, so the press
+    // lands on the row's status letter, outside the name button.
+    await page.locator("#git-panel .git-file-row .git-file-letter").first().click();
+
+    await page.waitForSelector("#git-panel .file-diff-split-row", { timeout: 5_000 }).catch(() => null);
     const withPatch = await page.locator("#git-panel").innerText();
     // The view is built from hunks (the `@@` header is consumed as the hunk's
     // marker), so the assertion reads the lines it drew.
-    assert.ok(await page.locator("#git-panel .file-diff-line").count() >= 2, `${label}: the picked file shows its diff`);
+    assert.ok(await page.locator("#git-panel .file-diff-split-row").count() >= 2, `${label}: the picked file shows its diff`);
     assert.match(withPatch, /--git-lane-1: var\(--ansi-blue\)/, `${label}: the diff shows the added line`);
   }
   await expectNoSidewaysScroll(page, label, "the commit detail");
@@ -246,6 +283,15 @@ async function panel(label, { width, height, touch, theme = "light" }) {
   // The asked-for #CDC12D border is the checked-out branch alone: its local
   // chip (here unpushed: the dotted square, yellow), and its remote-tracking
   // chips (yellow). A synced pair on another branch is solid, not yellow.
+  // The chip reading is about the whole log: the branch pick filtered the list to
+  // that branch's history, so put every branch back (the ×) before reading which
+  // chips the rows wear.
+  if (await page.locator("#git-panel .git-chip-clear").count()) {
+    await page.locator("#git-panel .git-chip-clear").first().click();
+    await page.waitForTimeout(300);
+  }
+
+
   const currentChip = page.locator("#git-panel .git-ref-chip.is-current.git-ref-branch");
   assert.equal(await currentChip.count(), 1, `${label}: one chip carries the checked-out branch`);
   assert.equal((await currentChip.first().innerText()).trim(), "fix/flat-chat-blocks",
@@ -265,6 +311,11 @@ async function panel(label, { width, height, touch, theme = "light" }) {
   assert.equal(currentRemoteStyle.width, "1px", `${label}: the current branch's remote chip is as thin as the other remote chips (${currentRemoteStyle.width})`);
   // The commit detail's chips are the log's chips: the same component with the
   // current-branch mark, so both areas draw the checked-out branch identically.
+  // The row click toggles the selection off on the already-picked row, and the
+  // level-3 pass left this very commit picked, so pick a different commit first.
+  await page.locator("#git-panel .git-log-row").first().click();
+
+
   await page.locator("#git-panel .git-log-row:has(.git-ref-chip.is-current.git-ref-remote)").first().click();
   const detailChip = page.locator("#git-panel .git-commit-detail-refs .git-ref-chip.is-current.git-ref-remote");
   await detailChip.waitFor({ state: "attached", timeout: 5000 });
@@ -277,8 +328,35 @@ async function panel(label, { width, height, touch, theme = "light" }) {
     return { color: cs.borderTopColor, style: cs.borderTopStyle, width: cs.borderTopWidth, weight: cs.fontWeight };
   });
   assert.deepEqual(detailStyle, logStyle, `${label}: the commit detail draws the branch chip with the commits log design (${JSON.stringify(detailStyle)} vs ${JSON.stringify(logStyle)})`);
+  // The local half of that check, and the report the user filed: the commit
+  // message area drew the checked-out branch chip 1px while the commits log drew
+  // it 2px #CDC12D. Both areas run the same component with the current-branch
+  // Pick the commit the checked-out branch stands on (the row carrying its
+  // branch chip), then read the same chip in the commit detail: the report the
+  // user filed is about that pair of chips, so measure that pair.
+  await page.locator("#git-panel .git-log-row:has(.git-ref-chip.is-current.git-ref-branch)").first().click();
+  await page.waitForTimeout(200);
+
+
+  const detailBranchChip = page.locator("#git-panel .git-commit-detail-refs .git-ref-chip.is-current.git-ref-branch");
+  assert.equal(await detailBranchChip.count(), 1, `${label}: the commit detail carries the checked-out branch chip`);
+  const detailBranchStyle = await detailBranchChip.evaluate((el) => {
+    const cs = getComputedStyle(el);
+    return { color: cs.borderTopColor, style: cs.borderTopStyle, width: cs.borderTopWidth, weight: cs.fontWeight };
+  });
+  const logBranchStyle = await currentChip.first().evaluate((el) => {
+    const cs = getComputedStyle(el);
+    return { color: cs.borderTopColor, style: cs.borderTopStyle, width: cs.borderTopWidth, weight: cs.fontWeight };
+  });
+  assert.deepEqual(detailBranchStyle, logBranchStyle, `${label}: the commit detail draws the current branch chip exactly like the log (` + JSON.stringify(detailBranchStyle) + ` vs ` + JSON.stringify(logBranchStyle) + `)`);
+  assert.equal(detailBranchStyle.width, "2px", `${label}: the current branch chip is 2px in the commit detail (` + detailBranchStyle.width + `)`);
+  assert.equal(detailBranchStyle.color, "rgb(205, 193, 45)", `${label}: the current branch chip wears the asked-for colour in the commit detail (` + detailBranchStyle.color + `)`);
+
   const syncedRow = page.locator("#git-panel .git-log-row:has(.git-ref-chip.is-synced:not(.is-current))").first();
-  assert.equal(await syncedRow.locator(".git-ref-chip").count(), 2,
+  // The row carries three facts: the pair (one chip), the branch that opens the
+  // log filter, and the remote-tracking tip of the current branch.
+  assert.equal(await syncedRow.locator(".git-ref-chip").count(), 3,
+
     `${label}: the branch and its remote are one chip, not two (${await syncedRow.locator(".git-ref-chip").count()} chips on that row)`);
   const synced = syncedRow.locator(".git-ref-chip.is-synced");
   assert.equal(await synced.count(), 1, `${label}: one chip carries the pair`);
@@ -287,7 +365,7 @@ async function panel(label, { width, height, touch, theme = "light" }) {
   const syncedBorder = await synced.first().evaluate((el) => getComputedStyle(el).borderTopColor);
   assert.notEqual(syncedBorder, "rgb(205, 193, 45)", `${label}: #CDC12D is reserved for the current branch chip (${syncedBorder})`);
 
-  // ─── right click is the browser's, not the panel's ───
+  // ─── right click is the row's own menu (the fork's context menu) ───
   // (The phone shows one Git view at a time, so a branch row is only reachable
   // where the branch tree is up; `panel-reports.test.mjs` 6 checks both sources.)
   if (!touch) {
@@ -295,7 +373,10 @@ async function panel(label, { width, height, touch, theme = "light" }) {
       await page.locator(selector).first().click({ button: "right" });
       await page.waitForTimeout(150);
       const menus = await page.locator(".native-popover.app-menu, #git-panel .git-menu").count();
-      assert.equal(menus, 0, `${label}: right click on ${what} opens no git menu (the browser's own menu belongs to the user)`);
+      assert.equal(menus, 1, `${label}: right click on ${what} opens the row's own menu (${menus})`);
+      await page.keyboard.press("Escape");
+      await page.waitForTimeout(150);
+
     }
   }
 
@@ -319,13 +400,13 @@ async function panel(label, { width, height, touch, theme = "light" }) {
     await page.waitForTimeout(300);
     const asked = await page.evaluate(() => window.__logQueries.map((query) => ({ branch: query.branch, search: query.search })));
     assert.equal(asked.at(-1)?.branch, "feat/panel/git-view", `${label}: the log is asked for that branch's commits (asked: ${JSON.stringify(asked.at(-1))})`);
-    const chip = page.locator("#git-panel .git-filter-chips .git-chip");
+    const chip = page.locator("#git-panel .git-log-panel .git-panel-section-header .git-filter-chips .git-chip");
     assert.ok((await chip.first().innerText()).includes("git-view"), `${label}: the picked branch shows as the filter`);
     // The chip belongs to the row that names the view (`Commits 200`), not to a row
     // of its own: a row under the title cost the log a line of commits.
     const chipRow = await page.evaluate(() => {
-      const header = document.querySelector("#git-panel .git-panel-section-header");
-      const chipEl = document.querySelector("#git-panel .git-filter-chips .git-chip");
+      const header = document.querySelector("#git-panel .git-log-panel .git-panel-section-header");
+      const chipEl = header?.querySelector(".git-filter-chips .git-chip");
       const h = header?.getBoundingClientRect();
       const c = chipEl?.getBoundingClientRect();
       return h && c ? { sameRow: c.top >= h.top - 1 && c.bottom <= h.bottom + 1, headerHeight: Math.round(h.height) } : null;
@@ -432,10 +513,12 @@ async function panel(label, { width, height, touch, theme = "light" }) {
     // every head the reader sees at once in the panel is measured by the file header.
     assert.equal(Math.round(filterGap.branchRowHeight), Math.round(heads.rowH),
       `${label}: the branches head is the panel header's box too (${filterGap.branchRowHeight}px vs ${heads.rowH}px)`);
-    assert.equal(filterGap.branchRowRule.color, heads.commitsRule.color,
-      `${label}: and closes with the same rule's ink (${filterGap.branchRowRule.color} vs ${heads.commitsRule.color})`);
-    assert.equal(filterGap.branchRowRule.width, heads.commitsRule.width,
-      `${label}: and its width (${filterGap.branchRowRule.width} vs ${heads.commitsRule.width})`);
+    // The 2026-12 request took the rule off this head: the tree's own section seams
+    // close the column, and the line read as a divider stacked above LOCAL. The
+    // Commits head keeps its rule; the branches head closes with nothing.
+    assert.equal(filterGap.branchRowRule.width, "0px",
+      `${label}: the branches head closes with no rule of its own (${filterGap.branchRowRule.width})`);
+
     assert.ok(heads.pickerHeight <= heads.toolbarHeight - 1,
       `${label}: the repository picker fits the row it leads (${heads.pickerHeight} of ${heads.toolbarHeight})`);
     assert.ok(heads.pickerHeight >= heads.controlH - 1,

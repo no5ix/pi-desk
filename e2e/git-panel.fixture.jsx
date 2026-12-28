@@ -91,6 +91,12 @@ const COMMITS = [
       // The branch the harness picks to test the log filter: `git log
       // feat/panel/git-view` answers from this commit down, three of the four.
       { type: "branch", name: "feat/panel/git-view" },
+      // The remote-tracking tip of the checked-out branch, one commit behind it:
+      // the row carries the remote chip of the current branch, so the dashed
+      // yellow edge and the commit detail's copy of it are both on screen.
+      { type: "remote-branch", name: `origin/${MAIN}` },
+
+
     ],
   },
   {
