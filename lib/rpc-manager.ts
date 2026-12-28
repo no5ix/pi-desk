@@ -7362,7 +7362,7 @@ export async function startRpcSession(
     let executionBoundaryReady = !strictSandboxRequired;
     let sessionBackgroundTasksExtension: ReturnType<typeof createSessionBackgroundTasksExtension> | null = null;
     const backgroundTaskOwnerSessionId = sessionSandbox?.ownerSessionId ?? sessionManager.getSessionId();
-    if (backgroundTasksSource.entryPath && (!strictSandboxRequired || sessionSandbox)) {
+    if (!chatWorkspace && backgroundTasksSource.entryPath && (!strictSandboxRequired || sessionSandbox)) {
       try {
         if (sessionSandbox) {
           // Establish the executor before exposing a capability-bound extension.
@@ -7393,7 +7393,7 @@ export async function startRpcSession(
       strictSandboxRequired,
       sessionSandboxAvailable: Boolean(sessionSandbox),
       executionBoundaryReady,
-      hostSpawnAdapterEnabled: true,
+      hostSpawnAdapterEnabled: !chatWorkspace,
     });
     // The background-task package has a Pi Desk-owned session spawn adapter and
     // must never be loaded a second time as an ordinary sandboxed extension.
