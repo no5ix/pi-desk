@@ -135,7 +135,7 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
           // the model-facing text envelope. This remains schema-validated and is
           // not needed for ordinary agent calls.
           includeRawResults: Type.Optional(Type.Boolean()),
-          bridgeToken: Type.Optional(Type.String()),
+          bridgeToken: Type.Optional(Type.String({ minLength: 1 })),
         }, { additionalProperties: false }) as any,
         execute: async (
           toolCallId: string,
