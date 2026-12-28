@@ -7238,7 +7238,9 @@ export async function startRpcSession(
   // chat policy extension withholds the coding tools (lib/chat-workspace-policy.ts).
   const pinnedToolNames = chatWorkspace
     ? undefined
-    : subagentResources?.tools ?? persistedToolNames ?? requestedToolNames;
+    : subagentResources?.tools ?? persistedToolNames
+      ?? (isSideChat ? sideRelation?.parentToolNames : undefined)
+      ?? requestedToolNames;
   if (!chatWorkspace && !subagentResources && persistedToolNames === undefined && requestedToolNames !== undefined) {
     appendSessionToolSelection(sessionManager, requestedToolNames);
   }
