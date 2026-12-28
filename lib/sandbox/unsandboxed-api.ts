@@ -101,7 +101,11 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
           for (const api of runtimeTools) {
             if (!api || typeof api.name !== "string" || typeof api.execute !== "function") continue;
             if (activeNames && !activeNames.has(api.name)) continue;
-            if (api.name === TOOL_NAME || SESSION_EXECUTION_TOOL_NAMES.has(api.name)) continue;
+            if (api.name === TOOL_NAME) continue;
+            // A plugin may intentionally replace a Pi coding tool (for example,
+            // pi-fff replacing read/grep). Keep those plugin-owned APIs eligible;
+            // exclude only the ordinary session tool definitions themselves.
+            if (SESSION_EXECUTION_TOOL_NAMES.has(api.name) && !(api as any).sourceInfo) continue;
             if ((api as any)[WORKER_EXECUTION_MARKER] === "session-worker"
               || (api.execute as any)[WORKER_EXECUTION_MARKER] === "session-worker") continue;
             if (builtinByName.has(api.name)) continue;
