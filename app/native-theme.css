@@ -22891,6 +22891,13 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
   width: auto;
 }
 
+/* Commit and Stash are the two pages of one workflow, not separate segments:
+   keep their tab plates touching without a vertical separator. The Git toolbar's
+   Log / Branch / Commit strip keeps its own seam. */
+.git-commit-panel .git-panel-section-header > .git-tabs > .git-tab + .git-tab::before {
+  display: none;
+}
+
 .git-tab-badge {
   min-width: 15px;
   padding: 0 4px;
