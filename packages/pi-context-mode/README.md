@@ -12,11 +12,13 @@ This package vendors the upstream Context Mode Pi extension bundle from
 Pi Desk loads this package as a managed extension inside the per-session plugin
 worker. The bundle has a narrow integration patch: only `ctx_execute` and
 `ctx_batch` process calls explicitly marked by the Context Mode tool handlers
-are delegated through the Pi Desk host bridge. Other Context Mode maintenance
-and diagnostic process calls retain their upstream execution behavior.
+are delegated through the session's registered `ctx_execute` runtime API using the same
+generic `runtime.api.call` gateway used by other worker-to-host integrations. Other Context Mode
+maintenance and diagnostic process calls retain their upstream execution behavior.
 
-The bridge preserves Context Mode's argv, cwd, environment, timeout, output
-limit, and cancellation behavior. The result is handed back through a session-private temporary file, avoiding
+The API preserves Context Mode's argv, cwd, environment, timeout, output
+limit, and cancellation behavior. The parent revalidates the owning session and approved roots
+after Sentinel review. The result is handed back through a session-private temporary file, avoiding
 large RPC response frames. The existing Pi Desk Bash relay combines stdout and
 stderr into one output stream, so the bridged result follows that same relay
 behavior rather than exposing separate streams. Ordinary commands
