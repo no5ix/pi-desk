@@ -42,7 +42,9 @@ import { appendSubagentInputFiles, loadSubagentInputFiles, subagentInputLimits }
 import { projectTrustReloadOptions } from "./project-trust";
 import { createSubagentCodemodeExtension, createSubagentMcpExtensions } from "./builtin-extensions";
 import { createProjectCommandBashExtension } from "./project-command-env";
-import { createSessionSandboxToolDefinitions, type SessionSandboxToolDeps } from "./sandbox/session-tools";
+import { createSessionSandboxToolDefinitions, createUnsandboxedBuiltinApiDefinitions, type SessionSandboxToolDeps } from "./sandbox/session-tools";
+import { createUnsandboxedApiExtension, createUnsandboxedApiRegistry, withUnsandboxedApiRegistryBridge } from "./sandbox/unsandboxed-api.ts";
+import { createSessionBackgroundTasksExtension, resolveBackgroundTasksExtension } from "./background-tasks/extension.ts";
 import { getSessionExecutorRegistry, performSessionWorktreeOperation, sessionSandboxActive } from "./sandbox/session-executor-registry.mjs";
 import { addWorktree, removeWorktree } from "./worktree";
 import { canonicalPath, readPermissionSettings, SANDBOX_MODE_STRICT } from "./sandbox/core.mjs";
