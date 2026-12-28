@@ -8,39 +8,31 @@ import { writePrivateFileAtomicSync } from "./atomic-file.ts";
 import { isRecord } from "./is-record.ts";
 
 /**
- * One evaluator session per worker session, kept across every restart.
+ * Legacy pairing index for persistent evaluator sessions created by older releases.
  *
- * The worker's evaluator is reused: `lib/rpc-manager.ts` caches the live wrapper in this process, and
- * that cache alone was the report "every time the worker blocks there is a new evaluator session".
- * The wrapper is released with the worker (the idle timeout, the memory valve, a page's release on
- * switch) and the runtime process restarts, and a worker that blocks again afterwards met an empty
- * map — so it got a fresh evaluator session with a fresh random id, and the sidebar grew a
- * `Evaluator · blocked` row per block.
- *
- * So the pair is written beside Pi Web's other own state (`<agentDir>/pi-desk/`), the same shape as
- * `lib/allowed-roots.ts`: the memory cache answers the fast path, the file answers the process that
- * lost it. A worker's record names the evaluator's session id and, while it is known, its file, so
- * the next escalation reopens **that transcript** instead of creating one, and the row the reader
- * already has is the row the next verdict is written into.
+ * New evaluations no longer reuse a worker-owned evaluator or write this record file. Each trigger
+ * creates a normal branch fork and stores its worker relation in that fork's JSONL metadata. This
+ * reader remains so existing persistent evaluator transcripts can still be grouped beneath their
+ * workers after an upgrade; the old policy fields are retained only for record compatibility.
  */
 export type SupervisorEvaluatorTriggerKind = "blocked" | "stalled" | "background_task" | "subagent_silent";
 
 export interface SupervisorEvaluatorRecord {
-  /** The worker this evaluator belongs to — the one pair's other half. */
+  /** Legacy worker id for this persistent evaluator pair. */
   workerSessionId: string;
-  /** The evaluator session's real id, as pi named it. */
+  /** Legacy persistent evaluator session id. */
   evaluatorSessionId: string;
-  /** Its JSONL path when the app last saw one; `null` means "resolve it by id". */
+  /** Legacy JSONL path when last observed; `null` means "resolve it by id". */
   sessionFile: string | null;
-  /** Whether the shared evaluator contract has been introduced into this transcript. */
+  /** Legacy policy-state field; new one-shot forks do not use it. */
   sharedPolicyInitialized: boolean;
-  /** Trigger policies already introduced into this evaluator transcript. */
+  /** Legacy policy-state field; new one-shot forks do not use it. */
   initializedPolicies: SupervisorEvaluatorTriggerKind[];
   /** When this worker last escalated, for the bound's eviction order. */
   updatedAt: number;
 }
 
-/** One record per worker, and workers live for ever: the file is bounded, oldest first. */
+/** Legacy record bound; new one-shot evaluator forks do not add records. */
 export const MAX_SUPERVISOR_EVALUATOR_RECORDS = 200;
 
 export function getSupervisorEvaluatorRecordFile(agentDir = getAgentDir()): string {
