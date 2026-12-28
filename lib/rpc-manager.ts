@@ -7735,7 +7735,7 @@ export async function startRpcSession(
         : undefined)
       : undefined;
     // Ordinary fs/bash tools remain the session-sandboxed definitions above.
-    // These separate built-in implementations are held by the run_in_host
+    // These separate built-in implementations are held by the run_unsandboxed
     // gateway and are never registered as standalone host_* agent tools.
     const unsandboxedBuiltinApis = sessionSandbox && !sentinelEnabled && !subagentResources && !isSupervisorEvaluator && !isSentinel && !chatOnly && !chatWorkspace
       ? createUnsandboxedBuiltinApiDefinitions({
@@ -7840,7 +7840,7 @@ export async function startRpcSession(
       const unsandboxedGatewayAvailable = !subagentResources && !isSupervisorEvaluator && !isSentinel && !chatOnly && !chatWorkspace
         && (unsandboxedBuiltinApis.length > 0 || contextModeHostApis.length > 0 || pluginExtensionPlan.unsandboxedPaths.length > 0 || backgroundTasksAvailable || (builtins?.extensions?.length ?? sideBuiltins.length) > 0);
       const unsandboxedGatewayNames = unsandboxedGatewayAvailable
-        ? ["run_in_host"]
+        ? ["run_unsandboxed"]
         : [];
       inner.setActiveToolsByName(chatRestricted
         ? restrictToChatTools(inner, [...activeToolNames, ...sideCodemode], chatFolder)
