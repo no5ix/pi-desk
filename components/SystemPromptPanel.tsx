@@ -60,16 +60,47 @@ function PromptMarkdownCard({ title, hint, prompt, emptyText, translate, autoHei
   useEffect(() => () => {
     if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current);
   }, []);
-  const copyPrompt = () => {
+  const copyPrompt = async () => {
     if (!prompt) return;
-    void navigator.clipboard.writeText(prompt).then(() => {
-      setCopied(true);
-      if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current);
-      copiedTimerRef.current = window.setTimeout(() => {
-        copiedTimerRef.current = null;
-        setCopied(false);
-      }, 1000);
-    });
+
+    let copiedSuccessfully = false;
+    // The Clipboard API is only exposed in secure contexts and can be absent in
+    // embedded/webview browser environments. Prefer it when available, but retain
+    // a synchronous fallback for those environments.
+    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(prompt);
+        copiedSuccessfully = true;
+      } catch {
+        // Permission denial or an unavailable clipboard should still try the fallback.
+      }
+    }
+
+    if (!copiedSuccessfully && typeof document !== "undefined") {
+      const textarea = document.createElement("textarea");
+      textarea.value = prompt;
+      textarea.setAttribute("readonly", "");
+      textarea.style.position = "fixed";
+      textarea.style.left = "-9999px";
+      textarea.style.top = "0";
+      document.body.appendChild(textarea);
+      textarea.select();
+      try {
+        copiedSuccessfully = document.execCommand("copy");
+      } catch {
+        copiedSuccessfully = false;
+      } finally {
+        textarea.remove();
+      }
+    }
+
+    if (!copiedSuccessfully) return;
+    setCopied(true);
+    if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current);
+    copiedTimerRef.current = window.setTimeout(() => {
+      copiedTimerRef.current = null;
+      setCopied(false);
+    }, 1000);
   };
   return (
     <section className={`system-prompt-panel${autoHeight ? " system-prompt-panel--fit" : ""} app-menu`} aria-label={title}>
