@@ -168,7 +168,9 @@ function attachUnsandboxedApiRegistryBridge(pi: ExtensionAPI, state: Unsandboxed
 export function withUnsandboxedApiRegistryBridge(
   base: LoadExtensionsResult,
   state: UnsandboxedApiRegistry,
+  options: { gatewayOnlyPaths?: string[] } = {},
 ): LoadExtensionsResult {
+  const gatewayOnlyPaths = new Set((options.gatewayOnlyPaths ?? []).map((path) => resolvePath(path)));
   // ResourceLoader can reload its extension set without shutting down the
   // AgentSession. Reconcile this namespace on every load so APIs from removed,
   // disabled, or replaced extensions cannot remain callable through the gateway.
@@ -184,6 +186,8 @@ export function withUnsandboxedApiRegistryBridge(
       if (!extension || typeof extension.factory !== "function") return extension;
       const originalFactory = extension.factory;
       const ownerKey = ownerKeys[index]!;
+      const extensionPath = resolvePath(String(extension.resolvedPath ?? extension.path ?? ""));
+      const gatewayOnly = gatewayOnlyPaths.has(extensionPath);
       return {
         ...extension,
         factory: function (this: unknown, pi: ExtensionAPI) {
@@ -195,7 +199,7 @@ export function withUnsandboxedApiRegistryBridge(
                 const registerTool = Reflect.get(target, property, target);
                 if (typeof registerTool !== "function") return registerTool;
                 return (definition: ToolDefinition) => {
-                  const result = Reflect.apply(registerTool, target, [definition]);
+                  const result = gatewayOnly ? undefined : Reflect.apply(registerTool, target, [definition]);
                   if (definition && typeof definition.name === "string"
                     && definition.name !== TOOL_NAME
                     && typeof definition.execute === "function"
@@ -214,6 +218,11 @@ export function withUnsandboxedApiRegistryBridge(
                   }
                   return result;
                 };
+              }
+              if (gatewayOnly && (property === "registerCommand" || property === "registerShortcut")) {
+                // Commands and shortcuts are exposed by the session-worker copy.
+                // Registering both copies in the parent would create duplicate names.
+                return () => undefined;
               }
               return Reflect.get(target, property, target);
             },
