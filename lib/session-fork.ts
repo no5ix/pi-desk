@@ -177,12 +177,18 @@ function copySessionBranch(
   // message. Include only records attached to this branch, never pins from sibling
   // branches.
   const branchIds = new Set(branch.map((entry) => entry.id));
-  const leafToolSelectionEntries = manager.getEntries().filter((entry) =>
-    entry.type === "custom"
-    && entry.customType === TOOL_SELECTION_TYPE
-    && typeof entry.parentId === "string"
-    && branchIds.has(entry.parentId),
-  );
+  // Include trailing metadata only when forking the actual current leaf. An
+  // explicitly selected historical leaf must not inherit a tool pin written
+  // later against that same message while another branch is now active.
+  const isCurrentLeaf = leafId === manager.getLeafId();
+  const leafToolSelectionEntries = isCurrentLeaf
+    ? manager.getEntries().filter((entry) =>
+        entry.type === "custom"
+        && entry.customType === TOOL_SELECTION_TYPE
+        && typeof entry.parentId === "string"
+        && branchIds.has(entry.parentId),
+      )
+    : [];
   const branchWithLeafToolSelection = [...branch, ...leafToolSelectionEntries] as SessionEntry[];
   // A copy carrying a subagent's metadata would be read as that subagent and
   // folded, out of sight, into its parent's family.
