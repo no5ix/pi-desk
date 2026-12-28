@@ -76,10 +76,13 @@ conversation's directory, with the plugin install as the named remedy.
 
 `lib/background-tasks/extension.ts` resolves the entrypoint as above and hands it to the session
 as `additionalExtensionPaths`, together with an `extensionsOverride` that keeps **one**
-activation. In normal sessions, Pi Desk uses a session-scoped host adapter and captures
-the extension's tool definitions into the session-owned API registry; the model invokes those
-APIs through the single `run_unsandboxed` gateway rather than receiving separate `bg_*` tools.
-Chat workspaces retain their dedicated loader and tool-surface policy. Two activations mean two registries and a panel that leases one of them: a task
+activation. In normal sessions, Pi Desk uses a session-scoped adapter and captures the
+extension's tool definitions into the session-owned API registry; the model invokes those APIs
+through the single `run_unsandboxed` gateway rather than receiving separate `bg_*` tools. Each
+child spawn is an owner-scoped `spawn_child` API call: Sentinel review, session-lease checks, and
+the final host-or-Seatbelt decision live in that adapter, not in a package-specific preflight RPC.
+The package keeps its original session registry and EventBus. Chat workspaces retain their
+dedicated loader and tool-surface policy. Two activations mean two registries and a panel that leases one of them: a task
 started in the conversation would not appear, and a task in the panel would not be stoppable.
 The user's own copy wins the dedupe — anything under `~/.pi/agent` (the plugin layout) or under
 pi's package dir counts as the user's — because that is the copy `/bg`, `/tasks` and the
