@@ -222,7 +222,7 @@ function payloadSystemPrompt(payload: Record<string, unknown>, fallback: string)
       const text = payloadText(message.content);
       if (text) instructions.push(text);
     }
-    if (instructions.length > 0) return instructions.join("\\n\\n");
+    if (instructions.length > 0) return instructions.join("\n\n");
   }
   return fallback;
 }
