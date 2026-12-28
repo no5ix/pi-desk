@@ -8,6 +8,7 @@ import { canonicalPath } from "../sandbox/core.mjs";
 export function createContextModeHostApiDefinition(options: {
   ownerSessionId: string;
   cwd: string;
+  bridgeToken: string;
   requestSentinelApproval?: (request: any) => Promise<any>;
 }): ToolDefinition {
   return {
@@ -15,6 +16,7 @@ export function createContextModeHostApiDefinition(options: {
     label: "Context Mode host process",
     description: "Execute a Context Mode process through the owning session's process boundary. Intended for the Context Mode worker bridge; use the normal ctx_execute tool for agent requests.",
     parameters: Type.Object({
+      bridgeToken: Type.String(),
       argv: Type.Array(Type.String(), { minItems: 1, maxItems: 256 }),
       cwd: Type.String(),
       env: Type.Optional(Type.Record(Type.String(), Type.String())),
@@ -23,6 +25,10 @@ export function createContextModeHostApiDefinition(options: {
       operation: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
     }, { additionalProperties: false }) as any,
     execute: async (_toolCallId: string, params: Record<string, unknown>, signal?: AbortSignal) => {
+      if (params.bridgeToken !== options.bridgeToken) {
+        throw new Error("ctx_execute is an internal Context Mode runtime API; direct invocation is not permitted");
+      }
+      const { bridgeToken: _bridgeToken, ...request } = params;
       const registry = getSessionExecutorRegistry();
       if (!registry.getSession(options.ownerSessionId)) {
         throw new Error("the Context Mode session executor is unavailable");
@@ -30,7 +36,7 @@ export function createContextModeHostApiDefinition(options: {
       return runContextModeProcess({
         registry,
         sessionId: options.ownerSessionId,
-        request: params,
+        request,
         signal,
         workspaceRoots: [...new Set([
           canonicalPath(options.cwd),
