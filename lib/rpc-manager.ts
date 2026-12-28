@@ -6509,7 +6509,7 @@ async function requestSentinelPermission(
           timeoutMs: SENTINEL_RUN_TIMEOUT_MS,
           signal: request.signal,
           abort: () => judge.isRunning() ? judge.abortRunForSupervisor("Sentinel permission review timed out or was cancelled") : undefined,
-          runSettles: () => armSupervisorEvaluatorSettle(judge.sessionId, workerSessionId),
+          runSettles: () => armSupervisorEvaluatorSettle(judge.sessionId),
           validateTurn: (_turnEntries: readonly unknown[], allEntries: readonly unknown[], boundary: number) =>
             hasSuccessfulSessionHistoryRead(allEntries, workerSessionId, boundary),
         },
@@ -6724,7 +6724,7 @@ async function runSupervisorEvaluator(
       prompt,
       {
         timeoutMs: SUPERVISOR_EVALUATOR_RUN_TIMEOUT_MS,
-        runSettles: () => armSupervisorEvaluatorSettle(judge.sessionId),
+        runSettles: () => armSupervisorEvaluatorSettle(judge.sessionId, workerSessionId),
         log: (line) => console.info(line),
       },
     );
