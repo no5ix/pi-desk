@@ -7331,69 +7331,25 @@ export async function startRpcSession(
     const subagentLoaderOptions = subagentResources
       ? subagentExtensionLoaderOptions(subagentResources, configuredPackageRoots(sessionCwd, agentDir, settingsManager))
       : null;
-    // pi-background-tasks: the header's Background Tasks panel reads the extension's host
-    // interface over the session's own EventBus (lib/background-tasks/). Reopened
-    // workers rebuild the same host adapter and session-worker copy so their task
-    // tools survive resume; Chat-only sessions still load neither.
+    // Background Tasks is an ordinary dual-loaded plugin. Its host instance
+    // owns the panel-facing EventBus; its worker instance owns session-side tools.
     const backgroundTasksEnabled = !subagentResources || subagentResources.loadExtensions;
     const backgroundTasksSource = !backgroundTasksEnabled || chatOnly || isSupervisorEvaluator || isSentinel
       ? { entryPath: null as string | null, reason: "disabled" as const }
       : resolveBackgroundTasksExtension(process.env, sessionCwd);
-    const strictSandboxRequired = permissionSettings.mode === SANDBOX_MODE_STRICT;
-    let executionBoundaryReady = !strictSandboxRequired;
-    let sessionBackgroundTasksExtension: ReturnType<typeof createSessionBackgroundTasksExtension> | null = null;
-    const backgroundTaskOwnerSessionId = sessionSandbox?.ownerSessionId ?? sessionManager.getSessionId();
-    if (!chatWorkspace && backgroundTasksSource.entryPath && (!strictSandboxRequired || sessionSandbox)) {
-      try {
-        if (sessionSandbox) {
-          // Establish the executor before exposing a capability-bound extension.
-          await sessionSandbox.registry.ensureSession(sessionSandbox.ownerSessionId);
-          executionBoundaryReady = true;
-        }
-        sessionBackgroundTasksExtension = createSessionBackgroundTasksExtension(
-          backgroundTasksSource.entryPath,
-          backgroundTaskOwnerSessionId,
-          sentinelEnabled
-            ? (request) => requestSentinelPermission(backgroundTaskOwnerSessionId, {
-                ...request,
-                executionBoundary: "host-approved-background-task",
-              })
-            : undefined,
-          false,
-          unsandboxedApiState,
-        );
-      } catch (error) {
-        // The load plan below withholds Background Tasks when a strict session
-        // cannot establish its executor or the session-owned spawn API.
-        executionBoundaryReady = false;
-        sessionBackgroundTasksExtension = null;
-        console.warn("pi-desk: background-task spawn API unavailable; background tasks disabled:", String(error));
-      }
-    }
-    const backgroundTasksPlan = backgroundTasksLoadPlan(backgroundTasksSource, {
-      strictSandboxRequired,
-      sessionSandboxAvailable: Boolean(sessionSandbox),
-      executionBoundaryReady,
-      hostSpawnAdapterEnabled: !chatWorkspace,
-    });
-    // The background-task package keeps its Pi Desk-owned host spawn adapter,
-    // while its ordinary plugin entrypoint also runs inside the session worker.
+    const backgroundTasksAvailable = Boolean(backgroundTasksSource.entryPath);
     if (backgroundTasksSource.entryPath) {
-      const backgroundTaskEntryPath = canonicalPath(backgroundTasksSource.entryPath);
-      const isBackgroundTaskPath = (path: string) =>
-        canonicalPath(path) === backgroundTaskEntryPath || path.toLowerCase().includes("pi-background-tasks");
-      pluginExtensionPlan.sandboxedPaths = pluginExtensionPlan.sandboxedPaths.filter((path) => !isBackgroundTaskPath(path));
-      pluginExtensionPlan.unsandboxedPaths = pluginExtensionPlan.unsandboxedPaths.filter((path) => !isBackgroundTaskPath(path));
-      pluginExtensionPlan.sandboxedSources = pluginExtensionPlan.sandboxedSources.filter((source) => !isBackgroundTaskPath(source.path));
-      // The app-owned host activation below supplies the host-side task API and
-      // panel integration. Load the package's ordinary extension in the session
-      // worker as well, so bg_run is directly available inside the workspace.
-      pluginExtensionPlan.sandboxedPaths.push(backgroundTaskEntryPath);
-      pluginExtensionPlan.sandboxedRoots = [...new Set([...pluginExtensionPlan.sandboxedRoots, dirname(dirname(backgroundTaskEntryPath))])];
-      pluginExtensionPlan.sandboxedSources.push({
-        path: backgroundTaskEntryPath, source: "pi-desk-builtin", origin: "pi-desk", scope: "builtin",
-      });
+      const entryPath = canonicalPath(backgroundTasksSource.entryPath);
+      const packageRoot = dirname(dirname(entryPath));
+      pluginExtensionPlan.sandboxedPaths = [...new Set([...pluginExtensionPlan.sandboxedPaths, entryPath])];
+      pluginExtensionPlan.unsandboxedPaths = [...new Set([...pluginExtensionPlan.unsandboxedPaths, entryPath])];
+      pluginExtensionPlan.sandboxedRoots = [...new Set([...pluginExtensionPlan.sandboxedRoots, packageRoot])];
+      pluginExtensionPlan.sandboxedSources = [
+        ...pluginExtensionPlan.sandboxedSources.filter((source) => canonicalPath(source.path) !== entryPath),
+        { path: entryPath, source: "pi-desk-builtin", origin: "pi-desk", scope: "builtin" },
+      ];
     }
+    const backgroundTasksEventBus = backgroundTasksAvailable ? createEventBus() : undefined;
       let pluginWorkerSessionId: string | undefined;
       if (pluginExtensionPlan.sandboxedPaths.length > 0) {
         if (!sessionSandboxRuntimeActive) {
