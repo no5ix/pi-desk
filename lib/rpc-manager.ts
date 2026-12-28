@@ -595,7 +595,7 @@ export interface RpcSessionStartOptions {
   /** Header `parentSession` of a brand-new session (ignored when opening a file). */
   parentSession?: string;
   /**
-   * The model runtime an internal child (subagent or evaluator) inherits from its parent.
+   * The model runtime an internal subagent inherits from its parent.
    * The parent's model may come from a provider only its extensions registered, which a child
    * that loads fewer extensions cannot register for itself. Sharing this exact runtime preserves
    * the parent's model/provider catalog and avoids independently rebuilding the runtime.
