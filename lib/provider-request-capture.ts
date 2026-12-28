@@ -89,8 +89,8 @@ function runtimeId(runtime: object | undefined): string | null {
 
 function sanitizeCaptureValue(value: unknown, seen = new WeakSet<object>(), parentKey = ""): unknown {
   if (typeof value === "string") {
-    return /^data:image\/[^;,]+;base64,/i.test(value)
-      ? `[IMAGE_DATA_OMITTED length=${value.length}]`
+    return /^data:image\/[^,]*;base64,/i.test(value)
+      ? \`[IMAGE_DATA_OMITTED length=\${value.length}]\`
       : value;
   }
   if (value === null || typeof value !== "object") return value;
@@ -105,9 +105,18 @@ function sanitizeCaptureValue(value: unknown, seen = new WeakSet<object>(), pare
 
   const source = value as Record<string, unknown>;
   const result: Record<string, unknown> = {};
-  const isImage = source.type === "image" || source.type === "inline_data" || /^(?:inline_data|inlineData|image)$/i.test(parentKey);
+  const hasImageMimeType = Object.entries(source).some(([key, item]) =>
+    /^(?:mime.?type|content.?type)$/i.test(key) && typeof item === "string" && /^image\//i.test(item),
+  );
+  const isImage = source.type === "image"
+    || /^(?:inline.?data|input.?image|image(?:.?url)?)$/i.test(parentKey)
+    || /^(?:inline.?data|input.?image|image(?:.?url)?)$/i.test(String(source.type ?? ""))
+    || hasImageMimeType;
+  const isCredentialKey = (key: string) =>
+    /(?:api.?key|authorization|auth.?token|access.?token|refresh.?token|id.?token|session.?token|client.?secret|private.?key|password|secret|cookie|credential|bearer)/i.test(key)
+    || /^token$/i.test(key);
   for (const [key, item] of Object.entries(source)) {
-    if (/^(?:api.?key|authorization|access.?token|refresh.?token|password|secret|cookie)$/i.test(key)) {
+    if (isCredentialKey(key)) {
       result[key] = "[REDACTED]";
     } else if (isImage && key === "data") {
       result.data = { omitted: true, originalLength: typeof item === "string" ? item.length : null };
