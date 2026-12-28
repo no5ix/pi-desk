@@ -28,6 +28,8 @@ export type UnsandboxedApiRegistry = {
   invokeOwned(owner: string, name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<unknown>;
   /** Opaque in-memory credential for trusted worker-to-parent API result delivery. */
   getBridgeToken(): string;
+  /** Separate in-memory credential for explicitly authorized owner-internal APIs. */
+  getInternalApiToken(): string;
   /** The one registered gateway definition used by worker-to-runtime API calls. */
   setGateway(definition: ToolDefinition): void;
   getGateway(): ToolDefinition | undefined;
@@ -35,10 +37,14 @@ export type UnsandboxedApiRegistry = {
   dispose(): void;
 };
 
-export function createUnsandboxedApiRegistry(bridgeToken = randomUUID()): UnsandboxedApiRegistry {
+export function createUnsandboxedApiRegistry(
+  bridgeToken = randomUUID(),
+  internalApiToken = randomUUID(),
+): UnsandboxedApiRegistry {
   const owners = new Map<string, Map<string, ToolDefinition>>();
   let disposed = false;
   let activeBridgeToken: string = bridgeToken;
+  let activeInternalApiToken: string = internalApiToken;
   let gatewayDefinition: ToolDefinition | undefined;
   return {
     registerOwner(owner, definitions) {
@@ -125,6 +131,9 @@ export function createUnsandboxedApiRegistry(bridgeToken = randomUUID()): Unsand
     getBridgeToken() {
       return activeBridgeToken;
     },
+    getInternalApiToken() {
+      return activeInternalApiToken;
+    },
     setGateway(definition) {
       gatewayDefinition = definition;
     },
@@ -134,6 +143,7 @@ export function createUnsandboxedApiRegistry(bridgeToken = randomUUID()): Unsand
     dispose() {
       disposed = true;
       activeBridgeToken = "";
+      activeInternalApiToken = "";
       gatewayDefinition = undefined;
       owners.clear();
     },
@@ -325,7 +335,7 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
             // Internal APIs (for example Context Mode's process bridge) are only
             // visible when the caller presents the internal API credential.
             const isInternalApi = (api as any).__piDeskInternalApi === true;
-            if (isInternalApi && rawArgs.internalApiToken !== state.getBridgeToken()) continue;
+            if (isInternalApi && rawArgs.internalApiToken !== state.getInternalApiToken()) continue;
             // Worker-to-runtime calls carry the private result-bridge credential.
             // Do not let isolated plugin code inherit every API exposed to the model:
             // gateway-only APIs (notably bg_run) and host bash/write/edit are denied
