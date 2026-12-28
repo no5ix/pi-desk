@@ -50,8 +50,7 @@ import { resolveSessionPluginExtensionPaths } from "./sandbox/plugin-worker-plan
 import { resolveContextModeExtension } from "./context-mode/extension";
 import { createPluginWorkerProxyExtension } from "./sandbox/plugin-worker-extension.ts";
 import { createUnsandboxedApiExtension, createUnsandboxedApiRegistry, withUnsandboxedApiRegistryBridge } from "./sandbox/unsandboxed-api.ts";
-import { createContextModeHostApiDefinition } from "./context-mode/host-api.ts";
-import {
+ import {
   agentRunPhase,
   decideAgentRunStall,
   isAgentProgressEvent,
@@ -188,13 +187,7 @@ import { ComposerQueue } from "./composer-queue";
 import type { PendingComposerMessage } from "./composer-queue-types";
 import { setComposerOutboxSteering } from "./composer-outbox-store.ts";
 import { isThinkingLevel } from "./thinking-levels.ts";
-import {
-  backgroundTasksLoadPlan,
-  backgroundTasksLoaderOptions,
-  createSessionBackgroundTasksExtension,
-  resolveBackgroundTasksExtension,
-  withBackgroundTasksDedupe,
-} from "./background-tasks/extension";
+import { resolveBackgroundTasksExtension } from "./background-tasks/extension";
 import { attachBackgroundTasksBridge, getBackgroundTasksBridge, readBackgroundTaskWatchFacts, releaseBackgroundTasksBridge } from "./background-tasks/bridges";
 import { runWokeByBackgroundTask } from "./background-tasks/completion-gate";
 import { readPermissionSettings, SANDBOX_MODE_STRICT, canonicalPath } from "./sandbox/core.mjs";
@@ -7260,39 +7253,13 @@ export async function startRpcSession(
     const pluginExtensionPlan = chatOnly
       ? { sandboxedPaths: [], sandboxedRoots: [], sandboxedSources: [], unsandboxedPaths: [] }
       : await resolveSessionPluginExtensionPaths(sessionCwd, agentDir, settingsManager);
-    // The managed Context Mode replacement belongs to the Sentinel integration.
-    // With the shared gate off, keep the user-installed plugin on its normal path.
-    const isContextModePath = (value: unknown) => typeof value === "string"
-      && value.toLowerCase().includes("context-mode");
-    if (sentinelEnabled) {
-      pluginExtensionPlan.sandboxedPaths = pluginExtensionPlan.sandboxedPaths.filter((path) => !isContextModePath(path));
-      pluginExtensionPlan.unsandboxedPaths = pluginExtensionPlan.unsandboxedPaths.filter((path) => !isContextModePath(path));
-      pluginExtensionPlan.sandboxedSources = pluginExtensionPlan.sandboxedSources.filter((source) => !isContextModePath(source.path));
-    }
-    const contextModeSource = !sentinelEnabled || subagentResources || chatOnly || chatWorkspace || isSupervisorEvaluator || isSentinel
-      ? null
-      : resolveContextModeExtension();
-    if (contextModeSource) {
-      const contextModeEntry = canonicalPath(contextModeSource.entryPath);
-      pluginExtensionPlan.sandboxedPaths = [...new Set([...pluginExtensionPlan.sandboxedPaths, contextModeEntry])];
-      // Load the managed plugin's host instance too. Its public tools are
-      // captured by the generic gateway; ctx_execute_process remains a separate
-      // internal API used only by the sandboxed worker's process bridge.
-      pluginExtensionPlan.unsandboxedPaths = [...new Set([...pluginExtensionPlan.unsandboxedPaths, contextModeEntry])];
-      pluginExtensionPlan.sandboxedRoots = [...new Set([...pluginExtensionPlan.sandboxedRoots, contextModeSource.packageRoot])];
-      pluginExtensionPlan.sandboxedSources = [
-        ...pluginExtensionPlan.sandboxedSources.filter((source) => canonicalPath(source.path) !== contextModeEntry),
-        { path: contextModeEntry, source: "pi-desk-builtin", origin: "pi-desk", scope: "builtin" },
-      ];
-    }
-    const runtimeApiBridgeToken = randomUUID();
+     const runtimeApiBridgeToken = randomUUID();
     const internalApiToken = randomUUID();
     // Keep worker result delivery and owner-internal API authorization on distinct
     // session-local credentials. A worker bridge token alone must never authorize
     // an internal host API; those also require a source-path capability.
-    // Create the registry before extension factories so the bundled background
-    // extension can bind its APIs directly to this session, independent of
-    // whether the SDK reuses one ExtensionAPI facade across factories.
+    // Create the registry before extension factories so all host plugin instances
+    // publish their tools through the generic gateway.
     const unsandboxedApiState = createUnsandboxedApiRegistry(runtimeApiBridgeToken, internalApiToken);
     let pluginWorkerProxy: ReturnType<typeof createPluginWorkerProxyExtension> | undefined;
     // Here the allow-list is the point: extensions stay loaded, their tools and what
