@@ -20,6 +20,7 @@ import { Type } from "typebox";
 import { sandboxTaskChildSpawn, stripRuntimeCoordinates } from "../sandbox/launch.mjs";
 import { getSessionExecutorRegistry } from "../sandbox/session-executor-registry.mjs";
 import { registerUnsandboxedApiOwner, type UnsandboxedApiRegistry } from "../sandbox/unsandboxed-api";
+import { authorizeSentinelCommand } from "../sandbox/sentinel-command-authorization.mjs";
 
 export const BACKGROUND_TASKS_PACKAGE_NAME = "pi-background-tasks";
 /** The manifest entry that registers the task registry, the tools, the dock and the host interface. */
@@ -260,7 +261,7 @@ const BACKGROUND_TASK_SPAWN_API = "spawn_child";
 export function createSessionBackgroundTasksExtension(
   entryPath: string,
   ownerSessionId: string,
-  authorizeCommand: (command: string, cwd: string, signal?: AbortSignal, env?: NodeJS.ProcessEnv) => Promise<SentinelBackgroundTaskAuthorization | void>,
+  requestSentinelApproval?: (request: any) => Promise<any>,
   useSessionSandbox = true,
   apiRegistry?: UnsandboxedApiRegistry,
 ): InlineExtension {
@@ -305,11 +306,25 @@ export function createSessionBackgroundTasksExtension(
           delete spawnOptions.__piDeskPolicySignal;
           const childEnv = (spawnOptions.env as NodeJS.ProcessEnv | undefined) ?? process.env;
           const cwd = typeof spawnOptions.cwd === "string" ? spawnOptions.cwd : process.cwd();
-          const authorization = await authorizeCommand(originalCommand, cwd, policySignal, childEnv);
-          if (authorization !== undefined) {
-            if (authorization.kind !== "sentinel-approved"
-              || authorization.sessionId !== ownerSessionId
-              || typeof authorization.requestId !== "string" || authorization.requestId.length === 0) {
+          const executorRegistry = getSessionExecutorRegistry();
+          const writableRoots = executorRegistry.getSessionWritableRoots?.(ownerSessionId) ?? [];
+          const review = await authorizeSentinelCommand({
+            command: originalCommand,
+            cwd,
+            env: childEnv,
+            signal: policySignal,
+            workspaceRoots: writableRoots.length > 0 ? writableRoots : [cwd],
+            requestSentinelApproval,
+            executionBoundary: "host-approved-background-task",
+          });
+          if (review.cancelled) throw new Error("background task spawn was cancelled during Sentinel review");
+          if (review.approval) {
+            const authorization: SentinelBackgroundTaskAuthorization = {
+              kind: "sentinel-approved",
+              requestId: review.approval.requestId,
+              sessionId: ownerSessionId,
+            };
+            if (authorization.sessionId !== ownerSessionId || authorization.requestId.length === 0) {
               throw new Error("invalid or mismatched Sentinel background-task authorization; refusing host spawn");
             }
             return nodeSpawn(command, args, {
