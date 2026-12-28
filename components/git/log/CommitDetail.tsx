@@ -41,6 +41,10 @@ interface Props {
   onOpenFileHistory: (filePath: string) => void;
   onOpenBlame: (filePath: string) => void;
   multiHashes: string[];
+  /** The checked-out branch: the pane's chips are the log's chips, and the
+   *  current branch's mark (2px border, semibold ink, #CDC12D) has to reach
+   *  them here too, so the two areas draw the branch the same way. */
+  currentBranch: string | null;
 }
 
 interface CommitDiffResponse {
