@@ -26,6 +26,9 @@ export type UnsandboxedApiRegistry = {
   invokeOwned(owner: string, name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<unknown>;
   /** Opaque in-memory credential for trusted worker-to-parent API result delivery. */
   getBridgeToken(): string;
+  /** The one registered gateway definition used by worker-to-runtime API calls. */
+  setGateway(definition: ToolDefinition): void;
+  getGateway(): ToolDefinition | undefined;
   /** Release all registrations when the owning AgentSession shuts down. */
   dispose(): void;
 };
@@ -33,7 +36,8 @@ export type UnsandboxedApiRegistry = {
 export function createUnsandboxedApiRegistry(bridgeToken = randomUUID()): UnsandboxedApiRegistry {
   const owners = new Map<string, Map<string, ToolDefinition>>();
   let disposed = false;
-  let activeBridgeToken = bridgeToken;
+  let activeBridgeToken: string = bridgeToken;
+  let gatewayDefinition: ToolDefinition | undefined;
   return {
     registerOwner(owner, definitions) {
       if (disposed) throw new Error("unsandboxed API registry is disposed");
@@ -91,14 +95,21 @@ export function createUnsandboxedApiRegistry(bridgeToken = randomUUID()): Unsand
         preparedArgs = prepared as Record<string, unknown>;
       }
       if (signal?.aborted) throw new Error("internal API invocation was cancelled");
-      return definition.execute(`internal:${owner}:${randomUUID()}`, preparedArgs, signal);
+      return definition.execute(`internal:${owner}:${randomUUID()}`, preparedArgs, signal, undefined, undefined);
     },
     getBridgeToken() {
       return activeBridgeToken;
     },
+    setGateway(definition) {
+      gatewayDefinition = definition;
+    },
+    getGateway() {
+      return gatewayDefinition;
+    },
     dispose() {
       disposed = true;
       activeBridgeToken = "";
+      gatewayDefinition = undefined;
       owners.clear();
     },
   };
@@ -127,11 +138,36 @@ export function withUnsandboxedApiRegistryBridge(
     extensions: base.extensions.map((extension: any) => {
       if (!extension || typeof extension.factory !== "function") return extension;
       const originalFactory = extension.factory;
+      const ownerKey = `pi-runtime-plugin:${extension.resolvedPath ?? extension.path ?? extension.name ?? randomUUID()}`;
       return {
         ...extension,
         factory: function (this: unknown, pi: ExtensionAPI) {
-          attachUnsandboxedApiRegistryBridge(pi, state);
-          return originalFactory.call(this, pi);
+          const registered = new Map<string, ToolDefinition>();
+          let disposeOwner = state.registerOwner(ownerKey, []);
+          const bridgedPi = new Proxy(pi, {
+            get(target, property) {
+              if (property === "registerTool") {
+                const registerTool = Reflect.get(target, property, target);
+                if (typeof registerTool !== "function") return registerTool;
+                return (definition: ToolDefinition) => {
+                  if (definition && typeof definition.name === "string"
+                    && definition.name !== TOOL_NAME
+                    && typeof definition.execute === "function"
+                    && (definition as any)[WORKER_EXECUTION_MARKER] !== "session-worker"
+                    && (definition.execute as any)[WORKER_EXECUTION_MARKER] !== "session-worker") {
+                    registered.set(definition.name, definition);
+                    disposeOwner();
+                    disposeOwner = state.registerOwner(ownerKey, [...registered.values()]);
+                  }
+                  return Reflect.apply(registerTool, target, [definition]);
+                };
+              }
+              return Reflect.get(target, property, target);
+            },
+          });
+          attachUnsandboxedApiRegistryBridge(bridgedPi, state);
+          bridgedPi.on?.("session_shutdown", () => disposeOwner());
+          return originalFactory.call(this, bridgedPi);
         },
       };
     }),
@@ -235,23 +271,9 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
           const activeNames = typeof (pi as any).getActiveTools === "function"
             ? new Set<string>((pi as any).getActiveTools())
             : null;
-          // Reconcile the live runtime tool surface into one session-owned registry
-          // before every gateway request. This catches tools registered by lifecycle
-          // hooks after initial extension loading while keeping worker proxies out.
-          // Replacing one owner is atomic, so a name collision cannot partially
-          // publish a new runtime API set.
-          const runtimeTools = pi.getAllTools() as ToolDefinition[];
-          const runtimeDefinitions = runtimeTools
-            .filter((api: any) => api
-              && typeof api.name === "string"
-              && api.name !== TOOL_NAME
-              && typeof api.execute === "function"
-              && !(SESSION_EXECUTION_TOOL_NAMES.has(api.name) && !api.sourceInfo)
-              && api[WORKER_EXECUTION_MARKER] !== "session-worker"
-              && (api.execute as any)[WORKER_EXECUTION_MARKER] !== "session-worker")
-            .map((api: any) => ({ ...api, __piDeskRequiresActiveTool: true }) as ToolDefinition);
-          state.registerOwner("pi-runtime-plugin-tools", runtimeDefinitions);
-
+          // Runtime extension definitions are captured at registerTool time by
+          // withUnsandboxedApiRegistryBridge. getAllTools() intentionally exposes
+          // ToolInfo metadata only, not executable handlers.
           const registeredApis = state.snapshot();
           const available = new Map<string, ToolDefinition>();
           for (const api of registeredApis) {
@@ -342,7 +364,7 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
                 try {
                   errors = [...Value.Errors(api.parameters as any, args)]
                     .slice(0, 8)
-                    .map((error) => `${error.path || "/"}: ${error.message}`);
+                    .map((error) => `${(error as any).path || "/"}: ${error.message}`);
                 } catch {
                   errors = ["the API arguments failed schema validation"];
                 }
@@ -452,6 +474,7 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
         },
       } as ToolDefinition;
 
+      state.setGateway(gateway);
       pi.registerTool(gateway);
     },
   };
