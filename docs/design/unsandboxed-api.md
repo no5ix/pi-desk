@@ -24,8 +24,11 @@ Context Mode process API). Runtime plugin tools are reconciled from that same se
 tool registry into a dedicated `pi-runtime-plugin-tools` owner on each gateway request. This
 keeps late lifecycle registrations visible while preserving the SDK's active-tool selection.
 Gateway-only extension APIs register under their own owner and are not separately exposed as
-model tools. Runtime extensions can use `registerUnsandboxedApiOwner` and retain its disposer;
-the disposer is identity-safe, so a late unload callback cannot remove a newer activation.
+model tools. The ResourceLoader override attaches the registry to each runtime extension's own
+`ExtensionAPI` facade before its factory executes, so registration does not depend on load order
+or on the gateway and plugin sharing one facade. Runtime extensions can use
+`registerUnsandboxedApiOwner` and retain its disposer; the disposer is identity-safe, so a late
+unload callback cannot remove a newer activation.
 Replacing an owner's definitions is atomic; duplicate names across owners are rejected. Owners
 can also be unregistered explicitly, and the registry is disposed on `session_shutdown`.
 
