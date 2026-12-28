@@ -6331,7 +6331,7 @@ async function requestSentinelPermission(
     analysis: { complete: boolean; reasons: string[]; paths: string[] };
     signal?: AbortSignal;
     operation?: { kind: "file.write"; path: string; content: string } | { kind: "file.edit"; path: string; edits: unknown[] };
-    executionBoundary?: "unsandboxed-approved" | "session-sandboxed-background" | "host-approved-file-operation" | "host-approved-background-task" | "host-approved-context-mode";
+    executionBoundary?: "unsandboxed-approved" | "host-approved-file-operation" | "host-approved-background-task" | "host-approved-context-mode";
   },
 ): Promise<{ decision: "approve" | "deny"; reason: string; requestId: string }> {
   const decisionRequestId = randomUUID();
