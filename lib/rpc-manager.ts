@@ -47,9 +47,9 @@ import { LongRunningCommandCollector } from "./long-running-command-collector.ts
 import { getPiDeskConfigPath, isPiDeskSentinelEnabledSync } from "./pi-desk-config/store.ts";
 import { resolveSessionPluginExtensionPaths } from "./sandbox/plugin-worker-plan.ts";
 import { resolveContextModeExtension } from "./context-mode/extension";
-import { runContextModeProcess } from "./context-mode/process.mjs";
 import { createPluginWorkerProxyExtension } from "./sandbox/plugin-worker-extension.ts";
 import { createUnsandboxedApiExtension } from "./sandbox/unsandboxed-api.ts";
+import { createContextModeHostApiDefinition } from "./context-mode/host-api.ts";
 import {
   agentRunPhase,
   decideAgentRunStall,
@@ -7451,14 +7451,6 @@ export async function startRpcSession(
             extensionSources: pluginExtensionPlan.sandboxedSources,
             cwd: sessionCwd,
             allowedRoots: [...new Set([sessionCwd, agentDir, ...pluginExtensionPlan.sandboxedRoots])],
-            onContextModeExecute: (request: any, ctx: any, signal?: AbortSignal) => runContextModeProcess({
-              registry,
-              sessionId: pluginWorkerSessionId,
-              request,
-              signal: signal ?? ctx?.signal,
-              workspaceRoots: [...new Set([canonicalPath(sessionCwd), ...registry.getSessionWritableRoots(pluginWorkerSessionId)])],
-              ...(sentinelEnabled ? { requestSentinelApproval: (sentinelRequest: any) => requestSentinelPermission(pluginWorkerSessionId, sentinelRequest) } : {}),
-            }),
             projectTrusted: settingsManager.isProjectTrusted(),
             // Sandboxed plugins must receive session_start while their proxy is still
             // being constructed. Some extensions register their agent-facing tools
@@ -7743,7 +7735,16 @@ export async function startRpcSession(
           bashOptions: { commandPrefix: settingsManager.getShellCommandPrefix(), shellPath: settingsManager.getShellPath() },
         })
       : [];
-    unsandboxedApiState.current = unsandboxedBuiltinApis;
+    const contextModeHostApis = contextModeSource && pluginWorkerProxy
+      ? [createContextModeHostApiDefinition({
+          ownerSessionId: pluginWorkerSessionId,
+          cwd: sessionCwd,
+          ...(sentinelEnabled
+            ? { requestSentinelApproval: (request: any) => requestSentinelPermission(pluginWorkerSessionId, request) }
+            : {}),
+        })]
+      : [];
+    unsandboxedApiState.current = [...unsandboxedBuiltinApis, ...contextModeHostApis];
     const sandboxCustomTools = sessionSandbox
       ? createSessionSandboxToolDefinitions({
           ownerSessionId: sessionSandbox.ownerSessionId,
