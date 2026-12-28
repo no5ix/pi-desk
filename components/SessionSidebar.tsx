@@ -2,7 +2,7 @@
 
 import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useState, useCallback, useRef, useSyncExternalStore, type ReactNode } from "react";
 import type { SessionInfo, SessionWorkspaceKind } from "@/lib/types";
-import { listSessionFamilies, sideChatTitle } from "@/lib/session-family";
+import { listSessionFamilies, sideChatTitle, type SessionFamily } from "@/lib/session-family";
 import { filterSessionsByQuery, normalizeSessionQuery } from "@/lib/session-title-search";
 import {
   buildSessionTree,
@@ -39,7 +39,7 @@ import { ProjectContextMenu, type WorktreeEntry } from "./ProjectContextMenu";
 import { getRecentProjects, PathLabel } from "./path-ui";
 import { APP_PREF_KEYS, getPref, getPrefJson, removePref, setPref, setPrefJson } from "@/lib/app-prefs";
 import { resolveRememberedCheckout } from "@/lib/new-session-worktree-memory";
-import { groupByProject } from "@/lib/project-group";
+import { groupByProject, type ProjectGroup } from "@/lib/project-group";
 import { getProjectDisplayName, getProjectDisplayNames } from "@/lib/project-display";
 import { notifyDesktop } from "@/lib/desktop-notify";
 import { revealItemInDirNative } from "@/lib/desktop-native";
@@ -1524,7 +1524,12 @@ function SessionSidebarBase({ selectedSessionId, onSelectSession, onNewSession, 
     [allSessions, sendLaterRows],
   );
   const trimmedSessionQuery = normalizeSessionQuery(sessionQuery);
-  const filteredSessions = filterSessionsByQuery(treeSessions, sessionQuery);
+  // The scan and every derivation below it are keyed on their real inputs, so a
+  // fold click — which changes only the fold set — recomputes nothing here.
+  const filteredSessions = useMemo(
+    () => filterSessionsByQuery(treeSessions, sessionQuery),
+    [treeSessions, sessionQuery],
+  );
   // The tree answers a title and a first prompt instantly. A phrase from the middle of a session
   // is invisible to it, so a query that leaves the tree with no rows settles into the prompt
   // search (`scope=prompts`, the calendar's cached prompt reader): the box's label promises
@@ -1546,13 +1551,19 @@ function SessionSidebarBase({ selectedSessionId, onSelectSession, onNewSession, 
     }, AUTO_CONTENT_SEARCH_DELAY_MS);
     return () => clearTimeout(timer);
   }, [sessionQuery, filteredSessions.length]);
-  const chatSessions = filteredSessions
-    .filter((session) => session.workspaceKind === "chat" || isChatCwd(session.cwd))
-    .sort((a, b) => b.modified.localeCompare(a.modified));
-  const projectSessions = filteredSessions.filter(
-    (session) => session.workspaceKind !== "chat" && !isChatCwd(session.cwd),
+  const chatSessions = useMemo(
+    () => filteredSessions
+      .filter((session) => session.workspaceKind === "chat" || isChatCwd(session.cwd))
+      .sort((a, b) => b.modified.localeCompare(a.modified)),
+    [filteredSessions, isChatCwd],
   );
-  const allChatFamilies = listSessionFamilies(chatSessions);
+  const projectSessions = useMemo(
+    () => filteredSessions.filter(
+      (session) => session.workspaceKind !== "chat" && !isChatCwd(session.cwd),
+    ),
+    [filteredSessions, isChatCwd],
+  );
+  const allChatFamilies = useMemo(() => listSessionFamilies(chatSessions), [chatSessions]);
   // The sidebar's live tier is a conversation with work in flight, and background tasks are that
   // work: the agent is idle between a task's start and the run its completion wakes, so the
   // server's running list alone read the conversation as finished and its row fell into the
@@ -1567,42 +1578,70 @@ function SessionSidebarBase({ selectedSessionId, onSelectSession, onNewSession, 
   // Pins first, then the running chats, then the chats holding a Send Later prompt, then the
   // chats with an unread answer, then recency. Archived chats
   // leave the list unless a search is looking for them.
-  const chatPreviewState = {
-    pinnedIds: pinnedChats,
-    unreadIds: unreadSessionIds,
-    runningIds: liveSessionIds,
-    sendLaterIds: sendLaterSessionIds,
-  };
+  const chatPreviewState = useMemo(
+    () => ({
+      pinnedIds: pinnedChats,
+      unreadIds: unreadSessionIds,
+      runningIds: liveSessionIds,
+      sendLaterIds: sendLaterSessionIds,
+    }),
+    [pinnedChats, unreadSessionIds, liveSessionIds, sendLaterSessionIds],
+  );
   const chatPreviewPredicates = chatFamilyPredicates(chatPreviewState);
-  const orderedChatFamilies = orderChatFamilies(allChatFamilies, chatPreviewState);
-  const chatFamilies = trimmedSessionQuery
-    ? orderedChatFamilies
-    : orderedChatFamilies.filter((family) => !archivedChats.has(family.root.id));
+  const orderedChatFamilies = useMemo(
+    () => orderChatFamilies(allChatFamilies, chatPreviewState),
+    [allChatFamilies, chatPreviewState],
+  );
+  const chatFamilies = useMemo(
+    () => (trimmedSessionQuery
+      ? orderedChatFamilies
+      : orderedChatFamilies.filter((family) => !archivedChats.has(family.root.id))),
+    [orderedChatFamilies, trimmedSessionQuery, archivedChats],
+  );
   const archivedChatFamilies = trimmedSessionQuery
     ? []
     : orderedChatFamilies.filter((family) => archivedChats.has(family.root.id));
-  const sessionFamilies = listSessionFamilies(projectSessions);
+  const sessionFamilies = useMemo(() => listSessionFamilies(projectSessions), [projectSessions]);
+  const sessionFamiliesById = useMemo(
+    () => new Map(sessionFamilies.map((family) => [family.root.id, family])),
+    [sessionFamilies],
+  );
   const sessionsById = useMemo(() => new Map(allSessions.map((session) => [session.id, session])), [allSessions]);
-  const allProjects = groupByProject(projectSessions, { runningIds: liveSessionIds, unreadIds: unreadSessionIds });
-  const activeProjects = pinnedFirst(
-    allProjects.filter((group) => !archivedProjectRoots.has(group.projectRoot)),
-    (group) => pinnedProjects.has(group.projectRoot),
+  const allProjects = useMemo(
+    () => groupByProject(projectSessions, { runningIds: liveSessionIds, unreadIds: unreadSessionIds }),
+    [projectSessions, liveSessionIds, unreadSessionIds],
+  );
+  const activeProjects = useMemo(
+    () => pinnedFirst(
+      allProjects.filter((group) => !archivedProjectRoots.has(group.projectRoot)),
+      (group) => pinnedProjects.has(group.projectRoot),
+    ),
+    [allProjects, archivedProjectRoots, pinnedProjects],
   );
   // The project list is rebuilt on every render (grouping, archiving, pinning
   // are plain derivations), so the roots go through a content-stable list:
   // the report to the shell below is keyed on this, and a fresh array each
   // render would report on every render of the shell.
   const activeProjectRoots = useStableList(activeProjects.map((group) => group.projectRoot));
-  const projectDisplayNames = getProjectDisplayNames(activeProjectRoots);
+  const projectDisplayNames = useMemo(() => getProjectDisplayNames(activeProjectRoots), [activeProjectRoots]);
   // A search looks inside the archive too, and unfolds it to show the matches.
-  const archivedProjects = allProjects.filter((group) => archivedProjectRoots.has(group.projectRoot));
+  const archivedProjects = useMemo(
+    () => allProjects.filter((group) => archivedProjectRoots.has(group.projectRoot)),
+    [allProjects, archivedProjectRoots],
+  );
   // The Archive header counts every archived project's unread sessions, so its
   // chip's click clears exactly that set.
-  const archivedUnreadIds = new Set<string>();
-  for (const group of archivedProjects) {
-    for (const id of group.unreadIds) archivedUnreadIds.add(id);
-  }
-  const archivedDisplayNames = getProjectDisplayNames(archivedProjects.map((group) => group.projectRoot));
+  const archivedUnreadIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const group of archivedProjects) {
+      for (const id of group.unreadIds) ids.add(id);
+    }
+    return ids;
+  }, [archivedProjects]);
+  const archivedDisplayNames = useMemo(
+    () => getProjectDisplayNames(archivedProjects.map((group) => group.projectRoot)),
+    [archivedProjects],
+  );
   const archiveShown = archiveExpanded || Boolean(trimmedSessionQuery);
   // The fold every consumer reads, derived from the roots the reader unfolded: a root
   // with no entry is folded. A content-stable roots list keeps this set, and the fold
@@ -1618,16 +1657,22 @@ function SessionSidebarBase({ selectedSessionId, onSelectSession, onNewSession, 
   const projectFold = useProjectFold(collapsedProjects);
   const canCollapseAllProjects = activeProjects.some((group) => !collapsedProjects.has(group.projectRoot));
   const canExpandAllProjects = activeProjects.some((group) => collapsedProjects.has(group.projectRoot));
-  const timelineFamilies = projectViewMode === "timeline"
-    ? sessionFamilies.filter((family) => (trimmedSessionQuery || !archivedSessions.has(family.root.id)) && (
-        !archivedProjectRoots.has(family.root.projectRoot ?? family.root.cwd)
-      )).sort((a, b) => b.root.modified.localeCompare(a.root.modified))
-    : [];
-  const timelineRootNodes = new Map<string, SessionTreeNode>();
-  for (const family of timelineFamilies) {
-    const [rootNode] = buildSessionTree([family.root, ...family.subagents]);
-    if (rootNode) timelineRootNodes.set(family.root.id, rootNode);
-  }
+  const timelineFamilies = useMemo(
+    () => (projectViewMode === "timeline"
+      ? sessionFamilies.filter((family) => (trimmedSessionQuery || !archivedSessions.has(family.root.id)) && (
+          !archivedProjectRoots.has(family.root.projectRoot ?? family.root.cwd)
+        )).sort((a, b) => b.root.modified.localeCompare(a.root.modified))
+      : []),
+    [projectViewMode, sessionFamilies, trimmedSessionQuery, archivedSessions, archivedProjectRoots],
+  );
+  const timelineRootNodes = useMemo(() => {
+    const nodes = new Map<string, SessionTreeNode>();
+    for (const family of timelineFamilies) {
+      const [rootNode] = buildSessionTree([family.root, ...family.subagents]);
+      if (rootNode) nodes.set(family.root.id, rootNode);
+    }
+    return nodes;
+  }, [timelineFamilies]);
   // The shell lists these roots in its project pickers. This fires when the
   // projects change, never on a render that changed nothing: keyed on the
   // rebuilt project list, every shell render reported the same roots again, the
@@ -1694,7 +1739,7 @@ function SessionSidebarBase({ selectedSessionId, onSelectSession, onNewSession, 
       <SessionFamilyItem
         sessionsById={sessionsById}
         node={node}
-        familySessions={[family.root, ...family.subagents]}
+        family={family}
         pinnedInk={pinnedChats.has(id)}
         selectedSessionId={selectedSessionId}
         runningSessionIds={runningSessionIds}
@@ -1716,311 +1761,89 @@ function SessionSidebarBase({ selectedSessionId, onSelectSession, onNewSession, 
     );
   };
 
-  const sessionArchiveActions = (id: string): SessionArchiveActions => ({
-    archived: archivedSessions.has(id),
-    onToggleArchive: () => setArchivedSessions((current) => toggleId(current, id)),
-    pinned: pinnedSessions.has(id),
-    onTogglePin: () => { void pins.toggleSessionPin(id); },
-  });
-
-  const renderProjectGroup = (group: ReturnType<typeof groupByProject>[number], archived = false) => {
-    // Archived projects open folded and unfold only for this visit.
-    const isCollapsed = !trimmedSessionQuery && (archived
-      ? !expandedArchivedProjects.has(group.projectRoot)
-      : collapsedProjects.has(group.projectRoot));
-    const isActive = group.projectRoot === projectRootFor(selectedCwd);
-    const fullGroupTree = buildSessionTree(group.sessions);
-    const archivedGroupTree = trimmedSessionQuery
-      ? []
-      : fullGroupTree.filter((node) => archivedSessions.has(node.session.id));
-    const unarchivedGroupTree = archivedGroupTree.length > 0
-      ? fullGroupTree.filter((node) => !archivedSessions.has(node.session.id))
-      : fullGroupTree;
-    // Pins first, then every running family, then every family holding a Send Later prompt, then
-    // every unread result, then the completed rows by recency (S2). Recency orders a tier's rows;
-    // it never moves a finished row above live work or above a prompt that has not fired yet.
-    const previewPredicates: PreviewPredicates<SessionTreeNode> = {
-      isPinned: (node) => pinnedSessions.has(node.session.id),
-      isUnread: (node) => treeHasUnreadSession(node, group.unreadIds),
-      isRunning: (node) => treeHasRunningSession(node, group.runningIds),
-      isSendLater: (node) => treeHasSendLaterSession(node, sendLaterSessionIds),
-    };
-    // The header's chips count the group's **rows**, answered by the same predicates that put
-    // those rows on top. Counting the group's raw session ids did not: a nested run is only
-    // reachable through its parent's row and an archived session has no row at all, so the
-    // project wore a "1 unread" chip while no row it points at was in the list (the phone's
-    // five-row window made that obvious). A chip's number is now a row the list shows,
-    // leading under the pins.
-    const runningCount = unarchivedGroupTree.filter((node) => treeHasRunningSession(node, group.runningIds)).length;
-    const unreadCount = unarchivedGroupTree.filter((node) => (
-      treeHasUnreadSession(node, group.unreadIds) && !treeHasRunningSession(node, group.runningIds)
-    )).length;
-    const groupTree = previewOrder(unarchivedGroupTree, previewPredicates);
-    const showingArchived = projectsShowingArchived.has(group.projectRoot);
-    const extraPages = projectSessionPages[group.projectRoot] ?? 0;
-    // The preview window never buries what the user cares about: every pinned row, every unread
-    // result and every running family stays visible, and the usual five rows of recency fill in
-    // below them.
-    const alwaysVisibleRoots = unarchivedGroupTree
-      .filter((node) => previewRowIsAlwaysVisible(node, previewPredicates))
-      .length;
-    const visibleSessionLimit = Math.max(MAX_VISIBLE_PROJECT_SESSIONS * (extraPages + 1), alwaysVisibleRoots);
-    let visibleGroupTree = trimmedSessionQuery
-      ? groupTree
-      : groupTree.slice(0, visibleSessionLimit);
-    // Keep the selected session reachable even when it is older than the
-    // collapsed preview window.
-    if (!trimmedSessionQuery && selectedSessionId) {
-      const selectedRoot = groupTree.find((node) => treeContainsSession(node, selectedSessionId));
-      if (selectedRoot && !visibleGroupTree.includes(selectedRoot)) {
-        // The rescue gives up a row of recency, never one of the rows the window always
-        // shows: dropping the window's last row removed the unread row from under the pins
-        // whenever the pins, unread and running rows filled the window, so the project's chip
-        // kept saying "1 unread" over a list with no unread row in it.
-        visibleGroupTree = appendRescuedRow(visibleGroupTree, selectedRoot, alwaysVisibleRoots);
-      }
+  // The fold handlers are stable: a fold click is one project's state, and a
+  // memoized section's props move only for the project that was clicked.
+  const toggleProjectFold = useCallback((root: string, archivedProject: boolean) => {
+    // A project row folds and unfolds, and nothing else. It never moves the
+    // selection: that switched the chat to a new-session composer in the project
+    // the reader only meant to open, and the archived branch already only unfolds.
+    // Opening a session there is a session row; a new session is the row's ＋.
+    if (archivedProject) {
+      setExpandedArchivedProjects((prev) => toggleId(prev, root));
+      return;
     }
-    const hiddenSessionCount = groupTree.length - visibleGroupTree.length;
-    const branchSubtitle = isActive && currentWt?.branch
-      ? currentWt.branch
-      : group.branches.length === 1
-        ? group.branches[0]
-        : group.branches.length > 1
-          ? `${group.branches[0]} +${group.branches.length - 1}`
-          : null;
-    const toggleCollapse = () => {
-      // A project row folds and unfolds, and nothing else. It never moves the
-      // selection: that switched the chat to a new-session composer in the project
-      // the reader only meant to open, and the archived branch already only unfolds.
-      // Opening a session there is a session row; a new session is the row's ＋.
-      if (archived) {
-        setExpandedArchivedProjects((prev) => toggleId(prev, group.projectRoot));
-        return;
-      }
-      setExpandedProjectFolds((prev) => toggleId(prev, group.projectRoot));
-      setProjectSessionPages((prev) => {
-        if (!(group.projectRoot in prev)) return prev;
-        const next = { ...prev };
-        delete next[group.projectRoot];
-        return next;
-      });
-    };
+    setExpandedProjectFolds((prev) => toggleId(prev, root));
+    setProjectSessionPages((prev) => {
+      if (!(root in prev)) return prev;
+      const next = { ...prev };
+      delete next[root];
+      return next;
+    });
+  }, []);
+  const requestMoreProjectSessions = useCallback((root: string) => {
+    setProjectSessionPages((prev) => ({
+      ...prev,
+      [root]: (prev[root] ?? 0) + 1,
+    }));
+  }, []);
+  const toggleProjectShowingArchived = useCallback((root: string) => {
+    setProjectsShowingArchived((current) => toggleId(current, root));
+  }, []);
+  const toggleSessionArchiveRow = useCallback((id: string) => {
+    setArchivedSessions((current) => toggleId(current, id));
+  }, []);
+  const toggleSessionPinRow = useCallback((id: string) => {
+    void pins.toggleSessionPin(id);
+  }, [pins]);
+  const handleRowSessionDeleted = useCallback((id: string) => {
+    onSessionDeleted?.(id);
+    loadSessions();
+  }, [onSessionDeleted, loadSessions]);
 
-    const isMenuOpen = projectMenu?.root === group.projectRoot;
-    const rowTitle = branchSubtitle ? `${group.projectRoot} · ${branchSubtitle}` : group.projectRoot;
-    const displayName = (archived ? archivedDisplayNames : projectDisplayNames).get(group.projectRoot) ?? group.displayName;
-
-    const pinned = !archived && pinnedProjects.has(group.projectRoot);
-    return (
-      <div key={group.projectRoot} className={`sidebar-project-tree-group${isCollapsed ? " is-collapsed" : ""}${isActive ? " is-active" : ""}${archived ? " is-archived" : ""}`}>
-        <div
-          className={`sidebar-project-tree-row${isMenuOpen ? " is-menu-open" : ""}${pinned ? " is-pinned" : ""}`}
-          onContextMenu={(e) => openProjectMenu(e, group.projectRoot, archived)}
-        >
-          <button
-            type="button"
-            className="sidebar-project-tree-row-main"
-            data-sidebar-tree-row
-            tabIndex={0}
-            role="treeitem"
-            aria-selected={isActive}
-            onClick={toggleCollapse}
-            aria-expanded={!isCollapsed}
-            aria-label={`${displayName}${pinned ? ` · ${t("sidebar.pinnedProject")}` : ""} · ${rowTitle}`}
-            onMouseEnter={(e) => scheduleProjectPathHint(e.currentTarget, group.projectRoot)}
-            onMouseLeave={hideProjectPathHint}
-            onClickCapture={hideProjectPathHint}
-            onKeyDown={(e) => handleSidebarTreeKeyDown(e, {
-              activate: toggleCollapse,
-              expand: () => {
-                if (isCollapsed) toggleCollapse();
-              },
-              collapse: () => {
-                if (!isCollapsed) toggleCollapse();
-              },
-            })}
-          >
-            <span className="sidebar-project-tree-folder" aria-hidden="true">
-              {/* Closed folder vs. folder with its flap lifted; the closed one
-                  carries a faint fill so the pair reads as shut / open. */}
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
-                {isCollapsed ? (
-                  <path
-                    d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"
-                    fill="currentColor"
-                    fillOpacity="0.1"
-                  />
-                ) : (
-                  <path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2" />
-                )}
-              </svg>
-            </span>
-            <span className="sidebar-project-tree-name">
-              {displayName}
-            </span>
-            {/* The header carries the group's numbers all the time: a folded project hides
-                its rows, and an open one keeps the running and unread counts readable in one
-                place. Each number is a **row** of this group — a pin, a result to read, live
-                work — answered by the preview predicates, so a chip never counts a session the
-                list cannot show (a run folded inside its parent, an archived row). */}
-            <span className="sidebar-project-tree-count" title={t("sidebar.sessionCount", { count: groupTree.length })}>
-              ({groupTree.length})
-            </span>
-          </button>
-          {/* The chips sit beside the fold button, never inside it: a button cannot
-              nest in a button, and the unread number is a control of its own — it
-              marks this project's unread conversations read. */}
-          <span className="sidebar-project-tree-meta">
-            {runningCount > 0 && (
-              <span className="sidebar-project-tree-chip is-running" title={t("sidebar.runningCount", { count: runningCount })}>
-                {runningCount}
-              </span>
-            )}
-            <SidebarUnreadChip
-              count={unreadCount}
-              label={t("sidebar.markAllRead", { count: unreadCount })}
-              onMarkRead={() => markUnreadRead(group.unreadIds)}
-            />
-          </span>
-          {/* A pinned project is marked by its own folder icon turning orange — no glyph
-              to click, no extra column to fit: the row is dense and its trailing edge is
-              the hover-only "＋"/"…". Unpinning lives in the "…" menu. */}
-          {/* Hover-only overlay at the row's trailing edge: it covers the tail of a
-              long name instead of reserving width the rest of the time. */}
-          <div className="sidebar-project-tree-row-actions" data-no-drag>
-            {/* No new session in an archived project until it is restored. */}
-            {!archived && (
-            <button
-              type="button"
-              className="sidebar-project-tree-action"
-              onClick={() => handleNewSession(group.projectRoot)}
-              title={t("sidebar.newSessionTitle", { path: group.projectRoot })}
-              aria-label={t("sidebar.newSessionTitle", { path: group.projectRoot })}
-            >
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
-                <line x1="12" y1="5" x2="12" y2="19" />
-                <line x1="5" y1="12" x2="19" y2="12" />
-              </svg>
-            </button>
-            )}
-              <button
-              type="button"
-              className="sidebar-project-tree-action sidebar-project-tree-more"
-              onClick={(e) => openProjectMenu(e, group.projectRoot, archived)}
-              title={t("sidebar.moreActions")}
-              aria-label={t("sidebar.moreActions")}
-                aria-haspopup="menu"
-              aria-expanded={isMenuOpen}
-            >
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                <circle cx="5" cy="12" r="1.6" />
-                <circle cx="12" cy="12" r="1.6" />
-                <circle cx="19" cy="12" r="1.6" />
-              </svg>
-            </button>
-          </div>
-        </div>
-        {!isCollapsed || projectFold.closing.has(group.projectRoot) ? (
-          <div
-            className="sidebar-project-tree-children"
-            data-fold={isCollapsed ? "closing" : "opening"}
-            // The fold's height is measured and animated here (lib/sidebar-fold-motion.ts):
-            // a height transition is what moves the projects below continuously, and the
-            // closing rows unmount when the height reaches zero, not on a timer.
-            ref={(element) => {
-              if (!element) return;
-              applySidebarFold(element, {
-                closed: isCollapsed,
-                animateOpen: projectFold.opening.has(group.projectRoot),
-                onSettled: () => projectFold.settle(group.projectRoot),
-              });
-            }}
-          >
-            {visibleGroupTree.map((node) => {
-              const nodeFamily = sessionFamilies.find(
-                (family) => family.root.id === node.session.id,
-              );
-              return (
-              <SessionFamilyItem
-                sessionsById={sessionsById}
-                key={node.session.id}
-                node={node}
-                onInsertMention={onInsertMention}
-                familySessions={nodeFamily ? [nodeFamily.root, ...nodeFamily.subagents] : undefined}
-                pinnedInk={pinnedSessions.has(node.session.id)}
-                selectedSessionId={selectedSessionId}
-                runningSessionIds={runningSessionIds}
-                unreadSessionIds={unreadSessionIds}
-                onSelectSession={handleSelectSessionFromList}
-                onRenamed={loadSessions}
-                archiveActions={sessionArchiveActions(node.session.id)}
-                onFork={forkSession}
-                onSessionDeleted={(id) => {
-                  onSessionDeleted?.(id);
-                  loadSessions();
-                }}
-              />
-              );
-            })}
-            {hiddenSessionCount > 0 && (
-              <button
-                type="button"
-                className="sidebar-project-tree-show-more"
-                onClick={() => setProjectSessionPages((prev) => ({
-                  ...prev,
-                  [group.projectRoot]: (prev[group.projectRoot] ?? 0) + 1,
-                }))}
-              >
-                {t("sidebar.showMoreSessions", {
-                  count: Math.min(MAX_VISIBLE_PROJECT_SESSIONS, hiddenSessionCount),
-                })}
-              </button>
-            )}
-            {archivedGroupTree.length > 0 && (
-              <button
-                type="button"
-                className="sidebar-project-tree-show-more sidebar-chats-archived-toggle"
-                aria-expanded={showingArchived}
-                onClick={() => setProjectsShowingArchived((current) => toggleId(current, group.projectRoot))}
-              >
-                {t(showingArchived ? "sidebar.hideArchivedChats" : "sidebar.showArchivedChats", {
-                  count: archivedGroupTree.length,
-                })}
-              </button>
-            )}
-            {showingArchived && archivedGroupTree
-              // The selected session is already listed above when it is archived.
-              .filter((node) => !visibleGroupTree.includes(node))
-              .map((node) => {
-                const nodeFamily = sessionFamilies.find((family) => family.root.id === node.session.id);
-                return (
-                  <div key={node.session.id} className="sidebar-chats-archived-row">
-                    <SessionFamilyItem
-                      sessionsById={sessionsById}
-                      node={node}
-                      onInsertMention={onInsertMention}
-                      familySessions={nodeFamily ? [nodeFamily.root, ...nodeFamily.subagents] : undefined}
-                      pinnedInk={pinnedSessions.has(node.session.id)}
-                      selectedSessionId={selectedSessionId}
-                      runningSessionIds={runningSessionIds}
-                      unreadSessionIds={unreadSessionIds}
-                      onSelectSession={handleSelectSessionFromList}
-                      onRenamed={loadSessions}
-                      archiveActions={sessionArchiveActions(node.session.id)}
-                      onFork={forkSession}
-                      onSessionDeleted={(id) => {
-                        onSessionDeleted?.(id);
-                        loadSessions();
-                      }}
-                    />
-                  </div>
-                );
-              })}
-          </div>
-        ) : null}
-      </div>
-    );
-  };
+  const renderProjectGroup = (group: ProjectGroup, archived = false) => (
+    <ProjectGroupSection
+      key={group.projectRoot}
+      group={group}
+      archived={archived}
+      isCollapsed={!trimmedSessionQuery && (archived
+        ? !expandedArchivedProjects.has(group.projectRoot)
+        : collapsedProjects.has(group.projectRoot))}
+      isFoldOpening={projectFold.opening.has(group.projectRoot)}
+      isFoldClosing={projectFold.closing.has(group.projectRoot)}
+      onFoldSettled={projectFold.settle}
+      trimmedSessionQuery={trimmedSessionQuery}
+      archivedSessions={archivedSessions}
+      pinnedSessions={pinnedSessions}
+      pinnedProjects={pinnedProjects}
+      sendLaterSessionIds={sendLaterSessionIds}
+      showingArchivedRoots={projectsShowingArchived}
+      extraPages={projectSessionPages[group.projectRoot] ?? 0}
+      selectedSessionId={selectedSessionId}
+      isActive={group.projectRoot === projectRootFor(selectedCwd)}
+      activeBranch={currentWt?.branch ?? null}
+      displayName={(archived ? archivedDisplayNames : projectDisplayNames).get(group.projectRoot) ?? group.displayName}
+      sessionFamiliesById={sessionFamiliesById}
+      sessionsById={sessionsById}
+      runningSessionIds={runningSessionIds}
+      unreadSessionIds={unreadSessionIds}
+      isMenuOpen={projectMenu?.root === group.projectRoot}
+      onToggleFold={toggleProjectFold}
+      onRequestMoreSessions={requestMoreProjectSessions}
+      onToggleShowingArchived={toggleProjectShowingArchived}
+      onOpenProjectMenu={openProjectMenu}
+      onNewSession={handleNewSession}
+      onSelectSession={handleSelectSessionFromList}
+      onRenamed={loadSessions}
+      onFork={forkSession}
+      onInsertMention={onInsertMention}
+      onRowSessionDeleted={handleRowSessionDeleted}
+      onMarkUnreadRead={markUnreadRead}
+      onToggleSessionArchive={toggleSessionArchiveRow}
+      onToggleSessionPin={toggleSessionPinRow}
+      onSchedulePathHint={scheduleProjectPathHint}
+      onHidePathHint={hideProjectPathHint}
+    />
+  );
 
   const renderTimeline = () => (
     <div className="sidebar-project-timeline">
@@ -2030,27 +1853,26 @@ function SessionSidebarBase({ selectedSessionId, onSelectSession, onNewSession, 
         const projectRoot = family.root.projectRoot ?? family.root.cwd;
         const projectName = projectDisplayNames.get(projectRoot)
           ?? getProjectDisplayName(projectRoot, activeProjectRoots);
-        const familySessions = [family.root, ...family.subagents];
         return (
           <SessionFamilyItem
             sessionsById={sessionsById}
             key={family.root.id}
             node={node}
             onInsertMention={onInsertMention}
-            familySessions={familySessions}
+            family={family}
             pinnedInk={pinnedSessions.has(family.root.id)}
             subtitle={projectName}
-            archiveActions={sessionArchiveActions(family.root.id)}
+            isSessionArchived={archivedSessions.has(family.root.id)}
+            isSessionPinned={pinnedSessions.has(family.root.id)}
+            onToggleSessionArchive={toggleSessionArchiveRow}
+            onToggleSessionPin={toggleSessionPinRow}
             onFork={forkSession}
             selectedSessionId={selectedSessionId}
             runningSessionIds={runningSessionIds}
             unreadSessionIds={unreadSessionIds}
             onSelectSession={handleSelectSessionFromList}
             onRenamed={loadSessions}
-            onSessionDeleted={(id) => {
-              onSessionDeleted?.(id);
-              loadSessions();
-            }}
+            onSessionDeleted={handleRowSessionDeleted}
           />
         );
       })}
@@ -2698,7 +2520,388 @@ function SessionSidebarBase({ selectedSessionId, onSelectSession, onNewSession, 
  */
 export const SessionSidebar = memo(SessionSidebarBase);
 
-function SessionFamilyItem({
+/**
+ * One project row and its session window.
+ *
+ * A fold click changes one group's state. The sidebar body rebuilds the project
+ * groups with stable identities (useMemo), so when one project folds the other
+ * sections see identical props and React skips them: a 955-session group's tree,
+ * preview order, chips and rows are not rebuilt when a neighbour folds, and the
+ * clicked group's own derivations are cached by input identity — reopening the
+ * same project reuses the tree it built. This is the Task Progress lesson (the
+ * composer band's inset riding a two-node layer, f0d63ab12): scope the work to
+ * what moved, keep prop identities honest, and the measured 240ms fold plays on
+ * frames instead of behind a blocked main thread.
+ */
+const ProjectGroupSection = memo(function ProjectGroupSection({
+  group,
+  archived,
+  isCollapsed,
+  isFoldOpening,
+  isFoldClosing,
+  onFoldSettled,
+  trimmedSessionQuery,
+  archivedSessions,
+  pinnedSessions,
+  pinnedProjects,
+  sendLaterSessionIds,
+  showingArchivedRoots,
+  extraPages,
+  selectedSessionId,
+  isActive,
+  activeBranch,
+  displayName,
+  sessionFamiliesById,
+  sessionsById,
+  runningSessionIds,
+  unreadSessionIds,
+  isMenuOpen,
+  onToggleFold,
+  onRequestMoreSessions,
+  onToggleShowingArchived,
+  onOpenProjectMenu,
+  onNewSession,
+  onSelectSession,
+  onRenamed,
+  onFork,
+  onInsertMention,
+  onRowSessionDeleted,
+  onMarkUnreadRead,
+  onToggleSessionArchive,
+  onToggleSessionPin,
+  onSchedulePathHint,
+  onHidePathHint,
+}: {
+  group: ProjectGroup;
+  archived: boolean;
+  isCollapsed: boolean;
+  isFoldOpening: boolean;
+  isFoldClosing: boolean;
+  onFoldSettled: (root: string) => void;
+  trimmedSessionQuery: string;
+  archivedSessions: ReadonlySet<string>;
+  pinnedSessions: ReadonlySet<string>;
+  pinnedProjects: ReadonlySet<string>;
+  sendLaterSessionIds: ReadonlySet<string>;
+  showingArchivedRoots: ReadonlySet<string>;
+  extraPages: number;
+  selectedSessionId: string | null;
+  isActive: boolean;
+  activeBranch: string | null;
+  displayName: string;
+  sessionFamiliesById: ReadonlyMap<string, SessionFamily>;
+  sessionsById: ReadonlyMap<string, SessionInfo>;
+  runningSessionIds: Set<string>;
+  unreadSessionIds: Set<string>;
+  isMenuOpen: boolean;
+  onToggleFold: (root: string, archived: boolean) => void;
+  onRequestMoreSessions: (root: string) => void;
+  onToggleShowingArchived: (root: string) => void;
+  onOpenProjectMenu: (e: React.MouseEvent<HTMLElement>, root: string, archived?: boolean) => void;
+  onNewSession: (cwd: string) => void;
+  onSelectSession: (session: SessionInfo, entryId?: string, blockIndex?: number) => void;
+  onRenamed: () => void;
+  onFork: (session: SessionInfo) => void;
+  onInsertMention?: (session: SessionInfo) => void;
+  onRowSessionDeleted: (id: string) => void;
+  onMarkUnreadRead: (ids: ReadonlySet<string>) => void;
+  onToggleSessionArchive: (id: string) => void;
+  onToggleSessionPin: (id: string) => void;
+  onSchedulePathHint: (target: HTMLElement, root: string) => void;
+  onHidePathHint: () => void;
+}) {
+  const { t } = useI18n();
+  // A fold click is ONE project's state. The tree, preview order and rows are
+  // useMemo'd so the 955-session group is not rebuilt when a neighbour folds,
+  // and reopening the same project reuses the tree it built. isCollapsed and
+  // the fold phase arrive as props; that derivation stays in the parent.
+  const fullGroupTree = useMemo(() => buildSessionTree(group.sessions), [group.sessions]);
+  const archivedGroupTree = useMemo(
+    () => (trimmedSessionQuery
+      ? []
+      : fullGroupTree.filter((node) => archivedSessions.has(node.session.id))),
+    [fullGroupTree, archivedSessions, trimmedSessionQuery],
+  );
+  const unarchivedGroupTree = useMemo(
+    () => (archivedGroupTree.length > 0
+      ? fullGroupTree.filter((node) => !archivedSessions.has(node.session.id))
+      : fullGroupTree),
+    [fullGroupTree, archivedGroupTree, archivedSessions],
+  );
+    // Pins first, then every running family, then every family holding a Send Later prompt, then
+    // every unread result, then the completed rows by recency (S2). Recency orders a tier's rows;
+    // it never moves a finished row above live work or above a prompt that has not fired yet.
+    const previewPredicates: PreviewPredicates<SessionTreeNode> = useMemo(() => ({
+      isPinned: (node) => pinnedSessions.has(node.session.id),
+      isUnread: (node) => treeHasUnreadSession(node, group.unreadIds),
+      isRunning: (node) => treeHasRunningSession(node, group.runningIds),
+      isSendLater: (node) => treeHasSendLaterSession(node, sendLaterSessionIds),
+    }), [pinnedSessions, sendLaterSessionIds, group.unreadIds, group.runningIds]);
+    // The header's chips count the group's **rows**, answered by the same predicates that put
+    // those rows on top. Counting the group's raw session ids did not: a nested run is only
+    // reachable through its parent's row and an archived session has no row at all, so the
+    // project wore a "1 unread" chip while no row it points at was in the list (the phone's
+    // five-row window made that obvious). A chip's number is now a row the list shows,
+    // leading under the pins.
+    const runningCount = useMemo(
+      () => unarchivedGroupTree.filter((node) => treeHasRunningSession(node, group.runningIds)).length,
+      [unarchivedGroupTree, group.runningIds],
+    );
+    const unreadCount = useMemo(
+      () => unarchivedGroupTree.filter((node) => (
+        treeHasUnreadSession(node, group.unreadIds) && !treeHasRunningSession(node, group.runningIds)
+      )).length,
+      [unarchivedGroupTree, group.unreadIds, group.runningIds],
+    );
+    const groupTree = useMemo(
+      () => previewOrder(unarchivedGroupTree, previewPredicates),
+      [unarchivedGroupTree, previewPredicates],
+    );
+    const showingArchived = showingArchivedRoots.has(group.projectRoot);
+    // The preview window never buries what the user cares about: every pinned row, every unread
+    // result and every running family stays visible, and the usual five rows of recency fill in
+    // below them.
+    const alwaysVisibleRoots = useMemo(
+      () => unarchivedGroupTree
+        .filter((node) => previewRowIsAlwaysVisible(node, previewPredicates))
+        .length,
+      [unarchivedGroupTree, previewPredicates],
+    );
+    const visibleSessionLimit = Math.max(MAX_VISIBLE_PROJECT_SESSIONS * (extraPages + 1), alwaysVisibleRoots);
+    // Keep the selected session reachable even when it is older than the
+    // collapsed preview window.
+    const visibleGroupTree = useMemo(() => {
+      const window = trimmedSessionQuery
+        ? groupTree
+        : groupTree.slice(0, visibleSessionLimit);
+      if (trimmedSessionQuery || !selectedSessionId) return window;
+      const selectedRoot = groupTree.find((node) => treeContainsSession(node, selectedSessionId));
+      if (selectedRoot && !window.includes(selectedRoot)) {
+        // The rescue gives up a row of recency, never one of the rows the window always
+        // shows: dropping the window's last row removed the unread row from under the pins
+        // whenever the pins, unread and running rows filled the window, so the project's chip
+        // kept saying "1 unread" over a list with no unread row in it.
+        return appendRescuedRow(window, selectedRoot, alwaysVisibleRoots);
+      }
+      return window;
+    }, [groupTree, trimmedSessionQuery, visibleSessionLimit, selectedSessionId, alwaysVisibleRoots]);
+    const hiddenSessionCount = groupTree.length - visibleGroupTree.length;
+    const branchSubtitle = isActive && activeBranch
+      ? activeBranch
+      : group.branches.length === 1
+        ? group.branches[0]
+        : group.branches.length > 1
+          ? `${group.branches[0]} +${group.branches.length - 1}`
+          : null;
+    const rowTitle = branchSubtitle ? `${group.projectRoot} · ${branchSubtitle}` : group.projectRoot;
+    const pinned = !archived && pinnedProjects.has(group.projectRoot);
+    return (
+      <div key={group.projectRoot} className={`sidebar-project-tree-group${isCollapsed ? " is-collapsed" : ""}${isActive ? " is-active" : ""}${archived ? " is-archived" : ""}`}>
+        <div
+          className={`sidebar-project-tree-row${isMenuOpen ? " is-menu-open" : ""}${pinned ? " is-pinned" : ""}`}
+          onContextMenu={(e) => onOpenProjectMenu(e, group.projectRoot, archived)}
+        >
+          <button
+            type="button"
+            className="sidebar-project-tree-row-main"
+            data-sidebar-tree-row
+            tabIndex={0}
+            role="treeitem"
+            aria-selected={isActive}
+            onClick={() => onToggleFold(group.projectRoot, archived)}
+            aria-expanded={!isCollapsed}
+            aria-label={`${displayName}${pinned ? ` · ${t("sidebar.pinnedProject")}` : ""} · ${rowTitle}`}
+            onMouseEnter={(e) => onSchedulePathHint(e.currentTarget, group.projectRoot)}
+            onMouseLeave={onHidePathHint}
+            onClickCapture={onHidePathHint}
+            onKeyDown={(e) => handleSidebarTreeKeyDown(e, {
+              activate: () => onToggleFold(group.projectRoot, archived),
+              expand: () => {
+                if (isCollapsed) onToggleFold(group.projectRoot, archived);
+              },
+              collapse: () => {
+                if (!isCollapsed) onToggleFold(group.projectRoot, archived);
+              },
+            })}
+          >
+            <span className="sidebar-project-tree-folder" aria-hidden="true">
+              {/* Closed folder vs. folder with its flap lifted; the closed one
+                  carries a faint fill so the pair reads as shut / open. */}
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+                {isCollapsed ? (
+                  <path
+                    d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"
+                    fill="currentColor"
+                    fillOpacity="0.1"
+                  />
+                ) : (
+                  <path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2" />
+                )}
+              </svg>
+            </span>
+            <span className="sidebar-project-tree-name">
+              {displayName}
+            </span>
+            {/* The header carries the group's numbers all the time: a folded project hides
+                its rows, and an open one keeps the running and unread counts readable in one
+                place. Each number is a **row** of this group — a pin, a result to read, live
+                work — answered by the preview predicates, so a chip never counts a session the
+                list cannot show (a run folded inside its parent, an archived row). */}
+            <span className="sidebar-project-tree-count" title={t("sidebar.sessionCount", { count: groupTree.length })}>
+              ({groupTree.length})
+            </span>
+          </button>
+          {/* The chips sit beside the fold button, never inside it: a button cannot
+              nest in a button, and the unread number is a control of its own — it
+              marks this project's unread conversations read. */}
+          <span className="sidebar-project-tree-meta">
+            {runningCount > 0 && (
+              <span className="sidebar-project-tree-chip is-running" title={t("sidebar.runningCount", { count: runningCount })}>
+                {runningCount}
+              </span>
+            )}
+            <SidebarUnreadChip
+              count={unreadCount}
+              label={t("sidebar.markAllRead", { count: unreadCount })}
+              onMarkRead={() => onMarkUnreadRead(group.unreadIds)}
+            />
+          </span>
+          {/* A pinned project is marked by its own folder icon turning orange — no glyph
+              to click, no extra column to fit: the row is dense and its trailing edge is
+              the hover-only "＋"/"…". Unpinning lives in the "…" menu. */}
+          {/* Hover-only overlay at the row's trailing edge: it covers the tail of a
+              long name instead of reserving width the rest of the time. */}
+          <div className="sidebar-project-tree-row-actions" data-no-drag>
+            {/* No new session in an archived project until it is restored. */}
+            {!archived && (
+            <button
+              type="button"
+              className="sidebar-project-tree-action"
+              onClick={() => onNewSession(group.projectRoot)}
+              title={t("sidebar.newSessionTitle", { path: group.projectRoot })}
+              aria-label={t("sidebar.newSessionTitle", { path: group.projectRoot })}
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                <line x1="12" y1="5" x2="12" y2="19" />
+                <line x1="5" y1="12" x2="19" y2="12" />
+              </svg>
+            </button>
+            )}
+              <button
+              type="button"
+              className="sidebar-project-tree-action sidebar-project-tree-more"
+              onClick={(e) => onOpenProjectMenu(e, group.projectRoot, archived)}
+              title={t("sidebar.moreActions")}
+              aria-label={t("sidebar.moreActions")}
+                aria-haspopup="menu"
+              aria-expanded={isMenuOpen}
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <circle cx="5" cy="12" r="1.6" />
+                <circle cx="12" cy="12" r="1.6" />
+                <circle cx="19" cy="12" r="1.6" />
+              </svg>
+            </button>
+          </div>
+        </div>
+        {!isCollapsed || isFoldClosing ? (
+          <div
+            className="sidebar-project-tree-children"
+            data-fold={isCollapsed ? "closing" : "opening"}
+            // The fold's height is measured and animated here (lib/sidebar-fold-motion.ts):
+            // a height transition is what moves the projects below continuously, and the
+            // closing rows unmount when the height reaches zero, not on a timer.
+            ref={(element) => {
+              if (!element) return;
+              applySidebarFold(element, {
+                closed: isCollapsed,
+                animateOpen: isFoldOpening,
+                onSettled: () => onFoldSettled(group.projectRoot),
+              });
+            }}
+          >
+            {visibleGroupTree.map((node) => {
+              const nodeFamily = sessionFamiliesById.get(node.session.id);
+              return (
+              <SessionFamilyItem
+                sessionsById={sessionsById}
+                key={node.session.id}
+                node={node}
+                onInsertMention={onInsertMention}
+                family={nodeFamily}
+                pinnedInk={pinnedSessions.has(node.session.id)}
+                selectedSessionId={selectedSessionId}
+                runningSessionIds={runningSessionIds}
+                unreadSessionIds={unreadSessionIds}
+                onSelectSession={onSelectSession}
+                onRenamed={onRenamed}
+                isSessionArchived={archivedSessions.has(node.session.id)}
+                isSessionPinned={pinnedSessions.has(node.session.id)}
+                onToggleSessionArchive={onToggleSessionArchive}
+                onToggleSessionPin={onToggleSessionPin}
+                onFork={onFork}
+                onSessionDeleted={onRowSessionDeleted}
+              />
+              );
+            })}
+            {hiddenSessionCount > 0 && (
+              <button
+                type="button"
+                className="sidebar-project-tree-show-more"
+                onClick={() => onRequestMoreSessions(group.projectRoot)}
+              >
+                {t("sidebar.showMoreSessions", {
+                  count: Math.min(MAX_VISIBLE_PROJECT_SESSIONS, hiddenSessionCount),
+                })}
+              </button>
+            )}
+            {archivedGroupTree.length > 0 && (
+              <button
+                type="button"
+                className="sidebar-project-tree-show-more sidebar-chats-archived-toggle"
+                aria-expanded={showingArchived}
+                onClick={() => onToggleShowingArchived(group.projectRoot)}
+              >
+                {t(showingArchived ? "sidebar.hideArchivedChats" : "sidebar.showArchivedChats", {
+                  count: archivedGroupTree.length,
+                })}
+              </button>
+            )}
+            {showingArchived && archivedGroupTree
+              // The selected session is already listed above when it is archived.
+              .filter((node) => !visibleGroupTree.includes(node))
+              .map((node) => {
+                const nodeFamily = sessionFamiliesById.get(node.session.id);
+                return (
+                  <div key={node.session.id} className="sidebar-chats-archived-row">
+                    <SessionFamilyItem
+                      sessionsById={sessionsById}
+                      node={node}
+                      onInsertMention={onInsertMention}
+                      family={nodeFamily}
+                      pinnedInk={pinnedSessions.has(node.session.id)}
+                      selectedSessionId={selectedSessionId}
+                      runningSessionIds={runningSessionIds}
+                      unreadSessionIds={unreadSessionIds}
+                      onSelectSession={onSelectSession}
+                      onRenamed={onRenamed}
+                      isSessionArchived={archivedSessions.has(node.session.id)}
+                      isSessionPinned={pinnedSessions.has(node.session.id)}
+                      onToggleSessionArchive={onToggleSessionArchive}
+                      onToggleSessionPin={onToggleSessionPin}
+                      onFork={onFork}
+                      onSessionDeleted={onRowSessionDeleted}
+                    />
+                  </div>
+                );
+              })}
+          </div>
+        ) : null}
+      </div>
+    );
+});
+
+const SessionFamilyItem = memo(function SessionFamilyItem({
   node,
   depth = 0,
   marginDepth,
@@ -2711,16 +2914,21 @@ function SessionFamilyItem({
   onContinueInProject,
   onInsertMention,
   chatActions,
-  archiveActions,
+  family,
+  isSessionArchived,
+  isSessionPinned,
+  onToggleSessionArchive,
+  onToggleSessionPin,
   onFork,
-  familySessions,
   sideFamily,
   subtitle,
   sessionsById,
   pinnedInk = false,
 }: {
   node: SessionTreeNode;
-  familySessions?: SessionInfo[];
+  /** The row's family (root + its runs), taken by id from the sidebar's memoized
+   *  family map: identity-stable, so the row's memo can trust it. */
+  family?: SessionFamily;
   /** The family's root is pinned. A subagent run or a side chat is its parent's
    *  work, not a row of its own, so every row under a pinned parent wears the
    *  parent's pinned ink; under an unpinned parent they step back a step further
@@ -2748,14 +2956,42 @@ function SessionFamilyItem({
   onInsertMention?: (session: SessionInfo) => void;
   /** Chats only: pin and archive, which the row menu offers beside the other actions. */
   chatActions?: ChatRowActions;
-  /** Project sessions: archive or restore this session (#200). */
-  archiveActions?: SessionArchiveActions;
+  /** Project sessions: this row's archive/pin primitives (#200). They ride as
+   *  primitives and stable handlers; the SessionArchiveActions object SessionItem
+   *  takes is built inside this row, so the memo is not defeated by a fresh
+   *  object prop on every sidebar render. */
+  isSessionArchived?: boolean;
+  isSessionPinned?: boolean;
+  onToggleSessionArchive?: (id: string) => void;
+  onToggleSessionPin?: (id: string) => void;
   /** Project sessions: copy the current branch into a new session (S4). */
   onFork?: (session: SessionInfo) => void;
   /** Cross-project context, shown by the chronological sidebar view. */
   subtitle?: string;
 }) {
   const { t } = useI18n();
+  // The family and the archive/pin state ride as stable values: the row's memo
+  // skips every sidebar render where this row's inputs did not move, and the objects
+  // SessionItem is handed are built here, once per real change (the Task Progress
+  // memo lesson: a fresh prop object per render re-rendered the card's whole
+  // subtree with every streamed token).
+  const familySessions = useMemo(
+    () => (family ? [family.root, ...family.subagents] : undefined),
+    [family],
+  );
+  const archiveActions = useMemo<SessionArchiveActions | undefined>(
+    () => (onToggleSessionArchive
+      ? {
+          archived: Boolean(isSessionArchived),
+          onToggleArchive: () => onToggleSessionArchive(node.session.id),
+          pinned: Boolean(isSessionPinned),
+          onTogglePin: () => {
+            if (onToggleSessionPin) onToggleSessionPin(node.session.id);
+          },
+        }
+      : undefined),
+    [isSessionArchived, isSessionPinned, node.session.id, onToggleSessionArchive, onToggleSessionPin],
+  );
   // Every session collapsed under this row — the subagent runs it delegated, the side chats
   // forked off it, the supervisor's evaluator judging it — starts folded; the rows the user
   // unfolds are remembered (#237). Folded, the row still carries their running and selected
@@ -2849,6 +3085,10 @@ function SessionFamilyItem({
               selectedSessionId={selectedSessionId}
               runningSessionIds={runningSessionIds}
               unreadSessionIds={unreadSessionIds}
+              isSessionArchived={isSessionArchived}
+              isSessionPinned={isSessionPinned}
+              onToggleSessionArchive={onToggleSessionArchive}
+              onToggleSessionPin={onToggleSessionPin}
               onSelectSession={onSelectSession}
               onRenamed={onRenamed}
               onSessionDeleted={onSessionDeleted}
@@ -2862,7 +3102,7 @@ function SessionFamilyItem({
       )}
     </div>
   );
-}
+});
 
 function RunningSessionIndicator() {
   const { t } = useI18n();

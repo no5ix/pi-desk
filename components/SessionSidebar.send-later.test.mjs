@@ -126,7 +126,7 @@ test("the waiting conversation is a tier of the sidebar's order, under live work
   assert.match(source, /isSendLater: \(node\) => treeHasSendLaterSession\(node, sendLaterSessionIds\),/);
   assert.match(
     source,
-    /const chatPreviewState = \{\s*pinnedIds: pinnedChats,\s*unreadIds: unreadSessionIds,\s*runningIds: liveSessionIds,\s*sendLaterIds: sendLaterSessionIds,\s*\};/,
+    /const chatPreviewState = useMemo\(\s*\(\) => \(\{\s*pinnedIds: pinnedChats,\s*unreadIds: unreadSessionIds,\s*runningIds: liveSessionIds,\s*sendLaterIds: sendLaterSessionIds,\s*\}\),/,
     "the chats list tiers by the same rule as a project group",
   );
   // The tier is one rule in lib/chat-groups.ts: running, then send later, then unread, then plain.
