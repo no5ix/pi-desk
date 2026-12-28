@@ -7253,10 +7253,10 @@ export async function startRpcSession(
       current?: { resourceLoader: { getSkills(): { skills: { filePath: string; baseDir: string }[] } } };
     } = {};
     const settingsManager = SettingsManager.create(sessionCwd, agentDir);
-    // Third-party extension code is never imported in the shared runtime. Resolve
-    // entry paths as data, then load and execute them only inside this session's
-    // Seatbelt executor. When the general Permissions switch is off, the plugin
-    // executor still gets its own strict profile with no extra writable roots.
+    // Resolve third-party extension entry paths as data without importing them.
+    // The per-plugin feature gate controls the split: while disabled, all enabled
+    // paths load in the runtime; when enabled, sandboxed paths load only inside
+    // this session's Seatbelt executor with its own strict profile.
     const pluginExtensionPlan = chatOnly
       ? { sandboxedPaths: [], sandboxedRoots: [], sandboxedSources: [], unsandboxedPaths: [] }
       : await resolveSessionPluginExtensionPaths(sessionCwd, agentDir, settingsManager);
