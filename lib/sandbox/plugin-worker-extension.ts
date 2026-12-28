@@ -136,10 +136,10 @@ async function handleWorkerHostRequest(frame: any, ctx?: any, pi?: ExtensionAPI,
   if (frame.method === "runtime.api.call") {
     if (!pi) throw new Error("runtime API call has no parent runtime");
     const activeTools = loadSafe(() => pi.getActiveTools(), []);
-    if (!activeTools.includes("run_in_host")) {
+    if (!activeTools.includes("run_unsandboxed")) {
       throw new Error("the parent unsandboxed API gateway is not active for this session");
     }
-    const gateway = loadSafe(() => pi.getAllTools().find((tool) => tool.name === "run_in_host"), undefined);
+    const gateway = loadSafe(() => pi.getAllTools().find((tool) => tool.name === "run_unsandboxed"), undefined);
     if (!gateway || typeof gateway.execute !== "function") {
       throw new Error("the parent unsandboxed API gateway is not registered");
     }
@@ -466,8 +466,8 @@ export function createPluginWorkerProxyExtension(options: {
     const workerToolNames = new Set<string>();
     const registerWorkerTool = (tool: ExtensionWorkerToolInfo) => {
       if (!tool || typeof tool.name !== "string") return;
-      if (tool.name === "run_in_host") {
-        throw new Error("sandboxed plugin tool name 'run_in_host' is reserved by Pi Desk");
+      if (tool.name === "run_unsandboxed") {
+        throw new Error("sandboxed plugin tool name 'run_unsandboxed' is reserved by Pi Desk");
       }
       if (workerToolNames.has(tool.name)) return;
       // The SDK allows extension tools to replace built-ins; pi-fff relies on this for read/grep.
@@ -482,7 +482,7 @@ export function createPluginWorkerProxyExtension(options: {
         : workerSourceInfo;
       const workerProxyDefinition = {
         // Explicitly tag this parent-side proxy: it executes in the session worker,
-        // never in the unsandboxed runtime registry exposed by run_in_host.
+        // never in the unsandboxed runtime registry exposed by run_unsandboxed.
         __piDeskExecutionLocation: "session-worker",
         name: tool.name, label: tool.label, description: tool.description,
         parameters: rehydrateSchema(tool.parameters) as any,
