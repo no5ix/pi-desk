@@ -39,10 +39,7 @@ export function createContextModeHostApiDefinition(options: {
         sessionId: options.ownerSessionId,
         request,
         signal,
-        workspaceRoots: [...new Set([
-          canonicalPath(options.cwd),
-          ...registry.getSessionWritableRoots(options.ownerSessionId),
-        ])],
+        workspaceRoot: canonicalPath(options.cwd),
         ...(options.requestSentinelApproval
           ? { requestSentinelApproval: options.requestSentinelApproval }
           : {}),
