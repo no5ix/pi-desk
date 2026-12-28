@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
 import type {
@@ -20,11 +21,13 @@ export type UnsandboxedApiRegistry = {
   unregisterOwner(owner: string): void;
   /** Snapshot the APIs currently registered in this session. */
   snapshot(): ToolDefinition[];
+  /** Opaque in-memory credential for trusted worker-to-parent API result delivery. */
+  getBridgeToken(): string;
   /** Release all registrations when the owning AgentSession shuts down. */
   dispose(): void;
 };
 
-export function createUnsandboxedApiRegistry(): UnsandboxedApiRegistry {
+export function createUnsandboxedApiRegistry(bridgeToken = randomUUID()): UnsandboxedApiRegistry {
   const owners = new Map<string, Map<string, ToolDefinition>>();
   let disposed = false;
   return {
@@ -55,6 +58,9 @@ export function createUnsandboxedApiRegistry(): UnsandboxedApiRegistry {
     },
     snapshot() {
       return [...owners.values()].flatMap((entries) => [...entries.values()]);
+    },
+    getBridgeToken() {
+      return bridgeToken;
     },
     dispose() {
       disposed = true;
@@ -127,6 +133,7 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
           // the model-facing text envelope. This remains schema-validated and is
           // not needed for ordinary agent calls.
           includeRawResults: Type.Optional(Type.Boolean()),
+          bridgeToken: Type.Optional(Type.String()),
         }, { additionalProperties: false }) as any,
         execute: async (
           toolCallId: string,
@@ -312,7 +319,7 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
                 ? { structuredContent: nested.structuredContent }
                 : {}),
               ...(nested && nested.details !== undefined ? { details: nested.details } : {}),
-              ...(rawArgs.includeRawResults === true && result !== undefined ? { result } : {}),
+              ...(rawArgs.includeRawResults === true && rawArgs.bridgeToken === state.getBridgeToken() && result !== undefined ? { result } : {}),
               ...(error ? { error } : {}),
               ...(isError ? { isError: true } : {}),
             };
