@@ -6657,6 +6657,8 @@ async function runSupervisorEvaluator(
     const test = getSupervisorTestSettingsSync();
     const evaluatorName = `${EVALUATOR_ROW_TITLE_PREFIX}${evaluatorTriggerLabel(trigger.kind)}${evaluatorTitleTestSuffix(test.mode)}`;
     const fork = createEvaluatorSessionBranch(workerSessionFile, workerLeafId, workerSessionId, evaluatorName);
+    cacheSessionPath(fork.sessionId, fork.path);
+    invalidateSessionListCache();
 
     // No evaluator options are passed: this is an ordinary Pi session opened from the exact
     // branch copy, with the same model/configuration/tool initialization as any normal fork.
