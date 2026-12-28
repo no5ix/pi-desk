@@ -239,9 +239,8 @@ export function withUnsandboxedApiRegistryBridge(
                     registered.set(definition.name, {
                       ...definition,
                       __piDeskApiSource: "runtime-plugin",
-                      // A session worker must not inherit host execution merely
-                      // because the API belongs to the same plugin. Worker access
-                      // requires an explicit per-definition capability marker.
+                      // Host copies are gateway-only. The session worker's own
+                      // proxy is the only public execution path for this plugin tool.
                       __piDeskOwnerPath: extensionPath,
                     } as ToolDefinition);
                     disposeOwner();
@@ -403,10 +402,9 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
             : new Set<string>();
           for (const api of registeredApis) {
             if (!api || typeof api.name !== "string" || typeof api.execute !== "function") continue;
-            // Worker-to-runtime calls carry the private result-bridge credential.
-            // They may call sibling tools owned by their own plugin even when those
-            // tools are not independently active; model-originated gateway calls
-            // remain constrained by the active-tool allowlist.
+            // Worker-to-runtime calls carry a private result-bridge credential.
+            // They are restricted to trusted internal APIs below; public plugin
+            // tools always execute through their session-worker proxy.
             if (!isWorkerBridgeCall
               && (api as any).__piDeskRequiresActiveTool === true
               && activeNames && !activeNames.has(api.name)) continue;
