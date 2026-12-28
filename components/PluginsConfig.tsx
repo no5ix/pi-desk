@@ -52,6 +52,7 @@ import type { Translate } from "@/lib/i18n/types";
 import { readJsonOrThrow } from "@/lib/fetch-json";
 import { PluginDiscovery } from "./PluginDiscovery";
 import { errorMessage } from "@/lib/errors";
+import { PLUGIN_SANDBOX_SETTINGS_ENABLED } from "@/lib/plugin-sandbox-settings";
 
 type PluginScope = PluginPackageInfo["scope"];
 type PluginAction = "install" | "remove" | "update" | "disable" | "enable";
@@ -445,12 +446,14 @@ function PackageDetail({
               onChange={() => onAction(pkg.disabled ? "enable" : "disable", pkg)}
               label={pkg.disabled ? t("i18n.enablePackage") : t("i18n.disablePackage")}
             />
-            <ConfigSwitch
-              checked={pkg.sandboxed}
-              loading={busy || reloadBusy}
-              onChange={(checked) => onSandboxedChange(pkg, checked)}
-              label="Sandboxed"
-            />
+            {PLUGIN_SANDBOX_SETTINGS_ENABLED && (
+              <ConfigSwitch
+                checked={pkg.sandboxed}
+                loading={busy || reloadBusy}
+                onChange={(checked) => onSandboxedChange(pkg, checked)}
+                label="Sandboxed"
+              />
+            )}
           </ConfigDetailActions>
         </ConfigDetailHeader>
         {!sessionId && (
@@ -459,9 +462,11 @@ function PackageDetail({
           </div>
         )}
       </div>
-      <div className="config-detail-heading-note">
-        When enabled, extension code runs inside the session's Seatbelt executor. Filesystem and child-process access are restricted, but network access is not blocked. Tools, commands, shortcuts, lifecycle hooks, basic UI prompts, status/messages, text widgets, and compatible autocomplete providers are bridged. Provider/MCP registrations and arbitrary custom TUI components are not. The worker also uses a scratch HOME and does not inherit user environment variables or the real PI_CODING_AGENT_DIR; plugins that need those settings or browser-cookie access may need Sandboxed turned off. Restart the session after changing this setting.
-      </div>
+      {PLUGIN_SANDBOX_SETTINGS_ENABLED && (
+        <div className="config-detail-heading-note">
+          When enabled, extension code runs inside the session's Seatbelt executor. Filesystem and child-process access are restricted, but network access is not blocked. Tools, commands, shortcuts, lifecycle hooks, basic UI prompts, status/messages, text widgets, and compatible autocomplete providers are bridged. Provider/MCP registrations and arbitrary custom TUI components are not. The worker also uses a scratch HOME and does not inherit user environment variables or the real PI_CODING_AGENT_DIR; plugins that need those settings or browser-cookie access may need Sandboxed turned off. Restart the session after changing this setting.
+        </div>
+      )}
 
       <ConfigDetailGrid>
         {description && (
@@ -556,20 +561,24 @@ function StandaloneExtensionDetail({ extension, busy, actionError, actionMessage
           <ConfigScopeTag scope={extension.scope}>{scopeLabel(extension.scope, t)}</ConfigScopeTag>
           <ConfigDetailTitle>{extension.name}</ConfigDetailTitle>
         </ConfigDetailHeaderInfo>
-        <ConfigDetailActions>
-          <ConfigSwitch
-            checked={extension.sandboxed}
-            loading={busy}
-            onChange={(checked) => onSandboxedChange(extension, checked)}
-            label="Sandboxed"
-          />
-        </ConfigDetailActions>
+        {PLUGIN_SANDBOX_SETTINGS_ENABLED && (
+          <ConfigDetailActions>
+            <ConfigSwitch
+              checked={extension.sandboxed}
+              loading={busy}
+              onChange={(checked) => onSandboxedChange(extension, checked)}
+              label="Sandboxed"
+            />
+          </ConfigDetailActions>
+        )}
       </ConfigDetailHeader>
       {actionMessage && <div role="status" className="config-detail-heading-note">{actionMessage}</div>}
       {actionError && <div role="alert" className="config-detail-heading-note" style={{ color: "var(--danger)" }}>{actionError}</div>}
-      <div className="config-detail-heading-note">
-        When enabled, extension code runs inside the session's Seatbelt worker. Filesystem and child-process access are restricted; network access is not blocked. Restart the session after changing this setting.
-      </div>
+      {PLUGIN_SANDBOX_SETTINGS_ENABLED && (
+        <div className="config-detail-heading-note">
+          When enabled, extension code runs inside the session's Seatbelt worker. Filesystem and child-process access are restricted; network access is not blocked. Restart the session after changing this setting.
+        </div>
+      )}
       <ConfigDetailGrid>
         <ConfigDetailGridRow
           label={t("i18n.status")}
