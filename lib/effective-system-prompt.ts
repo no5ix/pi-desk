@@ -128,12 +128,19 @@ export function readEffectiveSystemPromptSnapshot(sessionId: string): string | n
 
 /** Recover the last system message from a persisted Pi branch without rebuilding project context. */
 export function extractSystemPromptFromEntries(entries: readonly unknown[]): string | null {
-  const messages = entries.flatMap((entry) => {
-    const candidate = entry as { type?: unknown; message?: unknown };
-    return candidate?.type === "message" && typeof candidate.message === "object" && candidate.message !== null
-      ? [candidate.message]
-      : [];
-  });
-  const prompt = getCurrentSystemPrompt(messages as never);
-  return prompt.trim() ? prompt : null;
+  try {
+    const messages = entries.flatMap((entry) => {
+      const candidate = entry as { type?: unknown; message?: unknown } | null;
+      return candidate?.type === "message" && typeof candidate.message === "object" && candidate.message !== null
+        ? [candidate.message]
+        : [];
+    });
+    const prompt = getCurrentSystemPrompt(messages as never);
+    return typeof prompt === "string" && prompt.trim() ? prompt : null;
+  } catch {
+    // Historical transcripts can contain legacy or partially-written system entries.
+    // Prompt recovery is best-effort: a malformed entry must not prevent a branch or
+    // evaluator from opening with the SDK's normal prompt.
+    return null;
+  }
 }
