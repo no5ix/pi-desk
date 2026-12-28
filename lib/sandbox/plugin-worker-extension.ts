@@ -436,6 +436,9 @@ export function createPluginWorkerProxyExtension(options: {
         ? { ...workerSourceInfo, ...configuredSourceInfo, path: workerSourcePath }
         : workerSourceInfo;
       pi.registerTool({
+        // Explicitly tag this parent-side proxy: it executes in the session worker,
+        // never in the unsandboxed runtime registry exposed by run_unsandboxed.
+        __piDeskExecutionLocation: "session-worker",
         name: tool.name, label: tool.label, description: tool.description,
         parameters: rehydrateSchema(tool.parameters) as any,
         ...(sourceInfo ? { sourceInfo } : {}),
