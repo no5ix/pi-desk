@@ -18,6 +18,7 @@ import { pathToFileURL } from "node:url";
 import type { Extension, ExtensionAPI, InlineExtension, LoadExtensionsResult } from "@earendil-works/pi-coding-agent";
 import { sandboxTaskChildSpawn, stripRuntimeCoordinates } from "../sandbox/launch.mjs";
 import { getSessionExecutorRegistry } from "../sandbox/session-executor-registry.mjs";
+import { registerUnsandboxedApiOwner } from "../sandbox/unsandboxed-api";
 
 export const BACKGROUND_TASKS_PACKAGE_NAME = "pi-background-tasks";
 /** The manifest entry that registers the task registry, the tools, the dock and the host interface. */
@@ -301,10 +302,31 @@ export function createPreflightedBackgroundTasksExtension(
         const capability = await resolveSessionTaskSpawnCapability(ownerSessionId);
         return sandboxTaskChildSpawn(command, args, { ...spawnOptions, sessionCapability: capability });
       };
-      await loaded.default(pi, {
+      // Background-task tools are APIs owned by this extension, not standalone
+      // model tools. Capture its registrations and publish them atomically to the
+      // session API registry; the model reaches them only through run_in_host.
+      // All other ExtensionAPI methods retain their original receiver.
+      const definitions: any[] = [];
+      const scopedPi = new Proxy(pi as any, {
+        get(target, property, receiver) {
+          if (property === "registerTool") {
+            return (definition: any) => {
+              if (!definition || typeof definition.name !== "string"
+                || typeof definition.execute !== "function" || !definition.parameters) {
+                throw new Error("background-task API registration requires a name, schema, and execute handler");
+              }
+              definitions.push(definition);
+            };
+          }
+          const value = Reflect.get(target, property, receiver);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      }) as ExtensionAPI;
+      await loaded.default(scopedPi, {
         spawn,
         beforeSpawn: async (command, cwd, signal, env) => beforeSpawn(command, cwd, signal, env),
       });
+      registerUnsandboxedApiOwner(pi, "pi-background-tasks", definitions);
     },
   };
 }
