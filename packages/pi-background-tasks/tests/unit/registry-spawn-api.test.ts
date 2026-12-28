@@ -51,3 +51,36 @@ test('delegate child passes the original command to the generic spawn adapter', 
     await rm(workspace, { recursive: true, force: true });
   }
 });
+
+test('ordinary background tasks pass the unwrapped command to the generic spawn adapter', async () => {
+  const runtimeRoot = await mkdtemp(join(tmpdir(), 'pi-bg-run-spawn-api-'));
+  const workspace = await mkdtemp(join(tmpdir(), 'pi-bg-run-workspace-'));
+  let spawnRequest: { command: string; args: string[]; options: Record<string, unknown> } | undefined;
+  const registry = new BackgroundTaskRegistry({
+    runtimeDirRoot: runtimeRoot,
+    sendCompletionNotification: () => {},
+    spawn: (async (command: string, args: string[], options: Record<string, unknown>) => {
+      spawnRequest = { command, args, options };
+      throw new Error('stop after observing the generic spawn request');
+    }) as never,
+  });
+  const context = {
+    cwd: workspace,
+    sessionId: 'session-bg-run',
+    modelRegistry: { getAll: () => [] },
+  };
+
+  try {
+    await assert.rejects(
+      registry.startTask(context, 'touch ./generated.txt', { name: 'Create file', isAgent: false }),
+      /stop after observing the generic spawn request/,
+    );
+    assert.ok(spawnRequest);
+    assert.equal(spawnRequest.options.__piDeskOriginalCommand, 'touch ./generated.txt');
+    assert.equal(spawnRequest.options.cwd, workspace);
+    assert.ok(spawnRequest.options.__piDeskPolicySignal instanceof AbortSignal);
+  } finally {
+    await rm(runtimeRoot, { recursive: true, force: true });
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
