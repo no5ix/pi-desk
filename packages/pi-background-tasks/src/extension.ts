@@ -233,7 +233,7 @@ function renderPlainResult(result: TextToolResult, options: ToolRenderResultOpti
 
 export default async function backgroundTasksExtension(
   pi: ExtensionAPI,
-  options: { spawn?: BackgroundTaskRegistryOptions["spawn"]; beforeSpawn?: BackgroundTaskRegistryOptions["beforeSpawn"] } = {},
+  options: { spawn?: BackgroundTaskRegistryOptions["spawn"] } = {},
 ): Promise<void> {
   const config = parseBackgroundTasksConfig();
   const dockEntryHint = dockShortcutFooterHint(config.dockShortcut);
@@ -273,7 +273,6 @@ export default async function backgroundTasksExtension(
 
   const registry = new BackgroundTaskRegistry({
     spawn: options.spawn,
-    beforeSpawn: options.beforeSpawn,
     onChange: () => {
       updateUi();
       hostService.invalidate();
