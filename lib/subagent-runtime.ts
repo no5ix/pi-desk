@@ -983,8 +983,16 @@ export function createSubagentController(
         : { entryPath: null, reason: "disabled" as const };
       if (backgroundTasksSource.entryPath) {
         const entryPath = canonicalPath(backgroundTasksSource.entryPath);
-        pluginExtensionPlan.sandboxedPaths = [...new Set([...pluginExtensionPlan.sandboxedPaths, entryPath])];
-        pluginExtensionPlan.unsandboxedPaths = [...new Set([...pluginExtensionPlan.unsandboxedPaths, entryPath])];
+        // Merge by canonical identity so a package already discovered through the
+        // ordinary plugin manager is not loaded twice through a symlinked path.
+        pluginExtensionPlan.sandboxedPaths = [
+          ...pluginExtensionPlan.sandboxedPaths.filter((path) => canonicalPath(path) !== entryPath),
+          entryPath,
+        ];
+        pluginExtensionPlan.unsandboxedPaths = [
+          ...pluginExtensionPlan.unsandboxedPaths.filter((path) => canonicalPath(path) !== entryPath),
+          entryPath,
+        ];
         pluginExtensionPlan.sandboxedRoots = [...new Set([...pluginExtensionPlan.sandboxedRoots, dirname(dirname(entryPath))])];
         pluginExtensionPlan.sandboxedSources = [
           ...pluginExtensionPlan.sandboxedSources.filter((source) => canonicalPath(source.path) !== entryPath),
