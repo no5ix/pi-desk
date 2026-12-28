@@ -463,9 +463,13 @@ export function createPluginWorkerProxyExtension(options: {
     };
     // Reserve the generic parent gateway name; it is registered by the
     // session-scoped unsandboxed API extension and must not be replaced by a plugin.
-    const workerToolNames = new Set<string>(["run_in_host"]);
+    const workerToolNames = new Set<string>();
     const registerWorkerTool = (tool: ExtensionWorkerToolInfo) => {
-      if (!tool || typeof tool.name !== "string" || workerToolNames.has(tool.name)) return;
+      if (!tool || typeof tool.name !== "string") return;
+      if (tool.name === "run_in_host") {
+        throw new Error("sandboxed plugin tool name 'run_in_host' is reserved by Pi Desk");
+      }
+      if (workerToolNames.has(tool.name)) return;
       // The SDK allows extension tools to replace built-ins; pi-fff relies on this for read/grep.
       workerToolNames.add(tool.name);
       const workerSourceInfo = tool.sourceInfo && typeof tool.sourceInfo === "object" ? tool.sourceInfo : undefined;
