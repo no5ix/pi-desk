@@ -423,16 +423,12 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
                 : undefined;
               if (!allowedWorkerPath || !callerPath || allowedWorkerPath !== callerPath) continue;
             } else if (isWorkerBridgeCall) {
-              // Same-plugin identity is necessary but not sufficient: an ordinary
-              // plugin tool may perform arbitrary filesystem or process operations.
-              // Only definitions explicitly marked worker-callable may cross back
-              // into the host runtime. Unmarked tools remain available to the
-              // model through run_unsandboxed, but never to session-worker code.
-              if ((api as any).__piDeskWorkerCallable !== true) continue;
-              const ownerPath = typeof (api as any).__piDeskOwnerPath === "string"
-                ? canonicalExtensionPath((api as any).__piDeskOwnerPath)
-                : undefined;
-              if (!ownerPath || !callerPath || ownerPath !== callerPath) continue;
+              // Public plugin tools execute in the session worker. Never dispatch
+              // them back to the host copy, even when both copies have the same
+              // source path: plugin-controlled metadata cannot grant host authority.
+              // Worker-to-host tool calls are reserved for trusted internal APIs
+              // with a separate credential and an explicit source-path allowlist.
+              continue;
             }
             const exposedName = isWorkerBridgeCall && isInternalApi
               && typeof (api as any).__piDeskWorkerToolName === "string"
