@@ -242,7 +242,7 @@ export function withUnsandboxedApiRegistryBridge(
                       // The session worker may invoke only the host-side counterpart
                       // registered by the same extension entry point. This prevents
                       // one plugin from borrowing another plugin's host authority.
-                      __piDeskOwnerPath: canonicalExtensionPath(String(extension.resolvedPath ?? extension.path ?? "")),
+                      __piDeskOwnerPath: extensionPath,
                     } as ToolDefinition);
                     disposeOwner();
                     disposeOwner = state.registerOwner(ownerKey, [...registered.values()]);
@@ -369,6 +369,13 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
           // withUnsandboxedApiRegistryBridge. getAllTools() intentionally exposes
           // ToolInfo metadata only, not executable handlers.
           const registeredApis = state.snapshot();
+          // These credentials and the canonical caller identity are constant for
+          // the entire invocation. Resolve them once rather than once per API.
+          const isWorkerBridgeCall = rawArgs.bridgeToken === state.getBridgeToken();
+          const callerPath = typeof rawArgs.workerSourcePath === "string"
+            ? canonicalExtensionPath(rawArgs.workerSourcePath)
+            : undefined;
+          const hasInternalApiCredential = rawArgs.internalApiToken === state.getInternalApiToken();
           const available = new Map<string, ToolDefinition>();
           for (const api of registeredApis) {
             if (!api || typeof api.name !== "string" || typeof api.execute !== "function") continue;
@@ -376,7 +383,6 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
             // They may call sibling tools owned by their own plugin even when those
             // tools are not independently active; model-originated gateway calls
             // remain constrained by the active-tool allowlist.
-            const isWorkerBridgeCall = rawArgs.bridgeToken === state.getBridgeToken();
             if (!isWorkerBridgeCall
               && (api as any).__piDeskRequiresActiveTool === true
               && activeNames && !activeNames.has(api.name)) continue;
@@ -386,11 +392,8 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
             // Internal APIs are only visible to a worker whose source path has
             // an explicit capability and which presents the internal API credential.
             const isInternalApi = (api as any).__piDeskInternalApi === true;
-            const callerPath = typeof rawArgs.workerSourcePath === "string"
-              ? canonicalExtensionPath(rawArgs.workerSourcePath)
-              : undefined;
             if (isInternalApi) {
-              if (!isWorkerBridgeCall || rawArgs.internalApiToken !== state.getInternalApiToken()) continue;
+              if (!isWorkerBridgeCall || !hasInternalApiCredential) continue;
               const allowedWorkerPath = typeof (api as any).__piDeskAllowedWorkerSourcePath === "string"
                 ? canonicalExtensionPath((api as any).__piDeskAllowedWorkerSourcePath)
                 : undefined;
