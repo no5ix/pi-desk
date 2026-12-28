@@ -61,7 +61,9 @@ updates use the existing executor RPC connection.
   Owner-internal APIs require their separate internal authorization, and the Context Mode process
   API additionally checks the originating worker tool and extension path. Host bash/write/edit and
   other gateway-only APIs are not implicitly granted to worker code. The gateway never exposes
-  worker-owned tools. Model credentials never cross into the worker.
+  worker-owned tools. Runtime API registrations are reconciled on ResourceLoader reload, so a
+  removed or disabled runtime extension cannot leave a stale executable API behind. Model
+  credentials never cross into the worker.
 - The worker runs with a scratch HOME and a minimal environment; the real PI_CODING_AGENT_DIR
   and user environment variables are not inherited. Plugins that require user-level agent
   configuration or environment variables should be configured in project scope where possible,
