@@ -6798,9 +6798,15 @@ export async function startRpcSession(
   }
   const sessionCwd = sessionManager.getCwd();
   const sessionEntries = sessionManager.getEntries() as unknown as SessionEntry[];
-  // The fork helper appends the relation marker after the copied branch, making it the leaf.
-  const lastSessionEntry = sessionEntries.at(-1);
-  const isEvaluatorFork = lastSessionEntry?.type === "custom" && lastSessionEntry.customType === EVALUATOR_SESSION_META_TYPE;
+  // The fork helper appends the relation marker after the copied branch. The marker is
+  // refreshed after a verdict, so the common resume path checks the leaf in O(1). If the
+  // process crashed mid-evaluation, scan only evaluator-named sessions to recover the marker
+  // from just before their unfinished turn; ordinary sessions never pay an O(history) scan.
+  const isEvaluatorMarker = (entry: SessionEntry | undefined) =>
+    entry?.type === "custom" && entry.customType === EVALUATOR_SESSION_META_TYPE;
+  const isEvaluatorFork = isEvaluatorMarker(sessionEntries.at(-1))
+    || (sessionManager.getSessionName()?.startsWith(EVALUATOR_ROW_TITLE_PREFIX) === true
+      && sessionEntries.some(isEvaluatorMarker));
   const chatWorkspace = isChatWorkspacePath(sessionCwd);
   const chatFolder = isChatFolderPath(sessionCwd);
   if (chatWorkspace) await ensureChatCwd(sessionCwd);
