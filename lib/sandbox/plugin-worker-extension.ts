@@ -435,7 +435,7 @@ export function createPluginWorkerProxyExtension(options: {
       const sourceInfo = configuredSourceInfo
         ? { ...workerSourceInfo, ...configuredSourceInfo, path: workerSourcePath }
         : workerSourceInfo;
-      pi.registerTool({
+      const workerProxyDefinition = {
         // Explicitly tag this parent-side proxy: it executes in the session worker,
         // never in the unsandboxed runtime registry exposed by run_unsandboxed.
         __piDeskExecutionLocation: "session-worker",
@@ -456,7 +456,9 @@ export function createPluginWorkerProxyExtension(options: {
           }, { onUpdate, onHostRequest: (request: any) => handleWorkerHostRequest(request, ctx, pi, handlePluginAction, options.onContextModeExecute, signal), ...(signal ? { signal } : {}) });
           return unwrapWorkerEnvelope(response, pi, ctx);
         },
-      } as any);
+      };
+      (workerProxyDefinition.execute as any).__piDeskExecutionLocation = "session-worker";
+      pi.registerTool(workerProxyDefinition as any);
     };
     // The parent's command list is an action-method read: unavailable while this
     // extension is loading. Seed the conflict set lazily once the runtime is bound;
