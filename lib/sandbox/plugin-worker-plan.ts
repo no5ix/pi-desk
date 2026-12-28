@@ -1,7 +1,7 @@
 import { DefaultPackageManager } from "@earendil-works/pi-coding-agent";
 import { dirname, isAbsolute } from "node:path";
 import { readPiDeskConfigSync } from "../pi-desk-config/store";
-import { isPluginSandboxed, packagePluginSandboxKey, standaloneExtensionSandboxKey } from "../plugin-sandbox-settings";
+import { isPluginSandboxed, packagePluginSandboxKey, standaloneExtensionSandboxKey, PLUGIN_SANDBOX_SETTINGS_ENABLED } from "../plugin-sandbox-settings";
 
 /**
  * Resolve extension entry points without importing their JavaScript. The SDK's
@@ -17,7 +17,7 @@ export async function resolveSessionPluginExtensionPaths(cwd: string, agentDir: 
 }> {
   const manager = new DefaultPackageManager({ cwd, agentDir, settingsManager });
   const resolved = await manager.resolve(async () => "skip");
-  const config = readPiDeskConfigSync();
+  const config = PLUGIN_SANDBOX_SETTINGS_ENABLED ? readPiDeskConfigSync() : undefined;
   const sandboxedPaths: string[] = [];
   const sandboxedRoots: string[] = [];
   const sandboxedSources: Array<{ path: string; source?: string; origin?: string; scope?: string }> = [];
