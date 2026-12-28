@@ -17,7 +17,6 @@ export function backgroundTasksOverridePath(env: NodeJS.ProcessEnv = process.env
 }
 
 interface PackageManifest {
-  name?: string;
   pi?: { extensions?: unknown };
 }
 
@@ -37,7 +36,7 @@ export function invalidateBackgroundTasksEntryCache(cwd?: string): void {
  */
 export function resolveBackgroundTasksEntryForCwd(
   cwd: string,
-
+  source: { resolveShippedPackage?: () => string | null } = {},
 ): string | null {
   const cached = entryPathCache.get(cwd);
   if (cached && Date.now() - cached.at < BACKGROUND_TASKS_ENTRY_TTL_MS) return cached.entryPath;
