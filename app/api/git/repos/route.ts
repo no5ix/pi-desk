@@ -36,6 +36,9 @@ export async function GET(request: Request) {
   return NextResponse.json({
     cwd: workspace.cwd,
     activeId: workspace.currentId,
+    // The repository's main checkout: the panel marks the project a linked
+    // worktree belongs to (this checkout's folder is not a project of its own).
+    mainWorktreeRoot: workspace.mainWorktreeRoot,
     repos: workspace.repos.map((repo) => ({ ...repo, label: repoLabel(repo, workspace.repos) })),
     projects,
   });

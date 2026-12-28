@@ -30,6 +30,16 @@ export interface WorkspaceRepos {
   cwd: string;
   /** The checkout the cwd belongs to, null when the cwd is not inside one. */
   currentId: string | null;
+  /**
+   * The repository's **main** checkout (the primary worktree, git's own sense):
+   * the main checkout itself when the cwd is inside one, and a linked worktree's
+   * main checkout too. The Git switcher resolves a linked checkout's project
+   * through this — a worktree folder is not a project of its own, even when the
+   * sidebar lists it as one because sessions ran in it. Null when the cwd is not
+   * inside a work-tree, and for a bare repository, whose main "checkout" is not
+   * a folder.
+   */
+  mainWorktreeRoot: string | null;
   repos: (RepoDescriptor & { isWorktree: boolean; branch: string | null })[];
 }
 
@@ -313,7 +323,7 @@ export async function discoverWorkspaceRepos(cwd: string): Promise<WorkspaceRepo
   const cached = workspaceCache().get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) return cached.value;
 
-  const empty: WorkspaceRepos = { cwd: cacheKey, currentId: null, repos: [] };
+  const empty: WorkspaceRepos = { cwd: cacheKey, currentId: null, mainWorktreeRoot: null, repos: [] };
   if (!(await isCwdAllowed(cacheKey))) return empty;
 
   const repos: WorkspaceRepos["repos"] = [];
@@ -337,6 +347,7 @@ export async function discoverWorkspaceRepos(cwd: string): Promise<WorkspaceRepo
   };
 
   let currentId: string | null = null;
+  let mainWorktreeRoot: string | null = null;
   try {
     const paths = await inspectGitRepo(cacheKey);
     currentId = paths.workTreeRoot;
@@ -348,12 +359,16 @@ export async function discoverWorkspaceRepos(cwd: string): Promise<WorkspaceRepo
     } catch {
       worktrees = [];
     }
+    // The list's first entry is the repository's main checkout, so a linked
+    // worktree's cwd can be answered with the checkout the project lives in.
+    mainWorktreeRoot = worktrees.find((worktree) => worktree.isMain)?.path ?? null;
     for (const worktree of worktrees) {
       if (worktree.path === paths.workTreeRoot) continue;
       await add(worktree.path, true);
     }
   } catch {
     currentId = null;
+    mainWorktreeRoot = null;
   }
   // A folder that only contains repositories: list the ones directly inside it.
   // Inside a work tree, only the children that carry a `.git` of their own are
@@ -362,7 +377,7 @@ export async function discoverWorkspaceRepos(cwd: string): Promise<WorkspaceRepo
     await add(nested, false);
   }
 
-  const value: WorkspaceRepos = { cwd: cacheKey, currentId, repos };
+  const value: WorkspaceRepos = { cwd: cacheKey, currentId, mainWorktreeRoot, repos };
   // The memo keeps a discovery that found something. An answer of "no repository
   // here" is never stored: a checkout appears in a folder the app cannot see —
   // `git init` in a terminal, a worktree added, a folder moved into the allowed

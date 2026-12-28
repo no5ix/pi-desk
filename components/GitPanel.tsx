@@ -821,18 +821,19 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
   }, [projects, serverProjects]);
 
   /**
-   * The project the open checkout belongs to. The cwd itself when it is a listed
-   * project; otherwise, when the folder is a linked worktree, the repository's
-   * primary checkout when that checkout is a listed project. The worktree is
-   * never a project of its own: a worktree folder answered a PROJECTS row for a
-   * checkout that belongs to (here) `pi-desk`, listed as a project beside its own
-   * parent, and the panel had nothing to mark as the current selection.
+   * The project the open checkout belongs to, asked of git **before** the project
+   * list: the sidebar lists a linked worktree's folder as a project of its own
+   * (sessions run in it), so "the cwd is a listed row" was the word that kept
+   * `fix-composer-outbox-restart` beside `pi-desk` and marked it current. The
+   * panel's read answers `mainWorktreeRoot` — the repository's main checkout —
+   * and when that folder is a listed project it is the current selection; the
+   * worktree's own row goes, and the submenu (opened on the parent) still lists
+   * every checkout including this one.
    */
   const selectedProjectPath = useMemo(() => {
+    const primary = repos?.mainWorktreeRoot ?? null;
+    if (primary && projectSource.some((row) => row.path === primary)) return primary;
     if (projectSource.some((row) => row.path === activeCwd)) return activeCwd;
-    const list = repos?.repos ?? [];
-    const primary = list.find((repo) => repo.isMainWorktree) ?? list.find((repo) => !repo.isWorktree);
-    if (primary && projectSource.some((row) => row.path === primary.rootPath)) return primary.rootPath;
     return null;
   }, [projectSource, activeCwd, repos]);
 
