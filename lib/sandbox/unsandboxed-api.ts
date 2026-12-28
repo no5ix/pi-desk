@@ -13,10 +13,57 @@ const SESSION_EXECUTION_TOOL_NAMES = new Set([
 ]);
 const WORKER_EXECUTION_MARKER = "__piDeskExecutionLocation";
 
-type UnsandboxedApiState = {
-  /** Built-in APIs are supplied after session services are assembled. */
-  current: ToolDefinition[];
+export type UnsandboxedApiRegistry = {
+  /** Atomically replace all APIs owned by one session component. */
+  registerOwner(owner: string, definitions: ToolDefinition[]): void;
+  /** Remove every API owned by a component that is being unloaded. */
+  unregisterOwner(owner: string): void;
+  /** Snapshot the APIs currently registered in this session. */
+  snapshot(): ToolDefinition[];
+  /** Release all registrations when the owning AgentSession shuts down. */
+  dispose(): void;
 };
+
+export function createUnsandboxedApiRegistry(): UnsandboxedApiRegistry {
+  const owners = new Map<string, Map<string, ToolDefinition>>();
+  let disposed = false;
+  return {
+    registerOwner(owner, definitions) {
+      if (disposed) throw new Error("unsandboxed API registry is disposed");
+      if (!owner || typeof owner !== "string") throw new Error("unsandboxed API owner must be a non-empty string");
+      if (!Array.isArray(definitions)) throw new Error("unsandboxed API definitions must be an array");
+      const next = new Map<string, ToolDefinition>();
+      for (const definition of definitions) {
+        if (!definition || typeof definition.name !== "string" || !definition.name
+          || typeof definition.execute !== "function" || !definition.parameters) {
+          throw new Error("unsandboxed API registration requires a name, input schema, and execute handler");
+        }
+        if (next.has(definition.name)) throw new Error(`duplicate unsandboxed API name for owner ${owner}: ${definition.name}`);
+        next.set(definition.name, definition);
+      }
+      for (const [otherOwner, entries] of owners) {
+        if (otherOwner === owner) continue;
+        for (const name of next.keys()) {
+          if (entries.has(name)) throw new Error(`unsandboxed API name collision between owners ${otherOwner} and ${owner}: ${name}`);
+        }
+      }
+      if (next.size === 0) owners.delete(owner);
+      else owners.set(owner, next);
+    },
+    unregisterOwner(owner) {
+      owners.delete(owner);
+    },
+    snapshot() {
+      return [...owners.values()].flatMap((entries) => [...entries.values()]);
+    },
+    dispose() {
+      disposed = true;
+      owners.clear();
+    },
+  };
+}
+
+type UnsandboxedApiState = UnsandboxedApiRegistry;
 
 type UnsandboxedCall = {
   tool: string;
@@ -54,6 +101,9 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
     name: "pi-desk-unsandboxed-api",
     hidden: true,
     factory: (pi: ExtensionAPI) => {
+      // A registry belongs to this AgentSession only. Release all owner entries
+      // when the session shuts down so no stale API closure can survive teardown.
+      (pi as any).on?.("session_shutdown", () => state.dispose());
       const gateway: ToolDefinition = {
         name: TOOL_NAME,
         label: "Run unsandboxed",
@@ -87,7 +137,7 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
           const activeNames = typeof (pi as any).getActiveTools === "function"
             ? new Set<string>((pi as any).getActiveTools())
             : null;
-          const builtinApis = state.current;
+          const builtinApis = state.snapshot();
           const builtinByName = new Map<string, ToolDefinition>();
           for (const api of builtinApis) {
             if (!api || typeof api.name !== "string" || typeof api.execute !== "function") continue;
