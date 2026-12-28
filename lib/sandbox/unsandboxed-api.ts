@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { realpathSync } from "node:fs";
-import { resolve as resolvePath } from "node:path";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { dirname, relative, resolve as resolvePath } from "node:path";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
 import type {
@@ -23,6 +23,33 @@ function canonicalExtensionPath(value: string): string {
     return realpathSync(value);
   } catch {
     return resolvePath(value);
+  }
+}
+
+/**
+ * Give duplicate installations of the same package entry point one registry
+ * identity. Keep the entry-point-relative path in the key so two distinct
+ * extensions shipped by one package remain independent owners.
+ */
+function logicalExtensionOwnerPath(extensionPath: string): string | undefined {
+  let directory = dirname(extensionPath);
+  while (true) {
+    const packageJson = resolvePath(directory, "package.json");
+    if (existsSync(packageJson)) {
+      try {
+        const metadata = JSON.parse(readFileSync(packageJson, "utf8"));
+        if (typeof metadata.name === "string" && metadata.name.length > 0) {
+          const version = typeof metadata.version === "string" ? metadata.version : "unknown";
+          const entryPoint = relative(directory, extensionPath).split("\\\\").join("/");
+          return `${metadata.name}@${version}:${entryPoint}`;
+        }
+      } catch {
+        // Ignore malformed package metadata and continue looking upward.
+      }
+    }
+    const parent = dirname(directory);
+    if (parent === directory) return undefined;
+    directory = parent;
   }
 }
 
@@ -210,8 +237,12 @@ export function withUnsandboxedApiRegistryBridge(
     const candidates = pathCandidates(extension);
     const matchedPath = candidates.find((candidate) => gatewayOnlyPaths.has(candidate));
     if (!matchedPath) return undefined;
+    const logicalIdentity = logicalExtensionOwnerPath(matchedPath);
     return {
-      owner: `pi-runtime-plugin:${matchedPath}`,
+      // Different physical installations of the same package entry point share
+      // one owner. This prevents global + workspace copies from colliding on
+      // every API name while preserving collisions between unrelated packages.
+      owner: `pi-runtime-plugin:${logicalIdentity ?? matchedPath}`,
       path: matchedPath,
       gatewayOnly: true,
     };
@@ -294,8 +325,9 @@ export function withUnsandboxedApiRegistryBridge(
       if (!extension || typeof extension.factory !== "function") return extension;
       const originalFactory = extension.factory;
       const legacyIdentity = ownerFor(extension);
+      const legacyPath = canonicalExtensionPath(String(extension.sourceInfo?.path ?? extension.path ?? extension.resolvedPath ?? ""));
       const ownerKey = legacyIdentity?.owner
-        ?? `pi-runtime-plugin:${extension.resolvedPath ?? extension.path ?? extension.name ?? randomUUID()}`;
+        ?? `pi-runtime-plugin:${logicalExtensionOwnerPath(legacyPath) ?? extension.resolvedPath ?? extension.path ?? extension.name ?? randomUUID()}`;
       const extensionPath = legacyIdentity?.path
         ?? canonicalExtensionPath(String(extension.sourceInfo?.path ?? extension.path ?? extension.resolvedPath ?? ""));
       const gatewayOnly = legacyIdentity?.gatewayOnly === true;
