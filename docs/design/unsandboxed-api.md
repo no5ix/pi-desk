@@ -31,7 +31,10 @@ can also be unregistered explicitly, and the registry is disposed on `session_sh
 
 Ordinary `bash`, `write`, and `edit` remain session-sandboxed. Their host-side counterparts are
 registered as APIs named `bash`, `write`, and `edit` only in sessions where that capability is
-allowed; no separate `host_bash`, `host_write`, or `host_edit` agent tools are created.
+allowed; no separate `host_bash`, `host_write`, or `host_edit` agent tools are created. When
+Sentinel is enabled, host Bash commands are reviewed when the command classifier requires it,
+and every external host-side Write/Edit mutation requires an exact-operation approval. Session
+identity, writable roots, and hard-deny path rules are rechecked after the asynchronous review.
 
 ## Worker-to-host calls
 
