@@ -334,14 +334,16 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
             if (SESSION_EXECUTION_TOOL_NAMES.has(api.name) && activeNames && !activeNames.has(api.name)) continue;
             // Internal APIs (for example Context Mode's process bridge) are only
             // visible when the caller presents the internal API credential.
-            const isInternalApi = (api as any).__piDeskInternalApi === true;
-            if (isInternalApi && rawArgs.internalApiToken !== state.getInternalApiToken()) continue;
             // Worker-to-runtime calls carry the private result-bridge credential.
             // Do not let isolated plugin code inherit every API exposed to the model:
             // gateway-only APIs (notably bg_run) and host bash/write/edit are denied
             // unless a trusted runtime owner explicitly opts an API into worker use.
-            // Internal APIs remain separately gated by internalApiToken above.
             const isWorkerBridgeCall = rawArgs.bridgeToken === state.getBridgeToken();
+            const isInternalApi = (api as any).__piDeskInternalApi === true;
+            // Internal APIs are never model-facing, even if a caller supplies the
+            // internal token: both the worker bridge and the distinct internal
+            // authorization credential must be present.
+            if (isInternalApi && (!isWorkerBridgeCall || rawArgs.internalApiToken !== state.getInternalApiToken())) continue;
             if (isWorkerBridgeCall && (api as any).__piDeskWorkerCallable !== true && !isInternalApi) continue;
             if (available.has(api.name)) {
               throw new Error(`duplicate unsandboxed API registration: ${api.name}`);
