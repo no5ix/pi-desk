@@ -230,7 +230,7 @@ const EVALUATOR_BRIEF_INTRO = /independent, read-only evaluator for a Pi worker 
 const EVALUATOR_WORKER_ID_LINE = /Worker session ID:\s*([0-9a-fA-F][0-9a-fA-F-]{7,63})/;
 const EVALUATOR_ROW_NAME_PREFIXES = ["Evaluator", "Supervisor evaluator"] as const;
 
-/** The worker an inspection brief names, or null when the text carries no coordinator brief. */
+/** The worker named by a persisted evaluator-fork marker or a legacy inspection brief. */
 export function parseEvaluatorBriefWorkerId(text: string): string | null {
   if (!text) return null;
   // One-shot evaluator forks carry an explicit relation entry immediately after the
