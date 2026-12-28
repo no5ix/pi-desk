@@ -380,6 +380,16 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
             : undefined;
           const hasInternalApiCredential = rawArgs.internalApiToken === state.getInternalApiToken();
           const available = new Map<string, ToolDefinition>();
+          // Internal worker bridges may intentionally expose a different API
+          // under the public tool's worker-facing name. Reserve those aliases
+          // before filtering registrations so the public host counterpart cannot
+          // leak into worker discovery (or become callable as a fallback).
+          const internalWorkerAliases = isWorkerBridgeCall
+            ? new Set(registeredApis
+              .filter((api) => (api as any)?.__piDeskInternalApi === true
+                && typeof (api as any).__piDeskWorkerToolName === "string")
+              .map((api) => (api as any).__piDeskWorkerToolName as string))
+            : new Set<string>();
           for (const api of registeredApis) {
             if (!api || typeof api.name !== "string" || typeof api.execute !== "function") continue;
             // Worker-to-runtime calls carry the private result-bridge credential.
@@ -395,6 +405,7 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
             // Internal APIs are only visible to a worker whose source path has
             // an explicit capability and which presents the internal API credential.
             const isInternalApi = (api as any).__piDeskInternalApi === true;
+            if (isWorkerBridgeCall && !isInternalApi && internalWorkerAliases.has(api.name)) continue;
             if (isInternalApi) {
               if (!isWorkerBridgeCall || !hasInternalApiCredential) continue;
               const allowedWorkerPath = typeof (api as any).__piDeskAllowedWorkerSourcePath === "string"
