@@ -92,7 +92,7 @@ function sanitizeCaptureValue(value: unknown, seen = new WeakSet<object>(), pare
     if (/data:image\/[^,]*,/i.test(value)) return `[IMAGE_DATA_OMITTED length=${value.length}]`;
     return value
       .replace(/\b(Bearer|Basic)\s+[^\s"'<>]+/gi, "$1 [REDACTED]")
-      .replace(/([?&](?:api[_-]?key|access[_-]?token|refresh[_-]?token|security[_-]?token|token|secret|password)=)[^&#\s]*/gi, "$1[REDACTED]");
+      .replace(/([?&](?:api[_-]?(?:key|token)|access[_-]?token|refresh[_-]?token|security[_-]?token|token|secret|password)=)[^&#\s]*/gi, "$1[REDACTED]");
   }
   if (value === null || typeof value !== "object") return value;
   if (seen.has(value)) return "[Circular]";
@@ -114,7 +114,7 @@ function sanitizeCaptureValue(value: unknown, seen = new WeakSet<object>(), pare
     || /^(?:inline.?data|input.?image|image(?:.?url)?)$/i.test(String(source.type ?? ""))
     || hasImageMimeType;
   const isCredentialKey = (key: string) =>
-    /(?:api.?key|authorization|auth.?token|access.?token|refresh.?token|security.?token|access.?key|secret.?access.?key|id.?token|session.?token|client.?secret|private.?key|password|secret|cookie|credential|bearer|signature)/i.test(key)
+    /(?:api.?key|api.?token|authorization|auth.?token|access.?token|refresh.?token|security.?token|access.?key|secret.?access.?key|id.?token|session.?token|client.?secret|private.?key|password|secret|cookie|credential|bearer|signature|token)/i.test(key)
     || /^token$/i.test(key);
   for (const [key, item] of Object.entries(source)) {
     if (isCredentialKey(key)) {
