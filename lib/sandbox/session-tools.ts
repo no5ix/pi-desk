@@ -114,6 +114,9 @@ function assertHostFileMutationMayBeReviewed(registry: ReturnType<typeof getSess
   }
   if (targetPath.split(path.sep).some((part) => part.toLowerCase() === ".git")) throw new Error("Git metadata is not eligible for Sentinel override");
   const roots = registry.getSessionWritableRoots(ownerSessionId);
+  if (roots.some((root: string) => isPathInside(root, targetPath))) {
+    throw new Error("this path is writable through the session sandbox; use the ordinary write/edit tool instead");
+  }
   const policyResult = writePermissionReason({ projectRoots: roots }, targetPath);
   if (policyResult !== "denied: outside the writable roots") throw new Error(policyResult.replace(/^denied: /, "file mutation is blocked: "));
 }
@@ -421,7 +424,6 @@ export function createUnsandboxedBuiltinApiDefinitions(deps: {
       if (!ownerRecord) throw new Error("the owning session is unavailable; refusing host file mutation");
       const targetPath = canonicalMutationTarget(params.path, deps.cwd);
       assertHostFileMutationMayBeReviewed(registry, deps.ownerSessionId, targetPath);
-      if (registry.getSessionWritableRoots(deps.ownerSessionId).some((root: string) => isPathInside(root, targetPath))) throw new Error("this path is writable through the session sandbox; use the ordinary write/edit tool instead");
       if (canonicalMutationTarget(targetPath, deps.cwd) !== targetPath) throw new Error("host file mutation target changed during validation; nothing was written");
       let exactParams: Record<string, unknown>;
       if (toolName === "write") {
