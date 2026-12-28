@@ -72,7 +72,7 @@ import { markSupervisorEvaluatorPolicyInitialized, readSupervisorEvaluatorRecord
 import { extractSystemPromptFromEntries, readEffectiveSystemPromptSnapshot, readEffectiveSystemPromptSnapshotByReference, writeEffectiveSystemPromptSnapshot } from "./effective-system-prompt.ts";
 import { resolveEvaluatorWorkerInheritance } from "./evaluator-inheritance.ts";
 import { createProviderRequestCaptureExtension, installProviderRequestCapture, type ProviderRequestCaptureMetadata, type ProviderRequestSessionRole } from "./provider-request-capture.ts";
-import { createPromptSectionOrderExtension } from "./system-prompt-section-order.ts";
+import { createPromptSectionOrderExtension, orderedEffectiveSystemPrompt } from "./system-prompt-section-order.ts";
 import { readSentinelRecord, readSentinelRecords, writeSentinelRecord } from "./sentinel-store.ts";
 import { resolveSentinelTimeoutMs, runSentinelDecisionTurn } from "./sentinel-decision.mjs";
 import { hasSuccessfulSessionHistoryRead } from "./session-history-tool-validation.mjs";
@@ -3789,8 +3789,15 @@ export class AgentSessionWrapper {
           // changed for the run. It stays empty until the first run persists a system message,
           // so a session that has not sent anything yet falls back to the session getter, which
           // renders the prompt from the current options. The getter alone would drop those
-          // per-run changes again once the run ends.
-          systemPrompt: this.exactSystemPrompt?.() ?? (this.inner.agent.state?.systemPrompt || this.inner.systemPrompt || ""),
+          // per-run changes again once the run ends. The replay is rendered in the provider-facing
+          // section order (lib/system-prompt-section-order.ts): the request-time transform sends the
+          // Context Mode and Code mode sections directly before the project instructions, and this
+          // report must show exactly that order, not the raw patch order of the transcript.
+          systemPrompt: this.exactSystemPrompt?.()
+            ?? (orderedEffectiveSystemPrompt(this.inner.agent.state?.messages)
+              || this.inner.agent.state?.systemPrompt
+              || this.inner.systemPrompt
+              || ""),
           thinkingLevel: this.inner.agent.state?.thinkingLevel ?? "off",
           extensionStatuses: this.getExtensionStatuses(),
           extensionWidgets: this.getExtensionWidgets(),
@@ -7955,7 +7962,11 @@ export async function startRpcSession(
     exactSystemPromptRef.current = exactSystemPrompt;
     // Seed the durable snapshot after the session's actual active tools have been resolved.
     // The provider-request hook refreshes it again with the final provider-facing prompt.
-    const initialEffectiveSystemPrompt = inner.agent.state?.systemPrompt || inner.systemPrompt;
+    // The seed replays in that same provider-facing section order, so the snapshot a Side Chat or
+    // Evaluator inherits is the prompt its parent's requests actually carry.
+    const initialEffectiveSystemPrompt = orderedEffectiveSystemPrompt(inner.agent.state?.messages)
+      || inner.agent.state?.systemPrompt
+      || inner.systemPrompt;
     if (!subagentResources && !chatOnly && !chatWorkspace && !isSideChat && !isSupervisorEvaluator && !isSentinel
       && initialEffectiveSystemPrompt) {
       writeEffectiveSystemPromptSnapshot(inner.sessionId, initialEffectiveSystemPrompt, sessionCwd);
