@@ -5,6 +5,7 @@ import { isLocalProviderModel } from "./local-provider-model.ts";
 import { KeybindingsManager as TuiKeybindingsManager, TUI_KEYBINDINGS } from "@earendil-works/pi-tui";
 import { randomUUID } from "crypto";
 import { existsSync, statSync, writeFileSync } from "fs";
+import { dirname } from "node:path";
 import { isDeepStrictEqual } from "util";
 import { validateAgentImages } from "./image-attachments";
 import { userImageDisplayText, userMessageImageCount } from "./user-image-display";
@@ -7336,6 +7337,9 @@ export async function startRpcSession(
       exactSystemPrompt: subagentExactPrompt,
     }) : undefined;
     const subagentExtensionFactories = [
+      // Reopened subagents receive the same generic host API gateway as newly
+      // created workers. Host plugin tools are exposed only through this gateway.
+      createUnsandboxedApiExtension(unsandboxedApiState),
       // A shared runtime already carries the provider, from the parent's own load.
       ...(parentModelRuntime ? [] : [llamaCppExtension]),
       // A background run that stops on a printed tool call is invisible, so the
@@ -7407,6 +7411,14 @@ export async function startRpcSession(
       const backgroundTaskEntryPath = canonicalPath(backgroundTasksSource.entryPath);
       pluginExtensionPlan.sandboxedPaths = pluginExtensionPlan.sandboxedPaths.filter((path) => canonicalPath(path) !== backgroundTaskEntryPath);
       pluginExtensionPlan.unsandboxedPaths = pluginExtensionPlan.unsandboxedPaths.filter((path) => canonicalPath(path) !== backgroundTaskEntryPath);
+      // The app-owned host activation below supplies the host-side task API and
+      // panel integration. Load the package's ordinary extension in the session
+      // worker as well, so bg_run is directly available inside the workspace.
+      pluginExtensionPlan.sandboxedPaths.push(backgroundTaskEntryPath);
+      pluginExtensionPlan.sandboxedRoots = [...new Set([...pluginExtensionPlan.sandboxedRoots, dirname(backgroundTaskEntryPath)])];
+      pluginExtensionPlan.sandboxedSources.push({
+        path: backgroundTaskEntryPath, source: "pi-desk-builtin", origin: "pi-desk", scope: "builtin",
+      });
     }
       let pluginWorkerSessionId: string | undefined;
       if (pluginExtensionPlan.sandboxedPaths.length > 0) {
@@ -7508,6 +7520,10 @@ export async function startRpcSession(
                 ])] }
               : {}),
             extensionFactories: [...subagentExtensionFactories, ...(pluginWorkerProxy ? [pluginWorkerProxy] : [])],
+            extensionsOverride: (base: LoadExtensionsResult) =>
+              withUnsandboxedApiRegistryBridge(base, unsandboxedApiState, {
+                gatewayOnlyPaths: pluginExtensionPlan.unsandboxedPaths,
+              }),
             ...subagentPromptLoaderOptions({
               appendSystemPrompt: subagentResources.appendSystemPrompt,
               exactSystemPrompt: subagentExactPrompt,
@@ -7602,6 +7618,7 @@ export async function startRpcSession(
                   ? withoutAgentDelegation(loaded, CHAT_DELEGATION_TOOL_NAMES)
                   : preferUserBashExtension(preferPiWebSubagentExtension(loaded)))(base),
                 unsandboxedApiState,
+                { gatewayOnlyPaths: pluginExtensionPlan.unsandboxedPaths },
               ),
             // The inline session-scoped activation replaces the path-loaded one;
             // the dedupe counts both as pi-desk-bundled activations.
