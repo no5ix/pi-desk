@@ -387,7 +387,7 @@ export function createSessionBackgroundTasksExtension(
           // Host-side task tools are callable only when the matching session-side
           // tool is in the worker's active-tool allowlist. The generic gateway
           // must not turn a profile that excludes bg_run into a host capability.
-          disposeTaskApis = apiRegistry.registerOwner("pi-background-tasks", definitions.map((definition) => ({
+          disposeTaskApis = apiRegistry.registerOwner("pi-desk-platform:background-tasks", definitions.map((definition) => ({
             ...definition,
             __piDeskRequiresActiveTool: true,
           } as ToolDefinition)));
