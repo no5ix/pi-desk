@@ -7275,6 +7275,7 @@ export async function startRpcSession(
         path: contextModeEntry, source: "pi-desk-builtin", origin: "pi-desk", scope: "builtin",
       });
     }
+    const runtimeApiBridgeToken = randomUUID();
     let pluginWorkerProxy: ReturnType<typeof createPluginWorkerProxyExtension> | undefined;
     // Here the allow-list is the point: extensions stay loaded, their tools and what
     // the parent did not have stay out of the registry.
@@ -7451,6 +7452,7 @@ export async function startRpcSession(
             ownerSessionId: pluginWorkerSessionId,
             registry,
             paths: pluginExtensionPlan.sandboxedPaths,
+            runtimeApiBridgeToken,
             extensionSources: pluginExtensionPlan.sandboxedSources,
             cwd: sessionCwd,
             allowedRoots: [...new Set([sessionCwd, agentDir, ...pluginExtensionPlan.sandboxedRoots])],
@@ -7481,7 +7483,7 @@ export async function startRpcSession(
     // Shared by the session extension and the host-capability setup below. The
     // gateway factory is loaded with the resource loader; built-in host APIs are
     // attached once their session executor and policy are known.
-    const unsandboxedApiState = createUnsandboxedApiRegistry();
+    const unsandboxedApiState = createUnsandboxedApiRegistry(runtimeApiBridgeToken);
     const services = await (async () => {
       try {
         return await createAgentSessionServices({
