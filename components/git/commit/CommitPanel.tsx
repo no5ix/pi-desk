@@ -14,6 +14,7 @@ import {
   GitShelfIcon,
   GitState,
   GitTabs,
+  GitUnshelveIcon,
   statusLetter,
   useGitMenu,
   type GitMenuItem,
