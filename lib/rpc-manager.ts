@@ -6593,6 +6593,7 @@ function armSupervisorEvaluatorSettle(evaluatorSessionId: string, workerSessionI
         parentSessionId: workerSessionId,
         createdAt: new Date().toISOString(),
       });
+      invalidateSessionListCache();
     } catch (error) {
       console.error("[supervisor] could not refresh evaluator family metadata at settle:", error instanceof Error ? error.message : error);
     }
