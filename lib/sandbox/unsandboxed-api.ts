@@ -72,8 +72,20 @@ export function createUnsandboxedApiRegistry(bridgeToken = randomUUID()): Unsand
       if (!definition.parameters || !Value.Check(definition.parameters as any, args)) {
         throw new Error(`internal API arguments do not match the registered schema: ${name}`);
       }
+      let preparedArgs = args;
+      const prepareArguments = (definition as any).prepareArguments;
+      if (typeof prepareArguments === "function") {
+        const prepared = prepareArguments(args);
+        if (!prepared || typeof prepared !== "object" || Array.isArray(prepared)) {
+          throw new Error("internal API prepareArguments must return an argument object");
+        }
+        if (!Value.Check(definition.parameters as any, prepared)) {
+          throw new Error("internal API prepareArguments returned arguments that do not match the registered schema");
+        }
+        preparedArgs = prepared as Record<string, unknown>;
+      }
       if (signal?.aborted) throw new Error("internal API invocation was cancelled");
-      return definition.execute(`internal:${owner}:${randomUUID()}`, args, signal);
+      return definition.execute(`internal:${owner}:${randomUUID()}`, preparedArgs, signal);
     },
     getBridgeToken() {
       return activeBridgeToken;
