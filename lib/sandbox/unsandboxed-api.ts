@@ -161,16 +161,34 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
               results.push({ tool: call.tool, error: "API arguments must be an object", isError: true });
               continue;
             }
-            if (api.parameters && !Value.Check(api.parameters as any, args)) {
-              const errors = [...Value.Errors(api.parameters as any, args)]
-                .slice(0, 8)
-                .map((error) => `${error.path || "/"}: ${error.message}`);
-              results.push({
-                tool: call.tool,
-                error: `arguments do not match the registered API schema: ${errors.join("; ")}`,
-                isError: true,
-              });
-              continue;
+            if (api.parameters) {
+              let valid = false;
+              try {
+                valid = Value.Check(api.parameters as any, args);
+              } catch (error) {
+                results.push({
+                  tool: call.tool,
+                  error: `the registered API schema could not be validated safely: ${error instanceof Error ? error.message : String(error)}`,
+                  isError: true,
+                });
+                continue;
+              }
+              if (!valid) {
+                let errors: string[] = [];
+                try {
+                  errors = [...Value.Errors(api.parameters as any, args)]
+                    .slice(0, 8)
+                    .map((error) => `${error.path || "/"}: ${error.message}`);
+                } catch {
+                  errors = ["the API arguments failed schema validation"];
+                }
+                results.push({
+                  tool: call.tool,
+                  error: `arguments do not match the registered API schema: ${errors.join("; ")}`,
+                  isError: true,
+                });
+                continue;
+              }
             }
             try {
               const result = await api.execute(
