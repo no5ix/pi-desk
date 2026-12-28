@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { resolve as resolvePath } from "node:path";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
 import type {
@@ -203,6 +204,10 @@ export function withUnsandboxedApiRegistryBridge(
                     registered.set(definition.name, {
                       ...definition,
                       __piDeskRequiresActiveTool: true,
+                      // The session worker may invoke only the host-side counterpart
+                      // registered by the same extension entry point. This prevents
+                      // one plugin from borrowing another plugin's host authority.
+                      __piDeskOwnerPath: resolvePath(String(extension.resolvedPath ?? extension.path ?? "")),
                     } as ToolDefinition);
                     disposeOwner();
                     disposeOwner = state.registerOwner(ownerKey, [...registered.values()]);
@@ -304,6 +309,7 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
           // not needed for ordinary agent calls.
           includeRawResults: Type.Optional(Type.Boolean({ description: "Internal worker-bridge flag. Do not set in ordinary agent calls." })),
           bridgeToken: Type.Optional(Type.String({ minLength: 1, description: "Opaque credential for returning raw worker-bridge results. Never set manually." })),
+          workerSourcePath: Type.Optional(Type.String({ minLength: 1, description: "Trusted worker caller identity; populated only by the runtime bridge." })),
           internalApiToken: Type.Optional(Type.String({ minLength: 1, description: "Authorization credential for explicitly authorized internal APIs. Never set manually." })),
         }, { additionalProperties: false }) as any,
         execute: async (
@@ -344,7 +350,17 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
             // internal token: both the worker bridge and the distinct internal
             // authorization credential must be present.
             if (isInternalApi && (!isWorkerBridgeCall || rawArgs.internalApiToken !== state.getInternalApiToken())) continue;
-            if (isWorkerBridgeCall && (api as any).__piDeskWorkerCallable !== true && !isInternalApi) continue;
+            if (isWorkerBridgeCall && !isInternalApi) {
+              const ownerPath = typeof (api as any).__piDeskOwnerPath === "string"
+                ? resolvePath((api as any).__piDeskOwnerPath)
+                : undefined;
+              const callerPath = typeof rawArgs.workerSourcePath === "string"
+                ? resolvePath(rawArgs.workerSourcePath)
+                : undefined;
+              // A worker extension can call its own host-side instance, not
+              // arbitrary tools registered by other host extensions.
+              if (!ownerPath || !callerPath || ownerPath !== callerPath) continue;
+            }
             if (available.has(api.name)) {
               throw new Error(`duplicate unsandboxed API registration: ${api.name}`);
             }
