@@ -24,6 +24,12 @@ interface EffectiveSystemPromptPointer {
   snapshotId: string;
 }
 
+interface BranchSnapshotIndex {
+  version: number;
+  sessionId: string;
+  snapshots: Record<string, string>;
+}
+
 function sessionKey(sessionId: string): string {
   return createHash("sha256").update(sessionId).digest("hex");
 }
@@ -40,21 +46,37 @@ function versionPath(id: string, agentDir = getAgentDir()): string {
   return join(agentDir, SNAPSHOT_DIRECTORY, "versions", id + ".json");
 }
 
+function branchIndexPath(sessionId: string, agentDir = getAgentDir()): string {
+  return join(agentDir, SNAPSHOT_DIRECTORY, "branches", sessionKey(sessionId) + ".json");
+}
+
+function readBranchSnapshotIndex(sessionId: string): BranchSnapshotIndex {
+  try {
+    const index = JSON.parse(readFileSync(branchIndexPath(sessionId), "utf8")) as Partial<BranchSnapshotIndex>;
+    if (index.version === SNAPSHOT_VERSION && index.sessionId === sessionId
+      && typeof index.snapshots === "object" && index.snapshots !== null && !Array.isArray(index.snapshots)) {
+      return { version: SNAPSHOT_VERSION, sessionId, snapshots: index.snapshots as Record<string, string> };
+    }
+  } catch {
+    // A missing or malformed index is equivalent to no branch-specific captures.
+  }
+  return { version: SNAPSHOT_VERSION, sessionId, snapshots: {} };
+}
+
 /** Persist an immutable, content-addressed prompt version and advance the session's latest pointer. */
 export function writeEffectiveSystemPromptSnapshot(
   sessionId: string,
   systemPrompt: string,
   cwd?: string,
-  options: { advanceLatest?: boolean } = {},
+  options: { advanceLatest?: boolean; branchAnchorId?: string } = {},
 ): string | null {
   if (!sessionId || typeof systemPrompt !== "string" || !systemPrompt.trim()) return null;
   try {
     const sha256 = createHash("sha256").update(systemPrompt).digest("hex");
     const id = snapshotId(sessionId, sha256);
-    if (readEffectiveSystemPromptSnapshotReference(sessionId) === id
-      && readEffectiveSystemPromptSnapshotByReference(sessionId, id) === systemPrompt) {
-      return id;
-    }
+    const snapshotAlreadyValid = readEffectiveSystemPromptSnapshotByReference(sessionId, id) === systemPrompt;
+    if (snapshotAlreadyValid && options.advanceLatest !== false && !options.branchAnchorId
+      && readEffectiveSystemPromptSnapshotReference(sessionId) === id) return id;
     const directory = join(getAgentDir(), SNAPSHOT_DIRECTORY);
     const versionsDirectory = join(directory, "versions");
     mkdirSync(versionsDirectory, { recursive: true, mode: 0o700 });
@@ -73,6 +95,16 @@ export function writeEffectiveSystemPromptSnapshot(
     // the pointer; side chats may hold this immutable reference for their entire lifetime.
     if (readEffectiveSystemPromptSnapshotByReference(sessionId, id) !== systemPrompt) {
       writePrivateFileAtomicSync(versionPath(id), JSON.stringify(snapshot) + "\n");
+    }
+    if (options.branchAnchorId) {
+      const anchorId = options.branchAnchorId;
+      if (typeof anchorId !== "string" || !anchorId.trim()) return id;
+      const index = readBranchSnapshotIndex(sessionId);
+      index.snapshots[anchorId] = id;
+      const branchesDirectory = join(getAgentDir(), SNAPSHOT_DIRECTORY, "branches");
+      mkdirSync(branchesDirectory, { recursive: true, mode: 0o700 });
+      chmodSync(branchesDirectory, 0o700);
+      writePrivateFileAtomicSync(branchIndexPath(sessionId), JSON.stringify(index) + "\n");
     }
     if (options.advanceLatest !== false) {
       const pointer: EffectiveSystemPromptPointer = { version: SNAPSHOT_VERSION, sessionId, snapshotId: id };
@@ -124,6 +156,25 @@ export function readEffectiveSystemPromptSnapshotByReference(sessionId: string, 
 export function readEffectiveSystemPromptSnapshot(sessionId: string): string | null {
   const id = readEffectiveSystemPromptSnapshotReference(sessionId);
   return id ? readEffectiveSystemPromptSnapshotByReference(sessionId, id) : null;
+}
+
+
+/** Resolve the newest captured provider prompt whose request anchor belongs to this branch. */
+export function readEffectiveSystemPromptSnapshotForBranch(
+  sessionId: string,
+  entries: readonly unknown[],
+): { snapshotId: string; systemPrompt: string } | null {
+  if (!sessionId || !Array.isArray(entries)) return null;
+  const index = readBranchSnapshotIndex(sessionId);
+  for (let i = entries.length - 1; i >= 0; i -= 1) {
+    const entry = entries[i] as { id?: unknown } | null;
+    if (!entry || typeof entry.id !== "string") continue;
+    const id = index.snapshots[entry.id];
+    if (typeof id !== "string") continue;
+    const systemPrompt = readEffectiveSystemPromptSnapshotByReference(sessionId, id);
+    if (systemPrompt) return { snapshotId: id, systemPrompt };
+  }
+  return null;
 }
 
 /** Recover the last system message from a persisted Pi branch without rebuilding project context. */
