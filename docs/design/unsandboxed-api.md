@@ -60,7 +60,9 @@ internal invocation method; it does not own a separate preflight callback or alt
 The API reviews the original command through the shared Sentinel command-authorization helper,
 then either uses the exact approved host boundary or launches through the owning session executor.
 With Sentinel disabled, commands that would otherwise require review remain inside the session
-executor when one is active; they are not silently promoted to host execution.
+executor when one is active; they are not silently promoted to host execution. Chat workspaces
+retain their dedicated loader and tool-surface policy rather than using this normal-session
+activation path.
 
 ## Explicit non-goals
 
