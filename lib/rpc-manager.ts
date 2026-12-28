@@ -7340,8 +7340,16 @@ export async function startRpcSession(
     if (backgroundTasksSource.entryPath) {
       const entryPath = canonicalPath(backgroundTasksSource.entryPath);
       const packageRoot = dirname(dirname(entryPath));
-      pluginExtensionPlan.sandboxedPaths = [...new Set([...pluginExtensionPlan.sandboxedPaths, entryPath])];
-      pluginExtensionPlan.unsandboxedPaths = [...new Set([...pluginExtensionPlan.unsandboxedPaths, entryPath])];
+      // Merge by canonical identity so a package already discovered through the
+      // ordinary plugin manager is not loaded twice through a symlinked path.
+      pluginExtensionPlan.sandboxedPaths = [
+        ...pluginExtensionPlan.sandboxedPaths.filter((path) => canonicalPath(path) !== entryPath),
+        entryPath,
+      ];
+      pluginExtensionPlan.unsandboxedPaths = [
+        ...pluginExtensionPlan.unsandboxedPaths.filter((path) => canonicalPath(path) !== entryPath),
+        entryPath,
+      ];
       pluginExtensionPlan.sandboxedRoots = [...new Set([...pluginExtensionPlan.sandboxedRoots, packageRoot])];
       pluginExtensionPlan.sandboxedSources = [
         ...pluginExtensionPlan.sandboxedSources.filter((source) => canonicalPath(source.path) !== entryPath),
