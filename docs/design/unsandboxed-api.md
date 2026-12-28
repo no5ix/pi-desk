@@ -38,7 +38,9 @@ allowed; no separate `host_bash`, `host_write`, or `host_edit` agent tools are c
 The worker uses the same parent-registered `run_unsandboxed` tool as the rest of the agent. Internal
 worker host requests use the same `runtime.api.call` path, carrying an API name and JSON
 arguments. The parent resolves that request through the same gateway, so a worker cannot name
-an arbitrary parent function or invoke another worker's proxy.
+an arbitrary parent function or invoke another worker's proxy. The credential used to return raw
+worker results is separate from the credential that reveals internal APIs; only the explicitly
+authorized Context Mode worker request receives the latter.
 
 Managed Context Mode registers `ctx_execute` as a session-owned runtime API. Its isolated
 extension uses the generic runtime API process bridge; the parent implementation still enforces
