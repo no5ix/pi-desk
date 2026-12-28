@@ -1,6 +1,7 @@
-import { useId, useLayoutEffect, useRef } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { Translate } from "@/lib/i18n/types";
 import { MarkdownBody } from "./MarkdownBody";
+import { CheckIcon, CopyIcon } from "./CodeBlockIcons";
 
 // One card shape shared by the header's two prompt panels: the head says what the card is and
 // what it is waiting for, so an empty card has a sentence and not a bare italic line. The body
@@ -11,6 +12,7 @@ interface PromptCardProps {
   hint: string;
   prompt: string | null;
   emptyText: string;
+  translate: Translate;
   /** Fit the content: the card takes the prompt's height up to 60dvh and scrolls past it
    *  on a wide window. On a phone it takes the whole box the header placement hands it
    *  (`--top-panel-max-height`), so a real five-item first prompt reads whole instead of
@@ -20,7 +22,7 @@ interface PromptCardProps {
   autoHeight?: boolean;
 }
 
-function PromptMarkdownCard({ title, hint, prompt, emptyText, autoHeight }: PromptCardProps) {
+function PromptMarkdownCard({ title, hint, prompt, emptyText, translate, autoHeight }: PromptCardProps) {
   // The window opens at the prompt's start. The card first shows the sidebar's clipped
   // first message and swaps in the full prompt when the detail read lands, and iPhone
   // Safari (WebKit) hands a recreated scroll element the position it had when the card
@@ -49,11 +51,43 @@ function PromptMarkdownCard({ title, hint, prompt, emptyText, autoHeight }: Prom
     raf = requestAnimationFrame(holdTop);
     return () => cancelAnimationFrame(raf);
   }, [prompt]);
+  // The card's copy glyph, at the head's right edge: the prompt is prose the reader
+  // takes to a prompt, a doc, a ticket, and dragging a selection out of a scrolling
+  // card is the old way. Icon only, the same two sheets the code header and the
+  // message row draw (CodeBlockIcons), and the one-second check is their confirmation.
+  const [copied, setCopied] = useState(false);
+  const copiedTimerRef = useRef<number | null>(null);
+  useEffect(() => () => {
+    if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current);
+  }, []);
+  const copyPrompt = () => {
+    if (!prompt) return;
+    void navigator.clipboard.writeText(prompt).then(() => {
+      setCopied(true);
+      if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current);
+      copiedTimerRef.current = window.setTimeout(() => {
+        copiedTimerRef.current = null;
+        setCopied(false);
+      }, 1000);
+    });
+  };
   return (
     <section className={`system-prompt-panel${autoHeight ? " system-prompt-panel--fit" : ""} app-menu`} aria-label={title}>
       <div className="system-prompt-head">
         <strong className="system-prompt-title">{title}</strong>
         <span className="system-prompt-hint">{hint}</span>
+        {prompt ? (
+          <button
+            type="button"
+            className="system-prompt-copy markdown-code-action"
+            onClick={copyPrompt}
+            title={copied ? translate("i18n.copied") : translate("i18n.copy")}
+            aria-label={copied ? translate("i18n.copied") : translate("i18n.copy")}
+            aria-live="polite"
+          >
+            {copied ? <CheckIcon /> : <CopyIcon />}
+          </button>
+        ) : null}
       </div>
       <div id={`system-prompt-scroll${scrollerId}`} className="system-prompt-scroll app-menu-list" ref={scrollRef}>
         {prompt ? (
@@ -86,6 +120,12 @@ function PromptMarkdownCard({ title, hint, prompt, emptyText, autoHeight }: Prom
           .system-prompt-panel--fit {
             max-height: var(--top-panel-max-height, 60dvh);
           }
+        }
+        .system-prompt-copy {
+          /* The head's right edge: the card's top-right corner. The glyph box itself
+             is the shared .markdown-code-action control. */
+          margin-left: auto;
+          flex: 0 0 auto;
         }
         .system-prompt-scroll {
           min-height: 0;
@@ -136,6 +176,7 @@ export function SystemPromptPanel({ loading, prompt, translate }: Props) {
       hint={hint}
       prompt={prompt}
       emptyText={emptyText}
+      translate={translate}
     />
   );
 }
@@ -147,6 +188,7 @@ export function UserFirstPromptPanel({ prompt, translate }: { prompt: string | n
       hint={translate("user.firstPrompt.view")}
       prompt={prompt ?? null}
       emptyText={translate("user.firstPrompt.empty")}
+      translate={translate}
       autoHeight
     />
   );

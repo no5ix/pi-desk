@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ToolEntry } from "@/lib/tool-presets";
 import type { Translate } from "@/lib/i18n/types";
 
@@ -95,26 +95,34 @@ function EmptyState({ children }: { children: string }) {
 }
 
 export function ToolDefinitionsPanel({ loading, tools, translate }: Props) {
-  // What the model is sent: under codemode's "only" mode the active built-in tools are reached
-  // from scripts, and codemode's description lists them.
-  const declaredTools = useMemo(
-    () => tools?.filter((tool) => tool.active && !tool.declarationHidden) ?? null,
-    [tools],
-  );
+  // Every tool the session can reach, not only the declarations one request carries.
+  // The panel used to list the declared set alone, so a chat whose request declares
+  // just codemode showed one row while the session can reach a dozen more: the tools
+  // codemode's "only" mode calls from scripts (`declarationHidden`) and the installed
+  // tools this session does not run are listed too, and the detail pane says which
+  // state a row is in.
+  const listedTools = tools ?? null;
   const [selectedToolName, setSelectedToolName] = useState<string | null>(null);
 
   useEffect(() => {
     setSelectedToolName((current) => (
-      declaredTools?.some((tool) => tool.name === current)
+      listedTools?.some((tool) => tool.name === current)
         ? current
-        : declaredTools?.[0]?.name ?? null
+        : listedTools?.[0]?.name ?? null
     ));
-  }, [declaredTools]);
+  }, [listedTools]);
 
-  const selectedTool = declaredTools?.find((tool) => tool.name === selectedToolName)
-    ?? declaredTools?.[0]
+  const selectedTool = listedTools?.find((tool) => tool.name === selectedToolName)
+    ?? listedTools?.[0]
     ?? null;
   const fields = selectedTool ? getToolParameterFields(selectedTool.parameters) : [];
+  // The detail pane keeps its element across a selection, so its scroll depth survives
+  // the swap: pick a short definition after reading deep into a long one and the new
+  // tool opens mid-page. Each selection opens the pane at its top.
+  const detailScrollRef = useRef<HTMLDivElement | null>(null);
+  useLayoutEffect(() => {
+    detailScrollRef.current?.scrollTo(0, 0);
+  }, [selectedToolName]);
 
   return (
     <div className="tool-definitions-panel app-menu">
@@ -124,26 +132,26 @@ export function ToolDefinitionsPanel({ loading, tools, translate }: Props) {
       <div className="tool-definitions-head">
         <strong className="tool-definitions-title">{translate("tools.label")}</strong>
         <span className="tool-definitions-hint">{translate("tools.title")}</span>
-        {declaredTools && declaredTools.length > 0 && (
-          <span className="tool-definitions-count" title={translate("tools.title")}>{declaredTools.length}</span>
+        {listedTools && listedTools.length > 0 && (
+          <span className="tool-definitions-count" title={translate("tools.title")}>{listedTools.length}</span>
         )}
       </div>
       <nav className="tool-definitions-sidebar" aria-label={translate("tools.title")}>
         <div className="tool-definitions-list">
-          {declaredTools && declaredTools.length > 0 ? declaredTools.map((tool) => {
+          {listedTools && listedTools.length > 0 ? listedTools.map((tool) => {
             const selected = tool.name === selectedTool?.name;
             return (
               <button
                 key={tool.name}
                 type="button"
-                className={`tool-definitions-item${selected ? " selected" : ""}`}
+                className={`tool-definitions-item${selected ? " selected" : ""}${tool.active ? "" : " is-inactive"}`}
                 aria-pressed={selected}
                 onClick={() => setSelectedToolName(tool.name)}
               >
                 <code>{tool.name}</code>
               </button>
             );
-          }) : declaredTools ? (
+          }) : listedTools ? (
             <EmptyState>{translate("tools.noTools")}</EmptyState>
           ) : (
             <EmptyState>{loading ? translate("tools.loading") : translate("tools.load")}</EmptyState>
@@ -153,13 +161,18 @@ export function ToolDefinitionsPanel({ loading, tools, translate }: Props) {
 
       <section className="tool-definition-detail" aria-label={translate("tools.details")}>
         {selectedTool ? (
-          <div className="tool-definition-scroll">
+          <div className="tool-definition-scroll" ref={detailScrollRef}>
             {selectedTool.description && (
               <section className="tool-definition-section">
                 <div className="tool-definition-section-label">{translate("tools.description")}</div>
                 <div className="tool-definition-description">{selectedTool.description}</div>
               </section>
             )}
+            {selectedTool.active
+              ? selectedTool.declarationHidden && (
+                  <div className="tool-definition-state">{translate("tools.stateScriptOnly")}</div>
+                )
+              : <div className="tool-definition-state">{translate("tools.stateInactive")}</div>}
 
             <section className="tool-definition-section">
               <div className="tool-definition-section-label">
@@ -211,7 +224,7 @@ export function ToolDefinitionsPanel({ loading, tools, translate }: Props) {
           </div>
         ) : (
           <EmptyState>
-            {declaredTools
+            {listedTools
               ? translate("tools.noTools")
               : loading
                 ? translate("tools.loading")
@@ -226,6 +239,13 @@ export function ToolDefinitionsPanel({ loading, tools, translate }: Props) {
         .tool-definitions-panel {
           display: grid;
           grid-template-columns: clamp(112px, 26%, 220px) minmax(0, 1fr);
+          /* The head spans row 1 (app/native-theme.css) and the two panes sit in row 2.
+             Without rows the body row is content-sized, and the grid's align-content
+             stretch gives the fixed card's whole leftover height to the head's row: picking a
+             shorter definition grew the head by 55-159px (measured) and pushed both
+             panes down. Row 2 takes the rest, so the panes sit still and the detail
+             scrolls inside its own layer. */
+          grid-template-rows: auto minmax(0, 1fr);
           height: min(600px, 75dvh);
           min-height: 240px;
           overflow: hidden;
@@ -275,6 +295,12 @@ export function ToolDefinitionsPanel({ loading, tools, translate }: Props) {
           font-size: 11px;
           font-weight: 600;
           overflow-wrap: anywhere;
+        }
+        /* A tool this session does not run is listed for completeness: a quieter ink
+           says "here, not live", and the selected row keeps its full-strength name. */
+        .tool-definitions-panel .tool-definitions-item.is-inactive:not(.selected) code {
+          color: var(--text-dim);
+          font-weight: 500;
         }
         .tool-definition-scroll {
           padding: 14px 16px 20px;
@@ -353,6 +379,12 @@ export function ToolDefinitionsPanel({ loading, tools, translate }: Props) {
           padding: 2px 0 10px;
           color: var(--text-dim);
           font-size: 11px;
+        }
+        .tool-definition-state {
+          margin: 10px 0 2px;
+          color: var(--text-dim);
+          font-size: 11px;
+          line-height: 1.45;
         }
         .tool-definition-guidelines {
           margin: 0;

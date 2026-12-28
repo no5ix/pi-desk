@@ -280,6 +280,8 @@ export const zhCNLocale: LocalePlugin = {
     "tools.allowedValues": "可选值",
     "tools.defaultValue": "默认值",
     "tools.guidelines": "提示词规则",
+    "tools.stateScriptOnly": "会话内可用；由 Code mode 脚本调用，请求中不携带它的声明。",
+    "tools.stateInactive": "已安装；当前会话未运行它。",
     "session.info": "会话信息",
     "session.name": "名称",
     "session.file": "会话文件",

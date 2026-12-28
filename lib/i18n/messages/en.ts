@@ -280,6 +280,8 @@ export const enLocale: LocalePlugin = {
     "tools.allowedValues": "Allowed",
     "tools.defaultValue": "Default",
     "tools.guidelines": "Prompt guidelines",
+    "tools.stateScriptOnly": "Active in the session; Code mode scripts call it, and requests carry no declaration for it.",
+    "tools.stateInactive": "Installed; this session does not run it.",
     "session.info": "Session info",
     "session.name": "Name",
     "session.file": "Session File",
