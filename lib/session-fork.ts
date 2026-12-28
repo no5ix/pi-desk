@@ -105,11 +105,12 @@ export function createSideSession(
 ): { sessionId: string; path: string } {
   const copy = copySessionBranch(sourcePath, liveLeafId, () => name);
   const [header, first, ...rest] = readFileSync(copy.path, "utf8").trimEnd().split("\n");
+  if (!header || !first) throw new Error("The copied side-chat session is empty");
   const firstEntry = JSON.parse(first) as { parentId?: string | null };
-  // Resolve the prompt from the copied branch itself, not the session-wide latest
-  // pointer: the source may have advanced on another branch after this selected leaf.
-  const copiedEntries = readFileSync(copy.path, "utf8").trimEnd().split("\n")
-    .slice(1).filter(Boolean).map((line) => JSON.parse(line) as SessionEntry);
+  // Parse the copied branch once. Its entries, not a session-wide latest pointer,
+  // define the prompt and tool state at the selected fork point.
+  const copiedEntries = [first, ...rest].filter(Boolean)
+    .map((line) => JSON.parse(line) as SessionEntry);
   const selectedBranchPrompt = extractSystemPromptFromEntries(copiedEntries);
   const parentPromptSnapshotId = selectedBranchPrompt
     ? writeEffectiveSystemPromptSnapshot(copy.sourceSessionId, selectedBranchPrompt, undefined, { advanceLatest: false })
