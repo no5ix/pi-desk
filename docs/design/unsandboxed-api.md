@@ -5,7 +5,7 @@ crossing, not an arbitrary host shell or JavaScript escape hatch.
 
 ## Agent-facing tools
 
-- One `run_in_host` tool is registered in the parent runtime and activated whenever the session
+- One `run_unsandboxed` tool is registered in the parent runtime and activated whenever the session
   has eligible host/runtime APIs. Agents use this same tool whether their other tools execute in
   the parent runtime or in the isolated plugin worker.
 - It accepts API discovery and a sequential batch of up to 16 named calls. The dispatcher
@@ -34,7 +34,7 @@ allowed; no separate `host_bash`, `host_write`, or `host_edit` agent tools are c
 
 ## Worker-to-host calls
 
-The worker uses the same parent-registered `run_in_host` tool as the rest of the agent. Internal
+The worker uses the same parent-registered `run_unsandboxed` tool as the rest of the agent. Internal
 worker host requests use the same `runtime.api.call` path, carrying an API name and JSON
 arguments. The parent resolves that request through the same gateway, so a worker cannot name
 an arbitrary parent function or invoke another worker's proxy.
@@ -51,7 +51,7 @@ The `pi-background-tasks` extension is loaded in the parent runtime because its 
 task registry is also the source of truth for the Tasks panel, completion notifications, and
 supervisor watches. Its tool definitions (including `bg_run`, `bg_status`, `bg_logs`, and
 `bg_kill`) are captured as one `pi-background-tasks` owner registration and are exposed only
-through `run_in_host`; they are not standalone agent tools. A worker invokes them through the
+through `run_unsandboxed`; they are not standalone agent tools. A worker invokes them through the
 same generic runtime API bridge as any other explicitly registered parent API.
 
 The session-bound spawn adapter remains an internal execution-policy hook: it selects the owning
@@ -65,5 +65,5 @@ executor is active; they are not silently promoted to host execution.
 The gateway does not make worker-owned APIs host APIs, does not grant runtime plugin APIs that
 are absent from the active tool set, does not bypass the per-session Seatbelt executor, and does
 not expose arbitrary code evaluation. Explicit gateway-only APIs are available only when their
-own registration and authorization permit them. Worker plugins use `run_in_host` only for named
+own registration and authorization permit them. Worker plugins use `run_unsandboxed` only for named
 APIs intentionally registered by the parent runtime.
