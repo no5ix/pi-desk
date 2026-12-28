@@ -45,7 +45,7 @@ test('delegate child passes the original command to the generic spawn adapter', 
     assert.equal(spawnRequest.options.__piDeskOriginalCommand, 'pi --mode text --print');
     assert.equal(spawnRequest.options.cwd, workspace);
     assert.equal(spawnRequest.options.env, childEnv);
-    assert.ok(spawnRequest.options.__piDeskPolicySignal instanceof AbortSignal);
+    assert.ok((spawnRequest.options.__piDeskPolicySignal as AbortSignal) instanceof AbortSignal);
   } finally {
     await rm(runtimeRoot, { recursive: true, force: true });
     await rm(workspace, { recursive: true, force: true });
@@ -78,7 +78,7 @@ test('ordinary background tasks pass the unwrapped command to the generic spawn 
     assert.ok(spawnRequest);
     assert.equal(spawnRequest.options.__piDeskOriginalCommand, 'touch ./generated.txt');
     assert.equal(spawnRequest.options.cwd, workspace);
-    assert.ok(spawnRequest.options.__piDeskPolicySignal instanceof AbortSignal);
+    assert.ok((spawnRequest.options.__piDeskPolicySignal as AbortSignal) instanceof AbortSignal);
   } finally {
     await rm(runtimeRoot, { recursive: true, force: true });
     await rm(workspace, { recursive: true, force: true });
