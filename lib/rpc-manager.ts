@@ -7884,14 +7884,6 @@ export async function startRpcSession(
     providerCaptureMetadata.sessionId = inner.sessionId;
     providerCaptureMetadata.modelRuntime = inner.modelRuntime as object;
     installProviderRequestCapture(inner.agent, providerCaptureMetadata);
-    // Keep a prompt available before the first provider request. The stream-function wrapper
-    // refreshes this snapshot from the provider-facing transcript on every actual model request.
-    const initialEffectiveSystemPrompt = inner.agent.state?.systemPrompt || inner.systemPrompt;
-    if (!subagentResources && !chatOnly && !chatWorkspace && !isSideChat && !isSupervisorEvaluator && !isSentinel
-      && initialEffectiveSystemPrompt) {
-      writeEffectiveSystemPromptSnapshot(inner.sessionId, initialEffectiveSystemPrompt, sessionCwd);
-    }
-
     // A pinned selection replaces only the coding tools of the SDK's initial loadout, which
     // already holds the extension tools pi activates on registration and whatever
     // `defaultTools` names (such as `+codemode`), so installed extensions stay usable in
@@ -7934,6 +7926,13 @@ export async function startRpcSession(
           ? () => contextFilesSystemPrompt(inner.resourceLoader.getAgentsFiles().agentsFiles)
           : undefined);
     exactSystemPromptRef.current = exactSystemPrompt;
+    // Seed the durable snapshot after the session's actual active tools have been resolved.
+    // The provider-request hook refreshes it again with the final provider-facing prompt.
+    const initialEffectiveSystemPrompt = inner.agent.state?.systemPrompt || inner.systemPrompt;
+    if (!subagentResources && !chatOnly && !chatWorkspace && !isSideChat && !isSupervisorEvaluator && !isSentinel
+      && initialEffectiveSystemPrompt) {
+      writeEffectiveSystemPromptSnapshot(inner.sessionId, initialEffectiveSystemPrompt, sessionCwd);
+    }
     const mcpHost = builtins?.mcpHost ?? subagentMcp?.mcpHost;
     // The supervisor's view of this conversation. Every part of its decision is a **live read**, so
     // the header's switch, the task manager's counts and the subagent runs answer for the instant the
