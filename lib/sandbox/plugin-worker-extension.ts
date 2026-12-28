@@ -135,13 +135,17 @@ async function handleWorkerHostRequest(frame: any, ctx?: any, pi?: ExtensionAPI,
   const opts = args.opts && typeof args.opts === "object" ? { ...args.opts, signal: ctx?.signal } : { signal: ctx?.signal };
   if (frame.method === "runtime.api.call") {
     if (!pi) throw new Error("runtime API call has no parent runtime");
-    const activeTools = loadSafe(() => pi.getActiveTools(), []);
-    if (!activeTools.includes("run_unsandboxed")) {
-      throw new Error("the parent unsandboxed API gateway is not active for this session");
-    }
+    // This is a trusted worker-to-host dispatch, not a model-issued
+    // run_unsandboxed call. The gateway's active-tool selection must not disable
+    // plugin-owned host APIs: doing so breaks extensions whenever the user hides
+    // the optional agent-facing gateway tool. Owner-path authorization below is
+    // the actual capability boundary for this dispatch.
     const gateway = getRuntimeApiGateway?.();
     if (!gateway || typeof gateway.execute !== "function") {
       throw new Error("the parent unsandboxed API gateway is not registered");
+    }
+    if (typeof runtimeApiBridgeToken !== "string" || runtimeApiBridgeToken.length === 0) {
+      throw new Error("the parent unsandboxed API bridge credential is unavailable");
     }
     const apiName = String(args.name ?? "");
     const apiArguments = args.arguments && typeof args.arguments === "object" && !Array.isArray(args.arguments)
