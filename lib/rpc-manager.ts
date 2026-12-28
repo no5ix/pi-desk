@@ -6644,9 +6644,12 @@ async function runSupervisorEvaluator(
   trigger: SupervisorEvaluationTrigger,
 ): Promise<SupervisorEvaluationResult> {
   const worker = getLiveRpcSession(workerSessionId);
-  const workerSessionFile = (await resolveSessionPath(workerSessionId))
-    ?? (worker ? persistRpcSessionFile(workerSessionId) : null);
-  if (!workerSessionFile) {
+  let workerSessionFile = await resolveSessionPath(workerSessionId);
+  // A path-cache hit is not proof that the live session has flushed a file there yet.
+  if ((!workerSessionFile || !existsSync(workerSessionFile)) && worker) {
+    workerSessionFile = persistRpcSessionFile(workerSessionId);
+  }
+  if (!workerSessionFile || !existsSync(workerSessionFile)) {
     return { kind: "none", reason: "The worker's session history could not be found for evaluation." };
   }
   const workerCwd = worker?.cwd ?? readSessionHeader(workerSessionFile)?.cwd ?? undefined;
