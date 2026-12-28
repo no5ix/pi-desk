@@ -82,7 +82,6 @@ import { announceAttention, announceRunEnd, noteComposerWorkPending, noteConvers
 import type { AgentRunOutcome, AgentTaskSnapshot } from "./types";
 import { errorMessage } from "./errors.ts";
 import { PRESET_READ_ONLY } from "./tool-presets";
-import { analyzeBashCommand } from "./sandbox/sentinel-command-analysis.mjs";
 import { createSessionHistoryTool, SESSION_HISTORY_TOOL_NAME } from "./session-history-tool.ts";
 export type { AgentRunOutcome, AgentTaskSnapshot } from "./types";
 import { isVerboseLogging } from "../bin/pi-web-options.js";
@@ -7373,35 +7372,12 @@ export async function startRpcSession(
         sessionBackgroundTasksExtension = createSessionBackgroundTasksExtension(
           backgroundTasksSource.entryPath,
           backgroundTaskOwnerSessionId,
-          async (command, cwd, signal, env) => {
-            const analysis = analyzeBashCommand({
-              command,
-              cwd,
-              workspaceRoots: sessionSandbox
-                ? sessionSandbox.registry.getSessionWritableRoots(sessionSandbox.ownerSessionId)
-                : [canonicalPath(sessionCwd)],
-            });
-            // Without Sentinel, risky commands still run only inside the owning
-            // session executor. A missing reviewer is not a reason to bypass
-            // Seatbelt or to disable the task manager.
-            if (!sentinelEnabled || !analysis.requiresSentinel) return;
-            const verdict = await requestSentinelPermission(backgroundTaskOwnerSessionId, {
-              command,
-              cwd,
-              env,
-              analysis,
-              signal,
-              executionBoundary: "host-approved-background-task",
-            });
-            if (verdict.decision !== "approve") {
-              throw new Error(verdict.reason || "Sentinel denied this background command; nothing was executed.");
-            }
-            return {
-              kind: "sentinel-approved" as const,
-              requestId: verdict.requestId,
-              sessionId: backgroundTaskOwnerSessionId,
-            };
-          },
+          sentinelEnabled
+            ? (request) => requestSentinelPermission(backgroundTaskOwnerSessionId, {
+                ...request,
+                executionBoundary: "host-approved-background-task",
+              })
+            : undefined,
           Boolean(sessionSandbox),
           unsandboxedApiState,
         );
