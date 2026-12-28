@@ -184,7 +184,7 @@ Lane A residual hardening is now covered by automated tests. No remaining harden
 - [x] `npm run test` passes offline in isolated temp dirs, including the Pi hook characterisation gate.
 - [x] Pi hook behaviour relied on by the delegate child guard is proven by execution and committed as evidence, not inferred from type declarations.
 - [x] Fusion's persisted artifact bytes are proven unchanged against an independent pre-extraction oracle.
-- [ ] Verify that ordinary `bg_run` and delegate child spawn requests preserve the exact original command, working directory, child environment, and admission cancellation signal for the session-owned Sentinel/Seatbelt runtime API.
+- [ ] Run `tests/unit/registry-spawn-api.test.ts`: it now asserts that ordinary task and delegate spawn requests preserve the original command, working directory, child environment, and admission cancellation signal for the session-owned Sentinel/Seatbelt runtime API.
 - [x] No silent truncation, silent fallback, route substitution, unbounded inline answer, synthesized zero usage, fail-open guard hook, or undelivered seed exists on the delegate path, enforced by a mutation guard.
 - [x] A guard-hook exception fails closed: it latches terminal state and suppresses content instead of letting the original message set reach the provider.
 - [x] An incomplete response (`length`, non-`stop` stop reason) or a whitespace-only answer is never committed as a complete result, because a valid hash proves integrity but not completeness.
