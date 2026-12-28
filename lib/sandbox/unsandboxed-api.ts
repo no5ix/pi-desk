@@ -358,9 +358,9 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
           onUpdate?: (partial: any) => void,
           ctx?: any,
         ) => {
-          // The gateway must not bypass a session's active-tool selection. This is
-          // especially important for host bash/write/edit: their unsandboxed APIs
-          // are available only when the corresponding ordinary capability is active.
+          // Model-originated gateway calls must respect the session's active-tool
+          // selection. Worker-originated calls use a separate source-path capability
+          // and can reach only their own plugin's host-side instance.
           const activeNames = typeof (pi as any).getActiveTools === "function"
             ? new Set<string>((pi as any).getActiveTools())
             : null;
