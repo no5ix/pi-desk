@@ -113,10 +113,10 @@ function resultText(value: unknown): { content: Array<{ type: "text"; text: stri
  * here belongs to one AgentSession and its getAllTools() view is never shared with
  * another session.
  *
- * Runtime plugin tools are discovered from the live Pi registry. Session-worker
- * proxies carry a private execution-location marker and are never eligible.
- * Built-in host APIs are passed separately so the ordinary session bash/write/edit
- * tools can never be mistaken for their unsandboxed counterparts.
+ * Runtime plugin tools are reconciled from the live Pi registry into a dedicated
+ * session owner on each request. Session-worker proxies carry a private
+ * execution-location marker and are never eligible. Built-in host APIs are passed
+ * separately so ordinary session tools cannot be mistaken for host counterparts.
  */
 export function createUnsandboxedApiExtension(state: UnsandboxedApiState): InlineExtension {
   return {
