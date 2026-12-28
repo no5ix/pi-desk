@@ -7350,7 +7350,7 @@ export async function startRpcSession(
     // that bus it has to own the instance, so the session gets a bus from here and the
     // extension's entrypoint as an extra loader path. A subagent run and a Chat-only session
     // load no extensions at all, so they get neither.
-    const backgroundTasksSource = !sentinelEnabled || subagentResources || chatOnly || isSupervisorEvaluator || isSentinel
+    const backgroundTasksSource = subagentResources || chatOnly || isSupervisorEvaluator || isSentinel
       ? { entryPath: null as string | null, reason: "disabled" as const }
       : resolveBackgroundTasksExtension(process.env, sessionCwd);
     const strictSandboxRequired = permissionSettings.mode === SANDBOX_MODE_STRICT;
@@ -7375,7 +7375,10 @@ export async function startRpcSession(
                 ? sessionSandbox.registry.getSessionWritableRoots(sessionSandbox.ownerSessionId)
                 : [canonicalPath(sessionCwd)],
             });
-            if (!analysis.requiresSentinel) return;
+            // Without Sentinel, risky commands still run only inside the owning
+            // session executor. A missing reviewer is not a reason to bypass
+            // Seatbelt or to disable the task manager.
+            if (!sentinelEnabled || !analysis.requiresSentinel) return;
             const verdict = await requestSentinelPermission(backgroundTaskOwnerSessionId, {
               command,
               cwd,
