@@ -40,9 +40,9 @@ export function resolveEvaluatorWorkerInheritance(args: {
   const storedWorkerPrompt = readEffectiveSystemPromptSnapshot(workerSessionId);
   const systemPrompt = worker
     ? worker.getExactSystemPromptOverride()
-      ?? storedWorkerPrompt
       ?? worker.inner.agent.state?.systemPrompt
       ?? worker.inner.systemPrompt
+      ?? storedWorkerPrompt
       ?? extractSystemPromptFromEntries(workerBranch)
       ?? undefined
     : storedWorkerPrompt ?? extractSystemPromptFromEntries(workerBranch) ?? undefined;
