@@ -1,8 +1,27 @@
-import { defineTool } from "@earendil-works/pi-coding-agent";
+import { defineTool, type InlineExtension } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { getSessionHistoryDelta, retrieveActiveSessionHistory } from "./session-history-retrieval.ts";
 
 export const SESSION_HISTORY_TOOL_NAME = "get_session_history";
+
+/**
+ * Register history retrieval as a session extension tool, not a one-time
+ * createAgentSession customTool. Pi rebuilds extension tools on reload; a
+ * customTool supplied only at session construction is not part of that
+ * lifecycle and can disappear while the persisted prompt still advertises it.
+ */
+export function createSessionHistoryToolExtension(
+  defaultSessionId: string,
+  getLiveEntries?: (sessionId: string) => readonly unknown[] | undefined,
+): InlineExtension {
+  return {
+    name: "pi-desk-session-history",
+    hidden: true,
+    factory: (pi) => {
+      pi.registerTool(createSessionHistoryTool(defaultSessionId, getLiveEntries));
+    },
+  };
+}
 
 function validSessionId(value: string): boolean {
   return /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(value) && !value.includes("..");
