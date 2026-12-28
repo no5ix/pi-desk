@@ -963,7 +963,9 @@ export function createSubagentController(
       const runtimeApiBridgeToken = randomUUID();
       const internalApiToken = randomUUID();
       const unsandboxedApiState = createUnsandboxedApiRegistry(runtimeApiBridgeToken, internalApiToken);
-      const hostBuiltinApis = sessionSandboxActive()
+      const hostCapabilitiesAvailable = sessionSandboxActive()
+        && readPermissionSettings(agentDir).mode === SANDBOX_MODE_STRICT;
+      const hostBuiltinApis = hostCapabilitiesAvailable
         ? createUnsandboxedBuiltinApiDefinitions({
             ownerSessionId: sandboxOwnerSessionId,
             cwd: childCwd,
@@ -980,14 +982,14 @@ export function createSubagentController(
       const backgroundTasksSource = profile.loadExtensions
         ? resolveBackgroundTasksExtension(process.env, childCwd)
         : { entryPath: null, reason: "disabled" as const };
-      const backgroundTasksExtension = backgroundTasksSource.entryPath && sessionSandboxActive()
+      const backgroundTasksExtension = backgroundTasksSource.entryPath
         ? createSessionBackgroundTasksExtension(
             backgroundTasksSource.entryPath,
             sandboxOwnerSessionId,
             dependencies.requestSentinelApproval
               ? (request) => dependencies.requestSentinelApproval!(sandboxOwnerSessionId, request)
               : undefined,
-            true,
+            hostCapabilitiesAvailable,
             unsandboxedApiState,
           )
         : undefined;
