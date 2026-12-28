@@ -2318,7 +2318,7 @@ export class AgentSessionWrapper {
         this.sessionId,
         withRunSpan(this.lastRunOutcome, announceStartedAt, finishedAt),
         this.localRunRequestedAt,
-        backgroundWorkStarted: false,
+        false,
         composerWorkPending,
       );
     } catch (error) {
