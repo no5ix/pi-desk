@@ -7367,7 +7367,8 @@ export async function startRpcSession(
     // interface over the session's own EventBus (lib/background-tasks/). Reopened
     // workers rebuild the same host adapter and session-worker copy so their task
     // tools survive resume; Chat-only sessions still load neither.
-    const backgroundTasksSource = chatOnly || isSupervisorEvaluator || isSentinel
+    const backgroundTasksEnabled = !subagentResources || subagentResources.loadExtensions;
+    const backgroundTasksSource = !backgroundTasksEnabled || chatOnly || isSupervisorEvaluator || isSentinel
       ? { entryPath: null as string | null, reason: "disabled" as const }
       : resolveBackgroundTasksExtension(process.env, sessionCwd);
     const strictSandboxRequired = permissionSettings.mode === SANDBOX_MODE_STRICT;
