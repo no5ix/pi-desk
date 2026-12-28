@@ -245,6 +245,12 @@ export function readFileTailSync(filePath: string, maxBytes = EVALUATOR_RELATION
 const EVALUATOR_BRIEF_INTRO = /independent, read-only evaluator for a Pi worker session/;
 const EVALUATOR_WORKER_ID_LINE = /Worker session ID:\s*([0-9a-fA-F][0-9a-fA-F-]{7,63})/;
 const EVALUATOR_ROW_NAME_PREFIXES = ["Evaluator", "Supervisor evaluator"] as const;
+const EVALUATOR_PARENT_NEGATIVE_CACHE_MS = 2_000;
+
+interface EvaluatorParentMemoEntry {
+  workerId: string | null;
+  checkedAt: number;
+}
 
 /** The worker named by a persisted evaluator-fork marker or a legacy inspection brief. */
 export function parseEvaluatorBriefWorkerId(text: string): string | null {
@@ -273,12 +279,12 @@ export function parseEvaluatorBriefWorkerId(text: string): string | null {
  * replaced when this module is (re)evaluated, because the module's code owns the parse rules: a
  * rule change in dev (a reload) must re-derive, never answer from the previous rule's nulls. */
 const EVALUATOR_PARENT_MEMO_KEY = "__piEvaluatorParentMemo";
-(globalThis as Record<string, unknown>)[EVALUATOR_PARENT_MEMO_KEY] = new Map<string, string | null>();
-function evaluatorParentMemo(): Map<string, string | null> {
+(globalThis as Record<string, unknown>)[EVALUATOR_PARENT_MEMO_KEY] = new Map<string, EvaluatorParentMemoEntry>();
+function evaluatorParentMemo(): Map<string, EvaluatorParentMemoEntry> {
   const g = globalThis as Record<string, unknown>;
-  let memo = g[EVALUATOR_PARENT_MEMO_KEY] as Map<string, string | null> | undefined;
+  let memo = g[EVALUATOR_PARENT_MEMO_KEY] as Map<string, EvaluatorParentMemoEntry> | undefined;
   if (!memo) {
-    memo = new Map();
+    memo = new Map<string, EvaluatorParentMemoEntry>();
     g[EVALUATOR_PARENT_MEMO_KEY] = memo;
   }
   return memo;
@@ -298,7 +304,7 @@ export function deriveEvaluatorParents(
   options: {
     readHead: (path: string) => string | null;
     readTail?: (path: string) => string | null;
-    memo: Map<string, string | null>;
+    memo: Map<string, EvaluatorParentMemoEntry>;
     maxMemo?: number;
   },
 ): Map<string, string> {
@@ -314,8 +320,8 @@ export function deriveEvaluatorParents(
     const name = session.name;
     if (!name || !EVALUATOR_ROW_NAME_PREFIXES.some((prefix) => name.startsWith(prefix))) continue;
     const cached = options.memo.get(session.id);
-    if (cached !== undefined) {
-      if (cached && cached !== session.id) derived.set(session.id, cached);
+    if (cached && (cached.workerId !== null || Date.now() - cached.checkedAt < EVALUATOR_PARENT_NEGATIVE_CACHE_MS)) {
+      if (cached.workerId && cached.workerId !== session.id) derived.set(session.id, cached.workerId);
       continue;
     }
     let workerId = parseEvaluatorBriefWorkerId(session.firstMessage ?? "");
@@ -327,7 +333,7 @@ export function deriveEvaluatorParents(
     // Legacy persistent evaluators put the worker id in their first user message.
     if (!workerId && session.path) workerId = parseEvaluatorBriefWorkerId(options.readHead(session.path) ?? "");
     if (workerId === session.id) workerId = null;
-    options.memo.set(session.id, workerId);
+    options.memo.set(session.id, { workerId, checkedAt: Date.now() });
     if (workerId) derived.set(session.id, workerId);
   }
   return derived;
