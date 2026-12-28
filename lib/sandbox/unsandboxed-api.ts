@@ -224,11 +224,36 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
                 source: builtinByName.has(api.name) ? "pi-desk" : "runtime-plugin",
               }))
             : undefined;
-          return resultText({
-            ...(discovery ? { apis: discovery } : {}),
-            results,
-            success: results.every((result) => result.isError !== true),
-          });
+          const content: Array<Record<string, unknown>> = [];
+          if (discovery) {
+            content.push({ type: "text", text: "Available unsandboxed APIs:\\n" + serialize(discovery) });
+          }
+          for (const entry of results) {
+            content.push({ type: "text", text: `[${entry.tool}]` });
+            if (entry.error) {
+              content.push({ type: "text", text: `Error: ${entry.error}` });
+              continue;
+            }
+            const nestedContent = (entry.result as any)?.content;
+            if (Array.isArray(nestedContent)) {
+              content.push(...nestedContent);
+            } else {
+              content.push({ type: "text", text: serialize(entry.result) });
+            }
+          }
+          const success = results.every((result) => result.isError !== true);
+          return {
+            content,
+            isError: !success,
+            details: {
+              success,
+              results: results.map(({ tool, error, isError }) => ({
+                tool,
+                ...(error ? { error } : {}),
+                ...(isError ? { isError: true } : {}),
+              })),
+            },
+          } as any;
         },
       } as ToolDefinition;
 
