@@ -178,19 +178,38 @@ export function readEffectiveSystemPromptSnapshotForBranch(
 
 /** Recover the last system message from a persisted Pi branch without rebuilding project context. */
 export function extractSystemPromptFromEntries(entries: readonly unknown[]): string | null {
+  const messages = entries.flatMap((entry) => {
+    const candidate = entry as { type?: unknown; message?: unknown } | null;
+    return candidate?.type === "message" && typeof candidate.message === "object" && candidate.message !== null
+      ? [candidate.message as { role?: unknown; content?: unknown }]
+      : [];
+  });
+
   try {
-    const messages = entries.flatMap((entry) => {
-      const candidate = entry as { type?: unknown; message?: unknown } | null;
-      return candidate?.type === "message" && typeof candidate.message === "object" && candidate.message !== null
-        ? [candidate.message]
-        : [];
-    });
     const prompt = getCurrentSystemPrompt(messages as never);
-    return typeof prompt === "string" && prompt.trim() ? prompt : null;
+    if (typeof prompt === "string" && prompt.trim()) return prompt;
   } catch {
-    // Historical transcripts can contain legacy or partially-written system entries.
-    // Prompt recovery is best-effort: a malformed entry must not prevent a branch or
-    // evaluator from opening with the SDK's normal prompt.
-    return null;
+    // Fall through to the legacy transcript representation below. Historical sessions
+    // may contain a plain system message that predates the SDK's section-aware format.
   }
+
+  // Compatibility for old sessions whose system prompt is stored as a single plain
+  // system message. Prefer the last system message, matching the SDK's current-prompt
+  // semantics, and support both string content and serialized text blocks.
+  const legacySystemMessage = messages.findLast((message) => message.role === "system");
+  if (!legacySystemMessage) return null;
+  const content = legacySystemMessage.content;
+  const text = typeof content === "string"
+    ? content
+    : Array.isArray(content)
+      ? content.flatMap((block) => {
+          if (typeof block === "string") return [block];
+          if (block && typeof block === "object" && (block as { type?: unknown }).type === "text"
+            && typeof (block as { text?: unknown }).text === "string") {
+            return [(block as { text: string }).text];
+          }
+          return [];
+        }).join("")
+      : "";
+  return text.trim() ? text : null;
 }
