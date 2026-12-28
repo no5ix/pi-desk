@@ -83,7 +83,12 @@ function canonicalMutationTarget(rawPath: unknown, cwd: string): string {
 }
 
 /** Keep host-side approval from overriding hard-denied paths or another session's workspace. */
-function assertHostFileMutationMayBeReviewed(registry: ReturnType<typeof getSessionExecutorRegistry>, ownerSessionId: string, targetPath: string): void {
+function assertHostFileMutationMayBeReviewed(
+  registry: ReturnType<typeof getSessionExecutorRegistry>,
+  ownerSessionId: string,
+  targetPath: string,
+  options: { allowOwnerWritableRoots?: boolean } = {},
+): void {
   // macOS volumes are commonly case-insensitive. Keep the host-side hard-deny
   // policy aligned with the filesystem rather than relying on case-sensitive
   // regexes used by the diagnostic mirror.
@@ -114,11 +119,14 @@ function assertHostFileMutationMayBeReviewed(registry: ReturnType<typeof getSess
   }
   if (targetPath.split(path.sep).some((part) => part.toLowerCase() === ".git")) throw new Error("Git metadata is not eligible for Sentinel override");
   const roots = registry.getSessionWritableRoots(ownerSessionId);
-  if (roots.some((root: string) => isPathInside(root, targetPath))) {
+  const insideOwnerWritableRoots = roots.some((root: string) => isPathInside(root, targetPath));
+  if (insideOwnerWritableRoots && !options.allowOwnerWritableRoots) {
     throw new Error("this path is writable through the session sandbox; use the ordinary write/edit tool instead");
   }
   const policyResult = writePermissionReason({ projectRoots: roots }, targetPath);
-  if (policyResult !== "denied: outside the writable roots") throw new Error(policyResult.replace(/^denied: /, "file mutation is blocked: "));
+  if (policyResult !== "denied: outside the writable roots" && !(options.allowOwnerWritableRoots && policyResult === "allowed")) {
+    throw new Error(policyResult.replace(/^denied: /, "file mutation is blocked: "));
+  }
 }
 
 /** Run Pi's original write/edit implementation in the trusted host only after exact Sentinel approval. */
@@ -416,14 +424,18 @@ export function createUnsandboxedBuiltinApiDefinitions(deps: {
   const hostFileMutation = (toolName: "write" | "edit", base: ToolDefinition): ToolDefinition => ({
     ...base,
     name: toolName,
-    description: String(base.description ?? "") + "\n\nExplicit host-side file capability outside the session Seatbelt sandbox. Use only when the task genuinely requires a path outside this session's writable roots. Credential stores, Pi agent data, Git metadata, hard-linked files, and another live session's workspace remain blocked.",
+    description: String(base.description ?? "") + "\n\nExplicit host-side file capability outside the session Seatbelt sandbox. Use only when the task explicitly requires host-side file access; this may include the owning session's project workspace. Credential stores, Pi agent data, Git metadata, hard-linked files, and another live session's workspace remain blocked.",
     execute: async (toolCallId: string, params: Record<string, unknown>, signal?: AbortSignal, onUpdate?: any, ctx?: any) => {
       if (signal?.aborted) throw new Error("aborted");
       const registry = getSessionExecutorRegistry();
       const ownerRecord = registry.getSession(deps.ownerSessionId);
       if (!ownerRecord) throw new Error("the owning session is unavailable; refusing host file mutation");
       const targetPath = canonicalMutationTarget(params.path, deps.cwd);
-      assertHostFileMutationMayBeReviewed(registry, deps.ownerSessionId, targetPath);
+      // run_unsandboxed is an explicit request to cross the Seatbelt boundary.
+      // It may target this session's own writable roots; only foreign sessions,
+      // credential stores, Git metadata, hard links, and other hard-denied paths
+      // remain excluded. The ordinary write/edit tools still use the session executor.
+      assertHostFileMutationMayBeReviewed(registry, deps.ownerSessionId, targetPath, { allowOwnerWritableRoots: true });
       if (canonicalMutationTarget(targetPath, deps.cwd) !== targetPath) throw new Error("host file mutation target changed during validation; nothing was written");
       let exactParams: Record<string, unknown>;
       if (toolName === "write") {
@@ -434,6 +446,9 @@ export function createUnsandboxedBuiltinApiDefinitions(deps: {
         exactParams = { path: targetPath, edits: params.edits };
       }
       if (deps.requestSentinelApproval) {
+        const writableRootsSnapshot = JSON.stringify(
+          registry.getSessionWritableRoots(deps.ownerSessionId).map((root: string) => path.resolve(root)).sort(),
+        );
         const operation = toolName === "write"
           ? { kind: "file.write" as const, path: targetPath, content: String(exactParams.content) }
           : { kind: "file.edit" as const, path: targetPath, edits: JSON.parse(JSON.stringify(exactParams.edits)) as unknown[] };
@@ -449,7 +464,7 @@ export function createUnsandboxedBuiltinApiDefinitions(deps: {
             cwd: deps.cwd,
             analysis: {
               complete: true,
-              reasons: ["explicit host-side file mutation outside the session writable roots"],
+              reasons: ["explicit host-side file mutation through run_unsandboxed, outside the session Seatbelt boundary"],
               paths: [targetPath],
             },
             operation: approvedOperation,
@@ -461,10 +476,13 @@ export function createUnsandboxedBuiltinApiDefinitions(deps: {
         if (registry.getSession(deps.ownerSessionId) !== ownerRecord) {
           throw new Error("the owning session changed during Sentinel review; nothing was executed");
         }
-        if (registry.getSessionWritableRoots(deps.ownerSessionId).some((root: string) => isPathInside(root, targetPath))) {
-          throw new Error("file mutation target became session-writable during Sentinel review; retry through the session sandbox");
+        const currentWritableRootsSnapshot = JSON.stringify(
+          registry.getSessionWritableRoots(deps.ownerSessionId).map((root: string) => path.resolve(root)).sort(),
+        );
+        if (currentWritableRootsSnapshot !== writableRootsSnapshot) {
+          throw new Error("the owning session writable roots changed during Sentinel review; refusing host file mutation");
         }
-        assertHostFileMutationMayBeReviewed(registry, deps.ownerSessionId, targetPath);
+        assertHostFileMutationMayBeReviewed(registry, deps.ownerSessionId, targetPath, { allowOwnerWritableRoots: true });
         if (canonicalMutationTarget(targetPath, deps.cwd) !== targetPath) {
           throw new Error("host file mutation target changed during Sentinel review; nothing was executed");
         }
