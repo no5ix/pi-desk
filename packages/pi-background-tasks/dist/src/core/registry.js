@@ -1121,7 +1121,11 @@ export class BackgroundTaskRegistry {
                 lease,
                 launchNonce,
                 invocation,
-                spawn: this.spawn,
+                spawn: (command, args, spawnOptions) => this.spawn(command, args, {
+                    ...spawnOptions,
+                    __piDeskOriginalCommand: normalizedCommand,
+                    __piDeskPolicySignal: admission.controller.signal,
+                }),
                 killProcess: this.killProcess,
                 killTree: this.killTree,
                 platform: this.platform,
@@ -1317,6 +1321,8 @@ export class BackgroundTaskRegistry {
         try {
             this.assertTaskAdmissionOpen('a background task', admission);
             const child = await this.spawn(invocation.shell, invocation.args, {
+                __piDeskOriginalCommand: normalizedCommand,
+                __piDeskPolicySignal: admission.controller.signal,
                 cwd: ctx.cwd,
                 detached: this.platform !== 'win32',
                 stdio: ['ignore', 'pipe', 'pipe'],
@@ -1652,6 +1658,8 @@ export class BackgroundTaskRegistry {
         try {
             this.assertTaskAdmissionOpen('a delegate task', admission);
             const child = await this.spawn(launch.executable, piLaunchArgv(launch, [...request.argv]), {
+                __piDeskOriginalCommand: command,
+                __piDeskPolicySignal: admission.controller.signal,
                 cwd: ctx.cwd,
                 detached: this.platform !== 'win32',
                 shell: false,
@@ -1873,6 +1881,8 @@ export class BackgroundTaskRegistry {
         try {
             this.assertTaskAdmissionOpen('an attested Pi task', admission);
             const captured = await attested.spawnAndCapturePi(this.spawn, argv, {
+                __piDeskOriginalCommand: command,
+                __piDeskPolicySignal: admission.controller.signal,
                 cwd: ctx.cwd,
                 detached: this.platform !== 'win32',
                 shell: false,
