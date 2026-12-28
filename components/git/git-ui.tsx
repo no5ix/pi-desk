@@ -401,6 +401,16 @@ export function GitRefreshIcon() {
   );
 }
 
+/** Unshelve: the work lifted out of a shelf. */
+export function GitUnshelveIcon() {
+  return (
+    <svg {...TAB_ICON}>
+      <path d="M2.6 7.4v5.4h10.8V7.4" />
+      <path d="M8 10.6V3.4M5.4 5.9 8 3.3l2.6 2.6" />
+    </svg>
+  );
+}
+
 export function GitTrashIcon() {
   return (
     <svg {...TAB_ICON}>
