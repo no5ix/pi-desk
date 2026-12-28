@@ -7944,7 +7944,10 @@ export async function startRpcSession(
       // through unless it is in the selection, which a pin never names.
       const unsandboxedGatewayAvailable = !subagentResources && !isSupervisorEvaluator && !isSentinel && !chatOnly && !chatWorkspace
         && (unsandboxedBuiltinApis.length > 0 || contextModeHostApis.length > 0 || pluginExtensionPlan.unsandboxedPaths.length > 0 || backgroundTasksAvailable || (builtins?.extensions?.length ?? 0) > 0);
-      const unsandboxedGatewayNames = unsandboxedGatewayAvailable
+      const sideChatAllowsGateway = !isSideChat
+        || !sideRelation?.parentToolNames
+        || sideRelation.parentToolNames.includes("run_unsandboxed");
+      const unsandboxedGatewayNames = unsandboxedGatewayAvailable && sideChatAllowsGateway
         ? ["run_unsandboxed"]
         : [];
       inner.setActiveToolsByName(chatRestricted
