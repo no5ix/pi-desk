@@ -7371,17 +7371,17 @@ export async function startRpcSession(
                   ]
                 : []),
               ...(isSideChat && exactSystemPromptOverride !== undefined ? [exactSystemPromptExtension] : []),
-              ...(isSentinel
-                ? [createSessionHistoryToolExtension(
-                    sandboxOwnerSessionId ?? sessionId,
-                    (targetSessionId) => {
-                      const live = getLiveRpcSession(targetSessionId);
-                      if (!live?.isAlive()) return undefined;
-                      if (live.inner.sessionManager.getSessionId() !== targetSessionId) return undefined;
-                      return live.inner.sessionManager.getBranch() as unknown as SessionEntry[];
-                    },
-                  )]
-                : []),
+              // Every project worker can inspect its own active-branch request history.
+              // Sentinel is the one exception: its tool is bound to the worker it is reviewing.
+              createSessionHistoryToolExtension(
+                isSentinel ? sandboxOwnerSessionId ?? sessionId : sessionId,
+                (targetSessionId) => {
+                  const live = getLiveRpcSession(targetSessionId);
+                  if (!live?.isAlive()) return undefined;
+                  if (live.inner.sessionManager.getSessionId() !== targetSessionId) return undefined;
+                  return live.inner.sessionManager.getBranch() as unknown as SessionEntry[];
+                },
+              ),
               createProviderRequestCaptureExtension(providerCaptureMetadata),
               createPromptSectionOrderExtension(),
             ],
