@@ -7276,6 +7276,10 @@ export async function startRpcSession(
     if (contextModeSource) {
       const contextModeEntry = canonicalPath(contextModeSource.entryPath);
       pluginExtensionPlan.sandboxedPaths.push(contextModeEntry);
+      // Load the managed plugin's host instance too. Its public tools are
+      // captured by the generic gateway; ctx_execute_process remains a separate
+      // internal API used only by the sandboxed worker's process bridge.
+      pluginExtensionPlan.unsandboxedPaths.push(contextModeEntry);
       pluginExtensionPlan.sandboxedRoots = [...new Set([...pluginExtensionPlan.sandboxedRoots, contextModeSource.packageRoot])];
       pluginExtensionPlan.sandboxedSources.push({
         path: contextModeEntry, source: "pi-desk-builtin", origin: "pi-desk", scope: "builtin",
