@@ -6,7 +6,7 @@ import { forkSessionName, sessionDisplayTitle } from "./session-fork-name";
 import { scanSessionFileInfo } from "./session-list-scanner";
 import { readSubagentRun } from "./subagents";
 import { SIDE_SESSION_NAME } from "./session-family";
-import { createSessionToolSelectionEntry, readSessionToolSelection } from "./session-tool-selection";
+import { createSessionToolSelectionEntry, readSessionToolSelection, TOOL_SELECTION_TYPE } from "./session-tool-selection";
 import { createSideBoundaryEntry, createSideMetadataEntry, readSideRelation } from "./side-session";
 import { extractSystemPromptFromEntries, readEffectiveSystemPromptSnapshotByReference, readEffectiveSystemPromptSnapshotForBranch, writeEffectiveSystemPromptSnapshot } from "./effective-system-prompt.ts";
 import type { SessionEntry } from "./types";
@@ -171,6 +171,19 @@ function copySessionBranch(
   }
 
   const branch = manager.getBranch(leafId);
+  // Tool-selection records are metadata attached to a branch leaf. The SDK does not
+  // necessarily include a leaf's trailing custom entry in getBranch(leafId), even
+  // though it is the current selection when the user forks without sending another
+  // message. Include only records attached to this branch, never pins from sibling
+  // branches.
+  const branchIds = new Set(branch.map((entry) => entry.id));
+  const leafToolSelectionEntries = manager.getEntries().filter((entry) =>
+    entry.type === "custom"
+    && entry.customType === TOOL_SELECTION_TYPE
+    && typeof entry.parentId === "string"
+    && branchIds.has(entry.parentId),
+  );
+  const branchWithLeafToolSelection = [...branch, ...leafToolSelectionEntries] as SessionEntry[];
   // A copy carrying a subagent's metadata would be read as that subagent and
   // folded, out of sight, into its parent's family.
   if (readSubagentRun(branch as unknown as SessionEntry[], "", sourcePath)) {
@@ -188,7 +201,7 @@ function copySessionBranch(
   // Read before createBranchedSession() repoints the instance to the copy.
   const name = nameFor(manager);
   const sourceSessionId = manager.getSessionId();
-  const toolSelection = readSessionToolSelection(branch as unknown as SessionEntry[]);
+  const toolSelection = readSessionToolSelection(branchWithLeafToolSelection);
   // The latest provider-visible tool manifest is the source of truth for the parent's
   // active tools, including extension and MCP tools that cannot be represented by the
   // built-in preset pin alone.
