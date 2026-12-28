@@ -253,7 +253,7 @@ export function parseEvaluatorBriefWorkerId(text: string): string | null {
   // branch (and again after the verdict); legacy sessions carry the old brief in a message.
   for (const line of text.split("\n")) {
     try {
-      const entry = JSON.parse(line) as { customType?: unknown; data?: { parentSessionId?: unknown } };
+      const entry = JSON.parse(line) as { type?: unknown; customType?: unknown; data?: { parentSessionId?: unknown } };
       if (entry?.type === "custom" && entry.customType === "pi-web:evaluator"
         && typeof entry.data?.parentSessionId === "string"
         && entry.data.parentSessionId.trim()) {
@@ -333,7 +333,7 @@ export function deriveEvaluatorParents(
   return derived;
 }
 
-/** The route's shape: memoised derivation with a real bounded head read. */
+/** The route's shape: memoised derivation with bounded head/tail reads. */
 export function deriveEvaluatorParentsForList(
   sessions: readonly { id: string; relation?: unknown; name?: string; path?: string; firstMessage?: string }[],
   knownParents: ReadonlyMap<string, string>,
