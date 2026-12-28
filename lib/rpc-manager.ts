@@ -7792,12 +7792,12 @@ export async function startRpcSession(
     // startup by registering a second API with the same name.
     const registeredHostApiNames = new Set(unsandboxedApiState.snapshot().map((api) => api.name));
     unsandboxedApiState.registerOwner(
-      "pi-desk-host-capabilities",
+      "pi-desk-platform:host-capabilities",
       unsandboxedBuiltinApis.filter((api) => !registeredHostApiNames.has(api.name)),
     );
     const registeredContextApiNames = new Set(unsandboxedApiState.snapshot().map((api) => api.name));
     unsandboxedApiState.registerOwner(
-      "pi-desk-context-mode",
+      "pi-desk-platform:context-mode",
       contextModeHostApis.filter((api) => !registeredContextApiNames.has(api.name)),
     );
     const sandboxCustomTools = sessionSandbox
