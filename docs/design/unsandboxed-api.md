@@ -5,10 +5,10 @@ crossing, not an arbitrary host shell or JavaScript escape hatch.
 
 ## Agent-facing tools
 
-- `run_unsandboxed` is registered in the parent runtime. It discovers and invokes active runtime
+- `run_in_host` is registered in the parent runtime. It discovers and invokes active runtime
   plugin tools plus Pi Desk-owned host APIs.
 - `run_in_host` is registered for isolated plugin-worker sessions. It delegates to the same
-  parent `run_unsandboxed` dispatcher; it does not maintain a second API list or execute a worker
+  parent `run_in_host` dispatcher; it does not maintain a second API list or execute a worker
   proxy in the host.
 - Both tools accept API discovery and a sequential batch of up to 16 named calls. The dispatcher
   validates every call against the registered TypeBox input schema, checks the session's active
