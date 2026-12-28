@@ -954,9 +954,9 @@ export function createSubagentController(
             codemode: codemodeEnabled,
           })
         : undefined;
-      // Resolve the same enabled plugin set used by ordinary sessions. Sandboxed
-      // extensions execute only in this child's strict plugin worker; explicit opt-outs
-      // are loaded by the child ResourceLoader below.
+      // Resolve the same enabled plugin set used by ordinary sessions. Each
+      // extension is loaded once in the host ResourceLoader and once in this
+      // child's strict plugin worker; host tools are exposed through run_unsandboxed.
       const pluginExtensionPlan = profile.loadExtensions
         ? await resolveSessionPluginExtensionPaths(childCwd, agentDir, settingsManager)
         : { sandboxedPaths: [], sandboxedRoots: [], sandboxedSources: [], unsandboxedPaths: [] };
@@ -1077,8 +1077,9 @@ export function createSubagentController(
         resourceLoaderOptions: {
           ...subagentExtensionLoaderOptions({ ...profile, mcp: mcpEnabled }, configuredPackageRoots(childCwd, agentDir, settingsManager)),
           ...skillsBinding.loaderOptions,
-          // Sandbox-aware extension loading mirrors startRpcSession(): never let the
-          // child ResourceLoader auto-discover sandboxed plugin code in the runtime.
+          // Never let the child ResourceLoader auto-discover extensions. The
+          // approved host paths below are explicit; the matching session copies
+          // are loaded only by the strict plugin worker.
           noExtensions: true,
           ...(pluginExtensionPlan.unsandboxedPaths.length > 0
             ? { additionalExtensionPaths: [...new Set([
