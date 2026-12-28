@@ -268,7 +268,7 @@ function captureProviderPayload(
       provider: model.provider,
       modelId: model.id,
       api: model.api,
-      systemPrompt: resolvedSystemPrompt,
+      systemPrompt: sanitizeCaptureValue(resolvedSystemPrompt) as string,
       systemPromptSha256: sha256(resolvedSystemPrompt),
       messagesSha256: sha256(serializedMessages),
       toolNames: payloadToolNames(source),
@@ -338,7 +338,7 @@ export function captureProviderRequest(
       provider: model.provider,
       modelId: model.id,
       api: model.api,
-      systemPrompt,
+      systemPrompt: sanitizeCaptureValue(systemPrompt) as string,
       systemPromptSha256: sha256(systemPrompt),
       messagesSha256: sha256(serializedMessages),
       toolNames: [...new Set(systemMessages.flatMap((message) => (
