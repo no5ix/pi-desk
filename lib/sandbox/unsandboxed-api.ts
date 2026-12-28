@@ -165,7 +165,15 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
               results.push({ tool: call.tool, error: "API arguments must be an object", isError: true });
               continue;
             }
-            if (api.parameters) {
+            if (!api.parameters || typeof api.parameters !== "object") {
+              results.push({
+                tool: call.tool,
+                error: "the registered API has no usable input schema; refusing invocation",
+                isError: true,
+              });
+              continue;
+            }
+            {
               let valid = false;
               try {
                 valid = Value.Check(api.parameters as any, args);
@@ -242,16 +250,27 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
             }
           }
           const success = results.every((result) => result.isError !== true);
+          const structuredResults = results.map(({ tool, result, error, isError }) => {
+            const nested = result && typeof result === "object" ? result as Record<string, unknown> : undefined;
+            return {
+              tool,
+              ...(nested && nested.structuredContent !== undefined
+                ? { structuredContent: nested.structuredContent }
+                : {}),
+              ...(nested && nested.details !== undefined ? { details: nested.details } : {}),
+              ...(error ? { error } : {}),
+              ...(isError ? { isError: true } : {}),
+            };
+          });
           return {
             content,
             isError: !success,
+            // Preserve plugin-provided machine-readable output across the gateway.
+            // Each entry is keyed by the exact API name so batched calls stay distinct.
+            structuredContent: { results: structuredResults },
             details: {
               success,
-              results: results.map(({ tool, error, isError }) => ({
-                tool,
-                ...(error ? { error } : {}),
-                ...(isError ? { isError: true } : {}),
-              })),
+              results: structuredResults,
             },
           } as any;
         },
