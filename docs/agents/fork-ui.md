@@ -1530,7 +1530,7 @@ It is a **dot**, not a labelled chip: the band is `--app-topbar-h` (38px) and th
 that band's only label, so a second word here is what pushed the header's actions off the end of the
 row before. Its lit ink is the app's **asked-for supervision yellow** — `--supervisor-on-ink`,
 declared as `#cdc12d` in the palette block at the top of `app/native-theme.css` (the tone the Git
-panel's synced chip carries) — painted in the **file header's live-sync halo** (`0 0 4px` in the
+panel's current-branch chip carries) — painted in the **file header's live-sync halo** (`0 0 4px` in the
 dot's own ink), so the app has one shape for "this is live, and watched" and one colour for the
 watching; the file header's live dot keeps its `--success`. **Off is that live dot's neutral ink
 (`--text-dim`) 40% shallower** — the app's one `--supervisor-off-ink` token, `color-mix(in srgb,

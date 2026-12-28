@@ -243,7 +243,15 @@ async function panel(label, { width, height, touch, theme = "light" }) {
   assert.ok(!/Pick a file to read its diff/.test(panelText), `${label}: the empty diff area says nothing`);
 
   // ─── a branch and its remote, at the same checkpoint, are one chip ───
-  const syncedRow = page.locator("#git-panel .git-log-row:has(.git-ref-chip.is-synced)").first();
+  // The asked-for #CDC12D border is the current branch chip alone: a synced
+  // pair on another branch is solid, not yellow.
+  const currentSynced = page.locator("#git-panel .git-ref-chip.is-synced.is-current");
+  assert.equal(await currentSynced.count(), 1, `${label}: the current branch pair is one chip`);
+  assert.equal((await currentSynced.first().innerText()).trim(), "origin & fix/flat-chat-blocks",
+    `${label}: the chip says origin & the branch`);
+  const currentBorder = await currentSynced.first().evaluate((el) => getComputedStyle(el).borderTopColor);
+  assert.equal(currentBorder, "rgb(205, 193, 45)", `${label}: the current branch chip wears the asked-for colour (${currentBorder})`);
+  const syncedRow = page.locator("#git-panel .git-log-row:has(.git-ref-chip.is-synced:not(.is-current))").first();
   assert.equal(await syncedRow.locator(".git-ref-chip").count(), 2,
     `${label}: the branch and its remote are one chip, not two (${await syncedRow.locator(".git-ref-chip").count()} chips on that row)`);
   const synced = syncedRow.locator(".git-ref-chip.is-synced");
@@ -251,7 +259,7 @@ async function panel(label, { width, height, touch, theme = "light" }) {
   assert.equal((await synced.first().innerText()).trim(), "origin & feat/synced-branch",
     `${label}: the chip says origin & the branch`);
   const syncedBorder = await synced.first().evaluate((el) => getComputedStyle(el).borderTopColor);
-  assert.equal(syncedBorder, "rgb(205, 193, 45)", `${label}: the synced chip's border is the asked-for colour (${syncedBorder})`);
+  assert.notEqual(syncedBorder, "rgb(205, 193, 45)", `${label}: #CDC12D is reserved for the current branch chip (${syncedBorder})`);
 
   // ─── right click is the browser's, not the panel's ───
   // (The phone shows one Git view at a time, so a branch row is only reachable
