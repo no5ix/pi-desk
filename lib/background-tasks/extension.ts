@@ -18,7 +18,7 @@ import { pathToFileURL } from "node:url";
 import type { Extension, ExtensionAPI, InlineExtension, LoadExtensionsResult } from "@earendil-works/pi-coding-agent";
 import { sandboxTaskChildSpawn, stripRuntimeCoordinates } from "../sandbox/launch.mjs";
 import { getSessionExecutorRegistry } from "../sandbox/session-executor-registry.mjs";
-import { registerUnsandboxedApiOwner } from "../sandbox/unsandboxed-api";
+import { registerUnsandboxedApiOwner, type UnsandboxedApiRegistry } from "../sandbox/unsandboxed-api";
 
 export const BACKGROUND_TASKS_PACKAGE_NAME = "pi-background-tasks";
 /** The manifest entry that registers the task registry, the tools, the dock and the host interface. */
@@ -258,6 +258,7 @@ export function createPreflightedBackgroundTasksExtension(
   ownerSessionId: string,
   beforeSpawn: (command: string, cwd: string, signal?: AbortSignal, env?: NodeJS.ProcessEnv) => Promise<SentinelBackgroundTaskAuthorization | void>,
   useSessionSandbox = true,
+  apiRegistry?: UnsandboxedApiRegistry,
 ): InlineExtension {
   return {
     name: "pi-desk-session-background-tasks",
@@ -326,7 +327,10 @@ export function createPreflightedBackgroundTasksExtension(
         spawn,
         beforeSpawn: async (command, cwd, signal, env) => beforeSpawn(command, cwd, signal, env),
       });
-      if (definitions.length > 0) registerUnsandboxedApiOwner(pi, "pi-background-tasks", definitions);
+      if (definitions.length > 0) {
+        if (apiRegistry) apiRegistry.registerOwner("pi-background-tasks", definitions);
+        else registerUnsandboxedApiOwner(pi, "pi-background-tasks", definitions);
+      }
     },
   };
 }
