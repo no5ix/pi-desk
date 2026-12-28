@@ -6592,6 +6592,10 @@ html:not(.dark) .session-item.is-selected .session-item-time {
      page takes its green (below) — the panel's `--success` is legible over near-black and
      the same green over a light page is not. */
   --git-branch-track: #2B7DDD;
+  /* The current checkout's ink, by request: the branch row's name and its dot, and the
+     group folder the branch lives in (its name, glyph and dot), in one amber nothing
+     else in the tree wears — the checkout is findable from a folded tree. */
+  --git-branch-current: #CBBF2D;
   --menu-radius: calc(var(--choice-row-radius) + var(--choice-inset) + 1px);
   --menu-inset: var(--choice-inset);
   --menu-row-radius: var(--choice-row-radius);
@@ -6630,6 +6634,8 @@ html.dark {
   /* The branch row's ahead/behind ink: the panel's green, which over a near-black page is
      a strong micro-text ink (the light theme takes blue, see above). */
   --git-branch-track: var(--success);
+  /* The current-checkout amber reads over a light page as it does over a dark one. */
+  --git-branch-current: #CBBF2D;
 }
 
 /* Config lists share menu geometry, including selected + adjacent hover.
@@ -23754,6 +23760,7 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
 
 .git-branch-row.is-current .sidebar-project-context-menu-branch-name {
   font-weight: 600;
+  color: var(--git-branch-current);
 }
 
 /* A branch name in the Git view is **one line**. The shared class comes from the
@@ -23814,7 +23821,17 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
 
 .git-branch-current-mark {
   flex: 0 0 auto;
-  color: var(--accent);
+  color: var(--git-branch-current);
+}
+
+/* The folder the current checkout stands in wears the checkout's ink: its name and
+   glyph go amber and the row carries the current branch's dot, so a folded `wt`
+   says "my branch is in here" (2026-12, by request). */
+.git-branch-row.is-group.is-current-group .sidebar-project-context-menu-branch-name {
+  color: var(--git-branch-current);
+}
+.git-branch-row.is-group.is-current-group .git-folder-mark {
+  color: var(--git-branch-current);
 }
 
 /* The ahead/behind pair is news, not a caption: it is the row's own answer to "can I
