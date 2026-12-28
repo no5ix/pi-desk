@@ -182,7 +182,6 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
               && typeof api.name === "string"
               && api.name !== TOOL_NAME
               && typeof api.execute === "function"
-              && api.parameters && typeof api.parameters === "object"
               && !(SESSION_EXECUTION_TOOL_NAMES.has(api.name) && !api.sourceInfo)
               && api[WORKER_EXECUTION_MARKER] !== "session-worker"
               && (api.execute as any)[WORKER_EXECUTION_MARKER] !== "session-worker")
