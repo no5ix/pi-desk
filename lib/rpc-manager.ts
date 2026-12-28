@@ -7419,7 +7419,7 @@ export async function startRpcSession(
       // panel integration. Load the package's ordinary extension in the session
       // worker as well, so bg_run is directly available inside the workspace.
       pluginExtensionPlan.sandboxedPaths.push(backgroundTaskEntryPath);
-      pluginExtensionPlan.sandboxedRoots = [...new Set([...pluginExtensionPlan.sandboxedRoots, dirname(backgroundTaskEntryPath)])];
+      pluginExtensionPlan.sandboxedRoots = [...new Set([...pluginExtensionPlan.sandboxedRoots, dirname(dirname(backgroundTaskEntryPath))])];
       pluginExtensionPlan.sandboxedSources.push({
         path: backgroundTaskEntryPath, source: "pi-desk-builtin", origin: "pi-desk", scope: "builtin",
       });
