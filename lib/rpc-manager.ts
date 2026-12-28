@@ -7281,10 +7281,14 @@ export async function startRpcSession(
       });
     }
     const runtimeApiBridgeToken = randomUUID();
+    const internalApiToken = randomUUID();
+    // Keep worker result delivery and owner-internal API authorization on distinct
+    // session-local credentials. A worker bridge token alone must never authorize
+    // Context Mode's privileged process API.
     // Create the registry before extension factories so the bundled background
     // extension can bind its APIs directly to this session, independent of
     // whether the SDK reuses one ExtensionAPI facade across factories.
-    const unsandboxedApiState = createUnsandboxedApiRegistry(runtimeApiBridgeToken);
+    const unsandboxedApiState = createUnsandboxedApiRegistry(runtimeApiBridgeToken, internalApiToken);
     let pluginWorkerProxy: ReturnType<typeof createPluginWorkerProxyExtension> | undefined;
     // Here the allow-list is the point: extensions stay loaded, their tools and what
     // the parent did not have stay out of the registry.
@@ -7441,6 +7445,7 @@ export async function startRpcSession(
             registry,
             paths: pluginExtensionPlan.sandboxedPaths,
             runtimeApiBridgeToken,
+            internalApiToken,
             getRuntimeApiGateway: () => unsandboxedApiState.getGateway(),
             ...(contextModeSource
               ? { contextModeSourcePath: canonicalPath(contextModeSource.entryPath) }
@@ -7741,7 +7746,7 @@ export async function startRpcSession(
       ? [createContextModeHostApiDefinition({
           ownerSessionId: pluginWorkerSessionId,
           cwd: sessionCwd,
-          bridgeToken: runtimeApiBridgeToken,
+          bridgeToken: internalApiToken,
           ...(sentinelEnabled
             ? { requestSentinelApproval: (request: any) => requestSentinelPermission(pluginWorkerSessionId!, request) }
             : {}),
