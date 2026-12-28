@@ -97,7 +97,7 @@ function sanitizeCaptureValue(value: unknown, seen = new WeakSet<object>(), pare
       .replace(/([?&](?:api[_-]?(?:key|token)|access[_-]?token|refresh[_-]?token|security[_-]?token|token|secret|password)=)[^&#\s]*/gi, "$1[REDACTED]")
       // Prompts and user messages often contain copied .env/config lines rather than
       // structured credential fields. Redact those inline assignments as well.
-      .replace(/\b((?:api[_-]?(?:key|token)|access[_-]?token|refresh[_-]?token|client[_-]?secret|password|secret|token)\s*[:=]\s*)["']?[^,\s"'\x60]+["']?/gi, "$1[REDACTED]");
+      .replace(/\b([\w.-]*(?:api[_-]?(?:key|token)|access[_-]?token|refresh[_-]?token|client[_-]?secret|password|secret|token)\s*[:=]\s*)["']?[^,\s"'\x60]+["']?/gi, "$1[REDACTED]");
   }
   if (value === null || typeof value !== "object") return value;
   if (seen.has(value)) return "[Circular]";
