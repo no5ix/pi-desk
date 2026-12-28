@@ -112,7 +112,7 @@ export function createSideSession(
     .slice(1).filter(Boolean).map((line) => JSON.parse(line) as SessionEntry);
   const selectedBranchPrompt = extractSystemPromptFromEntries(copiedEntries);
   const parentPromptSnapshotId = selectedBranchPrompt
-    ? writeEffectiveSystemPromptSnapshot(copy.sourceSessionId, selectedBranchPrompt)
+    ? writeEffectiveSystemPromptSnapshot(copy.sourceSessionId, selectedBranchPrompt, undefined, { advanceLatest: false })
     : null;
   const metadata = createSideMetadataEntry(
     copy.sourceSessionId,
