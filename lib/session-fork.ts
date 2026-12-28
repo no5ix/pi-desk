@@ -8,7 +8,7 @@ import { readSubagentRun } from "./subagents";
 import { SIDE_SESSION_NAME } from "./session-family";
 import { createSessionToolSelectionEntry, readSessionToolSelection } from "./session-tool-selection";
 import { createSideBoundaryEntry, createSideMetadataEntry, readSideRelation } from "./side-session";
-import { readEffectiveSystemPromptSnapshotByReference, readEffectiveSystemPromptSnapshotReference } from "./effective-system-prompt.ts";
+import { extractSystemPromptFromEntries, readEffectiveSystemPromptSnapshotByReference, writeEffectiveSystemPromptSnapshot } from "./effective-system-prompt.ts";
 import type { SessionEntry } from "./types";
 
 /**
@@ -106,10 +106,13 @@ export function createSideSession(
   const copy = copySessionBranch(sourcePath, liveLeafId, () => name);
   const [header, first, ...rest] = readFileSync(copy.path, "utf8").trimEnd().split("\n");
   const firstEntry = JSON.parse(first) as { parentId?: string | null };
-  const candidatePromptSnapshotId = readEffectiveSystemPromptSnapshotReference(copy.sourceSessionId);
-  const parentPromptSnapshotId = candidatePromptSnapshotId
-    && readEffectiveSystemPromptSnapshotByReference(copy.sourceSessionId, candidatePromptSnapshotId) !== null
-    ? candidatePromptSnapshotId
+  // Resolve the prompt from the copied branch itself, not the session-wide latest
+  // pointer: the source may have advanced on another branch after this selected leaf.
+  const copiedEntries = readFileSync(copy.path, "utf8").trimEnd().split("\n")
+    .slice(1).filter(Boolean).map((line) => JSON.parse(line) as SessionEntry);
+  const selectedBranchPrompt = extractSystemPromptFromEntries(copiedEntries);
+  const parentPromptSnapshotId = selectedBranchPrompt
+    ? writeEffectiveSystemPromptSnapshot(copy.sourceSessionId, selectedBranchPrompt)
     : null;
   const metadata = createSideMetadataEntry(
     copy.sourceSessionId,
