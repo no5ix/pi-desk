@@ -6819,10 +6819,9 @@ export async function startRpcSession(
   // ===== per-session sandbox (strict policy; macOS + live launcher) ==========
   // The registry record is host-owned: the id, the workspace, and the configured
   // writable roots come from THIS trusted code path, never from tool arguments.
-  // A worker registers its own executor material; subagent children and the
-  // supervisor's evaluator resolve to their owning ROOT worker's executor
-  // (Option A: they share the worker's OS-level permissions; their read-only
-  // surface is application-level tool selection, not a separate OS profile).
+  // A worker registers its own executor material; subagent children resolve to
+  // their owning ROOT worker's executor. Ordinary branch forks, including evaluator
+  // forks, register their own session executor just like a user-created branch.
   // A nested child (A -> C -> D) resolves to A, not to its intermediate parent:
   // the spawn records the root in the metadata's rootSessionId, and a resume
   // reads the same field, so spawn and resume land on one executor. A child
@@ -7597,8 +7596,8 @@ export async function startRpcSession(
     exactSystemPromptRef.current = exactSystemPrompt;
     // Seed the durable snapshot after the session's actual active tools have been resolved.
     // The provider-request hook refreshes it again with the final provider-facing prompt.
-    // The seed replays in that same provider-facing section order, so the snapshot a Side Chat or
-    // Evaluator inherits is the prompt its parent's requests actually carry.
+    // The seed replays in that same provider-facing section order, so a Side Chat inherits
+    // the prompt its parent's requests actually carry.
     const initialEffectiveSystemPrompt = orderedEffectiveSystemPrompt(inner.agent.state?.messages)
       || inner.agent.state?.systemPrompt
       || inner.systemPrompt;
