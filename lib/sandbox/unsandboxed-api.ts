@@ -1,4 +1,4 @@
-import { Type, Value } from "@sinclair/typebox";
+import { Type, Value } from "typebox";
 import type {
   ExtensionAPI,
   InlineExtension,
