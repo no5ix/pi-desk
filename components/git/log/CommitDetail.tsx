@@ -66,6 +66,7 @@ export function CommitDetail({
   onOpenFileHistory,
   onOpenBlame,
   multiHashes,
+  currentBranch,
 }: Props) {
   const { t } = useI18n();
   const { menu, open, close } = useGitMenu();
@@ -284,7 +285,11 @@ export function CommitDetail({
           <span>{commit.authorName}</span>
           <span title={formatFullTime(commit.authorDate)}>{formatFullTime(commit.authorDate)}</span>
           {commit.refs.length ? (
-            <CommitRefChips className="git-commit-detail-refs" refs={commit.refs} />
+            <CommitRefChips
+              className="git-commit-detail-refs"
+              refs={commit.refs}
+              currentBranch={currentBranch}
+            />
           ) : null}
         </div>
         {commit.body ? <div className="git-commit-detail-body">{commit.body}</div> : null}
