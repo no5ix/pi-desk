@@ -18,7 +18,7 @@ interface LiveWorkerLike {
     agent: {
       state?: {
         systemPrompt?: string;
-        thinkingLevel?: ThinkingLevel;
+        thinkingLevel?: string;
       };
     };
     systemPrompt?: string;
@@ -78,8 +78,9 @@ export function resolveEvaluatorWorkerInheritance(args: {
 
   const storedWorkerThinkingLevel = workerBranch.findLast((entry) => entry.type === "thinking_level_change");
   const liveRoutedThinkingLevel = worker?.inner.routedModel?.thinkingLevel;
+  const liveAgentThinkingLevel = worker?.inner.agent.state?.thinkingLevel;
   const thinkingLevel = (isThinkingLevel(liveRoutedThinkingLevel) ? liveRoutedThinkingLevel : undefined)
-    ?? worker?.inner.agent.state?.thinkingLevel
+    ?? (isThinkingLevel(liveAgentThinkingLevel) ? liveAgentThinkingLevel : undefined)
     ?? (storedWorkerThinkingLevel?.type === "thinking_level_change"
       ? storedWorkerThinkingLevel.thinkingLevel as ThinkingLevel
       : undefined);
