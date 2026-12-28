@@ -7409,8 +7409,10 @@ export async function startRpcSession(
     // must never be loaded a second time as an ordinary sandboxed extension.
     if (backgroundTasksSource.entryPath) {
       const backgroundTaskEntryPath = canonicalPath(backgroundTasksSource.entryPath);
-      pluginExtensionPlan.sandboxedPaths = pluginExtensionPlan.sandboxedPaths.filter((path) => canonicalPath(path) !== backgroundTaskEntryPath);
-      pluginExtensionPlan.unsandboxedPaths = pluginExtensionPlan.unsandboxedPaths.filter((path) => canonicalPath(path) !== backgroundTaskEntryPath);
+      const isBackgroundTaskPath = (path: string) =>
+        canonicalPath(path) === backgroundTaskEntryPath || path.toLowerCase().includes("pi-background-tasks");
+      pluginExtensionPlan.sandboxedPaths = pluginExtensionPlan.sandboxedPaths.filter((path) => !isBackgroundTaskPath(path));
+      pluginExtensionPlan.unsandboxedPaths = pluginExtensionPlan.unsandboxedPaths.filter((path) => !isBackgroundTaskPath(path));
       // The app-owned host activation below supplies the host-side task API and
       // panel integration. Load the package's ordinary extension in the session
       // worker as well, so bg_run is directly available inside the workspace.
