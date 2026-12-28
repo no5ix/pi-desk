@@ -19,7 +19,7 @@ import type { Extension, ExtensionAPI, InlineExtension, LoadExtensionsResult, To
 import { Type } from "typebox";
 import { sandboxTaskChildSpawn, stripRuntimeCoordinates } from "../sandbox/launch.mjs";
 import { getSessionExecutorRegistry } from "../sandbox/session-executor-registry.mjs";
-import { registerUnsandboxedApiOwner, type UnsandboxedApiRegistry } from "../sandbox/unsandboxed-api";
+import type { UnsandboxedApiRegistry } from "../sandbox/unsandboxed-api";
 import { authorizeSentinelCommand } from "../sandbox/sentinel-command-authorization.mjs";
 
 export const BACKGROUND_TASKS_PACKAGE_NAME = "pi-background-tasks";
