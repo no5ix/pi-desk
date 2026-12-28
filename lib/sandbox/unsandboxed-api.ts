@@ -16,7 +16,7 @@ const WORKER_EXECUTION_MARKER = "__piDeskExecutionLocation";
 
 export type UnsandboxedApiRegistry = {
   /** Atomically replace all APIs owned by one session component. */
-  registerOwner(owner: string, definitions: ToolDefinition[]): void;
+  registerOwner(owner: string, definitions: ToolDefinition[]): () => void;
   /** Remove every API owned by a component that is being unloaded. */
   unregisterOwner(owner: string): void;
   /** Snapshot the APIs currently registered in this session. */
@@ -55,6 +55,11 @@ export function createUnsandboxedApiRegistry(bridgeToken = randomUUID()): Unsand
       }
       if (next.size === 0) owners.delete(owner);
       else owners.set(owner, next);
+      // The returned lease removes only this exact registration. A stale disposer
+      // from an older activation cannot unregister a newer replacement.
+      return () => {
+        if (owners.get(owner) === next) owners.delete(owner);
+      };
     },
     unregisterOwner(owner) {
       owners.delete(owner);
@@ -110,10 +115,10 @@ export function registerUnsandboxedApiOwner(
 ): () => void {
   const bridge = (pi as any)[API_REGISTRY_BRIDGE] as UnsandboxedApiRegistry | undefined;
   if (!bridge) throw new Error("the Pi Desk API registry is not available in this extension runtime");
-  bridge.registerOwner(owner, definitions);
-  // Extensions can tie this disposer to their own unload/reload lifecycle.
+  // Extensions can tie this lease to their own unload/reload lifecycle.
+  // It is identity-safe: a stale disposer cannot remove a newer owner activation.
   // Session shutdown remains a final safety net through registry.dispose().
-  return () => bridge.unregisterOwner(owner);
+  return bridge.registerOwner(owner, definitions);
 }
 
 /** Remove all APIs registered by one extension owner during unload or replacement. */
