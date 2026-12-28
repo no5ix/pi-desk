@@ -7408,11 +7408,6 @@ export async function startRpcSession(
         }
       }
     
-    const backgroundTasksAvailable = backgroundTasksPlan.available;
-    const backgroundTasksEventBus = backgroundTasksAvailable ? createEventBus() : undefined;
-    const backgroundTasksOptions = backgroundTasksPlan.loadPath
-      ? backgroundTasksLoaderOptions({ ...backgroundTasksSource, entryPath: backgroundTasksPlan.loadPath })
-      : {};
     // Built-in host APIs are attached to this session registry once the
     // session executor and policy are known.
     const services = await (async () => {
@@ -7448,13 +7443,12 @@ export async function startRpcSession(
               : {}),
             extensionFactories: [
               ...subagentExtensionFactories,
-              ...(sessionBackgroundTasksExtension ? [sessionBackgroundTasksExtension] : []),
               ...(pluginWorkerProxy ? [pluginWorkerProxy] : []),
             ],
             ...(backgroundTasksEventBus ? { eventBus: backgroundTasksEventBus } : {}),
             extensionsOverride: (base: LoadExtensionsResult) =>
               withUnsandboxedApiRegistryBridge(
-                withBackgroundTasksDedupe()(subagentLoaderOptions!.extensionsOverride?.(base) ?? base),
+                subagentLoaderOptions!.extensionsOverride?.(base) ?? base,
                 unsandboxedApiState,
                 { gatewayOnlyPaths: pluginExtensionPlan.unsandboxedPaths },
               ),
@@ -7507,15 +7501,10 @@ export async function startRpcSession(
               // An unlocked chat has every tool, so extensions that hand work to an agent may load too.
               extensionsOverride: (base: LoadExtensionsResult) =>
                 withUnsandboxedApiRegistryBridge(
-                  withBackgroundTasksDedupe((loaded: LoadExtensionsResult) => chatUnlocked
-                    ? loaded
-                    : withoutAgentDelegation(loaded, CHAT_DELEGATION_TOOL_NAMES))(base),
+                  (chatUnlocked ? base : withoutAgentDelegation(base, CHAT_DELEGATION_TOOL_NAMES)),
                   unsandboxedApiState,
                   {
-                    gatewayOnlyPaths: [
-                      ...pluginExtensionPlan.unsandboxedPaths,
-                      ...(backgroundTasksOptions.additionalExtensionPaths ?? []),
-                    ],
+                    gatewayOnlyPaths: pluginExtensionPlan.unsandboxedPaths,
                   },
                 ),
               ...(backgroundTasksEventBus ? { eventBus: backgroundTasksEventBus } : {}),
@@ -7538,7 +7527,6 @@ export async function startRpcSession(
               createArtifactGuideExtension(),
               createUnparsedToolCallExtension(),
               ...(pluginWorkerProxy ? [pluginWorkerProxy] : []),
-              ...(sessionBackgroundTasksExtension ? [sessionBackgroundTasksExtension] : []),
               ...(!isSupervisorEvaluator && !isSentinel
                 ? [
                     createProjectCommandBashExtension({
@@ -7557,9 +7545,9 @@ export async function startRpcSession(
             ],
             extensionsOverride: (base: LoadExtensionsResult) =>
               withUnsandboxedApiRegistryBridge(
-                withBackgroundTasksDedupe((loaded: LoadExtensionsResult) => isSupervisorEvaluator || isSentinel
-                  ? withoutAgentDelegation(loaded, CHAT_DELEGATION_TOOL_NAMES)
-                  : preferUserBashExtension(preferPiWebSubagentExtension(loaded)))(base),
+                (isSupervisorEvaluator || isSentinel
+                ? withoutAgentDelegation(base, CHAT_DELEGATION_TOOL_NAMES)
+                : preferUserBashExtension(preferPiWebSubagentExtension(base))),
                 unsandboxedApiState,
                 { gatewayOnlyPaths: pluginExtensionPlan.unsandboxedPaths },
               ),
@@ -7700,16 +7688,6 @@ export async function startRpcSession(
             : {}),
         })
       : [];
-    const contextModeHostApis = contextModeSource && pluginWorkerProxy && pluginWorkerSessionId
-      ? [createContextModeHostApiDefinition({
-          ownerSessionId: pluginWorkerSessionId,
-          cwd: sessionCwd,
-          workerSourcePath: canonicalPath(contextModeSource.entryPath),
-          ...(sentinelEnabled
-            ? { requestSentinelApproval: (request: any) => requestSentinelPermission(pluginWorkerSessionId!, request) }
-            : {}),
-        })]
-      : [];
     // A host-side plugin may intentionally own a standard tool name such as
     // bash/write/edit. Its host instance wins that name; do not fail session
     // startup by registering a second API with the same name.
@@ -7717,11 +7695,6 @@ export async function startRpcSession(
     unsandboxedApiState.registerOwner(
       "pi-desk-platform:host-capabilities",
       unsandboxedBuiltinApis.filter((api) => !registeredHostApiNames.has(api.name)),
-    );
-    const registeredContextApiNames = new Set(unsandboxedApiState.snapshot().map((api) => api.name));
-    unsandboxedApiState.registerOwner(
-      "pi-desk-platform:context-mode",
-      contextModeHostApis.filter((api) => !registeredContextApiNames.has(api.name)),
     );
     const sandboxCustomTools = sessionSandbox
       ? createSessionSandboxToolDefinitions({
@@ -7810,7 +7783,7 @@ export async function startRpcSession(
       // through unless it is in the selection, which a pin never names.
       const unsandboxedGatewayAvailable = !isSupervisorEvaluator && !isSentinel && !chatOnly
         && (!chatWorkspace || chatUnlocked)
-        && (unsandboxedBuiltinApis.length > 0 || contextModeHostApis.length > 0 || pluginExtensionPlan.unsandboxedPaths.length > 0 || backgroundTasksAvailable || (builtins?.extensions?.length ?? 0) > 0);
+        && (unsandboxedBuiltinApis.length > 0 || pluginExtensionPlan.unsandboxedPaths.length > 0 || (builtins?.extensions?.length ?? 0) > 0);
       const unsandboxedGatewayNames = unsandboxedGatewayAvailable
         ? ["run_unsandboxed"]
         : [];
