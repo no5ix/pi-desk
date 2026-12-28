@@ -957,7 +957,7 @@ export function createSubagentController(
       // Resolve the same enabled plugin set used by ordinary sessions. Each
       // extension is loaded once in the host ResourceLoader and once in this
       // child's strict plugin worker; host tools are exposed through run_unsandboxed.
-      const pluginExtensionPlan = profile.loadExtensions
+      const pluginExtensionPlan = profile.loadExtensions && !chatOnly
         ? await resolveSessionPluginExtensionPaths(childCwd, agentDir, settingsManager)
         : { sandboxedPaths: [], sandboxedRoots: [], sandboxedSources: [], unsandboxedPaths: [] };
       const runtimeApiBridgeToken = randomUUID();
@@ -965,7 +965,7 @@ export function createSubagentController(
       const unsandboxedApiState = createUnsandboxedApiRegistry(runtimeApiBridgeToken, internalApiToken);
       const hostCapabilitiesAvailable = sessionSandboxActive()
         && readPermissionSettings(agentDir).mode === SANDBOX_MODE_STRICT;
-      const hostBuiltinApis = hostCapabilitiesAvailable
+      const hostBuiltinApis = hostCapabilitiesAvailable && !chatOnly
         ? createUnsandboxedBuiltinApiDefinitions({
             ownerSessionId: sandboxOwnerSessionId,
             cwd: childCwd,
@@ -978,7 +978,7 @@ export function createSubagentController(
               : {}),
           })
         : [];
-      const backgroundTasksSource = profile.loadExtensions
+      const backgroundTasksSource = profile.loadExtensions && !chatOnly
         ? resolveBackgroundTasksExtension(process.env, childCwd)
         : { entryPath: null, reason: "disabled" as const };
       const backgroundTasksExtension = backgroundTasksSource.entryPath
