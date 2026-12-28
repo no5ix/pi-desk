@@ -1,4 +1,5 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { resolve as resolvePath } from "node:path";
 import Type from "typebox";
 import type { ExtensionWorkerToolInfo } from "./plugin-worker-types";
 
@@ -150,7 +151,8 @@ async function handleWorkerHostRequest(frame: any, ctx?: any, pi?: ExtensionAPI,
     let internalApiToken: string | undefined;
     if (apiName === "ctx_execute") {
       const isContextModeCaller = typeof caller?.sourcePath === "string"
-        && caller.sourcePath.toLowerCase().includes("context-mode")
+        && typeof options.contextModeSourcePath === "string"
+        && resolvePath(caller.sourcePath) === resolvePath(options.contextModeSourcePath)
         && (caller.toolName === "ctx_execute" || caller.toolName === "ctx_batch");
       if (!isContextModeCaller) {
         throw new Error("ctx_execute is an internal Context Mode API and may only be called by its own worker tools");
