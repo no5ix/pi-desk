@@ -30,6 +30,7 @@ export type UnsandboxedApiRegistry = {
 export function createUnsandboxedApiRegistry(bridgeToken = randomUUID()): UnsandboxedApiRegistry {
   const owners = new Map<string, Map<string, ToolDefinition>>();
   let disposed = false;
+  let activeBridgeToken = bridgeToken;
   return {
     registerOwner(owner, definitions) {
       if (disposed) throw new Error("unsandboxed API registry is disposed");
@@ -60,10 +61,11 @@ export function createUnsandboxedApiRegistry(bridgeToken = randomUUID()): Unsand
       return [...owners.values()].flatMap((entries) => [...entries.values()]);
     },
     getBridgeToken() {
-      return bridgeToken;
+      return activeBridgeToken;
     },
     dispose() {
       disposed = true;
+      activeBridgeToken = "";
       owners.clear();
     },
   };
