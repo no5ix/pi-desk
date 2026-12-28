@@ -257,7 +257,7 @@ export async function resolveSessionTaskSpawnCapability(
 const BACKGROUND_TASK_SPAWN_OWNER = "pi-desk-background-task-spawn";
 const BACKGROUND_TASK_SPAWN_API = "spawn_child";
 
-export function createPreflightedBackgroundTasksExtension(
+export function createSessionBackgroundTasksExtension(
   entryPath: string,
   ownerSessionId: string,
   authorizeCommand: (command: string, cwd: string, signal?: AbortSignal, env?: NodeJS.ProcessEnv) => Promise<SentinelBackgroundTaskAuthorization | void>,
@@ -379,7 +379,7 @@ export function backgroundTasksLoadPlan(
     strictSandboxRequired: boolean;
     sessionSandboxAvailable: boolean;
     executionBoundaryReady: boolean;
-    preflightEnabled: boolean;
+    hostSpawnAdapterEnabled: boolean;
   },
 ): {
   available: boolean;
@@ -388,11 +388,11 @@ export function backgroundTasksLoadPlan(
 } {
   const unavailable = (options.strictSandboxRequired
     && (!options.sessionSandboxAvailable || !options.executionBoundaryReady))
-    || (options.preflightEnabled && !options.executionBoundaryReady);
+    || (options.hostSpawnAdapterEnabled && !options.executionBoundaryReady);
   const available = Boolean(source.entryPath) && !unavailable;
   // Sessions with host Sentinel preflight use the inline activation. Its spawn
   // callback remains host-side when Seatbelt is off and capability-bound when on.
-  const loadPath = available && !options.preflightEnabled ? source.entryPath : null;
+  const loadPath = available && !options.hostSpawnAdapterEnabled ? source.entryPath : null;
   return { available, unavailable, loadPath };
 }
 
