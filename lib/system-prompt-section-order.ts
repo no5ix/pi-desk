@@ -11,18 +11,19 @@ const PROJECT_INSTRUCTIONS_SECTION = "project_instructions";
  */
 export function orderSharedPromptSections(sections: Record<string, unknown>): void {
   const entries = Object.entries(sections);
-  const shared = new Map(SHARED_SECTIONS.flatMap((name) => {
+  const shared = new Map<string, unknown>();
+  for (const name of SHARED_SECTIONS) {
     const entry = entries.find(([key]) => key === name);
-    return entry ? [[name, entry[1]] as const] : [];
-  }));
+    if (entry) shared.set(name, entry[1]);
+  }
   if (shared.size === 0) return;
 
-  const remaining = entries.filter(([key]) => !shared.has(key as typeof SHARED_SECTIONS[number]));
+  const remaining: Array<[string, unknown]> = entries.filter(([key]) => !shared.has(key));
   const projectIndex = remaining.findIndex(([key]) => key === PROJECT_INSTRUCTIONS_SECTION);
   if (projectIndex < 0) return;
 
-  const orderedShared = SHARED_SECTIONS.flatMap((name) => (
-    shared.has(name) ? [[name, shared.get(name)] as const] : []
+  const orderedShared: Array<[string, unknown]> = SHARED_SECTIONS.flatMap((name) => (
+    shared.has(name) ? [[name, shared.get(name)]] : []
   ));
   remaining.splice(projectIndex, 0, ...orderedShared);
 
