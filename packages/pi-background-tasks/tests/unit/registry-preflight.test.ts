@@ -1,26 +1,21 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { BackgroundTaskRegistry } from '../../src/core/registry.js';
 
-test('delegate child Sentinel preflight runs before task artifacts or process creation', async () => {
-  const runtimeRoot = await mkdtemp(join(tmpdir(), 'pi-bg-delegate-preflight-'));
+test('delegate child passes the original command to the generic spawn adapter', async () => {
+  const runtimeRoot = await mkdtemp(join(tmpdir(), 'pi-bg-delegate-spawn-api-'));
   const workspace = await mkdtemp(join(tmpdir(), 'pi-bg-delegate-workspace-'));
-  const calls: Array<{ command: string; cwd: string; signal?: AbortSignal; env?: NodeJS.ProcessEnv }> = [];
-  const childEnv = { ...process.env, GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "core.hooksPath" };
-  let spawnCalls = 0;
+  let spawnRequest: { command: string; args: string[]; options: Record<string, unknown> } | undefined;
+  const childEnv = { ...process.env, GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'core.hooksPath' };
   const registry = new BackgroundTaskRegistry({
     runtimeDirRoot: runtimeRoot,
     sendCompletionNotification: () => {},
-    beforeSpawn: async (command, cwd, signal, env) => {
-      calls.push({ command, cwd, signal, env });
-      throw new Error('Sentinel denied delegate launch');
-    },
-    spawn: (() => {
-      spawnCalls += 1;
-      throw new Error('spawn must not be reached');
+    spawn: (async (command: string, args: string[], options: Record<string, unknown>) => {
+      spawnRequest = { command, args, options };
+      throw new Error('stop after observing the generic spawn request');
     }) as never,
   });
   const context = {
@@ -41,16 +36,12 @@ test('delegate child Sentinel preflight runs before task artifacts or process cr
   try {
     await assert.rejects(
       registry.startDelegateTask(context, request as never),
-      /Sentinel denied delegate launch/,
+      /stop after observing the generic spawn request/,
     );
-    assert.equal(calls.length, 1);
-    assert.equal(calls[0].command, 'pi --mode text --print');
-    assert.equal(calls[0].cwd, workspace);
-    assert.ok(calls[0].signal instanceof AbortSignal);
-    assert.equal(calls[0].env, childEnv, "Sentinel preflight must receive the exact child environment");
-    assert.equal(calls[0].env?.GIT_CONFIG_COUNT, "1");
-    assert.equal(spawnCalls, 0);
-    assert.deepEqual(await readdir(runtimeRoot), [], 'preflight denial creates no task artifacts');
+    assert.ok(spawnRequest);
+    assert.equal(spawnRequest.options.__piDeskOriginalCommand, 'pi --mode text --print');
+    assert.equal(spawnRequest.options.cwd, workspace);
+    assert.equal(spawnRequest.options.env, childEnv);
   } finally {
     await rm(runtimeRoot, { recursive: true, force: true });
     await rm(workspace, { recursive: true, force: true });
