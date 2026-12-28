@@ -5,17 +5,15 @@ crossing, not an arbitrary host shell or JavaScript escape hatch.
 
 ## Agent-facing tools
 
-- `run_in_host` is registered in the parent runtime. It discovers and invokes active runtime
-  plugin tools plus Pi Desk-owned host APIs.
-- `run_in_host` is registered for isolated plugin-worker sessions. It delegates to the same
-  parent `run_in_host` dispatcher; it does not maintain a second API list or execute a worker
-  proxy in the host.
-- Both tools accept API discovery and a sequential batch of up to 16 named calls. The dispatcher
+- One `run_in_host` tool is registered in the parent runtime and activated whenever the session
+  has eligible host/runtime APIs. Agents use this same tool whether their other tools execute in
+  the parent runtime or in the isolated plugin worker.
+- It accepts API discovery and a sequential batch of up to 16 named calls. The dispatcher
   validates every call against the registered TypeBox input schema, checks the session's active
   tool set, rejects unknown or schema-less APIs, propagates cancellation, and preserves structured
   results and per-call failures.
 - Worker proxy tools are marked with `__piDeskExecutionLocation: "session-worker"` and are never
-  eligible APIs. The `run_in_host` alias itself is also excluded to prevent recursive discovery.
+  eligible APIs. The gateway itself is excluded from API discovery to prevent recursive calls.
 
 ## Registry ownership and lifetime
 
@@ -32,10 +30,10 @@ allowed; no separate `host_bash`, `host_write`, or `host_edit` agent tools are c
 
 ## Worker-to-host calls
 
-The worker's `run_in_host` tool calls the parent gateway. Internal worker host requests use the
-same `runtime.api.call` path, carrying an API name and JSON arguments. The parent resolves that
-request through the same gateway, so a worker cannot name an arbitrary parent function or invoke
-another worker's proxy.
+The worker uses the same parent-registered `run_in_host` tool as the rest of the agent. Internal
+worker host requests use the same `runtime.api.call` path, carrying an API name and JSON
+arguments. The parent resolves that request through the same gateway, so a worker cannot name
+an arbitrary parent function or invoke another worker's proxy.
 
 Managed Context Mode registers `ctx_execute` as a session-owned runtime API. Its isolated
 extension uses the generic runtime API process bridge; the parent implementation still enforces
