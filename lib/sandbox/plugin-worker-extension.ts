@@ -143,13 +143,24 @@ async function handleWorkerHostRequest(frame: any, ctx?: any, pi?: ExtensionAPI,
     if (!gateway || typeof gateway.execute !== "function") {
       throw new Error("the parent unsandboxed API gateway is not registered");
     }
-    return gateway.execute(
+    const response = await gateway.execute(
       "worker-runtime-api:" + String(args.name ?? "unknown"),
-      { calls: [{ tool: String(args.name ?? ""), arguments: args.arguments ?? {} }] },
+      {
+        calls: [{ tool: String(args.name ?? ""), arguments: args.arguments ?? {} }],
+        includeRawResults: true,
+      },
       signal ?? ctx?.signal,
       undefined,
       ctx,
     );
+    const first = (response as any)?.structuredContent?.results?.[0];
+    if (!first || first.isError === true || first.error) {
+      throw new Error(first?.error ?? "runtime API call failed without a result");
+    }
+    if (!Object.prototype.hasOwnProperty.call(first, "result")) {
+      throw new Error("runtime API gateway did not return the requested raw result");
+    }
+    return first.result;
   }
   if (frame.method === "host.action") {
     if (!pi) throw new Error("plugin host action has no parent runtime");
