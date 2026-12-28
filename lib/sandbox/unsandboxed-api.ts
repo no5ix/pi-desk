@@ -23,7 +23,7 @@ export type UnsandboxedApiRegistry = {
   /** Snapshot the APIs currently registered in this session. */
   snapshot(): ToolDefinition[];
   /** Invoke an API through its owning component without exposing it as an agent tool. */
-  invokeOwned(owner: string, name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<unknown>;
+  invokeOwned(owner: string, name: string, args: Record<string, unknown>, ctx: Parameters<ToolDefinition["execute"]>[3], signal?: AbortSignal): Promise<unknown>;
   /** Opaque in-memory credential for trusted worker-to-parent API result delivery. */
   getBridgeToken(): string;
   /** The one registered gateway definition used by worker-to-runtime API calls. */
@@ -72,7 +72,7 @@ export function createUnsandboxedApiRegistry(bridgeToken = randomUUID()): Unsand
     snapshot() {
       return [...owners.values()].flatMap((entries) => [...entries.values()]);
     },
-    async invokeOwned(owner, name, args, signal) {
+    async invokeOwned(owner, name, args, ctx, signal) {
       if (disposed) throw new Error("unsandboxed API registry is disposed");
       const definition = owners.get(owner)?.get(name);
       if (!definition) throw new Error(`API ${name} is not registered by owner ${owner}`);
@@ -95,7 +95,7 @@ export function createUnsandboxedApiRegistry(bridgeToken = randomUUID()): Unsand
         preparedArgs = prepared as Record<string, unknown>;
       }
       if (signal?.aborted) throw new Error("internal API invocation was cancelled");
-      return definition.execute(`internal:${owner}:${randomUUID()}`, preparedArgs, signal, undefined, undefined);
+      return definition.execute(`internal:${owner}:${randomUUID()}`, preparedArgs, signal, ctx);
     },
     getBridgeToken() {
       return activeBridgeToken;
