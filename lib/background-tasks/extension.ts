@@ -305,7 +305,7 @@ export function createPreflightedBackgroundTasksExtension(
       };
       // Background-task tools are APIs owned by this extension, not standalone
       // model tools. Capture its registrations and publish them atomically to the
-      // session API registry; the model reaches them only through run_in_host.
+      // session API registry; the model reaches them only through run_unsandboxed.
       // All other ExtensionAPI methods retain their original receiver.
       const definitions: any[] = [];
       const scopedPi = new Proxy(pi as any, {
