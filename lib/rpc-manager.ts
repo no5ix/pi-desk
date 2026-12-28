@@ -2312,15 +2312,11 @@ export class AgentSessionWrapper {
     this.retrying = false;
     const finishedAt = Date.now();
     this.lastFinishedRun = { outcome: this.lastRunOutcome, finishedAt };
-    // An evaluator's settled run is the end of an inspection, and it carries both things the evaluator's
-    // lifecycle owes: the **close** its worker may have armed (the worker's wrapper closed while this
-    // evaluator was reading it, and closing this wrapper is the only way to release it without aborting the
-    // verdict it just wrote), and the **report the coordinator's evaluation protocol is armed on** — the
-    // protocol reads the answer on this event, never on `send()`, whose promise resolves at admission in the
-    // middle of the run it started. Asked here, **before** `suppressCompletionNotifications` below, because an
-    // evaluator sets that flag and so never reaches the completion listeners (`onAgentRunComplete`) that a
-    // supervised conversation uses. Both are lookups keyed by the evaluator's own id, so for every other
-    // wrapper they answer nothing.
+    // A one-shot evaluator's settled run ends its inspection. The coordinator must read its verdict
+    // after this report, never after `send()`, whose promise resolves at prompt admission in the middle
+    // of the run. The same settle hook refreshes the hidden worker-family marker at the transcript tail.
+    // It runs before `suppressCompletionNotifications` below because evaluator forks are deliberately
+    // silent and never reach the ordinary completion listeners. For every other wrapper the lookup is empty.
     noteSupervisorEvaluatorSettleArms(this.sessionId);
     try {
       this.onDirectTurnSettled?.(this.lastRunAborted);
