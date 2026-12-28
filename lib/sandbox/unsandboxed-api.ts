@@ -359,30 +359,40 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
             // Internal APIs (for example Context Mode's process bridge) are only
             // visible when the caller presents the internal API credential.
             // Worker-to-runtime calls carry the private result-bridge credential.
-            // Do not let isolated plugin code inherit every API exposed to the model:
-            // gateway-only APIs (notably bg_run) and host bash/write/edit are denied
-            // unless a trusted runtime owner explicitly opts an API into worker use.
+            // Worker calls are restricted to the matching host plugin instance or
+            // an internal API with an explicit source-path capability.
             const isWorkerBridgeCall = rawArgs.bridgeToken === state.getBridgeToken();
             const isInternalApi = (api as any).__piDeskInternalApi === true;
-            // Internal APIs are never model-facing, even if a caller supplies the
-            // internal token: both the worker bridge and the distinct internal
-            // authorization credential must be present.
-            if (isInternalApi && (!isWorkerBridgeCall || rawArgs.internalApiToken !== state.getInternalApiToken())) continue;
-            if (isWorkerBridgeCall && !isInternalApi) {
+            const callerPath = typeof rawArgs.workerSourcePath === "string"
+              ? canonicalExtensionPath(rawArgs.workerSourcePath)
+              : undefined;
+            if (isInternalApi) {
+              if (!isWorkerBridgeCall || rawArgs.internalApiToken !== state.getInternalApiToken()) continue;
+              const allowedWorkerPath = typeof (api as any).__piDeskAllowedWorkerSourcePath === "string"
+                ? canonicalExtensionPath((api as any).__piDeskAllowedWorkerSourcePath)
+                : undefined;
+              if (!allowedWorkerPath || !callerPath || allowedWorkerPath !== callerPath) continue;
+            } else if (isWorkerBridgeCall) {
               const ownerPath = typeof (api as any).__piDeskOwnerPath === "string"
                 ? canonicalExtensionPath((api as any).__piDeskOwnerPath)
                 : undefined;
-              const callerPath = typeof rawArgs.workerSourcePath === "string"
-                ? canonicalExtensionPath(rawArgs.workerSourcePath)
-                : undefined;
-              // A worker extension can call its own host-side instance, not
-              // arbitrary tools registered by other host extensions.
+              // A worker extension can call only its own host-side counterpart.
               if (!ownerPath || !callerPath || ownerPath !== callerPath) continue;
             }
-            if (available.has(api.name)) {
-              throw new Error(`duplicate unsandboxed API registration: ${api.name}`);
+            const exposedName = isWorkerBridgeCall && isInternalApi
+              && typeof (api as any).__piDeskWorkerToolName === "string"
+              ? (api as any).__piDeskWorkerToolName as string
+              : api.name;
+            if (available.has(exposedName)) {
+              // A trusted internal process bridge may deliberately shadow the
+              // plugin's public host tool for worker-originated calls only.
+              if (isWorkerBridgeCall && isInternalApi) {
+                available.set(exposedName, api);
+                continue;
+              }
+              throw new Error(`duplicate unsandboxed API registration: ${exposedName}`);
             }
-            available.set(api.name, api);
+            available.set(exposedName, api);
           }
 
           if (rawArgs.discover === true) {
