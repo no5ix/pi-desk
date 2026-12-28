@@ -21,6 +21,8 @@ export type UnsandboxedApiRegistry = {
   unregisterOwner(owner: string): void;
   /** Snapshot the APIs currently registered in this session. */
   snapshot(): ToolDefinition[];
+  /** Invoke an API through its owning component without exposing it as an agent tool. */
+  invokeOwned(owner: string, name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<unknown>;
   /** Opaque in-memory credential for trusted worker-to-parent API result delivery. */
   getBridgeToken(): string;
   /** Release all registrations when the owning AgentSession shuts down. */
@@ -59,6 +61,19 @@ export function createUnsandboxedApiRegistry(bridgeToken = randomUUID()): Unsand
     },
     snapshot() {
       return [...owners.values()].flatMap((entries) => [...entries.values()]);
+    },
+    async invokeOwned(owner, name, args, signal) {
+      if (disposed) throw new Error("unsandboxed API registry is disposed");
+      const definition = owners.get(owner)?.get(name);
+      if (!definition) throw new Error(`API ${name} is not registered by owner ${owner}`);
+      if (!args || typeof args !== "object" || Array.isArray(args)) {
+        throw new Error("internal API arguments must be an object");
+      }
+      if (!definition.parameters || !Value.Check(definition.parameters as any, args)) {
+        throw new Error(`internal API arguments do not match the registered schema: ${name}`);
+      }
+      if (signal?.aborted) throw new Error("internal API invocation was cancelled");
+      return definition.execute(`internal:${owner}:${randomUUID()}`, args, signal);
     },
     getBridgeToken() {
       return activeBridgeToken;
