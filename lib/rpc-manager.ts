@@ -7462,9 +7462,6 @@ export async function startRpcSession(
             runtimeApiBridgeToken,
             internalApiToken,
             getRuntimeApiGateway: () => unsandboxedApiState.getGateway(),
-            ...(contextModeSource
-              ? { contextModeSourcePath: canonicalPath(contextModeSource.entryPath) }
-              : {}),
             extensionSources: pluginExtensionPlan.sandboxedSources,
             cwd: sessionCwd,
             allowedRoots: [...new Set([sessionCwd, agentDir, ...pluginExtensionPlan.sandboxedRoots])],
@@ -7767,7 +7764,7 @@ export async function startRpcSession(
       ? [createContextModeHostApiDefinition({
           ownerSessionId: pluginWorkerSessionId,
           cwd: sessionCwd,
-          internalApiToken,
+          workerSourcePath: canonicalPath(contextModeSource.entryPath),
           ...(sentinelEnabled
             ? { requestSentinelApproval: (request: any) => requestSentinelPermission(pluginWorkerSessionId!, request) }
             : {}),
