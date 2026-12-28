@@ -88,11 +88,15 @@ export function forkSessionBranch(
   )));
 }
 
-const EVALUATOR_META_TYPE = "pi-web:evaluator";
+export const EVALUATOR_SESSION_META_TYPE = "pi-web:evaluator";
 
 /**
- * Create a normal Pi branch fork that the session-family reader can keep beneath its worker.
- * The relation is a hidden custom entry, not a side-chat boundary or a restricted session role.
+ * Create an ordinary Pi branch fork and append a hidden family marker.
+ *
+ * Appending through SessionManager avoids rewriting the copied transcript: evaluator forks can
+ * inherit very large worker histories, so the relation must be O(1) extra I/O after Pi has copied
+ * the branch. The marker is initially the leaf (for startup role detection); the wrapper appends
+ * it again after its verdict so the sidebar can recover the relation from a bounded tail read.
  */
 export function createEvaluatorSessionBranch(
   sourcePath: string,
@@ -101,22 +105,12 @@ export function createEvaluatorSessionBranch(
   name: string,
 ): { sessionId: string; path: string; name: string | undefined } {
   const copy = copySessionBranch(sourcePath, liveLeafId, () => name);
-  const [header, first, ...rest] = readFileSync(copy.path, "utf8").trimEnd().split("\n");
-  if (!header || !first) throw new Error("The evaluator branch copy is empty");
-  const firstEntry = JSON.parse(first) as { id?: unknown; parentId?: string | null };
-  if (typeof firstEntry.id !== "string") throw new Error("The evaluator branch has no first entry");
-  const metadataId = `evaluator-${randomUUID()}`;
-  const timestamp = new Date().toISOString();
-  const metadata = {
-    type: "custom",
-    customType: EVALUATOR_META_TYPE,
-    data: { version: 1, parentSessionId: workerSessionId, createdAt: timestamp },
-    id: metadataId,
-    parentId: null,
-    timestamp,
-  };
-  firstEntry.parentId = metadataId;
-  writeFileSync(copy.path, [header, JSON.stringify(metadata), JSON.stringify(firstEntry), ...rest].join("\n") + "\n", { encoding: "utf8" });
+  const manager = SessionManager.open(copy.path, dirname(copy.path));
+  manager.appendCustomEntry(EVALUATOR_SESSION_META_TYPE, {
+    version: 1,
+    parentSessionId: workerSessionId,
+    createdAt: new Date().toISOString(),
+  });
   return { sessionId: copy.sessionId, path: copy.path, name: copy.name };
 }
 
