@@ -17,12 +17,30 @@ export async function resolveSessionPluginExtensionPaths(cwd: string, agentDir: 
 }> {
   const manager = new DefaultPackageManager({ cwd, agentDir, settingsManager });
   const resolved = await manager.resolve(async () => "skip");
-  const config = PLUGIN_SANDBOX_SETTINGS_ENABLED ? readPiDeskConfigSync() : undefined;
+  const extensions = Array.isArray(resolved?.extensions) ? resolved.extensions : [];
+
+  // Fast path for the current runtime-only mode: do not construct preference
+  // keys or allocate worker metadata when no third-party extension can enter
+  // the per-session plugin worker.
+  if (!PLUGIN_SANDBOX_SETTINGS_ENABLED) {
+    return {
+      sandboxedPaths: [],
+      sandboxedRoots: [],
+      sandboxedSources: [],
+      unsandboxedPaths: [...new Set(
+        extensions
+          .filter((entry) => entry?.enabled === true && typeof entry.path === "string")
+          .map((entry) => entry.path),
+      )],
+    };
+  }
+
+  const config = readPiDeskConfigSync();
   const sandboxedPaths: string[] = [];
   const sandboxedRoots: string[] = [];
   const sandboxedSources: Array<{ path: string; source?: string; origin?: string; scope?: string }> = [];
   const unsandboxedPaths: string[] = [];
-  for (const entry of Array.isArray(resolved?.extensions) ? resolved.extensions : []) {
+  for (const entry of extensions) {
     if (entry?.enabled !== true || typeof entry.path !== "string") continue;
     const scope = entry.metadata?.scope === "project" ? "project" : "global";
     const key = entry.metadata?.origin === "package"
