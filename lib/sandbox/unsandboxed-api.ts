@@ -39,8 +39,8 @@ export function createUnsandboxedApiRegistry(bridgeToken = randomUUID()): Unsand
       const next = new Map<string, ToolDefinition>();
       for (const definition of definitions) {
         if (!definition || typeof definition.name !== "string" || !definition.name
-          || typeof definition.execute !== "function" || !definition.parameters) {
-          throw new Error("unsandboxed API registration requires a name, input schema, and execute handler");
+          || typeof definition.execute !== "function") {
+          throw new Error("unsandboxed API registration requires a name and execute handler");
         }
         if (next.has(definition.name)) throw new Error(`duplicate unsandboxed API name for owner ${owner}: ${definition.name}`);
         next.set(definition.name, definition);
