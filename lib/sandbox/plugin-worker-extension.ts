@@ -422,7 +422,40 @@ export function createPluginWorkerProxyExtension(options: {
       autocompleteRegistered = true;
       return true;
     };
-    const workerToolNames = new Set<string>();
+    // A single worker-facing gateway mirrors the runtime's run_unsandboxed API.
+    // It deliberately delegates to the parent's registered gateway rather than
+    // exposing worker tools as host APIs or maintaining plugin-specific wrappers.
+    pi.registerTool({
+      name: "run_in_host",
+      label: "Run in host",
+      defaultActive: false,
+      description: [
+        "Invoke APIs registered in this Pi session's unsandboxed runtime.",
+        "Use discover=true to inspect available API names, descriptions, and schemas.",
+        "Use calls to invoke one or more APIs by their exact registered names.",
+        "This crosses from the isolated plugin worker into the parent runtime. It does not expose worker APIs or arbitrary code execution.",
+      ].join(" "),
+      parameters: Type.Object({
+        discover: Type.Optional(Type.Boolean()),
+        calls: Type.Optional(Type.Array(Type.Object({
+          tool: Type.String({ minLength: 1 }),
+          arguments: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
+        }, { additionalProperties: false }), { maxItems: 16 })),
+      }, { additionalProperties: false }),
+      execute: async (toolCallId: string, params: Record<string, unknown>, signal?: AbortSignal, onUpdate?: (partial: any) => void, ctx?: any) => {
+        if (signal?.aborted) throw new Error("run_in_host was cancelled");
+        const active = loadSafe(() => pi.getActiveTools(), []);
+        if (!active.includes("run_unsandboxed")) {
+          throw new Error("the parent run_unsandboxed gateway is not active for this session");
+        }
+        const gateway = loadSafe(() => pi.getAllTools().find((tool) => tool.name === "run_unsandboxed"), undefined);
+        if (!gateway || typeof gateway.execute !== "function") {
+          throw new Error("the parent run_unsandboxed gateway is not registered in this session");
+        }
+        return gateway.execute(toolCallId + ":host", params, signal, onUpdate, ctx);
+      },
+    } as any);
+    const workerToolNames = new Set<string>(["run_in_host"]);
     const registerWorkerTool = (tool: ExtensionWorkerToolInfo) => {
       if (!tool || typeof tool.name !== "string" || workerToolNames.has(tool.name)) return;
       // The SDK allows extension tools to replace built-ins; pi-fff relies on this for read/grep.
