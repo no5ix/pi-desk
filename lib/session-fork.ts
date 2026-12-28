@@ -92,11 +92,11 @@ export function forkSessionBranch(
  * The same copy as a side chat (ADR 0007, `lib/side-session.ts`): the metadata
  * entry goes directly after the header, where the list's bounded head read
  * finds it, with the first copied entry chained under it, and the hidden
- * boundary message goes last, as the new leaf. A parent reads its tool pin from
- * the whole file, and the copy holds one branch, so the pin is written again
- * before the boundary: one set on another branch still binds the side chat. The
- * copy is brand new and has no wrapper yet, so this is the only rewrite it ever
- * gets.
+ * boundary message goes last, as the new leaf. The selected branch's tool pin
+ * and provider-visible tool manifest are carried into the side metadata. This
+ * keeps capabilities aligned with the exact history point selected, rather than
+ * inheriting a later pin from another branch. The copy is brand new and has no
+ * wrapper yet, so this is the only rewrite it ever gets.
  */
 export function createSideSession(
   sourcePath: string,
