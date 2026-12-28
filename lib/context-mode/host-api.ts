@@ -40,10 +40,9 @@ export function createContextModeHostApiDefinition(options: {
         request,
         signal,
         workspaceRoot: canonicalPath(options.cwd),
-        ...(options.requestSentinelApproval
-          ? { requestSentinelApproval: options.requestSentinelApproval }
-          : {}),
+        workspaceRoots: registry.getSessionWritableRoots(options.ownerSessionId),
+        requestSentinelApproval: options.requestSentinelApproval,
       });
     },
-  } as ToolDefinition;
+  } as unknown as ToolDefinition;
 }
