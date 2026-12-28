@@ -6513,7 +6513,7 @@ async function requestSentinelPermission(
           timeoutMs: SENTINEL_RUN_TIMEOUT_MS,
           signal: request.signal,
           abort: () => judge.isRunning() ? judge.abortRunForSupervisor("Sentinel permission review timed out or was cancelled") : undefined,
-          runSettles: () => armSupervisorEvaluatorSettle(judge.sessionId),
+          runSettles: () => armSupervisorEvaluatorSettle(judge.sessionId, workerSessionId),
           validateTurn: (_turnEntries: readonly unknown[], allEntries: readonly unknown[], boundary: number) =>
             hasSuccessfulSessionHistoryRead(allEntries, workerSessionId, boundary),
         },
@@ -6570,7 +6570,7 @@ function evaluatorSettleArms(): Map<string, Set<() => void>> {
   return created;
 }
 
-function armSupervisorEvaluatorSettle(evaluatorSessionId: string): SupervisorEvaluatorSettle {
+function armSupervisorEvaluatorSettle(evaluatorSessionId: string, workerSessionId: string): SupervisorEvaluatorSettle {
   const arms = evaluatorSettleArms();
   const state: { resolve: (() => void) | undefined } = { resolve: undefined };
   const promise = new Promise<void>((resolve) => { state.resolve = resolve; });
@@ -6584,6 +6584,18 @@ function armSupervisorEvaluatorSettle(evaluatorSessionId: string): SupervisorEva
     const resolve = state.resolve;
     state.resolve = undefined;
     drop();
+    // Refresh the family marker at agent_end, before the coordinator or sidebar can observe
+    // a large tool result burying the original marker outside the bounded tail window.
+    const live = getLiveRpcSession(evaluatorSessionId);
+    try {
+      live?.inner.sessionManager.appendCustomEntry(EVALUATOR_SESSION_META_TYPE, {
+        version: 1,
+        parentSessionId: workerSessionId,
+        createdAt: new Date().toISOString(),
+      });
+    } catch (error) {
+      console.error("[supervisor] could not refresh evaluator family metadata at settle:", error instanceof Error ? error.message : error);
+    }
     resolve?.();
   }
   const set = arms.get(evaluatorSessionId) ?? new Set<() => void>();
