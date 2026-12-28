@@ -9,6 +9,7 @@ const { mergeComposerQueueSnapshot } = await createJiti(import.meta.url).import(
 const source = ts.createSourceFile('useAgentSession.ts', readFileSync(new URL('./useAgentSession.ts', import.meta.url), 'utf8'), ts.ScriptTarget.Latest, true);
 function callback(name, overrides = {}) {
   let node;
+  const dataBox = { current: null };
   const find = candidate => {
     if (ts.isVariableDeclaration(candidate) && candidate.name.getText(source) === name) node = candidate.initializer.arguments[0];
     ts.forEachChild(candidate, find);
@@ -22,6 +23,14 @@ function callback(name, overrides = {}) {
     // recorded stall, which is the honest state for these frames.
     isAgentProgressEvent: (event) => event?.type === 'message_update',
     runStallRef: { current: null }, setRunStall() {},
+    // A live row's entry id advances the branch leaf (the handler's live-entry block). The
+    // miniature has no loaded history, so the leaf starts as the hook's own initial null and
+    // the advance's setters are inert.
+    historyBranchTokenRef: { current: null },
+    activeLeafIdRef: { current: null },
+    setActiveLeafId() {},
+    dispatchHistoryRows() {},
+    setData(update) { dataBox.current = typeof update === 'function' ? update(dataBox.current) : update; },
     ...overrides,
   };
   return { env, run: new Script(ts.transpileModule(node.getText(source), { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText).runInNewContext(env) };

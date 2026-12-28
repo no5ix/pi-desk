@@ -129,6 +129,14 @@ function model() {
     userMessageKey: (message) => JSON.stringify({ text: textOf(message) }),
     dispatch() {},
     setAgentPhase() {},
+    // A live row's entry id advances the branch leaf (the handler's live-entry block). The
+    // miniature has no loaded history, so the leaf starts as the hook's own initial null and
+    // the advance's setters are inert; the miniature asserts the id pairing, not the leaf.
+    historyBranchTokenRef: { current: null },
+    activeLeafIdRef: { current: null },
+    setActiveLeafId() {},
+    dispatchHistoryRows() {},
+    setData() {},
     console,
   });
 
