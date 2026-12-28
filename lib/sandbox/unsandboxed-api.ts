@@ -379,27 +379,6 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
             : undefined;
           const hasInternalApiCredential = rawArgs.internalApiToken === state.getInternalApiToken();
           const available = new Map<string, ToolDefinition>();
-          // Internal worker bridges may intentionally expose a different API
-          // under the public tool's worker-facing name. Reserve those aliases
-          // before filtering registrations so the public host counterpart cannot
-          // leak into worker discovery (or become callable as a fallback).
-          // Keep internal worker aliases out of discovery even when the caller
-          // lacks the internal credential. This is a visibility rule only: an
-          // ordinary public API with the same name remains callable when its
-          // owner path matches. Invocation precedence is handled independently
-          // below, where only an authorized internal API can shadow that public API.
-          const internalWorkerAliases = isWorkerBridgeCall && callerPath
-            ? new Set(registeredApis
-              .filter((api) => {
-                if ((api as any)?.__piDeskInternalApi !== true
-                  || typeof (api as any).__piDeskWorkerToolName !== "string") return false;
-                const allowedWorkerPath = typeof (api as any).__piDeskAllowedWorkerSourcePath === "string"
-                  ? canonicalExtensionPath((api as any).__piDeskAllowedWorkerSourcePath)
-                  : undefined;
-                return allowedWorkerPath === callerPath;
-              })
-              .map((api) => (api as any).__piDeskWorkerToolName as string))
-            : new Set<string>();
           for (const api of registeredApis) {
             if (!api || typeof api.name !== "string" || typeof api.execute !== "function") continue;
             // Worker-to-runtime calls carry a private result-bridge credential.
@@ -452,12 +431,6 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
 
           if (rawArgs.discover === true) {
             const apis = [...available.values()]
-              // Keep internal worker aliases out of discovery unless the caller
-              // has the separate internal API credential. Public plugin APIs have
-              // already been excluded from every worker-originated request.
-              .filter((api) => !(isWorkerBridgeCall
-                && !hasInternalApiCredential
-                && internalWorkerAliases.has(api.name)))
               .sort((a, b) => a.name.localeCompare(b.name))
               .map((api) => ({
                 name: api.name,
