@@ -192,20 +192,17 @@ export function supervisorEvaluatorParentIndex(
  * rows arrived at the sidebar with no relation and painted a top-level row beside their worker
  * (the report "the evaluator sessions are displayed on the same level as their worker session").
  *
- * The pairing is recoverable from the evaluator's own first message: every inspection brief the
- * coordinator wrote opens with the read-only-evaluator intro and names the worker on a
- * `Worker session ID: <id>` line, and the list row already carries the first 500 characters of
- * that brief — where the line lands in both the current brief (≈89th char) and the older format
- * (≈341st). When the list preview is cut shorter than the line, the file's head is read, bounded
- * to one 32 KB window (the brief is the session's **first** entry; an evaluator transcript with
- * tool results runs to megabytes, so the whole file is never read), and the answer is memoised
- * per process so each session file is touched at most once.
+ * New one-shot forks carry a hidden custom entry at the end of the inherited branch. It is
+ * appended again after the verdict, so a bounded tail read recovers the parent without copying
+ * or scanning a large transcript. Legacy persistent evaluators are still paired from their first
+ * message using the old brief markers and a bounded head read. Both paths are memoised per process.
  *
  * The parse demands **both** markers: a real conversation a user happens to have named
  * "Evaluator …" (several exist on this machine) quotes no coordinator brief and stays a row of
  * its own, and a self-reference is refused.
  */
 export const EVALUATOR_BRIEF_HEAD_BYTES = 32 * 1024;
+export const EVALUATOR_RELATION_TAIL_BYTES = 256 * 1024;
 
 /** A bounded head read: bytes, not the whole (potentially megabyte) transcript. */
 export function readFileHeadSync(filePath: string, maxBytes = EVALUATOR_BRIEF_HEAD_BYTES): string | null {
@@ -225,7 +222,7 @@ export function readFileHeadSync(filePath: string, maxBytes = EVALUATOR_BRIEF_HE
 }
 
 /** A bounded tail read for the evaluator marker appended after the inherited branch. */
-export function readFileTailSync(filePath: string, maxBytes = EVALUATOR_BRIEF_HEAD_BYTES): string | null {
+export function readFileTailSync(filePath: string, maxBytes = EVALUATOR_RELATION_TAIL_BYTES): string | null {
   let fd: number | undefined;
   try {
     fd = openSync(filePath, "r");
