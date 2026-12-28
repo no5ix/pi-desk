@@ -100,11 +100,19 @@ export const EVALUATOR_SESSION_META_TYPE = "pi-web:evaluator";
  */
 export function createEvaluatorSessionBranch(
   sourcePath: string,
-  liveLeafId: string,
+  liveLeafId: string | undefined,
   workerSessionId: string,
   name: string,
 ): { sessionId: string; path: string; name: string | undefined } {
-  const copy = copySessionBranch(sourcePath, liveLeafId, () => name);
+  let copy: ReturnType<typeof copySessionBranch>;
+  try {
+    copy = copySessionBranch(sourcePath, liveLeafId, () => name);
+  } catch (error) {
+    // A live run can expose a leaf before the SDK has appended it to disk. Evaluate the latest
+    // durable branch instead of dropping the escalation; the source wrapper is never modified.
+    if (liveLeafId === undefined || !(error instanceof SessionForkError) || error.code !== "unsaved") throw error;
+    copy = copySessionBranch(sourcePath, undefined, () => name);
+  }
   const manager = SessionManager.open(copy.path, dirname(copy.path));
   manager.appendCustomEntry(EVALUATOR_SESSION_META_TYPE, {
     version: 1,
