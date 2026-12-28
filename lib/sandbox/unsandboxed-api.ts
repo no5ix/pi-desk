@@ -57,6 +57,7 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
       const gateway: ToolDefinition = {
         name: TOOL_NAME,
         label: "Run unsandboxed",
+        defaultActive: false,
         description: [
           "Invoke registered APIs in this Pi session's unsandboxed runtime.",
           "Use discover=true to inspect available API names, descriptions, and input schemas.",
