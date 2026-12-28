@@ -130,7 +130,7 @@ function sessionContext(ctx: any, pi?: ExtensionAPI): Record<string, unknown> {
   };
 }
 
-async function handleWorkerHostRequest(frame: any, ctx?: any, pi?: ExtensionAPI, onWorkerAction?: (action: any, ctx: any) => Promise<boolean> | boolean, signal?: AbortSignal): Promise<unknown> {
+async function handleWorkerHostRequest(frame: any, ctx?: any, pi?: ExtensionAPI, onWorkerAction?: (action: any, ctx: any) => Promise<boolean> | boolean, runtimeApiBridgeToken?: string, signal?: AbortSignal): Promise<unknown> {
   const args = frame?.args ?? {};
   const opts = args.opts && typeof args.opts === "object" ? { ...args.opts, signal: ctx?.signal } : { signal: ctx?.signal };
   if (frame.method === "runtime.api.call") {
@@ -148,6 +148,7 @@ async function handleWorkerHostRequest(frame: any, ctx?: any, pi?: ExtensionAPI,
       {
         calls: [{ tool: String(args.name ?? ""), arguments: args.arguments ?? {} }],
         includeRawResults: true,
+        bridgeToken: runtimeApiBridgeToken,
       },
       signal ?? ctx?.signal,
       undefined,
@@ -325,6 +326,8 @@ export function createPluginWorkerProxyExtension(options: {
   firstPrompt?: string;
   /** Session snapshot available before the parent AgentSession has been constructed. */
   sessionStartContext?: any;
+  /** Opaque parent-only credential; never serialized into the plugin worker. */
+  runtimeApiBridgeToken?: string;
 }) {  return async (pi: ExtensionAPI) => {
     let latestContext: any;
     let workerGeneration = -1;
@@ -335,7 +338,7 @@ export function createPluginWorkerProxyExtension(options: {
     // extension's module initializer still have a route after plugins.init resolves.
     options.registry.setPluginActionHandler?.(
       options.ownerSessionId,
-      (request: any) => handleWorkerHostRequest(request, latestContext, pi, handlePluginAction),
+      (request: any) => handleWorkerHostRequest(request, latestContext, pi, handlePluginAction, options.runtimeApiBridgeToken),
     );
     // The SDK forbids action-method reads while this extension is loading, so these
     // seeds carry load-time fallbacks. The worker refreshes activeTools/toolNames/
@@ -365,7 +368,7 @@ export function createPluginWorkerProxyExtension(options: {
         await options.registry.callPluginWorker(options.ownerSessionId, "plugins.settings", {
           settings: serializable(settings),
         }, {
-          onHostRequest: (request: any) => handleWorkerHostRequest(request, latestContext, pi, handlePluginAction),
+          onHostRequest: (request: any) => handleWorkerHostRequest(request, latestContext, pi, handlePluginAction, options.runtimeApiBridgeToken),
         });
       } catch (error) {
         console.error("sandboxed plugin settings sync failed:", error);
@@ -380,7 +383,7 @@ export function createPluginWorkerProxyExtension(options: {
           initializationPromise = (async () => {
             const previous = loaded;
             const next = await options.registry.callPluginWorker(options.ownerSessionId, "plugins.init", initPayload, {
-              onHostRequest: (request: any) => handleWorkerHostRequest(request, latestContext, pi, handlePluginAction),
+              onHostRequest: (request: any) => handleWorkerHostRequest(request, latestContext, pi, handlePluginAction, options.runtimeApiBridgeToken),
             });
             if (previous && JSON.stringify(previous) !== JSON.stringify(next)) {
               throw new Error("sandboxed plugin metadata changed after executor restart; reload this Pi session to refresh its tools");
@@ -391,7 +394,7 @@ export function createPluginWorkerProxyExtension(options: {
                 payload: {},
                 context: sessionContext(latestContext, pi),
               }, {
-                onHostRequest: (request: any) => handleWorkerHostRequest(request, latestContext, pi, handlePluginAction),
+                onHostRequest: (request: any) => handleWorkerHostRequest(request, latestContext, pi, handlePluginAction, options.runtimeApiBridgeToken),
               });
             }
             loaded = next;
@@ -424,7 +427,7 @@ export function createPluginWorkerProxyExtension(options: {
             context: sessionContext(currentCtx, pi),
           }, {
             ...(signal ? { signal } : {}),
-            onHostRequest: (request: any) => handleWorkerHostRequest(request, currentCtx, pi, handlePluginAction),
+            onHostRequest: (request: any) => handleWorkerHostRequest(request, currentCtx, pi, handlePluginAction, options.runtimeApiBridgeToken),
           });
           return unwrapWorkerEnvelope(response, pi, currentCtx);
         },
@@ -436,7 +439,7 @@ export function createPluginWorkerProxyExtension(options: {
             args: { method: "applyCompletion", lines, cursorLine, cursorCol, item, prefix },
             context: sessionContext(currentCtx, pi),
           }, {
-            onHostRequest: (request: any) => handleWorkerHostRequest(request, currentCtx, pi, handlePluginAction),
+            onHostRequest: (request: any) => handleWorkerHostRequest(request, currentCtx, pi, handlePluginAction, options.runtimeApiBridgeToken),
           })).catch((error) => console.error("sandboxed autocomplete completion tracking failed:", error));
           return result;
         },
@@ -464,7 +467,6 @@ export function createPluginWorkerProxyExtension(options: {
           tool: Type.String({ minLength: 1 }),
           arguments: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
         }, { additionalProperties: false }), { maxItems: 16 })),
-        includeRawResults: Type.Optional(Type.Boolean()),
       }, { additionalProperties: false }),
       execute: async (toolCallId: string, params: Record<string, unknown>, signal?: AbortSignal, onUpdate?: (partial: any) => void, ctx?: any) => {
         if (signal?.aborted) throw new Error("run_in_host was cancelled");
@@ -510,7 +512,7 @@ export function createPluginWorkerProxyExtension(options: {
           await ensureWorkerReady();
           const response = await options.registry.callPluginWorker(options.ownerSessionId, "plugins.call", {
             tool: tool.name, args: params, toolCallId, context: sessionContext(ctx, pi),
-          }, { onUpdate, onHostRequest: (request: any) => handleWorkerHostRequest(request, ctx, pi, handlePluginAction, signal), ...(signal ? { signal } : {}) });
+          }, { onUpdate, onHostRequest: (request: any) => handleWorkerHostRequest(request, ctx, pi, handlePluginAction, options.runtimeApiBridgeToken, signal), ...(signal ? { signal } : {}) });
           return unwrapWorkerEnvelope(response, pi, ctx);
         },
       };
@@ -545,7 +547,7 @@ export function createPluginWorkerProxyExtension(options: {
           await ensureWorkerReady();
           const response = await options.registry.callPluginWorker(options.ownerSessionId, "plugins.call", {
             kind: "command", tool: command.name, args: { args }, context: sessionContext(ctx, pi),
-          }, { onHostRequest: (request: any) => handleWorkerHostRequest(request, ctx, pi, handlePluginAction) });
+          }, { onHostRequest: (request: any) => handleWorkerHostRequest(request, ctx, pi, handlePluginAction, options.runtimeApiBridgeToken) });
           return unwrapWorkerEnvelope(response, pi, ctx);
         },
       } as any);
@@ -561,7 +563,7 @@ export function createPluginWorkerProxyExtension(options: {
           await ensureWorkerReady();
           const response = await options.registry.callPluginWorker(options.ownerSessionId, "plugins.call", {
             kind: "shortcut", tool: shortcut.key, args: {}, context: sessionContext(ctx, pi),
-          }, { onHostRequest: (request: any) => handleWorkerHostRequest(request, ctx, pi, handlePluginAction) });
+          }, { onHostRequest: (request: any) => handleWorkerHostRequest(request, ctx, pi, handlePluginAction, options.runtimeApiBridgeToken) });
           return unwrapWorkerEnvelope(response, pi, ctx);
         },
       } as any);
@@ -604,7 +606,7 @@ export function createPluginWorkerProxyExtension(options: {
         payload: { type: "session_start", reason: "startup" },
         context: sessionContext(bootstrapContext, pi),
       }, {
-        onHostRequest: (request: any) => handleWorkerHostRequest(request, bootstrapContext, pi, handlePluginAction),
+        onHostRequest: (request: any) => handleWorkerHostRequest(request, bootstrapContext, pi, handlePluginAction, options.runtimeApiBridgeToken),
       });
       // This is still extension loading: registrations become part of the proxy extension
       // before the ResourceLoader returns it, so later profile selectors see the real tools.
@@ -635,7 +637,7 @@ export function createPluginWorkerProxyExtension(options: {
         payload: { type: "before_agent_start", prompt: options.firstPrompt ?? "", systemPromptOptions: {} },
         context: sessionContext(bootstrapContext, pi),
       }, {
-        onHostRequest: (request: any) => handleWorkerHostRequest(request, bootstrapContext, pi, handlePluginAction),
+        onHostRequest: (request: any) => handleWorkerHostRequest(request, bootstrapContext, pi, handlePluginAction, options.runtimeApiBridgeToken),
       });
       registerWorkerRegistrations(response?.registrations);
       preplayedBeforeAgentStartResponse = response;
@@ -664,7 +666,7 @@ export function createPluginWorkerProxyExtension(options: {
           event,
           payload: serializable(payload),
           context: sessionContext(ctx, pi),
-        }, { onHostRequest: (request: any) => handleWorkerHostRequest(request, ctx, pi, handlePluginAction) });
+        }, { onHostRequest: (request: any) => handleWorkerHostRequest(request, ctx, pi, handlePluginAction, options.runtimeApiBridgeToken) });
         // Lifecycle hooks can register tools after asynchronous bridge startup.
         registerWorkerRegistrations(response?.registrations, true);
         const results = unwrapWorkerEnvelope(response, pi, ctx);
