@@ -296,7 +296,10 @@ function collectResource(
   resourcesByPackage.set(key, resources);
 }
 
-function collectResources(paths: ResolvedPaths, sandboxConfig: ReturnType<typeof readPiDeskConfigSync>): {
+function collectResources(
+  paths: ResolvedPaths,
+  sandboxConfig: ReturnType<typeof readPiDeskConfigSync> | undefined,
+): {
   countsByPackage: Map<string, PluginResourceCounts>;
   resourcesByPackage: Map<string, PluginResourceInfo[]>;
   standaloneExtensions: PluginStandaloneExtensionInfo[];
