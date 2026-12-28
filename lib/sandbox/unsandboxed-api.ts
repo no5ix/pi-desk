@@ -377,8 +377,8 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
             if ((api as any).__piDeskRequiresActiveTool === true && activeNames && !activeNames.has(api.name)) continue;
             // Host bash/write/edit retain the matching ordinary capability gate.
             if (SESSION_EXECUTION_TOOL_NAMES.has(api.name) && activeNames && !activeNames.has(api.name)) continue;
-            // Internal APIs (for example Context Mode's process bridge) are only
-            // visible when the caller presents the internal API credential.
+            // Internal APIs are only visible to a worker whose source path has
+            // an explicit capability and which presents the internal API credential.
             // Worker-to-runtime calls carry the private result-bridge credential.
             // Worker calls are restricted to the matching host plugin instance or
             // an internal API with an explicit source-path capability.
