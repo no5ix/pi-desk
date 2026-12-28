@@ -346,6 +346,8 @@ export function createPluginWorkerProxyExtension(options: {
   sessionStartContext?: any;
   /** Opaque parent-only credential; never serialized into the plugin worker. */
   runtimeApiBridgeToken?: string;
+  /** Exact host-resolved Context Mode extension entry allowed to use its internal process API. */
+  contextModeSourcePath?: string;
 }) {  return async (pi: ExtensionAPI) => {
     let latestContext: any;
     let workerGeneration = -1;
