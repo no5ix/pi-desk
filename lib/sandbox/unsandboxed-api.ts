@@ -4,6 +4,7 @@ import { Value } from "typebox/value";
 import type {
   ExtensionAPI,
   InlineExtension,
+  LoadExtensionsResult,
   ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 
@@ -107,6 +108,36 @@ type UnsandboxedApiState = UnsandboxedApiRegistry;
 
 const API_REGISTRY_BRIDGE = Symbol.for("pi-desk.unsandboxed-api-registry");
 
+function attachUnsandboxedApiRegistryBridge(pi: ExtensionAPI, state: UnsandboxedApiRegistry): void {
+  Object.defineProperty(pi, API_REGISTRY_BRIDGE, { configurable: true, value: state });
+}
+
+/**
+ * ResourceLoader can give each runtime extension a distinct ExtensionAPI facade.
+ * Attach the session registry to every loaded runtime extension before its
+ * factory executes; relying only on the gateway extension's facade is order-
+ * dependent and can leave runtime plugins unable to register gateway-only APIs.
+ */
+export function withUnsandboxedApiRegistryBridge(
+  base: LoadExtensionsResult,
+  state: UnsandboxedApiRegistry,
+): LoadExtensionsResult {
+  return {
+    ...base,
+    extensions: base.extensions.map((extension: any) => {
+      if (!extension || typeof extension.factory !== "function") return extension;
+      const originalFactory = extension.factory;
+      return {
+        ...extension,
+        factory: function (this: unknown, pi: ExtensionAPI) {
+          attachUnsandboxedApiRegistryBridge(pi, state);
+          return originalFactory.call(this, pi);
+        },
+      };
+    }),
+  };
+}
+
 /** Register APIs from an in-process extension without exposing them as standalone agent tools. */
 export function registerUnsandboxedApiOwner(
   pi: ExtensionAPI,
@@ -168,10 +199,7 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
       // Extensions loaded later can register explicit, owner-scoped APIs without
       // exposing them as separate agent tools. The gateway remains the only
       // agent-facing entry point for these APIs.
-      Object.defineProperty(pi, API_REGISTRY_BRIDGE, {
-        configurable: true,
-        value: state,
-      });
+      attachUnsandboxedApiRegistryBridge(pi, state);
       // A registry belongs to this AgentSession only. Release all owner entries
       // when the session shuts down so no stale API closure can survive teardown.
       (pi as any).on?.("session_shutdown", () => state.dispose());
