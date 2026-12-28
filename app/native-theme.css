@@ -22491,13 +22491,16 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
 /* The switcher's menu is a window-level popover, not a box inside the panel. The
    panel and the right panel above it both clip, and a 280px menu clipped at the
    panel's own edge cut every project name to a stem ("auto…", "pi-desk-br…"). Its
-   width is the rows' width and its cap is the screen, so a name reads whole. */
+   width is the rows' width and its cap is the screen, so a name reads whole. The
+   cap is 80% of the window's height: a 420px ceiling cut the project list on a
+   phone's short viewport with the current row half-visible.
+ */
 .git-repo-menu {
   position: fixed;
   z-index: var(--z-popover);
   width: max-content;
   max-width: calc(100vw - 16px);
-  max-height: min(70vh, 420px);
+  max-height: 80vh;
   overflow-y: auto;
   padding: 4px;
 }
@@ -22542,6 +22545,11 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
 }
 .app-menu.git-repo-menu .git-repo-row.is-selected {
   background: var(--bg-selected);
+}
+/* The selected project carries the composer project menu's current mark: the
+   selected surface plus a two-pixel accent bar on the row's left edge. */
+.app-menu.git-repo-menu .git-repo-project-row.is-selected {
+  box-shadow: inset 2px 0 0 var(--accent);
 }
 .app-menu.git-repo-menu .git-repo-row.is-open {
   background: var(--bg-hover);

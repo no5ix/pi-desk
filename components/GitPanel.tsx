@@ -815,15 +815,38 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
    * to four characters ("pi-…", "auto…") to make room for a second column, and a
    * list whose rows the reader cannot name is not a project list.
    */
-  const projectRows = useMemo(() => {
+  const projectSource = useMemo(() => {
     const source = projects?.length ? projects : (serverProjects ?? []);
-    const rows = source.map((project) => ({ path: project.path, name: project.name }));
+    return source.map((project) => ({ path: project.path, name: project.name }));
+  }, [projects, serverProjects]);
+
+  /**
+   * The project the open checkout belongs to. The cwd itself when it is a listed
+   * project; otherwise, when the folder is a linked worktree, the repository's
+   * primary checkout when that checkout is a listed project. The worktree is
+   * never a project of its own: a worktree folder answered a PROJECTS row for a
+   * checkout that belongs to (here) `pi-desk`, listed as a project beside its own
+   * parent, and the panel had nothing to mark as the current selection.
+   */
+  const selectedProjectPath = useMemo(() => {
+    if (projectSource.some((row) => row.path === activeCwd)) return activeCwd;
+    const list = repos?.repos ?? [];
+    const primary = list.find((repo) => repo.isMainWorktree) ?? list.find((repo) => !repo.isWorktree);
+    if (primary && projectSource.some((row) => row.path === primary.rootPath)) return primary.rootPath;
+    return null;
+  }, [projectSource, activeCwd, repos]);
+
+  const projectRows = useMemo(() => {
+    // A worktree checkout is not a row of its own: the project that owns it
+    // carries the selection instead (the composer's project chip marks its
+    // current project the same way).
+    const rows = projectSource.filter((row) => row.path !== activeCwd || row.path === selectedProjectPath);
     const seen = new Set(rows.map((row) => row.path));
-    if (!seen.has(activeCwd)) {
+    if (!seen.has(activeCwd) && !selectedProjectPath) {
       rows.push({ path: activeCwd, name: activeCwd.split("/").pop() ?? activeCwd });
     }
     return rows;
-  }, [projects, serverProjects, activeCwd]);
+  }, [projectSource, activeCwd, selectedProjectPath]);
 
   /**
    * Read one project's checkouts for the submenu, cached per project.
@@ -1031,7 +1054,8 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
                   </div>
                   {projectRows.map((project) => (
                     <button key={project.path} type="button" role="menuitem" aria-haspopup="menu"
-                      className={`git-repo-row git-repo-project-row${project.path === activeCwd ? " is-selected" : ""}`}
+                      aria-current={project.path === selectedProjectPath ? "true" : undefined}
+                      className={`git-repo-row git-repo-project-row${project.path === selectedProjectPath ? " is-selected" : ""}`}
                       title={project.path} onClick={() => toggleProjectSubmenu(project.path)}>
                       <span className="composer-plus-row-icon" aria-hidden="true"><ProjectFolderIcon size={16} /></span>
                       <span className="git-repo-row-name">{project.name}</span>
