@@ -195,6 +195,7 @@ export function supervisorEvaluatorParentIndex(
  */
 export const EVALUATOR_BRIEF_HEAD_BYTES = 32 * 1024;
 export const EVALUATOR_RELATION_TAIL_BYTES = 32 * 1024;
+export const EVALUATOR_SUMMARY_TAIL_BYTES = 4 * 1024;
 
 /** A bounded head read: bytes, not the whole (potentially megabyte) transcript. */
 export function readFileHeadSync(filePath: string, maxBytes = EVALUATOR_BRIEF_HEAD_BYTES): string | null {
@@ -295,7 +296,7 @@ export function deriveEvaluatorParents(
   knownParents: ReadonlyMap<string, string>,
   options: {
     readHead: (path: string) => string | null;
-    readTail?: (path: string) => string | null;
+    readTail?: (path: string, maxBytes?: number) => string | null;
     memo: Map<string, EvaluatorParentMemoEntry>;
     maxMemo?: number;
   },
@@ -329,7 +330,8 @@ export function deriveEvaluatorParents(
     // New one-shot forks append their relation marker after the inherited branch, so the
     // current prompt and verdict do not require rewriting or rereading the entire transcript.
     if (!workerId && session.path) {
-      workerId = parseEvaluatorBriefWorkerId((options.readTail ?? readFileTailSync)(session.path) ?? "");
+      const tailBytes = unnamedChild ? EVALUATOR_SUMMARY_TAIL_BYTES : EVALUATOR_RELATION_TAIL_BYTES;
+      workerId = parseEvaluatorBriefWorkerId((options.readTail ?? readFileTailSync)(session.path, tailBytes) ?? "");
     }
     // Legacy persistent evaluators put the worker id in their first user message. Only
     // evaluator-named rows need this head fallback; unnamed summary child rows use tail markers.
