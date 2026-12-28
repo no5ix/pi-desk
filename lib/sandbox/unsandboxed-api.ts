@@ -102,7 +102,8 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
             if (!api || typeof api.name !== "string" || typeof api.execute !== "function") continue;
             if (activeNames && !activeNames.has(api.name)) continue;
             if (api.name === TOOL_NAME || SESSION_EXECUTION_TOOL_NAMES.has(api.name)) continue;
-            if ((api as any)[WORKER_EXECUTION_MARKER] === "session-worker") continue;
+            if ((api as any)[WORKER_EXECUTION_MARKER] === "session-worker"
+              || (api.execute as any)[WORKER_EXECUTION_MARKER] === "session-worker") continue;
             if (builtinByName.has(api.name)) continue;
             runtimeByName.set(api.name, api);
           }
