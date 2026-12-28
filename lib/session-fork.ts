@@ -177,7 +177,6 @@ function copySessionBranch(
   // message. Include only records attached to this branch, never pins from sibling
   // branches.
   const allEntries = manager.getEntries();
-  const branchIds = new Set(branch.map((entry) => entry.id));
   const leafIndex = allEntries.findIndex((entry) => entry.id === leafId);
   // The SDK may include a custom entry attached to the selected leaf even when
   // that entry was appended later to represent a tool pin for a subsequent turn.
