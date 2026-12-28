@@ -7724,6 +7724,7 @@ export async function startRpcSession(
       ? [createContextModeHostApiDefinition({
           ownerSessionId: pluginWorkerSessionId,
           cwd: sessionCwd,
+          bridgeToken: runtimeApiBridgeToken,
           ...(sentinelEnabled
             ? { requestSentinelApproval: (request: any) => requestSentinelPermission(pluginWorkerSessionId, request) }
             : {}),
