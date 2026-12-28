@@ -20,6 +20,8 @@ export type UnsandboxedApiRegistry = {
   registerOwner(owner: string, definitions: ToolDefinition[]): () => void;
   /** Remove every API owned by a component that is being unloaded. */
   unregisterOwner(owner: string): void;
+  /** Remove stale owners in a namespace after a ResourceLoader extension reload. */
+  retainOwnersWithPrefix(prefix: string, retainedOwners: string[]): void;
   /** Snapshot the APIs currently registered in this session. */
   snapshot(): ToolDefinition[];
   /** Invoke an API through its owning component without exposing it as an agent tool. */
@@ -68,6 +70,16 @@ export function createUnsandboxedApiRegistry(bridgeToken = randomUUID()): Unsand
     },
     unregisterOwner(owner) {
       owners.delete(owner);
+    },
+    retainOwnersWithPrefix(prefix, retainedOwners) {
+      if (disposed) throw new Error("unsandboxed API registry is disposed");
+      if (typeof prefix !== "string" || prefix.length === 0 || !Array.isArray(retainedOwners)) {
+        throw new Error("unsandboxed API owner reconciliation requires a prefix and owner list");
+      }
+      const retained = new Set(retainedOwners);
+      for (const owner of owners.keys()) {
+        if (owner.startsWith(prefix) && !retained.has(owner)) owners.delete(owner);
+      }
     },
     snapshot() {
       return [...owners.values()].flatMap((entries) => [...entries.values()]);
@@ -146,12 +158,21 @@ export function withUnsandboxedApiRegistryBridge(
   base: LoadExtensionsResult,
   state: UnsandboxedApiRegistry,
 ): LoadExtensionsResult {
+  // ResourceLoader can reload its extension set without shutting down the
+  // AgentSession. Reconcile this namespace on every load so APIs from removed,
+  // disabled, or replaced extensions cannot remain callable through the gateway.
+  const ownerKeys = base.extensions.map((extension: any) =>
+    extension && typeof extension.factory === "function"
+      ? `pi-runtime-plugin:${extension.resolvedPath ?? extension.path ?? extension.name ?? randomUUID()}`
+      : undefined,
+  );
+  state.retainOwnersWithPrefix("pi-runtime-plugin:", ownerKeys.filter((owner): owner is string => typeof owner === "string"));
   return {
     ...base,
-    extensions: base.extensions.map((extension: any) => {
+    extensions: base.extensions.map((extension: any, index: number) => {
       if (!extension || typeof extension.factory !== "function") return extension;
       const originalFactory = extension.factory;
-      const ownerKey = `pi-runtime-plugin:${extension.resolvedPath ?? extension.path ?? extension.name ?? randomUUID()}`;
+      const ownerKey = ownerKeys[index]!;
       return {
         ...extension,
         factory: function (this: unknown, pi: ExtensionAPI) {
