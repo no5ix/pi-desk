@@ -7164,6 +7164,7 @@ export async function startRpcSession(
         operations: (shellPath: string | undefined) => createRelayBashOperations({
           ownerSessionId: sessionSandbox.ownerSessionId,
           cwd: sessionCwd,
+          bridgeToken: runtimeApiBridgeToken,
           ...(sentinelEnabled ? { requestSentinelApproval: (request: any) => requestSentinelPermission(sessionSandbox.ownerSessionId, request) } : {}),
           bashOptions: { shellPath },
         }),
