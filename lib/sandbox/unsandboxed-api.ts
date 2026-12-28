@@ -384,7 +384,12 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
           // under the public tool's worker-facing name. Reserve those aliases
           // before filtering registrations so the public host counterpart cannot
           // leak into worker discovery (or become callable as a fallback).
-          const internalWorkerAliases = isWorkerBridgeCall && hasInternalApiCredential && callerPath
+          // Keep internal worker aliases out of discovery even when the caller
+          // lacks the internal credential. This is a visibility rule only: an
+          // ordinary public API with the same name remains callable when its
+          // owner path matches. Invocation precedence is handled independently
+          // below, where only an authorized internal API can shadow that public API.
+          const internalWorkerAliases = isWorkerBridgeCall && callerPath
             ? new Set(registeredApis
               .filter((api) => {
                 if ((api as any)?.__piDeskInternalApi !== true
@@ -411,7 +416,6 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
             // Internal APIs are only visible to a worker whose source path has
             // an explicit capability and which presents the internal API credential.
             const isInternalApi = (api as any).__piDeskInternalApi === true;
-            if (isWorkerBridgeCall && !isInternalApi && internalWorkerAliases.has(api.name)) continue;
             if (isInternalApi) {
               if (!isWorkerBridgeCall || !hasInternalApiCredential) continue;
               const allowedWorkerPath = typeof (api as any).__piDeskAllowedWorkerSourcePath === "string"
@@ -449,6 +453,12 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
 
           if (rawArgs.discover === true) {
             const apis = [...available.values()]
+              // An unauthorized worker may still invoke the ordinary public API
+              // by its known name, but discovery must not advertise a name that
+              // is also reserved for a separately authorized internal bridge.
+              .filter((api) => !(isWorkerBridgeCall
+                && !hasInternalApiCredential
+                && internalWorkerAliases.has(api.name)))
               .sort((a, b) => a.name.localeCompare(b.name))
               .map((api) => ({
                 name: api.name,
