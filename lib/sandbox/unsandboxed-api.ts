@@ -384,10 +384,16 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
           // under the public tool's worker-facing name. Reserve those aliases
           // before filtering registrations so the public host counterpart cannot
           // leak into worker discovery (or become callable as a fallback).
-          const internalWorkerAliases = isWorkerBridgeCall
+          const internalWorkerAliases = isWorkerBridgeCall && hasInternalApiCredential && callerPath
             ? new Set(registeredApis
-              .filter((api) => (api as any)?.__piDeskInternalApi === true
-                && typeof (api as any).__piDeskWorkerToolName === "string")
+              .filter((api) => {
+                if ((api as any)?.__piDeskInternalApi !== true
+                  || typeof (api as any).__piDeskWorkerToolName !== "string") return false;
+                const allowedWorkerPath = typeof (api as any).__piDeskAllowedWorkerSourcePath === "string"
+                  ? canonicalExtensionPath((api as any).__piDeskAllowedWorkerSourcePath)
+                  : undefined;
+                return allowedWorkerPath === callerPath;
+              })
               .map((api) => (api as any).__piDeskWorkerToolName as string))
             : new Set<string>();
           for (const api of registeredApis) {
