@@ -7406,11 +7406,11 @@ export async function startRpcSession(
           unsandboxedApiState,
         );
       } catch (error) {
-        // The load plan below withholds the ordinary path-based extension when
-        // a strict session cannot establish its executor or preflight wrapper.
+        // The load plan below withholds Background Tasks when a strict session
+        // cannot establish its executor or the session-owned spawn API.
         executionBoundaryReady = false;
         sessionBackgroundTasksExtension = null;
-        console.warn("pi-desk: background-task preflight unavailable; background tasks disabled:", String(error));
+        console.warn("pi-desk: background-task spawn API unavailable; background tasks disabled:", String(error));
       }
     }
     const backgroundTasksPlan = backgroundTasksLoadPlan(backgroundTasksSource, {
@@ -7419,7 +7419,7 @@ export async function startRpcSession(
       executionBoundaryReady,
       hostSpawnAdapterEnabled: !chatWorkspace,
     });
-    // The background-task package has a pi-desk-owned preflight wrapper and
+    // The background-task package has a Pi Desk-owned session spawn adapter and
     // must never be loaded a second time as an ordinary sandboxed extension.
     if (backgroundTasksSource.entryPath) {
       const backgroundTaskEntryPath = canonicalPath(backgroundTasksSource.entryPath);
