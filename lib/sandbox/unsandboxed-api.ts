@@ -226,7 +226,7 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
             : undefined;
           const content: Array<Record<string, unknown>> = [];
           if (discovery) {
-            content.push({ type: "text", text: "Available unsandboxed APIs:\\n" + serialize(discovery) });
+            content.push({ type: "text", text: "Available unsandboxed APIs:\n" + serialize(discovery) });
           }
           for (const entry of results) {
             content.push({ type: "text", text: `[${entry.tool}]` });
