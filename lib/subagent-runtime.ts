@@ -880,6 +880,22 @@ export function createSubagentController(
         isolatedWorktree = await createSubagentWorktree(parentSessionId, parent.cwd, `pi-web-agent-${randomUUID()}`);
       }
       const childCwd = isolatedWorktree?.path ?? parent.cwd;
+      // Resolve the root execution owner before constructing either plugin instance.
+      // Nested workers share this owner so host APIs and session tools enforce the
+      // same permission ceiling instead of accidentally adopting a child executor.
+      const parentEntries = parent.inner.sessionManager.getEntries() as unknown as SessionEntry[];
+      const parentOwnership = readSubagentSandboxOwnership(parentEntries);
+      const sandboxOwnerSessionId = parentOwnership.state === "owned"
+        ? parentOwnership.ownerSessionId
+        : parentOwnership.state === "not-subagent"
+          ? parentSessionId
+          : "";
+      const sandboxOwner = sandboxOwnerSessionId
+        ? (sandboxOwnerSessionId === parentSessionId ? parent : dependencies.getSession(sandboxOwnerSessionId))
+        : undefined;
+      if (!sandboxOwner?.isAlive()) {
+        throw new Error("The owning worker session is no longer available for the subagent sandbox");
+      }
       const inheritContext = profile.inheritContext;
       // `parseProfileFile` already floors a positive profile `max_turns`, so it is an integer or absent.
       const turnLimit = profile.maxTurns;
@@ -1053,26 +1069,6 @@ export function createSubagentController(
       mcpScope.tools = activeTools;
       mcpScope.allExtensionTools = allExtensionTools;
 
-      // Resolve the root worker owner before the metadata entry is written, so the
-      // record carries the exact executor this child's tools will relay to and a
-      // resume finds it without walking the parent chain. The immediate parent may
-      // itself be a child whose tools already relay to a different session's
-      // executor; its `rootSessionId` (legacy: `parentSessionId`) is the owner. A
-      // parent whose metadata is invalid yields no owner, and the spawn fails
-      // closed below instead of adopting the child into some other session.
-      const parentEntries = parent.inner.sessionManager.getEntries() as unknown as SessionEntry[];
-      const parentOwnership = readSubagentSandboxOwnership(parentEntries);
-      const sandboxOwnerSessionId = parentOwnership.state === "owned"
-        ? parentOwnership.ownerSessionId
-        : parentOwnership.state === "not-subagent"
-          ? parentSessionId
-          : "";
-      const sandboxOwner = sandboxOwnerSessionId
-        ? (sandboxOwnerSessionId === parentSessionId ? parent : dependencies.getSession(sandboxOwnerSessionId))
-        : undefined;
-      if (!sandboxOwner?.isAlive()) {
-        throw new Error("The owning worker session is no longer available for the subagent sandbox");
-      }
       const createdAt = new Date().toISOString();
       const metadata: SubagentMetadata = {
         version: 1,
