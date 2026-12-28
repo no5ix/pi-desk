@@ -105,7 +105,7 @@ function assertHostFileMutationMayBeReviewed(registry: ReturnType<typeof getSess
     throw new Error("file mutation is blocked: hard-linked files are not eligible for Sentinel override");
   }
   const foreignRoots = registry.foreignRootsFor(ownerSessionId);
-  if (foreignRoots.some((root) => isPathInside(root, targetPath))) throw new Error("file mutation targets another live session's workspace; Sentinel cannot override session ownership");
+  if (foreignRoots.some((root: string) => isPathInside(root, targetPath))) throw new Error("file mutation targets another live session's workspace; Sentinel cannot override session ownership");
   const agentDir = canonicalPath(process.env.PI_CODING_AGENT_DIR || path.join(os.homedir(), ".pi", "agent"));
   if (isPathInside(agentDir, targetPath)) throw new Error("file mutations inside the Pi agent data directory are not eligible for Sentinel override");
   for (const protectedRoot of SENSITIVE_READ_DENY) {
@@ -158,7 +158,7 @@ async function runSentinelApprovedFileMutation(deps: SessionSandboxToolDeps, too
     throw new Error("the owning session changed during Sentinel review; nothing was executed");
   }
   const currentWritableRoots = registry.getSessionWritableRoots(deps.ownerSessionId);
-  if (currentWritableRoots.some((root) => isPathInside(root, targetPath))) {
+  if (currentWritableRoots.some((root: string) => isPathInside(root, targetPath))) {
     throw new Error("file mutation target became session-writable during Sentinel review; retry through the session sandbox");
   }
   // Re-evaluate all hard-deny and cross-session ownership rules after the
@@ -197,7 +197,7 @@ function relayToolCall(
     if (toolName === "write" || toolName === "edit") {
       const targetPath = canonicalMutationTarget(params.path, deps.cwd);
       const writableRoots = registry.getSessionWritableRoots(deps.ownerSessionId);
-      if (!writableRoots.some((root) => isPathInside(root, targetPath)) && deps.requestSentinelApproval) {
+      if (!writableRoots.some((root: string) => isPathInside(root, targetPath)) && deps.requestSentinelApproval) {
         return runSentinelApprovedFileMutation(deps, toolName, toolCallId, params, signal);
       }
     }
@@ -352,7 +352,7 @@ export function createHostCapabilityToolDefinitions(deps: { ownerSessionId: stri
       if (!ownerRecord) throw new Error("the owning session is unavailable; refusing host file mutation");
       const targetPath = canonicalMutationTarget(params.path, deps.cwd);
       assertHostFileMutationMayBeReviewed(registry, deps.ownerSessionId, targetPath);
-      if (registry.getSessionWritableRoots(deps.ownerSessionId).some((root) => isPathInside(root, targetPath))) throw new Error("this path is writable through the session sandbox; use the ordinary write/edit tool instead");
+      if (registry.getSessionWritableRoots(deps.ownerSessionId).some((root: string) => isPathInside(root, targetPath))) throw new Error("this path is writable through the session sandbox; use the ordinary write/edit tool instead");
       if (canonicalMutationTarget(targetPath, deps.cwd) !== targetPath) throw new Error("host file mutation target changed during validation; nothing was written");
       let exactParams: Record<string, unknown>;
       if (toolName === "host_write") {
