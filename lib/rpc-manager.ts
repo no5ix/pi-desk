@@ -7255,9 +7255,8 @@ export async function startRpcSession(
     } = {};
     const settingsManager = SettingsManager.create(sessionCwd, agentDir);
     // Resolve third-party extension entry paths as data without importing them.
-    // The per-plugin feature gate controls the split: while disabled, all enabled
-    // paths load in the runtime; when enabled, sandboxed paths load only inside
-    // this session's Seatbelt executor with its own strict profile.
+    // Every enabled plugin gets a host instance and a session-worker instance;
+    // the host copy is gateway-only while the worker copy owns direct tool calls.
     const pluginExtensionPlan = chatOnly
       ? { sandboxedPaths: [], sandboxedRoots: [], sandboxedSources: [], unsandboxedPaths: [] }
       : await resolveSessionPluginExtensionPaths(sessionCwd, agentDir, settingsManager);
@@ -7409,8 +7408,8 @@ export async function startRpcSession(
       executionBoundaryReady,
       hostSpawnAdapterEnabled: !chatWorkspace,
     });
-    // The background-task package has a Pi Desk-owned session spawn adapter and
-    // must never be loaded a second time as an ordinary sandboxed extension.
+    // The background-task package keeps its Pi Desk-owned host spawn adapter,
+    // while its ordinary plugin entrypoint also runs inside the session worker.
     if (backgroundTasksSource.entryPath) {
       const backgroundTaskEntryPath = canonicalPath(backgroundTasksSource.entryPath);
       const isBackgroundTaskPath = (path: string) =>
