@@ -232,7 +232,22 @@ const EVALUATOR_ROW_NAME_PREFIXES = ["Evaluator", "Supervisor evaluator"] as con
 
 /** The worker an inspection brief names, or null when the text carries no coordinator brief. */
 export function parseEvaluatorBriefWorkerId(text: string): string | null {
-  if (!text || !EVALUATOR_BRIEF_INTRO.test(text)) return null;
+  if (!text) return null;
+  // One-shot evaluator forks carry an explicit relation entry immediately after the
+  // session header. It is part of the branch file, not the worker's first user message.
+  for (const line of text.split("\n").slice(0, 16)) {
+    try {
+      const entry = JSON.parse(line) as { customType?: unknown; data?: { parentSessionId?: unknown } };
+      if (entry?.customType === "pi-web:evaluator"
+        && typeof entry.data?.parentSessionId === "string"
+        && entry.data.parentSessionId.trim()) {
+        return entry.data.parentSessionId.trim();
+      }
+    } catch {
+      // The bounded head also contains the session header and ordinary transcript lines.
+    }
+  }
+  if (!EVALUATOR_BRIEF_INTRO.test(text)) return null;
   const match = EVALUATOR_WORKER_ID_LINE.exec(text);
   const id = match?.[1]?.trim();
   return id ? id : null;
