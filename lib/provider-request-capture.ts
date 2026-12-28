@@ -335,12 +335,18 @@ function handleProviderRequestCapture(
     return;
   }
   state.payloadIndex += 1;
+  let effectiveSystemPrompt = "";
+  try {
+    effectiveSystemPrompt = getSystemPrompt();
+  } catch {
+    // Capture is diagnostic only; a context inspection failure must not block the request.
+  }
   captureProviderPayload(
     metadata,
     state.requestIndex,
     state.payloadIndex,
     resolvedModel,
-    getSystemPrompt(),
+    effectiveSystemPrompt,
     payload,
   );
 }
