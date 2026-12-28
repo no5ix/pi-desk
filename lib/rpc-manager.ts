@@ -2239,7 +2239,6 @@ export class AgentSessionWrapper {
     // has one, and the notification was never spoken (measured: two run ends logged
     // "skipped background-tasks … queued true" with an empty tray, and no notice on any channel).
     const composerWorkPending = this.composerQueue.snapshot().length > 0;
-    this.runStartsBackgroundWork = false;
     this.agentRunNeedsCompletion = false;
     this.agentRunSettled = false;
     // Cleared with the run: the run that follows it — a queued follow-up, a report, a
