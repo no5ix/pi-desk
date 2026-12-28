@@ -6668,9 +6668,23 @@ async function runSupervisorEvaluator(
     writeEffectiveSystemPromptSnapshot(workerSessionId, workerSystemPrompt, workerCwd ?? undefined);
   }
   const liveWorkerModel = worker?.inner.routedModel?.model ?? worker?.inner.model;
+  const latestPersistedModelEntry = workerBranch.findLast((entry) => {
+    if (entry.type === "model_change") return true;
+    if (entry.type !== "message" || entry.message.role !== "assistant") return false;
+    const message = entry.message as { provider?: unknown; model?: unknown };
+    return typeof message.provider === "string" && typeof message.model === "string";
+  });
+  const persistedWorkerModel = latestPersistedModelEntry?.type === "model_change"
+    ? { provider: latestPersistedModelEntry.provider, modelId: latestPersistedModelEntry.modelId }
+    : latestPersistedModelEntry?.type === "message"
+      ? {
+          provider: (latestPersistedModelEntry.message as { provider: string }).provider,
+          modelId: (latestPersistedModelEntry.message as { model: string }).model,
+        }
+      : null;
   const workerModel = liveWorkerModel
     ? { provider: liveWorkerModel.provider, modelId: liveWorkerModel.id }
-    : getLatestModelChange(workerBranch) ?? getLatestResponseModel(workerBranch);
+    : persistedWorkerModel;
   const storedWorkerThinkingLevel = workerBranch.findLast((entry) => entry.type === "thinking_level_change");
   const workerThinkingLevel = worker?.inner.routedModel?.thinkingLevel
     ?? worker?.inner.agent.state?.thinkingLevel
