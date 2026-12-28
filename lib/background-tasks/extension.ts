@@ -298,10 +298,12 @@ export function createSessionBackgroundTasksExtension(
           const originalCommand = typeof spawnOptions.__piDeskOriginalCommand === "string"
             ? spawnOptions.__piDeskOriginalCommand
             : [command, ...args].join(" ");
+          const policySignal = (spawnOptions.__piDeskPolicySignal as AbortSignal | undefined) ?? signal;
           delete spawnOptions.__piDeskOriginalCommand;
+          delete spawnOptions.__piDeskPolicySignal;
           const childEnv = (spawnOptions.env as NodeJS.ProcessEnv | undefined) ?? process.env;
           const cwd = typeof spawnOptions.cwd === "string" ? spawnOptions.cwd : process.cwd();
-          const authorization = await authorizeCommand(originalCommand, cwd, signal, childEnv);
+          const authorization = await authorizeCommand(originalCommand, cwd, policySignal, childEnv);
           if (authorization !== undefined) {
             if (authorization.kind !== "sentinel-approved"
               || authorization.sessionId !== ownerSessionId
@@ -347,7 +349,7 @@ export function createSessionBackgroundTasksExtension(
           command,
           args,
           options: options ?? {},
-        }, options?.signal as AbortSignal | undefined);
+        }, options?.__piDeskPolicySignal as AbortSignal | undefined);
         return child;
       };
       try {
@@ -390,8 +392,8 @@ export function backgroundTasksLoadPlan(
     && (!options.sessionSandboxAvailable || !options.executionBoundaryReady))
     || (options.hostSpawnAdapterEnabled && !options.executionBoundaryReady);
   const available = Boolean(source.entryPath) && !unavailable;
-  // Sessions with host Sentinel preflight use the inline activation. Its spawn
-  // callback remains host-side when Seatbelt is off and capability-bound when on.
+  // Sessions use the inline activation so every task spawn crosses the generic
+  // session-owned runtime API before reaching host spawn or the Seatbelt executor.
   const loadPath = available && !options.hostSpawnAdapterEnabled ? source.entryPath : null;
   return { available, unavailable, loadPath };
 }
