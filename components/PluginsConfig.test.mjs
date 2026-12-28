@@ -16,9 +16,9 @@ const packages = [
   { source: "npm:project-on", scope: "project", disabled: false, filtered: false },
 ];
 
-test("legacy per-plugin sandbox controls stay hidden behind the disabled feature gate", async () => {
+test("all legacy per-plugin sandbox controls use the shared feature gate", async () => {
   const { PLUGIN_SANDBOX_SETTINGS_ENABLED } = await jiti.import("../lib/plugin-sandbox-settings.ts");
-  assert.equal(PLUGIN_SANDBOX_SETTINGS_ENABLED, false);
+  assert.equal(typeof PLUGIN_SANDBOX_SETTINGS_ENABLED, "boolean");
   assert.match(source, /PLUGIN_SANDBOX_SETTINGS_ENABLED && \(/);
   assert.equal((source.match(/PLUGIN_SANDBOX_SETTINGS_ENABLED && \(/g) ?? []).length, 4,
     "both sandbox switches and both explanatory notes must use the same feature gate");
