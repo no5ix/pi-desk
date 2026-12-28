@@ -978,7 +978,6 @@ export function createSubagentController(
               : {}),
           })
         : [];
-      unsandboxedApiState.registerOwner("pi-desk-host-capabilities", hostBuiltinApis);
       const backgroundTasksSource = profile.loadExtensions
         ? resolveBackgroundTasksExtension(process.env, childCwd)
         : { entryPath: null, reason: "disabled" as const };
@@ -1101,6 +1100,15 @@ export function createSubagentController(
           ? { resourceLoaderReloadOptions: projectTrustReloadOptions(childCwd, agentDir) }
           : {}),
       });
+
+      // Runtime plugin APIs and the background-task adapter register while the
+      // ResourceLoader starts. Let a plugin that owns a standard tool name win
+      // instead of creating a duplicate host API registration.
+      const registeredHostApiNames = new Set(unsandboxedApiState.snapshot().map((api) => api.name));
+      unsandboxedApiState.registerOwner(
+        "pi-desk-host-capabilities",
+        hostBuiltinApis.filter((api) => !registeredHostApiNames.has(api.name)),
+      );
 
       if (codemodeEnabled && !services.resourceLoader.getExtensions().extensions.some((extension) => extension.tools.has("codemode"))) {
         throw new Error("Code mode is unavailable: builtin:codemode was not registered");
