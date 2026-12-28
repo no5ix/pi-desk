@@ -22546,7 +22546,11 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   background: var(--bg-hover);
 }
 .app-menu.git-repo-menu .git-repo-row:focus-visible {
-  outline: 2px solid var(--accent);
+  /* The shared `.app-menu` focus ring is ink (`--menu-focus-ring: var(--text)`) and
+     wins on specificity with `!important`; on a row that already carries the accent
+     current bar it reads as a black border around the name. This menu declares the
+     composer hub's accent ring for its rows — keep it by beating the global rule. */
+  outline: 2px solid var(--accent) !important;
   outline-offset: -2px;
 }
 .app-menu.git-repo-menu .git-repo-row.is-selected {
