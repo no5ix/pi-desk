@@ -6566,7 +6566,7 @@ function evaluatorSettleArms(): Map<string, Set<() => void>> {
   return created;
 }
 
-function armSupervisorEvaluatorSettle(evaluatorSessionId: string, workerSessionId: string): SupervisorEvaluatorSettle {
+function armSupervisorEvaluatorSettle(evaluatorSessionId: string, workerSessionId?: string): SupervisorEvaluatorSettle {
   const arms = evaluatorSettleArms();
   const state: { resolve: (() => void) | undefined } = { resolve: undefined };
   const promise = new Promise<void>((resolve) => { state.resolve = resolve; });
@@ -6580,18 +6580,20 @@ function armSupervisorEvaluatorSettle(evaluatorSessionId: string, workerSessionI
     const resolve = state.resolve;
     state.resolve = undefined;
     drop();
-    // Refresh the family marker at agent_end, before the coordinator or sidebar can observe
-    // a large tool result burying the original marker outside the bounded tail window.
-    const live = getLiveRpcSession(evaluatorSessionId);
-    try {
-      live?.inner.sessionManager.appendCustomEntry(EVALUATOR_SESSION_META_TYPE, {
-        version: 1,
-        parentSessionId: workerSessionId,
-        createdAt: new Date().toISOString(),
-      });
-      invalidateSessionListCache();
-    } catch (error) {
-      console.error("[supervisor] could not refresh evaluator family metadata at settle:", error instanceof Error ? error.message : error);
+    if (workerSessionId) {
+      // Refresh the family marker at agent_end, before the coordinator or sidebar can observe
+      // a large tool result burying the original marker outside the bounded tail window.
+      const live = getLiveRpcSession(evaluatorSessionId);
+      try {
+        live?.inner.sessionManager.appendCustomEntry(EVALUATOR_SESSION_META_TYPE, {
+          version: 1,
+          parentSessionId: workerSessionId,
+          createdAt: new Date().toISOString(),
+        });
+        invalidateSessionListCache();
+      } catch (error) {
+        console.error("[supervisor] could not refresh evaluator family metadata at settle:", error instanceof Error ? error.message : error);
+      }
     }
     resolve?.();
   }
