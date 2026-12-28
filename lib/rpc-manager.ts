@@ -7461,19 +7461,10 @@ export async function startRpcSession(
           ? {
               // Extensions, skills, prompt templates and MCP load as in a project, but no
               // global, ancestor or project instructions may leak into a chat's prompt.
-              // The task manager's tool is loaded for this folder, and a locked chat withholds
-              // it: say so once, in the app's words, so a request for a background task is
-              // answered with the switch the user can reach and not a lecture about schemas.
               noContextFiles: true,
               noExtensions: true,
-              // This is Pi Desk's own background-task package, not a user extension;
-              // every activation is wrapped by the session-owned generic spawn API.
-              ...((pluginExtensionPlan.unsandboxedPaths.length || builtinExtensionPaths.length || backgroundTasksOptions.additionalExtensionPaths?.length)
-                ? { additionalExtensionPaths: [
-                    ...pluginExtensionPlan.unsandboxedPaths,
-                    ...builtinExtensionPaths,
-                    ...(backgroundTasksOptions.additionalExtensionPaths ?? []),
-                  ] }
+              ...((pluginExtensionPlan.unsandboxedPaths.length || builtinExtensionPaths.length)
+                ? { additionalExtensionPaths: [...pluginExtensionPlan.unsandboxedPaths, ...builtinExtensionPaths] }
                 : {}),
               systemPrompt: chatWorkspacePrompt(chatFilesEnabled, { folder: chatFolder, unlocked: chatUnlocked, backgroundTasks: backgroundTasksAvailable }),
               extensionFactories: [
