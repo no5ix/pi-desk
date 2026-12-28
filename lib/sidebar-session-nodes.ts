@@ -1,10 +1,9 @@
 /**
  * The session rows of a sidebar project group, as a tree (#237).
  *
- * Subagent runs, side chats, the supervisor evaluator, and the permission Sentinel
- * nest under the worker or session that owns them; a fork is a row of
- * its own beside its source, so folding the source never hides it. A fork's own
- * subagents nest under the fork.
+ * Subagent runs, side chats, supervisor evaluator forks, and the permission Sentinel
+ * nest under the worker or session that owns them. Ordinary user-created forks remain
+ * independent rows beside their source, so folding the source never hides them.
  */
 
 import { isHiddenRelation } from "./session-family";
