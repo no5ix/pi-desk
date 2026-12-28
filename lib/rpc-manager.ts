@@ -7769,8 +7769,19 @@ export async function startRpcSession(
             : {}),
         })]
       : [];
-    unsandboxedApiState.registerOwner("pi-desk-host-capabilities", unsandboxedBuiltinApis);
-    unsandboxedApiState.registerOwner("pi-desk-context-mode", contextModeHostApis);
+    // A host-side plugin may intentionally own a standard tool name such as
+    // bash/write/edit. Its host instance wins that name; do not fail session
+    // startup by registering a second API with the same name.
+    const registeredHostApiNames = new Set(unsandboxedApiState.snapshot().map((api) => api.name));
+    unsandboxedApiState.registerOwner(
+      "pi-desk-host-capabilities",
+      unsandboxedBuiltinApis.filter((api) => !registeredHostApiNames.has(api.name)),
+    );
+    const registeredContextApiNames = new Set(unsandboxedApiState.snapshot().map((api) => api.name));
+    unsandboxedApiState.registerOwner(
+      "pi-desk-context-mode",
+      contextModeHostApis.filter((api) => !registeredContextApiNames.has(api.name)),
+    );
     const sandboxCustomTools = sessionSandbox
       ? createSessionSandboxToolDefinitions({
           ownerSessionId: sessionSandbox.ownerSessionId,
