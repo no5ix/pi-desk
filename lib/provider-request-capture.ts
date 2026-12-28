@@ -89,7 +89,7 @@ function runtimeId(runtime: object | undefined): string | null {
 
 function sanitizeCaptureValue(value: unknown, seen = new WeakSet<object>(), parentKey = ""): unknown {
   if (typeof value === "string") {
-    return /^data:image\/[^,]*;base64,/i.test(value)
+    return /^data:image\/[^,]*,/i.test(value)
       ? `[IMAGE_DATA_OMITTED length=${value.length}]`
       : value;
   }
@@ -183,7 +183,8 @@ function payloadSystemPrompt(payload: Record<string, unknown>, fallback: string)
     const value = payload[key];
     if (typeof value === "object" && value !== null) {
       const record = value as Record<string, unknown>;
-      const text = payloadText(record.content ?? record.parts);
+      // Some adapters serialize system prompts as arrays of text blocks; others use { parts }.
+      const text = payloadText(record.content ?? record.parts ?? value);
       if (text) return text;
     }
   }
