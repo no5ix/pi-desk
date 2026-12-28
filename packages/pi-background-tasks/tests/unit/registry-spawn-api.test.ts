@@ -3,7 +3,7 @@ import test from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { BackgroundTaskRegistry } from '../../src/core/registry.js';
+import { BackgroundTaskRegistry } from '../../dist/src/core/registry.js';
 
 test('delegate child passes the original command to the generic spawn adapter', async () => {
   const runtimeRoot = await mkdtemp(join(tmpdir(), 'pi-bg-delegate-spawn-api-'));
