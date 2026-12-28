@@ -12,10 +12,10 @@ export function createContextModeHostApiDefinition(options: {
   requestSentinelApproval?: (request: any) => Promise<any>;
 }): ToolDefinition {
   return {
-    name: "ctx_execute",
+    name: "ctx_execute_process",
     __piDeskInternalApi: true,
-    label: "Context Mode host process",
-    description: "Execute a Context Mode process through the owning session's process boundary. Intended for the Context Mode worker bridge; use the normal ctx_execute tool for agent requests.",
+    label: "Context Mode isolated process bridge",
+    description: "Internal process bridge for the session-side Context Mode instance. Agent requests use the host or session ctx_execute plugin tool.",
     parameters: Type.Object({
       bridgeToken: Type.String({ minLength: 1 }),
       argv: Type.Array(Type.String(), { minItems: 1, maxItems: 256 }),
