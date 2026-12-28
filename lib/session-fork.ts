@@ -8,7 +8,7 @@ import { readSubagentRun } from "./subagents";
 import { SIDE_SESSION_NAME } from "./session-family";
 import { createSessionToolSelectionEntry, readSessionToolSelection } from "./session-tool-selection";
 import { createSideBoundaryEntry, createSideMetadataEntry, readSideRelation } from "./side-session";
-import { extractSystemPromptFromEntries, readEffectiveSystemPromptSnapshotByReference, writeEffectiveSystemPromptSnapshot } from "./effective-system-prompt.ts";
+import { extractSystemPromptFromEntries, readEffectiveSystemPromptSnapshotByReference, readEffectiveSystemPromptSnapshotForBranch, writeEffectiveSystemPromptSnapshot } from "./effective-system-prompt.ts";
 import type { SessionEntry } from "./types";
 
 /**
@@ -111,10 +111,14 @@ export function createSideSession(
   // define the prompt and tool state at the selected fork point.
   const copiedEntries = [first, ...rest].filter(Boolean)
     .map((line) => JSON.parse(line) as SessionEntry);
-  const selectedBranchPrompt = extractSystemPromptFromEntries(copiedEntries);
-  const parentPromptSnapshotId = selectedBranchPrompt
+  // Prefer the exact provider-facing prompt captured at a request whose branch
+  // anchor is an ancestor of this selected leaf. Transcript reconstruction is only
+  // a compatibility fallback for old sessions or requests without a persisted anchor.
+  const capturedBranchPrompt = readEffectiveSystemPromptSnapshotForBranch(copy.sourceSessionId, copiedEntries);
+  const selectedBranchPrompt = capturedBranchPrompt?.systemPrompt ?? extractSystemPromptFromEntries(copiedEntries);
+  const parentPromptSnapshotId = capturedBranchPrompt?.snapshotId ?? (selectedBranchPrompt
     ? writeEffectiveSystemPromptSnapshot(copy.sourceSessionId, selectedBranchPrompt, undefined, { advanceLatest: false })
-    : null;
+    : null);
   const metadata = createSideMetadataEntry(
     copy.sourceSessionId,
     `side-${randomUUID()}`,
