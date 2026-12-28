@@ -7719,11 +7719,14 @@ export async function startRpcSession(
     // Ordinary fs/bash tools remain the session-sandboxed definitions above.
     // These separate built-in implementations are held by the run_unsandboxed
     // gateway and are never registered as standalone host_* agent tools.
-    const unsandboxedBuiltinApis = sessionSandbox && !sentinelEnabled && !subagentResources && !isSupervisorEvaluator && !isSentinel && !chatOnly && !chatWorkspace
+    const unsandboxedBuiltinApis = sessionSandbox && !subagentResources && !isSupervisorEvaluator && !isSentinel && !chatOnly && !chatWorkspace
       ? createUnsandboxedBuiltinApiDefinitions({
           ownerSessionId: sessionSandbox.ownerSessionId,
           cwd: sessionCwd,
           bashOptions: { commandPrefix: settingsManager.getShellCommandPrefix(), shellPath: settingsManager.getShellPath() },
+          ...(sentinelEnabled
+            ? { requestSentinelApproval: (request: any) => requestSentinelPermission(sessionSandbox.ownerSessionId, request) }
+            : {}),
         })
       : [];
     const contextModeHostApis = contextModeSource && pluginWorkerProxy
