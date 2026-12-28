@@ -2160,7 +2160,7 @@ export class BackgroundTaskRegistry {
         stdio: ['pipe', 'pipe', 'pipe'],
         env: request.env,
         windowsHide: true,
-      });
+      } as SpawnOptions);
       this.captureSpawnedChild(task, child);
 
       child.stdout?.on('data', (data) => {
@@ -2414,7 +2414,7 @@ export class BackgroundTaskRegistry {
           stdio: ['ignore', 'pipe', 'pipe'],
           env: childEnv,
           windowsHide: true,
-        },
+        } as SpawnOptions,
         this.platform,
         attestedPiLaunch,
       );
