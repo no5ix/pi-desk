@@ -310,9 +310,9 @@ export function deriveEvaluatorParents(
 ): Map<string, string> {
   const derived = new Map<string, string>();
   const maxMemo = options.maxMemo ?? 5000;
-  // The memo is keyed by evaluator id and its entries never expire, so the bound is
-  // a clear, not an eviction: a machine with more evaluated conversations than the bound
-  // re-reads one bounded transcript window once per process, which is the same cost as a first poll.
+  // Positive parent matches never expire. Negative matches expire after a short interval so
+  // a marker appended at settle can repair a first poll that raced a large in-flight tool result.
+  // The bound is a clear, not an eviction: beyond it, rows simply pay one bounded read again.
   if (options.memo.size > maxMemo) options.memo.clear();
   for (const session of sessions) {
     if (session.relation) continue;
