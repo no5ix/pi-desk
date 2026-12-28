@@ -7364,11 +7364,10 @@ export async function startRpcSession(
       ? subagentExtensionLoaderOptions(subagentResources, configuredPackageRoots(sessionCwd, agentDir, settingsManager))
       : null;
     // pi-background-tasks: the header's Background Tasks panel reads the extension's host
-    // interface over the session's own EventBus (lib/background-tasks/). For the app to read
-    // that bus it has to own the instance, so the session gets a bus from here and the
-    // extension's entrypoint as an extra loader path. A subagent run and a Chat-only session
-    // load no extensions at all, so they get neither.
-    const backgroundTasksSource = subagentResources || chatOnly || isSupervisorEvaluator || isSentinel
+    // interface over the session's own EventBus (lib/background-tasks/). Reopened
+    // workers rebuild the same host adapter and session-worker copy so their task
+    // tools survive resume; Chat-only sessions still load neither.
+    const backgroundTasksSource = chatOnly || isSupervisorEvaluator || isSentinel
       ? { entryPath: null as string | null, reason: "disabled" as const }
       : resolveBackgroundTasksExtension(process.env, sessionCwd);
     const strictSandboxRequired = permissionSettings.mode === SANDBOX_MODE_STRICT;
@@ -7521,7 +7520,12 @@ export async function startRpcSession(
                   ...builtinExtensionPaths,
                 ])] }
               : {}),
-            extensionFactories: [...subagentExtensionFactories, ...(pluginWorkerProxy ? [pluginWorkerProxy] : [])],
+            extensionFactories: [
+              ...subagentExtensionFactories,
+              ...(sessionBackgroundTasksExtension ? [sessionBackgroundTasksExtension] : []),
+              ...(pluginWorkerProxy ? [pluginWorkerProxy] : []),
+            ],
+            ...(backgroundTasksEventBus ? { eventBus: backgroundTasksEventBus } : {}),
             extensionsOverride: (base: LoadExtensionsResult) =>
               withUnsandboxedApiRegistryBridge(base, unsandboxedApiState, {
                 gatewayOnlyPaths: pluginExtensionPlan.unsandboxedPaths,
@@ -7834,7 +7838,7 @@ export async function startRpcSession(
             ...subagentResources,
             tools: [...new Set([
               ...subagentResources.tools,
-              ...((unsandboxedBuiltinApis.length > 0 || pluginExtensionPlan.unsandboxedPaths.length > 0)
+              ...((unsandboxedBuiltinApis.length > 0 || pluginExtensionPlan.unsandboxedPaths.length > 0 || backgroundTasksAvailable)
                 ? ["run_unsandboxed"]
                 : []),
             ])],
