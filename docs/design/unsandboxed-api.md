@@ -43,7 +43,9 @@ worker host requests use the same `runtime.api.call` path, carrying an API name 
 arguments. The parent resolves that request through the same gateway, so a worker cannot name
 an arbitrary parent function or invoke another worker's proxy. The credential used to return raw
 worker results is separate from the credential that reveals internal APIs; only the explicitly
-authorized Context Mode worker request receives the latter.
+authorized Context Mode worker request receives the latter. That authorization is bound to the exact
+host-resolved Context Mode extension entry and its `ctx_execute`/`ctx_batch` tool names, not a
+substring match on plugin paths.
 
 Managed Context Mode registers `ctx_execute` as a session-owned runtime API. Its isolated
 extension uses the generic runtime API process bridge; the parent implementation still enforces
