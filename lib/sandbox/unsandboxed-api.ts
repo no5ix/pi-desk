@@ -79,9 +79,6 @@ export function createUnsandboxedApiRegistry(bridgeToken = randomUUID()): Unsand
       if (!args || typeof args !== "object" || Array.isArray(args)) {
         throw new Error("internal API arguments must be an object");
       }
-      if (!definition.parameters || !Value.Check(definition.parameters as any, args)) {
-        throw new Error(`internal API arguments do not match the registered schema: ${name}`);
-      }
       let preparedArgs = args;
       const prepareArguments = (definition as any).prepareArguments;
       if (typeof prepareArguments === "function") {
@@ -89,10 +86,10 @@ export function createUnsandboxedApiRegistry(bridgeToken = randomUUID()): Unsand
         if (!prepared || typeof prepared !== "object" || Array.isArray(prepared)) {
           throw new Error("internal API prepareArguments must return an argument object");
         }
-        if (!Value.Check(definition.parameters as any, prepared)) {
-          throw new Error("internal API prepareArguments returned arguments that do not match the registered schema");
-        }
         preparedArgs = prepared as Record<string, unknown>;
+      }
+      if (!definition.parameters || !Value.Check(definition.parameters as any, preparedArgs)) {
+        throw new Error(`internal API arguments do not match the registered schema: ${name}`);
       }
       if (signal?.aborted) throw new Error("internal API invocation was cancelled");
       // An internal invocation is not an agent tool call: there is no tool-call
@@ -305,8 +302,16 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
             // Host bash/write/edit retain the matching ordinary capability gate.
             if (SESSION_EXECUTION_TOOL_NAMES.has(api.name) && activeNames && !activeNames.has(api.name)) continue;
             // Internal APIs (for example Context Mode's process bridge) are only
-            // visible when the caller presents the separate internal API credential.
-            if ((api as any).__piDeskInternalApi === true && rawArgs.internalApiToken !== state.getBridgeToken()) continue;
+            // visible when the caller presents the internal API credential.
+            const isInternalApi = (api as any).__piDeskInternalApi === true;
+            if (isInternalApi && rawArgs.internalApiToken !== state.getBridgeToken()) continue;
+            // Worker-to-runtime calls carry the private result-bridge credential.
+            // Do not let isolated plugin code inherit every API exposed to the model:
+            // gateway-only APIs (notably bg_run) and host bash/write/edit are denied
+            // unless a trusted runtime owner explicitly opts an API into worker use.
+            // Internal APIs remain separately gated by internalApiToken above.
+            const isWorkerBridgeCall = rawArgs.bridgeToken === state.getBridgeToken();
+            if (isWorkerBridgeCall && (api as any).__piDeskWorkerCallable !== true && !isInternalApi) continue;
             if (available.has(api.name)) {
               throw new Error(`duplicate unsandboxed API registration: ${api.name}`);
             }
@@ -367,35 +372,6 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
               });
               continue;
             }
-            {
-              let valid = false;
-              try {
-                valid = Value.Check(api.parameters as any, args);
-              } catch (error) {
-                results.push({
-                  tool: call.tool,
-                  error: `the registered API schema could not be validated safely: ${error instanceof Error ? error.message : String(error)}`,
-                  isError: true,
-                });
-                continue;
-              }
-              if (!valid) {
-                let errors: string[] = [];
-                try {
-                  errors = [...Value.Errors(api.parameters as any, args)]
-                    .slice(0, 8)
-                    .map((error) => `${(error as any).path || "/"}: ${error.message}`);
-                } catch {
-                  errors = ["the API arguments failed schema validation"];
-                }
-                results.push({
-                  tool: call.tool,
-                  error: `arguments do not match the registered API schema: ${errors.join("; ")}`,
-                  isError: true,
-                });
-                continue;
-              }
-            }
             let preparedArgs: Record<string, unknown> = args;
             try {
               const prepareArguments = (api as any).prepareArguments;
@@ -405,9 +381,17 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
                   throw new Error("prepareArguments must return an argument object");
                 }
                 preparedArgs = prepared as Record<string, unknown>;
-                if (!Value.Check(api.parameters as any, preparedArgs)) {
-                  throw new Error("prepareArguments returned arguments that do not match the registered API schema");
+              }
+              if (!Value.Check(api.parameters as any, preparedArgs)) {
+                let errors: string[] = [];
+                try {
+                  errors = [...Value.Errors(api.parameters as any, preparedArgs)]
+                    .slice(0, 8)
+                    .map((error) => `${(error as any).path || "/"}: ${error.message}`);
+                } catch {
+                  errors = ["the API arguments failed schema validation"];
                 }
+                throw new Error(`arguments do not match the registered API schema: ${errors.join("; ")}`);
               }
             } catch (error) {
               results.push({
