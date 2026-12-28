@@ -7527,9 +7527,11 @@ export async function startRpcSession(
             ],
             ...(backgroundTasksEventBus ? { eventBus: backgroundTasksEventBus } : {}),
             extensionsOverride: (base: LoadExtensionsResult) =>
-              withUnsandboxedApiRegistryBridge(withBackgroundTasksDedupe()(base), unsandboxedApiState, {
-                gatewayOnlyPaths: pluginExtensionPlan.unsandboxedPaths,
-              }),
+              withUnsandboxedApiRegistryBridge(
+                withBackgroundTasksDedupe()(subagentLoaderOptions!.extensionsOverride?.(base) ?? base),
+                unsandboxedApiState,
+                { gatewayOnlyPaths: pluginExtensionPlan.unsandboxedPaths },
+              ),
             ...subagentPromptLoaderOptions({
               appendSystemPrompt: subagentResources.appendSystemPrompt,
               exactSystemPrompt: subagentExactPrompt,
