@@ -7827,7 +7827,7 @@ export async function startRpcSession(
         ? [CODEMODE_TOOL]
         : [];
       const unsandboxedGatewayAvailable = !subagentResources && !isSupervisorEvaluator && !isSentinel && !chatOnly && !chatWorkspace
-        && (unsandboxedBuiltinApis.length > 0 || pluginExtensionPlan.unsandboxedPaths.length > 0 || backgroundTasksAvailable);
+        && (unsandboxedBuiltinApis.length > 0 || pluginExtensionPlan.unsandboxedPaths.length > 0 || backgroundTasksAvailable || (builtins?.extensions?.length ?? sideBuiltins.length) > 0);
       const unsandboxedGatewayNames = unsandboxedGatewayAvailable ? ["run_unsandboxed"] : [];
       inner.setActiveToolsByName(chatRestricted
         ? restrictToChatTools(inner, [...activeToolNames, ...sideCodemode], chatFolder)
