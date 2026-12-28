@@ -7451,14 +7451,14 @@ export async function startRpcSession(
             extensionSources: pluginExtensionPlan.sandboxedSources,
             cwd: sessionCwd,
             allowedRoots: [...new Set([sessionCwd, agentDir, ...pluginExtensionPlan.sandboxedRoots])],
-            ...(sentinelEnabled ? { onContextModeExecute: (request: any, ctx: any, signal?: AbortSignal) => runContextModeProcess({
+            onContextModeExecute: (request: any, ctx: any, signal?: AbortSignal) => runContextModeProcess({
               registry,
               sessionId: pluginWorkerSessionId,
               request,
               signal: signal ?? ctx?.signal,
               workspaceRoots: [...new Set([canonicalPath(sessionCwd), ...registry.getSessionWritableRoots(pluginWorkerSessionId)])],
-              requestSentinelApproval: (sentinelRequest: any) => requestSentinelPermission(pluginWorkerSessionId, sentinelRequest),
-            }) } : {}),
+              ...(sentinelEnabled ? { requestSentinelApproval: (sentinelRequest: any) => requestSentinelPermission(pluginWorkerSessionId, sentinelRequest) } : {}),
+            }),
             projectTrusted: settingsManager.isProjectTrusted(),
             // Sandboxed plugins must receive session_start while their proxy is still
             // being constructed. Some extensions register their agent-facing tools
