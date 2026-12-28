@@ -238,10 +238,10 @@ export function withUnsandboxedApiRegistryBridge(
                     && (definition.execute as any)[WORKER_EXECUTION_MARKER] !== "session-worker") {
                     registered.set(definition.name, {
                       ...definition,
-                      __piDeskRequiresActiveTool: true,
-                      // The session worker may invoke only the host-side counterpart
-                      // registered by the same extension entry point. This prevents
-                      // one plugin from borrowing another plugin's host authority.
+                      __piDeskApiSource: "runtime-plugin",
+                      // A session worker must not inherit host execution merely
+                      // because the API belongs to the same plugin. Worker access
+                      // requires an explicit per-definition capability marker.
                       __piDeskOwnerPath: extensionPath,
                     } as ToolDefinition);
                     disposeOwner();
@@ -423,10 +423,15 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
                 : undefined;
               if (!allowedWorkerPath || !callerPath || allowedWorkerPath !== callerPath) continue;
             } else if (isWorkerBridgeCall) {
+              // Same-plugin identity is necessary but not sufficient: an ordinary
+              // plugin tool may perform arbitrary filesystem or process operations.
+              // Only definitions explicitly marked worker-callable may cross back
+              // into the host runtime. Unmarked tools remain available to the
+              // model through run_unsandboxed, but never to session-worker code.
+              if ((api as any).__piDeskWorkerCallable !== true) continue;
               const ownerPath = typeof (api as any).__piDeskOwnerPath === "string"
                 ? canonicalExtensionPath((api as any).__piDeskOwnerPath)
                 : undefined;
-              // A worker extension can call only its own host-side counterpart.
               if (!ownerPath || !callerPath || ownerPath !== callerPath) continue;
             }
             const exposedName = isWorkerBridgeCall && isInternalApi
@@ -466,7 +471,7 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
                 parameters: api.parameters ?? null,
                 ...(typeof (api as any).promptSnippet === "string" ? { promptSnippet: (api as any).promptSnippet } : {}),
                 ...(Array.isArray((api as any).promptGuidelines) ? { promptGuidelines: (api as any).promptGuidelines } : {}),
-                source: (api as any).__piDeskRequiresActiveTool === true ? "runtime-plugin" : "pi-desk",
+                source: (api as any).__piDeskApiSource === "runtime-plugin" ? "runtime-plugin" : "pi-desk",
               }));
             if (!Array.isArray(rawArgs.calls) || rawArgs.calls.length === 0) {
               return resultText({ apis });
