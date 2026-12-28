@@ -44,11 +44,14 @@ updates use the existing executor RPC connection.
   provider in the main runtime.
 - MCP server registration fails closed until an MCP capability bridge exists.
 - Custom TUI components (ui.custom, custom editor rendering, direct autocomplete-provider registration,
-  widget factories, custom renderers), arbitrary parent-session tool calls, CLI flags, and custom pi.events
-  messages between sandboxed and unsandboxed extension hosts are not bridged. Sandboxed extensions in
-  the same session share their worker-local event bus. The pi-fff-compatible editor adapter extracts and proxies its
-  @ file autocomplete provider without moving editor rendering into the worker. Simple UI prompts, keyboard shortcuts, and model generation
-  through the trusted parent registry are bridged. Model credentials never cross into the worker.
+  widget factories, custom renderers), CLI flags, and custom pi.events messages between sandboxed and
+  unsandboxed extension hosts are not bridged. Sandboxed extensions in the same session share their
+  worker-local event bus. The pi-fff-compatible editor adapter extracts and proxies its @ file
+  autocomplete provider without moving editor rendering into the worker. Simple UI prompts, keyboard
+  shortcuts, model generation through the trusted parent registry, and generic runtime API calls are
+  bridged. The worker-facing `run_in_host` tool delegates to the parent session's `run_unsandboxed`
+  gateway; it can invoke only registered, active runtime APIs and never exposes worker-owned tools.
+  Model credentials never cross into the worker.
 - The worker runs with a scratch HOME and a minimal environment; the real PI_CODING_AGENT_DIR
   and user environment variables are not inherited. Plugins that require user-level agent
   configuration or environment variables should be configured in project scope where possible,
@@ -64,7 +67,7 @@ updates use the existing executor RPC connection.
 `lib/sandbox/plugin-worker-protocol.mjs` defines a closed set of operations:
 
 - `plugins.init` loads a bounded list of host-resolved absolute extension paths.
-- `plugins.call` invokes a registered tool, command, keyboard shortcut, or autocomplete provider by name with JSON arguments. The executor can also issue authenticated host requests for UI prompts, session-scoped model generation, and asynchronous host actions.
+- `plugins.call` invokes a registered tool, command, keyboard shortcut, or autocomplete provider by name with JSON arguments. The executor can also issue authenticated host requests for UI prompts, session-scoped model generation, generic `runtime.api.call` requests through the parent API gateway, and asynchronous host actions.
 - `plugins.event` forwards an allowlisted lifecycle event and a bounded session-context
   snapshot.
 - `plugins.shutdown` closes extension-owned resources before the executor retires.
