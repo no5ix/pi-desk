@@ -343,7 +343,7 @@ export function createSessionBackgroundTasksExtension(
         },
       } as any as ToolDefinition;
       apiRegistry.registerOwner(BACKGROUND_TASK_SPAWN_OWNER, [spawnApi]);
-      pi.on("session_shutdown", () => apiRegistry.unregisterOwner(BACKGROUND_TASK_SPAWN_OWNER));
+      (pi as any).on?.("session_shutdown", () => apiRegistry.unregisterOwner(BACKGROUND_TASK_SPAWN_OWNER));
 
       const definitions: any[] = [];
       const scopedPi = new Proxy(pi as any, {
