@@ -108,7 +108,9 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
             if (SESSION_EXECUTION_TOOL_NAMES.has(api.name) && !(api as any).sourceInfo) continue;
             if ((api as any)[WORKER_EXECUTION_MARKER] === "session-worker"
               || (api.execute as any)[WORKER_EXECUTION_MARKER] === "session-worker") continue;
-            if (builtinByName.has(api.name)) continue;
+            if (builtinByName.has(api.name)) {
+              throw new Error(`unsandboxed API name collision between a pi-desk built-in and runtime plugin: ${api.name}`);
+            }
             runtimeByName.set(api.name, api);
           }
 
