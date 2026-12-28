@@ -18,11 +18,11 @@ export function standaloneExtensionSandboxKey(scope: PluginSandboxScope, path: s
 }
 
 /** Third-party extensions use the legacy worker sandbox only when its feature gate is enabled. */
-export function isPluginSandboxed(config: PiDeskConfig, key: string): boolean {
+export function isPluginSandboxed(config: PiDeskConfig | undefined, key: string): boolean {
   // Keep the per-plugin worker sandbox implementation and persisted preferences,
   // but route all plugins through the runtime while this legacy setting is gated off.
   if (!PLUGIN_SANDBOX_SETTINGS_ENABLED) return false;
-  return config.plugins?.sandboxed?.[key] !== false;
+  return config?.plugins?.sandboxed?.[key] !== false;
 }
 
 export function setPluginSandboxed(config: PiDeskConfig, key: string, sandboxed: boolean): void {
