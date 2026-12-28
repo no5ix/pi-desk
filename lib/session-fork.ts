@@ -55,7 +55,7 @@ export async function readForkSourceTitle(sourcePath: string): Promise<string | 
  * branch-derived sessions use the same history-copy semantics.
  */
 export function createBranchedSessionFromManager(manager: SessionManager, leafId: string): string | null {
-  return manager.createBranchedSession(leafId);
+  return manager.createBranchedSession(leafId) ?? null;
 }
 
 /**
