@@ -11,11 +11,6 @@ import { basename, dirname, extname, isAbsolute, join, resolve } from "node:path
 export const BACKGROUND_TASKS_PACKAGE_NAME = "pi-background-tasks";
 /** The manifest entry that registers the task registry, the tools, the dock and the host interface. */
 export const BACKGROUND_TASKS_ENTRY_RELATIVE_PATH = "dist/extensions/background-tasks.js";
-/** The synthetic path an inline session-scoped activation reports; the dedupe must count it. */
-export const SESSION_SCOPED_BACKGROUND_TASKS_EXTENSION_PATH = "<inline:pi-desk-session-background-tasks>";
-/** The package's own name for that resource (`pi.extensions[].name` in its package.json). */
-export const BACKGROUND_TASKS_EXTENSION_RESOURCE_NAME = "background-tasks";
-
 /** A checkout to load instead of the installed package, for developing against an unreleased version. */
 export function backgroundTasksOverridePath(env: NodeJS.ProcessEnv = process.env): string | undefined {
   const value = (env.PI_WEB_BACKGROUND_TASKS_PATH ?? "").trim();
