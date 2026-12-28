@@ -175,7 +175,10 @@ async function handleWorkerHostRequest(frame: any, ctx?: any, pi?: ExtensionAPI,
     if (!Object.prototype.hasOwnProperty.call(first, "result")) {
       throw new Error("runtime API gateway did not return the requested raw result");
     }
-    return first.result;
+    // JSON-shaped tool envelopes cannot carry undefined as a value. The gateway
+    // marks that case explicitly so a void-returning host API keeps its original
+    // semantics instead of being silently converted to null.
+    return first.resultWasUndefined === true ? undefined : first.result;
   }
   if (frame.method === "host.action") {
     if (!pi) throw new Error("plugin host action has no parent runtime");
