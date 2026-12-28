@@ -196,25 +196,33 @@ function payloadSystemPrompt(payload: Record<string, unknown>, fallback: string)
       if (text) return text;
     }
   }
-  if (messages.some((message) => (
-    typeof message === "object" && message !== null
-    && (message as Record<string, unknown>).role === "system"
-    && (message as Record<string, unknown>).sections !== undefined
-  ))) {
-    try {
-      const prompt = getCurrentSystemPrompt(messages as never);
-      if (prompt.trim()) return prompt;
-    } catch {
-      // Fall back to the session context if the provider payload is not a Pi transcript.
+  const instructionMessages = messages.filter((message) => {
+    if (typeof message !== "object" || message === null) return false;
+    const role = (message as Record<string, unknown>).role;
+    return role === "system" || role === "developer";
+  }) as Array<Record<string, unknown>>;
+  if (instructionMessages.length > 0) {
+    let structuredSystemPrompt: string | undefined;
+    if (instructionMessages.some((message) => message.role === "system" && message.sections !== undefined)) {
+      try {
+        const prompt = getCurrentSystemPrompt(messages as never);
+        if (prompt.trim()) structuredSystemPrompt = prompt;
+      } catch {
+        // Fall back to serialized message content if the payload is not a Pi transcript.
+      }
     }
-  }
-  for (const message of messages) {
-    if (typeof message !== "object" || message === null) continue;
-    const record = message as Record<string, unknown>;
-    if (record.role === "system" || record.role === "developer") {
-      const text = payloadText(record.content);
-      if (text) return text;
+    const instructions: string[] = [];
+    let usedStructuredSystemPrompt = false;
+    for (const message of instructionMessages) {
+      if (message.role === "system" && message.sections !== undefined && structuredSystemPrompt) {
+        if (!usedStructuredSystemPrompt) instructions.push(structuredSystemPrompt);
+        usedStructuredSystemPrompt = true;
+        continue;
+      }
+      const text = payloadText(message.content);
+      if (text) instructions.push(text);
     }
+    if (instructions.length > 0) return instructions.join("\\n\\n");
   }
   return fallback;
 }
