@@ -153,7 +153,11 @@ async function handleWorkerHostRequest(frame: any, ctx?: any, pi?: ExtensionAPI,
         calls: [{ tool: apiName, arguments: apiArguments }],
         includeRawResults: true,
         bridgeToken: runtimeApiBridgeToken,
-        ...(typeof caller?.sourcePath === "string" ? { workerSourcePath: caller.sourcePath } : {}),
+        ...(typeof caller?.sourcePath === "string"
+          ? { workerSourcePath: caller.sourcePath }
+          : typeof args.__piDeskWorkerSourcePath === "string"
+            ? { workerSourcePath: args.__piDeskWorkerSourcePath }
+            : {}),
         ...(internalApiAuthorizationToken ? { internalApiToken: internalApiAuthorizationToken } : {}),
       },
       signal ?? ctx?.signal,
