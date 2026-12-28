@@ -6704,10 +6704,20 @@ async function runSupervisorEvaluator(
       // Match the model the worker actually uses. Evaluators have their own ModelRuntime,
       // so omitting initialModel makes them independently select the global default; that default
       // can be stale even while the worker is successfully using a deferred extension model.
-      const workerModel = getLatestModelChange(workerBranch) ?? getLatestResponseModel(workerBranch);
+      const liveWorkerModel = worker?.inner.routedModel?.model ?? worker?.inner.model;
+      const workerModel = liveWorkerModel
+        ? { provider: liveWorkerModel.provider, modelId: liveWorkerModel.id }
+        : getLatestModelChange(workerBranch) ?? getLatestResponseModel(workerBranch);
+      const storedWorkerThinkingLevel = workerBranch.findLast((entry) => entry.type === "thinking_level_change");
+      const workerThinkingLevel = worker?.inner.routedModel?.thinkingLevel
+        ?? worker?.inner.agent.state?.thinkingLevel
+        ?? (storedWorkerThinkingLevel?.type === "thinking_level_change"
+          ? storedWorkerThinkingLevel.thinkingLevel as ThinkingLevel
+          : undefined);
       const evaluatorOptions = {
         toolNames: SUPERVISOR_EVALUATOR_TOOL_NAMES,
         ...(workerModel ? { initialModel: workerModel } : {}),
+        ...(workerThinkingLevel ? { thinkingLevel: workerThinkingLevel } : {}),
         allowInitialModelFallback: true,
         ...(worker ? { parentModelRuntime: worker.inner.modelRuntime as ModelRuntime } : {}),
         ...(workerSystemPrompt ? { exactSystemPrompt: () => readEffectiveSystemPromptSnapshot(workerSessionId) ?? workerSystemPrompt } : {}),
