@@ -361,7 +361,8 @@ export function createUnsandboxedBuiltinApiDefinitions(deps: {
         ...hostOperations,
         async exec(command, cwd, executionOptions) {
           const registry = getSessionExecutorRegistry();
-          if (!registry.getSession(deps.ownerSessionId)) {
+          const ownerRecord = registry.getSession(deps.ownerSessionId);
+          if (!ownerRecord) {
             throw new Error("the owning session is unavailable; refusing host command execution");
           }
           const review = await authorizeSentinelCommand({
@@ -374,8 +375,8 @@ export function createUnsandboxedBuiltinApiDefinitions(deps: {
             executionBoundary: "unsandboxed-approved",
           });
           if (review.cancelled) throw new Error("Sentinel host-command review was cancelled");
-          if (registry.getSession(deps.ownerSessionId) === undefined) {
-            throw new Error("the owning session exited during Sentinel review; refusing host command execution");
+          if (registry.getSession(deps.ownerSessionId) !== ownerRecord) {
+            throw new Error("the owning session changed during Sentinel review; refusing host command execution");
           }
           return hostOperations.exec(command, cwd, executionOptions);
         },
