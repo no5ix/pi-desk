@@ -140,3 +140,22 @@ test("the first check after the summary catches sessions that started before any
   });
   assert.deepEqual(missed, { shouldReload: true, nextCheckedAfterInitialLoad: true });
 });
+
+test("an empty first catalogue scan cannot overwrite a newly submitted session title", () => {
+  const submitted = row({
+    transient: true,
+    messageCount: 1,
+    firstMessage: "Fix the optimistic session prompt",
+  });
+  const earlyEmptyScan = row({ transient: false, messageCount: 0, firstMessage: "(no messages)" });
+  const kept = mergeCatalogRow(submitted, earlyEmptyScan);
+  assert.equal(kept.firstMessage, "Fix the optimistic session prompt");
+  assert.equal(kept.messageCount, 1);
+  assert.equal(kept.transient, true);
+
+  const persisted = row({ transient: false, messageCount: 1, firstMessage: "Fix the optimistic session prompt" });
+  const caughtUp = mergeCatalogRow(kept, persisted);
+  assert.equal(caughtUp.firstMessage, "Fix the optimistic session prompt");
+  assert.equal(caughtUp.messageCount, 1);
+  assert.equal(caughtUp.transient, false);
+});
