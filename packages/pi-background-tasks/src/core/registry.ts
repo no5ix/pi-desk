@@ -1524,7 +1524,7 @@ export class BackgroundTaskRegistry {
     try {
       this.assertTaskAdmissionOpen('a reloadable background task', admission);
       const spawnForTask: BackgroundTaskSpawn = (command, args, spawnOptions) =>
-        this.spawn(command, args, { ...spawnOptions, __piDeskOriginalCommand: normalizedCommand, __piDeskPolicySignal: admission.controller.signal } as SpawnOptions);
+        this.spawn(command, args, { ...spawnOptions, __piDeskOriginalCommand: normalizedCommand, __piDeskPolicySignal: admission.controller.signal, __piDeskSessionId: ctx.sessionId } as SpawnOptions);
       execution = await createReloadableShellExecutionV1({
         task,
         identity: this.reloadShellIdentity,
@@ -1760,6 +1760,7 @@ export class BackgroundTaskRegistry {
       const child = await this.spawn(invocation.shell, invocation.args, {
         __piDeskOriginalCommand: normalizedCommand,
         __piDeskPolicySignal: admission.controller.signal,
+        __piDeskSessionId: ctx.sessionId,
         cwd: ctx.cwd,
         detached: this.platform !== 'win32',
         stdio: ['ignore', 'pipe', 'pipe'],
@@ -2153,6 +2154,7 @@ export class BackgroundTaskRegistry {
       const child = await this.spawn(launch.executable, piLaunchArgv(launch, [...request.argv]), {
         __piDeskOriginalCommand: command,
         __piDeskPolicySignal: admission.controller.signal,
+        __piDeskSessionId: ctx.sessionId,
         cwd: ctx.cwd,
         detached: this.platform !== 'win32',
         shell: false,
