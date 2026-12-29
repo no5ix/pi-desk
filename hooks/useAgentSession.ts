@@ -3246,7 +3246,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           setRunStall(null);
           setServerToolCallIds(NO_TOOL_CALL_IDS);
           optimisticUserMessageKeyRef.current = null;
-       optimisticPendingMessageRef.current = null;
+          optimisticPendingMessageRef.current = null;
           const firstNotification = notifyPromptStage(runId, event.aborted === true);
           if (!promptWasPending && !firstNotification) break;
 
@@ -3371,7 +3371,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           const deliveredKey = userMessageKey(delivered);
           const optimisticKey = optimisticUserMessageKeyRef.current;
           optimisticUserMessageKeyRef.current = null;
-       optimisticPendingMessageRef.current = null;
+          optimisticPendingMessageRef.current = null;
           const lastRendered = messagesRef.current[messagesRef.current.length - 1];
           const consumesOptimistic = Boolean(
             optimisticKey && lastRendered?.role === "user" && userMessageKey(lastRendered) === optimisticKey,
