@@ -1303,6 +1303,11 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   } else if (sessionIdentity !== appliedIdentity) {
     const previousIdentity = appliedIdentity;
     setAppliedIdentity(sessionIdentity);
+    // A prompt belongs only to the session that received it. The promotion
+    // branch above deliberately skips this reset; a real navigation must not
+    // let a pending bubble leak into the next session's opening read.
+    optimisticPendingMessageRef.current = null;
+    optimisticUserMessageKeyRef.current = null;
     sessionGenerationRef.current += 1;
     if (previousIdentity && scrollContainerRef.current) {
       const container = scrollContainerRef.current;
