@@ -2329,6 +2329,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
               onAtMention={onAtMention}
               expandedPaths={expandedPaths}
               onToggleExpanded={handleToggleExpanded}
+              refreshToken={refreshToken}
               highlightedPaths={highlightedPaths}
               gitStatusByPath={gitStatusByPath}
               changedDirectoryPaths={changedDirectoryPaths}
