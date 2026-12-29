@@ -58,6 +58,17 @@ test("the widget is created once per file and the content arrives as models", ()
   assert.match(source, /originalEditable: false/);
 });
 
+test("the diff starts with the editor record's padding", () => {
+  // Monaco's diff default is zero bottom padding. The normal editor's record
+  // supplies the 8px top/bottom padding, so the last diff line has the same
+  // clearance instead of sitting against the panel's bottom edge.
+  assert.ok(source.includes("const options = diffEditorOptionsOf("));
+  assert.ok(source.includes("editorOptionsOf(readEditorSettings(),"));
+  assert.ok(source.includes("createDiffEditor(hostRef.current, {"));
+  assert.ok(source.includes("...options,"));
+  assert.match(source, /wordWrap: "off"/, "the record must not re-enable wrapped diff rows");
+});
+
 test("a pair's two documents are tokenized as the two files they are", () => {
   // "Select for Compare" is a gesture across kinds of file: `config.json` beside
   // `schema.ts` is one pair and two languages. Painting the right file in the left

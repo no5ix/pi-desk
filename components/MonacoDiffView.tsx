@@ -378,7 +378,17 @@ export function MonacoDiffView({
     loadMonacoForDiff(languageKey.split("\u0000")).then((monaco) => {
       if (cancelled || !hostRef.current) return;
       monacoRef.current = monaco;
+      // Start with the same editor record as the Edit tab, including its
+      // padding. Monaco's diff default is zero bottom padding; the settings
+      // effect below keeps later record changes live.
+      const options = diffEditorOptionsOf(
+        editorOptionsOf(readEditorSettings(), {
+          languageId: language,
+          fileName: filePath ?? undefined,
+        }),
+      );
       const editor = monaco.editor.createDiffEditor(hostRef.current, {
+        ...options,
         originalEditable: false,
         // The left side is a baseline and is never typed in. The right side is the
         // file the reader has open whenever the pane says so, and Monaco's `readOnly`
@@ -410,6 +420,7 @@ export function MonacoDiffView({
         // thousands of rows the reader skips anyway.
         hideUnchangedRegions: { enabled: true, contextLineCount: 3, minimumLineCount: 3 },
         diffWordWrap: "off",
+        wordWrap: "off",
         renderOverviewRuler: false,
         enableSplitViewResizing: true,
       });
