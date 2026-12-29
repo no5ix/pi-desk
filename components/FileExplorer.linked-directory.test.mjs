@@ -86,11 +86,11 @@ test("a link that encloses the project or home folder warns before allowing", ()
 
 
 test("opening a directory bypasses a possibly stale prefetched listing", () => {
-  assert.match(source, /fetchEntries\\(node\\.fullPath, true, \\{ deadlineMessage: t\\("files\\.listTimeout"\\) \\}\\)/);
+  assert.ok(source.includes('fetchEntries(node.fullPath, true, { deadlineMessage: t("files.listTimeout") })'));
 });
 
 test("the file tree has no empty placeholder or success-notice banner", () => {
-  assert.doesNotMatch(source, />\\s*empty\\s*</);
+  assert.doesNotMatch(source, />\s*empty\s*</);
   assert.doesNotMatch(source, /file-tree-notice/);
-  assert.doesNotMatch(source, /files\\.pathCopied|files\\.relativePathCopied/);
+  assert.ok(!source.includes("files.pathCopied") && !source.includes("files.relativePathCopied"));
 });
