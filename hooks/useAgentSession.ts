@@ -1593,7 +1593,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // The body of a session read is the big part of the switch (a full-suite session's window
       // is the largest page the chat ships); headers-then-silence on a starved HTTP/1.1 pool
       // used to leave "Loading session…" pending forever, because `res.json()` had no deadline.
-      let d = await readJsonWithDeadline<SessionData>(res, PANEL_READ_TIMEOUT_MS);
+      const d = await readJsonWithDeadline<SessionData>(res, PANEL_READ_TIMEOUT_MS);
       // The reader moved the leaf ("Edit from here"): this read carries the new leaf's window,
       // and a background read that merely **started** after the navigate (the settle burst at a
       // run's end, the `connected` resnapshot, the queue-drain re-read) took a newer ticket and
@@ -4035,13 +4035,12 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // the chat, one of them a lie about the moment, is what the reader has to reconcile.
       // When the moment arrives the run delivers the prompt here and the card goes away.
       //
-      // A conversation created for this send is promoted with **zero** messages and no title of
-      // its own: the sidebar row it reports is transient, and claiming one message plus the
-      // prompt's first line would paint a message the transcript does not contain and put the
-      // scheduled words in front of the reader twice — once as the row's title at once, once as
-      // the delivered prompt at the moment. The task's own sidebar row (`lib/sidebar-send-later.ts`)
-      // is the honest one: it names the send, its moment and its project, and it retires when the
-      // conversation gains a file.
+      // The conversation created for this send is promoted with **zero** messages: claiming one
+      // would paint a message the transcript does not contain. Its provisional title is the
+      // prompt, and from the first scan the listed row is titled by the send
+      // (`titleSendLaterSessions` in `lib/sidebar-send-later.ts`) for as long as its file carries
+      // no prompt of its own, while the task's synthetic row names the send, its moment and its
+      // project for as long as the conversation is not listed at all.
       if (!session && isNew && targetSessionId) {
         // Promotion rekeys the temporary composer draft to the new session id. Retire
         // both identities before React mounts the session composer, or its first read can

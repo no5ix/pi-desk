@@ -10,18 +10,30 @@ const cssSource = (await readFile(new URL("../app/native-theme.css", import.meta
 const sessionItemSource = source.slice(source.indexOf("function SessionItem("));
 const chatGroupsSource = (await readFile(new URL("../lib/chat-groups.ts", import.meta.url), "utf8")).replace(/\r\n/g, "\n");
 
-// A Send Later sent from the new-session page schedules its prompt into a conversation pi has
-// never prompted, so the conversation has no `.jsonl` file, the scanner lists nothing, and the
-// sidebar showed no row for the send — the report "I used Send Later on a new session and no
-// session showed up on the left". The sidebar now lists a synthetic row for the waiting prompt
-// (lib/sidebar-send-later.ts), and these are the wires that make that row honest.
+// A Send Later sent from the new-session page schedules its prompt into a conversation the
+// reader has not sent into yet. pi writes the session file when the conversation is created,
+// so the scan lists it at once as an empty `(no messages)` row: the sidebar titles that row
+// by the send and marks it, and lists a synthetic row for the sends whose conversation has no
+// listing at all (lib/sidebar-send-later.ts). These are the wires that make the rows honest.
 
 test("the project tree lists the waiting Send Later prompts beside the sessions", () => {
   assert.match(source, /const \{ tasks: scheduledTaskList, runDeliveries \} = useScheduledTasks\(\);/);
   assert.match(source, /sendLaterSidebarRows\(scheduledTaskList, allSessions/);
+  // pi writes the session file when Send Later creates the conversation, so the scan lists an
+  // empty row for it while the prompt waits. The row is titled by the send before it joins the
+  // tree, and the tree keeps the optimistic overlay it grew while the scan was still catching up.
   assert.match(
     source,
-    /const treeSessions = useMemo\(\s*\(\) => \[\s*\.\.\.allSessions\.filter\(\(session\) => session\.relation\?\.kind !== "scheduled"\),\s*\.\.\.sendLaterRows,\s*\],/,
+    /const sendLaterTitledSessions = useMemo\(\s*\(\) => titleSendLaterSessions\(\s*allSessions\.filter\(\(session\) => session\.relation\?\.kind !== "scheduled"\),\s*scheduledTaskList,\s*sendLaterMarks,\s*\),\s*\[allSessions, scheduledTaskList, sendLaterMarks\],\s*\);/,
+    "a listed conversation holding a Send Later prompt is titled by the send (lib/sidebar-send-later.ts)",
+  );
+  assert.match(
+    source,
+    /import \{[^}]*\btitleSendLaterSessions\b[^}]*\} from "@\/lib\/sidebar-send-later";/,
+  );
+  assert.match(
+    source,
+    /const treeSessions = useMemo\(\s*\(\) => \[\s*\.\.\.includeOptimisticSession\(sendLaterTitledSessions, optimisticSession\),\s*\.\.\.sendLaterRows,\s*\],/,
     "the rows go into the tree, so grouping, counts, search and the preview cap treat them as rows",
   );
   // The shell's catalog never sees them: `onSessionsChange` reports the fetched list only, so

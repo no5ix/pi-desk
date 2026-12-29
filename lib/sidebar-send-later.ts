@@ -1,23 +1,26 @@
 /**
- * The sidebar's row for a Send Later prompt whose conversation has no row of its own.
+ * The sidebar's rows for a Send Later prompt its conversation has not answered yet.
  *
  * A Send Later sent from the new-session page creates the conversation first — a prompt can
  * only be scheduled into a session that exists (`hooks/useAgentSession.ts` `handleSendLater`) —
- * and then waits. pi writes nothing for a session it has never prompted, so the conversation
- * has no `.jsonl` file, the session scanner has nothing to list, and the reader's sidebar shows
- * no row for the send they just scheduled: the words sit in the chat as one dashed bubble and
- * nowhere else, and a page refresh leaves no trace of the conversation at all.
+ * and then waits. pi writes the session file the moment the conversation is created (header,
+ * reservation settings, model entries — no prompt), so the scan lists it as an empty
+ * `(no messages)` row. `titleSendLaterSessions` names that row by the send, on the same label
+ * rule the synthetic row uses, so the sidebar reads the same from the page that scheduled the
+ * send, from a click on the row, and from a fresh web page.
  *
- * The row here is synthetic: a `SessionInfo` shaped for the sidebar's own grouping, folds and
+ * The synthetic row (`sendLaterSidebarRows`) is for the send whose conversation has no row of
+ * its own at all: a Scheduled-page send that names no conversation, or a conversation whose
+ * file is gone. It is a `SessionInfo` shaped for the sidebar's own grouping, folds and
  * ordering, carrying `sendLater` so the row draws a clock, the moment it waits for, and no
- * disk-backed menu. It is never a session record, so the sidebar's disk rules (rename, delete, pin,
- * the file reveal, the prefetch) leave it alone. Its click opens the **conversation** the prompt
- * waits in — the chat is where the reader reads the prompt as the dashed waiting bubble and keeps
- * working — and falls back to the task on the Scheduled page only when that conversation cannot be
- * opened at all (pi has never prompted it and the runtime has released it).
- * It leaves on its own when the
- * conversation gains a real row (the run landed, the file exists) or the task is cancelled —
- * the same rule the chat's waiting card reads, so the two never disagree.
+ * disk-backed menu. It is never a session record, so the sidebar's disk rules (rename, delete,
+ * pin, the file reveal, the prefetch) leave it alone. Its click opens the **conversation** the
+ * prompt waits in — the chat is where the reader reads the prompt as the dashed waiting bubble
+ * and keeps working — and falls back to the task on the Scheduled page only when that
+ * conversation cannot be opened at all. It leaves on its own when the conversation gains a row
+ * of its own (the file exists — pi writes it at creation, and `titleSendLaterSessions` titles
+ * the empty one) or the task is cancelled — the same rule the chat's waiting card reads, so the
+ * two never disagree.
  */
 
 import { isSendLaterTask, sendLaterMomentMs, sendLaterPromptArrived } from "./send-later";
@@ -189,8 +192,12 @@ export function sendLaterSessionMarks(
  *   "scheduled"` sessions for the same reason).
  * - No run record. A run — landed, failed, skipped — means the words are in a conversation with
  *   a file, and that row is where they read; a second row for the same prompt is a duplicate.
- * - The conversation is not in the list. Once its file exists (the reader sent anything into it,
- *   or the run landed), its own row is the row, and this synthetic one would shadow it.
+ * - The conversation is not in the list. pi writes the session file when a conversation is
+ *   created, so the target of a new-session Send Later is listed the moment the send is
+ *   accepted, and its own row is the row — titled by `titleSendLaterSessions` for as long as
+ *   its file carries no prompt — while this synthetic one would shadow it. What reaches this
+ *   row is the send whose conversation has no listing at all: the Scheduled page's own task
+ *   (it names no conversation), and a conversation whose file the reader deleted.
  * - A paused task keeps its row: the prompt still waits, and the row is where the reader can
  *   see that it will not send until they switch it back on.
  */
@@ -213,3 +220,46 @@ export function sendLaterSidebarRows(
   }
   return rows.sort((a, b) => b.modified.localeCompare(a.modified));
 }
+
+/**
+ * The rows of conversations that are **holding** a Send Later prompt, with the send's name.
+ *
+ * A Send Later sent from the new-session page creates its conversation first, and pi writes the
+ * session file the moment the conversation opens — a header and the settings entries, no prompt.
+ * The scanner lists that file with no first message, so the sidebar row reads `(no messages)`
+ * for a conversation the reader has already given words to; the send's label is in the task.
+ * The row of a conversation the run has not answered yet is named by the prompt waiting in it,
+ * the same label {@link sendLaterRowTitle} gives the synthetic row, so the row reads the same
+ * from every angle: the page that scheduled the send, a click on the row, a fresh web page.
+ *
+ * Only a row with nothing of its own is titled: a conversation with a name, with a first prompt,
+ * or with the delivered prompt in its file is already named by what the reader wrote. A task
+ * with a run record is left out on the same rule the synthetic row uses — the words landed in a
+ * conversation that has its own rows, and a run that failed leaves no prompt to name an empty
+ * file with.
+ */
+export function titleSendLaterSessions(
+  sessions: readonly SessionInfo[],
+  tasks: readonly ScheduledTaskView[],
+  marks: ReadonlyMap<string, SendLaterSessionMark>,
+): SessionInfo[] {
+  if (marks.size === 0) return sessions as SessionInfo[];
+  const taskById = new Map<string, ScheduledTaskView>();
+  for (const task of tasks) taskById.set(task.id, task);
+  let changed = false;
+  const titled = sessions.map((session) => {
+    const mark = marks.get(session.id);
+    if (!mark) return session;
+    if (session.name) return session;
+    const first = (session.firstMessage ?? "").trim();
+    if (session.messageCount > 0 || (first && first !== "(no messages)")) return session;
+    const task = taskById.get(mark.taskId);
+    if (!task || task.lastRun) return session;
+    const title = sendLaterRowTitle(task);
+    if (!title) return session;
+    changed = true;
+    return { ...session, firstMessage: title };
+  });
+  return changed ? titled : (sessions as SessionInfo[]);
+}
+

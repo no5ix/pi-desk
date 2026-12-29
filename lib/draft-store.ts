@@ -646,7 +646,13 @@ export function clearSentDraft(key: string): void {
 function clearDraftWithMirror(key: string, mode: ClearOptions = {}): void {
   clearDraft(key, { ...mode, keepDurableAttachments: true });
   dropDurableRecord(durableAttachmentsKeyForWrite(key), mode);
-  const mirror = mirrorKeyFor(key);
+  // A send accepted after the composer was promoted arrives with the mirror already gone: creating
+  // the session rekeys the composer to the session id, the shell unregisters the mirror on that
+  // render, and the scheduler answers a network round trip later. The send still retires the
+  // project’s parked copy — the prompt it mirrors is the one that was sent — so the parked key
+  // is found by the composer key’s own shape, as the read side finds it. Only a send says this:
+  // a clear of a key whose mirror is gone (the page moved on) leaves the project’s copy alone.
+  const mirror = mirrorKeyFor(key) ?? (mode.sent ? parkedKeyForFreshComposerKey(key) : null);
   if (!mirror) return;
   deleteMemoryDraft(mirror);
   removeStoredDraft(mirror);

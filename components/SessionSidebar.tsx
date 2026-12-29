@@ -80,7 +80,7 @@ import { ArtifactsSidebarRow } from "./artifacts/ArtifactsSidebarRow";
 import { ResourceSidebarRow } from "./resources/ResourceSidebarRow";
 import { TasksSidebarRow } from "./tasks/TasksSidebarRow";
 import { isScheduledRunSession, useScheduledTasks } from "@/hooks/useScheduledTasks";
-import { sendLaterSessionMarks, sendLaterSidebarRows, sendLaterTaskIdOfRow } from "@/lib/sidebar-send-later";
+import { sendLaterSessionMarks, sendLaterSidebarRows, sendLaterTaskIdOfRow, titleSendLaterSessions } from "@/lib/sidebar-send-later";
 import { formatSendLaterCompactTime, formatSendLaterRelative, formatSendLaterTime } from "@/lib/send-later";
 import { ClockIcon } from "./ClockIcon";
 import { prefetchSessionData } from "@/lib/session-data-cache";
@@ -1516,11 +1516,12 @@ function SessionSidebarBase({ selectedSessionId, optimisticSession, onSelectSess
   // Runs of scheduled tasks live under Scheduled, not in the project tree: an
   // hourly task would otherwise bury the sessions the user started themselves.
   //
-  // A Send Later prompt sent from the new-session page is the opposite case: the conversation it
-  // was scheduled into exists only in memory (pi writes nothing for a session it has never
-  // prompted), so the scanner lists no row and the reader's sidebar shows no trace of the send.
-  // The sidebar lists a synthetic row for it, in that conversation's project, for exactly as long
-  // as the prompt waits and no row of its own exists (lib/sidebar-send-later.ts).
+  // A Send Later prompt its conversation has not answered yet is the opposite case: the send
+  // gets a row. When the conversation is not listed (a Scheduled-page send names no
+  // conversation, a conversation's file is gone), the sidebar lists a synthetic row for it in
+  // that project for exactly as long as the prompt waits; when the conversation is listed, its
+  // own row is the row, and `titleSendLaterSessions` names it by the send while its file
+  // carries no prompt of its own (lib/sidebar-send-later.ts).
   const { tasks: scheduledTaskList, runDeliveries } = useScheduledTasks();
   const sendLaterRows = useMemo(
     () => sendLaterSidebarRows(scheduledTaskList, allSessions, { isChatCwd: (cwd) => isChatCwd(cwd) }),
@@ -1539,15 +1540,25 @@ function SessionSidebarBase({ selectedSessionId, optimisticSession, onSelectSess
   // finished, so its row belongs under the live rows and above the completed ones. The synthetic
   // rows (a send whose conversation has no file) answer through their own `sendLater` field.
   const sendLaterSessionIds = useMemo(() => new Set(sendLaterMarks.keys()), [sendLaterMarks]);
+  // The row of a conversation that is **holding** a scheduled prompt is named by that prompt
+  // for as long as its file carries nothing of its own (lib/sidebar-send-later.ts). pi writes the
+  // session file when a conversation is created, so the scan of the conversation made for a
+  // new-session Send Later lists an empty row — `(no messages)` — the moment the scheduler
+  // accepted the prompt, while the send's label lives in the task.
+  const sendLaterTitledSessions = useMemo(
+    () => titleSendLaterSessions(
+      allSessions.filter((session) => session.relation?.kind !== "scheduled"),
+      scheduledTaskList,
+      sendLaterMarks,
+    ),
+    [allSessions, scheduledTaskList, sendLaterMarks],
+  );
   const treeSessions = useMemo(
     () => [
-      ...includeOptimisticSession(
-        allSessions.filter((session) => session.relation?.kind !== "scheduled"),
-        optimisticSession,
-      ),
+      ...includeOptimisticSession(sendLaterTitledSessions, optimisticSession),
       ...sendLaterRows,
     ],
-    [allSessions, optimisticSession, sendLaterRows],
+    [sendLaterTitledSessions, optimisticSession, sendLaterRows],
   );
   const trimmedSessionQuery = normalizeSessionQuery(sessionQuery);
   // The scan and every derivation below it are keyed on their real inputs, so a
