@@ -3754,6 +3754,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
 
         if (!sid) throw new Error("Unable to create a session for the prompt");
         sentSessionId = sid;
+        // Promote the conversation as soon as its ID exists. The prompt RPC may remain
+        // pending while the model starts, but the sidebar must not wait for that response.
+        promoteNewSession(1, message);
         if (selectedModel) {
           setPendingModel(selectedModel);
           if (existingSid) {
@@ -3767,7 +3770,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           message,
           ...(piImages?.length ? { images: piImages } : {}),
         });
-        promoteNewSession(1, message);
       } else if (session) {
         sentSessionId = session.id;
         await ensureEventsConnected(session.id);
