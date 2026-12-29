@@ -114,6 +114,8 @@ function sessionListUrl(summary: boolean, force: boolean): string {
 }
 interface Props {
   selectedSessionId: string | null;
+  /** A just-created session, shown before the server's disk scan includes it. */
+  optimisticSession?: SessionInfo | null;
   onSelectSession: (session: SessionInfo, isRestore?: boolean, entryId?: string, blockIndex?: number) => void;
   onNewSession?: (sessionId: string, cwd: string, workspaceKind?: SessionWorkspaceKind) => void;
   initialSessionId?: string | null;
@@ -342,7 +344,7 @@ function readIdSetPref(key: Parameters<typeof getPrefJson>[0]): Set<string> {
 // Temporary operator gate: hide the New session row without deleting its implementation.
 const SIDEBAR_NEW_SESSION_ENABLED = false;
 
-function SessionSidebarBase({ selectedSessionId, onSelectSession, onNewSession, initialSessionId, skipInitialProjectSelection, onInitialRestoreDone, refreshKey, onSessionDeleted, selectedCwd: selectedCwdProp, onCwdChange, onChatWorkspaceCwdChange, onProjectsChange, onRunningSessionIdsChange, onInsertMention, onSessionsChange, headerControls, onOpenTerminal, onOpenScheduled, onOpenScheduledTask, onOpenSendLaterRow, scheduledOpen = false, onOpenArtifacts, artifactsOpen = false, onOpenResource, resourceOpen = false, onOpenTasks, tasksOpen = false }: Props) {
+function SessionSidebarBase({ selectedSessionId, optimisticSession, onSelectSession, onNewSession, initialSessionId, skipInitialProjectSelection, onInitialRestoreDone, refreshKey, onSessionDeleted, selectedCwd: selectedCwdProp, onCwdChange, onChatWorkspaceCwdChange, onProjectsChange, onRunningSessionIdsChange, onInsertMention, onSessionsChange, headerControls, onOpenTerminal, onOpenScheduled, onOpenScheduledTask, onOpenSendLaterRow, scheduledOpen = false, onOpenArtifacts, artifactsOpen = false, onOpenResource, resourceOpen = false, onOpenTasks, tasksOpen = false }: Props) {
   const { t } = useI18n();
   const [allSessions, setAllSessions] = useState<SessionInfo[]>([]);
   const [chatWorkspaceCwd, setChatWorkspaceCwd] = useState<string | null>(null);
@@ -1530,9 +1532,12 @@ function SessionSidebarBase({ selectedSessionId, onSelectSession, onNewSession, 
   const treeSessions = useMemo(
     () => [
       ...allSessions.filter((session) => session.relation?.kind !== "scheduled"),
+      ...(optimisticSession && !allSessions.some((session) => session.id === optimisticSession.id)
+        ? [optimisticSession]
+        : []),
       ...sendLaterRows,
     ],
-    [allSessions, sendLaterRows],
+    [allSessions, optimisticSession, sendLaterRows],
   );
   const trimmedSessionQuery = normalizeSessionQuery(sessionQuery);
   // The scan and every derivation below it are keyed on their real inputs, so a
