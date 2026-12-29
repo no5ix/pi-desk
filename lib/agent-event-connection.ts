@@ -204,7 +204,24 @@ export class AgentEventConnection {
         return;
       }
 
-      await connection.attempt.promise;
+      try {
+        await connection.attempt.promise;
+      } catch (error) {
+        // A deliberate close can race an explicit caller waiting for the initial
+        // connected frame (for example, session promotion runs the selection-effect
+        // cleanup while the first prompt is being sent). If this session is still
+        // selected, closing its old source is lifecycle churn, not a failure:
+        // open the replacement and keep waiting.
+        if (
+          error instanceof AgentEventConnectionError
+          && error.status === "closed"
+          && this.endedSessionId !== sessionId
+          && this.options.shouldMaintain(sessionId)
+        ) {
+          continue;
+        }
+        throw error;
+      }
       if (this.current !== connection) {
         if (this.current?.sessionId === sessionId) continue;
         throw new AgentEventConnectionError("closed");
