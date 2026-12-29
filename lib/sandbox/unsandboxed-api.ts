@@ -374,18 +374,20 @@ export function withUnsandboxedApiRegistryBridge(
         }) as typeof extension.tools.set;
 
         if (identity.gatewayOnly) {
-          if (identity.hostOwned) {
-            options.hostCommands?.set(identity.owner, new Map());
-            options.hostShortcuts?.set(identity.owner, new Map());
-            for (const [name, registered] of extension.commands ?? []) {
-              if (typeof registered?.handler === "function") {
-                options.hostCommands?.get(identity.owner)?.set(name, registered.handler);
-              }
+          // Keep the host-side command handlers available for the whole
+          // session. A plugin can subscribe to its host API protocol after the
+          // worker's initial load; the parent proxy consults hostOwnedPaths at
+          // invocation time, so these handlers must already be captured.
+          options.hostCommands?.set(identity.owner, new Map());
+          options.hostShortcuts?.set(identity.owner, new Map());
+          for (const [name, registered] of extension.commands ?? []) {
+            if (typeof registered?.handler === "function") {
+              options.hostCommands?.get(identity.owner)?.set(name, registered.handler);
             }
-            for (const [key, registered] of extension.shortcuts ?? []) {
-              if (typeof registered?.handler === "function") {
-                options.hostShortcuts?.get(identity.owner)?.set(key, registered.handler);
-              }
+          }
+          for (const [key, registered] of extension.shortcuts ?? []) {
+            if (typeof registered?.handler === "function") {
+              options.hostShortcuts?.get(identity.owner)?.set(key, registered.handler);
             }
           }
           // The worker proxy owns user-facing commands and shortcuts. Host
