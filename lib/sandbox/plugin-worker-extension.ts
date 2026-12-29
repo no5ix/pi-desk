@@ -31,6 +31,7 @@ type WorkerResponse = {
   actions?: unknown;
   [key: string]: unknown;
   extensions?: Array<{ path?: string; hostOwned?: boolean; busEvents?: string[]; events?: string[]; sourceInfo?: unknown }>;
+  subscriptions?: Array<{ channel: string; sourcePath: string; hostOwnedCount: number; workerCount: number }>;
 };
 
 type CustomUiState = {
@@ -548,10 +549,14 @@ export function createPluginWorkerProxyExtension(options: {
       const next = new Set(options.hostOwnedPaths ?? []);
       if (hostOwnedSourceChannels.has(sourcePath)) next.add(sourcePath);
       else next.delete(sourcePath);
-      if (options.onHostOwnedPaths) options.onHostOwnedPaths(next);
-      else if (options.hostOwnedPaths) {
-        options.hostOwnedPaths.clear();
-        for (const path of next) options.hostOwnedPaths.add(path);
+      const current = options.hostOwnedPaths ?? new Set<string>();
+      const changed = current.size !== next.size || [...current].some((path) => !next.has(path));
+      if (changed) {
+        if (options.onHostOwnedPaths) options.onHostOwnedPaths(next);
+        else if (options.hostOwnedPaths) {
+          options.hostOwnedPaths.clear();
+          for (const path of next) options.hostOwnedPaths.add(path);
+        }
       }
     },
   });
@@ -727,23 +732,32 @@ export function createPluginWorkerProxyExtension(options: {
               });
             }
             loaded = next;
-            if (subscriptionOwners.size === 0) {
-              const extensions = hostRoutingEnabled && Array.isArray(next.extensions)
-                ? next.extensions
-                : [{ path: "", hostOwned: false, busEvents: next.busEvents ?? next.events ?? [] }];
-              for (const extension of extensions) {
-                for (const channel of extension.busEvents ?? []) {
-                  if (typeof channel !== "string") continue;
-                  if (!subscriptionOwners.has(channel)) subscriptionOwners.set(channel, new Map());
-                  subscriptionOwners.get(channel)!.set(extension.path ?? "", {
-                    hostOwnedCount: extension.hostOwned === true ? 1 : 0,
-                    workerCount: extension.hostOwned === true ? 0 : 1,
-                  });
-                  if (extension.hostOwned === true && typeof extension.path === "string") {
-                    if (!hostOwnedSourceChannels.has(extension.path)) hostOwnedSourceChannels.set(extension.path, new Map());
-                    hostOwnedSourceChannels.get(extension.path)!.set(channel, 1);
-                  }
+            // plugins.init returns the exact listener counts captured inside the
+            // worker. Replace the previous generation's snapshot atomically;
+            // initial subscriptions are not also streamed as deltas.
+            subscriptionOwners.clear();
+            hostOwnedSourceChannels.clear();
+            for (const subscription of next.subscriptions ?? []) {
+              const { channel, sourcePath } = subscription;
+              if (typeof channel !== "string" || typeof sourcePath !== "string" || !sourcePath) continue;
+              const hostOwnedCount = Number.isSafeInteger(subscription.hostOwnedCount)
+                ? Math.max(0, subscription.hostOwnedCount) : 0;
+              const workerCount = Number.isSafeInteger(subscription.workerCount)
+                ? Math.max(0, subscription.workerCount) : 0;
+              if (hostOwnedCount === 0 && workerCount === 0) continue;
+              let owners = subscriptionOwners.get(channel);
+              if (!owners) {
+                owners = new Map();
+                subscriptionOwners.set(channel, owners);
+              }
+              owners.set(sourcePath, { hostOwnedCount, workerCount });
+              if (hostOwnedCount > 0) {
+                let channels = hostOwnedSourceChannels.get(sourcePath);
+                if (!channels) {
+                  channels = new Map();
+                  hostOwnedSourceChannels.set(sourcePath, channels);
                 }
+                channels.set(channel, hostOwnedCount);
               }
             }
             if (hostRoutingEnabled && Array.isArray(next.extensions)) {
@@ -866,7 +880,7 @@ export function createPluginWorkerProxyExtension(options: {
       const sourceInfo = configuredSourceInfo
         ? { ...workerSourceInfo, ...configuredSourceInfo, path: workerSourcePath }
         : workerSourceInfo;
-      const hostOwned = hostRoutingEnabled && tool.hostOwned === true
+      const isHostOwned = () => hostRoutingEnabled
         && typeof workerSourcePath === "string" && options.hostOwnedPaths?.has(workerSourcePath);
       const workerProxyDefinition = {
         // Explicitly tag this parent-side proxy: it executes in the session worker,
@@ -885,7 +899,7 @@ export function createPluginWorkerProxyExtension(options: {
         execute: async (toolCallId: string, params: Record<string, unknown>, signal?: AbortSignal, onUpdate?: (partial: unknown) => void, ctx?: HostRequestContext) => {
           latestContext = ctx;
           await ensureWorkerReady();
-          if (hostOwned) {
+          if (isHostOwned()) {
             if (!ctx || !workerSourcePath) throw new Error("host-owned plugin tool requires the parent tool context and source path");
             return options.invokeHostTool!(workerSourcePath, tool.name, params, signal, onUpdate, ctx, loadSafe(() => pi.getActiveTools(), []));
           }
@@ -918,7 +932,7 @@ export function createPluginWorkerProxyExtension(options: {
     const registeredWorkerCommandNames = new Set<string>();
     const registerWorkerCommand = (command: { name: string; description?: string; hostOwned?: boolean; sourceInfo?: { path?: string } }) => {
       if (!command || typeof command.name !== "string" || registeredWorkerCommandNames.has(command.name)) return;
-      const hostOwned = hostRoutingEnabled && command.hostOwned === true
+      const isHostOwned = () => hostRoutingEnabled
         && typeof command.sourceInfo?.path === "string" && options.hostOwnedPaths?.has(command.sourceInfo.path);
       if (hostOwned && !options.invokeHostCommand) return;
       noteParentCommands();
@@ -932,7 +946,7 @@ export function createPluginWorkerProxyExtension(options: {
         handler: async (args: string, ctx: HostRequestContext) => {
           latestContext = ctx;
           await ensureWorkerReady();
-          if (hostOwned) {
+          if (isHostOwned()) {
             if (!ctx || !command.sourceInfo?.path) throw new Error("host-owned command requires the parent context and source path");
             return options.invokeHostCommand!(command.sourceInfo.path, command.name, args, ctx);
           }
@@ -946,7 +960,7 @@ export function createPluginWorkerProxyExtension(options: {
     const workerShortcutKeys = new Set<string>();
     const registerWorkerShortcut = (shortcut: { key: string; description?: string; hostOwned?: boolean; sourceInfo?: { path?: string } }) => {
       if (!shortcut || typeof shortcut.key !== "string" || workerShortcutKeys.has(shortcut.key)) return;
-      const hostOwned = hostRoutingEnabled && shortcut.hostOwned === true
+      const isHostOwned = () => hostRoutingEnabled
         && typeof shortcut.sourceInfo?.path === "string" && options.hostOwnedPaths?.has(shortcut.sourceInfo.path);
       if (hostOwned && !options.invokeHostShortcut) return;
       workerShortcutKeys.add(shortcut.key);
@@ -955,7 +969,7 @@ export function createPluginWorkerProxyExtension(options: {
         handler: async (ctx: HostRequestContext) => {
           latestContext = ctx;
           await ensureWorkerReady();
-          if (hostOwned) {
+          if (isHostOwned()) {
             if (!ctx || !shortcut.sourceInfo?.path) throw new Error("host-owned shortcut requires the parent context and source path");
             return options.invokeHostShortcut!(shortcut.sourceInfo.path, shortcut.key, ctx);
           }
