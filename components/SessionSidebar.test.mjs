@@ -216,12 +216,13 @@ test("Chats show five families at a time even when there are no projects", () =>
   assert.match(source, /setChatSessionPages\(\(pages\) => pages \+ 1\)/);
   assert.match(source, /!loading && !error && chatFamilies\.length === 0/);
   assert.match(source, /sidebar-chats-empty/);
-  // The Chats section renders before the Projects empty state, so it remains
-  // available when `activeProjects` is empty.
-  assert.match(
-    source,
-    /sidebar-chats-header[\s\S]*?\{!projectsSectionFolded && \(activeProjects\.length === 0 && !\(trimmedSessionQuery && archivedProjects\.length > 0\) \? \(/,
-  );
+  // Projects render first; Chats remain available below them when
+  // activeProjects is empty.
+  const projectsHeader = source.indexOf("sidebar-project-tree-header${projectViewMenuOpen");
+  const projectsEmpty = source.indexOf("{!projectsSectionFolded && (activeProjects.length === 0");
+  const chatsHeader = source.indexOf("sidebar-project-tree-header sidebar-chats-header");
+  assert.ok(projectsHeader >= 0 && projectsEmpty > projectsHeader && chatsHeader > projectsEmpty,
+    "Projects and their empty state render before Chats");
 });
 
 test("Chats fold like a project and unfold back to the first five", () => {
@@ -700,4 +701,26 @@ test("a sidebar menu is not closed by a scroll that leaves its button where it i
   }
   assert.doesNotMatch(source, /addEventListener\("scroll", (close|closeOnViewportChange|onScrollOrResize), true\)/,
     "no menu listens to every scroll in the window any more");
+});
+
+test("the same project button toggles its menu before either menu backend", () => {
+  const handlerStart = source.indexOf("const openProjectMenu =");
+  const handlerEnd = source.indexOf("// Phase A: project tree", handlerStart);
+  const handler = source.slice(handlerStart, handlerEnd);
+  const toggle = handler.indexOf("if (projectMenu?.root === projectRoot && !atCursor)");
+  const native = handler.indexOf("if (canUseNativeMenu())");
+  assert.ok(toggle >= 0 && native > toggle,
+    "a second click closes the open project menu before native or DOM dispatch");
+  assert.ok(handler.slice(toggle, native).includes("closeProjectMenu();"));
+  assert.ok(source.includes("projectMenuAnchorRef.current = e.currentTarget;"));
+  assert.ok(source.includes("projectMenuAnchorRef.current?.contains(target)"));
+});
+
+test("the New session row has a disabled render gate without losing its implementation", () => {
+  assert.ok(source.includes("const SIDEBAR_NEW_SESSION_ENABLED = false;"));
+  const gate = source.indexOf("{SIDEBAR_NEW_SESSION_ENABLED && (");
+  const row = source.indexOf('className="sidebar-header-row sidebar-new-row"', gate);
+  const handler = source.indexOf("onClick={() => handleNewSession()}", gate);
+  assert.ok(gate >= 0 && row > gate && handler > row,
+    "the existing New session handler stays behind the temporary gate");
 });

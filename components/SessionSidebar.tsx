@@ -339,6 +339,9 @@ function readIdSetPref(key: Parameters<typeof getPrefJson>[0]): Set<string> {
     : new Set();
 }
 
+// Temporary operator gate: hide the New session row without deleting its implementation.
+const SIDEBAR_NEW_SESSION_ENABLED = false;
+
 function SessionSidebarBase({ selectedSessionId, onSelectSession, onNewSession, initialSessionId, skipInitialProjectSelection, onInitialRestoreDone, refreshKey, onSessionDeleted, selectedCwd: selectedCwdProp, onCwdChange, onChatWorkspaceCwdChange, onProjectsChange, onRunningSessionIdsChange, onInsertMention, onSessionsChange, headerControls, onOpenTerminal, onOpenScheduled, onOpenScheduledTask, onOpenSendLaterRow, scheduledOpen = false, onOpenArtifacts, artifactsOpen = false, onOpenResource, resourceOpen = false, onOpenTasks, tasksOpen = false }: Props) {
   const { t } = useI18n();
   const [allSessions, setAllSessions] = useState<SessionInfo[]>([]);
@@ -615,6 +618,7 @@ function SessionSidebarBase({ selectedSessionId, onSelectSession, onNewSession, 
         : "sidebar.openInFileManager",
   );
   const projectMenuRef = useRef<HTMLDivElement>(null);
+  const projectMenuAnchorRef = useRef<HTMLElement | null>(null);
   const [projectPickerOpen, setProjectPickerOpen] = useState(false);
   // "Add project" in a browser opens the app's own folder window — components/DirectoryPicker,
   // the same window the project picker's browse uses: the app's overlay, the app's modal
@@ -824,7 +828,12 @@ function SessionSidebarBase({ selectedSessionId, onSelectSession, onNewSession, 
   useEffect(() => {
     if (!projectMenu) return;
     const handler = (e: MouseEvent) => {
-      if (projectMenuRef.current && !projectMenuRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      // The anchor's own press must reach onClick and toggle, not be treated
+      // as an outside click before that handler runs.
+      if (projectMenuAnchorRef.current?.contains(target)) return;
+      if (projectMenuRef.current && !projectMenuRef.current.contains(target)) {
+        projectMenuAnchorRef.current = null;
         setProjectMenu(null);
         setProjectMenuPos(null);
       }
@@ -1193,6 +1202,7 @@ function SessionSidebarBase({ selectedSessionId, onSelectSession, onNewSession, 
   const currentWt = currentWorktree ?? null;
 
   const closeProjectMenu = useCallback(() => {
+    projectMenuAnchorRef.current = null;
     setProjectMenu(null);
     setProjectMenuPos(null);
     setProjectMenuAnchor(null);
@@ -1464,12 +1474,13 @@ function SessionSidebarBase({ selectedSessionId, onSelectSession, onNewSession, 
     const atCursor = e.type === "contextmenu";
     if (atCursor) e.preventDefault();
     e.stopPropagation();
-    if (canUseNativeMenu()) {
-      void showNativeProjectMenu(projectRoot, atCursor ? { x: e.clientX, y: e.clientY } : menuPointBelow(e.currentTarget), archived);
-      return;
-    }
     if (projectMenu?.root === projectRoot && !atCursor) {
       closeProjectMenu();
+      return;
+    }
+    projectMenuAnchorRef.current = e.currentTarget;
+    if (canUseNativeMenu()) {
+      void showNativeProjectMenu(projectRoot, atCursor ? { x: e.clientX, y: e.clientY } : menuPointBelow(e.currentTarget), archived);
       return;
     }
     const rect = e.currentTarget.getBoundingClientRect();
@@ -2037,28 +2048,30 @@ function SessionSidebarBase({ selectedSessionId, onSelectSession, onNewSession, 
         )}
 
         {/* Row 1: New Session — full-width flat row, Claude Desktop style */}
-        <button
-          className="sidebar-header-row sidebar-new-row"
-          onClick={() => handleNewSession()}
-          disabled={!selectedCwd && !chatWorkspaceCwd}
-          title={
-            selectedCwd
-              ? `${selectedCwdIsChat
-                ? t("sidebar.newChatTitle")
-                : t("sidebar.newSessionTitle", { path: selectedCwd })} (⌘/Ctrl+N)`
-              : chatWorkspaceCwd
-                ? t("sidebar.newChatTitle")
-                : t("sidebar.selectProject")
-          }
-        >
-          <span className="sidebar-new-plus" aria-hidden="true">
-            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-              <line x1="6" y1="1.5" x2="6" y2="10.5" />
-              <line x1="1.5" y1="6" x2="10.5" y2="6" />
-            </svg>
-          </span>
-          {t("sidebar.newChat")}
-        </button>
+        {SIDEBAR_NEW_SESSION_ENABLED && (
+          <button
+            className="sidebar-header-row sidebar-new-row"
+            onClick={() => handleNewSession()}
+            disabled={!selectedCwd && !chatWorkspaceCwd}
+            title={
+              selectedCwd
+                ? `${selectedCwdIsChat
+                  ? t("sidebar.newChatTitle")
+                  : t("sidebar.newSessionTitle", { path: selectedCwd })} (⌘/Ctrl+N)`
+                : chatWorkspaceCwd
+                  ? t("sidebar.newChatTitle")
+                  : t("sidebar.selectProject")
+            }
+          >
+            <span className="sidebar-new-plus" aria-hidden="true">
+              <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                <line x1="6" y1="1.5" x2="6" y2="10.5" />
+                <line x1="1.5" y1="6" x2="10.5" y2="6" />
+              </svg>
+            </span>
+            {t("sidebar.newChat")}
+          </button>
+        )}
 
         {onOpenTasks && <TasksSidebarRow active={tasksOpen} runningCount={liveSessionIds.size} onOpen={onOpenTasks} />}
         {onOpenScheduled && <ScheduledSidebarRow active={scheduledOpen} onOpen={onOpenScheduled} />}
@@ -2144,110 +2157,6 @@ function SessionSidebarBase({ selectedSessionId, onSelectSession, onNewSession, 
         aria-label={`${t("sidebar.chats")} / ${t("sidebar.projects")}`}
         onScroll={handleListScroll}
       >
-        <div className={`sidebar-project-tree-header sidebar-chats-header${chatsMenuOpen ? " is-menu-open" : ""}`}>
-          <button
-            type="button"
-            className="sidebar-chats-title"
-            data-sidebar-tree-row
-            aria-expanded={!chatsFolded}
-            title={t(chatsFolded ? "sidebar.expandChats" : "sidebar.collapseChats")}
-            onClick={() => setChatsFolded(!chatsCollapsed)}
-          >
-            <span className="sidebar-project-tree-title">{t("sidebar.chats")}</span>
-            {/* A folded section hides its rows, so the count and any running or
-                unread chips stay readable on the header, like a project's. */}
-            {chatFamilies.length > 0 && (
-              <span className="sidebar-project-tree-count" title={t("sidebar.sessionCount", { count: chatFamilies.length })}>
-                ({chatFamilies.length})
-              </span>
-            )}
-          </button>
-          {/* Beside the section's fold button, so the unread number is clickable. */}
-          <span className="sidebar-project-tree-meta">
-            {chatRunningCount > 0 && (
-              <span className="sidebar-project-tree-chip is-running" title={t("sidebar.runningCount", { count: chatRunningCount })}>
-                {chatRunningCount}
-              </span>
-            )}
-            <SidebarUnreadChip
-              count={chatUnreadCount}
-              label={t("sidebar.markAllRead", { count: chatUnreadCount })}
-              onMarkRead={() => markUnreadRead(chatUnreadIds)}
-            />
-          </span>
-          <div className="sidebar-project-tree-tools">
-            <button
-              ref={chatsMenuButtonRef}
-              type="button"
-              className={`sidebar-project-tree-menu${chatsMenuOpen ? " is-open" : ""}`}
-              title={t("sidebar.chatsMenu")}
-              aria-label={t("sidebar.chatsMenu")}
-              aria-haspopup="menu"
-              aria-expanded={chatsMenuOpen}
-              onClick={toggleChatsMenu}
-            >
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                <circle cx="5" cy="12" r="1.6" />
-                <circle cx="12" cy="12" r="1.6" />
-                <circle cx="19" cy="12" r="1.6" />
-              </svg>
-            </button>
-            <button
-              type="button"
-              className="sidebar-project-tree-add"
-              onClick={() => handleNewSession(chatWorkspaceCwd ?? undefined, "chat")}
-              disabled={!chatWorkspaceCwd}
-              title={t("sidebar.newChatTitle")}
-              aria-label={t("sidebar.newChatTitle")}
-            >
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <line x1="12" y1="5" x2="12" y2="19" />
-                <line x1="5" y1="12" x2="19" y2="12" />
-              </svg>
-            </button>
-          </div>
-        </div>
-        {!chatsFolded && (
-        <div className="sidebar-project-tree-children sidebar-chats-list">
-          {visibleChatFamilies.map((family) => (
-            <Fragment key={family.root.id}>{renderChatFamily(family)}</Fragment>
-          ))}
-          {!loading && !error && chatFamilies.length === 0 && (
-            <div className="sidebar-chats-empty">
-              {trimmedSessionQuery ? t("sidebar.noMatchingSessions") : t("sidebar.noChats")}
-            </div>
-          )}
-          {hiddenChatFamilyCount > 0 && (
-            <button
-              type="button"
-              className="sidebar-project-tree-show-more"
-              onClick={() => setChatSessionPages((pages) => pages + 1)}
-            >
-              {t("sidebar.showMoreSessions", {
-                count: Math.min(MAX_VISIBLE_CHAT_SESSIONS, hiddenChatFamilyCount),
-              })}
-            </button>
-          )}
-          {archivedChatFamilies.length > 0 && (
-            <button
-              type="button"
-              className="sidebar-project-tree-show-more sidebar-chats-archived-toggle"
-              aria-expanded={showArchivedChats}
-              onClick={() => setShowArchivedChats((open) => !open)}
-            >
-              {t(showArchivedChats ? "sidebar.hideArchivedChats" : "sidebar.showArchivedChats", {
-                count: archivedChatFamilies.length,
-              })}
-            </button>
-          )}
-          {showArchivedChats && archivedChatFamilies.map((family) => (
-            <div key={family.root.id} className="sidebar-chats-archived-row">
-              {renderChatFamily(family)}
-            </div>
-          ))}
-        </div>
-        )}
-
         <div className={`sidebar-project-tree-header${projectViewMenuOpen ? " is-menu-open" : ""}`}>
           <button
             type="button"
@@ -2351,6 +2260,110 @@ function SessionSidebarBase({ selectedSessionId, onSelectSession, onNewSession, 
           >
             {archivedProjects.map((group) => renderProjectGroup(group, true))}
           </ArchivedProjectsSection>
+        )}
+
+        <div className={`sidebar-project-tree-header sidebar-chats-header${chatsMenuOpen ? " is-menu-open" : ""}`}>
+          <button
+            type="button"
+            className="sidebar-chats-title"
+            data-sidebar-tree-row
+            aria-expanded={!chatsFolded}
+            title={t(chatsFolded ? "sidebar.expandChats" : "sidebar.collapseChats")}
+            onClick={() => setChatsFolded(!chatsCollapsed)}
+          >
+            <span className="sidebar-project-tree-title">{t("sidebar.chats")}</span>
+            {/* A folded section hides its rows, so the count and any running or
+                unread chips stay readable on the header, like a project's. */}
+            {chatFamilies.length > 0 && (
+              <span className="sidebar-project-tree-count" title={t("sidebar.sessionCount", { count: chatFamilies.length })}>
+                ({chatFamilies.length})
+              </span>
+            )}
+          </button>
+          {/* Beside the section's fold button, so the unread number is clickable. */}
+          <span className="sidebar-project-tree-meta">
+            {chatRunningCount > 0 && (
+              <span className="sidebar-project-tree-chip is-running" title={t("sidebar.runningCount", { count: chatRunningCount })}>
+                {chatRunningCount}
+              </span>
+            )}
+            <SidebarUnreadChip
+              count={chatUnreadCount}
+              label={t("sidebar.markAllRead", { count: chatUnreadCount })}
+              onMarkRead={() => markUnreadRead(chatUnreadIds)}
+            />
+          </span>
+          <div className="sidebar-project-tree-tools">
+            <button
+              ref={chatsMenuButtonRef}
+              type="button"
+              className={`sidebar-project-tree-menu${chatsMenuOpen ? " is-open" : ""}`}
+              title={t("sidebar.chatsMenu")}
+              aria-label={t("sidebar.chatsMenu")}
+              aria-haspopup="menu"
+              aria-expanded={chatsMenuOpen}
+              onClick={toggleChatsMenu}
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <circle cx="5" cy="12" r="1.6" />
+                <circle cx="12" cy="12" r="1.6" />
+                <circle cx="19" cy="12" r="1.6" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              className="sidebar-project-tree-add"
+              onClick={() => handleNewSession(chatWorkspaceCwd ?? undefined, "chat")}
+              disabled={!chatWorkspaceCwd}
+              title={t("sidebar.newChatTitle")}
+              aria-label={t("sidebar.newChatTitle")}
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <line x1="12" y1="5" x2="12" y2="19" />
+                <line x1="5" y1="12" x2="19" y2="12" />
+              </svg>
+            </button>
+          </div>
+        </div>
+        {!chatsFolded && (
+        <div className="sidebar-project-tree-children sidebar-chats-list">
+          {visibleChatFamilies.map((family) => (
+            <Fragment key={family.root.id}>{renderChatFamily(family)}</Fragment>
+          ))}
+          {!loading && !error && chatFamilies.length === 0 && (
+            <div className="sidebar-chats-empty">
+              {trimmedSessionQuery ? t("sidebar.noMatchingSessions") : t("sidebar.noChats")}
+            </div>
+          )}
+          {hiddenChatFamilyCount > 0 && (
+            <button
+              type="button"
+              className="sidebar-project-tree-show-more"
+              onClick={() => setChatSessionPages((pages) => pages + 1)}
+            >
+              {t("sidebar.showMoreSessions", {
+                count: Math.min(MAX_VISIBLE_CHAT_SESSIONS, hiddenChatFamilyCount),
+              })}
+            </button>
+          )}
+          {archivedChatFamilies.length > 0 && (
+            <button
+              type="button"
+              className="sidebar-project-tree-show-more sidebar-chats-archived-toggle"
+              aria-expanded={showArchivedChats}
+              onClick={() => setShowArchivedChats((open) => !open)}
+            >
+              {t(showArchivedChats ? "sidebar.hideArchivedChats" : "sidebar.showArchivedChats", {
+                count: archivedChatFamilies.length,
+              })}
+            </button>
+          )}
+          {showArchivedChats && archivedChatFamilies.map((family) => (
+            <div key={family.root.id} className="sidebar-chats-archived-row">
+              {renderChatFamily(family)}
+            </div>
+          ))}
+        </div>
         )}
       </div>
       </SessionSearch>
