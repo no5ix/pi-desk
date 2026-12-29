@@ -24315,6 +24315,15 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
   overflow: hidden;
 }
 
+/* The detail has no single-row clipping: its refs can wrap inside the meta row,
+   but the chips keep the log's gap so HEAD never touches the branch chip. */
+.git-commit-detail-refs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  min-width: 0;
+}
+
 .git-ref-chip {
   flex: 0 0 auto;
   display: inline-flex;

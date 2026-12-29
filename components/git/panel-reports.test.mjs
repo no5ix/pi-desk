@@ -61,6 +61,15 @@ await test("4. the tab is Stash, in all three languages", () => {
     "the tab is labelled from i18n, and wears a glyph in the row");
 });
 
+await test("4b. commit detail ref chips keep a gap and can wrap", () => {
+  assert.match(detail, /className="git-commit-detail-refs"/);
+  assert.match(
+    css,
+    /\.git-commit-detail-refs \{[^}]*display: inline-flex;[^}]*flex-wrap: wrap;[^}]*gap: 3px;[^}]*min-width: 0;[^}]*\}/,
+    "HEAD and the branch chip keep the log's spacing without clipping a long ref",
+  );
+});
+
 await test("6. a row's right click opens the row’s own menu", () => {
   // The row answers the gesture with the app's menu — the same list the row's ⋮
   // opens, built by the same function, opened under the pointer. `preventDefault`
