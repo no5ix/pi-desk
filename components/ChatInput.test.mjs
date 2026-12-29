@@ -17,16 +17,16 @@ const { isBareMcpCommand } = await jiti.import("@/lib/mcp-command.ts");
 const { composeMessageWithAttachedFiles } = await jiti.import("@/lib/chat-attachments.ts");
 const { ModelSelector } = await jiti.import("./ModelSelector.tsx");
 const { ComposerToolPresetRows } = await jiti.import("./ComposerToolPresetRows.tsx");
-const { clearDraft, getDraft, mergeRestoredSubmissionDraft, mergeRestoredSubmissionText, rekeyDraft, setDraft } = await jiti.import("@/lib/draft-store");
+const { clearDraft, clearSentDraft, getDraft, mergeRestoredSubmissionDraft, mergeRestoredSubmissionText, registerDraftMirror, rekeyDraft, setDraft } = await jiti.import("@/lib/draft-store");
 const { I18nProvider } = await jiti.import("@/hooks/useI18n");
 
 function renderWithI18n(element) {
   return renderToStaticMarkup(React.createElement(I18nProvider, null, element));
 }
 
-test("a normal send clears the composer before its asynchronous handler settles", async () => {
+test("a normal send clears its composer and parked draft before the async send settles", async () => {
   const sourceText = readFileSync(new URL("./ChatInput.tsx", import.meta.url), "utf8");
-  assert.match(sourceText, /await submitResolvedMessage\(prompt, attachedImages, onSend, true\);/);
+  assert.match(sourceText, /await submitResolvedMessage\\(prompt, attachedImages, onSend, true\\);/);
   const source = ts.createSourceFile("ChatInput.tsx", sourceText, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   let callbackSource = null;
   const visit = (node) => {
@@ -40,38 +40,62 @@ test("a normal send clears the composer before its asynchronous handler settles"
   visit(source);
   assert.ok(callbackSource, "the submission callback is present");
 
+  const composerKey = "new:send-in-flight:/project";
+  const parkedKey = "parked-new:/project";
+  const releaseMirror = registerDraftMirror(composerKey, parkedKey);
+  setDraft(composerKey, { value: "first prompt", images: [] });
+  assert.equal(getDraft(parkedKey)?.value, "first prompt");
+
   const images = [];
   const calls = { cleared: 0, message: null };
   let resolveSubmit;
+  const valueRef = { current: "first prompt" };
   const callback = new Script(ts.transpileModule(callbackSource, {
     compilerOptions: { target: ts.ScriptTarget.ES2020 },
   }).outputText).runInNewContext({
     submissionPendingRef: { current: false },
-    draftKeyRef: { current: "new:first:/project" },
-    draftKey: "new:first:/project",
+    draftKeyRef: { current: composerKey },
+    draftKey: composerKey,
     submissionGenerationRef: { current: 0 },
     attachmentClearVersionRef: { current: 0 },
-    valueRef: { current: "first prompt" },
+    valueRef,
     attachedFilesRef: { current: [] },
     attachedImagesRef: { current: images },
     sessionMentionTargetsRef: { current: new Map() },
     resolveSessionReferences: async (message) => message,
-    clearInput() { calls.cleared += 1; },
+    clearInput() {
+      calls.cleared += 1;
+      valueRef.current = "";
+      clearSentDraft(composerKey);
+    },
     composeMessageWithAttachedFiles: (message) => message,
   });
 
-  const pending = callback("first prompt", images, (message) => {
-    calls.message = message;
-    return new Promise((resolve) => { resolveSubmit = resolve; });
-  }, true);
+  try {
+    const pending = callback("first prompt", images, (message) => {
+      calls.message = message;
+      return new Promise((resolve) => { resolveSubmit = resolve; });
+    }, true);
 
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(calls.cleared, 1, "the draft clears while the send handler is still pending");
-  assert.equal(calls.message, "first prompt");
-  resolveSubmit();
-  assert.equal(await pending, true);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(calls.cleared, 1, "the draft clears while the send handler is still pending");
+    assert.equal(calls.message, "first prompt");
+    assert.equal(getDraft(composerKey), null, "the composer draft is removed immediately");
+    assert.equal(getDraft(parkedKey), null, "the parked project draft is removed immediately");
+
+    // Typing a new prompt while the first send is in flight must not be cleared when it settles.
+    valueRef.current = "next prompt";
+    setDraft(composerKey, { value: "next prompt", images: [] });
+    resolveSubmit();
+    assert.equal(await pending, true);
+    assert.equal(calls.cleared, 1, "the completed send must not clear a newer draft");
+    assert.equal(getDraft(composerKey)?.value, "next prompt");
+    assert.equal(getDraft(parkedKey)?.value, "next prompt");
+  } finally {
+    releaseMirror();
+    clearSentDraft(composerKey);
+  }
 });
-
 test("renders the upstream model error", () => {
   const html = renderWithI18n(
     React.createElement(ModelErrorBanner, {
