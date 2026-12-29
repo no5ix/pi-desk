@@ -1152,7 +1152,6 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
   const [creating, setCreating] = useState<{ directory: string; kind: "file" | "directory" } | null>(null);
   const [createValue, setCreateValue] = useState("");
   const [opBusy, setOpBusy] = useState<string | null>(null);
-  const [opError, setOpError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<{ path: string; name: string; isDir: boolean } | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -1429,8 +1428,8 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
   }, []);
 
   const opFailed = useCallback((action: string, error: unknown) => {
-    setOpError(t("files.opFailed", { action, error: error instanceof Error ? error.message : String(error) }));
-  }, [t]);
+    console.error("File operation failed:", action, error);
+  }, []);
 
   const startRename = useCallback((node: FileNode) => {
     setCreating(null);
@@ -1447,7 +1446,6 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
     setOpBusy(previous.path);
     void runFileOp(previous.path, { op: "rename", name })
       .then((payload) => {
-        setOpError(null);
         // A rename moves the file the comparison may be pointed at: the mark follows
         // it (and a folder's rename moves every file under it), so "Compare with"
         // does not later ask for a path that is gone.
@@ -1505,7 +1503,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
   const copyPath = useCallback((filePath: string, relative: boolean) => {
     const text = relative ? (getRelativeFilePath(filePath, cwd) || filePath) : filePath;
     void copyText(text)
-      .then(() => { setOpError(null); })
+      .then(() => {})
       .catch(() => setOpError(t("files.copyFailed")));
   }, [cwd, t]);
 
@@ -1522,12 +1520,12 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
    */
   const openBlamePage = useCallback((filePath: string) => {
     if (!cwd) {
-      setOpError(t("files.gitBlameNoFolder"));
+      console.error("Cannot open Git blame without a project folder");
       return;
     }
     void openGitHubBlamePage({ cwd }, filePath, t("files.gitBlameNoGithub"))
       .then(() => { setOpError(null); })
-      .catch((error: unknown) => { setOpError(errorMessage(error)); });
+      .catch((error: unknown) => { console.error("Failed to open GitHub blame:", error); });
   }, [cwd, t]);
 
   const revealPath = useCallback((filePath: string) => {
@@ -2347,12 +2345,6 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
               {t("files.noFiles")}
             </div>
           )}
-        </div>
-      )}
-      {opError && (
-        <div role="alert" className="file-tree-notice is-error">
-          <span className="file-tree-notice-text">{opError}</span>
-          <DismissButton onClick={() => setOpError(null)} title={t("files.dismissError")} />
         </div>
       )}
       {/* Last, pinned to the bottom: at the top it pushed every row down as
