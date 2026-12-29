@@ -95,6 +95,11 @@ test("directory listing requests bypass the browser HTTP cache", () => {
   assert.match(routeSource, /entries: withOutsideLinkTargets\([\s\S]*?Cache-Control": "no-store, max-age=0"/);
 });
 
+test("the project-root refresh token reaches every expanded directory row", () => {
+  assert.match(source, /<TreeNode\\s+node=\{projectRootNode\}[\\s\\S]*?onToggleExpanded=\{handleToggleExpanded\}[\\s\\S]*?refreshToken=\{refreshToken\}[\\s\\S]*?managedChildren/);
+  assert.match(source, /refreshToken=\{refreshToken\}/);
+});
+
 test("the file tree has no empty placeholder or success-notice banner", () => {
   assert.doesNotMatch(source, />\s*empty\s*</);
   assert.doesNotMatch(source, /file-tree-notice/);
