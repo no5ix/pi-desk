@@ -6,6 +6,7 @@ import { listSessionFamilies, sideChatTitle, type SessionFamily } from "@/lib/se
 import { filterSessionsByQuery, normalizeSessionQuery } from "@/lib/session-title-search";
 import {
   buildSessionTree,
+  includeOptimisticSession,
   countRunningFamilySessions,
   countTreeDescendants,
   sessionRowTitle,
@@ -1531,10 +1532,10 @@ function SessionSidebarBase({ selectedSessionId, optimisticSession, onSelectSess
   const sendLaterSessionIds = useMemo(() => new Set(sendLaterMarks.keys()), [sendLaterMarks]);
   const treeSessions = useMemo(
     () => [
-      ...allSessions.filter((session) => session.relation?.kind !== "scheduled"),
-      ...(optimisticSession && !allSessions.some((session) => session.id === optimisticSession.id)
-        ? [optimisticSession]
-        : []),
+      ...includeOptimisticSession(
+        allSessions.filter((session) => session.relation?.kind !== "scheduled"),
+        optimisticSession,
+      ),
       ...sendLaterRows,
     ],
     [allSessions, optimisticSession, sendLaterRows],
