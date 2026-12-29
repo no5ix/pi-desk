@@ -156,7 +156,10 @@ export class AgentEventConnection {
     this.stopRetrying();
     if (this.current) {
       const error = new AgentEventConnectionError("closed");
-      this.intentionalCloseErrors.add(error);
+      // An unlabelled close is an explicit/manual cancellation and must reject
+      // outstanding callers. Labelled lifecycle closes (selection cleanup,
+      // replacement, etc.) may be retried by an explicit waiter.
+      if (reason !== undefined) this.intentionalCloseErrors.add(error);
       this.discard(this.current, error);
     }
     this.lostSessionId = null;
@@ -200,6 +203,9 @@ export class AgentEventConnection {
   }
 
   async ensureConnected(sessionId: string): Promise<void> {
+    // An explicit caller takes ownership of the next attempt. Do not let a
+    // previously scheduled passive retry race it or revive an obsolete session.
+    this.stopRetrying();
     this.explicitWaiters.set(sessionId, (this.explicitWaiters.get(sessionId) ?? 0) + 1);
     try {
       await this.ensureConnectedInternal(sessionId, true);
