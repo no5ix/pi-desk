@@ -108,6 +108,7 @@ import { SendLaterWaitingProvider, useSendLaterMarkFor } from "./SendLaterWaitin
 import { runningConversationIds } from "@/lib/background-tasks/running-view";
 import { scrollMovesAnchor, type MenuAnchor } from "@/lib/menu-placement";
 import { errorMessage } from "@/lib/errors";
+import { reconcileRunningSessionIds } from "@/lib/sidebar-running-state";
 
 function sessionListUrl(summary: boolean, force: boolean): string {
   if (summary) return "/api/sessions?summary=1";
@@ -683,7 +684,7 @@ function SessionSidebarBase({ selectedSessionId, optimisticSession, onSelectSess
       // Treat the fetched running set as an initial fallback only. Once the
       // live SSE stream is connected, a slow session-list fetch cannot overwrite it.
       if (!sseAuthoritativeRef.current) {
-        setRunningSessionIds(new Set(data.runningSessionIds ?? []));
+        setRunningSessionIds((current) => reconcileRunningSessionIds(current, data.runningSessionIds ?? []));
       }
       // Drop markers for deleted sessions and for subagents, whose completion
       // is intentionally silent even if an older client marked them unread.
@@ -795,7 +796,7 @@ function SessionSidebarBase({ selectedSessionId, optimisticSession, onSelectSess
       noteRevision(data.sessionUiStateRevision);
       if (data.type === "running") {
         sseAuthoritativeRef.current = true;
-        setRunningSessionIds(new Set(data.runningSessionIds ?? []));
+        setRunningSessionIds((current) => reconcileRunningSessionIds(current, data.runningSessionIds ?? []));
       }
       // A live session the runtime created has no row here, and nothing the list version tracks
       // moves for it: its transcript is in a temporary folder (an evaluator), or on disk only
