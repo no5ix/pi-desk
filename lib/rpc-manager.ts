@@ -1364,6 +1364,10 @@ export class AgentSessionWrapper {
     this.stallNotifiedMs = 0;
     this.stallAborted = false;
     this.stallUnboundedCommand = false;
+    // An input dialog belongs to the run that opened it. Stop/settle must not leave its
+    // waiting clock or one-shot notification armed for the next run.
+    this.awaitingInputSince = null;
+    this.awaitingInputNotified = false;
   }
 
   /**
@@ -1414,13 +1418,12 @@ export class AgentSessionWrapper {
    */
   private checkRunLiveness(): void {
     if (!this._alive || this.closing) return;
-    if (this.livenessWatchOff) return;
+    // Always retire the previous run's clocks, even when this session's liveness watch is off.
     if (!this.isRunning()) {
       this.endRunLiveness();
-      this.awaitingInputSince = null;
-      this.awaitingInputNotified = false;
       return;
     }
+    if (this.livenessWatchOff) return;
     // The **effective** thresholds: the reader's saved numbers with Test Mode's five-second overlay on top.
     // The watchdog that opens a stalled run's evaluation reads this, so Test Mode is observable on a real
     // hung command without the reader rewriting the patience they set for everyday work.
@@ -6605,6 +6608,12 @@ async function runSupervisorEvaluator(
   trigger: SupervisorEvaluationTrigger,
 ): Promise<SupervisorEvaluationResult> {
   const worker = getLiveRpcSession(workerSessionId);
+  // A stalled escalation is meaningful only while the exact worker run that raised it is
+  // still in flight. Stop can race this async path; never create an evaluator fork for a
+  // run the reader has already taken back.
+  if (trigger.kind === "stalled" && !worker?.isRunning()) {
+    return { kind: "none", reason: "The worker's stalled run ended before its evaluator could start." };
+  }
   let workerSessionFile = await resolveSessionPath(workerSessionId);
   // A path-cache hit is not proof that the live session has flushed a file there yet.
   if ((!workerSessionFile || !existsSync(workerSessionFile)) && worker) {
@@ -6612,6 +6621,11 @@ async function runSupervisorEvaluator(
   }
   if (!workerSessionFile || !existsSync(workerSessionFile)) {
     return { kind: "none", reason: "The worker's session history could not be found for evaluation." };
+  }
+  // resolveSessionPath may await disk/session scanning. Re-check immediately before the
+  // synchronous fork creation so a Stop during that wait cannot leave an orphan evaluator.
+  if (trigger.kind === "stalled" && !getLiveRpcSession(workerSessionId)?.isRunning()) {
+    return { kind: "none", reason: "The worker's stalled run ended before its evaluator fork was created." };
   }
   const workerCwd = worker?.cwd ?? readSessionHeader(workerSessionFile)?.cwd ?? undefined;
   if (!workerCwd) {
