@@ -6,8 +6,9 @@ import { forkSessionName, sessionDisplayTitle } from "./session-fork-name";
 import { scanSessionFileInfo } from "./session-list-scanner";
 import { readSubagentRun } from "./subagents";
 import { SIDE_SESSION_NAME } from "./session-family";
-import { createSessionToolSelectionEntry, readSessionToolSelection } from "./session-tool-selection";
+import { createSessionToolSelectionEntry, readSessionToolSelection, TOOL_SELECTION_TYPE } from "./session-tool-selection";
 import { createSideBoundaryEntry, createSideMetadataEntry, readSideRelation } from "./side-session";
+import { extractSystemPromptFromEntries, readEffectiveSystemPromptSnapshotByReference, readEffectiveSystemPromptSnapshotForBranch, writeEffectiveSystemPromptSnapshot } from "./effective-system-prompt.ts";
 import type { SessionEntry } from "./types";
 
 /**
@@ -49,6 +50,15 @@ export async function readForkSourceTitle(sourcePath: string): Promise<string | 
 }
 
 /**
+ * Create a branch copy through the same SDK operation used by Branch in New Chat.
+ * Keeping this seam shared makes the normal branch, side-chat fork, and other
+ * branch-derived sessions use the same history-copy semantics.
+ */
+export function createBranchedSessionFromManager(manager: SessionManager, leafId: string): string | null {
+  return manager.createBranchedSession(leafId) ?? null;
+}
+
+/**
  * Copies the branch that ends at the leaf into a new session file beside the
  * source (same directory and cwd, header `parentSession` = the source) and
  * names the copy after `sourceTitle` (readForkSourceTitle(); without one, or
@@ -78,15 +88,49 @@ export function forkSessionBranch(
   )));
 }
 
+export const EVALUATOR_SESSION_META_TYPE = "pi-web:evaluator";
+
+/**
+ * Create an ordinary Pi branch fork and append a hidden family marker.
+ *
+ * Appending through SessionManager avoids rewriting the copied transcript: evaluator forks can
+ * inherit very large worker histories, so the relation must be O(1) extra I/O after Pi has copied
+ * the branch. The marker is initially the leaf (for startup role detection); the wrapper appends
+ * it again after its verdict so the sidebar can recover the relation from a bounded tail read.
+ */
+export function createEvaluatorSessionBranch(
+  sourcePath: string,
+  liveLeafId: string | undefined,
+  workerSessionId: string,
+  name: string,
+): { sessionId: string; path: string; name: string | undefined } {
+  let copy: ReturnType<typeof copySessionBranch>;
+  try {
+    copy = copySessionBranch(sourcePath, liveLeafId, () => name);
+  } catch (error) {
+    // A live run can expose a leaf before the SDK has appended it to disk. Evaluate the latest
+    // durable branch instead of dropping the escalation; the source wrapper is never modified.
+    if (liveLeafId === undefined || !(error instanceof SessionForkError) || error.code !== "unsaved") throw error;
+    copy = copySessionBranch(sourcePath, undefined, () => name);
+  }
+  const manager = SessionManager.open(copy.path, dirname(copy.path));
+  manager.appendCustomEntry(EVALUATOR_SESSION_META_TYPE, {
+    version: 1,
+    parentSessionId: workerSessionId,
+    createdAt: new Date().toISOString(),
+  });
+  return { sessionId: copy.sessionId, path: copy.path, name: copy.name };
+}
+
 /**
  * The same copy as a side chat (ADR 0007, `lib/side-session.ts`): the metadata
  * entry goes directly after the header, where the list's bounded head read
  * finds it, with the first copied entry chained under it, and the hidden
- * boundary message goes last, as the new leaf. A parent reads its tool pin from
- * the whole file, and the copy holds one branch, so the pin is written again
- * before the boundary: one set on another branch still binds the side chat. The
- * copy is brand new and has no wrapper yet, so this is the only rewrite it ever
- * gets.
+ * boundary message goes last, as the new leaf. The selected branch's tool pin
+ * and provider-visible tool manifest are carried into the side metadata. This
+ * keeps capabilities aligned with the exact history point selected, rather than
+ * inheriting a later pin from another branch. The copy is brand new and has no
+ * wrapper yet, so this is the only rewrite it ever gets.
  */
 export function createSideSession(
   sourcePath: string,
@@ -95,8 +139,27 @@ export function createSideSession(
 ): { sessionId: string; path: string } {
   const copy = copySessionBranch(sourcePath, liveLeafId, () => name);
   const [header, first, ...rest] = readFileSync(copy.path, "utf8").trimEnd().split("\n");
+  if (!header || !first) throw new Error("The copied side-chat session is empty");
   const firstEntry = JSON.parse(first) as { parentId?: string | null };
-  const metadata = createSideMetadataEntry(copy.sourceSessionId, `side-${randomUUID()}`, firstEntry.parentId ?? null);
+  // Parse the copied branch once. Its entries, not a session-wide latest pointer,
+  // define the prompt and tool state at the selected fork point.
+  const copiedEntries = [first, ...rest].filter(Boolean)
+    .map((line) => JSON.parse(line) as SessionEntry);
+  // Prefer the exact provider-facing prompt captured at a request whose branch
+  // anchor is an ancestor of this selected leaf. Transcript reconstruction is only
+  // a compatibility fallback for old sessions or requests without a persisted anchor.
+  const capturedBranchPrompt = readEffectiveSystemPromptSnapshotForBranch(copy.sourceSessionId, copiedEntries);
+  const selectedBranchPrompt = capturedBranchPrompt?.systemPrompt ?? extractSystemPromptFromEntries(copiedEntries);
+  const parentPromptSnapshotId = capturedBranchPrompt?.snapshotId ?? (selectedBranchPrompt
+    ? writeEffectiveSystemPromptSnapshot(copy.sourceSessionId, selectedBranchPrompt, undefined, { advanceLatest: false })
+    : null);
+  const metadata = createSideMetadataEntry(
+    copy.sourceSessionId,
+    `side-${randomUUID()}`,
+    firstEntry.parentId ?? null,
+    parentPromptSnapshotId,
+    copy.parentToolNames,
+  );
   firstEntry.parentId = metadata.id;
   const leaf = JSON.parse(rest.at(-1) ?? first) as { id: string };
   const pin = copy.toolSelection && createSessionToolSelectionEntry(copy.toolSelection, `side-tools-${randomUUID()}`, leaf.id);
@@ -110,7 +173,14 @@ function copySessionBranch(
   sourcePath: string,
   liveLeafId: string | null | undefined,
   nameFor: (source: SessionManager) => string | undefined,
-): { sessionId: string; path: string; name: string | undefined; sourceSessionId: string; toolSelection: string[] | undefined } {
+): {
+  sessionId: string;
+  path: string;
+  name: string | undefined;
+  sourceSessionId: string;
+  toolSelection: string[] | undefined;
+  parentToolNames: string[] | undefined;
+} {
   const live = liveLeafId !== undefined;
   // SessionManager.open() of a missing path silently starts an empty session.
   if (!existsSync(sourcePath)) {
@@ -135,6 +205,34 @@ function copySessionBranch(
   }
 
   const branch = manager.getBranch(leafId);
+  // Tool-selection records are metadata attached to a branch leaf. The SDK does not
+  // necessarily include a leaf's trailing custom entry in getBranch(leafId), even
+  // though it is the current selection when the user forks without sending another
+  // message. Include only records attached to this branch, never pins from sibling
+  // branches.
+  const allEntries = manager.getEntries();
+  const leafIndex = allEntries.findIndex((entry) => entry.id === leafId);
+  // The SDK may include a custom entry attached to the selected leaf even when
+  // that entry was appended later to represent a tool pin for a subsequent turn.
+  // Historical forks must not see metadata that occurs after their selected leaf.
+  const branchWithHistoricalMetadata = branch.filter((entry) => {
+    if (entry.type !== "custom" || entry.customType !== TOOL_SELECTION_TYPE) return true;
+    const entryIndex = allEntries.findIndex((candidate) => candidate.id === entry.id);
+    return entryIndex >= 0 && entryIndex <= leafIndex;
+  });
+  // A pin written after the current leaf is still active when the user forks the
+  // current session without sending another message. It is not part of a historical
+  // fork, even if its parentId happens to be that historical leaf.
+  const isCurrentLeaf = leafId === manager.getLeafId();
+  const trailingLeafToolSelections = isCurrentLeaf
+    ? allEntries.filter((entry, index) =>
+        index > leafIndex
+        && entry.type === "custom"
+        && entry.customType === TOOL_SELECTION_TYPE
+        && entry.parentId === leafId,
+      )
+    : [];
+  const branchWithLeafToolSelection = [...branchWithHistoricalMetadata, ...trailingLeafToolSelections] as SessionEntry[];
   // A copy carrying a subagent's metadata would be read as that subagent and
   // folded, out of sight, into its parent's family.
   if (readSubagentRun(branch as unknown as SessionEntry[], "", sourcePath)) {
@@ -152,8 +250,12 @@ function copySessionBranch(
   // Read before createBranchedSession() repoints the instance to the copy.
   const name = nameFor(manager);
   const sourceSessionId = manager.getSessionId();
-  const toolSelection = readSessionToolSelection(manager.getEntries() as unknown as SessionEntry[]);
-  const path = manager.createBranchedSession(leafId);
+  const toolSelection = readSessionToolSelection(branchWithLeafToolSelection);
+  // The latest provider-visible tool manifest is the source of truth for the parent's
+  // active tools, including extension and MCP tools that cannot be represented by the
+  // built-in preset pin alone.
+  const parentToolNames = branchToolNames(branch as unknown as SessionEntry[]);
+  const path = createBranchedSessionFromManager(manager, leafId);
   // Appended to the copy's file; a shell-only copy keeps it in memory until
   // it is written below.
   if (name) manager.appendSessionInfo(name);
@@ -167,5 +269,39 @@ function copySessionBranch(
     }
   }
   if (!path || !existsSync(path)) throw new Error("Failed to fork the session");
-  return { sessionId: manager.getSessionId(), path, name, sourceSessionId, toolSelection };
+  return { sessionId: manager.getSessionId(), path, name, sourceSessionId, toolSelection, parentToolNames };
+}
+
+function branchToolNames(entries: readonly SessionEntry[]): string[] | undefined {
+  const names = new Set<string>();
+  let foundManifest = false;
+  for (const entry of entries) {
+    if (entry.type !== "message" || entry.message.role !== "system") continue;
+    const message = entry.message as typeof entry.message & {
+      toolsAdded?: unknown;
+      toolsRemoved?: unknown;
+    };
+    if (Array.isArray(message.toolsAdded)) {
+      foundManifest = true;
+      for (const tool of message.toolsAdded) {
+        const name = typeof tool === "string"
+          ? tool
+          : typeof tool === "object" && tool !== null && typeof (tool as { name?: unknown }).name === "string"
+            ? (tool as { name: string }).name
+            : undefined;
+        if (name) names.add(name);
+      }
+    }
+    if (Array.isArray(message.toolsRemoved)) {
+      for (const tool of message.toolsRemoved) {
+        const name = typeof tool === "string"
+          ? tool
+          : typeof tool === "object" && tool !== null && typeof (tool as { name?: unknown }).name === "string"
+            ? (tool as { name: string }).name
+            : undefined;
+        if (name) names.delete(name);
+      }
+    }
+  }
+  return foundManifest ? [...names] : undefined;
 }

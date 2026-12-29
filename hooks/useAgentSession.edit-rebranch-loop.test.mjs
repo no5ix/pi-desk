@@ -12,7 +12,8 @@ import ts from 'typescript';
 import { createJiti } from 'jiti';
 
 const jiti = createJiti(import.meta.url);
-const { liveTailAheadOfRead, planLoadedWindowMerge } = await jiti.import('../lib/history-page-control.ts');
+const { isLaggingLiveBranchRead, liveTailAheadOfRead, planLoadedWindowMerge } = await jiti.import('../lib/history-page-control.ts');
+const { oldestRetainedEntryId, newestRetainedEntryId } = await jiti.import('../lib/chat-lazy-load.ts');
 const { createLoadSequence } = await jiti.import('../lib/session-load-order.ts');
 const { getSessionViewSnapshot, setSessionViewSnapshot, clearSessionViewCache } = await jiti.import('../lib/session-view-cache.ts');
 
@@ -107,10 +108,17 @@ function buildEnv() {
     sessionLoadSequenceRef: { current: createLoadSequence() },
     invalidatedReadTicketRef: { current: 0 },
     sessionGenerationRef: { current: 1 },
+    contextPageIdRef: { current: 0 },
+    contextLoadIdRef: { current: 0 },
     sessionIdRef: { current: 'session-a' },
+    activeLeafIdRef: { current: null },
+    historyBranchTokenRef: { current: null },
+    historyAfterCursorRef: { current: null },
+    hasLaterMessagesRef: { current: false },
     sessionHookMountedRef: { current: true },
     messagesRef: { current: [] },
     entryIdsRef: { current: [] },
+    pendingEntryIdsRef: { current: [] },
     historyCursorRef: { current: null },
     hasEarlierMessagesRef: { current: false },
     modelSwitchPendingRef: { current: false },
@@ -122,24 +130,45 @@ function buildEnv() {
     CONFIGURED_TOOL_PRESET: 'default',
     getPresetFromToolNames: () => 'default',
     asConcreteThinkingLevel: (level) => level,
+    isLaggingLiveBranchRead,
     liveTailAheadOfRead,
     planLoadedWindowMerge,
+    oldestRetainedEntryId,
+    newestRetainedEntryId,
     getSessionViewSnapshot,
     setSessionViewSnapshot,
     deleteSessionViewSnapshot: () => {},
     cachedHistoryFlags: () => ({
       oldestEntryId: env.historyCursorRef.current,
       hasMore: env.hasEarlierMessagesRef.current && Boolean(env.historyCursorRef.current),
+      branchToken: env.historyBranchTokenRef.current ?? 'empty',
     }),
     setLoading: () => {},
     setData: (v) => { env.lastData = typeof v === 'function' ? v(env.lastData) : v; },
-    setActiveLeafId: () => {},
+    setActiveLeafId: (leafId) => { env.activeLeafIdRef.current = leafId; },
+    dispatchHistoryRows: (action) => {
+      if (action.type === 'page') {
+        if (action.direction === 'replace') { env.messagesRef.current = action.messages; env.entryIdsRef.current = action.entryIds; }
+        else if (action.direction === 'older' && action.messages.length) { env.messagesRef.current = [...action.messages, ...env.messagesRef.current]; env.entryIdsRef.current = [...action.entryIds, ...env.entryIdsRef.current]; }
+        else if (action.direction === 'newer' && action.messages.length) { env.messagesRef.current = [...env.messagesRef.current, ...action.messages]; env.entryIdsRef.current = [...env.entryIdsRef.current, ...action.entryIds]; }
+        if (Object.hasOwn(action, 'olderCursor')) env.historyCursorRef.current = action.olderCursor;
+        if (Object.hasOwn(action, 'hasOlder')) env.hasEarlierMessagesRef.current = action.hasOlder;
+        if (Object.hasOwn(action, 'newerCursor')) env.historyAfterCursorRef.current = action.newerCursor;
+        if (Object.hasOwn(action, 'hasNewer')) env.hasLaterMessagesRef.current = action.hasNewer;
+        if (Object.hasOwn(action, 'branchToken')) env.historyBranchTokenRef.current = action.branchToken;
+      } else if (action.type === 'advance-branch') { env.historyBranchTokenRef.current = action.branchToken; }
+      else if (action.type === 'replace') { env.messagesRef.current = action.messages; env.entryIdsRef.current = action.entryIds; }
+      else if (action.type === 'prepend') { env.messagesRef.current = [...action.messages, ...env.messagesRef.current]; env.entryIdsRef.current = [...action.entryIds, ...env.entryIdsRef.current]; }
+      else if (action.type === 'append') { env.messagesRef.current = [...env.messagesRef.current, ...action.messages]; env.entryIdsRef.current = [...env.entryIdsRef.current, ...action.entryIds]; }
+    },
     setHistorySessionId: () => {},
     setMessages: (v) => { env.messagesRef.current = typeof v === 'function' ? v(env.messagesRef.current) : v; },
     setEntryIds: (v) => { env.entryIdsRef.current = typeof v === 'function' ? v(env.entryIdsRef.current) : v; },
     resetLiveEntryIds: () => { env.pendingEntryIdsRef.current = []; },
     setHistoryCursor: (v) => { env.historyCursorRef.current = typeof v === 'function' ? v(env.historyCursorRef.current) : v; },
     setHasEarlierMessages: (v) => { env.hasEarlierMessagesRef.current = typeof v === 'function' ? v(env.hasEarlierMessagesRef.current) : v; },
+    setHistoryAfterCursor: (v) => { env.historyAfterCursorRef.current = typeof v === 'function' ? v(env.historyAfterCursorRef.current) : v; },
+    setHasLaterMessages: (v) => { env.hasLaterMessagesRef.current = typeof v === 'function' ? v(env.hasLaterMessagesRef.current) : v; },
     setTaskPlanSeed: () => {},
     setToolPresetState: () => {},
     setCurrentModelOverride: () => {},

@@ -119,6 +119,14 @@ interface BgPiAttestedArgumentRecord {
   readonly surviveReload?: unknown;
 }
 
+export function normalizeBgRunIsAgent(value: unknown): boolean {
+  if (value === true || value === 'true') return true;
+  if (value === false || value === 'false') return false;
+  throw new Error(
+    'bg_run requires isAgent boolean. Set true only for LLM/agent tasks; set false for scripts, tests, servers, sleeps, and ordinary shell commands.',
+  );
+}
+
 function optionalTrimmed(value: string): string | undefined {
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : undefined;
@@ -967,6 +975,7 @@ export default async function backgroundTasksExtension(
       'Start a named long-running shell command; default terminal notification wakes a follow-up turn, so yield instead of polling',
     promptGuidelines: [
       'Use bg_run instead of bash for commands expected to run for a long time, such as test suites, dev servers, watchers, or builds.',
+      'Commands requiring Sentinel review are checked before spawn. An explicit approval authorizes only that exact tracked command to run as a host child outside the session Seatbelt; a denial must never be retried through another tool.',
       'Always set isAgent: true only when the background task launches an LLM/agent process; set isAgent: false for scripts, tests, dev servers, sleeps, and ordinary shell commands.',
       'When using bg_run, always set name to a concise 2-6 word human-readable label for the footer task dock; do not use the raw command as the name unless it is already short and meaningful.',
       'bg_run returns immediately. With notifyOnCompletion:true and triggerOnCompletion:true (both defaults), completed, failed, or killed terminal state is delivered as <background-task-notification> and automatically starts a follow-up agent turn.',
@@ -980,11 +989,7 @@ export default async function backgroundTasksExtension(
       if (!args || typeof args !== 'object') throw new Error('bg_run arguments must be an object');
       const input = args as BgToolArgumentRecord;
       if (typeof input.command !== 'string') throw new Error('bg_run requires command string');
-      if (typeof input.isAgent !== 'boolean') {
-        throw new Error(
-          'bg_run requires isAgent boolean. Set true only for LLM/agent tasks; set false for scripts, tests, servers, sleeps, and ordinary shell commands.',
-        );
-      }
+      const isAgent = normalizeBgRunIsAgent(input.isAgent);
       if (
         Object.prototype.hasOwnProperty.call(input, 'surviveReload') &&
         typeof input.surviveReload !== 'boolean'
@@ -994,7 +999,7 @@ export default async function backgroundTasksExtension(
           'bg_run surviveReload must be boolean when present',
         );
       }
-      if (input.surviveReload === true && input.isAgent) {
+      if (input.surviveReload === true && isAgent) {
         throw new ReloadSurvivalError(
           'pi_bg_survive_reload_requires_non_agent',
           'bg_run surviveReload requires isAgent:false',
@@ -1006,7 +1011,7 @@ export default async function backgroundTasksExtension(
           normalizeTaskName(input.name) ??
           normalizeTaskName(input.description) ??
           deriveTaskNameFromCommand(input.command),
-        isAgent: input.isAgent,
+        isAgent,
       };
       if (typeof input.description === 'string') prepared.description = input.description;
       if (typeof input.timeoutSeconds === 'number') prepared.timeoutSeconds = input.timeoutSeconds;
@@ -1018,12 +1023,8 @@ export default async function backgroundTasksExtension(
       return prepared;
     },
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
-      if (typeof params.isAgent !== 'boolean') {
-        throw new Error(
-          'bg_run requires isAgent boolean. Set true only for LLM/agent tasks; set false for scripts, tests, servers, sleeps, and ordinary shell commands.',
-        );
-      }
-      if (params.surviveReload === true && params.isAgent) {
+      const isAgent = normalizeBgRunIsAgent(params.isAgent);
+      if (params.surviveReload === true && isAgent) {
         throw new ReloadSurvivalError(
           'pi_bg_survive_reload_requires_non_agent',
           'bg_run surviveReload requires isAgent:false',
@@ -1031,7 +1032,7 @@ export default async function backgroundTasksExtension(
       }
       const taskOptions: StartTaskOptions = {
         name: params.name,
-        isAgent: params.isAgent,
+        isAgent,
         surviveReload: params.surviveReload ?? false,
         notifyOnCompletion: params.notifyOnCompletion ?? true,
         triggerOnCompletion: params.triggerOnCompletion ?? true,

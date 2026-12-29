@@ -21,7 +21,7 @@ import { spawn, execFile } from "node:child_process";
 import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import { consumeSentinelAuthorizationNonce, verifySentinelAuthorization } from "../lib/sandbox/sentinel-authorization.mjs";
+import { consumeSentinelAuthorizationNonce, verifySentinelAuthorization, SENTINEL_ENV_KEY_GRAMMAR, SENTINEL_ENV_MAX_VALUE_LENGTH } from "../lib/sandbox/sentinel-authorization.mjs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -41,7 +41,7 @@ import { validateInspectRequest, INSPECT_MAX_OUTPUT_BYTES, INSPECT_TIMEOUT_MS } 
 import { pushPreflightBlockMessage } from "../lib/sandbox/git-push-preflight.mjs";
 import { isSafeSessionId } from "../lib/sandbox/session-protocol.mjs";
 import { cleanupStaleSessionGitSockets } from "../lib/sandbox/git-socket-cleanup.mjs";
-import { checkProfileSyntax } from "../lib/sandbox/launch.mjs";
+import { checkProfileSyntax, SANDBOX_SCRATCH_HOME_NAME, homeExtensionStorePaths } from "../lib/sandbox/launch.mjs";
 import { sbplLiteral } from "../lib/sandbox/seatbelt.mjs";
 
 const [socketPath, workerPidText, childProfileDir, childProfilePathArg, gitHookDirArg, scratchRootArg] = process.argv.slice(2);
@@ -90,6 +90,13 @@ const canonicalScratchRoot = (() => {
 const BIN_DIR = path.dirname(fileURLToPath(import.meta.url));
 const SESSION_EXECUTOR_PATH = path.join(BIN_DIR, "session-executor.mjs");
 const GIT_COMMAND_SCRIPT = path.join(BIN_DIR, "git-command.mjs");
+// The Git broker spawns its host command only after async checks (repository
+// config audit, push preflight), while bin/git-command.mjs streams stdin the
+// moment it connects. Stdin frames that land in that window are buffered here
+// and flushed when the command is adopted; a command that reads stdin
+// (`git commit -F -`) must receive its data and its EOF, and a stream past
+// this bound is refused by name, never silently dropped.
+const MAX_BUFFERED_STDIN_BYTES = 64 * 1024 * 1024;
 // Live per-session executors by launcher capability: a `start` request can run
 // under a session's own profile only with the capability the launcher handed
 // to that session's registry lease. Capabilities are 256-bit random, never
@@ -162,6 +169,10 @@ async function launchSessionExecutor(socket, message, connection) {
   let tempDir;
   let gitSocketPath;
   let sockDir;
+  // The executor's HOME: a directory inside this launcher's scratch, so the
+  // session's in-process extension store (~/.context-mode) resolves inside the
+  // scratch subtree the session layer re-allows, never into the host HOME.
+  const scratchHome = path.join(canonicalScratchRoot, SANDBOX_SCRATCH_HOME_NAME);
   // The RPC socket and profile files are generation-owned. A logical session can
   // rotate its executor while the previous child is still exiting; reusing a
   // session-id-only socket path lets the old generation unlink the new generation's endpoint.
@@ -190,6 +201,10 @@ async function launchSessionExecutor(socket, message, connection) {
       gitShimPath: path.join(BIN_DIR, "git"),
       gitBinaryPaths,
       gitSocketPath,
+      // The scratch HOME the executor is about to receive, for the named stores
+      // under it (the base profile's allowances are swallowed by the session
+      // layer's revocation of the shared scratch).
+      homeExtensionStores: homeExtensionStorePaths(scratchHome),
     });
     writeFileSync(profilePath, profileText, { encoding: "utf8", mode: 0o400, flag: "wx" });
     checkProfileSyntax(profilePath);
@@ -233,7 +248,9 @@ async function launchSessionExecutor(socket, message, connection) {
   try {
     writeFileSync(tokenPath, JSON.stringify({ token: execToken }), { encoding: "utf8", mode: 0o600, flag: "wx" });
     tokenFd = openSync(tokenPath, "r");
-    const scratchHome = path.join(canonicalScratchRoot, "home");
+    // Create the HOME host-side (outside Seatbelt): the executor gets only the
+    // named-store allowances under it, so the directory itself must already exist.
+    mkdirSync(scratchHome, { recursive: true, mode: 0o700 });
     child = spawn("/usr/bin/sandbox-exec", [
       "-f", profilePath,
       process.execPath, SESSION_EXECUTOR_PATH,
@@ -887,6 +904,11 @@ function handle(socket, gitSession = null) {
   let childExitCode = null;
   let childExitSignal = null;
   let exitIdleTimer = null;
+  // Stdin frames received before the async launch adopts its child (see
+  // MAX_BUFFERED_STDIN_BYTES). Flushed in `adopt`, in arrival order.
+  let bufferedStdin = [];
+  let bufferedStdinBytes = 0;
+  let bufferedStdinEnd = false;
   const cleanup = () => {
     if (child && !normalCompletion) terminate(child);
   };
@@ -895,6 +917,19 @@ function handle(socket, gitSession = null) {
     onOutput() { onChildOutput(); },
     adopt(c) {
       child = c;
+      if (bufferedStdin.length || bufferedStdinEnd) {
+        // The frames arrived during the launch window; hand them to the child
+        // now so a stdin-reading command sees its data and its end-of-file.
+        if (c.stdin && !c.stdin.destroyed) {
+          try {
+            for (const chunk of bufferedStdin) c.stdin.write(chunk);
+            if (bufferedStdinEnd) c.stdin.end();
+          } catch { /* a child whose stdin died reports through its exit path */ }
+        }
+        bufferedStdin = [];
+        bufferedStdinBytes = 0;
+        bufferedStdinEnd = false;
+      }
       c.once("exit", (code, signal) => {
         childExited = true;
         childExitCode = code;
@@ -1010,7 +1045,7 @@ function handle(socket, gitSession = null) {
           const validEnv = message.env === undefined || (
             message.env !== null && typeof message.env === "object" && !Array.isArray(message.env)
             && Object.entries(message.env).length <= 512
-            && Object.entries(message.env).every(([key, value]) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(key) && typeof value === "string" && value.length <= 32_768)
+            && Object.entries(message.env).every(([key, value]) => SENTINEL_ENV_KEY_GRAMMAR.test(key) && typeof value === "string" && value.length <= SENTINEL_ENV_MAX_VALUE_LENGTH)
           );
           const validShape = session
             && session.id === message.sessionId
@@ -1023,6 +1058,20 @@ function handle(socket, gitSession = null) {
             && typeof message.nonce === "string" && /^[a-f0-9]{64}$/.test(message.nonce)
             && Number.isSafeInteger(message.expiresAt) && message.expiresAt > now && message.expiresAt <= now + 60_000
             && (message.timeout === null || message.timeout === undefined || (Number.isSafeInteger(message.timeout) && message.timeout >= 0 && message.timeout <= 2_147_483_647));
+          if (!session) {
+            // The capability names no live session: the worker's executor died
+            // (release, lease close, crash) while the review was running. This is
+            // not an invalid, expired, or replayed authorization - the signed
+            // approval was never consumed (the nonce is taken only at spawn), so
+            // the runtime can relaunch the executor and replay the approval once.
+            writeFrame(socket, {
+              type: "error",
+              code: "sentinel-session-gone",
+              message: "Sentinel-approved Bash has no live session: the worker's session executor is not running",
+            });
+            socket.end();
+            return;
+          }
           if (!validShape || sentinelAuthorizationNonces.has(message.nonce)) {
             writeFrame(socket, { type: "error", message: "invalid, expired, or replayed Sentinel authorization" });
             socket.end();
@@ -1353,10 +1402,24 @@ function handle(socket, gitSession = null) {
         // connection is refused by name (never silently dropped).
         writeFrame(socket, { type: "error", message: "only one inspect command is allowed per broker connection" });
         return;
-      } else if (message.type === "stdin" && typeof message.data === "string" && child?.stdin && !child.stdin.destroyed) {
-        try { child.stdin.write(Buffer.from(message.data, "base64")); } catch {}
+      } else if (message.type === "stdin" && typeof message.data === "string") {
+        const chunk = Buffer.from(message.data, "base64");
+        if (child) {
+          if (child.stdin && !child.stdin.destroyed) { try { child.stdin.write(chunk); } catch {} }
+        } else if (bufferedStdinBytes + chunk.length > MAX_BUFFERED_STDIN_BYTES) {
+          writeFrame(socket, { type: "error", message: "Git stdin arrived before the command spawned and exceeded the buffer limit" });
+          socket.end();
+          return;
+        } else {
+          bufferedStdin.push(chunk);
+          bufferedStdinBytes += chunk.length;
+        }
       } else if (message.type === "stdin-end") {
-        try { child?.stdin?.end(); } catch {}
+        if (child) {
+          try { child.stdin?.end(); } catch {}
+        } else {
+          bufferedStdinEnd = true;
+        }
       } else if (message.type === "signal" && ["SIGINT", "SIGTERM", "SIGHUP"].includes(message.signal)) {
         terminate(child, message.signal);
       }

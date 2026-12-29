@@ -371,9 +371,14 @@ const START_ARGS = [
  */
 export const RUNTIME_START_ARGS = START_ARGS;
 
-function sandboxAgentDir(env) {
+export function sandboxAgentDir(env = process.env) {
+  // Match the SDK's agent-dir resolution exactly. In particular, PI_AGENT_HOME
+  // is the home *root*, while PI_CODING_AGENT_DIR is the direct agent directory.
+  // Using os.homedir() here made the host bootstrap read a different permissions
+  // file when either HOME or PI_AGENT_HOME was overridden.
+  const home = env.PI_AGENT_HOME || env.HOME || defaultHome();
   const raw = env.PI_CODING_AGENT_DIR;
-  return raw ? expandHome(raw) : join(homedir(), ".pi", "agent");
+  return raw ? expandHome(raw, home) : join(home, ".pi", "agent");
 }
 
 /**

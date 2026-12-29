@@ -1,0 +1,28 @@
+{
+  "name": "pi-context-mode",
+  "version": "2.2.25",
+  "private": true,
+  "type": "module",
+  "description": "Pi Desk-managed, pinned Context Mode Pi extension bundle.",
+  "license": "Elastic-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/mksglu/context-mode.git"
+  },
+  "pi": {
+    "extensions": [
+      {
+        "name": "context-mode",
+        "path": "./dist/extensions/context-mode.js"
+      }
+    ]
+  },
+  "pi-desk": {
+    "upstreamCommit": "425b3c7c66605b4b7e894ceac1ba4011dc15782c",
+    "upstreamVersion": "2.2.25",
+    "integration": "Pi Desk process bridge for ctx_execute and ctx_batch"
+  },
+  "engines": {
+    "node": ">=24.15.0"
+  }
+}

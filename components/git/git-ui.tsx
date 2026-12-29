@@ -390,16 +390,6 @@ export function GitShelfIcon() {
   );
 }
 
-/** The Idea Shelf — a patch on disk: the sheet with a corner. */
-export function GitIdeaShelfIcon() {
-  return (
-    <svg {...TAB_ICON}>
-      <path d="M4 1.9h5l3.2 3.2v9H4z" />
-      <path d="M9 2v3.2h3.2M6.2 8.6h4.2M6.2 11.2h4.2" />
-    </svg>
-  );
-}
-
 /** The refresh glyph: the panel's read-again buttons, and the mark that turns
  *  while git is working. One shape for both, so a row that says "Fetch its
  *  remote…" moves the same arrow the button that started it wears. */
@@ -411,10 +401,7 @@ export function GitRefreshIcon() {
   );
 }
 
-/** Unshelve: the work lifted out of the shelf it was put away in. The box is the
- *  shelf icon's box, open at the top, and the arrow is the work leaving it — so the
- *  Shelf and Idea Shelf rows read as one pair: the same box, one glyph going in
- *  (`GitShelfIcon`) and one coming out. */
+/** Unshelve: the work lifted out of a shelf. */
 export function GitUnshelveIcon() {
   return (
     <svg {...TAB_ICON}>
@@ -424,8 +411,6 @@ export function GitUnshelveIcon() {
   );
 }
 
-/** Delete: the bin. The Git view's one destructive glyph, so a shelf, a stash or a
- *  branch that is thrown away wears the same shape and the same `--danger` ink. */
 export function GitTrashIcon() {
   return (
     <svg {...TAB_ICON}>

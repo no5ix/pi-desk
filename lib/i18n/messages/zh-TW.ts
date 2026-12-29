@@ -280,6 +280,8 @@ export const zhTWLocale: LocalePlugin = {
     "tools.allowedValues": "允許值",
     "tools.defaultValue": "預設值",
     "tools.guidelines": "提示詞規則",
+    "tools.stateScriptOnly": "工作階段內可用；由 Code mode 腳本呼叫，請求中不攜帶它的宣告。",
+    "tools.stateInactive": "已安裝；目前工作階段未執行它。",
     "session.info": "工作階段資訊",
     "session.name": "名稱",
     "session.file": "工作階段檔案",

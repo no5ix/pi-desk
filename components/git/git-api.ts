@@ -874,6 +874,8 @@ export interface GitProjectEntry {
 export interface GitRepoList {
   repos: GitRepoDescriptor[];
   activeId: string;
+  /** The repository's main checkout (see the route): a linked worktree's project is this folder. */
+  mainWorktreeRoot?: string | null;
   /** The app's projects, asked for with `?projects=1`. Absent until they are asked for. */
   projects?: GitProjectEntry[];
 }

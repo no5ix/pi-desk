@@ -90,7 +90,16 @@ export function chipMatchesRef(chip: RefChip, refName: string): boolean {
   const label = chip.label.trim();
   if (label === wanted) return true;
   const parts = label.split(" & ");
-  if (parts.length < 2) return false;
+  if (parts.length < 2) {
+    // A remote-tracking chip (`origin/feat/x`) of the checked-out branch: the
+    // remote copy of that branch says where it stands on the remote side too,
+    // so the chip matches and wears the current-branch border colour.
+    if (chip.className === "git-ref-remote") {
+      const remote = remotePrefix(label);
+      return remote !== null && remote.branch === wanted;
+    }
+    return false;
+  }
   const suffix = parts.slice(1).join(" & ");
   if (suffix === wanted) return true;
   return parts[0]!

@@ -28,8 +28,9 @@ import {
   setSessionViewSnapshot,
 } from "@/lib/session-view-cache";
 import { createLoadSequence } from "@/lib/session-load-order";
+import { deduplicateHistoryPageRows, historyRowsReducer, insertNewerHistoryPageRows, type HistoryRowsUpdate } from "@/lib/history-rows";
 import { planLoadedWindowMerge } from "@/lib/history-page-control";
-import { liveTailAheadOfRead } from "@/lib/history-page-control";
+import { isLaggingLiveBranchRead, liveTailAheadOfRead } from "@/lib/history-page-control";
 import type { TaskPlan } from "@/lib/task-tracker/plan";
 import { clearDraft, getDraft, historyEditDraftKey, rekeyDraft, restoreDraftSubmission } from "@/lib/draft-store";
 import { getPreferredToolPreset, setPreferredToolPreset } from "@/lib/tool-preset-preference";
@@ -78,6 +79,7 @@ import {
   trimLoadedWindow,
   trimLoadedWindowByBytes,
   oldestRetainedEntryId,
+  newestRetainedEntryId,
   VISIBLE_PAGE_SIZE,
 } from "@/lib/chat-lazy-load";
 import { findChatScrollAnchor, type ChatScrollPosition } from "@/lib/chat-scroll-position";
@@ -115,6 +117,10 @@ export interface SessionData {
     entryIds: string[];
     oldestEntryId: string | null;
     hasMore: boolean;
+    hasLater?: boolean;
+    newestEntryId?: string | null;
+    branchToken?: string;
+    cursorFound?: boolean;
     thinkingLevel: string;
     model: { provider: string; modelId: string } | null;
   };
@@ -573,9 +579,16 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const [loading, setLoading] = useState(!isNew);
   const [error, setError] = useState<string | null>(null);
   const [activeLeafId, setActiveLeafId] = useState<string | null>(null);
-  const [messages, setMessages] = useState<AgentMessage[]>([]);
+  const [historyRows, dispatchHistoryRows] = useReducer(historyRowsReducer, {
+    messages: [], entryIds: [], olderCursor: null, hasOlder: false,
+    newerCursor: null, hasNewer: false, branchToken: null,
+  });
+  const [retentionRetryTick, setRetentionRetryTick] = useState(0);
+  const messages = historyRows.messages;
+  const entryIds = historyRows.entryIds;
+  const setMessages = useCallback((update: HistoryRowsUpdate<AgentMessage>) => dispatchHistoryRows({ type: "messages", update }), []);
+  const setEntryIds = useCallback((update: HistoryRowsUpdate<string>) => dispatchHistoryRows({ type: "entryIds", update }), []);
   const [activeToolResults, setActiveToolResults] = useState<Map<string, ToolResultMessage>>(new Map());
-  const [entryIds, setEntryIds] = useState<string[]>([]);
   /**
    * The session whose history `messages` and `entryIds` are — the half of an address
    * that is not in the rows.
@@ -627,7 +640,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       return;
     }
     setEntryIds((prev) => (prev.length === 0 ? prev : [...prev.slice(0, -1), entryId]));
-  }, []);
+  }, [setEntryIds]);
   /**
    * Name the entry of a row replaced **in the list's middle**.
    *
@@ -645,7 +658,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       next[index] = entryId;
       return next;
     });
-  }, []);
+  }, [setEntryIds]);
   /**
    * Forget the ids queued for rows that are no longer on screen.
    *
@@ -706,9 +719,14 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     if (!appended) return;
     // The bubble's slot opens now, unfilled: the delivered copy names the entry it became.
     queueLiveEntryId("");
-  }, [queueLiveEntryId]);
-  const [historyCursor, setHistoryCursor] = useState<string | null>(null);
-  const [hasEarlierMessages, setHasEarlierMessages] = useState(false);
+  }, [queueLiveEntryId, setMessages]);
+  // The pagination metadata shares the same reducer as the message/entry-ID pair. A page
+  // transition can therefore publish its rows and the cursors that address them atomically.
+  const historyCursor = historyRows.olderCursor ?? null;
+  const hasEarlierMessages = historyRows.hasOlder ?? false;
+  const historyAfterCursor = historyRows.newerCursor ?? null;
+  const hasLaterMessages = historyRows.hasNewer ?? false;
+
   // The streamed reply lives outside React state: a chunk updates only the components that
   // subscribe to the part of it they show (StreamingReply, and the boolean selectors ChatWindow
   // asks for), not the hook body, the transcript loop and the composer. Chunks that land between
@@ -961,6 +979,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const activeLeafIdRef = useRef<string | null>(null);
   const historyCursorRef = useRef<string | null>(null);
   const hasEarlierMessagesRef = useRef(false);
+  const historyAfterCursorRef = useRef<string | null>(null);
+  const newerBoundaryEntryIdRef = useRef<string | null>(null);
+  const hasLaterMessagesRef = useRef(false);
+  const historyBranchTokenRef = useRef<string | null>(null);
 
   sessionPropIdRef.current = session?.id ?? null;
   dataRef.current = data;
@@ -970,6 +992,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   activeLeafIdRef.current = activeLeafId;
   historyCursorRef.current = historyCursor;
   hasEarlierMessagesRef.current = hasEarlierMessages;
+  historyAfterCursorRef.current = historyAfterCursor;
+  newerBoundaryEntryIdRef.current = historyRows.newerBoundaryEntryId ?? null;
+  hasLaterMessagesRef.current = hasLaterMessages;
+  historyBranchTokenRef.current = historyRows.branchToken ?? null;
 
   /**
    * The history pair as the view cache and the freshness check store it, written together and
@@ -982,10 +1008,23 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
    * the cached window on an unchanged revision, so it never repairs the pair: the dead row
    * reappears on every visit. `canRenderOlderSentinel` is the read side of the same rule.
    */
-  const cachedHistoryFlags = useCallback(() => ({
-    oldestEntryId: historyCursorRef.current,
-    hasMore: hasEarlierMessagesRef.current && Boolean(historyCursorRef.current),
-  }), []);
+  const cachedHistoryFlags = useCallback((branchToken = historyBranchTokenRef.current ?? activeLeafIdRef.current ?? "empty") => {
+    const firstRetainedEntryId = oldestRetainedEntryId(entryIdsRef.current);
+    const lastRetainedEntryId = newestRetainedEntryId(entryIdsRef.current);
+    const newestEntryId = historyAfterCursorRef.current ?? lastRetainedEntryId;
+    return {
+      oldestEntryId: historyCursorRef.current,
+      hasMore: hasEarlierMessagesRef.current && Boolean(historyCursorRef.current),
+      firstRetainedEntryId,
+      newestEntryId,
+      lastRetainedEntryId,
+      hasLater: hasLaterMessagesRef.current && Boolean(newestEntryId),
+      newerBoundaryEntryId: hasLaterMessagesRef.current
+        ? newerBoundaryEntryIdRef.current ?? lastRetainedEntryId
+        : null,
+      branchToken,
+    };
+  }, []);
 
   /**
    * `entryIds` is parallel to `messages` (SessionContext). Two paths break the
@@ -1000,6 +1039,20 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
    * A slot with no known id is the empty string: the row has no entry to fetch
    * deferred content from, so its card shows what the message carries inline.
    */
+  // Keep the forward cursor attached to the newest addressed row. Live streaming can
+  // append rows while the reader is paging older history; a stale after-cursor would replay
+  // those rows when the reader later moves forward.
+  useEffect(() => {
+    // When the newer edge was trimmed, its cursor is a stable boundary into the missing gap.
+    // Live appends belong after that gap; advancing this cursor to the live tail would make the
+    // intervening transcript entries permanently unreachable.
+    if (hasLaterMessagesRef.current) return;
+    const newest = newestRetainedEntryId(entryIds);
+    if (newest && newest !== historyAfterCursorRef.current) {
+      dispatchHistoryRows({ type: "page", direction: "newer", messages: [], entryIds: [], newerCursor: newest });
+    }
+  }, [entryIds]);
+
   useEffect(() => {
     const queue = pendingEntryIdsRef.current;
     const deficit = messages.length - entryIds.length;
@@ -1012,16 +1065,16 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     }
     queue.length = 0;
     setEntryIds((prev) => (prev.length > messages.length ? prev.slice(0, messages.length) : prev));
-  }, [messages, entryIds]);
+  }, [messages, entryIds, setEntryIds]);
 
   /** Payload estimates by message object, so a window of 600 stable rows is 600 lookups. */
   const estimatePayloadBytes = useRef(createPayloadEstimator());
+  const historyWindowDirectionRef = useRef<"older" | "newer">("newer");
 
   /**
-   * Phase 6: the loaded window slides. Past the cap, the rows that fall off the
-   * head leave React state (and their DOM, their highlighted code, their expanded
-   * cards), and the history cursor moves to the row the window now starts on, so
-   * "load earlier" fetches them back on demand.
+   * Phase 6: the loaded window slides in both directions. Older paging evicts from
+   * the newer edge; newer/live paging evicts from the older edge. The matching boundary
+   * cursor moves with the retained window so either side can be fetched again on demand.
    *
    * The cap follows the window the page renders (plus slack), so a page never
    * evicts a row it is showing; rows named by the page (the anchor the viewport
@@ -1039,6 +1092,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
    */
   useEffect(() => {
     const visibleCount = loadedWindow?.visibleCount() ?? VISIBLE_PAGE_SIZE;
+    const direction = historyWindowDirectionRef.current;
     const keep = loadedWindow?.keepEntryIds?.();
     // The page has rows pinned: an anchor the viewport is re-attaching to, a search target
     // being scrolled to. That is the moment a navigation is in flight, and a navigation
@@ -1048,6 +1102,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     let nextMessages = messages;
     let nextEntryIds = entryIds;
     let evicted = 0;
+    let stillOverBudget = false;
     // The cursor the window lands on, collected with the eviction and written with the "older
     // exists" claim below. The two are one fact: `entryIds[0]` is the empty string for the slots
     // the live-append path pads, and a sentinel that promises a page with no watermark to ask
@@ -1062,46 +1117,93 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     // than the window (measured: 300-411 rows a page against a 600-row cap).
     let nextCursor: string | null = null;
     if (messages.length > loadedWindowCap(visibleCount)) {
-      const trimmed = trimLoadedWindow(messages, entryIds, { visibleCount, keepEntryIds: keepIds });
+      const trimmed = trimLoadedWindow(messages, entryIds, { visibleCount, keepEntryIds: keepIds, direction });
       if (trimmed.evicted > 0) {
         evicted += trimmed.evicted;
         nextMessages = trimmed.messages;
         nextEntryIds = trimmed.entryIds;
-        const retained = oldestRetainedEntryId(trimmed.entryIds);
-        if (retained) {
-          nextCursor = retained;
-        }
+        const retained = direction === "newer" ? oldestRetainedEntryId(trimmed.entryIds) : newestRetainedEntryId(trimmed.entryIds);
+        if (retained) nextCursor = retained;
       }
     }
+    let byteBudgetExceeded = false;
     if (nextMessages.length > 0) {
       const byBytes = trimLoadedWindowByBytes(nextMessages, nextEntryIds, estimatePayloadBytes.current, {
         visibleCount,
         bytes: loadedWindowByteCap(navigated),
         keepEntryIds: keepIds,
+        direction,
       });
+      byteBudgetExceeded = byBytes.over;
       if (byBytes.evicted > 0) {
         evicted += byBytes.evicted;
         nextMessages = byBytes.messages;
         nextEntryIds = byBytes.entryIds;
-        const retained = oldestRetainedEntryId(byBytes.entryIds);
-        if (retained) {
-          nextCursor = retained;
-        }
+        const retained = direction === "newer" ? oldestRetainedEntryId(byBytes.entryIds) : newestRetainedEntryId(byBytes.entryIds);
+        if (retained) nextCursor = retained;
       }
     }
-    if (evicted === 0) return;
-    // Publish the cursor once, after both count- and byte-based trimming have
-    // finished. It must describe the final retained window, never an intermediate one.
-    if (nextCursor) setHistoryCursor(nextCursor);
-    setMessages(nextMessages);
-    setEntryIds(nextEntryIds);
+    stillOverBudget = nextMessages.length > loadedWindowCap(visibleCount) || byteBudgetExceeded;
+    if (evicted === 0) {
+      if (!stillOverBudget) {
+        historyWindowDirectionRef.current = "newer";
+        return;
+      }
+      // A protected viewport/search row can temporarily prevent eviction. Re-check after
+      // the scroll-anchor window expires; otherwise the retained window could stay over
+      // budget forever because clearing a ref does not itself trigger a React render.
+      if (keepIds.length > 0) {
+        const timer = setTimeout(() => setRetentionRetryTick((tick) => tick + 1), 1_600);
+        return () => clearTimeout(timer);
+      }
+      return;
+    }
+    // Publish the final retained rows and the matching cursor edge in one reducer transition,
+    // after both count- and byte-based trimming have finished. Never expose an intermediate edge.
+    const retainedOlderCursor: string | null = direction === "newer"
+      ? nextCursor ?? historyCursorRef.current
+      : historyCursorRef.current;
+    const retainedNewerCursor: string | null = direction === "older"
+      ? nextCursor ?? historyAfterCursorRef.current
+      : historyAfterCursorRef.current;
+    const retainedHasOlder = direction === "newer" ? Boolean(retainedOlderCursor) : hasEarlierMessagesRef.current;
+    const retainedHasNewer = direction === "older" ? (nextCursor ? true : hasLaterMessagesRef.current) : hasLaterMessagesRef.current;
+    if (direction === "older") {
+      newerBoundaryEntryIdRef.current = retainedHasNewer ? retainedNewerCursor : null;
+    }
+    dispatchHistoryRows({
+      type: "page",
+      direction: "replace",
+      messages: nextMessages,
+      entryIds: nextEntryIds,
+      ...(direction === "newer" ? { olderCursor: retainedOlderCursor, hasOlder: retainedHasOlder } : {}),
+      ...(direction === "older" ? { newerCursor: retainedNewerCursor, hasNewer: retainedHasNewer } : {}),
+      newerBoundaryEntryId: retainedHasNewer
+        ? direction === "older" ? retainedNewerCursor : newerBoundaryEntryIdRef.current
+        : null,
+    });
+    // Keep the data snapshot and the rendered row reducer in the same bounded address space.
+    // Otherwise each page would remain retained in data.context after the visible window
+    // evicted it, silently defeating the memory cap and leaving stale cursors for consumers.
+    setData((previous) => previous ? {
+      ...previous,
+      context: {
+        ...previous.context,
+        messages: nextMessages,
+        entryIds: nextEntryIds,
+        oldestEntryId: direction === "newer" ? retainedOlderCursor : previous.context.oldestEntryId,
+        hasMore: direction === "newer" ? retainedHasOlder : previous.context.hasMore,
+        newestEntryId: direction === "older" ? retainedNewerCursor : previous.context.newestEntryId,
+        hasLater: direction === "older" ? retainedHasNewer : previous.context.hasLater,
+      },
+    } : previous);
     // Older history still exists: the sentinel stays, and it fetches from the
     // cursor the window left behind. The claim is only made when there is a cursor
     // to fetch from — this line is the only writer in the app that can put
     // "older exists" back after the server answered `hasMore: false` (the real end
     // of the branch), and it used to make that claim with no cursor at all.
-    setHasEarlierMessages(Boolean(nextCursor ?? historyCursorRef.current));
-  }, [messages, entryIds, loadedWindow]);
+    historyWindowDirectionRef.current = stillOverBudget ? direction : "newer";
+  }, [messages, entryIds, loadedWindow, retentionRetryTick, setData]);
 
   if (!eventConnectionRef.current) {
     eventConnectionRef.current = new AgentEventConnection({
@@ -1236,15 +1338,18 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     loadingOwnerRef.current = null;
     setError(null);
     setActiveLeafId(null);
-    setMessages([]);
+    activeLeafIdRef.current = null;
+    historyBranchTokenRef.current = null;
+    dispatchHistoryRows({
+      type: "page", direction: "replace", messages: [], entryIds: [],
+      olderCursor: null, hasOlder: false, newerCursor: null, hasNewer: false, branchToken: null,
+    });
     setActiveToolResults(new Map());
-    setEntryIds([]);
     resetLiveEntryIds();
     // The rows are gone with the identity, so their owner is gone too: an owner kept
     // from the last conversation would outlive the rows it described.
     setHistorySessionId(isNew ? null : existingSessionId ?? null);
-    setHistoryCursor(null);
-    setHasEarlierMessages(false);
+    historyWindowDirectionRef.current = "newer";
     pendingStreamingResetRef.current = true;
     setAgentRunning(false);
     setBashRunning(false);
@@ -1421,6 +1526,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     const inflight = options?.force ? undefined : loadFlightsRef.current.get(flightKey);
     if (inflight) return await inflight;
     const loadTicket = sessionLoadSequenceRef.current.take();
+    // Capture the active leaf before the read. A live append may advance it while this request
+    // is in flight, making the response a lagging snapshot rather than a branch switch.
+    const branchTokenAtLoadStart = historyBranchTokenRef.current;
     // The ticket this read answers by. A rebranch read claims a fresh one on return (below),
     // because a background read that started after the reader moved the leaf must not refuse
     // the navigate's window by ticket age.
@@ -1451,13 +1559,15 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         if (showLoading) {
           setData(null);
           setActiveLeafId(null);
-          setMessages([]);
-          setEntryIds([]);
+          activeLeafIdRef.current = null;
+          dispatchHistoryRows({
+            type: "page", direction: "replace", messages: [], entryIds: [],
+            olderCursor: null, hasOlder: false, newerCursor: null, hasNewer: false, branchToken: null,
+          });
           resetLiveEntryIds();
           setTaskPlanSeed(null);
           setHistorySessionId(sid);
-          setHistoryCursor(null);
-          setHasEarlierMessages(false);
+          historyWindowDirectionRef.current = "newer";
           setError(null);
         }
         deleteSessionViewSnapshot(sid);
@@ -1489,6 +1599,54 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         applyTicket = sessionLoadSequenceRef.current.take();
       }
       if (!isCurrent()) return null;
+      if (options?.rebranch) {
+        // The navigate command moved the server's branch before this read began. Invalidate
+        // pages and replacement reads from the abandoned leaf before publishing the new window.
+        contextPageIdRef.current += 1;
+        contextLoadIdRef.current += 1;
+      }
+      // Pin the exact server-resolved branch identity before any cache decision or snapshot write.
+      // A branch change invalidates revision and live-tail keeps, but the new page can still prove
+      // a shared trunk: when its first row is inside the loaded window, only the prefix before
+      // that row is retained and the abandoned tail is replaced.
+      const nextBranchToken = d.context.branchToken ?? d.leafId ?? "empty";
+      const readLaggedBehindLiveAppend = !options?.rebranch && isLaggingLiveBranchRead({
+        requestBranchToken: branchTokenAtLoadStart,
+        currentBranchToken: historyBranchTokenRef.current,
+        responseBranchToken: nextBranchToken,
+        loadedIds: pendingEntryIdsRef.current.length > 0
+          ? [...entryIdsRef.current, ...pendingEntryIdsRef.current]
+          : entryIdsRef.current,
+        freshIds: d.context.entryIds ?? [],
+        hasLaterMessages: hasLaterMessagesRef.current,
+      });
+      const branchChanged = messagesRef.current.length > 0
+        && historyBranchTokenRef.current !== nextBranchToken
+        && !readLaggedBehindLiveAppend;
+      // A non-navigation refresh can discover that another client moved the active leaf. Retire
+      // in-flight reads for that branch change. If this read started on the leaf it returned and
+      // a live append advanced the leaf while it was in flight, preserve the newer live tail.
+      if (branchChanged && !options?.rebranch) {
+        contextPageIdRef.current += 1;
+        contextLoadIdRef.current += 1;
+      }
+      const effectiveBranchToken = readLaggedBehindLiveAppend
+        ? historyBranchTokenRef.current ?? nextBranchToken
+        : nextBranchToken;
+      historyBranchTokenRef.current = effectiveBranchToken;
+      // Advance the branch identity independently of the row-pair replacement. The live stream
+      // can leave entryIds temporarily shorter than messages while its alignment queue drains;
+      // the page reducer correctly rejects a malformed pair, but that must not strand its branch
+      // token on the previous leaf.
+      dispatchHistoryRows({ type: "advance-branch", branchToken: effectiveBranchToken });
+      dispatchHistoryRows({
+        type: "page", direction: "replace",
+        messages: messagesRef.current, entryIds: entryIdsRef.current,
+        olderCursor: historyCursorRef.current, hasOlder: hasEarlierMessagesRef.current,
+        newerCursor: historyAfterCursorRef.current, hasNewer: hasLaterMessagesRef.current,
+        newerBoundaryEntryId: hasLaterMessagesRef.current ? newerBoundaryEntryIdRef.current : null,
+        branchToken: effectiveBranchToken,
+      });
       // Freshness check: when the disk snapshot is unchanged (same opaque
       // revision), keep any history the user already paged in instead of
       // collapsing back to the fresh 50-entry window. The state hooks then
@@ -1501,43 +1659,93 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // live-tail keep's own doc says a leaf jump must not go through that rule. Applying the
       // keeps here is the report "Edit from here, and the chat keeps showing the old reply" —
       // only a session switch away and back cleared it, because the switch re-read the leaf.
-      const revisionUnchanged = !options?.rebranch && Boolean(
+      const revisionUnchanged = !options?.rebranch && !branchChanged && Boolean(
         d.snapshotRevision
         && cached?.revision === d.snapshotRevision
         // A cached window of zero rows is never "unchanged": keeping it is keeping the blank
         // conversation area. Fall through to the fresh window, which repairs the cache too.
         && cached.messages.length > 0
-        && cached.entryIds.length >= (d.context.entryIds ?? []).length,
+        && cached.entryIds.length >= (d.context.entryIds ?? []).length
+        && cached.leafId === d.leafId
+        && (!cached.branchToken || cached.branchToken === (d.context.branchToken ?? d.leafId ?? "empty")),
       );
       // The page can be ahead of this read: a steered prompt claimed from the tray is on screen
       // before the file carries it, and the stream's delivered copy names an entry the read's
       // snapshot never saw. The tail swap and the wholesale replace below both cut to the
       // snapshot's tail — which is how a steer "disappears until I reload". A read that is
       // behind the live tail keeps the live rows (its leaf/stats/plan meta still apply).
-      const keepLiveTail = !options?.rebranch && liveTailAheadOfRead(entryIdsRef.current, d.context.entryIds ?? []);
+      const keepLiveTail = !options?.rebranch && !branchChanged && (
+        readLaggedBehindLiveAppend
+        || liveTailAheadOfRead(
+          pendingEntryIdsRef.current.length > 0
+            ? [...entryIdsRef.current, ...pendingEntryIdsRef.current]
+            : entryIdsRef.current,
+          d.context.entryIds ?? [],
+          hasLaterMessagesRef.current,
+        )
+      );
       const keepLiveWindow = revisionUnchanged || keepLiveTail;
-      const persistedMessages = keepLiveWindow ? messagesRef.current : d.context.messages;
-      setData(keepLiveWindow
+      // A fresh tail can replace the abandoned branch while retaining a proven shared prefix.
+      // Compute the merged row pair and its cursor metadata once so the reducer, SessionData
+      // mirror, and view cache all publish the exact same bounded window.
+      const windowMerge = planLoadedWindowMerge(entryIdsRef.current, d.context.entryIds ?? []);
+      const mergedWindowMessages = windowMerge
+        ? [...messagesRef.current.slice(0, windowMerge.keepPrefix), ...d.context.messages]
+        : null;
+      const mergedWindowEntryIds = windowMerge
+        ? [...entryIdsRef.current.slice(0, windowMerge.keepPrefix), ...(d.context.entryIds ?? [])]
+        : null;
+      const mergedWindowFlags = windowMerge && mergedWindowEntryIds
+        ? {
+            oldestEntryId: historyCursorRef.current,
+            hasMore: hasEarlierMessagesRef.current && Boolean(historyCursorRef.current),
+            firstRetainedEntryId: oldestRetainedEntryId(mergedWindowEntryIds),
+            newestEntryId: d.context.newestEntryId ?? newestRetainedEntryId(mergedWindowEntryIds),
+            lastRetainedEntryId: newestRetainedEntryId(mergedWindowEntryIds),
+            hasLater: d.context.hasLater === true,
+            newerBoundaryEntryId: d.context.hasLater ? newestRetainedEntryId(mergedWindowEntryIds) : null,
+            branchToken: nextBranchToken,
+          }
+        : null;
+      const persistedMessages = keepLiveWindow
+        ? messagesRef.current
+        : mergedWindowMessages ?? d.context.messages;
+      const persistedEntryIds = keepLiveWindow
+        ? entryIdsRef.current
+        : mergedWindowEntryIds ?? (d.context.entryIds ?? []);
+      const persistedHistoryFlags = keepLiveWindow
+        ? cachedHistoryFlags(effectiveBranchToken)
+        : mergedWindowFlags ?? {
+            oldestEntryId: d.context.oldestEntryId,
+            hasMore: d.context.hasMore,
+            firstRetainedEntryId: oldestRetainedEntryId(d.context.entryIds ?? []),
+            newestEntryId: d.context.newestEntryId ?? newestRetainedEntryId(d.context.entryIds ?? []),
+            lastRetainedEntryId: newestRetainedEntryId(d.context.entryIds ?? []),
+            hasLater: d.context.hasLater === true,
+            newerBoundaryEntryId: d.context.hasLater ? newestRetainedEntryId(d.context.entryIds ?? []) : null,
+            branchToken: nextBranchToken,
+          };
+      setData(keepLiveWindow || windowMerge
         ? {
             ...d,
+            ...(keepLiveTail ? { leafId: effectiveBranchToken === "empty" ? null : effectiveBranchToken } : {}),
             context: {
               ...d.context,
-              messages: messagesRef.current,
-              entryIds: entryIdsRef.current,
-              ...cachedHistoryFlags(),
+              messages: persistedMessages,
+              entryIds: persistedEntryIds,
+              ...persistedHistoryFlags,
+              branchToken: effectiveBranchToken,
             },
           }
         : d);
-      setActiveLeafId(d.leafId);
-      // The window on screen — the kept one or the fresh one — is this session's, so
+      const resolvedLeafId = keepLiveTail && effectiveBranchToken !== "empty"
+        ? effectiveBranchToken
+        : d.leafId;
+      setActiveLeafId(resolvedLeafId);
+      activeLeafIdRef.current = resolvedLeafId;
+      // The window on screen — the kept one, merged one, or fresh one — is this session's, so
       // this session is what its rows read deferred content from.
       setHistorySessionId(sid);
-      // A running session lands a fresh tail window at every background settle (the agent's end,
-      // a reconnect's resnapshot, the reconciliation net). When that window's floor sits inside
-      // the loaded window, the head is older history the reader scrolled in, and the wholesale
-      // replace below erases it on every run end — the reader's scroll-up restarts from the tail
-      // forever ("scrolling up many times loads nothing" on a session that keeps working).
-      const windowMerge = planLoadedWindowMerge(entryIdsRef.current, d.context.entryIds ?? []);
       if (revisionUnchanged) {
         // Refresh the cached snapshot with the newest leaf/tree/stats while
         // preserving the wider loaded window.
@@ -1547,7 +1755,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           messages: messagesRef.current,
           entryIds: entryIdsRef.current,
           leafId: d.leafId,
-          ...cachedHistoryFlags(),
+          ...cachedHistoryFlags(effectiveBranchToken),
           summaryTree: d.tree,
           thinkingLevel: d.context.thinkingLevel,
           model: d.context.model,
@@ -1561,14 +1769,23 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         // live entry-ids queue is untouched — the rows the page earned keep their slots. The
         // next whole-file read (the run's `agent_end`) lands the file's truth behind them.
       } else if (windowMerge) {
-        // Keep the head the reader paid pages for; swap the tail for the file's fresh window.
-        setMessages([...messagesRef.current.slice(0, windowMerge.keepPrefix), ...persistedMessages]);
-        setEntryIds([...entryIdsRef.current.slice(0, windowMerge.keepPrefix), ...(d.context.entryIds ?? [])]);
-        // The reader's pair survives the merge: the cursor row lives in the kept head, so the
-        // "Load earlier messages" row keeps its watermark and its promise. The live entry ids
-        // queue is left alone on purpose - the head rows keep their slots, and the swapped tail
-        // carries the same entry ids the stream named for them.
-      } else if (d.context.messages.length === 0 && messagesRef.current.length > 0) {
+        // Keep only the shared head before the fresh floor and replace the abandoned tail.
+        // Rows and both cursor edges move together, so the reducer, context mirror and cache
+        // cannot disagree about which entries are currently retained.
+        dispatchHistoryRows({
+          type: "page",
+          direction: "replace",
+          messages: persistedMessages,
+          entryIds: persistedEntryIds,
+          olderCursor: persistedHistoryFlags.oldestEntryId,
+          hasOlder: persistedHistoryFlags.hasMore,
+          newerCursor: persistedHistoryFlags.newestEntryId,
+          hasNewer: persistedHistoryFlags.hasLater,
+          newerBoundaryEntryId: persistedHistoryFlags.newerBoundaryEntryId ?? null,
+          branchToken: nextBranchToken,
+        });
+        if (branchChanged) resetLiveEntryIds();
+      } else if (d.context.messages.length === 0 && messagesRef.current.length > 0 && !branchChanged) {
         // A whole-file read that carries **no rows** is not the file's word about a session that
         // has them — measured: the runtime's context view answered a live 1,200-entry session
         // with `{ messages: [], oldestEntryId: null, hasMore: false }` because the route's
@@ -1585,18 +1802,29 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         // its background-task notice never left until a session switch. Apply the empty window;
         // the composer's re-queued prompt lands as the first live row of the new branch.
         if (options?.rebranch) {
-          setMessages([]);
-          setEntryIds([]);
+          dispatchHistoryRows({
+            type: "page", direction: "replace", messages: [], entryIds: [],
+            olderCursor: d.context.oldestEntryId ?? d.leafId ?? null,
+            hasOlder: Boolean(d.context.hasMore),
+            newerCursor: d.context.newestEntryId ?? newestRetainedEntryId(d.context.entryIds ?? []),
+            hasNewer: d.context.hasLater === true,
+            branchToken: d.context.branchToken ?? d.leafId ?? "empty",
+          });
           resetLiveEntryIds();
-          setHistoryCursor(d.context.oldestEntryId ?? d.leafId ?? null);
-          setHasEarlierMessages(Boolean(d.context.hasMore));
         }
       } else {
-        setMessages(persistedMessages);
-        setEntryIds(d.context.entryIds ?? []);
+        dispatchHistoryRows({
+          type: "page", direction: "replace", messages: persistedMessages, entryIds: d.context.entryIds ?? [],
+          olderCursor: d.context.oldestEntryId,
+          hasOlder: d.context.hasMore,
+          newerCursor: d.context.newestEntryId ?? newestRetainedEntryId(d.context.entryIds ?? []),
+          hasNewer: d.context.hasLater === true,
+          newerBoundaryEntryId: d.context.hasLater
+            ? newestRetainedEntryId(d.context.entryIds ?? [])
+            : null,
+          branchToken: d.context.branchToken ?? d.leafId ?? "empty",
+        });
         resetLiveEntryIds();
-        setHistoryCursor(d.context.oldestEntryId);
-        setHasEarlierMessages(d.context.hasMore);
       }
       // Tool-preset state is independent of the view cache: it must be applied
       // on every read, cached window or not (#700).
@@ -1619,34 +1847,23 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // overwritten by the file's, and a live session simply answers without this field.
       if (d.contextUsage) setContextUsage(d.contextUsage);
       if (d.treeFormat === "summary" && d.snapshotRevision) {
-        // A snapshot must describe the window it stores. When this read kept the
-        // reader's window (an unchanged revision, or a live tail the file has not
-        // reached yet), `persistedMessages` is that wider window, but `d.context`
-        // is only the fresh tail: storing the tail's entry ids and history pair
-        // beside the wide window restored a conversation whose cursor named a row
-        // already loaded. The next scroll-up fetched the page above that row and
-        // prepended rows the window already held, growing the rendered window on
-        // duplicates until it hit the cap and the sentinel vanished with older
-        // history still unfetched — "scroll up many times, nothing loads", fixed
-        // only by a reload, which drops the in-memory snapshot. Keep the window
-        // and the pair together, as the freshness branch above already does.
-        const keptWindow = keepLiveWindow;
+        // A snapshot must describe the exact retained window. A freshness keep or a
+        // shared-prefix merge can contain more rows than the fresh server tail, so the
+        // persisted row pair and cursor pair below must travel together.
         setSessionViewSnapshot({
           sessionId: sid,
           revision: d.snapshotRevision,
-          messages: keptWindow ? messagesRef.current : d.context.messages,
-          entryIds: keptWindow ? entryIdsRef.current : (d.context.entryIds ?? []),
+          messages: persistedMessages,
+          entryIds: persistedEntryIds,
           leafId: d.leafId,
-          ...(keptWindow
-            ? cachedHistoryFlags()
-            : { oldestEntryId: d.context.oldestEntryId, hasMore: d.context.hasMore }),
+          ...persistedHistoryFlags,
           summaryTree: d.tree,
           thinkingLevel: d.context.thinkingLevel,
           model: d.context.model,
           stats: d.stats,
           totalActiveMs: d.totalActiveMs,
           taskPlan: d.taskPlan ?? null,
-          loadedEntryIds: keptWindow ? entryIdsRef.current : (d.context.entryIds ?? []),
+          loadedEntryIds: persistedEntryIds,
         });
       }
       if (d.wrapperRebuilt) {
@@ -1741,20 +1958,22 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     loadFlightsRef.current.delete(`force:${sid}`);
   };
 
-  const loadContext = useCallback(async (sid: string, leafId: string | null, before?: string | null, options?: { tail?: number; signal?: AbortSignal; onLanded?: (rows: number, pageBytes: number) => void }) => {
+  const loadContext = useCallback(async (sid: string, leafId: string | null, before?: string | null, options?: { tail?: number; signal?: AbortSignal; after?: string | null; onLanded?: (rows: number, pageBytes: number) => void }) => {
     // Two staleness counters, because these are two unrelated reads wearing one name.
     //
     // A page (`before` set) *prepends* older rows; a read without it *replaces* the window (a
     // leaf switch, a view refresh). They shared one counter, so an unrelated replacement read
     // made an in-flight page stale and threw its rows away — and a discarded page changes no
     // state, so the row that asked for it never re-armed: the reader's scroll-up met silence.
-    const isPage = Boolean(before);
+    const after = options?.after ?? null;
+    const isPage = Boolean(before || after);
     const requestId = isPage ? ++contextPageIdRef.current : ++contextLoadIdRef.current;
     const sessionGeneration = sessionGenerationRef.current;
     const isCurrent = () => (
       sessionIdRef.current === sid
       && sessionGenerationRef.current === sessionGeneration
       && (isPage ? contextPageIdRef.current : contextLoadIdRef.current) === requestId
+      && (!isPage || activeLeafIdRef.current === leafId)
       && !options?.signal?.aborted
     );
     try {
@@ -1763,6 +1982,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // Page upward: ask the server for the `tail` ancestors preceding `before`,
       // then prepend them. Omitting `before` fetches the most-recent `tail`.
       if (before) params.set("before", before);
+      if (after) params.set("after", after);
       if (options?.tail) params.set("tail", String(options.tail));
       const url = `/api/sessions/${encodeURIComponent(sid)}/context?${params}`;
       // Bounded, headers *and* body, like every read that drives a visible loading state.
@@ -1781,13 +2001,54 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         shouldRetry: isCurrent,
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const d = await readJsonWithDeadline<{ context: SessionData["context"] }>(res, PANEL_READ_TIMEOUT_MS) as { context: SessionData["context"] };
+      const d = await readJsonWithDeadline<{
+        context: SessionData["context"];
+        page: { sessionId: string; leafId: string | null; before: string | null; after: string | null; cursor: string | null; nextCursor: string | null; hasMore: boolean; hasLater: boolean; cursorFound: boolean; branchToken: string };
+      }>(res, PANEL_READ_TIMEOUT_MS, { signal: options?.signal });
+      // The response cursor and branch identity are authoritative. Refuse a page that belongs
+      // to another session/leaf or whose metadata disagrees with the actual context.
+      if (
+        d.page?.sessionId !== sid
+        || d.page.before !== (before ?? null)
+        || d.page.after !== (after ?? null)
+        || (leafId !== null && d.page.leafId !== leafId)
+        || d.page.cursor !== (d.context.oldestEntryId ?? null)
+        || d.page.nextCursor !== (d.context.newestEntryId ?? null)
+        || d.page.hasMore !== (d.context.hasMore === true)
+        || d.page.hasLater !== (d.context.hasLater === true)
+        || (d.page.cursorFound !== true)
+        || d.context.messages.length !== (d.context.entryIds?.length ?? 0)
+        || (d.context.hasMore && !d.context.oldestEntryId)
+        || (d.context.hasLater && !d.context.newestEntryId)
+        || (typeof before === "string" && d.context.oldestEntryId === before)
+        || (typeof after === "string" && d.context.newestEntryId === after && (d.context.hasLater || d.context.messages.length > 0))
+        || !d.page.branchToken
+        || d.page.branchToken !== d.context.branchToken
+        || d.page.branchToken !== (d.page.leafId ?? "empty")
+        || (isPage && historyBranchTokenRef.current !== null && d.page.branchToken !== historyBranchTokenRef.current)
+      ) {
+        throw new Error("The session history response did not match the requested page.");
+      }
       if (!sessionHookMountedRef.current) return false;
-      if (!isCurrent()) return false;
+      if (!isCurrent()) {
+        if (isPage) historyWindowDirectionRef.current = "newer";
+        return false;
+      }
+      // The server resolves a null leaf to the active branch. Keep its opaque branch token
+      // independently of the UI leaf selector (null means "follow the active leaf"). A changed
+      // token means this is a different branch snapshot, so an empty answer must not preserve rows
+      // from the branch the reader has just left.
+      const branchChanged = !isPage
+        && messagesRef.current.length > 0
+        && d.page.branchToken !== historyBranchTokenRef.current;
+      if (!isPage) historyBranchTokenRef.current = d.page.branchToken;
       // A "before" request prepends history; it is not a new tail message.
       // Keep the message-length layout effect from pulling the reader back to
       // the bottom before the browser delivers its pending scroll event.
       if (before) isNearBottomRef.current = false;
+      else if (after) isNearBottomRef.current = true;
+      if (before) historyWindowDirectionRef.current = "older";
+      else if (after) historyWindowDirectionRef.current = "newer";
       // A replacement read (no `before`) that carries **no rows** is not the file's word about a
       // session that has them, and it must not be written as if it were. Measured: the runtime's
       // context view answered a live 1,200-entry session with
@@ -1799,66 +2060,204 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // and the older-exists claim keep what the reader had, and the settle is answered as no
       // progress (`false`), which is what re-arms the reader's next ask (a settle is an arm,
       // `olderSettleSeq` in components/ChatWindow.tsx).
-      if (!before && d.context.messages.length === 0 && messagesRef.current.length > 0) {
+      if (!before && !after && d.context.messages.length === 0 && messagesRef.current.length > 0 && !branchChanged) {
         return false;
       }
+
+      // A live stream can append an entry while a forward page is in flight. Drop rows
+      // already present in the retained window before merging so the same entry cannot be
+      // rendered twice when the page response crosses the stream update.
+      const pageContext: SessionData["context"] = isPage
+        ? {
+          ...d.context,
+          ...deduplicateHistoryPageRows(
+            d.context.messages,
+            d.context.entryIds ?? [],
+            pendingEntryIdsRef.current.length > 0
+              ? [...entryIdsRef.current, ...pendingEntryIdsRef.current]
+              : entryIdsRef.current,
+          ),
+        }
+        : d.context;
+      if (isPage && pageContext.messages.length === 0) {
+        // A bounded page can consist entirely of hidden tool/meta entries. Its visible row
+        // arrays are empty, but the raw branch cursor still moved. Advance that cursor so the
+        // next request walks past the hidden span instead of asking the same page forever.
+        historyWindowDirectionRef.current = "newer";
+        if (before) {
+          const nextCursor = d.context.oldestEntryId ?? null;
+          if (d.context.hasMore) {
+            if (!nextCursor || nextCursor === before) {
+              throw new Error("The older history page did not advance its cursor.");
+            }
+            dispatchHistoryRows({
+              type: "page", direction: "older", messages: [], entryIds: [],
+              olderCursor: nextCursor, hasOlder: true, branchToken: d.page.branchToken,
+            });
+            setData((previous) => previous ? {
+              ...previous,
+              context: { ...previous.context, oldestEntryId: nextCursor, hasMore: true },
+            } : previous);
+            return pageContext;
+          }
+          dispatchHistoryRows({
+            type: "page", direction: "older", messages: [], entryIds: [],
+            olderCursor: null, hasOlder: false, branchToken: d.page.branchToken,
+          });
+          setData((previous) => previous ? {
+            ...previous,
+            context: { ...previous.context, oldestEntryId: null, hasMore: false },
+          } : previous);
+          return false;
+        }
+        if (after) {
+          const nextCursor = d.context.newestEntryId ?? null;
+          if (d.context.hasLater && nextCursor && nextCursor !== after) {
+            // A deduplicated page may be empty because its visible rows already arrived on the
+            // live stream. Those raw IDs still advance the visible boundary; a hidden-only page
+            // has no IDs and therefore keeps the previous boundary.
+            const nextBoundary = newestRetainedEntryId(d.context.entryIds ?? [])
+              ?? newerBoundaryEntryIdRef.current;
+            newerBoundaryEntryIdRef.current = nextBoundary;
+            dispatchHistoryRows({
+              type: "page", direction: "newer", messages: [], entryIds: [],
+              newerCursor: nextCursor, hasNewer: true,
+              newerBoundaryEntryId: nextBoundary,
+              branchToken: d.page.branchToken,
+            });
+            setData((previous) => previous ? {
+              ...previous,
+              context: { ...previous.context, newestEntryId: nextCursor, hasLater: true },
+            } : previous);
+            return pageContext;
+          }
+          if (!d.context.hasLater) {
+            newerBoundaryEntryIdRef.current = null;
+            const retainedForwardCursor = newestRetainedEntryId(entryIdsRef.current);
+            dispatchHistoryRows({
+              type: "page", direction: "newer", messages: [], entryIds: [],
+              newerCursor: retainedForwardCursor, hasNewer: false, branchToken: d.page.branchToken,
+            });
+            setData((previous) => previous ? {
+              ...previous,
+              context: { ...previous.context, newestEntryId: retainedForwardCursor, hasLater: false },
+            } : previous);
+            return false;
+          }
+          throw new Error("The forward history page did not advance its cursor.");
+        }
+        return false;
+      }
+
       // A page that answers no rows leaves the cursor where it was: it proved nothing about where
       // the window's floor is, and a null cursor under the "older exists" claim is the dead row
       // `canRenderOlderSentinel` refuses to draw (`lib/history-page-control.ts:228`). The
       // eviction effect republishes the cursor from the retained window; this write keeps the same
       // rule as the settle it reports.
-      setHistoryCursor(before && d.context.messages.length === 0
-        ? (historyCursorRef.current ?? d.context.oldestEntryId)
-        : d.context.oldestEntryId);
-      // The page's own bound on history (lib/chat-lazy-load.ts): the rendered window
-      // follows the loaded count, so a loaded row is a kept row, and rows past the cap
-      // are rows the reader reaches by search, not by scrolling forever. The sentinel
-      // disappears at the cap; a spinner that loads pages the window will not show is
-      // the alternative.
-      setHasEarlierMessages(before
-        ? hasEarlierAfterPrepend(messagesRef.current.length + d.context.messages.length, d.context.hasMore)
-        : d.context.hasMore);
+      // Commit the row pair and every cursor/availability field affected by this page in one
+      // reducer transition. The opposite edge is deliberately omitted so a directional page
+      // cannot overwrite the cursor for the other side of the retained window.
+      const previousNewerBoundaryEntryId = newerBoundaryEntryIdRef.current;
+      const nextNewerBoundaryEntryId = pageContext.hasLater
+        ? newestRetainedEntryId(d.context.entryIds ?? []) ?? previousNewerBoundaryEntryId
+        : null;
+      if (after) {
+        // Advance from the raw server page, not its deduplicated rows. Keep the previous boundary
+        // separately for insertion: a hidden raw cursor may not exist in the visible row array.
+        newerBoundaryEntryIdRef.current = nextNewerBoundaryEntryId;
+      }
+      const olderCursor = before
+        ? pageContext.oldestEntryId
+        : !after ? pageContext.oldestEntryId : undefined;
+      const hasOlder = before
+        ? hasEarlierAfterPrepend(messagesRef.current.length + pageContext.messages.length, pageContext.hasMore)
+        : !after ? pageContext.hasMore : undefined;
+      const newerCursor = after || !before
+        ? pageContext.newestEntryId ?? newestRetainedEntryId(pageContext.entryIds ?? [])
+        : undefined;
+      const hasNewer = after || !before ? pageContext.hasLater === true : undefined;
       setData((prev) => {
         if (!prev || prev.sessionId !== sid) return prev;
+        // The reducer performs the same branch check when React commits its action. Mirror it
+        // here too: otherwise a branch switch between response validation and this functional
+        // updater could reject the visible rows but still publish the stale page into SessionData.
+        if (isPage && (
+          pageContext.branchToken !== historyBranchTokenRef.current
+          || activeLeafIdRef.current !== leafId
+        )) return prev;
+        // Reconcile again against the SessionData mirror at commit time. A live append can land
+        // after the request's first dedupe (above) but before React applies this functional update;
+        // using the callback's current entry IDs keeps the cache/freshness mirror aligned with
+        // the reducer, which performs the same final dedupe against its own current state.
+        const committedPage = deduplicateHistoryPageRows(
+          pageContext.messages,
+          pageContext.entryIds ?? [],
+          prev.context.entryIds ?? [],
+        );
         const context = before ? {
           ...prev.context,
-          messages: [...d.context.messages, ...prev.context.messages],
-          entryIds: [...d.context.entryIds, ...prev.context.entryIds],
-          oldestEntryId: d.context.oldestEntryId,
-          hasMore: d.context.hasMore,
+          messages: [...committedPage.messages, ...prev.context.messages],
+          entryIds: [...committedPage.entryIds, ...(prev.context.entryIds ?? [])],
+          oldestEntryId: pageContext.oldestEntryId,
+          hasMore: pageContext.hasMore,
+        } : after ? {
+          ...prev.context,
+          ...insertNewerHistoryPageRows(
+            d.context.messages,
+            d.context.entryIds ?? [],
+            prev.context.messages,
+            prev.context.entryIds ?? [],
+            after,
+            previousNewerBoundaryEntryId,
+          ),
+          hasLater: pageContext.hasLater,
+          newestEntryId: pageContext.newestEntryId ?? newestRetainedEntryId(pageContext.entryIds ?? []),
+          branchToken: pageContext.branchToken,
         } : d.context;
         return { ...prev, context };
       });
-      if (before) {
-        // Older page: prepend so scroll position stays anchored.
-        setMessages((prev) => [...d.context.messages, ...prev]);
-        setEntryIds((prev) => [...d.context.entryIds, ...prev]);
-        // Told in the same batch as the prepend, and that is the whole point. The retention
-        // policy evicts from the head, and after a prepend the head is the page that just
-        // arrived; a caller that grows the rendered window in a later commit watches the trim,
-        // running on the prepend alone, drop the page it fetched (measured: pages of 300-411
-        // rows against a 600-row cap). The rows the reader scrolled up for have to be in the
-        // window that renders them. The payload travels with the count for the same reason: the
-        // byte budget's floor is the rendered window, so the caller decides how much of the page
-        // the window may take (`landedRowsToRender`).
-        if (d.context.messages.length > 0) {
-          const pageBytes = d.context.messages.reduce((sum, message) => sum + estimatePayloadBytes.current(message), 0);
-          options?.onLanded?.(d.context.messages.length, pageBytes);
-        }
-      } else {
-        setMessages(d.context.messages);
-        setEntryIds(d.context.entryIds ?? []);
-        resetLiveEntryIds();
+      dispatchHistoryRows({
+        type: "page",
+        direction: before ? "older" : after ? "newer" : "replace",
+        messages: pageContext.messages,
+        entryIds: pageContext.entryIds ?? [],
+        olderCursor,
+        hasOlder,
+        newerCursor,
+        hasNewer,
+        branchToken: d.page.branchToken,
+        ...(after ? {
+          afterEntryId: after,
+          newerBoundaryEntryId: nextNewerBoundaryEntryId,
+        } : {}),
+      });
+      // Direction-aware retention evicts from the opposite edge, keeping the rows the reader
+      // just requested. The payload travels with the count so the byte budget can decide how
+      // much of a large page is retained.
+      if (before && pageContext.messages.length > 0) {
+        const pageBytes = pageContext.messages.reduce((sum, message) => sum + estimatePayloadBytes.current(message), 0);
+        options?.onLanded?.(pageContext.messages.length, pageBytes);
       }
+      if (!before && !after) resetLiveEntryIds();
       // The page came from this session's file, and it joined this session's rows: the
       // window's owner is unchanged, and naming it here keeps that a fact rather than an
       // assumption (the same value is a React no-op).
       setHistorySessionId(sid);
-      return d.context;
+      return pageContext;
     } catch (e) {
-      if (isCurrent()) console.error("Failed to load context:", e);
+      if (isCurrent()) {
+        if (isPage) historyWindowDirectionRef.current = "newer";
+        console.error("Failed to load context:", e);
+      }
     }
   }, [resetLiveEntryIds]);
+
+  const loadNewerMessages = useCallback(async (options?: { tail?: number; signal?: AbortSignal; onLanded?: (rows: number, pageBytes: number) => void }) => {
+    const sid = sessionIdRef.current;
+    const cursor = historyAfterCursorRef.current ?? newestRetainedEntryId(entryIdsRef.current);
+    if (!sid || !cursor || !hasLaterMessagesRef.current) return false;
+    return loadContext(sid, activeLeafIdRef.current, null, { ...options, after: cursor });
+  }, [loadContext]);
 
   const loadTools = useCallback(async (sid: string) => {
     const requestId = ++toolsLoadIdRef.current;
@@ -2918,6 +3317,22 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         // by the alignment effect below, because a message can land before React
         // has rendered the message it belongs to.
         const liveEntryId = typeof event.entryId === "string" ? event.entryId : "";
+        // The branch token is the server's active leaf ID, not a stable branch root. Every
+        // persisted live message can advance that leaf while a page request is in flight.
+        // Keep the reducer/ref/cache identity current so a valid page from the advanced branch
+        // is accepted, while the reducer still rejects a response from the previous leaf.
+        if (liveEntryId && liveEntryId !== historyBranchTokenRef.current) {
+          historyBranchTokenRef.current = liveEntryId;
+          // The active leaf is also the cursor scope used by subsequent older/newer reads.
+          // Keep it current so a later forward page does not query the leaf from before this
+          // live append. An in-flight page for the prior leaf will fail its generation check.
+          activeLeafIdRef.current = liveEntryId;
+          setActiveLeafId(liveEntryId);
+          dispatchHistoryRows({ type: "advance-branch", branchToken: liveEntryId });
+          setData((previous) => previous && previous.sessionId === sessionIdRef.current
+            ? { ...previous, leafId: liveEntryId, context: { ...previous.context, branchToken: liveEntryId } }
+            : previous);
+        }
         const marker = event.payloadTruncated as PayloadTruncation | undefined;
         // The stream's marker belongs on the message the card renders, so a
         // shortened value cannot look complete (Phase 7). It rides on the
@@ -3245,7 +3660,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         break;
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- stable store dispatch (see the snapshot site)
-  }, [addNotice, appendClaimedUserMessage, assignEntryIdAtIndex, beginRunTiming, cancelEventStreamGrace, endRunTiming, handleExtensionUiRequest, handleForkAgentEvent, loadSession, notifyPromptStage, onAgentEnd, reconcileAgentState, reportCompactFailure, scheduleEventStreamClose, scrollToBottom, setCompactNotice, settleUiStage, syncLiveModel, t, queueLiveEntryId, replaceTrailingEntryId]);
+  }, [addNotice, appendClaimedUserMessage, assignEntryIdAtIndex, beginRunTiming, cancelEventStreamGrace, endRunTiming, handleExtensionUiRequest, handleForkAgentEvent, loadSession, notifyPromptStage, onAgentEnd, reconcileAgentState, reportCompactFailure, scheduleEventStreamClose, scrollToBottom, setCompactNotice, settleUiStage, syncLiveModel, t, queueLiveEntryId, replaceTrailingEntryId, setMessages]);
   handleAgentEventRef.current = handleAgentEvent;
 
   const handleSend = useCallback(async (
@@ -3404,7 +3819,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       dispatch({ type: "end" });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- stable store dispatch (see the snapshot site)
-  }, [isNew, newSessionCwd, newSessionModel, session, ensureNewSession, ensureEventsConnected, promoteNewSession, waitForPromptSettlement, addNotice, beginRunTiming, cancelEventStreamGrace, chatWorkspace, closeEvents, composerDraftKey, editDraftKey, reconcileAgentState, restoreSubmission, editEntryId, setEdit, branchSummarySessionIdRef, t, queueLiveEntryId, dropQueuedLiveEntryId]);
+  }, [isNew, newSessionCwd, newSessionModel, session, ensureNewSession, ensureEventsConnected, promoteNewSession, waitForPromptSettlement, addNotice, beginRunTiming, cancelEventStreamGrace, chatWorkspace, closeEvents, composerDraftKey, editDraftKey, reconcileAgentState, restoreSubmission, editEntryId, setEdit, branchSummarySessionIdRef, t, queueLiveEntryId, dropQueuedLiveEntryId, setMessages]);
 
   /**
    * Send Later: the prompt is scheduled, not sent. It becomes a `Scheduled task` of the
@@ -3734,8 +4149,37 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       return;
     }
     setActiveLeafId(leafId);
+    activeLeafIdRef.current = leafId;
     const sid = sessionIdRef.current;
     if (!sid) return;
+    // A branch switch invalidates both page directions. Clear the old branch window before
+    // starting the replacement read so a shared ancestor cursor cannot mix sibling rows.
+    historyBranchTokenRef.current = null;
+    historyWindowDirectionRef.current = "newer";
+    contextPageIdRef.current += 1;
+    contextLoadIdRef.current += 1;
+    historyCursorRef.current = null;
+    historyAfterCursorRef.current = null;
+    newerBoundaryEntryIdRef.current = null;
+    dispatchHistoryRows({
+      type: "page", direction: "replace", messages: [], entryIds: [],
+      olderCursor: null, hasOlder: false, newerCursor: null, hasNewer: false, branchToken: null,
+    });
+    setData((previous) => previous ? {
+      ...previous,
+      leafId,
+      context: {
+        ...previous.context,
+        messages: [],
+        entryIds: [],
+        oldestEntryId: null,
+        newestEntryId: null,
+        hasMore: false,
+        hasLater: false,
+        branchToken: leafId ?? "empty",
+        cursorFound: true,
+      },
+    } : previous);
     const loaded = await loadContext(sid, leafId);
     if (loaded && leafId && sessionIdRef.current === sid) {
       // The view already shows the chosen branch; if the agent's pointer cannot
@@ -3745,7 +4189,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         addNotice({ type: "error", message: t("chat.navigateFailed", { error: errorMessage(e) }) });
       });
     }
-  }, [addNotice, branchSummarySessionIdRef, isCompacting, loadContext, summarizeAndNavigate, t]);
+  }, [addNotice, branchSummarySessionIdRef, isCompacting, loadContext, setData, summarizeAndNavigate, t]);
 
   const handleModelChange = useCallback(async (provider: string, modelId: string) => {
     if (isNew) {
@@ -4500,6 +4944,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
             entryIds: cached.entryIds,
             oldestEntryId: cached.oldestEntryId,
             hasMore: cached.hasMore,
+            newestEntryId: cached.newestEntryId ?? null,
+            hasLater: cached.hasLater === true,
+            branchToken: cached.branchToken,
             thinkingLevel: cached.thinkingLevel,
             model: cached.model,
           },
@@ -4507,13 +4954,20 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           taskPlan: (cached.taskPlan as TaskPlan | null | undefined) ?? null,
         });
         setActiveLeafId(cached.leafId);
-        setMessages(cached.messages);
-        setEntryIds(cached.entryIds);
+        activeLeafIdRef.current = cached.leafId;
+        dispatchHistoryRows({
+          type: "page", direction: "replace", messages: cached.messages, entryIds: cached.entryIds,
+          olderCursor: cached.oldestEntryId,
+          hasOlder: cached.hasMore,
+          newerCursor: cached.newestEntryId ?? newestRetainedEntryId(cached.entryIds),
+          hasNewer: cached.hasLater === true,
+          newerBoundaryEntryId: cached.newerBoundaryEntryId
+            ?? (cached.hasLater ? cached.lastRetainedEntryId ?? newestRetainedEntryId(cached.entryIds) : null),
+          branchToken: cached.branchToken ?? cached.leafId ?? "empty",
+        });
         setTaskPlanSeed((cached.taskPlan as TaskPlan | null | undefined) ?? null);
         resetLiveEntryIds();
         setHistorySessionId(session.id);
-        setHistoryCursor(cached.oldestEntryId);
-        setHasEarlierMessages(cached.hasMore);
         setError(null);
         setLoading(false);
       }
@@ -4589,7 +5043,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
             revision: currentData.snapshotRevision,
             messages: messagesRef.current,
             entryIds: entryIdsRef.current,
-            leafId: activeLeafIdRef.current,
+            leafId: historyBranchTokenRef.current && historyBranchTokenRef.current !== "empty" ? historyBranchTokenRef.current : null,
             ...cachedHistoryFlags(),
             summaryTree: currentData.tree,
             thinkingLevel: currentData.context.thinkingLevel,
@@ -4785,7 +5239,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
 
   return {
     // State
-    data, loading, error, activeLeafId, messages, activeToolResults, entryIds, historySessionId, historyCursor, hasEarlierMessages, streamingStore,
+    data, loading, error, activeLeafId, messages, activeToolResults, entryIds, historySessionId, historyCursor, hasEarlierMessages, historyAfterCursor, hasLaterMessages, loadNewerMessages, streamingStore,
     agentRunning, modelNames, modelList, modelError, modelScopeWarnings: visibleModelScopeWarnings, modelThinkingLevels, modelThinkingLevelMaps, newSessionModel, toolPreset, thinkingLevel,
     retryInfo, contextUsage, systemPrompt, forkingEntryId, retryLoad, dismissModelScopeWarnings,
     taskPlanSeed,

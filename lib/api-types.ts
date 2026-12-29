@@ -860,6 +860,7 @@ export interface PluginStandaloneExtensionInfo extends PluginResourceInfo {
   kind: "extension";
   scope: PluginScope;
   enabled: boolean;
+  sandboxed: boolean;
 }
 
 export type PluginUpdateState =
@@ -880,6 +881,7 @@ export interface PluginUpdateResult {
 export interface PluginPackageInfo {
   source: string;
   scope: PluginScope;
+  sandboxed: boolean;
   canCheckForUpdates: boolean;
   filtered: boolean;
   disabled: boolean;

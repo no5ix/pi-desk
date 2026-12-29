@@ -220,7 +220,7 @@ export type CompletionNotificationSender = (
 ) => void;
 
 export interface BackgroundTaskRegistryOptions {
-  onChange?: () => void;
+   onChange?: () => void;
   sendCompletionNotification: CompletionNotificationSender;
   publishTerminal?: (task: BgTaskSnapshot) => void;
   spawn?: BackgroundTaskSpawn;
@@ -808,7 +808,7 @@ export class BackgroundTaskRegistry {
     reason: TerminalPublicationClosureReason,
   ) => void = () => {};
   private readonly spawn: BackgroundTaskSpawn;
-  private readonly killProcess: KillProcessFn;
+   private readonly killProcess: KillProcessFn;
   private readonly killTree: KillTreeFn;
   private readonly platform: NodeJS.Platform;
   private readonly env: NodeJS.ProcessEnv;
@@ -844,7 +844,7 @@ export class BackgroundTaskRegistry {
     this.terminalPublicationClosedSignal = new Promise((resolve) => {
       this.resolveTerminalPublicationClosedSignal = resolve;
     });
-    this.spawn =
+     this.spawn =
       options.spawn ?? ((command, args, spawnOptions) => {
         const seam = (globalThis as { __piDeskTaskChildSpawn?: unknown }).__piDeskTaskChildSpawn;
         if (typeof seam === "function") {
@@ -1522,13 +1522,16 @@ export class BackgroundTaskRegistry {
     let committed = false;
     let abortListener: (() => void) | undefined;
     try {
+      this.assertTaskAdmissionOpen('a reloadable background task', admission);
+      const spawnForTask: BackgroundTaskSpawn = (command, args, spawnOptions) =>
+        this.spawn(command, args, { ...spawnOptions, __piDeskOriginalCommand: normalizedCommand, __piDeskPolicySignal: admission.controller.signal } as SpawnOptions);
       execution = await createReloadableShellExecutionV1({
         task,
         identity: this.reloadShellIdentity,
         lease,
         launchNonce,
         invocation,
-        spawn: this.spawn,
+        spawn: spawnForTask,
         killProcess: this.killProcess,
         killTree: this.killTree,
         platform: this.platform,
@@ -1753,14 +1756,17 @@ export class BackgroundTaskRegistry {
     let unbindAdmissionCancellation = (): void => undefined;
     try {
       this.assertTaskAdmissionOpen('a background task', admission);
+      this.assertTaskAdmissionOpen('a background task', admission);
       const child = await this.spawn(invocation.shell, invocation.args, {
+        __piDeskOriginalCommand: normalizedCommand,
+        __piDeskPolicySignal: admission.controller.signal,
         cwd: ctx.cwd,
         detached: this.platform !== 'win32',
         stdio: ['ignore', 'pipe', 'pipe'],
         env: this.env,
         windowsHide: true,
         windowsVerbatimArguments: invocation.windowsVerbatimArguments,
-      });
+      } as SpawnOptions);
 
       this.captureSpawnedChild(task, child);
 
@@ -2093,6 +2099,11 @@ export class BackgroundTaskRegistry {
     this.assertTaskAdmissionOpen('a delegate task', admission);
     const launch = resolvePiLaunch({ platform: this.platform });
     assertWindowsCommandLineWithinLimit(launch, request.argv, this.platform, 'bg-delegate');
+    // The delegate child is spawned directly from argv, never through a shell, so the
+    // command Sentinel reviews is the plain invocation: shell quotes would put quoting
+    // into the evidence that is not part of the command the child actually receives.
+    const command = ['pi', ...request.argv].join(' ');
+    this.assertTaskAdmissionOpen('a delegate task', admission);
 
     const dir = await this.awaitTaskAdmissionBoundary(this.ensureRuntimeDir(ctx), admission);
     this.assertTaskAdmissionOpen('a delegate task', admission);
@@ -2104,7 +2115,7 @@ export class BackgroundTaskRegistry {
     const task: BgTask = {
       id,
       name: normalizeTaskName(request.name) ?? 'Delegate task',
-      command: ['pi', ...request.argv].map(shellQuote).join(' '),
+      command,
       status: 'running',
       outputPath,
       outputAbsPath,
@@ -2140,6 +2151,8 @@ export class BackgroundTaskRegistry {
     try {
       this.assertTaskAdmissionOpen('a delegate task', admission);
       const child = await this.spawn(launch.executable, piLaunchArgv(launch, [...request.argv]), {
+        __piDeskOriginalCommand: command,
+        __piDeskPolicySignal: admission.controller.signal,
         cwd: ctx.cwd,
         detached: this.platform !== 'win32',
         shell: false,
@@ -2149,7 +2162,7 @@ export class BackgroundTaskRegistry {
         stdio: ['pipe', 'pipe', 'pipe'],
         env: request.env,
         windowsHide: true,
-      });
+      } as SpawnOptions);
       this.captureSpawnedChild(task, child);
 
       child.stdout?.on('data', (data) => {
@@ -2276,6 +2289,9 @@ export class BackgroundTaskRegistry {
       this.platform,
       'attested-pi-run',
     );
+    const command = argv.map(shellQuote).join(' ');
+    const childEnv = attested.attestedPiChildEnv(this.env);
+    this.assertTaskAdmissionOpen('an attested Pi task', admission);
 
     const dir = await this.awaitTaskAdmissionBoundary(this.ensureRuntimeDir(ctx), admission);
     this.assertTaskAdmissionOpen('an attested Pi task', admission);
@@ -2309,7 +2325,7 @@ export class BackgroundTaskRegistry {
     const task: BgTask = {
       id,
       name: normalizeTaskName(request.name) ?? 'Attested Pi task',
-      command: argv.map(shellQuote).join(' '),
+      command,
       status: 'running',
       outputPath: paths.outputPath,
       outputAbsPath: paths.outputAbsPath,
@@ -2393,13 +2409,15 @@ export class BackgroundTaskRegistry {
         this.spawn,
         argv,
         {
+          __piDeskOriginalCommand: command,
+          __piDeskPolicySignal: admission.controller.signal,
           cwd: ctx.cwd,
           detached: this.platform !== 'win32',
           shell: false,
           stdio: ['ignore', 'pipe', 'pipe'],
-          env: attested.attestedPiChildEnv(this.env),
+          env: childEnv,
           windowsHide: true,
-        },
+        } as SpawnOptions,
         this.platform,
         attestedPiLaunch,
       );

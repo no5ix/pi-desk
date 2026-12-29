@@ -486,14 +486,4 @@ export async function createPiWebBuiltinExtensions(
   };
 }
 
-/**
- * A side chat's built-ins (ADR 0007): `codemode` alone, loaded as a normal session loads it,
- * in the same place. Its `prepareLoadout` hook is part of what the parent sends (under
- * `codemode.mode: "only"` it hides the direct tools' declarations from every request), so a
- * side chat without it declared the tools codemode had hidden in the head and missed the
- * parent's cache. No `tool-search` or `mcp`: a side chat connects no MCP server, and the
- * session's `tools` allow-list keeps the registry to the side chat's own tools.
- */
-export async function createSideChatBuiltinExtensions(): Promise<InlineExtension[]> {
-  return [codemodeBuiltin(await checkCodemodeSandbox())];
-}
+

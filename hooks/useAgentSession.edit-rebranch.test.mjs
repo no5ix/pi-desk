@@ -22,6 +22,7 @@ import { createJiti } from 'jiti';
 
 const jiti = createJiti(import.meta.url);
 const { liveTailAheadOfRead, planLoadedWindowMerge } = await jiti.import('../lib/history-page-control.ts');
+const { oldestRetainedEntryId, newestRetainedEntryId } = await jiti.import('../lib/chat-lazy-load.ts');
 const { createLoadSequence } = await jiti.import('../lib/session-load-order.ts');
 const {
   getSessionViewSnapshot,
@@ -69,6 +70,7 @@ function sessionAnswer({ leafId, messages, entryIds, revision, oldestEntryId, ha
       entryIds,
       oldestEntryId: oldestEntryId ?? (entryIds[0] ?? null),
       hasMore: hasMore ?? false,
+      branchToken: leafId ?? "empty",
       turnsBefore: 0,
       thinkingLevel: 'off',
       model: null,
@@ -82,7 +84,7 @@ function sessionAnswer({ leafId, messages, entryIds, revision, oldestEntryId, ha
 function harness(answer, live) {
   clearSessionViewCache();
   const calls = {
-    setMessages: [], setEntryIds: [], setData: [], setHistoryCursor: [], setHasEarlierMessages: [],
+    setMessages: [], setEntryIds: [], setData: [], setHistoryCursor: [], setHasEarlierMessages: [], setHistoryAfterCursor: [], setHasLaterMessages: [],
     setHistorySessionId: [], resetLiveEntryIds: 0, setLoading: [], setError: [],
   };
   const env = {
@@ -95,7 +97,13 @@ function harness(answer, live) {
     loadFlightsRef: { current: new Map() },
     sessionLoadSequenceRef: { current: createLoadSequence() },
     sessionGenerationRef: { current: 1 },
+    contextPageIdRef: { current: 0 },
+    contextLoadIdRef: { current: 0 },
     sessionIdRef: { current: 'session-a' },
+    activeLeafIdRef: { current: null },
+    historyBranchTokenRef: { current: live.branchToken ?? answer.context?.branchToken ?? answer.leafId ?? "empty" },
+    historyAfterCursorRef: { current: null },
+    hasLaterMessagesRef: { current: false },
     messagesRef: { current: live.messages },
     entryIdsRef: { current: live.entryIds },
     historyCursorRef: { current: live.oldestEntryId ?? null },
@@ -111,22 +119,87 @@ function harness(answer, live) {
     asConcreteThinkingLevel: (level) => level,
     liveTailAheadOfRead,
     planLoadedWindowMerge,
+    oldestRetainedEntryId,
+    newestRetainedEntryId,
     getSessionViewSnapshot,
     setSessionViewSnapshot,
     deleteSessionViewSnapshot: () => {},
     cachedHistoryFlags: () => ({
       oldestEntryId: env.historyCursorRef.current,
       hasMore: env.hasEarlierMessagesRef.current && Boolean(env.historyCursorRef.current),
+      branchToken: env.historyBranchTokenRef.current ?? 'empty',
     }),
     setLoading: (value) => calls.setLoading.push(value),
     setData: (value) => calls.setData.push(value),
     setActiveLeafId: () => {},
+    dispatchHistoryRows: (action) => {
+      if (action.branchToken !== undefined) env.historyBranchTokenRef.current = action.branchToken;
+      if (action.type === 'page') {
+        if (action.direction === 'replace') {
+          // loadSession first publishes the existing row pair with the newly resolved branch
+          // token. That reducer transition is metadata-only when the arrays are unchanged.
+          const sameMessages = action.messages.length === env.messagesRef.current.length
+            && action.messages.every((row, index) => JSON.stringify(row) === JSON.stringify(env.messagesRef.current[index]));
+          const sameEntryIds = action.entryIds.length === env.entryIdsRef.current.length
+            && action.entryIds.every((id, index) => id === env.entryIdsRef.current[index]);
+          if (!sameMessages || !sameEntryIds) {
+            calls.setMessages.push(action.messages);
+            calls.setEntryIds.push(action.entryIds);
+            env.messagesRef.current = action.messages;
+            env.entryIdsRef.current = action.entryIds;
+          }
+        } else if (action.direction === 'older' && action.messages.length) {
+          const messages = [...action.messages, ...env.messagesRef.current];
+          const entryIds = [...action.entryIds, ...env.entryIdsRef.current];
+          calls.setMessages.push(messages);
+          calls.setEntryIds.push(entryIds);
+          env.messagesRef.current = messages;
+          env.entryIdsRef.current = entryIds;
+        } else if (action.direction === 'newer' && action.messages.length) {
+          const messages = [...env.messagesRef.current, ...action.messages];
+          const entryIds = [...env.entryIdsRef.current, ...action.entryIds];
+          calls.setMessages.push(messages);
+          calls.setEntryIds.push(entryIds);
+          env.messagesRef.current = messages;
+          env.entryIdsRef.current = entryIds;
+        }
+      } else if (action.type === 'replace') {
+        calls.setMessages.push(action.messages);
+        calls.setEntryIds.push(action.entryIds);
+        env.messagesRef.current = action.messages;
+        env.entryIdsRef.current = action.entryIds;
+      } else if (action.type === 'prepend') {
+        const messages = [...action.messages, ...env.messagesRef.current];
+        const entryIds = [...action.entryIds, ...env.entryIdsRef.current];
+        calls.setMessages.push(messages);
+        calls.setEntryIds.push(entryIds);
+        env.messagesRef.current = messages;
+        env.entryIdsRef.current = entryIds;
+      } else if (action.type === 'append') {
+        const messages = [...env.messagesRef.current, ...action.messages];
+        const entryIds = [...env.entryIdsRef.current, ...action.entryIds];
+        calls.setMessages.push(messages);
+        calls.setEntryIds.push(entryIds);
+        env.messagesRef.current = messages;
+        env.entryIdsRef.current = entryIds;
+      }
+    },
     setHistorySessionId: (value) => calls.setHistorySessionId.push(value),
-    setMessages: (value) => calls.setMessages.push(value),
-    setEntryIds: (value) => calls.setEntryIds.push(value),
+    setMessages: (value) => {
+      const next = typeof value === 'function' ? value(env.messagesRef.current) : value;
+      calls.setMessages.push(next);
+      env.messagesRef.current = next;
+    },
+    setEntryIds: (value) => {
+      const next = typeof value === 'function' ? value(env.entryIdsRef.current) : value;
+      calls.setEntryIds.push(next);
+      env.entryIdsRef.current = next;
+    },
     resetLiveEntryIds: () => { calls.resetLiveEntryIds += 1; },
     setHistoryCursor: (value) => calls.setHistoryCursor.push(value),
     setHasEarlierMessages: (value) => calls.setHasEarlierMessages.push(value),
+    setHistoryAfterCursor: (value) => calls.setHistoryAfterCursor?.push(value),
+    setHasLaterMessages: (value) => calls.setHasLaterMessages?.push(value),
     setTaskPlanSeed: () => {},
     setToolPresetState: () => {},
     setCurrentModelOverride: () => {},
@@ -167,7 +240,7 @@ test('the post-navigate read replaces the window so the abandoned branch leaves 
   });
   const h = harness(
     sessionAnswer({ leafId: 'e_U1', messages: [u1], entryIds: ['e_U1'], revision: 'rev-new-leaf' }),
-    { messages: [u1, a1], entryIds: ['e_U1', 'e_A1'] },
+    { messages: [u1, a1], entryIds: ['e_U1', 'e_A1'], branchToken: 'e_A1' },
   );
   await h.run({ force: true, rebranch: true });
 
@@ -218,6 +291,7 @@ test('the rebranch read keeps the head the reader paged in above the branch poin
     {
       messages: [{ role: 'user', content: 'r', timestamp: -1 }, t2, u1, a1],
       entryIds: ['e_R', 'e_T2', 'e_U1', 'e_A1'],
+      branchToken: 'e_A1',
     },
   );
   await h.run({ force: true, rebranch: true });
@@ -228,6 +302,12 @@ test('the rebranch read keeps the head the reader paged in above the branch poin
   const mergedIds = [...h.calls.setEntryIds[0]];
   assert.deepEqual(mergedIds, ['e_R', 'e_T2', 'e_U1'], 'the trunk rows survive and the abandoned tail does not');
   assert.ok(!merged.includes(a1), 'the abandoned reply leaves the screen');
+  const dataWindow = h.calls.setData.find((value) => value?.context?.entryIds?.length === 3);
+  assert.deepEqual(JSON.parse(JSON.stringify(dataWindow?.context?.entryIds)), ['e_R', 'e_T2', 'e_U1'], 'SessionData mirrors the reducer window');
+  assert.equal(dataWindow?.context?.branchToken, 'e_U1', 'the mirrored rows carry the new branch identity');
+  const snapshot = getSessionViewSnapshot('session-a');
+  assert.deepEqual(JSON.parse(JSON.stringify(snapshot?.entryIds)), ['e_R', 'e_T2', 'e_U1'], 'the cache stores the same merged window');
+  assert.equal(snapshot?.branchToken, 'e_U1', 'the cached window is owned by the new branch');
 });
 
 test('handleNavigate asks for a forced rebranch read of the moved leaf', async () => {

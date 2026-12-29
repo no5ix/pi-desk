@@ -42,10 +42,13 @@ import { appendSubagentInputFiles, loadSubagentInputFiles, subagentInputLimits }
 import { projectTrustReloadOptions } from "./project-trust";
 import { createSubagentCodemodeExtension, createSubagentMcpExtensions } from "./builtin-extensions";
 import { createProjectCommandBashExtension } from "./project-command-env";
-import { createSessionSandboxToolDefinitions } from "./sandbox/session-tools";
+import { createSessionSandboxToolDefinitions, createUnsandboxedBuiltinApiDefinitions, type SessionSandboxToolDeps } from "./sandbox/session-tools";
+import { createUnsandboxedApiExtension, createUnsandboxedApiRegistry, withUnsandboxedApiRegistryBridge } from "./sandbox/unsandboxed-api.ts";
 import { getSessionExecutorRegistry, performSessionWorktreeOperation, sessionSandboxActive } from "./sandbox/session-executor-registry.mjs";
 import { addWorktree, removeWorktree } from "./worktree";
-import { readPermissionSettings, SANDBOX_MODE_STRICT } from "./sandbox/core.mjs";
+import { canonicalPath, readPermissionSettings, SANDBOX_MODE_STRICT } from "./sandbox/core.mjs";
+import { resolveSessionPluginExtensionPaths } from "./sandbox/plugin-worker-plan.ts";
+import { createPluginWorkerProxyExtension } from "./sandbox/plugin-worker-extension.ts";
 import type { McpHost } from "./mcp-host";
 import { createSubagentMcpPolicyExtension, isReadOnlySelection, isWriteCapableTool } from "./mcp-read-only-policy";
 import { readSessionToolSelection } from "./session-tool-selection";
@@ -85,6 +88,8 @@ export interface SubagentRuntimeDependencies {
   resolveSessionPath(sessionId: string): Promise<string | null>;
   invalidateSessionList(): void;
   isBuiltInSubagentsEnabled?(): boolean;
+  /** Sentinel authorization is always requested against the owning root worker, including from nested children. */
+  requestSentinelApproval?(ownerSessionId: string, request: Parameters<NonNullable<SessionSandboxToolDeps["requestSentinelApproval"]>>[0]): ReturnType<NonNullable<SessionSandboxToolDeps["requestSentinelApproval"]>>;
 }
 
 export interface SubagentController {
@@ -820,6 +825,7 @@ export function createSubagentSandboxToolDefinitions(options: {
   cwd: string;
   agentDir: string;
   bashOptions?: { commandPrefix?: string | undefined; shellPath?: string | undefined };
+  requestSentinelApproval?: SessionSandboxToolDeps["requestSentinelApproval"];
 }) {
   if (!sessionSandboxActive() || readPermissionSettings(options.agentDir).mode !== SANDBOX_MODE_STRICT) return undefined;
   const registry = getSessionExecutorRegistry();
@@ -837,6 +843,7 @@ export function createSubagentSandboxToolDefinitions(options: {
     ownerSessionId: options.ownerSessionId,
     cwd: options.cwd,
     bashOptions: options.bashOptions,
+    requestSentinelApproval: options.requestSentinelApproval,
   });
 }
 
@@ -852,6 +859,7 @@ export function createSubagentController(
     if (!parent.sessionFile) throw new Error("Parent session must be persisted before starting a subagent");
 
     let isolatedWorktree: { path: string; branch: string } | undefined;
+    let pluginWorkerSessionId: string | undefined;
     try {
       const profile = resolveSubagentProfile(parent.cwd, request.profile);
       if (!profile) throw new Error(`Unknown or disabled subagent profile: ${request.profile}`);
@@ -871,12 +879,31 @@ export function createSubagentController(
         isolatedWorktree = await createSubagentWorktree(parentSessionId, parent.cwd, `pi-web-agent-${randomUUID()}`);
       }
       const childCwd = isolatedWorktree?.path ?? parent.cwd;
+      // Resolve the root execution owner before constructing either plugin instance.
+      // Nested workers share this owner so host APIs and session tools enforce the
+      // same permission ceiling instead of accidentally adopting a child executor.
+      const parentEntries = parent.inner.sessionManager.getEntries() as unknown as SessionEntry[];
+      const parentOwnership = readSubagentSandboxOwnership(parentEntries);
+      const sandboxOwnerSessionId = parentOwnership.state === "owned"
+        ? parentOwnership.ownerSessionId
+        : parentOwnership.state === "not-subagent"
+          ? parentSessionId
+          : "";
+      const sandboxOwner = sandboxOwnerSessionId
+        ? (sandboxOwnerSessionId === parentSessionId ? parent : dependencies.getSession(sandboxOwnerSessionId))
+        : undefined;
+      if (!sandboxOwner?.isAlive()) {
+        throw new Error("The owning worker session is no longer available for the subagent sandbox");
+      }
       const inheritContext = profile.inheritContext;
       // `parseProfileFile` already floors a positive profile `max_turns`, so it is an integer or absent.
       const turnLimit = profile.maxTurns;
 
       const agentDir = getAgentDir();
       const settingsManager = SettingsManager.create(childCwd, agentDir);
+      const sessionManager = isolatedWorktree
+        ? SessionManager.create(childCwd, undefined, { parentSession: parent.sessionFile })
+        : SessionManager.create(parent.cwd, undefined, { parentSession: parent.sessionFile });
       const inheritedParentContext = inheritContext
         ? `The following is the active conversation context from the parent session. Use it only as background for the delegated task:\n${parentContextText(parent)}`
         : undefined;
@@ -926,7 +953,83 @@ export function createSubagentController(
             codemode: codemodeEnabled,
           })
         : undefined;
+      // Resolve the same enabled plugin set used by ordinary sessions. Each
+      // extension is loaded once in the host ResourceLoader and once in this
+      // child's strict plugin worker; host tools are exposed through run_unsandboxed.
+      const pluginExtensionPlan = profile.loadExtensions && !chatOnly
+        ? await resolveSessionPluginExtensionPaths(childCwd, agentDir, settingsManager)
+        : { sandboxedPaths: [], sandboxedRoots: [], sandboxedSources: [], unsandboxedPaths: [] };
+      const runtimeApiBridgeToken = randomUUID();
+      const internalApiToken = randomUUID();
+      const unsandboxedApiState = createUnsandboxedApiRegistry(runtimeApiBridgeToken, internalApiToken);
+      const hostCapabilitiesAvailable = sessionSandboxActive()
+        && readPermissionSettings(agentDir).mode === SANDBOX_MODE_STRICT;
+      const hostBuiltinApis = hostCapabilitiesAvailable && !chatOnly
+        ? createUnsandboxedBuiltinApiDefinitions({
+            ownerSessionId: sandboxOwnerSessionId,
+            cwd: childCwd,
+            bashOptions: {
+              commandPrefix: settingsManager.getShellCommandPrefix(),
+              shellPath: settingsManager.getShellPath(),
+            },
+            ...(dependencies.requestSentinelApproval
+              ? { requestSentinelApproval: (request) => dependencies.requestSentinelApproval!(sandboxOwnerSessionId, request) }
+              : {}),
+          })
+        : [];
+      let pluginWorkerProxy: ReturnType<typeof createPluginWorkerProxyExtension> | undefined;
+      if (pluginExtensionPlan.sandboxedPaths.length > 0 && sessionSandboxActive()) {
+        pluginWorkerSessionId = sessionManager.getSessionId();
+        const registry = getSessionExecutorRegistry();
+        try {
+          registry.registerSession(pluginWorkerSessionId, {
+            workspace: canonicalPath(childCwd),
+            permissionSettings: {
+              ...readPermissionSettings(agentDir),
+              mode: SANDBOX_MODE_STRICT,
+              writableRoots: [],
+            },
+            sharedWritableFiles: [],
+          });
+          if (!registry.getSession(pluginWorkerSessionId)) {
+            throw new Error("Sandboxed plugin executor could not be registered; refusing to load plugin code in the runtime process.");
+          }
+          pluginWorkerProxy = createPluginWorkerProxyExtension({
+            ownerSessionId: pluginWorkerSessionId,
+            registry,
+            paths: pluginExtensionPlan.sandboxedPaths,
+            extensionSources: pluginExtensionPlan.sandboxedSources,
+            runtimeApiBridgeToken,
+            internalApiToken,
+            getRuntimeApiGateway: () => unsandboxedApiState.getGateway(),
+            cwd: childCwd,
+            allowedRoots: [...new Set([childCwd, agentDir, ...pluginExtensionPlan.sandboxedRoots])],
+            projectTrusted: settingsManager.isProjectTrusted(),
+            // Run plugin startup and first-turn hooks before the child SDK applies its
+            // fixed tool allowlist, so lazily registered tools are included too.
+            prepareSessionStart: true,
+            prepareBeforeAgentStart: true,
+            firstPrompt: delegatedTask,
+            sessionStartContext: {
+              sessionManager,
+              model: parent.inner.model,
+              isProjectTrusted: () => settingsManager.isProjectTrusted(),
+              hasUI: false,
+              isIdle: () => false,
+            },
+          });
+        } catch (error) {
+          registry.releaseSession(pluginWorkerSessionId);
+          pluginWorkerSessionId = undefined;
+          throw error;
+        }
+      }
+      const childExtensionLoaderOptions = subagentExtensionLoaderOptions(
+        { ...profile, mcp: mcpEnabled },
+        configuredPackageRoots(childCwd, agentDir, settingsManager),
+      );
       const extensionFactories = [
+        createUnsandboxedApiExtension(unsandboxedApiState),
         // pi-desk owns shell execution: a subagent's `bash` runs the same operations as the
         // parent's, so the installation's command default and ceiling apply here too. The
         // loader's override keeps a user extension that owns the name in front of it.
@@ -934,6 +1037,7 @@ export function createSubagentController(
         ...(codemodeExtension ? [codemodeExtension] : []),
         ...(mcp ? [...mcp.extensions, createSubagentMcpPolicyExtension(() => mcpScope)] : []),
         ...(skillsBinding.loaderOptions.extensionFactories ?? []),
+        ...(pluginWorkerProxy ? [pluginWorkerProxy] : []),
       ];
       if (!chatOnly) initTheme();
       const services = await createAgentSessionServices({
@@ -942,9 +1046,25 @@ export function createSubagentController(
         modelRuntime: parentModelRuntime,
         settingsManager,
         resourceLoaderOptions: {
-          ...subagentExtensionLoaderOptions({ ...profile, mcp: mcpEnabled }, configuredPackageRoots(childCwd, agentDir, settingsManager)),
+          ...childExtensionLoaderOptions,
           ...skillsBinding.loaderOptions,
+          // Never let the child ResourceLoader auto-discover extensions. The
+          // approved host paths below are explicit; the matching session copies
+          // are loaded only by the strict plugin worker.
+          noExtensions: true,
+          ...(pluginExtensionPlan.unsandboxedPaths.length > 0
+            ? { additionalExtensionPaths: [...new Set([
+                ...(childExtensionLoaderOptions.additionalExtensionPaths ?? []),
+                ...pluginExtensionPlan.unsandboxedPaths,
+              ])] }
+            : {}),
           ...(extensionFactories.length > 0 ? { extensionFactories } : {}),
+          extensionsOverride: (base: Parameters<typeof withUnsandboxedApiRegistryBridge>[0]) =>
+            withUnsandboxedApiRegistryBridge(
+              childExtensionLoaderOptions.extensionsOverride?.(base) ?? base,
+              unsandboxedApiState,
+              { gatewayOnlyPaths: pluginExtensionPlan.unsandboxedPaths },
+            ),
           ...subagentPromptLoaderOptions({
             appendSystemPrompt,
             exactSystemPrompt: promptPlan.exactSystemPrompt,
@@ -954,6 +1074,14 @@ export function createSubagentController(
           ? { resourceLoaderReloadOptions: projectTrustReloadOptions(childCwd, agentDir) }
           : {}),
       });
+
+      // Keep platform APIs registered as fallbacks even when a plugin owns
+      // the same name. The registry prefers plugin APIs and restores the
+      // platform implementation automatically if that plugin unloads.
+      unsandboxedApiState.registerOwner(
+        "pi-desk-platform:host-capabilities",
+        hostBuiltinApis,
+      );
 
       if (codemodeEnabled && !services.resourceLoader.getExtensions().extensions.some((extension) => extension.tools.has("codemode"))) {
         throw new Error("Code mode is unavailable: builtin:codemode was not registered");
@@ -975,32 +1103,13 @@ export function createSubagentController(
         settingsManager.getDefaultTools(),
       );
       if (codemodeEnabled && !activeTools.includes("codemode")) activeTools.push("codemode");
+      if (
+        (pluginExtensionPlan.unsandboxedPaths.length > 0 || hostBuiltinApis.length > 0)
+        && !activeTools.includes("run_unsandboxed")
+      ) activeTools.push("run_unsandboxed");
       mcpScope.tools = activeTools;
       mcpScope.allExtensionTools = allExtensionTools;
 
-      const sessionManager = isolatedWorktree
-        ? SessionManager.create(childCwd, undefined, { parentSession: parent.sessionFile })
-        : SessionManager.create(parent.cwd, undefined, { parentSession: parent.sessionFile });
-      // Resolve the root worker owner before the metadata entry is written, so the
-      // record carries the exact executor this child's tools will relay to and a
-      // resume finds it without walking the parent chain. The immediate parent may
-      // itself be a child whose tools already relay to a different session's
-      // executor; its `rootSessionId` (legacy: `parentSessionId`) is the owner. A
-      // parent whose metadata is invalid yields no owner, and the spawn fails
-      // closed below instead of adopting the child into some other session.
-      const parentEntries = parent.inner.sessionManager.getEntries() as unknown as SessionEntry[];
-      const parentOwnership = readSubagentSandboxOwnership(parentEntries);
-      const sandboxOwnerSessionId = parentOwnership.state === "owned"
-        ? parentOwnership.ownerSessionId
-        : parentOwnership.state === "not-subagent"
-          ? parentSessionId
-          : "";
-      const sandboxOwner = sandboxOwnerSessionId
-        ? (sandboxOwnerSessionId === parentSessionId ? parent : dependencies.getSession(sandboxOwnerSessionId))
-        : undefined;
-      if (!sandboxOwner?.isAlive()) {
-        throw new Error("The owning worker session is no longer available for the subagent sandbox");
-      }
       const createdAt = new Date().toISOString();
       const metadata: SubagentMetadata = {
         version: 1,
@@ -1056,6 +1165,9 @@ export function createSubagentController(
         ownerWorkspace: sandboxOwner.cwd,
         cwd: childCwd,
         agentDir,
+        requestSentinelApproval: dependencies.requestSentinelApproval
+          ? (permissionRequest) => dependencies.requestSentinelApproval!(sandboxOwnerSessionId, permissionRequest)
+          : undefined,
         bashOptions: {
           commandPrefix: settingsManager.getShellCommandPrefix(),
           shellPath: settingsManager.getShellPath(),
@@ -1235,6 +1347,7 @@ export function createSubagentController(
 
       return { run: stored.run, completion: stored.completion };
     } catch (error) {
+      if (pluginWorkerSessionId) getSessionExecutorRegistry().releaseSession(pluginWorkerSessionId);
       if (isolatedWorktree) {
         try { await removeSubagentWorktree(parentSessionId, parent.cwd, isolatedWorktree.path); } catch { /* preserve setup failure and avoid force deletion */ }
       }

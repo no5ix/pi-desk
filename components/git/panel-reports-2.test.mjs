@@ -138,7 +138,10 @@ await test("2. the phone's header names the project with the control a desktop h
     "the header never takes the list on any device: a phone's tap gets the desktop's tip");
   assert.match(appShell, /const headerCompactMode = isMobile \|\| headerCompact;/, "narrow is measured off the bar itself (ResizeObserver), and it drives spacing, never which control is there");
   assert.match(appShell, /getProjectDisplayName\(root, availableProjectRoots\)/, "with the sidebar's names");
-  assert.match(appShell, /handleNewSession\(`project-\$\{Date\.now\(\)\}`, projectRoot, "project"\)/, "opening a project from the sidebar's list opens a session in it");
+  // The row click lands on the resolved target (the remembered checkout, or the
+  // clicked project's primary checkout from a worktree — resolveProjectRowTarget).
+  assert.match(appShell, /handleNewSession\(`project-\$\{Date\.now\(\)\}`, target, "project"\)/,
+    "opening a project from the sidebar's list opens a session in it");
 
   for (const [name, source] of [["en", locale], ["zh-CN", localeSource], ["zh-TW", localeTw]]) {
     assert.match(source, /"chat\.projectTipPathLabel":/, `${name} titles the tip's row`);

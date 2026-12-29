@@ -32,6 +32,19 @@ const geometry = () => {
   };
 };
 
+/** Let the dialog's running CSS animations land (bounded — no infinite ones live
+ *  here, but a cap keeps a hung animation from hanging the check). */
+const animationsSettled = async (page) => {
+  await page.evaluate(async () => {
+    const els = [
+      document.querySelector(".settings-dialog-backdrop"),
+      document.querySelector(".settings-dialog-surface"),
+    ].filter(Boolean);
+    const running = els.flatMap((el) => el.getAnimations().map((a) => a.finished.catch(() => {})));
+    await Promise.race([Promise.all(running), new Promise((resolve) => setTimeout(resolve, 2000))]);
+  });
+};
+
 const openSettings = async (page) => {
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await page.waitForSelector(".settings-dialog-surface");
@@ -40,11 +53,15 @@ const openSettings = async (page) => {
 export async function checkSettingsExit(page) {
   // Appears: the scrim and the sheet play the app's shared entrance.
   await openSettings(page);
+  // The selector is attached at the entrance's first frame (opacity 0), and the
+  // entrance runs 0.18s — "fully in" is the animation's finished promise, not a
+  // sampled opacity that lands one frame early (0.9991 !== 1, measured).
+  await animationsSettled(page);
   const opened = await page.evaluate(geometry);
   assert.ok(opened.mounted && opened.count === 1, `one dialog (count ${opened.count})`);
   assert.match(opened.backdropAnimation, /^native-backdrop-in /, `the scrim animates in (${opened.backdropAnimation})`);
   assert.match(opened.surfaceAnimation, /^native-modal-in /, `the sheet animates in (${opened.surfaceAnimation})`);
-  assert.ok(opened.surfaceVisible && opened.surfaceOpacity === 1, "the sheet is fully in");
+  assert.ok(opened.surfaceVisible && opened.surfaceOpacity === 1, `the sheet is fully in: ${JSON.stringify(opened)}`);
 
   // Disappears: the click starts the exit, and the dialog is gone once it has played.
   // Sampled across separate evaluations — a CSS timeline does not advance inside one.
@@ -54,6 +71,14 @@ export async function checkSettingsExit(page) {
   assert.match(starting.class, /\bis-closing\b/, "the panel is told it is closing");
   assert.match(starting.backdropAnimation, /^native-backdrop-out /, `the scrim animates out (${starting.backdropAnimation})`);
   assert.match(starting.surfaceAnimation, /^native-modal-out /, `the sheet animates out (${starting.surfaceAnimation})`);
+  // The first frame of the exit paints opacity 1; sample only once the fade is
+  // visibly running, inside the window the shell keeps the panel mounted.
+  await page.waitForFunction(() => {
+    const bd = document.querySelector(".settings-dialog-backdrop");
+    const sf = document.querySelector(".settings-dialog-surface");
+    if (!bd || !sf) return true;
+    return Number(getComputedStyle(bd).opacity) < 0.999 || Number(getComputedStyle(sf).opacity) < 0.999;
+  }, null, { timeout: 1500 });
   const fading = await page.evaluate(geometry);
   assert.ok(fading.mounted, `the exit is not cut short (mounted mid-fade, opacity ${fading.backdropOpacity})`);
   assert.ok(fading.backdropOpacity < 1 || fading.surfaceOpacity < 1,
@@ -72,6 +97,7 @@ export async function checkSettingsExit(page) {
   await openSettings(page);
   await page.locator(".settings-dialog-close").click();
   await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await animationsSettled(page);
   const reopened = await page.evaluate(geometry);
   assert.ok(reopened.mounted && reopened.count === 1, `the reopened dialog is the only one (count ${reopened.count})`);
   assert.ok(!/\bis-closing\b/.test(reopened.class), "the exit was cancelled, not left running");

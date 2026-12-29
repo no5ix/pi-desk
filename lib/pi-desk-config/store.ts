@@ -17,6 +17,8 @@ import { isRecord } from "../is-record.ts";
 /** Only user-adjustable Pi-desk preferences belong here. Implementation defaults stay in source. */
 export interface PiDeskConfig {
   version: 1;
+  /** Enables the retained Sentinel approval and Pi Desk-managed plugin integrations. Defaults off. */
+  security?: { sentinelEnabled?: boolean };
   artifacts?: { promptEnabled?: boolean };
   chat?: { chats?: Record<string, unknown> };
   appearance?: { fonts?: Record<string, unknown> };
@@ -31,6 +33,7 @@ export interface PiDeskConfig {
   projects?: Record<string, unknown>;
   localNotification?: Record<string, unknown>;
   networkProxy?: Record<string, unknown>;
+  plugins?: { sandboxed?: Record<string, boolean> };
   [key: string]: unknown;
 }
 
@@ -318,6 +321,15 @@ export function readPiDeskConfigSync(path = getPiDeskConfigPath()): PiDeskConfig
     return readPiDeskConfigUnlocked(path, true);
   } finally {
     release();
+  }
+}
+
+/** One authoritative feature gate for Sentinel and its managed integrations. Missing/invalid config is off. */
+export function isPiDeskSentinelEnabledSync(): boolean {
+  try {
+    return readPiDeskConfigSync().security?.sentinelEnabled === true;
+  } catch {
+    return false;
   }
 }
 

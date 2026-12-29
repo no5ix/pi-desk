@@ -22,25 +22,23 @@
  * what an ask should do, `canRenderOlderSentinel` refuses the state where the affordance is
  * visible and inert, `olderPageOutcome` names what a settled page did (and therefore whether
  * the reader's next ask has to be a real request), and `createOlderPageLock` is a paging right
- * with an owner and an age, so a reader's click can take the row back from a request that
- * stopped answering.
+ * with an owner and an age, so an automatic re-check can recover a request that stopped
+ * answering without allowing its straggler to release the new owner's right.
  */
 
 import { MAX_NAVIGATED_LOADED_MESSAGES, OLDER_PAGE_RETRY_MS } from "./chat-lazy-load.ts";
+import { PANEL_READ_TIMEOUT_MS } from "./fetch-timeout.ts";
 
 /**
- * How long a paging right may be held before a reader's click takes it over.
+ * How long a paging right may be held before any caller can recover it.
  *
- * The release lives in the settlement of the request, and the request goes through
- * `fetchWithRetry` (6 s, retried at 10 s). A lock that outlives the retry's own budget has no
- * live owner worth respecting: the reader is standing on the row, and a lock that cannot be
- * reclaimed is the "scroll up many times, nothing happens" report. Eight seconds is the retry
- * budget plus the transport's own slack.
+ * The release normally lives in the request settlement. A history read can spend one header
+ * deadline on each of two fetch attempts and another deadline reading the response body. The
+ * lock must outlive that full worst-case lifecycle plus a small scheduling margin; otherwise an
+ * automatic sentinel re-check can start a duplicate page while the original retry is still live.
+ * Session changes are handled separately by session-scoped lock ownership and explicit invalidation.
  */
-export const OLDER_PAGE_LOCK_STALE_MS = 8_000;
-
-/** Consecutive settles that made no progress before the row stops asking on its own. */
-export const OLDER_PAGE_NO_PROGRESS_AUTO_ASKS = 2;
+export const OLDER_PAGE_LOCK_STALE_MS = PANEL_READ_TIMEOUT_MS * 3 + 2_000;
 
 export interface OlderPageLockOwner {
   readonly sessionId: string;
@@ -49,23 +47,32 @@ export interface OlderPageLockOwner {
   readonly at: number;
 }
 
+export interface OlderPageRequestLease {
+  owner: OlderPageLockOwner;
+  controller: AbortController;
+  signal: AbortSignal;
+}
+
 export interface OlderPageLock {
   /**
-   * Take the paging right. `null` when someone else holds it and the hold is fresh: the
-   * request owns the row until it settles, or until a `force` ask (a reader's click, an
-   * app-driven navigation) finds the hold older than {@link OLDER_PAGE_LOCK_STALE_MS} and
-   * takes it. A steal never releases the previous owner's token — `release` is a no-op for a
-   * non-owner, so a straggler settlement cannot free a right it does not own.
+   * Take the paging right. `null` when someone else holds it and the hold is fresh. Any caller
+   * may reclaim an expired hold; `force` only bypasses the retry cooldown in the ask planner.
+   * A steal never releases the previous owner's token — `release` is a no-op for a non-owner,
+   * so a straggler settlement cannot free a right it does not own.
    */
   claim(sessionId: string, options?: { force?: boolean; now?: number }): OlderPageLockOwner | null;
+  /** Claim the right and create its abort signal as one atomic request lease. */
+  begin(sessionId: string, options?: { force?: boolean; now?: number }): OlderPageRequestLease | null;
   /** Release, and only for the current owner. Returns whether this token released. */
   release(owner: OlderPageLockOwner | null | undefined): boolean;
+  /** Finish the owned request and release its controller/lock together. */
+  finish(owner: OlderPageLockOwner | null | undefined): boolean;
   owner(): OlderPageLockOwner | null;
   /**
-   * Is the row owned? A `force` caller (a click) is told "not busy" once the hold is stale, so
-   * the click can plan a real ask; the plan then claims and the claim decides.
+   * Is the row owned? A stale hold is no longer busy for automatic or forced callers; claim()
+   * then replaces its owner token.
    */
-  isBusy(options?: { force?: boolean; now?: number }): boolean;
+  isBusy(options?: { force?: boolean; now?: number; sessionId?: string }): boolean;
   /** Drop the right: a session switch, an unmount. A straggler settlement must not own it. */
   invalidate(): void;
 }
@@ -79,38 +86,71 @@ export interface OlderPageLock {
 export function createOlderPageLock(now: () => number = () => Date.now()): OlderPageLock {
   let current: OlderPageLockOwner | null = null;
   let sequence = 0;
+  let activeController: AbortController | null = null;
+  let activeControllerOwner: OlderPageLockOwner | null = null;
+  const release = (owner: OlderPageLockOwner | null | undefined): boolean => {
+    if (!owner || !current || current !== owner) return false;
+    current = null;
+    if (activeControllerOwner === owner) {
+      activeController = null;
+      activeControllerOwner = null;
+    }
+    return true;
+  };
+  const claim = (sessionId: string, options?: { force?: boolean; now?: number }): OlderPageLockOwner | null => {
+    // One clock per call, from the caller when it has one: the age test compares this call's
+    // reading with the reading the hold was stamped with, and mixing `performance.now` (the
+    // module default) with the caller's `Date.now` would make every hold look ancient.
+    const at = options?.now ?? now();
+    if (current && current.sessionId === sessionId && at - current.at < OLDER_PAGE_LOCK_STALE_MS) {
+      // A force ask over a *fresh* hold is two asks for the same cursor: the first one is
+      // still in flight, and a second prepend of the same page is a duplicated transcript.
+      return null;
+    }
+    // Any successful ownership change retires the previous transport, even when a caller uses
+    // the lower-level claim API instead of begin(). This keeps the lock and request lifecycle
+    // inseparable for every consumer of the shared controller.
+    activeController?.abort();
+    activeController = null;
+    activeControllerOwner = null;
+    current = { sessionId, requestId: ++sequence, at };
+    return current;
+  };
   return {
-    claim(sessionId, options) {
-      // One clock per call, from the caller when it has one: the age test compares this call's
-      // reading with the reading the hold was stamped with, and mixing `performance.now` (the
-      // module default) with the caller's `Date.now` would make every hold look ancient.
-      const at = options?.now ?? now();
-      if (current && !(options?.force && at - current.at >= OLDER_PAGE_LOCK_STALE_MS)) {
-        // A force ask over a *fresh* hold is two asks for the same cursor: the first one is
-        // still in flight, and a second prepend of the same page is a duplicated transcript.
-        return null;
-      }
-      current = { sessionId, requestId: ++sequence, at };
-      return current;
+    claim,
+    begin(sessionId, options) {
+      const owner = claim(sessionId, options);
+      if (!owner) return null;
+      // The claim has already retired the previous transport. This controller is now the sole
+      // abort signal associated with the new owner's paging right.
+      const controller = new AbortController();
+      activeController = controller;
+      activeControllerOwner = owner;
+      return { owner, controller, signal: controller.signal };
     },
-    release(owner) {
-      if (!owner || !current || current !== owner) return false;
-      current = null;
-      return true;
-    },
+    release,
+    finish: release,
     owner() {
       return current;
     },
     isBusy(options) {
-      if (!current) return false;
+      if (!current || (options?.sessionId && current.sessionId !== options.sessionId)) return false;
       const at = options?.now ?? now();
-      return !(options?.force && at - current.at >= OLDER_PAGE_LOCK_STALE_MS);
+      return at - current.at < OLDER_PAGE_LOCK_STALE_MS;
     },
     invalidate() {
       current = null;
+      activeController?.abort();
+      activeController = null;
+      activeControllerOwner = null;
     },
   };
 }
+
+/** Shared lock type for both older and newer page requests. */
+export type HistoryPageLockOwner = OlderPageLockOwner;
+export type HistoryPageLock = OlderPageLock;
+export const createHistoryPageLock = createOlderPageLock;
 
 export interface OlderAskState {
   /** Rows this tab holds above the rendered window (`startIndex`). */
@@ -142,8 +182,6 @@ export interface OlderAskState {
   latch: { token: string; at: number } | null;
   /** Consecutive no-progress settles so far. */
   noProgress?: number;
-  /** The most no-progress settles the row may keep asking about on its own. */
-  noProgressBudget?: number;
 }
 
 export type OlderAskDecision =
@@ -155,7 +193,7 @@ export type OlderAskDecision =
   | { action: "done" }
   /** A request owns the row. */
   | { action: "busy" }
-  /** This exact ask was already made inside the cooldown, or the no-progress budget is spent. */
+  /** This exact ask was already made inside the bounded retry cooldown. */
   | { action: "throttled" };
 
 /**
@@ -166,9 +204,29 @@ export type OlderAskDecision =
  * reveal that is a no-op must fall through to the page the server would answer — that fall
  * through is the whole reason this function exists.
  *
- * A cursor of `null` is "done", not a silent return: the caller keeps the row for a click and
- * never claims a request.
+ * A cursor of `null` is "done", not a silent return: the caller refuses to render a sentinel
+ * that cannot issue a request.
  */
+/**
+ * The common request gate for both history directions. Direction-specific affordances (older
+ * local-row reveal) stay outside this function; ownership, cursor validity, and retry timing do
+ * not. Keeping this gate singular prevents older and newer requests from drifting on busy,
+ * terminal, and cooldown semantics.
+ */
+export function planHistoryPageRequest(state: {
+  hasMore: boolean;
+  cursor: string | null;
+  loading: boolean;
+  now: number;
+  retryAfter: number;
+  force?: boolean;
+}): OlderAskDecision {
+  if (state.loading) return { action: "busy" };
+  if (!state.hasMore || !state.cursor) return { action: "done" };
+  if (!state.force && state.now < state.retryAfter) return { action: "throttled" };
+  return { action: "fetch", cursor: state.cursor };
+}
+
 export function planOlderAsk(state: OlderAskState): OlderAskDecision {
   const cap = state.windowCap ?? MAX_NAVIGATED_LOADED_MESSAGES;
   const force = state.force === true;
@@ -183,41 +241,55 @@ export function planOlderAsk(state: OlderAskState): OlderAskDecision {
     return { action: "reveal", token };
   }
 
-  if (!state.hasEarlierMessages || !state.cursor) return { action: "done" };
+  // At capacity, directional retention evicts from the newer edge, so older navigation remains
+  // possible. A failed/empty page is retryable after bounded exponential backoff.
+  const retryAfter = state.latch?.token === state.cursor
+    ? state.latch.at + historyPageRetryDelay(state.noProgress ?? 0)
+    : 0;
+  return planHistoryPageRequest({
+    hasMore: state.hasEarlierMessages,
+    cursor: state.cursor,
+    loading: state.loading,
+    now: state.now,
+    retryAfter,
+    force,
+  });
+}
 
-  // The rendered window's ceiling, with nothing hidden above it, is a real end: a page that
-  // lands there is the page the retention policy evicts in the same breath, so every ask returns
-  // the reader to the row they stand on. Past the ceiling, older rows are reached by a navigation
-  // (a search jump loads a window around its own target), never by scrolling forever — and the
-  // row must not sit there asking. `canRenderOlderSentinel` refuses to draw it in that state.
-  // A window at the ceiling that still holds rows above it keeps the old answer: the ask is not
-  // the dead end there, and a page is what the reader has left.
-  // The ceiling ends the ask only when the loaded window itself is full: a remembered
-  // `visibleCount` at the cap over a fresh tail window (the per-session memory restores the
-  // rendered size, the load answers with the tail) still has room for a page, and refusing
-  // the ask there left the row hidden and the scroll-up answered by silence until a reload
-  // cleared the memory. The retention policy evicts a page only once the loaded count
-  // passes the cap, so a loaded window below it keeps what a fetch brings.
-  const loadedWindowFull = state.loadedCount === undefined || state.loadedCount >= cap;
-  if (state.visibleCount >= cap && state.hiddenRows === 0 && loadedWindowFull) return { action: "done" };
-
-  const budget = state.noProgressBudget ?? OLDER_PAGE_NO_PROGRESS_AUTO_ASKS;
-  if (!force && (state.noProgress ?? 0) >= budget) return { action: "throttled" };
-  if (!force && state.latch?.token === state.cursor && state.now - state.latch.at < OLDER_PAGE_RETRY_MS) {
-    return { action: "throttled" };
-  }
-  return { action: "fetch", cursor: state.cursor };
+/**
+ * The newer-edge half of the same pagination decision. It has no local-row reveal path, but
+ * shares the lock, cursor validity and bounded retry policy with older paging.
+ */
+export function planNewerAsk(state: {
+  hasLaterMessages: boolean;
+  cursor: string | null;
+  loading: boolean;
+  now: number;
+  retryUntil: number;
+}): OlderAskDecision {
+  return planHistoryPageRequest({
+    hasMore: state.hasLaterMessages,
+    cursor: state.cursor,
+    loading: state.loading,
+    now: state.now,
+    retryAfter: state.retryUntil,
+  });
 }
 
 /**
  * The outcome of a settled page, named.
  *
- * `progress` is the only outcome that keeps the ask latched on its cursor: a page that failed,
- * went stale, was aborted, came back empty, or landed on the same cursor left the reader exactly
- * where they were, and their next ask has to be a real request — not an instant return from a
- * latch. A page that landed rows is the one answer that must not be asked twice for one cursor.
+ * The outcome is deliberately independent of retry timing: the caller retains a timestamped
+ * latch for a no-progress result, and planOlderAsk expires it with bounded backoff. A page that
+ * moved the cursor is progress and resets the backoff; a page that did not move it remains
+ * askable after the cooldown rather than becoming permanently disabled.
  */
-export type OlderPageOutcome = "loaded" | "empty" | "stale" | "failed" | "aborted";
+/** Shared bounded retry schedule for both directions of history navigation. */
+export function historyPageRetryDelay(noProgress = 0): number {
+  return OLDER_PAGE_RETRY_MS * (2 ** Math.min(Math.max(noProgress, 0), 3));
+}
+
+export type OlderPageOutcome = "loaded" | "empty" | "empty-advanced" | "stale" | "failed" | "aborted";
 
 export function olderPageOutcome(
   context: { messages?: unknown[]; oldestEntryId?: string | null } | false | null | undefined,
@@ -230,34 +302,28 @@ export function olderPageOutcome(
   if (context === false) return { outcome: "stale", progress: false };
   if (!context) return { outcome: "failed", progress: false };
   const landed = (context.messages?.length ?? 0) > 0;
-  if (!landed) return { outcome: "empty", progress: context.oldestEntryId != null && context.oldestEntryId !== askedCursor };
+  if (!landed) {
+    const progress = context.oldestEntryId != null && context.oldestEntryId !== askedCursor;
+    return { outcome: progress ? "empty-advanced" : "empty", progress };
+  }
   return { outcome: "loaded", progress: context.oldestEntryId !== askedCursor };
 }
 
 /**
- * Whether the row may be on screen.
+ * Whether the older-history row may be on screen.
  *
- * A row over rows this tab already holds is honest on its own: the ask reveals them. A row that
- * promises the server's next page needs the watermark to ask for it with, and a row that has
- * neither is an affordance that answers nothing — the report is "I scroll up many times and
- * nothing loads", and the reader has no way to know the app is not trying.
+ * Hidden rows are always revealable. At the loaded-window ceiling, a server page is still
+ * useful because directional retention evicts from the newer edge; the only inert state is
+ * a server claim without a cursor.
  */
 export function canRenderOlderSentinel(state: {
   startIndex: number;
   hasEarlierMessages: boolean;
   cursor: string | null;
-  /**
-   * The loaded window is at its ceiling, where a fetch cannot land rows: the caller
-   * computes it from the loaded count, not the remembered rendered-window size alone.
-   * A `visibleCount` at the cap over a fresh tail window still has room for a page.
-   */
+  /** Retained for call-site compatibility; bidirectional trimming can always make room. */
   atWindowCeiling?: boolean;
 }): boolean {
-  if (state.startIndex > 0) return true;
-  // Nothing hidden, and a fetch cannot help: an affordance that answers nothing is the failure
-  // this function exists to refuse, and it is the reader's own report ("I scroll up many times
-  // and nothing loads") that it is asked to prevent.
-  if (state.atWindowCeiling) return false;
+  if (state.startIndex > 0 && !state.atWindowCeiling) return true;
   return state.hasEarlierMessages && Boolean(state.cursor);
 }
 
@@ -273,9 +339,10 @@ export function canRenderOlderSentinel(state: {
  * head rows (`0..keepPrefix`) and swaps the tail for the fresh window's rows; the history pair
  * stays the reader's, because the cursor row lives in the kept head.
  *
- * `null` means "replace": the fresh floor is not inside the loaded window (a leaf jump, a
- * navigation, a branch switch - the fresh window is the truth), the loaded window is empty, or
- * both windows start at the same row (there is nothing above to keep).
+ * `null` means "replace": the fresh floor is not inside the loaded window (there is no
+ * demonstrated shared prefix), the loaded window is empty, or both windows start at the same row
+ * (there is nothing above to keep). This also works across a branch change: rows before a fresh
+ * floor found inside the loaded window are the shared trunk; only the abandoned tail is replaced.
  */
 export function planLoadedWindowMerge(
   loadedIds: string[],
@@ -286,6 +353,7 @@ export function planLoadedWindowMerge(
   if (keepPrefix <= 0) return null;
   return { keepPrefix };
 }
+
 
 /**
  * True when the window on screen is **ahead** of the freshly read one, so applying the read
@@ -298,29 +366,73 @@ export function planLoadedWindowMerge(
  * which deletes exactly the rows the page earned after the read began — the report "the session
  * took my steer and the conversation shows nothing until I reload".
  *
- * The page is ahead when its newest addressed row is missing from the read, and — when the
- * read's window ends exactly at that row — when the page carries unaddressed tail slots (`""`
- * from an optimistic send or a claim) on top of it: the file has not moved, the read predates
- * those rows. Once the file moves past the page's addressed tail, the read applies again (its
- * window carries the injected rows), so an unaddressed row can never poison the page's reads.
- * A leaf jump whose live tail legitimately leaves the window goes through the leaf-scoped read,
- * not through this rule.
+ * The page is ahead when the fresh read's newest visible row overlaps a contiguous suffix
+ * of the retained window, and the retained window has addressed rows or an unaddressed optimistic
+ * slot after it. Requiring overlap prevents an unrelated branch with different IDs from being
+ * mistaken for a stale read. A leaf jump whose live tail legitimately leaves the window goes
+ * through the leaf-scoped read, not through this rule.
  */
-export function liveTailAheadOfRead(loadedIds: string[], freshIds: string[]): boolean {
+export function liveTailAheadOfRead(
+  loadedIds: string[],
+  freshIds: string[],
+  hasLaterMessages = false,
+): boolean {
   if (loadedIds.length === 0 || freshIds.length === 0) return false;
-  const freshLast = freshIds[freshIds.length - 1];
-  let realTail: string | null = null;
-  for (let i = loadedIds.length - 1; i >= 0; i -= 1) {
-    const id = loadedIds[i];
-    if (id) {
-      realTail = id;
-      break;
-    }
+
+  // The fresh page may start before the currently retained window (the reader has already
+  // paged/trimmed older rows). Its newest visible row must still overlap the retained window,
+  // and the shared suffix from that row backward must be contiguous on both sides. A missing
+  // tail ID or a single unrelated overlap is not enough to prove that this is the same branch.
+  const freshTailIndex = freshIds.length - 1;
+  const loadedTailIndex = loadedIds.lastIndexOf(freshIds[freshTailIndex]);
+  if (loadedTailIndex < 0) return false;
+  let freshIndex = freshTailIndex;
+  let loadedIndex = loadedTailIndex;
+  let overlap = 0;
+  while (freshIndex >= 0 && loadedIndex >= 0 && freshIds[freshIndex] === loadedIds[loadedIndex]) {
+    overlap += 1;
+    freshIndex -= 1;
+    loadedIndex -= 1;
   }
-  if (realTail === null) return false;
-  // The page's newest addressed row is beyond this read: the read predates it.
-  if (realTail !== freshLast) return !freshIds.includes(realTail);
-  // The file has not moved past the page's tail and the page carries unaddressed
-  // rows on top of it (a claim, an optimistic send): this read predates them.
-  return loadedIds[loadedIds.length - 1] === "";
+  const retainedForwardGap = hasLaterMessages
+    && loadedTailIndex === loadedIds.length - 1
+    && loadedTailIndex > 0;
+  // A forward gap plus an exact live-tail overlap is sufficient even when the fresh read
+  // contains only one visible row (for example, a short tail after a very long trimmed gap).
+  // Without that explicit gap claim, retain the stricter two-row proof against false matches.
+  if (overlap < (retainedForwardGap ? 1 : 2)) return false;
+
+  // The retained window has addressed rows after the fresh read's tail, or an unaddressed
+  // optimistic/live row occupies the final slot while stream alignment is still pending.
+  const hasAddressedSuffix = loadedIds.slice(loadedTailIndex + 1).some((id) => id.length > 0);
+  const hasUnaddressedTail = loadedTailIndex < loadedIds.length - 1
+    && loadedIds[loadedIds.length - 1] === "";
+  if (hasAddressedSuffix || hasUnaddressedTail) return true;
+
+  // The reader may have trimmed the newer edge, then received live rows beyond that gap.
+  // A fresh tail read can overlap the live suffix while containing the missing middle rows.
+  // Keep the current bounded window and its forward cursor in this case; the next forward-page
+  // request fills the gap and is inserted at its retained boundary.
+  return retainedForwardGap;
+}
+
+/**
+ * A full-session read can finish with the leaf it started on after a persisted live message has
+ * already advanced the active leaf. Treat that response as a lagging snapshot only when the
+ * request began on the returned leaf (or before the first leaf was resolved) and the retained
+ * rows prove a contiguous live suffix. A request that began on another leaf is a real branch
+ * change, not a stale-read race.
+ */
+export function isLaggingLiveBranchRead(input: {
+  requestBranchToken: string | null;
+  currentBranchToken: string | null;
+  responseBranchToken: string;
+  loadedIds: string[];
+  freshIds: string[];
+  /** The retained window has rows beyond its visible tail because newer history was trimmed. */
+  hasLaterMessages?: boolean;
+}): boolean {
+  return (input.requestBranchToken === null || input.requestBranchToken === input.responseBranchToken)
+    && input.currentBranchToken !== input.responseBranchToken
+    && liveTailAheadOfRead(input.loadedIds, input.freshIds, input.hasLaterMessages === true);
 }

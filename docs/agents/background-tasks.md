@@ -9,7 +9,7 @@ see, and a task in the conversation the panel cannot stop.
 
 ## The contract it reads
 
-The extension publishes a host interface on the session's `EventBus`
+The extension publishes a host interface on the session's routed `EventBus`
 (`node_modules/pi-background-tasks/docs/api/eventbus-host-v1.md`):
 
 - `pi-background-tasks:host:request:v1` — `{schema_version, request_id, operation, payload}`.
@@ -44,49 +44,33 @@ Rules the interface imposes, all of them pinned in `lib/background-tasks/host-cl
 - **`logs` is a byte window** of the task's output file, tail by default, capped at 65536 bytes
   (asking for more is answered `TOO_LARGE`, so the client clamps its own request).
 
-## Which copy loads (`lib/background-tasks/extension.ts`)
+## Which copy loads (`lib/sandbox/plugin-worker-plan.ts`)
 
-A conversation gets exactly one `pi-background-tasks` activation, and it is picked per **working
-directory**, in this order:
-
-1. the plugin the user installed for pi — a non-filtered entry in the settings' `packages` whose
-   source names the package (`npm:pi-background-tasks`, a git source), resolved through
-   `DefaultPackageManager.listConfiguredPackages()`. Global (`user`) installs land under
-   `~/.pi/agent/npm/node_modules/<pkg>`; that is the copy Settings › Plugins shows as Loaded, the
-   one `/bg` runs, and the one the panel must talk to. A project-scoped install counts only in a
-   trusted project — it is project code.
-2. the copy this checkout ships as a dependency (`node_modules/pi-background-tasks`), so a plain
-   `npm run dev` from the app's own directory works with nothing configured in pi.
-
-The extension file is the manifest's `background-tasks` resource — by resource name, else by the
-file's own name — never "the first extension the package lists": a package with several resources
-and no such name is not loaded under a guess. A settings entry with resource filters, or switched
-off in Settings, is skipped: that is the user's own decision about this package's resources. The
-answer is cached per cwd for 30 seconds (`invalidateBackgroundTasksEntryCache()` drops it) so a
-plugin installed while the app runs is picked up, and a removed one is noticed.
-
-**Resolution order is the load-bearing part.** The app runs from any checkout: a linked worktree
-ships no dependency of its own, and looking only at `node_modules` under `process.cwd()` made the
-panel answer *"pi-background-tasks is not installed"* and left the session with no extension (so
-`/bg` had no slash commands) while the Plugins page showed the package Loaded, globally. The
-`not-installed` state now means what it says: no copy of the extension exists for this
-conversation's directory, with the plugin install as the named remedy.
+The session plan uses the SDK's ordinary resource discovery for configured and auto-discovered
+extensions. Direct app dependencies with Pi extension manifests are also fed into that resolver as
+package sources. String and object manifest entries are normalized to concrete files, and the same
+enabled paths, roots, and source metadata are supplied to the host runtime and the per-session
+worker. There is no Background Tasks-specific entrypoint resolver or loading exception.
 
 ## Where the bridge lives (`lib/rpc-manager.ts`)
 
-`lib/background-tasks/extension.ts` resolves the entrypoint as above and hands it to the session
-as `additionalExtensionPaths`, together with an `extensionsOverride` that keeps **one**
-activation. Two activations mean two registries and a panel that leases one of them: a task
-started in the conversation would not appear, and a task in the panel would not be stoppable.
-The user's own copy wins the dedupe — anything under `~/.pi/agent` (the plugin layout) or under
-pi's package dir counts as the user's — because that is the copy `/bg`, `/tasks` and the
+`lib/sandbox/plugin-worker-plan.ts` resolves the entrypoint as above and supplies the same enabled
+paths to the parent runtime and the per-session worker. Entry points that subscribe to the generic
+host API channel convention (`*:host:*:v1`) are host-owned when the parent supplies its host-tool
+and command invokers: the parent instance owns the registry, and the worker proxy delegates tools,
+commands, and shortcuts through logical plugin identity with the real parent context. The worker
+copy remains passive except for shutdown cleanup. Other entry points retain the worker-owned routing
+in `lib/sandbox/plugin-event-bus.ts`, where host emissions go to the worker and worker emissions
+return as authenticated executor frames. There is no second task registry and no Background
+Tasks-specific routing. Chat workspaces retain their dedicated loader and tool-surface policy. The
+user's own copy wins logical-identity dedupe — anything under `~/.pi/agent` (the plugin layout) or
+under pi's package dir counts as the user's — because that is the copy `/bg, /tasks` and the
 extension's update notice talk about.
 
 `lib/background-tasks/bridges.ts` keeps one `BackgroundTaskHostClient` per live conversation,
 keyed by session id and grouped by `cwd`. `lib/rpc-manager.ts` attaches it when the wrapper is
 created and releases it in `destroy()`/`shutdown()` — a bridge outliving its session is a client
-with two listeners on a bus whose extension is gone. The bridge is created on the **same
-`EventBus` instance** the session's extensions were handed, before the session binds, which is
+with two listeners on a bus whose extension is gone. The bridge is created on the **same routed or parent `EventBus` instance** the session's extensions were handed, before the session binds, which is
 why the activation's `ready` frame is heard and not missed.
 
 `lib/background-tasks/service.ts` reads **one conversation's registry**: the card shows the tasks
@@ -95,7 +79,10 @@ only. A task id belonging to a sibling conversation is answered with the extensi
 `NOT_FOUND` — that is the true news, and truer than a pi-desk index of task ids (a second
 registry) or a probe of the project's other conversations, whose tasks the card does not show. An
 activation that does not answer is reported in `sessions[].state` and contributes no tasks and no
-counts — a partial answer is not "nothing is running".
+counts — a partial answer is not "nothing is running". Reconnecting to a live worker preserves its
+registry; a host-owned registry also survives worker replacement. A true session/runtime process
+shutdown closes the owning activation, and pi-desk does not invent a second persistent mirror of
+task state.
 
 `stop_all` acts on the frozen selection it is handed. The card hands it the running ids it is
 showing; the composer's stop control has a count and no list, so it sends `allRunning: true` and
@@ -359,6 +346,15 @@ the extension API** — the app maps a command the extension already registers o
 already has, and `/bg-tasks <taskId>` opens the card on the project's list, where the task is a row.
 `lib/background-tasks/command.test.mjs` and `hooks/mcp-slash-command.test.mjs` pin it.
 
+For a worker-owned interactive UI, the generic worker proxy keeps the plugin's `ctx.ui.custom`
+factory in the worker and exposes only an opaque component handle to the host. Render, input,
+invalidation, `done`, disposal, and worker shutdown cross the existing plugin RPC boundary as
+serializable data; callback-valued UI options and keybinding queries fail explicitly instead of
+being serialized or silently stubbed. For a host-owned entry point, the session proxy delegates the
+command to the parent handler with the real interactive context, so the factory executes in the
+host process without serializing callbacks. The browser's non-interactive card mapping above is
+independent of both paths.
+
 ## The finished task is announced by the card, not by the chat or a burst
 
 `pi-background-tasks` appends a custom message when a task finishes (`customType:
@@ -619,7 +615,6 @@ worker's conversation gets is the coordinator's notice (`lib/supervisor-notice.t
 | `lib/background-tasks/protocol.test.mjs` | channels, schemas, frames, task views, the documented result shapes, the error-code set |
 | `lib/background-tasks/host-client.test.mjs` | lease and sequence rules, **the lease a change listener takes at once and the `subscribe` counts it hands to `onCounts`**, the single retry, timeouts, change de-duplication, the closed activation, dispose, bounds |
 | `lib/background-tasks/integration.test.mjs` | the real extension on a real session: capabilities, an empty registry, a task the conversation started, the live feed, logs, stop, seen, `NOT_FOUND`, shutdown, no-extension; and the notification end to end — three tasks and their wake-up turns, one notice per channel, its span the whole job, silence at the settlement. Skips when no copy is installed |
-| `lib/background-tasks/extension.test.mjs` | which copy loads (the user's plugin under the agent dir, the copy the checkout ships), the manifest resource rule, source matching, the per-cwd cache, the switches, the dedupe, the loader options |
 | `lib/background-tasks/bridges.test.mjs` | the per-session registry: keying, project grouping, replacement, release, listeners, a late lease answer that cannot roll back the running mark (the test **awaits the lease answer** — the microtask that made the old check vacuous), a fresh registry read answering the live count and repairing the index, a first lease refused and retried until the extension answers |
 | `lib/background-tasks/service.test.mjs` | the per-conversation registry, partial failures, the owner answer, the frozen `stop_all` (including `allRunning`), the ranked `mark_seen`, the log window, the unavailable states |
 | `lib/background-tasks/running-index.test.mjs` | what the index keeps and drops, the edges it pushes, a released conversation's mark, an unacknowledged failure that stays |

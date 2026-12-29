@@ -88,8 +88,8 @@ test("archived projects sit in a folded Archive group and need a restore before 
   // New session in an archived project is refused, never a silent restore.
   assert.match(source, /if \(archivedProjectRoots\.has\(projectRoot\)\) \{\s*appNotify\.info\([^;]*sidebar\.projectArchivedNewSession[\s\S]*?return;/);
   // The archived row has no "+" and opens the restore menu, from "…" or a right-click.
-  assert.match(source, /\{!archived && \(\s*<button[\s\S]*?handleNewSession\(group\.projectRoot\)/);
-  assert.match(source, /onContextMenu=\{\(e\) => openProjectMenu\(e, group\.projectRoot, archived\)\}/);
+  assert.match(source, /\{!archived && \(\s*<button[\s\S]*?onNewSession\(group\.projectRoot\)/);
+  assert.match(source, /onContextMenu=\{\(e\) => onOpenProjectMenu\(e, group\.projectRoot, archived\)\}/);
   // The menu keeps the project it opened for across the exit (useShownWhileClosing), so
   // the closing panel still names the project whose rows it acted on.
   assert.match(source, /onRestore=\{\(\) => restoreProject\(shownProjectMenu\.root\)\}/);
@@ -97,7 +97,7 @@ test("archived projects sit in a folded Archive group and need a restore before 
   assert.match(source, /activeProjects\.map\(\(group\) => renderProjectGroup\(group\)\)\)\}\s*\{!projectsSectionFolded && archivedProjects\.length > 0 && \(\s*<ArchivedProjectsSection/);
   assert.match(source, /const archiveShown = archiveExpanded \|\| Boolean\(trimmedSessionQuery\)/);
   // Unfolding an archived project must not select it (that opens a composer there).
-  assert.match(source, /if \(archived\) \{\s*setExpandedArchivedProjects\(\(prev\) => toggleId\(prev, group\.projectRoot\)\);\s*return;\s*\}/);
+  assert.match(source, /if \(archivedProject\) \{\s*setExpandedArchivedProjects\(\(prev\) => toggleId\(prev, root\)\);\s*return;\s*\}/);
 });
 
 test("exposes the polled running-session set to the shell", () => {
@@ -191,7 +191,7 @@ test("does not expose disk-backed actions for transient sessions", () => {
 });
 
 test("hides subagent rows and aggregates their state into the main session row", () => {
-  assert.match(source, /const sessionFamilies = listSessionFamilies\(projectSessions\)/);
+  assert.match(source, /const sessionFamilies = useMemo\(\s*\(\) => listSessionFamilies\(projectSessions\),/);
   assert.match(source, /familySessions\.some\(\(session\) => session\.id === selectedSessionId\)/);
   assert.match(source, /familySessions\.some\(\(session\) => runningSessionIds\.has\(session\.id\)\)/);
   assert.doesNotMatch(source, /function SessionTreeItem/);
@@ -200,10 +200,10 @@ test("hides subagent rows and aggregates their state into the main session row",
 test("Chats sit beside Projects and never enter project grouping", () => {
   assert.match(
     source,
-    /const chatSessions = filteredSessions[\s\S]*?session\.workspaceKind === "chat" \|\| isChatCwd\(session\.cwd\)[\s\S]*?const projectSessions = filteredSessions\.filter\(/,
+    /const chatSessions = useMemo\(\s*\(\) => filteredSessions\s*\.filter\([\s\S]*?session\.workspaceKind === "chat" \|\| isChatCwd\(session\.cwd\)[\s\S]*?const projectSessions = useMemo\(\s*\(\) => filteredSessions\.filter\(/,
   );
-  assert.match(source, /const allChatFamilies = listSessionFamilies\(chatSessions\)/);
-  assert.match(source, /const sessionFamilies = listSessionFamilies\(projectSessions\)/);
+  assert.match(source, /const allChatFamilies = useMemo\(\(\) => listSessionFamilies\(chatSessions\),/);
+  assert.match(source, /const sessionFamilies = useMemo\(\s*\(\) => listSessionFamilies\(projectSessions\),/);
   assert.match(source, /groupByProject\(projectSessions,/);
   assert.match(source, /getRecentProjects\(allSessions\)/);
   assert.match(source, /sidebar-project-tree-header sidebar-chats-header/);
@@ -275,7 +275,7 @@ test("the Chats header shows its menu and add buttons only on hover, like Projec
 
 test("chats can be pinned and archived, ordered by recency with no date groups", () => {
   // Pins first, then the unread results, then the running chats, then recency.
-  assert.match(source, /const chatPreviewState = \{[\s\S]*?pinnedIds: pinnedChats,[\s\S]*?unreadIds: unreadSessionIds,[\s\S]*?runningIds: liveSessionIds,[\s\S]*?sendLaterIds: sendLaterSessionIds/);
+  assert.match(source, /const chatPreviewState = useMemo\([\s\S]*?pinnedIds: pinnedChats,[\s\S]*?unreadIds: unreadSessionIds,[\s\S]*?runningIds: liveSessionIds,[\s\S]*?sendLaterIds: sendLaterSessionIds/);
   // "Running" is work in flight, not only a live agent turn: the tier set is the server's running
   // list unioned with the conversations whose background tasks have not finished, so a conversation
   // a task is running in leads with the running rows instead of sitting in the recency band.
@@ -316,12 +316,12 @@ test("project sessions can be archived one by one (#200)", () => {
   assert.match(source, /APP_PREF_KEYS\.archivedSessions/);
   // Only top-level rows get the action, in the project tree and the chronological view.
   assert.match(source, /archiveActions=\{depth === 0 \? archiveActions : undefined\}/);
-  assert.match(source, /archiveActions=\{sessionArchiveActions\(node\.session\.id\)\}/);
-  assert.match(source, /archiveActions=\{sessionArchiveActions\(family\.root\.id\)\}/);
+  assert.match(source, /isSessionArchived=\{archivedSessions\.has\(node\.session\.id\)\}[\s\S]*?onToggleSessionArchive=\{onToggleSessionArchive\}/);
+  assert.match(source, /isSessionArchived=\{archivedSessions\.has\(family\.root\.id\)\}[\s\S]*?onToggleSessionArchive=\{toggleSessionArchiveRow\}/);
   // Archived roots leave the list for a per-project fold; a search lists them in place.
-  assert.match(source, /const archivedGroupTree = trimmedSessionQuery\s*\? \[\]\s*: fullGroupTree\.filter\(\(node\) => archivedSessions\.has\(node\.session\.id\)\)/);
+  assert.match(source, /const archivedGroupTree = useMemo\(\s*\(\) => \(trimmedSessionQuery\s*\? \[\]\s*: fullGroupTree\.filter\(\(node\) => archivedSessions\.has\(node\.session\.id\)\)\)/);
   assert.match(source, /trimmedSessionQuery \|\| !archivedSessions\.has\(family\.root\.id\)/);
-  assert.match(source, /setProjectsShowingArchived\(\(current\) => toggleId\(current, group\.projectRoot\)\)/);
+  assert.match(source, /setProjectsShowingArchived\(\(current\) => toggleId\(current, root\)\)/);
 });
 
 test("a chat's row menu can continue it in a project", () => {
@@ -432,14 +432,14 @@ test("show more reveals five sessions at a time and a project toggle resets it",
   );
   assert.match(
     source,
-    /\[group\.projectRoot\]: \(prev\[group\.projectRoot\] \?\? 0\) \+ 1/,
+    /\[root\]: \(prev\[root\] \?\? 0\) \+ 1/,
   );
   assert.match(
     source,
     /count: Math\.min\(MAX_VISIBLE_PROJECT_SESSIONS, hiddenSessionCount\)/,
   );
   // Reopening a project starts from its latest five sessions again.
-  assert.match(source, /setProjectSessionPages\(\(prev\) => \{[\s\S]*?delete next\[group\.projectRoot\]/);
+  assert.match(source, /setProjectSessionPages\(\(prev\) => \{[\s\S]*?delete next\[root\]/);
   // Legacy arrays meant "expanded everything"; migrate them to one extra page.
   assert.match(source, /Array\.isArray\(stored\)[\s\S]*?\.map\(\(root\) => \[root, 1\]\)/);
 });
@@ -450,12 +450,12 @@ test("an open project leads with its pins, then every unread result, then every 
   // the five rows so all of them fit.
   assert.match(
     source,
-    /const previewPredicates: PreviewPredicates<SessionTreeNode> = \{\s*isPinned: \(node\) => pinnedSessions\.has\(node\.session\.id\),\s*isUnread: \(node\) => treeHasUnreadSession\(node, group\.unreadIds\),\s*isRunning: \(node\) => treeHasRunningSession\(node, group\.runningIds\),[\s\S]*?\};/,
+    /const previewPredicates: PreviewPredicates<SessionTreeNode> = useMemo\(\(\) => \(\{\s*isPinned: \(node\) => pinnedSessions\.has\(node\.session\.id\),\s*isUnread: \(node\) => treeHasUnreadSession\(node, group\.unreadIds\),\s*isRunning: \(node\) => treeHasRunningSession\(node, group\.runningIds\),[\s\S]*?\}\)/,
   );
-  assert.match(source, /const groupTree = previewOrder\(unarchivedGroupTree, previewPredicates\);/);
+  assert.match(source, /const groupTree = useMemo\(\s*\(\) => previewOrder\(unarchivedGroupTree, previewPredicates\),/);
   assert.match(
     source,
-    /const alwaysVisibleRoots = unarchivedGroupTree\s*\.filter\(\(node\) => previewRowIsAlwaysVisible\(node, previewPredicates\)\)\s*\.length;/,
+    /const alwaysVisibleRoots = useMemo\(\s*\(\) => unarchivedGroupTree\s*\.filter\(\(node\) => previewRowIsAlwaysVisible\(node, previewPredicates\)\)\s*\.length,/,
   );
   assert.match(
     source,
@@ -482,7 +482,7 @@ test("Projects pane chooses between grouped and chronological views", () => {
 });
 
 test("the chronological view lists session families by activity with project labels", () => {
-  assert.match(source, /const timelineFamilies = projectViewMode === "timeline"/);
+  assert.match(source, /const timelineFamilies = useMemo\(\s*\(\) => \(projectViewMode === "timeline"/);
   assert.match(source, /sessionFamilies\.filter\(\(family\) =>/);
   assert.match(source, /\.sort\(\(a, b\) => b\.root\.modified\.localeCompare\(a\.root\.modified\)\)/);
   assert.match(source, /buildSessionTree\(\[family\.root, \.\.\.family\.subagents\]\)/);
@@ -516,10 +516,10 @@ test("a project's sessions are pinned through the server's state, not this brows
   assert.match(source, /const pinnedSessions = pins\.pinnedIds;/);
   assert.doesNotMatch(source, /APP_PREF_KEYS\.pinned/);
   assert.doesNotMatch(source, /setPinnedSessions|setPinnedChats|setPinnedProjects/);
-  assert.match(source, /pinned: pinnedSessions\.has\(id\),\s*onTogglePin: \(\) => \{ void pins\.toggleSessionPin\(id\); \},/);
+  assert.match(source, /const toggleSessionPinRow = useCallback\(\(id: string\) => \{\n\s*void pins\.toggleSessionPin\(id\);/);
   assert.match(
     source,
-    /const groupTree = previewOrder\(unarchivedGroupTree, previewPredicates\);/,
+    /const groupTree = useMemo\(\s*\(\) => previewOrder\(unarchivedGroupTree, previewPredicates\),/,
   );
   // The pin is tier 0 of the preview order, and the preview window keeps every pinned,
   // running, scheduled-prompt and unread row visible (a running row is live work, not an
@@ -531,7 +531,7 @@ test("a project's sessions are pinned through the server's state, not this brows
   assert.match(source, /const sendLaterSessionIds = useMemo\(\(\) => new Set\(sendLaterMarks\.keys\(\)\), \[sendLaterMarks\]\);/);
   assert.match(
     source,
-    /const alwaysVisibleRoots = unarchivedGroupTree\s*\.filter\(\(node\) => previewRowIsAlwaysVisible\(node, previewPredicates\)\)\s*\.length;/,
+    /const alwaysVisibleRoots = useMemo\(\s*\(\) => unarchivedGroupTree\s*\.filter\(\(node\) => previewRowIsAlwaysVisible\(node, previewPredicates\)\)\s*\.length,/,
   );
   assert.match(
     source,
@@ -595,7 +595,7 @@ test("projects can be pinned above the others from both project menus (S2)", asy
   assert.match(source, /const pinnedProjects = pins\.pinnedProjectRoots;/);
   assert.match(source, /void pins\.toggleProjectPin\(root\);/);
   assert.match(source, /onSelect: \(\) => \{ void pins\.toggleProjectPin\(projectRoot\); \} \},/);
-  assert.match(source, /const activeProjects = pinnedFirst\(\s*allProjects\.filter\(\(group\) => !archivedProjectRoots\.has\(group\.projectRoot\)\),\s*\(group\) => pinnedProjects\.has\(group\.projectRoot\),\s*\);/);
+  assert.match(source, /const activeProjects = useMemo\(\s*\(\) => pinnedFirst\(\s*allProjects\.filter\(\(group\) => !archivedProjectRoots\.has\(group\.projectRoot\)\),\s*\(group\) => pinnedProjects\.has\(group\.projectRoot\),\s*\),/);
   const nativeMenu = source.slice(source.indexOf("const showNativeProjectMenu = useCallback"));
   assert.match(nativeMenu.slice(0, 4000), /sidebar\.unpinProject" : "sidebar\.pinProject"/);
   assert.match(source, /pinned=\{pinnedProjects\.has\(shownProjectMenu\.root\)\}/);
@@ -625,7 +625,8 @@ test("a project session's row menus offer Fork, which opens the copy (S4)", () =
   assert.match(fork, /forkFailureMessage\(data\.code, /);
   assert.match(fork, /handleSelectSessionFromList\(forked\);/);
   // Project rows only (chats own a folder), and only a family's top row.
-  assert.equal((source.match(/onFork=\{forkSession\}/g) ?? []).length, 3);
+  assert.equal((source.match(/onFork=\{forkSession\}/g) ?? []).length, 2);
+  assert.equal((source.match(/onFork=\{onFork\}/g) ?? []).length, 2);
   assert.match(source, /onFork=\{depth === 0 \? onFork : undefined\}/);
   assert.match(sessionItemSource, /\.\.\.\(onFork \? \[\{ label: t\("sidebar\.fork"\), onSelect: \(\) => onFork\(session\) \}\] : \[\]\),/);
   assert.match(sessionItemSource, /onClick=\{\(\) => \{ setMenuOpen\(false\); onFork\(session\); \}\}/);

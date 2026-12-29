@@ -61,7 +61,9 @@ Two generated layers, composed by the launcher per session:
   `session-base.sb`): the agent-state baseline — named writable subpaths of the agent
   dir (`sessions/`, `chats/`, `background-tasks/`, `scheduled-tasks/`, `pi-web/`, and
   the listed state files with their atomic-temp regexes), the named in-process
-  extension stores (`~/.context-mode`), the credential read denials, the sensitive
+  extension stores under the **host** HOME (`HOME_EXTENSION_STORES`:
+  `~/.context-mode`, `~/.peekaboo`, `~/Library/Application Support/Peekaboo` — the
+  HOME Sentinel-approved Bash receives), the credential read denials, the sensitive
   writes, the host-profile-dir and Git-execution denials. It grants **no project-root
   writes at all** and is syntax-gated with `sandbox-exec -f … /usr/bin/true` before the
   launcher binds its socket.
@@ -71,9 +73,26 @@ Two generated layers, composed by the launcher per session:
   re-denied last, the shared `~/.pi/agent/sessions` tree write-denied, and the project
   deny set (`.env`, `.env.*`, `*.pem`, `*.key`, `.git/**`).
 
+  **The sandboxed HOME is a second HOME.** The launcher spawns the session executor
+  with `HOME = <scratch>/home` (`SANDBOX_SCRATCH_HOME_NAME` under
+  `sandboxScratchRoot`), created host-side at 0700, because the profile never makes
+  the host HOME writable. An in-process extension (the plugin worker inside the
+  executor) resolves its store through that HOME, so the layer — which revokes the
+  whole shared scratch — re-asserts **only** the named stores under it
+  (`opts.homeExtensionStores`, built by `homeExtensionStorePaths(scratchHome)`;
+  a store outside `/tmp/pi` throws, so the option can never widen the profile).
+  Order is load-bearing: base grant → scratch revocation → store re-assertion
+  (SBPL is last-match-wins). Without the re-assertion every session start logged
+  `hooks: store failed: EPERM: operation not permitted, mkdir
+  '<scratch>/home/.context-mode'` while the real-home store stayed writable —
+  pinned by `lib/sandbox/seatbelt-proof.test.mjs` and step 10 of
+  `lib/sandbox/child-launcher.test.mjs`.
+
 - **Writes**: a session writes its workspace, its session temp dir
-  (`/tmp/pi/sessions/<id>`, 0700, owner-checked), the Settings `writableRoots`, and the
-  named agent-dir state paths. **The shared scratch root `/tmp/pi` is never a writable
+  (`/tmp/pi/sessions/<id>`, 0700, owner-checked), the Settings `writableRoots`, the
+  named agent-dir state paths, and the named extension stores under its HOME
+  (the host HOME in approved Bash, `<scratch>/home` in the executor and its plugin
+  worker). **The shared scratch root `/tmp/pi` is never a writable
   root** (SBPL `(subpath X)` is a string prefix — `(subpath /tmp/pi)` reaches
   `/tmp/pi-sibling-*`). `pi-web/allowed-roots.json` and `PI_DESK_SANDBOX_PROJECTS` do
   not expand the write set.
@@ -360,3 +379,13 @@ boundary applies to conversations, not to the runtime's integrations.
 Git panel and editor actions initiated by the user execute through the trusted
 host-side services. Do not grant a session executor broad `.git` metadata access to work
 around Git UI failures.
+
+## No-Sentinel host capability mode
+
+The repository-owned `pi-desk-conf.json` setting `security.sentinelEnabled` is the single feature gate for Sentinel approval and Pi Desk's managed Context Mode/background-task integrations. It defaults to `false`.
+
+When false, the per-session Seatbelt executor and plugin worker remain active. Ordinary filesystem and Bash tools continue through the executor; commands the Sentinel analyzer would previously have escalated still run only inside Seatbelt and are never silently moved to the host. Ordinary user-managed Context Mode and pi-background-tasks plugins retain their normal Settings/plugin-worker loading path.
+
+Strict-sandbox sessions additionally receive explicit `host_bash`, `host_write`, and `host_edit` tools. These run outside Seatbelt only when the agent deliberately calls them. The structured `host_write`/`host_edit` tools reject credential stores, Pi agent data, Git metadata, hard-linked files, and another live session's workspace. `host_bash` is unrestricted user-level shell access and is not constrained by those structured file-tool checks. Ordinary sandbox-writable paths should continue to use the ordinary tools.
+
+Set `security.sentinelEnabled` to `true` to restore the retained Sentinel approval flow and the Pi Desk-managed Context Mode and background-task integrations. Restart the runtime after changing the setting so every session and the module-level subagent controller use the same configuration snapshot. The gate does not disable the per-session executor or plugin-worker process.

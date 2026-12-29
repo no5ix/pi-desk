@@ -27,10 +27,12 @@ import type {
   PluginToggleResult,
 } from "@/lib/api-types";
 import { errorMessage } from "@/lib/errors";
+import { readPiDeskConfigSync, updatePiDeskConfigSync } from "@/lib/pi-desk-config/store";
+import { isPluginSandboxed, packagePluginSandboxKey, standaloneExtensionSandboxKey, setPluginSandboxed, PLUGIN_SANDBOX_SETTINGS_ENABLED } from "@/lib/plugin-sandbox-settings";
 
 export const dynamic = "force-dynamic";
 
-type PluginAction = "install" | "remove" | "update" | "disable" | "enable";
+type PluginAction = "install" | "remove" | "update" | "disable" | "enable" | "sandbox" | "sandbox-all-off";
 
 function emptyCounts(): PluginResourceCounts {
   return { extensions: 0, skills: 0, prompts: 0, themes: 0 };
@@ -294,7 +296,10 @@ function collectResource(
   resourcesByPackage.set(key, resources);
 }
 
-function collectResources(paths: ResolvedPaths): {
+function collectResources(
+  paths: ResolvedPaths,
+  sandboxConfig: ReturnType<typeof readPiDeskConfigSync> | undefined,
+): {
   countsByPackage: Map<string, PluginResourceCounts>;
   resourcesByPackage: Map<string, PluginResourceInfo[]>;
   standaloneExtensions: PluginStandaloneExtensionInfo[];
@@ -314,6 +319,7 @@ function collectResources(paths: ResolvedPaths): {
       kind: "extension",
       scope: toPluginScope(resource.metadata.scope),
       enabled: resource.enabled,
+      sandboxed: isPluginSandboxed(sandboxConfig, standaloneExtensionSandboxKey(toPluginScope(resource.metadata.scope), resource.path)),
     }));
   totals.extensions += standaloneExtensions.filter((extension) => extension.enabled).length;
   return { countsByPackage, resourcesByPackage, standaloneExtensions, totals };
@@ -331,6 +337,7 @@ async function readPlugins(cwd: string): Promise<PluginsResponse> {
     settingsManager,
   });
 
+  const sandboxConfig = PLUGIN_SANDBOX_SETTINGS_ENABLED ? readPiDeskConfigSync() : undefined;
   const diagnostics: PluginDiagnostic[] = [];
   let countsByPackage = new Map<string, PluginResourceCounts>();
   let resourcesByPackage = new Map<string, PluginResourceInfo[]>();
@@ -347,7 +354,7 @@ async function readPlugins(cwd: string): Promise<PluginsResponse> {
       });
       return "skip";
     });
-    ({ countsByPackage, resourcesByPackage, standaloneExtensions, totals } = collectResources(resolved));
+    ({ countsByPackage, resourcesByPackage, standaloneExtensions, totals } = collectResources(resolved, sandboxConfig));
   } catch (error) {
     diagnostics.push({
       type: "error",
@@ -373,6 +380,7 @@ async function readPlugins(cwd: string): Promise<PluginsResponse> {
     return {
       source: pkg.source,
       scope,
+      sandboxed: isPluginSandboxed(sandboxConfig, packagePluginSandboxKey(scope, pkg.source)),
       canCheckForUpdates: isPluginSourceCheckable(pkg.source),
       filtered: pkg.filtered,
       disabled,
@@ -426,20 +434,42 @@ export async function POST(req: Request) {
       source?: string;
       scope?: PluginScope;
       packages?: unknown;
+      path?: string;
+      sandboxed?: boolean;
       cwd?: string;
     };
-    if (!body.cwd) return NextResponse.json({ error: "cwd required" }, { status: 400 });
     if (!body.action) return NextResponse.json({ error: "action required" }, { status: 400 });
+    if ((body.action === "sandbox" || body.action === "sandbox-all-off") && !PLUGIN_SANDBOX_SETTINGS_ENABLED) {
+      return NextResponse.json({ error: "Per-plugin sandbox settings are currently disabled" }, { status: 404 });
+    }
+    if (!body.cwd && body.action !== "sandbox-all-off") return NextResponse.json({ error: "cwd required" }, { status: 400 });
+    const cwd = body.cwd ?? process.cwd();
     const allowedRoots = await getAllowedFileRoots();
-    if (!isExistingFilePathAllowed(body.cwd, allowedRoots)) {
+    if (!isExistingFilePathAllowed(cwd, allowedRoots)) {
       return NextResponse.json({ error: "Access denied" }, { status: 403 });
     }
 
     const agentDir = getAgentDir();
-    const projectTrust = getProjectTrustStatus(body.cwd, agentDir);
-    const settingsManager = SettingsManager.create(body.cwd, agentDir, {
+    const projectTrust = getProjectTrustStatus(cwd, agentDir);
+    const settingsManager = SettingsManager.create(cwd, agentDir, {
       projectTrusted: projectTrust.trusted,
     });
+
+    if (body.action === "sandbox-all-off") {
+      const current = await readPlugins(cwd);
+      const globalOnly = body.cwd === undefined;
+      updatePiDeskConfigSync((config) => {
+        for (const pkg of current.packages) {
+          if (globalOnly && pkg.scope !== "global") continue;
+          setPluginSandboxed(config, packagePluginSandboxKey(pkg.scope, pkg.source), false);
+        }
+        for (const extension of current.standaloneExtensions) {
+          if (globalOnly && extension.scope !== "global") continue;
+          setPluginSandboxed(config, standaloneExtensionSandboxKey(extension.scope, extension.path), false);
+        }
+      });
+      return NextResponse.json(await readPlugins(cwd));
+    }
 
     if (body.packages !== undefined) {
       if (body.action !== "enable" && body.action !== "disable") {
@@ -455,7 +485,7 @@ export async function POST(req: Request) {
         body.action === "disable",
         projectTrust.trusted,
       );
-      return NextResponse.json({ ...(await readPlugins(body.cwd)), results } satisfies PluginsBulkResponse);
+      return NextResponse.json({ ...(await readPlugins(cwd)), results } satisfies PluginsBulkResponse);
     }
 
     const scope = toPluginScope(body.scope);
@@ -466,10 +496,36 @@ export async function POST(req: Request) {
       );
     }
     const packageManager = new DefaultPackageManager({
-      cwd: body.cwd,
+      cwd,
       agentDir,
       settingsManager,
     });
+    if (body.action === "sandbox") {
+      if (typeof body.sandboxed !== "boolean") {
+        return NextResponse.json({ error: "sandboxed must be a boolean" }, { status: 400 });
+      }
+      if (body.path !== undefined) {
+        if (typeof body.path !== "string" || !body.path.startsWith("/")) {
+          return NextResponse.json({ error: "an absolute extension path is required" }, { status: 400 });
+        }
+        const current = await readPlugins(cwd);
+        const extension = current.standaloneExtensions.find((item) => item.path === body.path && item.scope === scope);
+        if (!extension) return NextResponse.json({ error: "standalone extension was not found in this scope" }, { status: 404 });
+        const key = standaloneExtensionSandboxKey(scope, extension.path);
+        updatePiDeskConfigSync((config) => setPluginSandboxed(config, key, body.sandboxed!));
+      } else {
+        const source = body.source?.trim();
+        // The SDK reports global packages with its own scope word ("user"), while the wire and
+        // the persisted sandbox key use the normalized "global"; compare through toPluginScope
+        // so a global package's sandbox toggle is not refused as "not configured".
+        if (!source || !packageManager.listConfiguredPackages().some((item) => item.source === source && toPluginScope(item.scope) === scope)) {
+          return NextResponse.json({ error: "configured plugin source and scope are required" }, { status: 404 });
+        }
+        const key = packagePluginSandboxKey(scope, source);
+        updatePiDeskConfigSync((config) => setPluginSandboxed(config, key, body.sandboxed!));
+      }
+      return NextResponse.json(await readPlugins(cwd));
+    }
     const source = body.source?.trim();
     const local = scope === "project";
 
@@ -499,7 +555,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: `Unsupported action: ${body.action}` }, { status: 400 });
     }
 
-    return NextResponse.json(await readPlugins(body.cwd));
+    return NextResponse.json(await readPlugins(cwd));
   } catch (error) {
     return NextResponse.json({ error: errorMessage(error) }, { status: 500 });
   } finally {

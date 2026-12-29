@@ -8,6 +8,7 @@ interface PermissionSettings {
   mode: "off" | "strict";
   writableRoots: string[];
   denyRead: string[];
+  runtimeRestarted?: boolean;
 }
 
 const DEFAULT_SETTINGS: PermissionSettings = { mode: "strict", writableRoots: [], denyRead: [] };
@@ -36,6 +37,7 @@ export function PermissionsSettings() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  const [runtimeRestarted, setRuntimeRestarted] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -59,6 +61,7 @@ export function PermissionsSettings() {
   const save = async () => {
     setSaving(true);
     setSaved(false);
+    setRuntimeRestarted(false);
     setError(null);
     try {
       const next = {
@@ -79,6 +82,7 @@ export function PermissionsSettings() {
       });
       setWritableText(value.writableRoots.join("\n"));
       setDenyReadText(value.denyRead.join("\n"));
+      setRuntimeRestarted(value.runtimeRestarted === true);
       setSaved(true);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
@@ -105,7 +109,7 @@ export function PermissionsSettings() {
               Strict: every conversation runs under its own macOS Seatbelt profile, and every
               process it spawns inherits it (the launcher refuses a session whose policy cannot
               be enforced - fail closed). Off: conversations run with normal macOS permissions.
-              This setting never adds a sandbox to the runtime.
+              This setting never adds a sandbox to the runtime. Switching from Off to Strict restarts the Pi runtime so its trusted session launcher is initialized; active sessions will be interrupted. If Strict was already enabled before this update, restart once with `node bin/runtime.mjs restart`.
             </span>
           </span>
           <AppSelect
@@ -152,7 +156,7 @@ export function PermissionsSettings() {
       </section>
 
       {error && <p role="alert" className="settings-permissions-error">{error}</p>}
-      {saved && <p role="status" className="settings-permissions-description">Permissions saved. Conversations started after the save use them.</p>}
+      {saved && <p role="status" className="settings-permissions-description">{runtimeRestarted ? "Permissions saved. The Pi runtime was restarted with the strict session launcher; active sessions were interrupted." : "Permissions saved. Conversations started after the save use them."}</p>}
       <div className="settings-permissions-actions">
         <button type="button" className="settings-permissions-save" onClick={() => void save()} disabled={loading || saving}>
           {saving ? "Saving…" : "Save permissions"}

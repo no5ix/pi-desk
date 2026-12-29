@@ -52,6 +52,7 @@ import type { Translate } from "@/lib/i18n/types";
 import { readJsonOrThrow } from "@/lib/fetch-json";
 import { PluginDiscovery } from "./PluginDiscovery";
 import { errorMessage } from "@/lib/errors";
+import { PLUGIN_SANDBOX_SETTINGS_ENABLED } from "@/lib/plugin-sandbox-settings";
 
 type PluginScope = PluginPackageInfo["scope"];
 type PluginAction = "install" | "remove" | "update" | "disable" | "enable";
@@ -334,6 +335,7 @@ function PackageDetail({
   onAction,
   onCheckUpdate,
   onReloadSession,
+  onSandboxedChange,
 }: {
   pkg: PluginPackageInfo;
   cwd: string;
@@ -347,6 +349,7 @@ function PackageDetail({
   onAction: (action: PluginAction, pkg: PluginPackageInfo) => void;
   onCheckUpdate: () => void;
   onReloadSession: () => void;
+  onSandboxedChange: (pkg: PluginPackageInfo, sandboxed: boolean) => void;
 }) {
   const { t } = useI18n();
   const key = packageKey(pkg);
@@ -443,6 +446,14 @@ function PackageDetail({
               onChange={() => onAction(pkg.disabled ? "enable" : "disable", pkg)}
               label={pkg.disabled ? t("i18n.enablePackage") : t("i18n.disablePackage")}
             />
+            {PLUGIN_SANDBOX_SETTINGS_ENABLED && (
+              <ConfigSwitch
+                checked={pkg.sandboxed}
+                loading={busy || reloadBusy}
+                onChange={(checked) => onSandboxedChange(pkg, checked)}
+                label="Sandboxed"
+              />
+            )}
           </ConfigDetailActions>
         </ConfigDetailHeader>
         {!sessionId && (
@@ -451,6 +462,11 @@ function PackageDetail({
           </div>
         )}
       </div>
+      {PLUGIN_SANDBOX_SETTINGS_ENABLED && (
+        <div className="config-detail-heading-note">
+          When enabled, extension code runs inside the session's Seatbelt executor. Filesystem and child-process access are restricted, but network access is not blocked. Tools, commands, shortcuts, lifecycle hooks, basic UI prompts, status/messages, text widgets, and compatible autocomplete providers are bridged. Provider/MCP registrations and arbitrary custom TUI components are not. The worker also uses a scratch HOME and does not inherit user environment variables or the real PI_CODING_AGENT_DIR; plugins that need those settings or browser-cookie access may need Sandboxed turned off. Restart the session after changing this setting.
+        </div>
+      )}
 
       <ConfigDetailGrid>
         {description && (
@@ -534,7 +550,7 @@ function PackageDetail({
   );
 }
 
-function StandaloneExtensionDetail({ extension }: { extension: PluginStandaloneExtensionInfo }) {
+function StandaloneExtensionDetail({ extension, busy, actionError, actionMessage, onSandboxedChange }: { extension: PluginStandaloneExtensionInfo; busy: boolean; actionError: string | null; actionMessage: string | null; onSandboxedChange: (extension: PluginStandaloneExtensionInfo, sandboxed: boolean) => void }) {
   const { t } = useI18n();
   const status = extension.enabled ? "loaded" : "disabled";
 
@@ -545,7 +561,24 @@ function StandaloneExtensionDetail({ extension }: { extension: PluginStandaloneE
           <ConfigScopeTag scope={extension.scope}>{scopeLabel(extension.scope, t)}</ConfigScopeTag>
           <ConfigDetailTitle>{extension.name}</ConfigDetailTitle>
         </ConfigDetailHeaderInfo>
+        {PLUGIN_SANDBOX_SETTINGS_ENABLED && (
+          <ConfigDetailActions>
+            <ConfigSwitch
+              checked={extension.sandboxed}
+              loading={busy}
+              onChange={(checked) => onSandboxedChange(extension, checked)}
+              label="Sandboxed"
+            />
+          </ConfigDetailActions>
+        )}
       </ConfigDetailHeader>
+      {actionMessage && <div role="status" className="config-detail-heading-note">{actionMessage}</div>}
+      {actionError && <div role="alert" className="config-detail-heading-note" style={{ color: "var(--danger)" }}>{actionError}</div>}
+      {PLUGIN_SANDBOX_SETTINGS_ENABLED && (
+        <div className="config-detail-heading-note">
+          When enabled, extension code runs inside the session's Seatbelt worker. Filesystem and child-process access are restricted; network access is not blocked. Restart the session after changing this setting.
+        </div>
+      )}
       <ConfigDetailGrid>
         <ConfigDetailGridRow
           label={t("i18n.status")}
@@ -655,6 +688,12 @@ export function PluginsConfig({
     void loadPlugins();
   }, [cwd]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  useEffect(() => {
+    const refreshSandboxSettings = () => { void loadPlugins(); };
+    window.addEventListener("pi:plugins-sandbox-updated", refreshSandboxSettings);
+    return () => window.removeEventListener("pi:plugins-sandbox-updated", refreshSandboxSettings);
+  }, [loadPlugins]);
+
   // Whether project packages load, and the Project scope can be chosen, follows
   // the folder's trust, which can change while this section stays mounted
   // (hidden) in Settings: trusting from Settings › MCP. A new decision loads the
@@ -734,6 +773,54 @@ export function PluginsConfig({
       setUpdatingAll(false);
     }
   }, [cwd, sessionId, t]);
+
+  const setPluginSandboxed = useCallback(async (
+    target: PluginPackageInfo | PluginStandaloneExtensionInfo,
+    sandboxed: boolean,
+  ) => {
+    const isStandalone = "path" in target;
+    const identity = isStandalone ? extensionKey(target) : packageKey(target);
+    const packageSource = "source" in target ? target.source : undefined;
+    const extensionPath = "path" in target ? target.path : undefined;
+    const previousData = data;
+    setBusyKey(`sandbox:${identity}`);
+    setActionError(null);
+    setActionMessage("Saving sandbox setting…");
+    // Reflect the user's click immediately; roll back if the server refuses the
+    // change. This also makes a slow config-lock/API failure visible as a failed
+    // operation instead of an apparently inert switch.
+    setData((current) => current ? {
+      ...current,
+      packages: packageSource === undefined ? current.packages : current.packages.map((pkg) =>
+        pkg.scope === target.scope && pkg.source === packageSource ? { ...pkg, sandboxed } : pkg),
+      standaloneExtensions: extensionPath === undefined ? current.standaloneExtensions : current.standaloneExtensions.map((extension) =>
+        extension.scope === target.scope && extension.path === extensionPath ? { ...extension, sandboxed } : extension),
+    } : current);
+    try {
+      const res = await fetch("/api/plugins", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "sandbox",
+          cwd,
+          scope: target.scope,
+          ...(isStandalone ? { path: target.path } : { source: target.source }),
+          sandboxed,
+        }),
+      });
+      const next = await readJsonOrThrow<PluginsResponse>(res);
+      setData(next);
+      setActionMessage(sessionId
+        ? "Sandbox setting saved. Restart the session for the change to take effect."
+        : "Sandbox setting saved.");
+    } catch (err) {
+      if (previousData) setData(previousData);
+      setActionMessage(null);
+      setActionError(errorMessage(err));
+    } finally {
+      setBusyKey(null);
+    }
+  }, [cwd, sessionId]);
 
   const runAction = useCallback(async (action: PluginAction, pkg: PluginPackageInfo) => {
     const key = packageKey(pkg);
@@ -1075,7 +1162,7 @@ export function PluginsConfig({
                 onInstall={installPlugin}
               />
             ) : loading ? null : selectedExtension ? (
-              <StandaloneExtensionDetail extension={selectedExtension} />
+              <StandaloneExtensionDetail extension={selectedExtension} busy={busyKey === `sandbox:${extensionKey(selectedExtension)}`} actionError={actionError} actionMessage={actionMessage} onSandboxedChange={setPluginSandboxed} />
             ) : selectedPackage ? (
               <PackageDetail
                 key={packageKey(selectedPackage)}
@@ -1091,6 +1178,7 @@ export function PluginsConfig({
                 onAction={runAction}
                 onCheckUpdate={() => void checkForUpdates(selectedPackage)}
                 onReloadSession={reloadSession}
+                onSandboxedChange={setPluginSandboxed}
               />
               ) : (
                 <ConfigEmptyState>{t("i18n.selectPackage")}</ConfigEmptyState>

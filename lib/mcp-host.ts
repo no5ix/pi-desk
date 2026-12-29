@@ -33,6 +33,7 @@ import { mayReadProjectConfigNow } from "./project-trust";
 import { cancellableDelay } from "./cancellable-delay";
 import { errorMessage } from "./errors.ts";
 import { isRecord } from "./is-record.ts";
+import { globalMcpConfigPath } from "./mcp-config-read.ts";
 
 export { canonicalJson };
 
@@ -46,7 +47,7 @@ export { canonicalJson };
 // - Before every prompt the wrapper asks the host to sync. Servers whose entry
 //   changed are unregistered and registered again, so a change made anywhere
 //   (the panel, `pi mcp add`, an editor, `git pull`) reaches every open session
-//   on its next message without a reload. The prompt then waits up to 10 s for
+//   on its next message without a reload. The prompt then waits up to 3 s for
 //   servers with `direct` tools still connecting, and Stop ends that wait;
 //   other servers connect in the background, and the SDK's extension waits
 //   for them when a codemode script or `tool_search` needs them.
@@ -71,7 +72,15 @@ export const MCP_HOST_EXTENSION_NAME = "pi-web-mcp-host";
 // registers the servers again, so the cost of a shorter window is one
 // reconnection, and the saving is a browser per session nobody is using.
 const DEFAULT_MCP_IDLE_MS = 3 * 60 * 1000;
-const PROMPT_WAIT_MS = 10_000;
+// How long a prompt waits for `direct`-tool servers that are still connecting.
+// The first prompt of a new session pays the server cold start, and an
+// `npx -y <pkg>@latest` server does not settle inside 10 s: the prompt lost the
+// whole window and the tools arrived late all the same, which the reader met as
+// "the first thinking block appears ten seconds after I send, while the engine
+// is already answering". 3 s keeps a local-binary or HTTP server's tools in the
+// first request and bounds the cold start; a server that outlasts it is not
+// waited for again.
+const PROMPT_WAIT_MS = 3_000;
 /**
  * How long an unregister waits for the extension to start a connection it can
  * close. One that starts later is refused its transport (`refuseAbandoned()`).
@@ -894,6 +903,11 @@ class HostInstance {
     const projectReadable = this.options.mayReadProjectConfig(ctx.cwd);
     let loaded: ReturnType<McpHostOptions["internals"]["loadMcpConfig"]> | undefined;
     try {
+      // Pi CLI may have added a server directly to ~/.pi/agent/mcp.json since
+      // pi-desk last projected its canonical config. Import those additions
+      // before the SDK reads the file, so every session (including subagents)
+      // sees the same global MCP registry rather than a stale projection.
+      globalMcpConfigPath(this.options.agentDir);
       loaded = this.options.internals.loadMcpConfig({
         // The runtime is unsandboxed: the SDK reads the real agent-dir mcp.json.
         agentDir: this.options.agentDir,

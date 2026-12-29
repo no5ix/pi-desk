@@ -2609,12 +2609,17 @@ export function AppShell() {
       fire();
       void setupPushSubscription(locale);
     } else if (Notification.permission === "default") {
+      // Safari rejects `requestPermission()` outside a user gesture with
+      // NotAllowedError, and this path is a run finishing with nobody clicking, so the
+      // refusal is the normal answer. Swallow it: the unhandled rejection was the
+      // `[browser] NotAllowedError` the dev log printed once per finished run, and a
+      // notice the browser will not grant is no news to the reader.
       void Notification.requestPermission().then((p) => {
         if (p === "granted") {
           fire();
           void setupPushSubscription(locale);
         }
-      });
+      }).catch(() => undefined);
     }
   }, [handleSelectSession, locale]);
 
@@ -3410,7 +3415,8 @@ export function AppShell() {
    * The shell owns the mark. The file tree's row menu and a tab's menu both offer
    * the two presses, and a mark kept inside the file tree is invisible to the tab
    * bar — two surfaces, two answers to "compare with what". One piece of state, in
-   * one place: marking says so, opening the pair clears the mark so the next pair
+   * one place: the marked row wears its own "marked" hint, opening the pair clears
+   * the mark so the next pair
    * starts clean, a rename takes the mark with the file and a delete drops it
    * (`lib/file-compare-ui.ts` holds those rules, and their tests).
    */
@@ -3424,16 +3430,17 @@ export function AppShell() {
     setCompareSource(null);
   }, [handleOpenFile]);
 
-  /** The workflow's first press, for every surface that offers it: mark this file. */
+  /**
+   * The workflow's first press, for every surface that offers it: mark this file.
+   *
+   * No notice is raised. The state is legible where it is read — the row menu's
+   * "marked" hint on the file and on the tabs, and "Compare with" lighting up on
+   * the rest — so a toast naming the mark on every press was noise.
+   */
   const handleCompareSelect = useCallback((target: string) => {
     const action = compareSelectAction(compareSource, target);
     setCompareSource(action.kind === "clear" ? null : target);
-    appNotify.info({
-      message: action.kind === "clear"
-        ? translate("files.compareMarkedCleared")
-        : translate("files.compareMarkedName", { name: getFileName(target) }),
-    });
-  }, [compareSource, translate]);
+  }, [compareSource]);
 
   /**
    * The workflow's second press: open the marked baseline against this file. The

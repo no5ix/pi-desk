@@ -1,4 +1,15 @@
-# BLOCKERS — mission: whole-project optimization (wt/optimization-whole-project)
+# BLOCKERS — plugin dual-instance architecture (wt/plugin-both-side)
+
+- **Real Seatbelt plugin invocation verification is blocked by the environment.** `sessionSandboxActive()` is false: the shell has no trusted `PI_DESK_CHILD_LAUNCH_TOKEN`, and no Pi runtime is running. The test process is also already nested in Seatbelt; `lib/sandbox/session-executor.test.mjs` skips with `macOS refused nested sandbox-exec from this already sandboxed test process`. A normal unsandboxed terminal or a trusted runtime launcher is required to verify direct ctx_execute/ctx_batch/bg_run execution inside the actual per-session executor. Do not claim this OS-level criterion is verified from metadata or host-only tests.
+
+## Recovery verification limitation
+
+- The final focused run passed 260 of 264 tests. Four OS-level tests were skipped: the macOS Seatbelt proof and three executor tests because this process is already sandboxed and nested sandbox-exec is refused.
+- Required manual verification: use a normal unsandboxed terminal with a trusted PI_DESK_CHILD_LAUNCH_TOKEN and a running Pi runtime. Start npm run dev, invoke ctx_execute, ctx_batch, and bg_run in one session, then verify task list, logs, stop, rerun, and the /bg-tasks interactive UI. The in-process dual-instance harness is not OS-level Seatbelt verification.
+
+---
+
+# (Inherited) BLOCKERS — mission: whole-project optimization (wt/optimization-whole-project)
 
 No unresolved mission blockers at start. (Worktree had no node_modules; installing with `npm run ci:safe`.) Content below inherited from other tasks.
 

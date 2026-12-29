@@ -35,6 +35,15 @@ export function createE2EServerEnv(parentEnv, agentDir, mode) {
   delete env.PI_RUNTIME_CWD;
   delete env.PI_RUNTIME_PROJECT_ROOT;
   delete env.PI_RUNTIME_LOG;
+  delete env.PI_RUNTIME_COMBINED_LOG;
+  delete env.PI_RUNTIME_GATEWAY_LOG;
   delete env.PI_RUNTIME_ENDPOINT_FILE;
+  // The runtime must use the fixture's isolated PI_CODING_AGENT_DIR. Inherited
+  // overrides can make both the runtime and Next adopt a developer's existing
+  // daemon, whose registry and session environment do not contain these fixtures.
+  delete env.PI_RUNTIME_INSTANCE_KEY;
+  delete env.PI_RUNTIME_STATE_DIR;
+  delete env.PI_RUNTIME_SOCKET_DIR;
+  delete env.PI_RUNTIME_TRANSPORT;
   return env;
 }

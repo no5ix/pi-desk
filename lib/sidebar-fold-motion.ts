@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 /**
  * The project fold in the sidebar, animated in both directions.
@@ -119,14 +119,16 @@ export function useProjectFold(collapsed: Set<string>, safetyMs = SIDEBAR_FOLD_S
     };
   }, []);
 
-  const settle = (root: string) => {
+  // Stable identity, so a memoized section can hold settle as a prop without
+  // re-rendering on every sidebar render.
+  const settle = useCallback((root: string) => {
     setFold((prev) => {
       if (!prev.closing.has(root)) return prev;
       const next = new Set(prev.closing);
       next.delete(root);
       return { ...prev, closing: next };
     });
-  };
+  }, []);
 
   return { closing, opening, settle };
 }

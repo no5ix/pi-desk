@@ -67,7 +67,9 @@ for (const marker of [
 ]) {
   assert.ok(source.includes(marker), `ChatWindow no longer does this: ${marker}`);
 }
-assert.ok(source.indexOf("captureScrollAnchor(container);") < source.indexOf("loadContext(sid, activeLeafId, oldestId)"),
+const olderFetchStart = source.indexOf("void loadContext(sid, activeLeafId, oldestId, {");
+const olderFetchAnchor = source.indexOf("captureScrollAnchor(container);", source.indexOf("const oldestId = decision.cursor"));
+assert.ok(olderFetchAnchor >= 0 && olderFetchAnchor < olderFetchStart,
   "the anchor is the view before the page arrives: recording it after the fetch measures the moved viewport");
 
 function serve(styles) {

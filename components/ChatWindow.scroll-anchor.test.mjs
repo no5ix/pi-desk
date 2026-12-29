@@ -48,11 +48,11 @@ test("an older page is prepended with the row the viewport stands on, recorded f
   // cursor did not move all leave the reader where they were; a latch that outlived them was the
   // sentinel that answered every scroll-up with an instant return for the rest of the session.
   assert.match(loader, /latch: olderAskRef\.current/, "the ask carries its latch");
-  assert.match(loader, /noProgressBudget: OLDER_PAGE_NO_PROGRESS_AUTO_ASKS/, "a row stops asking on its own past a small no-progress budget");
+  assert.match(loader, /noProgress: noProgressRef\.current/, "the shared controller receives no-progress history for bounded backoff");
   assert.match(loader, /const settled = olderPageOutcome\(context, oldestId, \{ aborted: controller\.signal\.aborted \}\);/,
     "the settle is named, and its progress decides the latch");
-  assert.match(loader, /if \(!settled\.progress\) olderAskRef\.current = null;/,
-    "a page that did not move the cursor is askable again — by a scroll, the re-check, or a click");
+  assert.match(loader, /if \(!settled\.progress\) olderAskRef\.current = \{ token: oldestId, at: Date\.now\(\) \};/,
+    "a no-progress page remains retryable after the controller's bounded cooldown");
   assert.match(loader, /if \(!force && \(row\.bottom <= box\.top \|\| row\.top >= box\.bottom\)\) return;/,
     "the re-check asks only for a sentinel the reader can see, measured off the container");
   assert.match(source, /if \(!entries\[0\]\?\.isIntersecting\) return;\n\s*loadOlderPage\(\);/,
@@ -68,14 +68,14 @@ test("the paging right is owned, bounded, and armed by every settle", () => {
   // was a bare fetch with no deadline, the check sat before the click's bypass, and the sole
   // reset lived in the session-switch block.
   const loader = block("  const loadOlderPage = useCallback((options?: { force?: boolean }) => {");
-  assert.match(loader, /loading: lock\.isBusy\(\{ force, now \}\)/,
+  assert.match(loader, /loading: lock\.isBusy\(\{ force, now, sessionId: sid \?\? undefined \}\)/,
     "the busy answer is the owner's age, so a reader's click is not shut out by a hold that stopped answering");
-  assert.match(loader, /const token = lock\.claim\(sid, \{ force, now \}\);\n    if \(!token\) return;/,
+  assert.match(loader, /const lease = lock\.begin\(sid, \{ force, now \}\);\n    if \(!lease\) return;[\s\S]*?const \{ owner: token, controller \} = lease;/,
     "the page is claimed for one request; two asks for one cursor never prepend the same page twice");
-  assert.match(loader, /const controller = new AbortController\(\);/, "the page is abortable");
+  assert.match(loader, /const \{ owner: token, controller \} = lease;/, "the lease owns the page's abort controller");
   assert.match(loader, /loadContext\(sid, activeLeafId, oldestId, \{\n\s*signal: controller\.signal,/,
     "the reader's ask hands its own cancellation to the read");
-  assert.match(loader, /lock\.release\(token\);/, "release is by token: a straggler settlement cannot free a right it does not own");
+  assert.match(loader, /lock\.finish\(token\);/, "release is by token: a straggler settlement cannot free a right it does not own");
   assert.match(loader, /setOlderSettleSeq\(\(seq\) => seq \+ 1\);/,
     "the settle is an arm: a page that prepended nothing changed no dep of any trigger, so the row met silence");
   // The read behind that ask is bounded in the hook, headers and body.
@@ -84,10 +84,10 @@ test("the paging right is owned, bounded, and armed by every settle", () => {
   assert.match(loadContext, /const res = await fetchWithRetry\(url, \{/, "the page read has a deadline");
   assert.match(loadContext, /await readJsonWithDeadline</, "and the body has one too: headers then silence is the starved-connection case");
   // The switch and the unmount end the page.
-  assert.match(source, /olderPageAbortRef\.current\?\.abort\(\);\n    olderPageAbortRef\.current = null;\n    olderPageLockRef\.current\?\.invalidate\(\);/,
+  assert.match(source, /historyPageLockRef\.current\?\.invalidate\(\);/,
     "a session switch and an unmount abort the page and drop the right it owned");
   // The other three asks share the right, and every one of them releases it in a `finally`.
-  const claims = source.match(/olderPageLockRef\.current\?\.claim\(|lock\?\.claim\(|lock\.claim\(/g) ?? [];
+  const claims = source.match(/historyPageLockRef\.current\?\.begin\(|lock\?\.begin\(|lock\.begin\(/g) ?? [];
   assert.ok(claims.length >= 4, `the sentinel, the scroll restore, the search jump and the find panel share one paging right (found ${claims.length})`);
   assert.ok(!/loadingOlderRef/.test(source), "the boolean lock is gone: it had no owner, no age, and one reset");
 });
@@ -107,6 +107,17 @@ test("the sentinel is state, so the observer is pointed at the row on screen", (
   assert.match(source, /onClick=\{\(\) => loadOlderPage\(\{ force: true \}\)\}/,
     "the reader can click the sentinel, and a click bypasses the ask-once latch");
   assert.match(css, /\.chat-load-earlier \{[^}]*cursor: pointer;/);
+});
+
+test("both pagination sentinels have observer and passive-scroll triggers", () => {
+  assert.match(source, /observer\.observe\(newerSentinelEl\)/,
+    "the newer edge has an IntersectionObserver");
+  assert.match(source, /rootMargin: "180px 0px"/,
+    "the forward page is prefetched before the reader reaches the exact bottom");
+  assert.match(source, /const onScroll = \(\) => \{[\s\S]*?if \(newerSentinelEl\) \{[\s\S]*?void loadNewerPage\(\);/,
+    "a missed bottom intersection is recovered by the passive scroll listener");
+  assert.match(source, /\}, \[loadOlderPage, loadNewerPage, newerSentinelEl, scrollContainerRef\]\);/,
+    "the fallback rebinds when either direction or its sentinel changes");
 });
 
 test("the re-attach is a layout effect, and the row beats the saved distance", () => {
@@ -155,6 +166,17 @@ test("a session switch drops the previous session's anchor", () => {
   assert.match(reset, /prevScrollDistanceRef\.current = null;/);
 });
 
+test("a leaf advance preserves the viewport anchor while its row remains retained", () => {
+  const start = source.indexOf("if (appliedHistoryLeafRef.current === activeLeafId) return;");
+  const end = source.indexOf("const searchMessage =", start);
+  const effect = source.slice(start, end);
+  assert.match(effect, /const anchorEntryId = scrollAnchorRef\.current\?\.entryId;/);
+  assert.match(effect, /entryIds\.includes\(anchorEntryId\)/,
+    "a live leaf advance must not discard an anchor that is still in the rendered window");
+  assert.match(effect, /if \(!anchorStillRetained\) \{\s*prevScrollDistanceRef\.current = null;\s*scrollAnchorRef\.current = null;/,
+    "an anchor from a branch no longer represented in the window must still be cleared");
+});
+
 test("an app-driven jump owns the viewport, and ends the prepend's anchor", () => {
   // Restoring a saved position, jumping to a search hit, or landing at the tail
   // are the app moving the view on purpose. An anchor still re-attaching would
@@ -165,3 +187,52 @@ test("an app-driven jump owns the viewport, and ends the prepend's anchor", () =
   const search = block("  useLayoutEffect(() => {\n    if (!pendingSearchScroll");
   assert.ok(search.indexOf("scrollAnchorRef.current = null;") < search.indexOf("scrollToMessage(element);"));
 });
+
+test("newer-page diagnostics pair settlement with the cursor claimed at request start", () => {
+  const loader = block("  const loadNewerPage = useCallback(async () => {");
+  const start = loader.indexOf('phase: "request-start"');
+  const settled = loader.indexOf('phase: "request-settled"');
+  assert.notEqual(start, -1);
+  assert.notEqual(settled, -1);
+  const startBlock = loader.slice(start, loader.indexOf("});", start));
+  const settleBlock = loader.slice(settled, loader.indexOf("});", settled));
+  assert.match(startBlock, /cursor: askedCursor/);
+  assert.match(settleBlock, /cursor: askedCursor/,
+    "the forward cursor may change while the read is in flight; diagnostics must retain the request's original cursor");
+  assert.doesNotMatch(settleBlock, /cursor: historyAfterCursor/);
+});
+
+test("the older sentinel clears a superseded newer-page spinner", () => {
+  const start = source.indexOf("const loadOlderPage = useCallback");
+  const end = source.indexOf("// IntersectionObserver on the sentinel div", start);
+  const loader = source.slice(start, end);
+  assert.match(loader, /const \{ owner: token, controller \} = lease;[\s\S]*?setLoadingNewer\(false\);/,
+    "a reclaimed older-page lock cannot leave the previous newer request visibly loading");
+});
+
+test("search navigation clears stale spinners when it takes the shared request lease", () => {
+  const start = source.indexOf("if (!searchTarget || loading) return;");
+  const end = source.indexOf("useLayoutEffect(() => {", start);
+  const effect = source.slice(start, end);
+  assert.match(effect, /searchLease = lock\?\.begin\(searchTarget\.sessionId[\s\S]*?if \(searchLease\) \{\s*setLoadingOlder\(false\);\s*setLoadingNewer\(false\);/,
+    "a stale request reclaimed by search navigation must not leave an old pagination spinner visible");
+});
+
+test("the find-panel older-page request is abortable and releases only its own paging lock", () => {
+  const start = source.indexOf("onLoadEarlier={async () => {");
+  assert.notEqual(start, -1, "the find panel owns a distinct manual pagination path");
+  const end = source.indexOf("\n        }}\n      />", start);
+  assert.notEqual(end, -1, "the find-panel callback has a bounded source block");
+  const loader = source.slice(start, end);
+  assert.match(loader, /const lease = lock\?\.begin\(session\.id/);
+  assert.match(loader, /const \{ owner: token, controller \} = lease;/);
+  assert.match(loader, /signal: controller\.signal,/,
+    "switching sessions or branches must cancel the find-panel request, not leave it queued");
+  assert.match(loader, /setLoadingNewer\(false\);\s*setLoadingOlder\(true\);/,
+    "taking the shared lock from a newer request must clear its spinner before showing the older request");
+  assert.match(loader, /if \(lock\?\.owner\(\) === token\) \{\s*lock\.finish\(token\);/);
+  assert.match(loader, /if \(lock\?\.owner\(\) === token\) \{[\s\S]*?lock\.finish\(token\);[\s\S]*?setLoadingOlder\(false\);[\s\S]*?setOlderSettleSeq/,
+    "a stale request cannot clear a newer request's loading state or settle signal");
+});
+
+

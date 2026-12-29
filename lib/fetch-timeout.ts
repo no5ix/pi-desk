@@ -190,32 +190,88 @@ export const DEFAULT_FETCH_RETRY_TIMEOUT_MS = 10_000;
  * forever. Anything whose settlement releases a lock, a loading state, or a disabled control
  * reads the body through this, not through `res.json()`.
  *
- * The caller's cancellation needs no second race: the signal handed to `fetchWithRetry` owns the
- * response's body stream too, so a caller that cancels has `response.json()` reject with its own
- * `AbortError`, which is what the caller wants to see.
+ * Fetch deadlines stop governing once headers arrive, so the owning caller's signal is passed
+ * explicitly here. The body reader listens for that signal and cancels its stream, preserving an
+ * AbortError for a superseded request rather than letting the body wait for its full deadline.
  */
+export interface ReadJsonDeadlineOptions {
+  /** Cancels the body read when the owning request/session is no longer current. */
+  signal?: AbortSignal;
+  /** Optional localized deadline message. */
+  message?: string;
+}
+
 export async function readJsonWithDeadline<T = unknown>(
   response: Response,
   timeoutMs: number = PANEL_READ_TIMEOUT_MS,
+  options: ReadJsonDeadlineOptions = {},
 ): Promise<T> {
+  const message = options.message ?? defaultRequestTimeoutMessage(timeoutMs);
+  const signal = options.signal;
+  const reader = response.body?.getReader();
+  if (signal?.aborted) {
+    void reader?.cancel().catch(() => undefined);
+    const error = new Error("The operation was aborted");
+    error.name = "AbortError";
+    throw error;
+  }
+
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const deadline = new Promise<never>((_resolve, reject) => {
-    timer = setTimeout(
-      () => reject(new RequestTimeoutError(defaultRequestTimeoutMessage(timeoutMs), timeoutMs)),
-      timeoutMs,
-    );
-  });
-  const body = (async () => (await response.json()) as T)();
-  // A body the deadline outran has no receiver left; the abort of the underlying stream rejects
-  // it a moment later and nothing is there to catch that. Same reason as `fetchWithDeadline`.
+  const body = (async () => {
+    if (!reader) return (await response.json()) as T;
+    try {
+      const chunks: Uint8Array[] = [];
+      let totalBytes = 0;
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        chunks.push(value);
+        totalBytes += value.byteLength;
+      }
+      const bytes = new Uint8Array(totalBytes);
+      let offset = 0;
+      for (const chunk of chunks) {
+        bytes.set(chunk, offset);
+        offset += chunk.byteLength;
+      }
+      return JSON.parse(new TextDecoder().decode(bytes)) as T;
+    } finally {
+      reader.releaseLock();
+    }
+  })();
+  // The deadline and caller cancellation can settle before a stalled stream does. Mark the
+  // underlying read handled; cancellation below releases its reader and the race owns the
+  // user-visible result.
   body.catch(() => undefined);
+
+  const deadline = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      void reader?.cancel().catch(() => undefined);
+      reject(new RequestTimeoutError(message, timeoutMs));
+    }, timeoutMs);
+  });
+
+  let abortHandler: (() => void) | undefined;
+  const aborted = signal
+    ? new Promise<never>((_resolve, reject) => {
+      abortHandler = () => {
+        void reader?.cancel().catch(() => undefined);
+        const error = new Error("The operation was aborted");
+        error.name = "AbortError";
+        reject(error);
+      };
+      signal.addEventListener("abort", abortHandler, { once: true });
+      if (signal.aborted) abortHandler();
+    })
+    : new Promise<never>(() => undefined);
+
   try {
-    return await Promise.race([body, deadline]);
+    return await Promise.race([body, deadline, aborted]);
   } finally {
     if (timer !== undefined) clearTimeout(timer);
+    if (abortHandler) signal?.removeEventListener("abort", abortHandler);
   }
 }
-
 /**
  * One deadline-bounded retry. `shouldRetry` lets the caller drop a retry that
  * has become pointless — the user switching away mid-request, say — so a

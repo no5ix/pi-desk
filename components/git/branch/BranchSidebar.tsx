@@ -469,6 +469,12 @@ export function BranchSidebar({
   const favorites = dashboard.data?.favorites ?? {};
   /** The branch the merge goes into: the row's menu words it in its tooltip. */
   const currentBranchName = (branches.data ?? []).find((branch) => branch.isCurrent)?.name ?? null;
+  /** The folders the current checkout stands in: `wt/hybrid-…` marks the `wt` row, every
+   *  level of its chain. The folder wears the same ink as the branch inside it, so the
+   *  checkout is findable from a folded tree. */
+  const currentGroupPrefixes = useMemo(() => new Set(
+    currentBranchName ? ancestorGroupPrefixes(currentBranchName) : [],
+  ), [currentBranchName]);
   const isFavorite = (type: string, name: string) => (favorites[type] ?? []).includes(name);
   const query = filter.trim();
 
@@ -1736,6 +1742,7 @@ export function BranchSidebar({
               <GroupRow
                 key={`g-${item.group.prefix}`}
                 item={item}
+                containsCurrent={currentGroupPrefixes.has(item.group.prefix)}
                 onToggle={() => toggleGroup(item.group.prefix)}
               />
             ) : (
@@ -1939,14 +1946,17 @@ function TreeSection({
 
 function GroupRow({
   item,
+  containsCurrent = false,
   onToggle,
 }: {
   item: Extract<ReturnType<typeof flattenBranchTree>[number], { type: "group" }>;
+  /** The checkout stands on a branch inside this folder (every level of its chain). */
+  containsCurrent?: boolean;
   onToggle: () => void;
 }) {
   return (
     <div
-      className="git-branch-row is-group"
+      className={`git-branch-row is-group${containsCurrent ? " is-current-group" : ""}`}
       role="treeitem"
       aria-expanded={!item.collapsed}
       aria-selected={false}
@@ -1969,6 +1979,8 @@ function GroupRow({
           the number sat in the panel's far right column, 300px from the name that owns
           it, and the reader's eye had to cross the row to find which folder said "29". */}
       <span className="git-tree-section-count">{item.count}</span>
+      {/* The folder the current checkout stands in carries the current branch's dot. */}
+      {containsCurrent ? <span className="git-branch-current-mark" aria-hidden="true">•</span> : null}
     </div>
   );
 }

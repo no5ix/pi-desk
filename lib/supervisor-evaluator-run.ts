@@ -17,16 +17,13 @@ import type { SupervisorEvaluationResult } from "./agent-supervisor.ts";
  *
  * The rule, in the order the code enforces it:
  *
- *  1. **An inspection already in flight is finished first.** The evaluator session is the worker's one
- *     session, reused for every escalation, and a run in flight is deliberately never aborted
- *     (`armDeferredEvaluatorClose` in `lib/rpc-manager.ts` — closing a running evaluator aborts its
- *     verdict). Sending the new brief into that run as a steer, and reading the last assistant message
- *     afterwards, hands the coordinator the *previous* escalation's verdict — an instruction for a trigger
- *     that is not the one in front of it. So the brief is a **prompt**, and only a prompt, and only once
- *     the previous run has settled.
+ *  1. **An inspection already in flight is finished first.** A fork should normally be idle before its
+ *     one evaluation starts, but a duplicate invocation or an SDK retry can still find a run in flight.
+ *     Never steer a new brief into that run: wait for its settle report first so the coordinator cannot
+ *     mistake an earlier answer for this escalation's verdict.
  *  2. **The answer is read after the settle report, from the entries this turn wrote.** The boundary is the
- *     transcript's length before the brief: an evaluator session carries its earlier inspections, and a
- *     verdict for an old trigger is not this escalation's answer.
+ *     transcript's length before the brief, so only the assistant response written for this evaluation is
+ *     parsed.
  *  3. **A turn that never ends is no verdict.** The settle report is bounded; a bound that runs out is
  *     `{ kind: "none" }` — the coordinator sends nothing and ends nothing, and says so in the log.
  *
@@ -69,11 +66,32 @@ export interface SupervisorEvaluatorRunDeps {
   maxWaitMs?: number;
   /** Called once the fresh evaluation prompt has been admitted by the evaluator session. */
   onPromptSent?: () => void;
+  /** Reject a verdict unless this turn completed its required host-owned context retrieval. */
+  validateTurn?: (turnEntries: unknown[], allEntries: unknown[], boundary: number) => boolean;
   log?: (line: string) => void;
 }
 
 /** A local model took 2m32s for one inspection; the bound is generous, and it is a bound. */
 export const DEFAULT_SUPERVISOR_EVALUATOR_RUN_TIMEOUT_MS = 10 * 60_000;
+const MAX_TIMER_DELAY_MS = 2_147_483_647;
+
+/**
+ * The window that confirms the `isRunning()` transition after a settle report. The wrapper writes the
+ * run's answer and fires the report, and the flip follows within an event-loop turn. One immediate
+ * yield catches that transition without a busy spin; if the flag is still set, a 10 ms poll carries
+ * the rest of the bounded grace. A session observably running when the window closes has started a
+ * new run inside its own settle report — that is a run of its own.
+ */
+const IDLE_CONFIRM_GRACE_MS = 250;
+
+function resolveTimerDelay(value: number | undefined, fallback: number): number {
+  return typeof value === "number"
+    && Number.isSafeInteger(value)
+    && value > 0
+    && value <= MAX_TIMER_DELAY_MS
+    ? value
+    : fallback;
+}
 
 function reason(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -116,9 +134,12 @@ async function awaitSettleRound(
 /**
  * Wait for the evaluator's run to settle, re-arming the settle report as often as the run outlives one
  * round. A round that runs out while the run is still in flight is not a verdict and not an ending: the
- * inspection is still the one this escalation is waiting on, so the wait continues. `true` means the run
- * is over — the report arrived, or the run ended just past a round's bound, in which case the caller
- * reads the verdict the run wrote. `false` only when the run is still in flight at the total cap.
+ * inspection is still the one this escalation is waiting on, so the wait continues. `true` means the
+ * phase's report arrived — the run is over (idle confirmed, or it ended just past a round's bound and
+ * the caller reads the verdict it wrote), and with `requireIdle` also when the report fired and the
+ * session is observably running again: the run restarted inside its own settle report, and the caller's
+ * `isRunning()` check turns that into a verdict of its own. `false` only when the run is still in
+ * flight at the total cap.
  */
 async function awaitSettle(
   session: SupervisorEvaluatorSession,
@@ -128,13 +149,36 @@ async function awaitSettle(
   label: string,
   log: (line: string) => void,
   firstArm?: SupervisorEvaluatorSettle,
+  requireIdle = false,
 ): Promise<boolean> {
   const startedAt = Date.now();
   let nextArm = firstArm;
   for (;;) {
+    const remainingMs = maxWaitMs - (Date.now() - startedAt);
+    if (remainingMs <= 0) return !session.isRunning();
     const arm = nextArm ?? deps.runSettles(session);
     nextArm = undefined;
-    if (await awaitSettleRound(arm, timeoutMs, label, log)) return true;
+    // A configured total cap may be shorter than one settle round. Bound the
+    // round by the remaining budget so maxWaitMs is a real upper limit.
+    const settled = await awaitSettleRound(arm, Math.min(timeoutMs, remainingMs), label, log);
+    if (settled && !requireIdle) return true;
+    if (settled && requireIdle) {
+      // A settle callback can precede the SDK's isRunning() transition. Confirm the transition in a
+      // short bounded window — the flip follows within an event-loop turn — instead of waiting for a
+      // second settle event from the same run, which may never be emitted.
+      log(`[supervisor] the evaluator reported a settle for ${label}; confirming the session is idle.`);
+      const confirmBy = Math.min(Date.now() + IDLE_CONFIRM_GRACE_MS, startedAt + maxWaitMs);
+      // Yield once at event-loop speed so a state flip queued by the settle callback is visible
+      // immediately, then avoid burning CPU while waiting for slower SDK bookkeeping.
+      if (session.isRunning()) await new Promise((resolve) => setImmediate(resolve));
+      while (session.isRunning() && Date.now() < confirmBy) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      // The report arrived. Idle confirms the run is over; still running at the window's close means
+      // the run restarted inside its own settle report (an auto-retry), which is also the end of this
+      // phase: the caller reads isRunning() and leaves the escalation to that run.
+      return true;
+    }
     if (!session.isRunning()) return true;
     if (Date.now() - startedAt >= maxWaitMs) return false;
     log(`[supervisor] the evaluator is still inspecting (${label}); waiting again.`);
@@ -148,22 +192,18 @@ async function awaitSettle(
  * `lib/supervisor-evaluation.ts`. Every exit is a verdict the evaluator produced, or `{ kind: "none" }` —
  * the coordinator is never handed a sentence of the protocol's own invention.
  */
-export async function runSupervisorEvaluationTurn(
+async function runSupervisorEvaluationTurnOnce(
   session: SupervisorEvaluatorSession,
   brief: string,
   deps: SupervisorEvaluatorRunDeps,
 ): Promise<SupervisorEvaluationResult> {
   const log = deps.log ?? (() => undefined);
-  const timeoutMs = deps.timeoutMs && deps.timeoutMs > 0
-    ? deps.timeoutMs
-    : DEFAULT_SUPERVISOR_EVALUATOR_RUN_TIMEOUT_MS;
-  const maxWaitMs = deps.maxWaitMs && deps.maxWaitMs > 0
-    ? deps.maxWaitMs
-    : timeoutMs * 6;
+  const timeoutMs = resolveTimerDelay(deps.timeoutMs, DEFAULT_SUPERVISOR_EVALUATOR_RUN_TIMEOUT_MS);
+  const maxWaitMs = resolveTimerDelay(deps.maxWaitMs, Math.min(MAX_TIMER_DELAY_MS, timeoutMs * 6));
 
   // 1. A run in flight belongs to an earlier escalation, and its answer is not this one's.
   if (session.isRunning()) {
-    if (!await awaitSettle(session, deps, timeoutMs, maxWaitMs, "the inspection already in flight", log)) {
+    if (!await awaitSettle(session, deps, timeoutMs, maxWaitMs, "the inspection already in flight", log, undefined, true)) {
       return { kind: "none", reason: `The evaluator's inspection that was already running never settled within ${formatBound(maxWaitMs)}, so this escalation got no verdict.` };
     }
     if (session.isRunning()) {
@@ -186,7 +226,7 @@ export async function runSupervisorEvaluationTurn(
     return { kind: "none", reason: `The evaluator's inspection could not be started: ${reason(error)}` };
   }
 
-  if (!await awaitSettle(session, deps, timeoutMs, maxWaitMs, "the inspection to end", log, arm)) {
+  if (!await awaitSettle(session, deps, timeoutMs, maxWaitMs, "the inspection to end", log, arm, true)) {
     return {
       kind: "none",
       reason: `The evaluator's inspection never ended within ${formatBound(maxWaitMs)}, so its answer was not read.`,
@@ -194,6 +234,45 @@ export async function runSupervisorEvaluationTurn(
   }
 
   const all = session.entries();
-  const answer = lastAssistantText(all.slice(Math.min(boundary, all.length)));
+  const turnEntries = all.slice(Math.min(boundary, all.length));
+  if (deps.validateTurn && !deps.validateTurn(turnEntries, all, boundary)) {
+    return { kind: "none", reason: "The evaluator did not successfully retrieve the worker's active task history, so no verdict was accepted." };
+  }
+  const answer = lastAssistantText(turnEntries);
   return parseSupervisorEvaluation(answer);
+}
+
+
+const EVALUATOR_TURN_QUEUES_KEY = "__piDeskSupervisorEvaluatorTurnQueues";
+
+function evaluatorTurnQueues(): Map<string, Promise<unknown>> {
+  const globals = globalThis as Record<string, unknown>;
+  const existing = globals[EVALUATOR_TURN_QUEUES_KEY];
+  if (existing instanceof Map) return existing as Map<string, Promise<unknown>>;
+  const created = new Map<string, Promise<unknown>>();
+  globals[EVALUATOR_TURN_QUEUES_KEY] = created;
+  return created;
+}
+
+/**
+ * Each evaluator fork belongs to one escalation. Serialize duplicate invocations
+ * targeting the same fork as well as waiting for an already-running SDK turn:
+ * two callers must not send competing prompts or read the same verdict.
+ */
+export function runSupervisorEvaluationTurn(
+  session: SupervisorEvaluatorSession,
+  brief: string,
+  deps: SupervisorEvaluatorRunDeps,
+): Promise<SupervisorEvaluationResult> {
+  const queues = evaluatorTurnQueues();
+  const previous = queues.get(session.sessionId) ?? Promise.resolve();
+  const next = previous.catch(() => undefined).then(
+    () => runSupervisorEvaluationTurnOnce(session, brief, deps),
+  );
+  queues.set(session.sessionId, next);
+  const cleanup = () => {
+    if (queues.get(session.sessionId) === next) queues.delete(session.sessionId);
+  };
+  void next.then(cleanup, cleanup);
+  return next;
 }

@@ -1,4 +1,37 @@
-# MISSION — comprehensive performance, reliability, architecture optimization
+# Supervisor recovery — generic dual-instance Background Tasks
+
+Target branch: wt/plugin-both-side
+Recovery base: ba5f0d71ed09651c9552074fbed59f79243e7391
+Scope: preserve the existing panel, notifications, and worker bridge while making host API entrypoints host-owned and preserving task state across worker replacement.
+
+Acceptance criteria:
+- [x] Generic discovery and logical identity drive host/session ownership; no plugin-name routing special cases.
+- [x] Host-owned tools, commands, shortcuts, events, and custom UI use the parent registry with real parent context.
+- [x] Worker-owned entrypoints retain the existing routed EventBus bridge.
+- [x] Worker replacement, session isolation, stale-owner cleanup, and generic plugin regressions have focused coverage.
+- [ ] Real nested Seatbelt invocation remains environmentally blocked; see BLOCKERS.md.
+
+The inherited mission below is historical and superseded by this recovery scope.
+
+---
+
+# Plugin dual-instance architecture — wt/plugin-both-side
+
+Base: `b56c90b90` (branch `wt/plugin-both-side`). Scope: generic discovery/loading of app-bundled and configured extensions in independent host and per-session worker instances; remove plugin-specific path exceptions; preserve Seatbelt and host execution boundaries.
+
+Acceptance criteria:
+- [x] Generic SDK discovery includes bundled plugins without plugin-name exceptions.
+- [x] Worker and host registrations normalize SDK shapes, retain ownership/metadata, and invoke on the correct side.
+- [x] Background Tasks uses ordinary discovery; no hardcoded path/event-bus exception remains in session loading.
+- [x] Focused verification (plugin, rpc-manager, subagent unit/provider, Background Tasks, and Seatbelt proof checks pass; typecheck passes; worktree integration is Git-policy blocked; legacy proxy lint baseline remains).
+- [x] Source cleanup and final diff review are complete; the additional cleanup commits are pushed.
+- [ ] Real Seatbelt invocation verification — blocked by the missing trusted launcher token and nested-sandbox environment (see BLOCKERS.md).
+
+The mission below is inherited history from another branch and is superseded for this task.
+
+---
+
+# (Inherited) MISSION — comprehensive performance, reliability, architecture optimization
 
 Branch `wt/optimization-whole-project` · base `ccefe38e9742af4323af0b397c3ef6a8604a748c` · Node v24.22.1, Darwin arm64, npm 11.19.1.
 Baseline references (main checkout's long-lived processes, sampled at mission start): pi-desk-runtime 549 MB RSS, next-server 571 MB RSS.

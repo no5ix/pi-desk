@@ -8,39 +8,31 @@ import { writePrivateFileAtomicSync } from "./atomic-file.ts";
 import { isRecord } from "./is-record.ts";
 
 /**
- * One evaluator session per worker session, kept across every restart.
+ * Legacy pairing index for persistent evaluator sessions created by older releases.
  *
- * The worker's evaluator is reused: `lib/rpc-manager.ts` caches the live wrapper in this process, and
- * that cache alone was the report "every time the worker blocks there is a new evaluator session".
- * The wrapper is released with the worker (the idle timeout, the memory valve, a page's release on
- * switch) and the runtime process restarts, and a worker that blocks again afterwards met an empty
- * map — so it got a fresh evaluator session with a fresh random id, and the sidebar grew a
- * `Evaluator · blocked` row per block.
- *
- * So the pair is written beside Pi Web's other own state (`<agentDir>/pi-desk/`), the same shape as
- * `lib/allowed-roots.ts`: the memory cache answers the fast path, the file answers the process that
- * lost it. A worker's record names the evaluator's session id and, while it is known, its file, so
- * the next escalation reopens **that transcript** instead of creating one, and the row the reader
- * already has is the row the next verdict is written into.
+ * New evaluations no longer reuse a worker-owned evaluator or write this record file. Each trigger
+ * creates a normal branch fork and stores its worker relation in that fork's JSONL metadata. This
+ * reader remains so existing persistent evaluator transcripts can still be grouped beneath their
+ * workers after an upgrade; the old policy fields are retained only for record compatibility.
  */
 export type SupervisorEvaluatorTriggerKind = "blocked" | "stalled" | "background_task" | "subagent_silent";
 
 export interface SupervisorEvaluatorRecord {
-  /** The worker this evaluator belongs to — the one pair's other half. */
+  /** Legacy worker id for this persistent evaluator pair. */
   workerSessionId: string;
-  /** The evaluator session's real id, as pi named it. */
+  /** Legacy persistent evaluator session id. */
   evaluatorSessionId: string;
-  /** Its JSONL path when the app last saw one; `null` means "resolve it by id". */
+  /** Legacy JSONL path when last observed; `null` means "resolve it by id". */
   sessionFile: string | null;
-  /** Whether the shared evaluator contract has been introduced into this transcript. */
+  /** Legacy policy-state field; new one-shot forks do not use it. */
   sharedPolicyInitialized: boolean;
-  /** Trigger policies already introduced into this evaluator transcript. */
+  /** Legacy policy-state field; new one-shot forks do not use it. */
   initializedPolicies: SupervisorEvaluatorTriggerKind[];
   /** When this worker last escalated, for the bound's eviction order. */
   updatedAt: number;
 }
 
-/** One record per worker, and workers live for ever: the file is bounded, oldest first. */
+/** Legacy record bound; new one-shot evaluator forks do not add records. */
 export const MAX_SUPERVISOR_EVALUATOR_RECORDS = 200;
 
 export function getSupervisorEvaluatorRecordFile(agentDir = getAgentDir()): string {
@@ -168,8 +160,8 @@ export function readSupervisorEvaluatorRecordsCached(
 }
 
 /**
- * `evaluatorSessionId -> workerSessionId`, the record file read from the worker's side.
- * One evaluator per worker, so the map is one entry per pair.
+ * `evaluatorSessionId -> workerSessionId` for legacy persistent evaluator sessions.
+ * New one-shot forks are paired from their own JSONL relation marker instead.
  */
 export function supervisorEvaluatorParentIndex(
   records: Iterable<SupervisorEvaluatorRecord> = readSupervisorEvaluatorRecordsCached().values(),
@@ -192,20 +184,18 @@ export function supervisorEvaluatorParentIndex(
  * rows arrived at the sidebar with no relation and painted a top-level row beside their worker
  * (the report "the evaluator sessions are displayed on the same level as their worker session").
  *
- * The pairing is recoverable from the evaluator's own first message: every inspection brief the
- * coordinator wrote opens with the read-only-evaluator intro and names the worker on a
- * `Worker session ID: <id>` line, and the list row already carries the first 500 characters of
- * that brief — where the line lands in both the current brief (≈89th char) and the older format
- * (≈341st). When the list preview is cut shorter than the line, the file's head is read, bounded
- * to one 32 KB window (the brief is the session's **first** entry; an evaluator transcript with
- * tool results runs to megabytes, so the whole file is never read), and the answer is memoised
- * per process so each session file is touched at most once.
+ * New one-shot forks carry a hidden custom entry at the end of the inherited branch. It is
+ * appended again after the verdict, so a bounded tail read recovers the parent without copying
+ * or scanning a large transcript. Legacy persistent evaluators are still paired from their first
+ * message using the old brief markers and a bounded head read. Both paths are memoised per process.
  *
  * The parse demands **both** markers: a real conversation a user happens to have named
  * "Evaluator …" (several exist on this machine) quotes no coordinator brief and stays a row of
  * its own, and a self-reference is refused.
  */
 export const EVALUATOR_BRIEF_HEAD_BYTES = 32 * 1024;
+export const EVALUATOR_RELATION_TAIL_BYTES = 32 * 1024;
+export const EVALUATOR_SUMMARY_TAIL_BYTES = 4 * 1024;
 
 /** A bounded head read: bytes, not the whole (potentially megabyte) transcript. */
 export function readFileHeadSync(filePath: string, maxBytes = EVALUATOR_BRIEF_HEAD_BYTES): string | null {
@@ -224,15 +214,55 @@ export function readFileHeadSync(filePath: string, maxBytes = EVALUATOR_BRIEF_HE
   }
 }
 
+/** A bounded tail read for the evaluator marker appended after the inherited branch. */
+export function readFileTailSync(filePath: string, maxBytes = EVALUATOR_RELATION_TAIL_BYTES): string | null {
+  let fd: number | undefined;
+  try {
+    fd = openSync(filePath, "r");
+    const size = statSync(filePath).size;
+    const start = Math.max(0, size - maxBytes);
+    const buffer = Buffer.alloc(Math.min(maxBytes, size));
+    const bytesRead = readSync(fd, buffer, 0, buffer.length, start);
+    return buffer.subarray(0, bytesRead).toString("utf8");
+  } catch {
+    return null;
+  } finally {
+    if (fd !== undefined) {
+      try { closeSync(fd); } catch { /* the tail read is a lookup, not a transaction */ }
+    }
+  }
+}
+
 // The brief's intro as the coordinator wrote it across formats: the article and any qualifying
 // word ("a temporary, independent, read-only evaluator") move, the role words do not.
 const EVALUATOR_BRIEF_INTRO = /independent, read-only evaluator for a Pi worker session/;
 const EVALUATOR_WORKER_ID_LINE = /Worker session ID:\s*([0-9a-fA-F][0-9a-fA-F-]{7,63})/;
 const EVALUATOR_ROW_NAME_PREFIXES = ["Evaluator", "Supervisor evaluator"] as const;
+const EVALUATOR_PARENT_NEGATIVE_CACHE_MS = 500;
 
-/** The worker an inspection brief names, or null when the text carries no coordinator brief. */
+interface EvaluatorParentMemoEntry {
+  workerId: string | null;
+  checkedAt: number;
+}
+
+/** The worker named by a persisted evaluator-fork marker or a legacy inspection brief. */
 export function parseEvaluatorBriefWorkerId(text: string): string | null {
-  if (!text || !EVALUATOR_BRIEF_INTRO.test(text)) return null;
+  if (!text) return null;
+  // One-shot evaluator forks carry a hidden relation entry at the end of the inherited
+  // branch (and again after the verdict); legacy sessions carry the old brief in a message.
+  for (const line of text.split("\n")) {
+    try {
+      const entry = JSON.parse(line) as { type?: unknown; customType?: unknown; data?: { parentSessionId?: unknown } };
+      if (entry?.type === "custom" && entry.customType === "pi-web:evaluator"
+        && typeof entry.data?.parentSessionId === "string"
+        && entry.data.parentSessionId.trim()) {
+        return entry.data.parentSessionId.trim();
+      }
+    } catch {
+      // Bounded head/tail windows also contain ordinary transcript lines.
+    }
+  }
+  if (!EVALUATOR_BRIEF_INTRO.test(text)) return null;
   const match = EVALUATOR_WORKER_ID_LINE.exec(text);
   const id = match?.[1]?.trim();
   return id ? id : null;
@@ -242,12 +272,12 @@ export function parseEvaluatorBriefWorkerId(text: string): string | null {
  * replaced when this module is (re)evaluated, because the module's code owns the parse rules: a
  * rule change in dev (a reload) must re-derive, never answer from the previous rule's nulls. */
 const EVALUATOR_PARENT_MEMO_KEY = "__piEvaluatorParentMemo";
-(globalThis as Record<string, unknown>)[EVALUATOR_PARENT_MEMO_KEY] = new Map<string, string | null>();
-function evaluatorParentMemo(): Map<string, string | null> {
+(globalThis as Record<string, unknown>)[EVALUATOR_PARENT_MEMO_KEY] = new Map<string, EvaluatorParentMemoEntry>();
+function evaluatorParentMemo(): Map<string, EvaluatorParentMemoEntry> {
   const g = globalThis as Record<string, unknown>;
-  let memo = g[EVALUATOR_PARENT_MEMO_KEY] as Map<string, string | null> | undefined;
+  let memo = g[EVALUATOR_PARENT_MEMO_KEY] as Map<string, EvaluatorParentMemoEntry> | undefined;
   if (!memo) {
-    memo = new Map();
+    memo = new Map<string, EvaluatorParentMemoEntry>();
     g[EVALUATOR_PARENT_MEMO_KEY] = memo;
   }
   return memo;
@@ -262,39 +292,64 @@ function evaluatorParentMemo(): Map<string, string | null> {
  * contract); the memo keeps it off the disk for every later poll.
  */
 export function deriveEvaluatorParents(
-  sessions: readonly { id: string; relation?: unknown; name?: string; path?: string; firstMessage?: string }[],
+  sessions: readonly { id: string; relation?: unknown; name?: string; path?: string; firstMessage?: string; parentSessionId?: string }[],
   knownParents: ReadonlyMap<string, string>,
-  options: { readHead: (path: string) => string | null; memo: Map<string, string | null>; maxMemo?: number },
+  options: {
+    readHead: (path: string) => string | null;
+    readTail?: (path: string, maxBytes?: number) => string | null;
+    memo: Map<string, EvaluatorParentMemoEntry>;
+    maxMemo?: number;
+  },
 ): Map<string, string> {
   const derived = new Map<string, string>();
   const maxMemo = options.maxMemo ?? 5000;
-  // The memo is keyed by evaluator id and its entries never expire (the brief is the session's
-  // first entry), so the bound is a clear, not an eviction: a machine with more evaluated
-  // conversations than the bound re-reads heads once per process, which is the same cost as a
-  // first poll.
+  // Positive parent matches never expire. Negative matches expire after a short interval so
+  // a marker appended at settle can repair a first poll that raced a large in-flight tool result.
+  // The bound is a clear, not an eviction: beyond it, rows simply pay one bounded read again.
   if (options.memo.size > maxMemo) options.memo.clear();
   for (const session of sessions) {
-    if (session.relation) continue;
+    const relationKind = (session.relation as { kind?: unknown } | undefined)?.kind;
+    // Pi marks every ordinary branch copy as a generic fork. The evaluator marker is the
+    // stronger semantic relation and must replace that generic relation; scheduled/subagent
+    // relations remain authoritative and are left untouched.
+    if (session.relation && relationKind !== "fork") continue;
     if (knownParents.has(session.id)) continue;
     const name = session.name;
-    if (!name || !EVALUATOR_ROW_NAME_PREFIXES.some((prefix) => name.startsWith(prefix))) continue;
+    const evaluatorNamed = Boolean(name && EVALUATOR_ROW_NAME_PREFIXES.some((prefix) => name.startsWith(prefix)));
+    // Summary rows defer session_info names, but their parentSession header is already resolved.
+    // Probe only those unnamed child sessions for the one-shot marker; ordinary named rows never
+    // pay a tail read unless they use the evaluator's title prefix.
+    const unnamedChild = !name && (
+      typeof session.parentSessionId === "string" || relationKind === "fork"
+    );
+    if (!evaluatorNamed && !unnamedChild) continue;
     const cached = options.memo.get(session.id);
-    if (cached !== undefined) {
-      if (cached && cached !== session.id) derived.set(session.id, cached);
+    if (cached && (cached.workerId !== null || Date.now() - cached.checkedAt < EVALUATOR_PARENT_NEGATIVE_CACHE_MS)) {
+      if (cached.workerId && cached.workerId !== session.id) derived.set(session.id, cached.workerId);
       continue;
     }
     let workerId = parseEvaluatorBriefWorkerId(session.firstMessage ?? "");
-    if (!workerId && session.path) workerId = parseEvaluatorBriefWorkerId(options.readHead(session.path) ?? "");
+    // New one-shot forks append their relation marker after the inherited branch, so the
+    // current prompt and verdict do not require rewriting or rereading the entire transcript.
+    if (!workerId && session.path) {
+      const tailBytes = unnamedChild ? EVALUATOR_SUMMARY_TAIL_BYTES : EVALUATOR_RELATION_TAIL_BYTES;
+      workerId = parseEvaluatorBriefWorkerId((options.readTail ?? readFileTailSync)(session.path, tailBytes) ?? "");
+    }
+    // Legacy persistent evaluators put the worker id in their first user message. Only
+    // evaluator-named rows need this head fallback; unnamed summary child rows use tail markers.
+    if (!workerId && evaluatorNamed && session.path) {
+      workerId = parseEvaluatorBriefWorkerId(options.readHead(session.path) ?? "");
+    }
     if (workerId === session.id) workerId = null;
-    options.memo.set(session.id, workerId);
+    options.memo.set(session.id, { workerId, checkedAt: Date.now() });
     if (workerId) derived.set(session.id, workerId);
   }
   return derived;
 }
 
-/** The route's shape: memoised derivation with a real bounded head read. */
+/** The route's shape: memoised derivation with bounded head/tail reads. */
 export function deriveEvaluatorParentsForList(
-  sessions: readonly { id: string; relation?: unknown; name?: string; path?: string; firstMessage?: string }[],
+  sessions: readonly { id: string; relation?: unknown; name?: string; path?: string; firstMessage?: string; parentSessionId?: string }[],
   knownParents: ReadonlyMap<string, string>,
   readHead: (path: string) => string | null = readFileHeadSync,
 ): Map<string, string> {
@@ -305,16 +360,15 @@ export function deriveEvaluatorParentsForList(
  * Give every evaluator session its `evaluator` relation, so the sidebar folds the judge under the
  * worker it inspects instead of painting a second top-level row beside it.
  *
- * The pair lives in `<agentDir>/pi-desk/supervisor-evaluators.json` (`lib/supervisor-evaluator-store.ts`),
- * not in the evaluator's own JSONL: pi names that file and writes no parent header, so the record is
- * the place that knows which conversation a judge belongs to — and for the pairs that predate the
- * record, `deriveEvaluatorParentsForList` recovers the same fact from the inspection brief in the
- * evaluator's own first message, and the caller hands both maps here. The record is attached, never
+ * Legacy evaluator pairs still come from the durable record; one-shot forks carry their
+ * parent marker in the session JSONL and `deriveEvaluatorParentsForList` recovers it with a
+ * bounded tail read. Older persistent evaluator transcripts fall back to their first-message
+ * brief. The caller hands all derived pairs here. The record is attached, never
  * copied into the row: a worker whose row is not in this list leaves the evaluator a row of its own,
  * and `lib/sidebar-session-nodes.ts` resolves a missing ancestor by walking the chain.
  *
- * A row that already has a relation keeps it: the record is a pairing, not a fact about how the
- * session was born, and the scheduled/subagent relation the scanner read is the stronger one.
+ * A scheduled or subagent relation keeps precedence. A generic `fork` relation is replaced by
+ * `evaluator`, because the evaluator marker carries the more specific parent-child meaning.
  */
 export function attachSupervisorEvaluatorRelations<T extends { id: string; relation?: unknown }>(
   sessions: readonly T[],
@@ -323,7 +377,8 @@ export function attachSupervisorEvaluatorRelations<T extends { id: string; relat
   if (parents.size === 0) return sessions as T[];
   return sessions.map((session) => {
     const workerSessionId = parents.get(session.id);
-    if (!workerSessionId || session.relation) return session;
+    const relationKind = (session.relation as { kind?: unknown } | undefined)?.kind;
+    if (!workerSessionId || (session.relation && relationKind !== "fork")) return session;
     return { ...session, relation: { kind: "evaluator" as const, parentSessionId: workerSessionId } };
   });
 }

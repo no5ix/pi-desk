@@ -57,3 +57,26 @@ test("a conversation with no rows says so instead of painting an empty box", () 
   assert.match(source, /\)\s*:\s*messages\.length === 0 \? \(/,
     "the empty window is decided from the loaded rows, not from a loading flag");
 });
+
+test("a leaf change restarts scroll restoration instead of discarding its target", () => {
+  const body = restoreBody();
+  const cleanup = body.slice(body.lastIndexOf("return () => {"));
+  assert.match(cleanup, /restoreLease && historyPageLockRef\.current\?\.owner\(\) === restoreLease\.owner[\s\S]*?historyPageLockRef\.current\.invalidate\(\);[\s\S]*?restoreStartedRef\.current = false;/,
+    "the interrupted walk invalidates only its own lease and allows the next leaf's effect to restart");
+  assert.doesNotMatch(cleanup, /setPendingScrollRestore\(null\)/,
+    "a live leaf advance must not erase an anchor that may still exist on the new active branch");
+});
+
+test("scroll restoration supersedes an in-flight page and owns the shared lock", () => {
+  const locate = restoreBody().slice(restoreBody().indexOf("const locate = async () => {"));
+  assert.match(locate, /lock\?\.invalidate\(\);[\s\S]*?restoreLease = lock\?\.begin\(sessionId/);
+  assert.match(locate, /if \(!restoreLease\) \{[\s\S]*?setRestoreAnchorReady\(true\);[\s\S]*?return;\s*\}/,
+    "a restore must not proceed with no paging right");
+  assert.match(locate, /const \{ owner: token, controller \} = restoreLease;/,
+    "the shared request lease owns the restore's abort controller");
+  assert.match(locate, /lock\?\.invalidate\(\);\s*setLoadingOlder\(false\);\s*setLoadingNewer\(false\);/,
+    "superseding either paging direction must not leave its loading indicator stuck");
+  const tail = locate.slice(locate.indexOf("} finally {"));
+  assert.match(tail, /if \(lock\?\.owner\(\) === token\) \{\s*lock\.finish\(token\);/,
+    "a stale restore cannot release a newer request's lock");
+});

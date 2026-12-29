@@ -12,6 +12,7 @@ import { serializeByKey } from "./key-serializer";
 import { llamaCppExtension } from "./pi-sdk-internals";
 import { getProjectTrustStatus, projectTrustReloadOptions } from "./project-trust";
 import { realPathOrResolved } from "./paths";
+import { resolveSessionPluginExtensionPaths } from "./sandbox/plugin-worker-plan";
 
 /**
  * ModelRuntime that also includes providers registered by extensions (an
@@ -30,6 +31,8 @@ export async function createModelRuntimeWithExtensions(
   modelRuntime?: ModelRuntime,
 ): Promise<ModelRuntime> {
   const agentDir = getAgentDir();
+  const settingsManager = SettingsManager.create(agentDir, agentDir);
+  const pluginPlan = await resolveSessionPluginExtensionPaths(agentDir, agentDir, settingsManager);
   const runtime = modelRuntime ?? await ModelRuntime.create({
     allowModelNetwork: false,
     refreshOnCreate: false,
@@ -39,6 +42,8 @@ export async function createModelRuntimeWithExtensions(
     agentDir,
     modelRuntime: runtime,
     resourceLoaderOptions: {
+      noExtensions: true,
+      ...(pluginPlan.unsandboxedPaths.length ? { additionalExtensionPaths: pluginPlan.unsandboxedPaths } : {}),
       extensionFactories: [llamaCppExtension],
       // Only the ModelRuntime is needed here: skip scanning skills, prompts,
       // themes and context files.
@@ -206,11 +211,14 @@ function buildProjectModelRuntime(
       // The SDK's resource loader imports the project's extensions only once
       // this resolves true, so the per-cwd build stays behind the trust store.
       const trustReloadOptions = projectTrustReloadOptions(cwd, agentDir);
+      const pluginPlan = await resolveSessionPluginExtensionPaths(cwd, agentDir, settingsManager);
       const services = await createAgentSessionServices({
         cwd,
         agentDir,
         settingsManager,
         resourceLoaderOptions: {
+          noExtensions: true,
+          ...(pluginPlan.unsandboxedPaths.length ? { additionalExtensionPaths: pluginPlan.unsandboxedPaths } : {}),
           extensionFactories: [llamaCppExtension],
           noSkills: true,
           noPromptTemplates: true,

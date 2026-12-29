@@ -2,13 +2,11 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "@/hooks/useI18n";
-import type { IdeaShelfEntry, ShelveEntry, WorkingTreeFile } from "@/lib/git/types";
+import type { ShelveEntry, WorkingTreeFile } from "@/lib/git/types";
 import { gitCommand, useGitMutation, useGitQuery, useGitReadStatusNotice, type GitTarget } from "../git-api";
 import {
   GitCheckbox,
   GitCommitIcon,
-  GitDialog,
-  GitIdeaShelfIcon,
   GitIconButton,
   GitMenu,
   GitRefreshIcon,
@@ -16,7 +14,6 @@ import {
   GitShelfIcon,
   GitState,
   GitTabs,
-  GitTextInput,
   GitTrashIcon,
   GitUnshelveIcon,
   formatCommitTime,
@@ -27,8 +24,7 @@ import {
 } from "../git-ui";
 
 /**
- * The commit workflow — Branchshift's Commit panel, with its Shelf (git stash)
- * and Idea Shelf (`.idea/shelf`) tabs.
+ * The commit workflow — Commit and Shelf (git stash).
  *
  * The rows are the working tree as git sees it (`getWorkingTreeChanges`), split
  * into Staged / Changes / Unversioned / Conflicted, each with a checkbox.
@@ -51,7 +47,7 @@ import {
  * leaves the index in a state the user did not ask for.
  */
 
-type PanelTab = "commit" | "shelf" | "idea";
+type PanelTab = "commit" | "shelf";
 
 /** The directory half of a working-tree path, trailing slash kept; "" at the root. */
 function dirOf(path: string): string {
@@ -115,7 +111,6 @@ export function CommitPanel({
           items={[
             { id: "commit", label: t("git.tabCommit"), icon: <GitCommitIcon /> },
             { id: "shelf", label: t("git.tabShelf"), icon: <GitShelfIcon /> },
-            { id: "idea", label: t("git.tabIdeaShelf"), icon: <GitIdeaShelfIcon /> },
           ]}
         />
       </div>
@@ -132,9 +127,7 @@ export function CommitPanel({
         />
       ) : tab === "shelf" ? (
         <ShelfTab target={target} refreshToken={refreshToken} onChanged={onChanged} />
-      ) : (
-        <IdeaShelfTab target={target} refreshToken={refreshToken} onChanged={onChanged} />
-      )}
+      ) : null}
     </div>
   );
 }
@@ -795,123 +788,6 @@ function ShelfTab({
         ))}
       </div>
       {menu ? <GitMenu menu={menu} onDone={close} /> : null}
-    </div>
-  );
-}
-
-// ── Idea Shelf ─────────────────────────────────────────────────────
-
-function IdeaShelfTab({
-  target,
-  refreshToken,
-  onChanged,
-}: Pick<Props, "target" | "refreshToken" | "onChanged">) {
-  const { t } = useI18n();
-  // git's answer to an idea shelve, an apply, a drop: the hook reports it to the panel's foot row.
-  const { run, busy } = useGitMutation(target);
-  const shelves = useGitQuery<IdeaShelfEntry[]>(target, "getIdeaShelves", {}, { deps: [refreshToken] });
-  const [importOpen, setImportOpen] = useState(false);
-  const [patchName, setPatchName] = useState("");
-  const [patchContent, setPatchContent] = useState("");
-
-  const act = async (command: string, params: Record<string, unknown> = {}) => {
-    const result = await run(command, params);
-    if (result === null) return;
-    await gitCommand(target, "refreshGitState").catch(() => null);
-    onChanged();
-    shelves.reload();
-  };
-
-  return (
-    <div className="git-shelf-tab">
-      <div className="git-commit-toolbar">
-        <GitIconButton label={t("gitPanel.reload")} onClick={shelves.reload} disabled={shelves.loading}>
-          <GitRefreshIcon />
-        </GitIconButton>
-        <GitIconButton label={t("git.importPatch")} onClick={() => setImportOpen(true)}>
-          <ImportIcon />
-        </GitIconButton>
-      </div>
-      {/* A refusal git answered for this tab is said in the panel's foot row, not over its rows. */}
-      {shelves.loading && !shelves.data ? <GitState kind="loading" text={t("git.ideaLoading")} /> : null}
-      {!shelves.loading && (shelves.data?.length ?? 0) === 0 ? (
-        <GitState kind="empty" text={t("git.ideaEmpty")} />
-      ) : null}
-      <div className="git-shelf-list" role="list">
-        {(shelves.data ?? []).map((entry) => (
-          <div key={entry.name} className="git-shelf-row" role="listitem">
-            <div className="git-shelf-head">
-              <span className="git-shelf-message" title={entry.description || entry.name}>{entry.description || entry.name}</span>
-              <span className="git-shelf-meta">
-                <span title={formatFullTime(entry.date)}>{formatCommitTime(entry.date)}</span>
-              </span>
-              <GitIconButton
-                label={t("git.unshelve")}
-                disabled={Boolean(busy)}
-                onClick={() => void act("ideaUnshelveChanges", { name: entry.name, drop: false })}
-              >
-                <GitUnshelveIcon />
-              </GitIconButton>
-              <GitIconButton
-                label={t("git.deleteShelf")}
-                danger
-                disabled={Boolean(busy)}
-                onClick={() => void act("deleteIdeaShelf", { name: entry.name })}
-              >
-                <GitTrashIcon />
-              </GitIconButton>
-            </div>
-            <div className="git-shelf-files-list">
-              {entry.files.map((filePath) => (
-                <div key={filePath} className="git-file-row">
-                  <span className="git-file-path">{filePath}</span>
-                </div>
-              ))}
-            </div>
-          </div>
-        ))}
-      </div>
-
-      {importOpen ? (
-        <GitDialog
-          title={t("git.importPatch")}
-          onClose={() => setImportOpen(false)}
-          width={560}
-          footer={
-            <>
-              <button type="button" className="git-inline-button" onClick={() => setImportOpen(false)}>
-                {t("git.cancel")}
-              </button>
-              <button
-                type="button"
-                className="git-inline-button is-primary"
-                disabled={busy === "importPatches" || !patchName.trim() || !patchContent.trim()}
-                onClick={() => {
-                  void act("importPatches", { name: patchName.trim(), patchContent });
-                  setImportOpen(false);
-                  setPatchName("");
-                  setPatchContent("");
-                }}
-              >
-                {t("git.importPatch")}
-              </button>
-            </>
-          }
-        >
-          <GitTextInput label={t("git.shelfName")} value={patchName} onChange={setPatchName} autoFocus placeholder="from-clipboard" />
-          <label className="git-field">
-            <span className="git-field-label">{t("git.patchContent")}</span>
-            <textarea
-              className="git-message-input"
-              rows={10}
-              value={patchContent}
-              aria-label={t("git.patchContent")}
-              onChange={(event) => setPatchContent(event.target.value)}
-            />
-          </label>
-          <p className="git-dialog-note">{t("git.importNote")}</p>
-        </GitDialog>
-      ) : null}
     </div>
   );
 }

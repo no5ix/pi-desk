@@ -6592,6 +6592,10 @@ html:not(.dark) .session-item.is-selected .session-item-time {
      page takes its green (below) — the panel's `--success` is legible over near-black and
      the same green over a light page is not. */
   --git-branch-track: #2B7DDD;
+  /* The current checkout's ink, by request: the branch row's name and its dot, and the
+     group folder the branch lives in (its name, glyph and dot), in one amber nothing
+     else in the tree wears — the checkout is findable from a folded tree. */
+  --git-branch-current: #CBBF2D;
   --menu-radius: calc(var(--choice-row-radius) + var(--choice-inset) + 1px);
   --menu-inset: var(--choice-inset);
   --menu-row-radius: var(--choice-row-radius);
@@ -6630,6 +6634,8 @@ html.dark {
   /* The branch row's ahead/behind ink: the panel's green, which over a near-black page is
      a strong micro-text ink (the light theme takes blue, see above). */
   --git-branch-track: var(--success);
+  /* The current-checkout amber reads over a light page as it does over a dark one. */
+  --git-branch-current: #CBBF2D;
 }
 
 /* Config lists share menu geometry, including selected + adjacent hover.
@@ -15265,6 +15271,8 @@ html.native-desktop :is(
  * (`min(78%, 660px)`, MessageView) and the reader's side. The pill is the moment's own button:
  * pressing it opens the field that moves the wait, and this row opens no composer menu. */
 .send-later-pending {
+  /* The prompt is scroll-through content; only its controls take the pointer. */
+  pointer-events: none;
   display: flex;
   flex-direction: column;
   align-items: flex-end;
@@ -15332,13 +15340,23 @@ html.native-desktop :is(
   pointer-events: none;
 }
 .chat-send-later-dock-row {
-  pointer-events: auto;
+  /* The waiting prompt is transcript content, not a control surface: wheel and touch
+     gestures over its bubble must reach the conversation scroller below the overlay.
+     Only the action row and the time field take the pointer back. */
+  pointer-events: none;
   width: 100%;
   max-width: var(--chat-content-max-width, 820px);
   margin: 0 auto;
   display: flex;
   justify-content: flex-end;
   min-width: 0;
+}
+
+.send-later-pending-row,
+.send-later-pending-field,
+.send-later-pending-bubble .message-attached-file-head,
+.send-later-pending-bubble .message-attached-file-body {
+  pointer-events: auto;
 }
 
 .composer-stop-button {
@@ -22491,13 +22509,16 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
 /* The switcher's menu is a window-level popover, not a box inside the panel. The
    panel and the right panel above it both clip, and a 280px menu clipped at the
    panel's own edge cut every project name to a stem ("auto…", "pi-desk-br…"). Its
-   width is the rows' width and its cap is the screen, so a name reads whole. */
+   width is the rows' width and its cap is the screen, so a name reads whole. The
+   cap is 80% of the window's height: a 420px ceiling cut the project list on a
+   phone's short viewport with the current row half-visible.
+ */
 .git-repo-menu {
   position: fixed;
   z-index: var(--z-popover);
   width: max-content;
   max-width: calc(100vw - 16px);
-  max-height: min(70vh, 420px);
+  max-height: 80vh;
   overflow-y: auto;
   padding: 4px;
 }
@@ -22537,7 +22558,12 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
   background: var(--bg-hover);
 }
 .app-menu.git-repo-menu .git-repo-row:focus-visible {
-  outline: 2px solid var(--accent);
+  /* The shared `.app-menu` focus ring is ink (`--menu-focus-ring: var(--text)`) and
+     wins on specificity with `!important`; on a row that already carries the accent
+     current bar it reads as a black border around the name. Keep the menu's own
+     focus ring, in the selection blue the current bar wears — **not** `--accent`,
+     which is the black ink token on this app, and not the global ink ring. */
+  outline: 2px solid var(--menu-selection-color) !important;
   outline-offset: -2px;
 }
 .app-menu.git-repo-menu .git-repo-row.is-selected {
@@ -22870,6 +22896,13 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
   flex: 1 1 0;
   min-width: 0;
   width: auto;
+}
+
+/* Commit and Stash are the two pages of one workflow, not separate segments:
+   keep their tab plates touching without a vertical separator. The Git toolbar's
+   Log / Branch / Commit strip keeps its own seam. */
+.git-commit-panel .git-panel-section-header > .git-tabs > .git-tab + .git-tab::before {
+  display: none;
 }
 
 .git-tab-badge {
@@ -23746,6 +23779,7 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
 
 .git-branch-row.is-current .sidebar-project-context-menu-branch-name {
   font-weight: 600;
+  color: var(--git-branch-current);
 }
 
 /* A branch name in the Git view is **one line**. The shared class comes from the
@@ -23806,7 +23840,17 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
 
 .git-branch-current-mark {
   flex: 0 0 auto;
-  color: var(--accent);
+  color: var(--git-branch-current);
+}
+
+/* The folder the current checkout stands in wears the checkout's ink: its name and
+   glyph go amber and the row carries the current branch's dot, so a folded `wt`
+   says "my branch is in here" (2026-12, by request). */
+.git-branch-row.is-group.is-current-group .sidebar-project-context-menu-branch-name {
+  color: var(--git-branch-current);
+}
+.git-branch-row.is-group.is-current-group .git-folder-mark {
+  color: var(--git-branch-current);
 }
 
 /* The ahead/behind pair is news, not a caption: it is the row's own answer to "can I
@@ -24308,13 +24352,27 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
   border: var(--git-ref-remote-edge);
 }
 
-/* A branch and its remote at the same commit: one chip, and a border in the
-   colour the user asked for. The colour is a token so the component draws with
-   a var, as the rest of the app does. */
+/* A branch and its remote at the same commit: one chip with a solid border.
+   The colour the user asked for is a token so the component draws with a var,
+   as the rest of the app does — and it belongs to the current branch chip
+   alone. Every synced pair in the log wore the yellow, and the yellow stopped
+   naming where HEAD stands. */
 .git-ref-chip.is-synced {
-  border-color: var(--git-ref-synced);
   border-style: solid;
   color: var(--text);
+}
+
+/* The checked-out branch wears the #CDC12D ink everywhere it stands: its
+   local chip (paired with its remote: solid; unpushed: the dotted square of
+   git-ref-branch) and its remote-tracking chips. A remote-tracking chip keeps
+   the 1px dashed edge every remote wears — the colour is all that moves. No
+   other chip is allowed the colour. */
+.git-ref-chip.is-current.git-ref-branch {
+  border-color: var(--git-ref-synced);
+}
+
+.git-ref-chip.is-current.git-ref-remote {
+  border: 1px dashed var(--git-ref-synced);
 }
 
 /* The checked-out branch's chip: bolder ink and a 2px border, so the reader sees
