@@ -11,7 +11,7 @@
       "models": [
         {
           "id": "unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF:UD-Q8_K_XL",
-          "name": "▶️unsloth/Mistral-5-Nano:UD-Q8_K_XL(Splash)",
+          "name": "unsloth/Mistral-5-Nano:UD-Q8_K_XL(Splash)",
           "contextWindow": 1000000,
           "maxTokens": 500000,
           "reasoning": true,

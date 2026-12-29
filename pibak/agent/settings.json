@@ -5,7 +5,7 @@
     "inlineBudget": 0,
     "mode": "only"
   },
-  "defaultModel": "unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF:UD-Q8_K_XL",
+  "defaultModel": "ukisai/Swift-1.5-Qwen3.8-Flash-Next-GSQ-RCO-GGUF:Qwen3.8-Flash-Next-GSQ-RCO-IQ3_S",
   "compaction": {
     "enabled": true,
     "reserveTokens": 32768,
