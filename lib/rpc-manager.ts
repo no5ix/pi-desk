@@ -4631,6 +4631,7 @@ export class AgentSessionWrapper {
       lines,
     } as ExtensionUiRequest as AgentEvent;
     this.pendingUiRequests.set(id, event);
+    this.syncAwaitingInputLiveness();
     this.emit(event);
   }
 
@@ -4640,6 +4641,7 @@ export class AgentSessionWrapper {
     custom.settled = true;
     this.activeCustomUis.delete(id);
     this.pendingUiRequests.delete(id);
+    this.syncAwaitingInputLiveness();
     try {
       custom.component.dispose?.();
     } catch {
