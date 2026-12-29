@@ -21,8 +21,8 @@ export function buildSubagentPromptPlan(options: {
   const chatOnly = options.tools.length === 0 && !options.loadSkills && !options.loadExtensions;
   const exactPrompt = chatOnly || options.promptMode === "replace";
   const appendSystemPrompt = [options.profileSystemPrompt, CODE_NAVIGATION_SYSTEM_PROMPT];
-  // An exact prompt sends the profile body alone and never reads `appendSystemPrompt`, so
-  // inherited context travels with the task there (#2005).
+  // Exact-prompt children bypass the loader append, so global navigation guidance is
+  // included in the exact prompt itself. Inherited context still travels with the task (#2005).
   if (options.inheritedParentContext && !exactPrompt) {
     appendSystemPrompt.push(options.inheritedParentContext);
   }
@@ -182,7 +182,7 @@ export function serializeParentContext(parentMessages: ParentMessages, limit: nu
  * project's instructions would no longer be the prompt its author wrote.
  *
  * `appendSystemPrompt` is passed to the loader, so the loader's own discovery of `APPEND_SYSTEM.md`
- * stays suppressed — the profile's text is the append, not whatever file the folder happens to hold.
+ * stays suppressed — the explicit profile and pi-desk guidance are the append, not whatever file the folder happens to hold.
  */
 export function subagentPromptLoaderOptions(options: {
   appendSystemPrompt: readonly string[];
