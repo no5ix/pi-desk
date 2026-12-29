@@ -4087,6 +4087,15 @@ export class BackgroundTaskRegistry {
     for (const waiter of task.waiters.splice(0)) waiter();
     this.onChange();
     this.publishTerminal(task);
+    // Do not await the response gate here. EventBus run requests await task
+    // startup/finalization before they can emit their response and release this
+    // gate; awaiting it from finalizeTask creates a circular wait on spawn errors.
+    // Terminal publication is already independently queued by publishTerminal().
+    void this.deliverCompletionAfterTerminalGate(task);
+    this.pruneOldTasks();
+  }
+
+  private async deliverCompletionAfterTerminalGate(task: BgTask): Promise<void> {
     const deliveryGate = await this.waitForTerminalPublicationGate(task);
     if (deliveryGate.kind === 'rejected') {
       this.logger.error(
@@ -4112,7 +4121,6 @@ export class BackgroundTaskRegistry {
         metadataError,
       );
     }
-    this.pruneOldTasks();
   }
 
   private pruneOldTasks(): void {
