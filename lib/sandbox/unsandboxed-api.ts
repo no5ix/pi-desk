@@ -765,7 +765,7 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
               } | undefined)?.sessionManager;
               const sessionId = sessionManager?.getSessionId?.();
               const result = typeof sessionId === "string" && sessionId.length > 0
-                ? await withTrustedSessionSpawnScope(sessionId, executeApi)
+                ? await withTrustedSessionSpawnScope(sessionId, executeApi, "unsandboxed")
                 : await executeApi();
               results.push({
                 tool: call.tool,
