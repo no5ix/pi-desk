@@ -516,9 +516,13 @@ async function launchSessionGitCommand(socket, message, connection, session) {
         }
         // The preflight reads the exit status off error.status (the
         // spawnSync shape); execFile reports it as error.code.
-        reject(Object.assign(new Error(String(error.message || error)), {
-          status: typeof error.code === "number" ? error.code : null,
-        }));
+        const rawStatus = error.code ?? error.status ?? error.exitCode;
+        const status = typeof rawStatus === "number"
+          ? rawStatus
+          : typeof rawStatus === "string" && /^\\d+$/.test(rawStatus)
+            ? Number(rawStatus)
+            : null;
+        reject(Object.assign(new Error(String(error.message || error)), { status }));
       });
     }),
   });
