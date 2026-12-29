@@ -454,7 +454,7 @@ export function TreeNode({
     setLoading(true);
     setLoadError(null);
     try {
-      const entries = await fetchEntries(node.fullPath, false, { deadlineMessage: t("files.listTimeout") });
+      const entries = await fetchEntries(node.fullPath, true, { deadlineMessage: t("files.listTimeout") });
       setChildren(entries);
       setLoaded(true);
     } catch (error) {
@@ -790,11 +790,6 @@ export function TreeNode({
               t={t}
             />
           ))}
-          {children.length === 0 && loaded && !loadError && (
-            <div style={{ paddingLeft: 8 + (depth + 1) * 14, fontSize: "var(--fs-micro)", color: "var(--text-dim)", height: 22, display: "flex", alignItems: "center" }}>
-              empty
-            </div>
-          )}
           {loadError && (
             <div role="alert" style={{ paddingLeft: 8 + (depth + 1) * 14, paddingRight: 8, paddingTop: 3, paddingBottom: 3, fontSize: "var(--fs-micro)", color: "var(--danger)", wordBreak: "break-word" }}>
               {loadError}
@@ -1158,7 +1153,6 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
   const [createValue, setCreateValue] = useState("");
   const [opBusy, setOpBusy] = useState<string | null>(null);
   const [opError, setOpError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<{ path: string; name: string; isDir: boolean } | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -1453,7 +1447,6 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
     setOpBusy(previous.path);
     void runFileOp(previous.path, { op: "rename", name })
       .then((payload) => {
-        setNotice(t("files.renameDone", { name }));
         setOpError(null);
         // A rename moves the file the comparison may be pointed at: the mark follows
         // it (and a folder's rename moves every file under it), so "Compare with"
@@ -1482,7 +1475,6 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
     setOpBusy(directory);
     void runFileOp(directory, { op: creating.kind === "file" ? "create" : "mkdir", name })
       .then((payload) => {
-        setNotice(t("files.created", { name }));
         setOpError(null);
         // A new file is worth opening: the user named it to write in it.
         if (payload.path && creating.kind === "file") {
@@ -1501,7 +1493,6 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
     void runFileOp(target, { op: "delete" })
       .then(() => {
         setConfirmDelete(null);
-        setNotice(t("files.deleteDone", { name: confirmDelete.name }));
         setOpError(null);
         // A deleted baseline cannot be a comparison's side: drop the mark, rather
         // than keep a press that can only fail.
@@ -1514,7 +1505,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
   const copyPath = useCallback((filePath: string, relative: boolean) => {
     const text = relative ? (getRelativeFilePath(filePath, cwd) || filePath) : filePath;
     void copyText(text)
-      .then(() => { setNotice(t(relative ? "files.relativePathCopied" : "files.pathCopied")); setOpError(null); })
+      .then(() => { setOpError(null); })
       .catch(() => setOpError(t("files.copyFailed")));
   }, [cwd, t]);
 
@@ -1535,8 +1526,8 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
       return;
     }
     void openGitHubBlamePage({ cwd }, filePath, t("files.gitBlameNoGithub"))
-      .then(() => { setOpError(null); setNotice(null); })
-      .catch((error: unknown) => { setNotice(null); setOpError(errorMessage(error)); });
+      .then(() => { setOpError(null); })
+      .catch((error: unknown) => { setOpError(errorMessage(error)); });
   }, [cwd, t]);
 
   const revealPath = useCallback((filePath: string) => {
@@ -1565,7 +1556,6 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
     })))
       .then(() => {
         setClipboard(null);
-        setNotice(t(mode === "cut" ? "files.pasteMoved" : "files.pasted", { count: paths.length }));
         setOpError(null);
       })
       .catch((error: unknown) => opFailed(t("files.paste"), error))
@@ -2357,12 +2347,6 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
               {t("files.noFiles")}
             </div>
           )}
-        </div>
-      )}
-      {notice && (
-        <div role="status" aria-live="polite" className="file-tree-notice">
-          <span className="file-tree-notice-text">{notice}</span>
-          <DismissButton onClick={() => setNotice(null)} title={t("files.dismissNotice")} />
         </div>
       )}
       {opError && (
