@@ -158,4 +158,31 @@ test("an empty first catalogue scan cannot overwrite a newly submitted session t
   assert.equal(caughtUp.firstMessage, "Fix the optimistic session prompt");
   assert.equal(caughtUp.messageCount, 1);
   assert.equal(caughtUp.transient, false);
+
+  // Send Later creates a real in-memory session but deliberately has no transcript
+  // messages yet. Its provisional title must survive the same empty disk scan.
+  const scheduled = row({
+    transient: true,
+    messageCount: 0,
+    firstMessage: "Review the architecture tomorrow",
+  });
+  const scheduledEmptyScan = row({
+    transient: false,
+    messageCount: 0,
+    firstMessage: "(no messages)",
+  });
+  const scheduledKept = mergeCatalogRow(scheduled, scheduledEmptyScan);
+  assert.equal(scheduledKept.firstMessage, "Review the architecture tomorrow");
+  assert.equal(scheduledKept.messageCount, 0);
+  assert.equal(scheduledKept.transient, true);
+
+  const scheduledPersisted = row({
+    transient: false,
+    messageCount: 1,
+    firstMessage: "Review the architecture tomorrow",
+  });
+  const scheduledCaughtUp = mergeCatalogRow(scheduledKept, scheduledPersisted);
+  assert.equal(scheduledCaughtUp.firstMessage, "Review the architecture tomorrow");
+  assert.equal(scheduledCaughtUp.messageCount, 1);
+  assert.equal(scheduledCaughtUp.transient, false);
 });
