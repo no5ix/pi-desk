@@ -5,6 +5,8 @@ on:
     paths:
       - "bin/child-launcher.mjs"
       - "lib/sandbox/**"
+      - "package.json"
+      - "package-lock.json"
       - ".github/workflows/macos-seatbelt-integration.yml"
   push:
     branches:
