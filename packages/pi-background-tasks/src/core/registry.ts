@@ -844,12 +844,22 @@ export class BackgroundTaskRegistry {
     this.terminalPublicationClosedSignal = new Promise((resolve) => {
       this.resolveTerminalPublicationClosedSignal = resolve;
     });
-     this.spawn =
+    this.spawn =
       options.spawn ?? ((command, args, spawnOptions) => {
         const seam = (globalThis as { __piDeskTaskChildSpawn?: unknown }).__piDeskTaskChildSpawn;
         if (typeof seam === "function") {
           return (seam as typeof nodeSpawn)(command, args, spawnOptions);
         }
+        // In the Pi Desk runtime the launcher socket means per-session
+        // execution is available and a task child must go through its trusted
+        // capability bridge. Falling back to nodeSpawn here would turn a
+        // missing integration into an unrestricted host-process escape.
+        if (typeof process.env.PI_DESK_CHILD_LAUNCH_SOCKET === "string"
+          && process.env.PI_DESK_CHILD_LAUNCH_SOCKET.length > 0) {
+          throw new Error("trusted Pi Desk background-task spawn bridge is unavailable; refusing an unrestricted child");
+        }
+        // Standalone use outside Pi Desk's session-launcher runtime retains the
+        // package's normal spawn behavior.
         return nodeSpawn(command, args, spawnOptions);
       });
     this.killProcess = options.killProcess ?? process.kill.bind(process);
@@ -2413,6 +2423,7 @@ export class BackgroundTaskRegistry {
         {
           __piDeskOriginalCommand: command,
           __piDeskPolicySignal: admission.controller.signal,
+          __piDeskSessionId: ctx.sessionId,
           cwd: ctx.cwd,
           detached: this.platform !== 'win32',
           shell: false,
