@@ -6654,6 +6654,7 @@ async function runSupervisorEvaluator(
   }
 
   let evaluator: AgentSessionWrapper | undefined;
+  let evaluatorForkPath: string | undefined;
   let startPromise: ReturnType<typeof startRpcSession> | undefined;
   let timeout: ReturnType<typeof setTimeout> | undefined;
   const timedOut = new Promise<never>((_resolve, reject) => {
@@ -6671,6 +6672,7 @@ async function runSupervisorEvaluator(
     const test = getSupervisorTestSettingsSync();
     const evaluatorName = `${EVALUATOR_ROW_TITLE_PREFIX}${evaluatorTriggerLabel(trigger.kind)}${evaluatorTitleTestSuffix(test.mode)}`;
     const fork = createEvaluatorSessionBranch(workerSessionFile, workerLeafId, workerSessionId, evaluatorName);
+    evaluatorForkPath = fork.path;
     cacheSessionPath(fork.sessionId, fork.path);
     invalidateSessionListCache();
 
@@ -6685,6 +6687,7 @@ async function runSupervisorEvaluator(
     if (!stalledRunIsCurrent()) {
       await discardStaleEvaluatorWrapper(evaluator, fork.path);
       evaluator = undefined;
+      startPromise = undefined;
       return { kind: "none", reason: "The worker's stalled run ended while its evaluator was starting." };
     }
 
@@ -6831,8 +6834,14 @@ async function runSupervisorEvaluator(
       await closeEvaluatorWrapper(evaluator, workerSessionId);
     } else if (startPromise) {
       // startRpcSession cannot be cancelled. If startup resolves after the deadline, reap the
-      // late wrapper without deleting the already-created fork transcript.
-      void startPromise.then(({ session }) => closeEvaluatorWrapper(session, workerSessionId), () => undefined);
+      // late wrapper. A stalled run that became stale during the timeout must not leave a
+      // delayed evaluator row behind; valid evaluations keep their transcript for inspection.
+      void startPromise.then(({ session }) => {
+        if (!stalledRunIsCurrent() && evaluatorForkPath) {
+          return discardStaleEvaluatorWrapper(session, evaluatorForkPath);
+        }
+        return closeEvaluatorWrapper(session, workerSessionId);
+      }, () => undefined);
     }
   }
 }
