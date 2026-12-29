@@ -62,8 +62,12 @@ test("the send-later dock band is the composer's own centred column", () => {
   // The transcript-flow margin is gone: the card no longer sits between conversation rows.
   const card = cssRule(css, ".send-later-pending");
   assert.match(card, /pointer-events:\s*none/, "the prompt bubble must scroll through the overlay");
-  const controls = cssRule(css, ".send-later-pending-row,\n.send-later-pending-field,\n.send-later-pending-bubble .message-attached-file-head,\n.send-later-pending-bubble .message-attached-file-body");
-  assert.match(controls, /pointer-events:\s*auto/, "the card's actions and time field keep the pointer");
+  const controls = cssRule(css, ".send-later-pending-row > button,\n.send-later-pending-field,\n.send-later-pending-bubble .message-attached-file-head");
+  assert.match(controls, /pointer-events:\s*auto/, "the card's actual controls keep the pointer");
+  assert.ok(!controls.includes(".send-later-pending-row,"),
+    "the row itself must stay pointer-transparent so a wheel over it can reach the transcript");
+  assert.ok(!controls.includes(".message-attached-file-body"),
+    "the read-only attachment preview must not become a scroll dead zone");
   assert.ok(!/margin:[^;]*auto/.test(card),
     "the card no longer carries the transcript tail's trailing margin");
 });

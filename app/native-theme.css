@@ -15352,10 +15352,9 @@ html.native-desktop :is(
   min-width: 0;
 }
 
-.send-later-pending-row,
+.send-later-pending-row > button,
 .send-later-pending-field,
-.send-later-pending-bubble .message-attached-file-head,
-.send-later-pending-bubble .message-attached-file-body {
+.send-later-pending-bubble .message-attached-file-head {
   pointer-events: auto;
 }
 

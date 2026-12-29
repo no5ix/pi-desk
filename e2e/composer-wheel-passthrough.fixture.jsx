@@ -20,6 +20,7 @@ const unfixed = params.get("unfixed") === "1";
 
 function ChatBandFixture() {
   const [opened, setOpened] = useState(0);
+  const [sendLaterClicks, setSendLaterClicks] = useState(0);
   return (
     <div
       className="chat-window chat-content"
@@ -69,6 +70,27 @@ function ChatBandFixture() {
             </div>
           </div>
         </div>
+        <div className="composer-prepare-row chat-send-later-prepare" data-probe="send-later-band">
+          <div className="chat-send-later-dock">
+            <div className="chat-send-later-dock-row">
+              <div className="send-later-pending">
+                <div className="composer-send-later-row send-later-pending-row">
+                  <button
+                    type="button"
+                    className="composer-send-later-action"
+                    data-probe="send-later-action"
+                    onClick={() => setSendLaterClicks((value) => value + 1)}
+                  >
+                    Send now
+                  </button>
+                </div>
+                <div className="send-later-pending-bubble" data-probe="send-later-bubble">
+                  <span className="send-later-pending-text">A prompt waiting for its moment</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
         <fieldset
           className="chat-input-shell"
           data-probe="composer-shell"
@@ -82,6 +104,7 @@ function ChatBandFixture() {
 
       {/* The counter, out of the layout: the check reads it, the pointer never meets it. */}
       <span data-probe="opened" style={{ position: "absolute", top: 0, left: 0, pointerEvents: "none" }}>{opened}</span>
+      <span data-probe="send-later-clicks" style={{ position: "absolute", top: 0, left: 0, pointerEvents: "none" }}>{sendLaterClicks}</span>
       {unfixed ? (
         <style>{`
           .chat-composer-overlay,

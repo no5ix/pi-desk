@@ -90,6 +90,23 @@ async function measureBand(page) {
   return rows;
 }
 
+async function measureSendLater(page) {
+  const bubble = await page.locator('[data-probe="send-later-bubble"]').boundingBox();
+  const x = Math.round(bubble.x + bubble.width / 2);
+  const y = Math.round(bubble.y + bubble.height / 2);
+  await page.evaluate(() => { document.getElementById("chat-scroll").scrollTop = 400; });
+  const before = await page.evaluate(() => document.getElementById("chat-scroll").scrollTop);
+  const hit = await page.evaluate(([px, py]) => {
+    const el = document.elementFromPoint(px, py);
+    return el ? el.tagName.toLowerCase() + (el.className ? `.${el.className}` : "") : "null";
+  }, [x, y]);
+  await page.mouse.move(x, y);
+  await page.mouse.wheel(0, -300);
+  await page.waitForTimeout(320);
+  const after = await page.evaluate(() => document.getElementById("chat-scroll").scrollTop);
+  return { delta: Math.round(after - before), hit };
+}
+
 for (const width of [1400, 980]) {
   const page = await browser.newPage({ viewport: { width, height: 760 } });
   const notes = [];
@@ -102,6 +119,16 @@ for (const width of [1400, 980]) {
       failures.push(`window ${width}px: the wheel ${row.label} (x=${row.x}, y=${row.y}) moved the page ${row.delta}px, not the -300 it was asked for; the pointer landed on ${row.hit}`);
     }
   }
+  const sendLaterWheel = await measureSendLater(page);
+  if (sendLaterWheel.delta > -290) {
+    failures.push(`window ${width}px: the wheel over the Send Later prompt moved the page ${sendLaterWheel.delta}px, not the -300 it was asked for; the pointer landed on ${sendLaterWheel.hit}`);
+  }
+  await page.locator('[data-probe="send-later-action"]').click();
+  const sendLaterClicks = await page.locator('[data-probe="send-later-clicks"]').textContent();
+  if (sendLaterClicks?.trim() !== "1") {
+    failures.push(`window ${width}px: the Send Later action did not take the click (${sendLaterClicks})`);
+  }
+
   // The band is not simply switched off: its own controls take the pointer.
   const typed = await (async () => {
     const box = await page.locator(".chat-input-textarea").boundingBox();
@@ -141,4 +168,4 @@ if (failures.length) {
   console.error("FAILURES:\n  " + failures.join("\n  "));
   process.exit(1);
 }
-console.log("e2e/composer-wheel-passthrough.mjs: the wheel beside the composer and the live card scrolls the conversation, and the composer's own controls keep the pointer");
+console.log("e2e/composer-wheel-passthrough.mjs: the wheel beside the composer, live card, and Send Later prompt scrolls the conversation, and their controls keep the pointer");
