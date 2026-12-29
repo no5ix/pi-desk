@@ -4,7 +4,7 @@ import { providerHeadersToRecord } from "@earendil-works/pi-ai/utils/headers";
 import { isLocalProviderModel } from "./local-provider-model.ts";
 import { KeybindingsManager as TuiKeybindingsManager, TUI_KEYBINDINGS } from "@earendil-works/pi-tui";
 import { randomUUID } from "crypto";
-import { existsSync, statSync, writeFileSync } from "fs";
+import { existsSync, statSync, unlinkSync, writeFileSync } from "fs";
 import { isDeepStrictEqual } from "util";
 import { validateAgentImages } from "./image-attachments";
 import { userImageDisplayText, userMessageImageCount } from "./user-image-display";
@@ -28,6 +28,7 @@ import {
   noteSupervisedConversationQuiet,
   noteSupervisedRunEnd,
   noteSupervisedStall,
+  isSupervisedStallCurrent,
   noteSupervisedUserInput,
   registerSupervisedHost,
   type SupervisorEvaluationResult,
@@ -6579,6 +6580,24 @@ function noteSupervisorEvaluatorSettleArms(evaluatorSessionId: string): void {
 }
 
 /** Dispose only the temporary wrapper; its forked transcript remains in the session list. */
+/** Reap a fork that became stale while its wrapper was starting. */
+async function discardStaleEvaluatorWrapper(session: AgentSessionWrapper, sessionFile: string): Promise<void> {
+  try {
+    if (session.isAlive()) await session.shutdown();
+  } catch (error) {
+    console.error("[supervisor] stale evaluator shutdown failed:", error instanceof Error ? error.message : error);
+  }
+  try {
+    if (existsSync(sessionFile)) unlinkSync(sessionFile);
+  } catch (error) {
+    console.error("[supervisor] could not remove a stale evaluator fork:", error instanceof Error ? error.message : error);
+  } finally {
+    invalidateSessionPathCache(session.sessionId);
+    invalidateSessionManagerCache(sessionFile);
+    invalidateSessionListCache();
+  }
+}
+
 async function closeEvaluatorWrapper(session: AgentSessionWrapper, workerSessionId: string): Promise<void> {
   noteSupervisorEvaluatorSettleArms(session.sessionId);
   try {
@@ -6609,9 +6628,11 @@ async function runSupervisorEvaluator(
 ): Promise<SupervisorEvaluationResult> {
   const worker = getLiveRpcSession(workerSessionId);
   // A stalled escalation is meaningful only while the exact worker run that raised it is
-  // still in flight. Stop can race this async path; never create an evaluator fork for a
-  // run the reader has already taken back.
-  if (trigger.kind === "stalled" && !worker?.isRunning()) {
+  // still in flight. Check the coordinator's run generation as well as the wrapper's live
+  // state: a replacement run must not inherit an old run's evaluator.
+  const stalledRunIsCurrent = () => trigger.kind !== "stalled"
+    || isSupervisedStallCurrent(workerSessionId, trigger.runEnds);
+  if (!stalledRunIsCurrent()) {
     return { kind: "none", reason: "The worker's stalled run ended before its evaluator could start." };
   }
   let workerSessionFile = await resolveSessionPath(workerSessionId);
@@ -6624,7 +6645,7 @@ async function runSupervisorEvaluator(
   }
   // resolveSessionPath may await disk/session scanning. Re-check immediately before the
   // synchronous fork creation so a Stop during that wait cannot leave an orphan evaluator.
-  if (trigger.kind === "stalled" && !getLiveRpcSession(workerSessionId)?.isRunning()) {
+  if (!stalledRunIsCurrent()) {
     return { kind: "none", reason: "The worker's stalled run ended before its evaluator fork was created." };
   }
   const workerCwd = worker?.cwd ?? readSessionHeader(workerSessionFile)?.cwd ?? undefined;
@@ -6659,6 +6680,13 @@ async function runSupervisorEvaluator(
     const started = await Promise.race([startPromise, timedOut]);
     evaluator = started.session;
     await Promise.race([evaluator.waitUntilReady(), timedOut]);
+    // Startup is asynchronous. Stop may have landed after the fork was created but before
+    // the evaluator became ready; reap that fork instead of leaving a delayed orphan row.
+    if (!stalledRunIsCurrent()) {
+      await discardStaleEvaluatorWrapper(evaluator, fork.path);
+      evaluator = undefined;
+      return { kind: "none", reason: "The worker's stalled run ended while its evaluator was starting." };
+    }
 
     const testLabel = testModeLabel(test.mode);
     if (test.mode === "standin") {
