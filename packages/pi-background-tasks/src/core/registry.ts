@@ -2423,6 +2423,7 @@ export class BackgroundTaskRegistry {
         {
           __piDeskOriginalCommand: command,
           __piDeskPolicySignal: admission.controller.signal,
+          __piDeskSessionId: ctx.sessionId,
           cwd: ctx.cwd,
           detached: this.platform !== 'win32',
           shell: false,
