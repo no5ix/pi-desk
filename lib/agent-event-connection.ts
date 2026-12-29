@@ -203,9 +203,10 @@ export class AgentEventConnection {
   }
 
   async ensureConnected(sessionId: string): Promise<void> {
-    // An explicit caller takes ownership of the next attempt. Do not let a
-    // previously scheduled passive retry race it or revive an obsolete session.
-    this.stopRetrying();
+    // An explicit caller takes ownership of a scheduled retry. Clearing the
+    // timer is enough: do not invalidate an in-flight passive attempt, whose
+    // failure may still need to schedule a retry for the selected session.
+    this.clearRetry();
     this.explicitWaiters.set(sessionId, (this.explicitWaiters.get(sessionId) ?? 0) + 1);
     try {
       await this.ensureConnectedInternal(sessionId, true);
@@ -241,11 +242,11 @@ export class AgentEventConnection {
           error instanceof AgentEventConnectionError
           && error.status === "closed"
           && this.endedSessionId !== sessionId
+          && this.intentionalCloseErrors.has(error)
           && (
             this.options.shouldMaintain(sessionId)
             || (
               preserveExplicitWaiter
-              && this.intentionalCloseErrors.has(error)
               && (this.explicitWaiters.get(sessionId) ?? 0) > 0
             )
           )
