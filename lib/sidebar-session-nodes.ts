@@ -153,3 +153,13 @@ export function buildSessionTree(sessions: SessionInfo[]): SessionTreeNode[] {
   return roots;
 }
 
+/** Include a just-created conversation until the server's session scan catches up. */
+export function includeOptimisticSession(
+  sessions: SessionInfo[],
+  optimisticSession: SessionInfo | null | undefined,
+): SessionInfo[] {
+  if (!optimisticSession || sessions.some((session) => session.id === optimisticSession.id)) {
+    return sessions;
+  }
+  return [...sessions, optimisticSession];
+}
