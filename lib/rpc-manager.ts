@@ -6868,7 +6868,10 @@ export async function reserveRpcSession(
   } catch (error) {
     if ((error as { code?: string } | null)?.code !== "EEXIST") throw error;
   }
-  if (!existsSync(sessionFile)) throw new Error("Pi could not persist the reserved session file");
+  const persistedHeader = existsSync(sessionFile) ? readSessionHeader(sessionFile) : null;
+  if (!persistedHeader || persistedHeader.id !== sessionId) {
+    throw new Error("Pi could not verify the reserved session file");
+  }
   cacheSessionPath(sessionId, sessionFile);
   invalidateSessionListCache();
   return { sessionId, sessionFile, cwd: sessionCwd };

@@ -3,7 +3,7 @@ import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { existsSync } from "fs";
 import { randomUUID } from "crypto";
 import { allowFileRoot } from "@/lib/file-access";
-import { invalidateSessionListCache } from "@/lib/session-reader";
+import { cacheSessionPath, invalidateSessionListCache } from "@/lib/session-reader";
 import { reserveRpcSession, startRpcSession } from "@/lib/runtime-client";
 import { runtimeHttpFailure } from "@/lib/runtime-http";
 import { ensureChatWorkspace, isChatWorkspacePath } from "@/lib/chat-workspace";
@@ -73,6 +73,7 @@ export async function POST(req: Request) {
     // A runtime restart can reopen the reserved transcript without minting a different id.
     if (promptCommand.type === "ensure_session") {
       const reserved = await reserveRpcSession(cwd, startOptions);
+      cacheSessionPath(reserved.sessionId, reserved.sessionFile);
       allowFileRoot(reserved.cwd || cwd);
       invalidateSessionListCache();
 

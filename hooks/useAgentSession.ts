@@ -3955,6 +3955,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           if (!resolvedPreset || resolvedPreset === createdTask.task.toolPreset) return;
           try {
             const updated = await scheduledApi.update(createdTask.task.id, {
+              expectedUpdatedAt: createdTask.task.updatedAt,
               toolPreset: resolvedPreset,
               ...(resolvedPreset === "default" || resolvedPreset === "full"
                 ? { acknowledgeUnattendedWrites: true }

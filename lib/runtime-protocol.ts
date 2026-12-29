@@ -16,12 +16,12 @@
 import type { IdleRetentionReason } from "./idle-session-cap.ts";
 
 /** The request/response protocol this web process and this runtime speak. */
-export const RUNTIME_PROTOCOL_VERSION = 1;
+export const RUNTIME_PROTOCOL_VERSION = 2;
 
 ;
 
 /** Bumped with the app: a runtime built from a different build is reported, never assumed. */
-export const RUNTIME_API_SURFACE = "pi-desk-runtime/1";
+export const RUNTIME_API_SURFACE = "pi-desk-runtime/2";
 
 // ---------------------------------------------------------------------------
 // Tuning

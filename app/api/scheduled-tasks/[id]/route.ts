@@ -26,15 +26,29 @@ export async function PATCH(req: Request, { params }: Params) {
   const { id } = await params;
   try {
     const body: unknown = await req.json();
+    const bodyRecord = typeof body === "object" && body !== null && !Array.isArray(body)
+      ? { ...(body as Record<string, unknown>) }
+      : null;
+    const expectedUpdatedAt = bodyRecord?.expectedUpdatedAt;
+    if (bodyRecord) delete bodyRecord.expectedUpdatedAt;
+    const patch = bodyRecord ?? body;
     const now = new Date();
     const updated = updateTaskIfIdle(id, (task, tasks) => {
+      if (typeof expectedUpdatedAt === "string" && task.updatedAt !== expectedUpdatedAt) {
+        const error = new Error("The task changed before its background update could be applied");
+        error.name = "StaleScheduledTaskUpdateError";
+        throw error;
+      }
       const others = tasks.filter((other) => other.id !== id).map((other) => other.name);
-      return applyTaskPatch(task, body, { now, otherNames: others });
+      return applyTaskPatch(task, patch, { now, otherNames: others });
     });
     if (!updated) return NextResponse.json({ error: "Task not found" }, { status: 404 });
     emitScheduledTaskEvent({ type: "task_changed", taskId: id });
     return NextResponse.json({ task: toTaskView(updated, now) });
   } catch (error) {
+    if (error instanceof Error && error.name === "StaleScheduledTaskUpdateError") {
+      return NextResponse.json({ error: error.message, code: "stale_update" }, { status: 409 });
+    }
     if (isTaskRunActiveError(error)) {
       return NextResponse.json({ error: error.message, code: "already_running" }, { status: 409 });
     }
