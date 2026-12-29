@@ -330,7 +330,7 @@ export function withUnsandboxedApiRegistryBridge(
       const legacyIdentity = ownerFor(extension);
       const legacyPath = canonicalExtensionPath(String(extension.sourceInfo?.path ?? extension.path ?? extension.resolvedPath ?? ""));
       const ownerKey = legacyIdentity?.owner
-        ?? `pi-runtime-plugin:${logicalExtensionOwnerPath(legacyPath) ?? extension.resolvedPath ?? extension.path ?? extension.name ?? randomUUID()}`;
+        ?? `pi-runtime-plugin:${logicalPluginExtensionIdentity(legacyPath) ?? extension.resolvedPath ?? extension.path ?? extension.name ?? randomUUID()}`;
       const extensionPath = legacyIdentity?.path
         ?? canonicalExtensionPath(String(extension.sourceInfo?.path ?? extension.path ?? extension.resolvedPath ?? ""));
       const gatewayOnly = legacyIdentity?.gatewayOnly === true;
