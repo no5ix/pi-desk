@@ -190,3 +190,95 @@ test('EventBus background-task service preserves the trusted invocation scope in
     await rm(workspace, { recursive: true, force: true });
   }
 });
+
+
+test('EventBus background-task service does not invent trusted identity when the caller scope is absent', async () => {
+  const runtimeRoot = await mkdtemp(join(tmpdir(), 'pi-bg-eventbus-no-scope-'));
+  const workspace = await mkdtemp(join(tmpdir(), 'pi-bg-eventbus-no-scope-workspace-'));
+  const listeners = new Map<string, Set<(data: unknown) => void>>();
+  const events = {
+    on(channel: string, listener: (data: unknown) => void) {
+      let channelListeners = listeners.get(channel);
+      if (!channelListeners) {
+        channelListeners = new Set();
+        listeners.set(channel, channelListeners);
+      }
+      channelListeners.add(listener);
+      return () => {
+        channelListeners?.delete(listener);
+      };
+    },
+    emit(channel: string, data: unknown) {
+      for (const listener of listeners.get(channel) ?? []) listener(data);
+    },
+  };
+  let observedTrustedSessionId: string | null = 'unexpected';
+  let observedRegistrySessionId: unknown;
+  const registry = new BackgroundTaskRegistry({
+    runtimeDirRoot: runtimeRoot,
+    sendCompletionNotification: () => {},
+    spawn: (async (_command: string, _args: string[], options: Record<string, unknown>) => {
+      observedTrustedSessionId = getTrustedSessionSpawnSessionId();
+      observedRegistrySessionId = options.__piDeskSessionId;
+      throw new Error(
+        'background task spawn has no trusted invoking session identity; refusing an unrestricted child',
+      );
+    }) as never,
+  });
+  const service = installBackgroundTaskExtensionApi({
+    events: events as never,
+    registry,
+    getContext: () => ({
+      cwd: workspace,
+      sessionId: 'eventbus-session',
+      modelRegistry: { getAll: () => [] },
+    }),
+    isShuttingDown: () => false,
+  });
+
+  try {
+    const responsePromise = new Promise<Record<string, unknown>>((resolve, reject) => {
+      const timeout = setTimeout(
+        () => reject(new Error('timed out waiting for EventBus response')),
+        5000,
+      );
+      let unsubscribe = (): void => {};
+      unsubscribe = events.on(BG_RESPONSE_CHANNEL, (data) => {
+        clearTimeout(timeout);
+        unsubscribe();
+        resolve(data as Record<string, unknown>);
+      });
+    });
+
+    events.emit(BG_REQUEST_CHANNEL, {
+      schema_version: BG_REQUEST_SCHEMA,
+      request_id: 'eventbus-no-scope-regression',
+      operation: 'run',
+      payload: {
+        name: 'EventBus without scope',
+        command: 'echo must-not-run',
+        isAgent: false,
+        notifyOnCompletion: false,
+        triggerOnCompletion: false,
+      },
+    });
+
+    const response = await responsePromise;
+    assert.equal(response.ok, false);
+    assert.match(
+      String(response.error),
+      /no trusted invoking session identity; refusing an unrestricted child/,
+    );
+    assert.equal(observedTrustedSessionId, null);
+    assert.equal(
+      observedRegistrySessionId,
+      'eventbus-session',
+      'the registry session ID alone must not become a trusted invocation identity',
+    );
+    assert.equal(getTrustedSessionSpawnSessionId(), null);
+  } finally {
+    service.close();
+    await rm(runtimeRoot, { recursive: true, force: true });
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
