@@ -5,7 +5,7 @@
     "inlineBudget": 0,
     "mode": "only"
   },
-  "defaultModel": "ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF:Q3_K_XL",
+  "defaultModel": "unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF:UD-Q8_K_XL",
   "compaction": {
     "enabled": true,
     "reserveTokens": 32768,
@@ -17,20 +17,7 @@
     "npm:context-mode",
     "npm:@ff-labs/pi-fff",
     "npm:@vndv/pi-codegraph",
-    {
-      "source": "npm:pi-better-harness",
-      "extensions": [],
-      "skills": [],
-      "prompts": [],
-      "themes": []
-    },
-    {
-      "source": "npm:pi-background-tasks",
-      "extensions": [],
-      "skills": [],
-      "prompts": [],
-      "themes": []
-    }
+    "npm:pi-background-tasks"
   ],
   "extensionChangelogVersions": {
     "{\"source\":\"npm:pi-lsp-extension\",\"scope\":\"user\"}": "1.4.0",
@@ -139,13 +126,13 @@
     "backgroundTaskNoProgressMs": 600000,
     "subagentNoReportMs": 1200000
   },
-  "defaultTools": [
-    "+codemode"
-  ],
   "supervisorTestMode": {
     "mode": "off",
     "intervention": "stop",
     "overrideRefusals": false,
     "testTimeoutMs": 20000
-  }
+  },
+  "defaultTools": [
+    "+codemode"
+  ]
 }

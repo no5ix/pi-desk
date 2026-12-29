@@ -10,8 +10,59 @@
       },
       "models": [
         {
+          "id": "unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF:UD-Q8_K_XL",
+          "name": "▶️unsloth/Mistral-5-Nano:UD-Q8_K_XL(Splash)",
+          "contextWindow": 1000000,
+          "maxTokens": 500000,
+          "reasoning": true,
+          "input": [
+            "text",
+            "image"
+          ],
+          "thinkingLevelMap": {
+            "off": "none"
+          },
+          "compat": {
+            "supportsMidConvoSystemMessages": true
+          }
+        },
+        {
+          "id": "unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF:UD-Q4_K_XL",
+          "name": "unsloth/Mistral-5-Nano:UD-Q4_K_XL(Splash)",
+          "contextWindow": 1000000,
+          "maxTokens": 500000,
+          "reasoning": true,
+          "input": [
+            "text",
+            "image"
+          ],
+          "thinkingLevelMap": {
+            "off": "none"
+          },
+          "compat": {
+            "supportsMidConvoSystemMessages": true
+          }
+        },
+        {
+          "id": "ISTA-DASLab/NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-GGUF:IQ3_S",
+          "name": "ISTA-DASLab/Mistral-5-Nano:IQ3_S(Splash)",
+          "contextWindow": 1000000,
+          "maxTokens": 500000,
+          "reasoning": true,
+          "input": [
+            "text",
+            "image"
+          ],
+          "thinkingLevelMap": {
+            "off": "none"
+          },
+          "compat": {
+            "supportsMidConvoSystemMessages": true
+          }
+        },
+        {
           "id": "ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF:Q3_K_XL",
-          "name": "▶️ISTA-DASLab/Qwen4:Q3_K_XL(Splash)",
+          "name": "ISTA-DASLab/Qwen4:Q3_K_XL(Splash)",
           "contextWindow": 1000000,
           "maxTokens": 500000,
           "reasoning": true,
@@ -28,7 +79,7 @@
         },
         {
           "id": "unsloth/Muse-Glimmer-1.5-30B-GGUF:Q8_0",
-          "name": "▶️unsloth/Glimmer:Q8_0(Splash)",
+          "name": "unsloth/Glimmer:Q8_0(Splash)",
           "contextWindow": 1000000,
           "maxTokens": 500000,
           "reasoning": true,
@@ -45,7 +96,7 @@
         },
         {
           "id": "AtomicChat/Muse-Glimmer-1.5-30B-Uncensored-GGUF:Q4_K_M",
-          "name": "▶️AtomicChat/Glimmer:Q4_K_M(Splash)",
+          "name": "AtomicChat/Glimmer:Q4_K_M(Splash)",
           "contextWindow": 1000000,
           "maxTokens": 500000,
           "reasoning": true,
@@ -62,7 +113,7 @@
         },
         {
           "id": "ukisai/Swift-Qwen4-35B-A3B-GSQ-RCO-GGUF:IQ3_S",
-          "name": "▶️ukisai/Swift-Qwen4:IQ3_S(Splash)",
+          "name": "ukisai/Swift-Qwen4:IQ3_S(Splash)",
           "contextWindow": 256000,
           "maxTokens": 131072,
           "reasoning": true,
@@ -79,9 +130,9 @@
         },
         {
           "id": "unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M",
-          "name": "unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M(Splash)",
-          "contextWindow": 256000,
-          "maxTokens": 131072,
+          "name": "▶️unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M(Splash)",
+          "contextWindow": 1000000,
+          "maxTokens": 500000,
           "reasoning": true,
           "input": [
             "text",
