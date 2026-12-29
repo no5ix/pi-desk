@@ -169,7 +169,8 @@ export function includeOptimisticSession(
   // messages)" server row in front of the user.
   if (
     optimisticSession.transient
-    && optimisticSession.messageCount > 0
+    && optimisticSession.firstMessage.trim().length > 0
+    && optimisticSession.firstMessage !== "(no messages)"
     && existing.messageCount === 0
   ) {
     const merged = {
