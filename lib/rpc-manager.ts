@@ -7059,14 +7059,21 @@ export async function startRpcSession(
   // the unsandboxed runtime process; the per-session Seatbelt profile is the
   // only OS boundary.
   const permissionSettings = readPermissionSettings(getAgentDir());
+  const ownSessionId = sessionManager.getSessionId();
+  const sessionExecutorRegistry = getSessionExecutorRegistry();
+  // Record the deliberate non-strict policy explicitly. The child launcher may
+  // remain alive after settings change, so launcher availability alone cannot
+  // distinguish an off session from a strict session missing its executor.
+  if (permissionSettings.mode !== SANDBOX_MODE_STRICT || chatWorkspace) {
+    sessionExecutorRegistry.registerUnrestrictedSession(ownSessionId);
+  }
   const sessionSandboxRuntimeActive = sessionSandboxActive();
   const sessionSandbox = sessionSandboxRuntimeActive && !chatWorkspace
     ? (() => {
-        const ownSessionId = sessionManager.getSessionId();
         const ownership = readSubagentSandboxOwnership(sessionEntries, sandboxOwnerSessionId);
         if (ownership.state === "invalid") return null;
         const ownerSessionId = ownership.state === "owned" ? ownership.ownerSessionId : ownSessionId;
-        const registry = getSessionExecutorRegistry();
+        const registry = sessionExecutorRegistry;
         // The per-session policy switch: strict mode enforces the Seatbelt profile.
         if (permissionSettings.mode !== SANDBOX_MODE_STRICT) return null;
         if (ownerSessionId === ownSessionId) {
@@ -7077,6 +7084,10 @@ export async function startRpcSession(
             // config file and the siblings required for locking and atomic replacement.
             sharedWritableFiles: [getPiDeskConfigPath()],
           });
+        } else {
+          // The subagent's host tool context carries its own session ID, while its
+          // shell/filesystem authority belongs to the trusted root executor.
+          registry.registerSessionAlias(ownSessionId, ownerSessionId);
         }
         return { ownSessionId, ownerSessionId, registry, permissionSettings };
       })()
