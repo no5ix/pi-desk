@@ -3871,7 +3871,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     if (!sendLaterTimeIsValid(atMs)) {
       addNotice({ type: "error", message: t("chat.sendLaterPast") });
       restoreSubmission(message, images, sendDraftKey, atMs);
-      return;
+      return false;
     }
 
     // A rewrite from the prompt's own row is a rewrite, scheduled or not: the branch moves
@@ -3897,7 +3897,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         // re-arm its composer and hand the words back to it.
         setEdit(entryId);
         restoreSubmission(message, images, sendDraftKey, atMs);
-        return;
+        return false;
       }
     }
 
