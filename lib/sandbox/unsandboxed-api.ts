@@ -52,10 +52,28 @@ function canonicalExtensionPath(value: string): string {
   }
 }
 
+function normalizedRepository(value: unknown): string | undefined {
+  const raw = typeof value === "string"
+    ? value
+    : value && typeof value === "object" && typeof (value as { url?: unknown }).url === "string"
+      ? (value as { url: string }).url
+      : undefined;
+  if (!raw) return undefined;
+  return raw.trim()
+    .replace(/^git\+/i, "")
+    .replace(/^git@([^:]+):/i, "https://$1/")
+    .replace(/^ssh:\/\//i, "https://")
+    .replace(/\.git$/i, "")
+    .replace(/\/$/, "")
+    .toLowerCase();
+}
+
 /**
- * Give duplicate installations of the same package entry point one registry
- * identity. Keep the entry-point-relative path in the key so two distinct
- * extensions shipped by one package remain independent owners.
+ * Different package names can be two installations/packagings of the same
+ * upstream Pi extension (for example a vendored build and its npm package).
+ * Use repository + declared extension name as the logical owner in that case.
+ * Keep the old package-name + entrypoint identity as a fallback, so unrelated
+ * extensions and multiple entrypoints from one package remain independent.
  */
 function logicalExtensionOwnerPath(extensionPath: string): string | undefined {
   let directory = dirname(extensionPath);
@@ -66,6 +84,25 @@ function logicalExtensionOwnerPath(extensionPath: string): string | undefined {
         const metadata = JSON.parse(readFileSync(packageJson, "utf8"));
         if (typeof metadata.name === "string" && metadata.name.length > 0) {
           const entryPoint = relative(directory, extensionPath).replaceAll(String.fromCharCode(92), "/");
+          const repository = normalizedRepository(metadata.repository);
+          const pi = metadata.pi && typeof metadata.pi === "object" ? metadata.pi : {};
+          const entries = Array.isArray(pi.extensions)
+            ? pi.extensions
+            : Array.isArray(metadata.extensions) ? metadata.extensions : [];
+          const declaredEntry = entries.find((entry: unknown) => {
+            const entryPath = typeof entry === "string"
+              ? entry
+              : entry && typeof entry === "object" && typeof (entry as { path?: unknown }).path === "string"
+                ? (entry as { path: string }).path
+                : undefined;
+            return entryPath !== undefined
+              && canonicalExtensionPath(resolvePath(directory, entryPath)) === canonicalExtensionPath(extensionPath);
+          });
+          const declaredName = declaredEntry && typeof declaredEntry === "object"
+            && typeof (declaredEntry as { name?: unknown }).name === "string"
+            ? (declaredEntry as { name: string }).name
+            : metadata.name;
+          if (repository) return `repository:${repository}#extension:${declaredName}`;
           return `${metadata.name}:${entryPoint}`;
         }
       } catch {
