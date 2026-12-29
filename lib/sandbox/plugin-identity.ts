@@ -17,11 +17,11 @@ function normalizedRepository(value: unknown): string | undefined {
       : undefined;
   if (!raw) return undefined;
   return raw.trim()
-    .replace(/^git\\+/i, "")
+    .replace(/^git\+/i, "")
     .replace(/^git@([^:]+):/i, "https://$1/")
-    .replace(/^ssh:\\/\\//i, "https://")
-    .replace(/\\.git$/i, "")
-    .replace(/\\/$/, "")
+    .replace(/^ssh:\/\//i, "https://")
+    .replace(/\.git$/i, "")
+    .replace(/\/$/, "")
     .toLowerCase();
 }
 
