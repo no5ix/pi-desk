@@ -1473,7 +1473,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
     setOpBusy(directory);
     void runFileOp(directory, { op: creating.kind === "file" ? "create" : "mkdir", name })
       .then((payload) => {
-        setOpError(null);
+        
         // A new file is worth opening: the user named it to write in it.
         if (payload.path && creating.kind === "file") {
           onOpenFile(payload.path, name, { modeHint: "edit" });
@@ -1491,7 +1491,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
     void runFileOp(target, { op: "delete" })
       .then(() => {
         setConfirmDelete(null);
-        setOpError(null);
+        
         // A deleted baseline cannot be a comparison's side: drop the mark, rather
         // than keep a press that can only fail.
         onCompareSourceChange(compareSourceAfterDelete(compareSource, target));
@@ -1504,7 +1504,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
     const text = relative ? (getRelativeFilePath(filePath, cwd) || filePath) : filePath;
     void copyText(text)
       .then(() => {})
-      .catch(() => setOpError(t("files.copyFailed")));
+      .catch((error: unknown) => { console.error("Failed to copy file path:", error); });
   }, [cwd, t]);
 
   /**
@@ -1514,7 +1514,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
    * resolves the path against the repository and builds the page from the remote and
    * the ref that remote knows this work under (`lib/git/github-url.ts`), so a checkout
    * on a local-only branch lands on the branch GitHub can answer for. The tree reports
-   * the outcome in its own notice row: a repository with no GitHub remote, and a folder
+   * the failure in the operation log: a repository with no GitHub remote, and a folder
    * that is no repository at all, are sentences the reader has to see, because the
    * gesture they pressed opened nothing.
    */
@@ -1524,7 +1524,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
       return;
     }
     void openGitHubBlamePage({ cwd }, filePath, t("files.gitBlameNoGithub"))
-      .then(() => { setOpError(null); })
+      .then(() => {  })
       .catch((error: unknown) => { console.error("Failed to open GitHub blame:", error); });
   }, [cwd, t]);
 
@@ -1554,7 +1554,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
     })))
       .then(() => {
         setClipboard(null);
-        setOpError(null);
+        
       })
       .catch((error: unknown) => opFailed(t("files.paste"), error))
       .finally(() => setOpBusy(null));
