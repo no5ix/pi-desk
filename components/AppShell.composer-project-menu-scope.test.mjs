@@ -29,8 +29,8 @@ test("the composer's project menu is the sidebar's projects", () => {
     "the menu takes the projects the sidebar reports — the list the user calls the sidebar's projects");
   assert.ok(block.includes("composerProjectIdentity.projectRoot"),
     "the project the composer stands on keeps its current-marked row");
-  assert.ok(block.includes("filterAddedProjectRoots(addedProjectRoots,"),
-    "the raw added list is folded: a <repo>-worktrees checkout is not a project row");
+  assert.ok(!/addedProjectRoots|panelCwd|filterAddedProjectRoots/.test(block),
+    "no raw added list and no panel folder in the menu: the sidebar reports the projects, so a <repo>-worktrees checkout is not a project row");
 });
 
 test("the added list is the sidebar's own record", () => {

@@ -24,6 +24,7 @@ const jiti = createJiti(import.meta.url);
 const { liveTailAheadOfRead, planLoadedWindowMerge } = await jiti.import('../lib/history-page-control.ts');
 const { oldestRetainedEntryId, newestRetainedEntryId } = await jiti.import('../lib/chat-lazy-load.ts');
 const { createLoadSequence } = await jiti.import('../lib/session-load-order.ts');
+const { userMessageKey } = await jiti.import('../lib/prompt-recovery.ts');
 const {
   getSessionViewSnapshot,
   setSessionViewSnapshot,
@@ -108,6 +109,10 @@ function harness(answer, live) {
     entryIdsRef: { current: live.entryIds },
     historyCursorRef: { current: live.oldestEntryId ?? null },
     hasEarlierMessagesRef: { current: live.hasMore ?? false },
+    // The load keeps the composer's optimistic prompt until the file carries it
+    // (the hydration keep), and the delivered-copy rule reads the same ref.
+    optimisticPendingMessageRef: { current: null },
+    userMessageKey,
     modelSwitchPendingRef: { current: false },
     sessionToolsPinnedRef: { current: false },
     loadingOwnerRef: { current: null },

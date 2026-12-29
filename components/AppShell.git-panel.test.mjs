@@ -299,7 +299,8 @@ test("the panel's menus are the application's menu surface, and they behave", ()
   // Branchshift asked the extension host for these; the client does them.
   assert.match(branch, /navigator\.clipboard\?\.writeText/, "copy is the browser's clipboard");
   assert.match(detail, /navigator\.clipboard\?\.writeText/, "in the detail rows too");
-  assert.match(commit, /"git\.importPatch"/, "and a clipboard patch is imported as data, not pasted into a shell");
+  assert.match(commit, /"git\.exportPatch"/, "a patch leaves through the clipboard as data");
+  assert.doesNotMatch(commit, /git\.importPatch/, "the Idea Shelf clipboard import is gone with the shelf, and no patch is pasted into a shell");
 });
 
 test("the columns split, and stack when the panel is too narrow for them", () => {

@@ -676,7 +676,10 @@ test("opens the selected session's event stream even when Strict Mode re-runs ef
   // hook mounted across switches); upstream's mount-only [] deps would never
   // reload here. Strict Mode still works because the warm-session effect,
   // declared earlier, re-asserts the ref before this effect re-runs.
-  assert.match(mountSource, /closeEvents\(\);\s*\};/);
+  // The cleanup closes the old session’s stream with its named reason (584e3d5e2 gave every
+  // close a name): the stream must not survive a session identity switch, and the close
+  // reason is what the debug panel and the runtime log read.
+  assert.match(mountSource, /eventConnectionRef\.current\?\.close\("session-identity-cleanup"\);\s*\};/);
   assert.match(mountSource, /\/\/ eslint-disable-next-line react-hooks\/exhaustive-deps\s*\}, \[sessionIdentity\]\);/);
 });
 

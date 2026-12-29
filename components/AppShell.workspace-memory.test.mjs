@@ -158,6 +158,10 @@ test("New restores the draft after session navigation and workspace auto-restore
         const setSessionViewSnapshot = () => false;
         const deleteSessionViewSnapshot = () => {};
         const streamResumeRecoveryTimerRef = { current: null };
+        // The unmount closes the event connection by name (the close reason carries
+        // the signal); the miniature never opened one.
+        const eventConnectionRef = { current: null };
+        const closeEventStreamWithReason = () => {};
         const streamResumeRecoverySessionRef = { current: null };
         const lastStreamResumeRecoveryAtRef = { current: 0 };
         const cachedHistoryFlags = () => ({});

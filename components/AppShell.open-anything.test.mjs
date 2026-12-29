@@ -265,8 +265,8 @@ test("the file list's row asks for a project, and carries the tree's own switch"
   // out of the shell's item list into the menu's own component, so the pins
   // read the shell's wiring and the component's rows.
   const rows = block("const filesProjectMenuRows = useMemo", "]);", "the file list's project rows");
-  assert.match(rows, /projectMenuRoots\.map\(\(root\) => \(\{/, "one row per project the app knows");
-  assert.match(rows, /name: getProjectDisplayName\(root, projectMenuRoots\)/, "named against the whole merged list, so two worktrees of one repo read apart");
+  assert.match(rows, /availableProjectRoots\.map\(\(root\) => \(\{/, "one row per project the app knows: the sidebar report");
+  assert.match(rows, /name: getProjectDisplayName\(root, availableProjectRoots\)/, "named against the whole list, so two worktrees of one repo read apart");
   assert.match(rows, /path: root,/, "and the canonical path is the row's identity: the name is never the identity");
   const menu = block("filesProjectMenu.mounted && filesProjectMenu.pos", "/>", "the file list's project menu");
   assert.match(menu, /<FileListProjectMenu/, "the menu is the shell's three-part picker component");
@@ -274,23 +274,25 @@ test("the file list's row asks for a project, and carries the tree's own switch"
   assert.match(menu, /maxHeight=\{filesProjectMenu\.maxHeight\}/,
     "the box is capped to the height placement estimated: the app can know dozens of projects, and a list longer than the window scrolls, so every row stays reachable");
   assert.match(menu, /onPickFolder=\{\(root\) => void handleSelectKnownProject\(root\)\}/, "a picked project, worktree, or recent folder validates, then replaces the folder this list shows");
-  assert.match(menu, /showGenerated=\{fileTreeShowGenerated\}[\s\S]*?onToggleGenerated=\{\(\) => setFileTreeShowGenerated\(\(value\) => !value\)\}/, "the generated-folders switch rides in the menu, where the tree's own choices live");
+  assert.doesNotMatch(menu, /showGenerated/, "the generated-folders switch is gone: the tree folds generated folders by policy, not by a menu switch");
 
   assert.match(fileListProjectMenu, /t\("files\.openFolderMenu"\)/, "1. Open Folder");
   assert.match(fileListProjectMenu, /t\("files\.recentExternalFolders"\)/, "2. the recent external folders");
   assert.match(fileListProjectMenu, /t\("files\.projectsMenu"\)/, "3. the projects, the new GitViewWorktree UI");
   assert.match(fileListProjectMenu, /RECENT_EXTERNAL_FOLDER_MAX/, "the recents list is the store's 30, and no longer");
-  assert.match(fileListProjectMenu, /repo\.isMainWorktree && projectRootSet\.has\(repo\.rootPath\)/, "a folder whose repository's primary checkout is an added project is one of its worktrees, and drops out of the recents");
+  assert.match(fileListProjectMenu, /recentFolders\.slice\(0, RECENT_EXTERNAL_FOLDER_MAX\)/, "recents are the store 30 newest first, chronologically: a folder saved as a project rides both lists, as the store note says");
   assert.match(fileListProjectMenu, /aria-checked=\{repo\.rootPath === panelCwd\}/, "a worktree row carries the check when the file list shows that folder");
-  assert.match(fileListProjectMenu, /aria-checked=\{project\.path === panelCwd\}/, "and so does a project row");
-  assert.match(fileListProjectMenu, /git-repo-submenu/, "the submenus slide out to the left, on the Git switcher's surface");
+  assert.match(fileListProjectMenu, /git-repo-project-row\$\{project\.path === panelCwd \? " is-selected" : ""\}/, "and a project row wears the selected plate for the folder the list shows: it is a parent row, so no check mark");
+  assert.match(fileListProjectMenu, /className=\{`native-popover app-menu git-repo-menu/, "the menu wears the Git switcher surface");
+  assert.match(fileListProjectMenu, /onClick=\{back\}/, "the pages navigate in place, with a back row, not cascading submenus");
 
   assert.match(appShell, /recordRecentExternalFolder\(cwd\);\n\s*adoptProjectFolder\(cwd/, "the desktop's Open Folder pick is recorded as it is adopted");
   assert.match(appShell, /recordRecentExternalFolder\(picked\.cwd\);\n\s*adoptProjectFolder\(picked\.cwd/, "and so is the app's own folder window's");
 
-  // The list itself: active, added (persisted), session-derived — deduped by path.
-  const roots = block("const projectMenuRoots = useMemo", "const filesProjectMenuRows", "the merged project list");
-  assert.match(roots, /mergeProjectRoots\(\n\s*panelCwd \? \[panelCwd\] : \[\],\n\s*addedProjectRoots,\n\s*availableProjectRoots,/, "the active folder leads, then the folders the user opened, then the projects the sidebar knows");
+  // The menu's project list is the sidebar's report; the folders the user opened ride
+  // the recents store inside FileListProjectMenu, and the shell's added list stays
+  // the sidebar's own record.
+  assert.match(appShell, /projectRoots=\{availableProjectRoots\}/, "the menu takes the projects the sidebar reports");
   assert.match(appShell, /useState<string\[\]>\(\(\) => readAddedProjects\(\)\)/, "the added list is read on the first render, so a restart keeps it");
   assert.match(appShell, /writeAddedProjects\(addedProjectRoots\);/, "and written whenever it changes");
 

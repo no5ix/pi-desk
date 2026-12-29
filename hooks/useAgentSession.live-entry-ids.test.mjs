@@ -86,6 +86,7 @@ function model() {
     pendingEntryIdsRef: { current: [] },
     messagesRef: { current: [] },
     optimisticUserMessageKeyRef: { current: null },
+    optimisticPendingMessageRef: { current: null },
     agentRunningRef: { current: true },
   };
   const setMessages = (update) => {
@@ -115,6 +116,7 @@ function model() {
     agentRunningRef: refs.agentRunningRef,
     messagesRef: refs.messagesRef,
     optimisticUserMessageKeyRef: refs.optimisticUserMessageKeyRef,
+    optimisticPendingMessageRef: refs.optimisticPendingMessageRef,
     setMessages,
     queueLiveEntryId,
     replaceTrailingEntryId,

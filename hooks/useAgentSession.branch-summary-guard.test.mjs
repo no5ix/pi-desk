@@ -40,6 +40,9 @@ function leafChangeHarness({ pendingSummarySessionId, currentSessionId }) {
     activeLeafIdRef: { current: null },
     historyBranchTokenRef: { current: null },
     historyWindowDirectionRef: { current: "newer" },
+    // The navigate resets the newer-side boundary the sliding window keeps (the
+    // rows above the branch point leave with the abandoned branch).
+    newerBoundaryEntryIdRef: { current: "head-boundary" },
     contextPageIdRef: { current: 0 },
     contextLoadIdRef: { current: 0 },
     historyCursorRef: { current: "old-cursor" },

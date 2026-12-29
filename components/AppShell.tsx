@@ -6837,8 +6837,7 @@ function extensionLanguage(filePath: string, current: string | null | undefined)
                 </button>
                 {/* The project's own way in: a folder from this computer, or one
                     of the projects the app knows, becomes the folder this list
-                    shows. The tree's generated-folders switch rides in the same
-                    menu, where the rows that name the tree live. */}
+                    shows. */}
                 <button
                   type="button"
                   onClick={(event) => filesProjectMenu.toggle(event.currentTarget)}

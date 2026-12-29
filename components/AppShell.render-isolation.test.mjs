@@ -48,7 +48,10 @@ test("every ChatWindow and sidebar prop keeps a stable identity between shell re
   // memo() only skips the subtree when the props compare equal; a fresh arrow
   // or array per shell render defeats it completely.
   assert.match(appShell, /const NO_PROJECT_OPTIONS: string\[\] = \[\];/);
-  assert.match(appShell, /projectOptions=\{selectedSession \|\| isChatWorkspaceActive \? NO_PROJECT_OPTIONS : availableProjectRoots\}/);
+  // The picker list is the shell’s own memo (2b667a98b ordered it like the sidebar’s menu);
+  // the identity rule is the same: neither branch may be a fresh array per render.
+  assert.match(appShell, /const composerProjectOptions = useMemo\(/);
+  assert.match(appShell, /projectOptions=\{selectedSession \|\| isChatWorkspaceActive \? NO_PROJECT_OPTIONS : composerProjectOptions\}/);
   assert.match(appShell, /const handleComposerProjectSelect = useCallback\(/);
   assert.match(appShell, /const openModelsSettings = useCallback\(/);
   assert.match(appShell, /const consumeInitialPrompt = useCallback\(/);
