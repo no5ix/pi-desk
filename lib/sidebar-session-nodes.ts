@@ -188,6 +188,16 @@ export function includeOptimisticSession(
     && optimisticSession.firstMessage !== "(no messages)"
     && existing.messageCount === 0
   ) {
+    // Send Later sessions intentionally have zero transcript messages. Once their
+    // provisional title has been merged into the catalogue row, repeating the same
+    // merge must preserve the array identity: the caller runs this from an effect
+    // driven by optimisticSession, and a fresh array can feed a parent/child update loop.
+    if (
+      existing.firstMessage === optimisticSession.firstMessage
+      && existing.messageCount === optimisticSession.messageCount
+      && existing.transient === true
+    ) return sessions;
+
     const merged = {
       ...optimisticSession,
       ...existing,
