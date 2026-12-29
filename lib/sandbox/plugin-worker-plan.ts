@@ -1,7 +1,6 @@
 import { DefaultPackageManager, type SettingsManager } from "@earendil-works/pi-coding-agent";
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 
 type JsonObject = Record<string, unknown>;
 
@@ -21,8 +20,10 @@ export interface SessionPluginExtensionPlan {
 }
 
 function defaultAppRoot(): string {
-  const moduleRoot = fileURLToPath(new URL("../../", import.meta.url));
-  return existsSync(join(moduleRoot, "package.json")) ? moduleRoot : process.cwd();
+  // Do not derive this from import.meta.url: Next/Turbopack interprets the URL
+  // constructor as a module dependency and tries to resolve "../../" as a module.
+  // The server/runtime is launched with the pi-web checkout as its working directory.
+  return process.cwd();
 }
 
 function dependencyPackageJson(appRoot: string, name: string, spec: string): string | undefined {
