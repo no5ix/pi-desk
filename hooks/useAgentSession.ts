@@ -2537,7 +2537,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     sessionHookMountedRef.current = true;
     maintainEventsConnected(sid);
     return () => {
-      if (sessionIdRef.current === sid) eventConnectionRef.current?.close();
+      if (sessionIdRef.current === sid) eventConnectionRef.current?.close("selection-cleanup");
     };
   }, [maintainEventsConnected, session?.id]);
 
@@ -5110,7 +5110,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       }
       bashRecoveryIdRef.current += 1;
       cancelEventStreamGrace();
-      closeEvents();
+      eventConnectionRef.current?.close("session-identity-cleanup");
     };
     // The identity is the intentional trigger. The callbacks are stable for
     // the lifetime of this hook and including them would restart live sessions.
