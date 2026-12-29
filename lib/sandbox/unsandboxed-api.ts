@@ -101,7 +101,9 @@ function logicalExtensionOwnerPath(extensionPath: string): string | undefined {
           const declaredName = declaredEntry && typeof declaredEntry === "object"
             && typeof (declaredEntry as { name?: unknown }).name === "string"
             ? (declaredEntry as { name: string }).name
-            : metadata.name;
+            : entries.length === 1
+              ? metadata.name
+              : `${metadata.name}:${entryPoint}`;
           if (repository) return `repository:${repository}#extension:${declaredName}`;
           return `${metadata.name}:${entryPoint}`;
         }
