@@ -42,7 +42,7 @@ test('delegate child passes the original command to the generic spawn adapter', 
       taskId: 'd' + 'a'.repeat(32),
       route: { provider: 'test', model: 'test-model', qualifiedId: 'test/test-model' },
     },
-    notifyOnCompletion: true,
+    notifyOnCompletion: false,
     triggerOnCompletion: false,
   };
 
@@ -84,7 +84,7 @@ test('ordinary background tasks pass the unwrapped command to the generic spawn 
 
   try {
     await assert.rejects(
-      registry.startTask(context, 'touch ./generated.txt', { name: 'Create file', isAgent: false }),
+      registry.startTask(context, 'touch ./generated.txt', { name: 'Create file', isAgent: false, notifyOnCompletion: false }),
       /stop after observing the generic spawn request/,
     );
     assert.ok(spawnRequest);
