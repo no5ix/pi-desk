@@ -129,6 +129,8 @@ export class AgentEventConnection {
   private retryGeneration = 0;
   /** Explicit prompt/send callers may outlive a brief React selection-effect cleanup. */
   private explicitWaiters = new Map<string, number>();
+  /** Only a deliberate lifecycle close may use that explicit waiter's temporary demand. */
+  private intentionalCloseErrors = new WeakSet<AgentEventConnectionError>();
   private endedSessionId: string | null = null;
   /** The session whose live stream dropped; its next `connected` resumes it (`onResumed`). */
   private lostSessionId: string | null = null;
@@ -152,7 +154,11 @@ export class AgentEventConnection {
     const openError = this.lastError !== null && !(this.lastClose && this.lastClose.at >= this.lastError.at);
     if (this.current || this.retry || openError) this.lastClose = { reason: reason ?? null, at: Date.now() };
     this.stopRetrying();
-    if (this.current) this.discard(this.current, new AgentEventConnectionError("closed"));
+    if (this.current) {
+      const error = new AgentEventConnectionError("closed");
+      this.intentionalCloseErrors.add(error);
+      this.discard(this.current, error);
+    }
     this.lostSessionId = null;
   }
 
@@ -231,7 +237,11 @@ export class AgentEventConnection {
           && this.endedSessionId !== sessionId
           && (
             this.options.shouldMaintain(sessionId)
-            || (preserveExplicitWaiter && (this.explicitWaiters.get(sessionId) ?? 0) > 0)
+            || (
+              preserveExplicitWaiter
+              && this.intentionalCloseErrors.has(error)
+              && (this.explicitWaiters.get(sessionId) ?? 0) > 0
+            )
           )
         ) {
           continue;
