@@ -5,6 +5,17 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { BackgroundTaskRegistry } from '../../dist/src/core/registry.js';
 
+import {
+  BG_REQUEST_CHANNEL,
+  BG_RESPONSE_CHANNEL,
+  BG_REQUEST_SCHEMA,
+  installBackgroundTaskExtensionApi,
+} from '../../dist/src/core/extension-api.js';
+import {
+  getTrustedSessionSpawnSessionId,
+  withTrustedSessionSpawnScope,
+} from '../../../../lib/sandbox/session-spawn-context.ts';
+
 test('delegate child passes the original command to the generic spawn adapter', async () => {
   const runtimeRoot = await mkdtemp(join(tmpdir(), 'pi-bg-delegate-spawn-api-'));
   const workspace = await mkdtemp(join(tmpdir(), 'pi-bg-delegate-workspace-'));
@@ -83,6 +94,86 @@ test('ordinary background tasks pass the unwrapped command to the generic spawn 
     assert.deepEqual(spawnRequest.options.env, childEnv);
     assert.ok((spawnRequest.options.__piDeskPolicySignal as AbortSignal) instanceof AbortSignal);
   } finally {
+    await rm(runtimeRoot, { recursive: true, force: true });
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+
+test('EventBus background-task service preserves the trusted invocation scope into registry spawning', async () => {
+  const runtimeRoot = await mkdtemp(join(tmpdir(), 'pi-bg-eventbus-scope-'));
+  const workspace = await mkdtemp(join(tmpdir(), 'pi-bg-eventbus-workspace-'));
+  const listeners = new Map<string, Set<(data: unknown) => void>>();
+  const events = {
+    on(channel: string, listener: (data: unknown) => void) {
+      let channelListeners = listeners.get(channel);
+      if (!channelListeners) {
+        channelListeners = new Set();
+        listeners.set(channel, channelListeners);
+      }
+      channelListeners.add(listener);
+      return () => channelListeners?.delete(listener);
+    },
+    emit(channel: string, data: unknown) {
+      for (const listener of listeners.get(channel) ?? []) listener(data);
+    },
+  };
+  let observedTrustedSessionId: string | null = null;
+  let observedRegistrySessionId: unknown;
+  const registry = new BackgroundTaskRegistry({
+    runtimeDirRoot: runtimeRoot,
+    sendCompletionNotification: () => {},
+    spawn: (async (_command: string, _args: string[], options: Record<string, unknown>) => {
+      observedTrustedSessionId = getTrustedSessionSpawnSessionId();
+      observedRegistrySessionId = options.__piDeskSessionId;
+      throw new Error('stop after observing EventBus registry spawn context');
+    }) as never,
+  });
+  const service = installBackgroundTaskExtensionApi({
+    events: events as never,
+    registry,
+    getContext: () => ({
+      cwd: workspace,
+      sessionId: 'eventbus-session',
+      modelRegistry: { getAll: () => [] },
+    }),
+    isShuttingDown: () => false,
+  });
+
+  try {
+    const responsePromise = new Promise<Record<string, unknown>>((resolve, reject) => {
+      const timeout = setTimeout(() => reject(new Error('timed out waiting for EventBus response')), 5000);
+      const unsubscribe = events.on(BG_RESPONSE_CHANNEL, (data) => {
+        const response = data as Record<string, unknown>;
+        clearTimeout(timeout);
+        unsubscribe();
+        resolve(response);
+      });
+    });
+
+    withTrustedSessionSpawnScope('eventbus-session', () => {
+      events.emit(BG_REQUEST_CHANNEL, {
+        schema_version: BG_REQUEST_SCHEMA,
+        request_id: 'eventbus-scope-regression',
+        operation: 'run',
+        payload: {
+          name: 'EventBus scope',
+          command: 'echo eventbus-scope',
+          isAgent: false,
+          notifyOnCompletion: false,
+          triggerOnCompletion: false,
+        },
+      });
+    });
+
+    const response = await responsePromise;
+    assert.equal(response.ok, false, 'the deliberate spawn stop is returned as an error response');
+    assert.match(String(response.error), /stop after observing EventBus registry spawn context/);
+    assert.equal(observedTrustedSessionId, 'eventbus-session');
+    assert.equal(observedRegistrySessionId, 'eventbus-session');
+    assert.equal(getTrustedSessionSpawnSessionId(), null, 'the caller scope is restored after EventBus handling');
+  } finally {
+    service.close();
     await rm(runtimeRoot, { recursive: true, force: true });
     await rm(workspace, { recursive: true, force: true });
   }
