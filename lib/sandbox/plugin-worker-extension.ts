@@ -497,13 +497,13 @@ export function createPluginWorkerProxyExtension(options: {
   let emitToWorker: (channel: string, payload: unknown) => Promise<unknown> = async () => {
     throw new Error("plugin worker event bus is not ready");
   };
-  const subscriptionOwners = new Map<string, Map<string, boolean>>();
-  const hostOwnedSourceChannels = new Map<string, Set<string>>();
+  const subscriptionOwners = new Map<string, Map<string, { hostOwnedCount: number; workerCount: number }>>();
+  const hostOwnedSourceChannels = new Map<string, Map<string, number>>();
   const reconcileWorkerChannels = () => {
     workerEventChannels.clear();
     for (const [channel, owners] of subscriptionOwners) {
       if ((FORWARDED_EVENTS as readonly string[]).includes(channel)) continue;
-      if ([...owners.values()].some((hostOwned) => !hostOwned)) workerEventChannels.add(channel);
+      if ([...owners.entries()].some(([sourcePath, owner]) => owner.workerCount > 0 && !hostOwnedSourceChannels.has(sourcePath))) workerEventChannels.add(channel);
     }
   };
   const eventBus: PluginWorkerEventBus = createPluginWorkerEventBus({
@@ -523,18 +523,28 @@ export function createPluginWorkerProxyExtension(options: {
         owners = new Map();
         subscriptionOwners.set(channel, owners);
       }
-      if (removed) owners.delete(sourcePath);
-      else owners.set(sourcePath, hostOwned);
+      const owner = owners.get(sourcePath) ?? { hostOwnedCount: 0, workerCount: 0 };
+      const countKey = hostOwned ? "hostOwnedCount" : "workerCount";
+      owner[countKey] = Math.max(0, owner[countKey] + (removed ? -1 : 1));
+      if (owner.hostOwnedCount === 0 && owner.workerCount === 0) owners.delete(sourcePath);
+      else owners.set(sourcePath, owner);
       if (owners.size === 0) subscriptionOwners.delete(channel);
-      reconcileWorkerChannels();
-      let ownedChannels = hostOwnedSourceChannels.get(sourcePath);
-      if (!ownedChannels) {
-        ownedChannels = new Set();
-        hostOwnedSourceChannels.set(sourcePath, ownedChannels);
+
+      if (hostOwned) {
+        let ownedChannels = hostOwnedSourceChannels.get(sourcePath);
+        if (!ownedChannels) {
+          ownedChannels = new Map();
+          hostOwnedSourceChannels.set(sourcePath, ownedChannels);
+        }
+        const count = Math.max(0, (ownedChannels.get(channel) ?? 0) + (removed ? -1 : 1));
+        if (count === 0) ownedChannels.delete(channel);
+        else ownedChannels.set(channel, count);
+        if (ownedChannels.size === 0) hostOwnedSourceChannels.delete(sourcePath);
       }
-      if (removed) ownedChannels.delete(channel);
-      else if (hostOwned) ownedChannels.add(channel);
-      if (ownedChannels.size === 0) hostOwnedSourceChannels.delete(sourcePath);
+      // A single host API subscription promotes the extension entrypoint to
+      // host-owned for all of its channels. Reconcile only after that
+      // source-level ownership has been updated.
+      reconcileWorkerChannels();
       const next = new Set(options.hostOwnedPaths ?? []);
       if (hostOwnedSourceChannels.has(sourcePath)) next.add(sourcePath);
       else next.delete(sourcePath);
@@ -725,10 +735,13 @@ export function createPluginWorkerProxyExtension(options: {
                 for (const channel of extension.busEvents ?? []) {
                   if (typeof channel !== "string") continue;
                   if (!subscriptionOwners.has(channel)) subscriptionOwners.set(channel, new Map());
-                  subscriptionOwners.get(channel)!.set(extension.path ?? "", extension.hostOwned === true);
+                  subscriptionOwners.get(channel)!.set(extension.path ?? "", {
+                    hostOwnedCount: extension.hostOwned === true ? 1 : 0,
+                    workerCount: extension.hostOwned === true ? 0 : 1,
+                  });
                   if (extension.hostOwned === true && typeof extension.path === "string") {
-                    if (!hostOwnedSourceChannels.has(extension.path)) hostOwnedSourceChannels.set(extension.path, new Set());
-                    hostOwnedSourceChannels.get(extension.path)!.add(channel);
+                    if (!hostOwnedSourceChannels.has(extension.path)) hostOwnedSourceChannels.set(extension.path, new Map());
+                    hostOwnedSourceChannels.get(extension.path)!.set(channel, 1);
                   }
                 }
               }

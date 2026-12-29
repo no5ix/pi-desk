@@ -1,0 +1,43 @@
+name: macOS Seatbelt integration
+
+on:
+  pull_request:
+    paths:
+      - "bin/child-launcher.mjs"
+      - "lib/sandbox/**"
+      - ".github/workflows/macos-seatbelt-integration.yml"
+  push:
+    branches:
+      - "wt/bg-bug1234"
+    paths:
+      - "bin/child-launcher.mjs"
+      - "lib/sandbox/**"
+      - ".github/workflows/macos-seatbelt-integration.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  seatbelt:
+    name: Real macOS Seatbelt enforcement
+    runs-on: macos-14
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Run real Seatbelt and child-launcher integration tests
+        env:
+          PI_DESK_REQUIRE_SEATBELT: "1"
+        run: >-
+          node --experimental-strip-types --test --test-concurrency=1
+          lib/sandbox/seatbelt-proof.test.mjs
+          lib/sandbox/child-launcher.test.mjs
+          lib/sandbox/session-context.test.mjs
