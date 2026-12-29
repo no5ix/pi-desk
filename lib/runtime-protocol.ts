@@ -16,12 +16,12 @@
 import type { IdleRetentionReason } from "./idle-session-cap.ts";
 
 /** The request/response protocol this web process and this runtime speak. */
-export const RUNTIME_PROTOCOL_VERSION = 1;
+export const RUNTIME_PROTOCOL_VERSION = 2;
 
 ;
 
 /** Bumped with the app: a runtime built from a different build is reported, never assumed. */
-export const RUNTIME_API_SURFACE = "pi-desk-runtime/1";
+export const RUNTIME_API_SURFACE = "pi-desk-runtime/2";
 
 // ---------------------------------------------------------------------------
 // Tuning
@@ -143,6 +143,7 @@ export const RUNTIME_METHODS = [
   "sessions.destroyForCwd",
   "sessions.enforceIdleCap",
   "tasks.snapshots",
+  "session.reserve",
   "session.start",
   "session.exists",
   "session.persistFile",
@@ -204,6 +205,7 @@ export type RuntimeMethod = (typeof RUNTIME_METHODS)[number];
  * a prompt whose response is lost in a disconnect must not be sent twice.
  */
 export const RUNTIME_MUTATING_METHODS: readonly RuntimeMethod[] = [
+  "session.reserve",
   "session.start",
   "session.command",
   "session.setTools",

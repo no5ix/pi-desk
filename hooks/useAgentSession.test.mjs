@@ -1174,3 +1174,24 @@ test("widget state is ordered by the server's stamp, not by which frame arrives 
   assert.ok(!/if \(state\.extensionWidgets !== undefined\) setExtensionWidgets\(state\.extensionWidgets/.test(source),
     "no wholesale snapshot replacement is left");
 });
+
+test("Send Later publishes the waiting task without waiting for configured tools", () => {
+  const sendLaterSource = source.slice(
+    source.indexOf("  const handleSendLater = useCallback"),
+    source.indexOf("  const executeBash = useCallback"),
+  );
+  const createIndex = sendLaterSource.indexOf("const createdTask = await createSendLaterTask");
+  const publishIndex = sendLaterSource.indexOf("upsertScheduledTask(createdTask.task)");
+  const reconcileIndex = sendLaterSource.indexOf("const liveTools = await loadTools(targetSessionId)");
+
+  assert.ok(createIndex >= 0, "creates the scheduled task");
+  assert.ok(publishIndex > createIndex, "publishes the task after creation");
+  assert.ok(reconcileIndex > publishIndex, "loads configured tools only after publishing the waiting task");
+  assert.doesNotMatch(
+    sendLaterSource.slice(createIndex, publishIndex),
+    /await loadTools\(targetSessionId\)/,
+    "the user-facing Send Later path must not wait for get_tools",
+  );
+  assert.match(sendLaterSource, /scheduledApi\.update\(createdTask\.task\.id,\s*\{[\s\S]*?toolPreset: resolvedPreset/);
+  assert.match(sendLaterSource, /acknowledgeUnattendedWrites: true/);
+});

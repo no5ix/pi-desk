@@ -6795,13 +6795,97 @@ async function runSupervisorEvaluator(
   }
 }
 
+
+const SESSION_RESERVATION_SETTINGS_TYPE = "pi-web:session-reservation-settings";
+
+interface SessionReservationSettings {
+  version: 1;
+  initialModel?: { provider: string; modelId: string };
+  thinkingLevel?: ThinkingLevel;
+}
+
+function readSessionReservationSettings(entries: readonly SessionEntry[]): SessionReservationSettings | null {
+  for (let index = entries.length - 1; index >= 0; index -= 1) {
+    const entry = entries[index];
+    if (entry.type !== "custom" || entry.customType !== SESSION_RESERVATION_SETTINGS_TYPE) continue;
+    const data = entry.data as Record<string, unknown> | null;
+    if (!data || typeof data !== "object" || data.version !== 1) return null;
+    const initialModel = data.initialModel && typeof data.initialModel === "object"
+      ? data.initialModel as Record<string, unknown>
+      : null;
+    const model = initialModel
+      && typeof initialModel.provider === "string" && initialModel.provider
+      && typeof initialModel.modelId === "string" && initialModel.modelId
+      ? { provider: initialModel.provider, modelId: initialModel.modelId }
+      : undefined;
+    const thinkingLevel = typeof data.thinkingLevel === "string"
+      && ["off", "minimal", "low", "medium", "high", "xhigh", "max"].includes(data.thinkingLevel)
+      ? data.thinkingLevel as ThinkingLevel
+      : undefined;
+    return {
+      version: 1,
+      ...(model ? { initialModel: model } : {}),
+      ...(thinkingLevel ? { thinkingLevel } : {}),
+    };
+  }
+  return null;
+}
+
+/**
+ * Mint a real Pi session id and header-only transcript without constructing an AgentSession.
+ * Send Later needs a durable target immediately, while extensions, MCP and model services can
+ * take several seconds to initialize. The ordinary session.start path opens this exact file
+ * later, so the reservation never creates a second transcript or a second session id.
+ */
+export async function reserveRpcSession(
+  cwd: string,
+  options: Pick<RpcSessionStartOptions, "toolNames" | "initialModel" | "thinkingLevel"> = {},
+): Promise<{ sessionId: string; sessionFile: string; cwd: string }> {
+  if (!cwd) throw new Error("cwd is required for a new session");
+  const chatWorkspace = isChatWorkspacePath(cwd);
+  const sessionCwd = isChatRootPath(cwd) ? await createChatFolder() : cwd;
+  if (chatWorkspace) await ensureChatCwd(sessionCwd);
+  const manager = SessionManager.create(sessionCwd);
+  const sessionId = manager.getSessionId();
+  if (options.toolNames !== undefined) {
+    appendSessionToolSelection(manager, validateSessionToolSelection(options.toolNames));
+  }
+  if (options.initialModel || options.thinkingLevel) {
+    manager.appendCustomEntry(SESSION_RESERVATION_SETTINGS_TYPE, {
+      version: 1,
+      ...(options.initialModel ? { initialModel: options.initialModel } : {}),
+      ...(options.thinkingLevel ? { thinkingLevel: options.thinkingLevel } : {}),
+    } satisfies SessionReservationSettings);
+  }
+  const sessionFile = manager.getSessionFile();
+  const header = manager.getHeader();
+  if (!sessionFile || !header) throw new Error("Pi could not reserve a session file");
+  const content = [header, ...manager.getEntries()]
+    .map((entry) => JSON.stringify(entry))
+    .join("\n") + "\n";
+  try {
+    writeFileSync(sessionFile, content, { encoding: "utf8", flag: "wx", mode: 0o600 });
+  } catch (error) {
+    if ((error as { code?: string } | null)?.code !== "EEXIST") throw error;
+  }
+  const persistedHeader = existsSync(sessionFile) ? readSessionHeader(sessionFile) : null;
+  if (!persistedHeader || persistedHeader.id !== sessionId) {
+    throw new Error("Pi could not verify the reserved session file");
+  }
+  cacheSessionPath(sessionId, sessionFile);
+  invalidateSessionListCache();
+  return { sessionId, sessionFile, cwd: sessionCwd };
+}
+
 export async function startRpcSession(
   sessionId: string,
   sessionFile: string,
   cwd: string | undefined,
   options: RpcSessionStartOptions = {},
 ): Promise<{ session: AgentSessionWrapper; realSessionId: string }> {
-  const { initialModel, allowInitialModelFallback, thinkingLevel } = options;
+  let initialModel = options.initialModel;
+  let thinkingLevel = options.thinkingLevel;
+  const { allowInitialModelFallback } = options;
   const sentinelEnabled = isPiDeskSentinelEnabledSync();
   const persistedSentinelRecord = options.internalRole === undefined
     ? [...readSentinelRecords().values()].find((record) => record.sentinelSessionId === sessionId)
@@ -6857,6 +6941,9 @@ export async function startRpcSession(
   }
   const sessionCwd = sessionManager.getCwd();
   const sessionEntries = sessionManager.getEntries() as unknown as SessionEntry[];
+  const reservationSettings = readSessionReservationSettings(sessionEntries);
+  initialModel ??= reservationSettings?.initialModel;
+  thinkingLevel ??= reservationSettings?.thinkingLevel;
   // The fork helper appends the relation marker after the copied branch. The marker is
   // refreshed after a verdict, so the common resume path checks the leaf in O(1). If the
   // process crashed mid-evaluation, scan only evaluator-named sessions to recover the marker

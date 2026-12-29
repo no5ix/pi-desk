@@ -3,8 +3,8 @@ import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { existsSync } from "fs";
 import { randomUUID } from "crypto";
 import { allowFileRoot } from "@/lib/file-access";
-import { invalidateSessionListCache } from "@/lib/session-reader";
-import { startRpcSession } from "@/lib/runtime-client";
+import { cacheSessionPath, invalidateSessionListCache } from "@/lib/session-reader";
+import { reserveRpcSession, startRpcSession } from "@/lib/runtime-client";
 import { runtimeHttpFailure } from "@/lib/runtime-http";
 import { ensureChatWorkspace, isChatWorkspacePath } from "@/lib/chat-workspace";
 import { updateSessionUiState } from "@/lib/session-ui-state";
@@ -19,8 +19,8 @@ function parseThinkingLevel(value: unknown): ThinkingLevel | undefined {
 }
 // POST /api/agent/new  body: { cwd: string; type: string; message?: string; ... }
 // Spawns a brand-new pi session. Most calls immediately send the first command;
-// type:"ensure_session" only creates the runtime so clients can query commands.
-// Returns pi's real session id plus the model/thinking state selected at startup.
+// type:"ensure_session" reserves a durable session id/file without starting the agent.
+// Returns Pi's real session id; the composer already holds its selected model/thinking state.
 // A `supervisor: false` in the body is the new-session page's dot: the reader switched the supervisor
 // off for a conversation that had no id to write a record for, and this is the call that mints the id,
 // so the record is written here — with the id, before any run of that conversation can end.
@@ -61,25 +61,59 @@ export async function POST(req: Request) {
     // the workspace policy (lib/chat-workspace-policy.ts) decides, server-side.
     const toolNames = chatWorkspace ? undefined : requestedToolNames;
 
+    const startOptions = {
+      ...(toolNames ? { toolNames } : {}),
+      ...(provider && modelId ? { initialModel: { provider, modelId } } : {}),
+      ...(explicitThinkingLevel ? { thinkingLevel: explicitThinkingLevel } : {}),
+    };
+
+    // Send Later needs a real id and a durable session file, not a fully initialized
+    // AgentSession. Reserving writes Pi's header and the user's initial tool/model choices;
+    // extensions and model services remain unloaded until the first real session operation.
+    // A runtime restart can reopen the reserved transcript without minting a different id.
+    if (promptCommand.type === "ensure_session") {
+      const reserved = await reserveRpcSession(cwd, startOptions);
+      cacheSessionPath(reserved.sessionId, reserved.sessionFile);
+      allowFileRoot(reserved.cwd || cwd);
+      invalidateSessionListCache();
+
+      // Persist the new-session page's supervisor choice before any session wrapper is created.
+      if (requestedSupervisor === false) {
+        try {
+          await updateSessionUiState({ action: "set-supervisor", ids: [reserved.sessionId], supervisor: false });
+        } catch (error) {
+          console.warn(`[pi-web] the new session ${reserved.sessionId} could not be stored as unsupervised: ${errorMessage(error)}`);
+        }
+      }
+
+      // No AgentSession is created here. The first real session operation (a normal prompt,
+      // an explicit System/Tools read, or the scheduled run) opens this reserved file through
+      // the ordinary session.start path. This keeps extension and model initialization out of
+      // the Send Later gesture entirely.
+
+      return NextResponse.json({
+        success: true,
+        sessionId: reserved.sessionId,
+        data: null,
+        model: null,
+        thinkingLevel: null,
+      });
+    }
+
     // Must be unique per request: startRpcSession coalesces concurrent callers
     // that share a key onto one session. Date.now() (ms resolution) collides for
     // requests in the same millisecond, merging two new sessions into one.
     const tempKey = `__new__${randomUUID()}`;
     const { session, realSessionId } = await startRpcSession(tempKey, "", cwd, {
-      ...(toolNames ? { toolNames } : {}),
-      ...(provider && modelId ? { initialModel: { provider, modelId } } : {}),
-      ...(explicitThinkingLevel ? { thinkingLevel: explicitThinkingLevel } : {}),
+      ...startOptions,
       // A real prompt follows in this very request: start the MCP servers now so
       // their cold start overlaps the session's birth, not the first reply (ADR 0006).
-      // Send Later's ensure_session only mints the id; warming MCP there adds work and
-      // can hold the runtime up before the scheduled task is even stored.
-      warmMcp: promptCommand.type !== "ensure_session",
+      warmMcp: true,
     });
 
     // Keep the files-route allowed-roots cache (see app/api/files/[...path]/route.ts)
     // in sync so the new cwd is immediately readable via /api/files. Without this,
     // a file request under a brand-new cwd would 403 for up to the cache TTL.
-    // A new chat was requested with the chat root and runs in a folder of its own.
     allowFileRoot(session.cwd || cwd);
     invalidateSessionListCache();
 
@@ -94,20 +128,6 @@ export async function POST(req: Request) {
       } catch (error) {
         console.warn(`[pi-web] the new session ${realSessionId} could not be stored as unsupervised: ${errorMessage(error)}`);
       }
-    }
-
-    // ensure_session is the id-minting half of Send Later, not a prompt. Returning the
-    // id without a get_state avoids waiting for extension binding (and for MCP warm-up)
-    // before the task can be stored. The composer already holds the selected display
-    // model, so a null optional state does not discard that choice.
-    if (promptCommand.type === "ensure_session") {
-      return NextResponse.json({
-        success: true,
-        sessionId: realSessionId,
-        data: null,
-        model: null,
-        thinkingLevel: null,
-      });
     }
 
     // Put the prompt on the runtime first, then read the optional display state

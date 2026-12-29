@@ -132,18 +132,37 @@ test('a created Send Later task is published before reconciliation finishes', as
   }
 });
 
-test('a Send Later on Settings default carries the live tool list\'s preset, not read-only', async () => {
+test('a Send Later on Settings default publishes first, then reconciles the configured preset', async () => {
   let created;
+  let update;
+  let resolveTools;
+  const toolsReady = new Promise((resolve) => { resolveTools = resolve; });
   const { run } = callback('handleSendLater', {
     toolPreset: 'configured',
-    // The full built-in set, as pi's `defaultTools` resolves it for this session.
-    loadTools: async () => ['bash', 'read', 'edit', 'write', 'grep', 'find', 'ls'].map((name) => ({ name, active: true })),
+    // Keep discovery pending to prove it is not on the user's critical path.
+    loadTools: () => toolsReady,
     getPresetFromTools: (tools) => (tools.length === 7 ? 'full' : 'read-only'),
-    createSendLaterTask: async (input) => { created = input; return { task: { id: 'task-1', name: 'Send later' } }; },
+    createSendLaterTask: async (input) => {
+      created = input;
+      return { task: { id: 'task-1', name: 'Send later', toolPreset: input.toolPreset, updatedAt: '2026-12-29T10:00:00.000Z' } };
+    },
+    scheduledApi: {
+      update: async (id, patch) => {
+        update = { id, patch };
+        return { task: { id, ...patch } };
+      },
+    },
   });
   await run('continue', undefined, new Date(Date.now() + 3_600_000).toISOString(), 'dock');
-  assert.equal(created?.toolPreset, 'full', 'the Scheduled page names the tools the prompt will actually run with');
-  assert.equal(created?.acknowledgeUnattendedWrites, true, 'the write guard is answered for the reader\'s own prompt');
+  assert.equal(created?.toolPreset, 'read-only', 'task creation does not wait for tool discovery');
+  assert.equal(update, undefined, 'metadata reconciliation is still pending after publication');
+  resolveTools(['bash', 'read', 'edit', 'write', 'grep', 'find', 'ls'].map((name) => ({ name, active: true })));
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(update?.id, 'task-1');
+  assert.equal(update?.patch.toolPreset, 'full', 'the Scheduled page eventually names the target session tools');
+  assert.equal(update?.patch.acknowledgeUnattendedWrites, true, 'write acknowledgement is retained');
+  assert.equal(update?.patch.expectedUpdatedAt, '2026-12-29T10:00:00.000Z', 'a concurrent user edit cannot be overwritten');
 });
 
 test('a refused schedule restores the words and does not refresh the store', async () => {

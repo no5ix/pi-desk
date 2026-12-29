@@ -79,6 +79,8 @@ export interface TaskInput {
   maxDurationMin?: number;
   enabled?: boolean;
   acknowledgeUnattendedWrites?: boolean;
+  /** Internal compare-and-swap guard for best-effort background metadata updates. */
+  expectedUpdatedAt?: string;
 }
 
 export interface CronPreview {
