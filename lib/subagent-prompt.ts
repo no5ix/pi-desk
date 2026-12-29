@@ -1,5 +1,6 @@
 import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
 import { convertToLlm } from "@earendil-works/pi-coding-agent";
+import { CODE_NAVIGATION_SYSTEM_PROMPT } from "./code-navigation-guidance.ts";
 
 export interface SubagentPromptPlan {
   chatOnly: boolean;
@@ -19,7 +20,7 @@ export function buildSubagentPromptPlan(options: {
 }): SubagentPromptPlan {
   const chatOnly = options.tools.length === 0 && !options.loadSkills && !options.loadExtensions;
   const exactPrompt = chatOnly || options.promptMode === "replace";
-  const appendSystemPrompt = [options.profileSystemPrompt];
+  const appendSystemPrompt = [options.profileSystemPrompt, CODE_NAVIGATION_SYSTEM_PROMPT];
   // An exact prompt sends the profile body alone and never reads `appendSystemPrompt`, so
   // inherited context travels with the task there (#2005).
   if (options.inheritedParentContext && !exactPrompt) {
@@ -31,7 +32,9 @@ export function buildSubagentPromptPlan(options: {
     delegatedTask: options.inheritedParentContext && exactPrompt
       ? `${options.task}\n\n${options.inheritedParentContext}`
       : options.task,
-    ...(exactPrompt ? { exactSystemPrompt: options.profileSystemPrompt } : {}),
+    ...(exactPrompt
+      ? { exactSystemPrompt: `${options.profileSystemPrompt}\n\n${CODE_NAVIGATION_SYSTEM_PROMPT}` }
+      : {}),
   };
 }
 
