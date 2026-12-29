@@ -7204,14 +7204,11 @@ export async function startRpcSession(
             throw new Error("Sandboxed plugin executor could not be registered; refusing to load plugin code in the runtime.");
           }
           const reconcileHostOwnedPaths = (nextPaths: ReadonlySet<string>) => {
-            const previousOwners = new Set([...hostOwnedPluginPaths].map((path) => runtimePluginOwnerForPath(path)));
-            const nextOwners = new Set([...nextPaths].map((path) => runtimePluginOwnerForPath(path)));
-            for (const owner of previousOwners) {
-              if (nextOwners.has(owner)) continue;
-              unsandboxedApiState.unregisterOwner(owner);
-              hostCommands.delete(owner);
-              hostShortcuts.delete(owner);
-            }
+            // Host API definitions and host command handlers belong to the
+            // parent extension instance for the lifetime of this session. The
+            // subscription set controls dispatch location, not registration
+            // lifetime; unregistering here would make a later re-subscription
+            // impossible without reloading the ResourceLoader.
             hostOwnedPluginPaths.clear();
             for (const path of nextPaths) hostOwnedPluginPaths.add(path);
           };
