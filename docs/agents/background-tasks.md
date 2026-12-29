@@ -44,37 +44,17 @@ Rules the interface imposes, all of them pinned in `lib/background-tasks/host-cl
 - **`logs` is a byte window** of the task's output file, tail by default, capped at 65536 bytes
   (asking for more is answered `TOO_LARGE`, so the client clamps its own request).
 
-## Which copy loads (`lib/background-tasks/extension.ts`)
+## Which copy loads (`lib/sandbox/plugin-worker-plan.ts`)
 
-A conversation gets exactly one `pi-background-tasks` activation, and it is picked per **working
-directory**, in this order:
-
-1. the plugin the user installed for pi — a non-filtered entry in the settings' `packages` whose
-   source names the package (`npm:pi-background-tasks`, a git source), resolved through
-   `DefaultPackageManager.listConfiguredPackages()`. Global (`user`) installs land under
-   `~/.pi/agent/npm/node_modules/<pkg>`; that is the copy Settings › Plugins shows as Loaded, the
-   one `/bg` runs, and the one the panel must talk to. A project-scoped install counts only in a
-   trusted project — it is project code.
-2. the copy this checkout ships as a dependency (`node_modules/pi-background-tasks`), so a plain
-   `npm run dev` from the app's own directory works with nothing configured in pi.
-
-The extension file is the manifest's `background-tasks` resource — by resource name, else by the
-file's own name — never "the first extension the package lists": a package with several resources
-and no such name is not loaded under a guess. A settings entry with resource filters, or switched
-off in Settings, is skipped: that is the user's own decision about this package's resources. The
-answer is cached per cwd for 30 seconds (`invalidateBackgroundTasksEntryCache()` drops it) so a
-plugin installed while the app runs is picked up, and a removed one is noticed.
-
-**Resolution order is the load-bearing part.** The app runs from any checkout: a linked worktree
-ships no dependency of its own, and looking only at `node_modules` under `process.cwd()` made the
-panel answer *"pi-background-tasks is not installed"* and left the session with no extension (so
-`/bg` had no slash commands) while the Plugins page showed the package Loaded, globally. The
-`not-installed` state now means what it says: no copy of the extension exists for this
-conversation's directory, with the plugin install as the named remedy.
+The session plan uses the SDK's ordinary resource discovery for configured and auto-discovered
+extensions. Direct app dependencies with Pi extension manifests are also fed into that resolver as
+package sources. String and object manifest entries are normalized to concrete files, and the same
+enabled paths, roots, and source metadata are supplied to the host runtime and the per-session
+worker. There is no Background Tasks-specific entrypoint resolver or loading exception.
 
 ## Where the bridge lives (`lib/rpc-manager.ts`)
 
-`lib/background-tasks/extension.ts` resolves the entrypoint as above and hands it to the session
+`lib/sandbox/plugin-worker-plan.ts` resolves the entrypoint as above and hands it to the session
 as `additionalExtensionPaths`, together with an `extensionsOverride` that keeps **one**
 activation. In normal sessions, Pi Desk uses a session-scoped adapter and captures the
 extension's tool definitions into the session-owned API registry; the model invokes those APIs
@@ -625,7 +605,6 @@ worker's conversation gets is the coordinator's notice (`lib/supervisor-notice.t
 | `lib/background-tasks/protocol.test.mjs` | channels, schemas, frames, task views, the documented result shapes, the error-code set |
 | `lib/background-tasks/host-client.test.mjs` | lease and sequence rules, **the lease a change listener takes at once and the `subscribe` counts it hands to `onCounts`**, the single retry, timeouts, change de-duplication, the closed activation, dispose, bounds |
 | `lib/background-tasks/integration.test.mjs` | the real extension on a real session: capabilities, an empty registry, a task the conversation started, the live feed, logs, stop, seen, `NOT_FOUND`, shutdown, no-extension; and the notification end to end — three tasks and their wake-up turns, one notice per channel, its span the whole job, silence at the settlement. Skips when no copy is installed |
-| `lib/background-tasks/extension.test.mjs` | which copy loads (the user's plugin under the agent dir, the copy the checkout ships), the manifest resource rule, source matching, the per-cwd cache, the switches, the dedupe, the loader options |
 | `lib/background-tasks/bridges.test.mjs` | the per-session registry: keying, project grouping, replacement, release, listeners, a late lease answer that cannot roll back the running mark (the test **awaits the lease answer** — the microtask that made the old check vacuous), a fresh registry read answering the live count and repairing the index, a first lease refused and retried until the extension answers |
 | `lib/background-tasks/service.test.mjs` | the per-conversation registry, partial failures, the owner answer, the frozen `stop_all` (including `allRunning`), the ranked `mark_seen`, the log window, the unavailable states |
 | `lib/background-tasks/running-index.test.mjs` | what the index keeps and drops, the edges it pushes, a released conversation's mark, an unacknowledged failure that stays |

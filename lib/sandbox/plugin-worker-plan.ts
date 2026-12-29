@@ -1,6 +1,5 @@
 import { DefaultPackageManager, type SettingsManager } from "@earendil-works/pi-coding-agent";
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { createRequire } from "node:module";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -26,27 +25,21 @@ function defaultAppRoot(): string {
   return existsSync(join(moduleRoot, "package.json")) ? moduleRoot : process.cwd();
 }
 
-function dependencyPackageJson(require: NodeRequire, appRoot: string, name: string, spec: string): string | undefined {
+function dependencyPackageJson(appRoot: string, name: string, spec: string): string | undefined {
   if (spec.startsWith("file:")) {
     return join(resolve(appRoot, spec.slice(5)), "package.json");
   }
-  try {
-    return require.resolve(`${name}/package.json`);
-  } catch {
-    try {
-      let directory = dirname(require.resolve(name));
-      while (true) {
-        const candidate = join(directory, "package.json");
-        if (existsSync(candidate)) return candidate;
-        const parent = dirname(directory);
-        if (parent === directory) break;
-        directory = parent;
-      }
-    } catch {
-      // Try the conventional location below.
-    }
-    return join(appRoot, "node_modules", name, "package.json");
+  // Resolve like Node's node_modules lookup without createRequire, which also
+  // avoids bundler-specific parser exceptions in the discovery module.
+  let directory = appRoot;
+  while (true) {
+    const candidate = join(directory, "node_modules", name, "package.json");
+    if (existsSync(candidate)) return candidate;
+    const parent = dirname(directory);
+    if (parent === directory) break;
+    directory = parent;
   }
+  return join(appRoot, "node_modules", name, "package.json");
 }
 
 /** Feed app-bundled Pi packages into the SDK's ordinary package resolver. */
@@ -59,14 +52,13 @@ function bundledPackageDiscovery(appRoot: string): { roots: string[]; entryPaths
   } catch {
     return { roots: [], entryPaths: [], packageRoots: [] };
   }
-  const require = createRequire(appManifestPath);
   const dependencies = { ...objectOf(appManifest.dependencies), ...objectOf(appManifest.optionalDependencies) };
   const roots = new Set<string>();
   const packageRoots = new Set<string>();
   const entryPaths = new Set<string>();
   for (const [name, spec] of Object.entries(dependencies)) {
     if (typeof spec !== "string") continue;
-    const packageJsonPath = dependencyPackageJson(require, appRoot, name, spec);
+    const packageJsonPath = dependencyPackageJson(appRoot, name, spec);
     if (!packageJsonPath || !existsSync(packageJsonPath)) continue;
     let packageManifest: JsonObject;
     try {

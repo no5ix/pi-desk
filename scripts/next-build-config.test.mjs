@@ -107,12 +107,9 @@ test("an install tree that ci:safe leaves in the checkout is not part of the bui
 });
 
 test("the runtime-resolved modules silence webpack's warning for themselves only", () => {
-  // `lib/background-tasks/extension.ts` calls `createRequire(join(process.cwd(), "package.json"))`
-  // to find the copy of `pi-background-tasks` this checkout ships. webpack cannot evaluate
-  // that argument ("module.createRequire failed parsing argument"), and the app's cwd
-  // resolution is the behaviour: a linked worktree's bundle location has no copy.
-  assert.match(nextConfig, /test: \/\[\\\\\/\]lib\[\\\\\/\]background-tasks\[\\\\\/\]extension\\\.ts\$\//);
-  assert.equal(nextConfig.match(/parser: \{ createRequire: false \}/g)?.length, 1);
+  // Plugin discovery no longer needs a plugin-specific createRequire parser rule.
+  assert.doesNotMatch(nextConfig, /background-tasks.*extension/);
+  assert.equal(nextConfig.match(/parser: \{ createRequire: false \}/g)?.length ?? 0, 0);
 
   // `app/api/sessions/[id]/export/route.ts` imports pi's exporter from a `pathToFileURL()`
   // of the installed pi package, so "the request of a dependency is an expression" is true

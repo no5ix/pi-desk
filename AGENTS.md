@@ -337,7 +337,6 @@ lib/
   file-paths.ts        client/server path encoding helpers
   background-tasks/protocol.ts  the host contract: channels, schemas, frames, parsers, error codes
   background-tasks/host-client.ts  the session's host client: lease, sequence, retry, de-duped changes
-  background-tasks/extension.ts  the installed entrypoint, the dev switches, the one-activation dedupe
   background-tasks/bridges.ts  one host client per live conversation, keyed by session, grouped by cwd
   background-tasks/service.ts  the conversation's snapshot, the frozen stop_all, the log window
   background-tasks/running-index.ts  the extension's running counts per conversation, for the controls that are not the card

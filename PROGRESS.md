@@ -1,6 +1,6 @@
 # PROGRESS — plugin dual-instance architecture (wt/plugin-both-side)
 
-Base `b56c90b90`. Generic bundled discovery, worker/host registration normalization, independent loading, and removal of manual Background Tasks path wiring are implemented and pushed through `6878b637eaba17244e24329c2e293b6f50c963e3`. Focused discovery, dual-instance, rpc-manager, subagent unit/provider, Background Tasks, and Seatbelt proof checks pass; `tsc --noEmit` passes. Subagent worktree integration remains blocked by the environment's Git policy. The old dynamic plugin-worker proxy still has 71 pre-existing `no-explicit-any` lint findings; no lint suppression was added. Actual plugin invocation inside a launched Seatbelt executor was not exercised.
+Base `b56c90b90`. Generic bundled discovery, worker/host registration normalization, independent loading, and removal of manual Background Tasks path wiring are implemented. The obsolete resolver and its createRequire/webpack special case have also been removed, with integration coverage moved to the generic plan. Focused discovery, dual-instance, rpc-manager, subagent unit/provider, Background Tasks, and webpack assertion checks pass; `tsc --noEmit` passes. Real Seatbelt invocation remains blocked by the missing trusted launcher token and nested-sandbox environment; subagent worktree integration also remains Git-policy blocked. The old dynamic plugin-worker proxy still has 71 pre-existing `no-explicit-any` lint findings; no lint suppression was added.
 
 ---
 
