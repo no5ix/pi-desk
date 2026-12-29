@@ -92,8 +92,8 @@ test("a normal send clears its composer and parked draft before the async send s
     assert.equal(getDraft(composerKey)?.value, "next prompt");
     assert.equal(getDraft(parkedKey)?.value, "next prompt");
   } finally {
-    releaseMirror();
     clearSentDraft(composerKey);
+    releaseMirror();
   }
 });
 test("renders the upstream model error", () => {
