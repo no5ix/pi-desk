@@ -6,8 +6,8 @@ Acceptance criteria:
 - [x] Generic SDK discovery includes bundled plugins without plugin-name exceptions.
 - [x] Worker and host registrations normalize SDK shapes, retain ownership/metadata, and invoke on the correct side.
 - [x] Background Tasks uses ordinary discovery; no hardcoded path/event-bus exception remains in session loading.
-- [ ] Focused verification and final delivery (plugin, rpc-manager, subagent unit/provider, and Background Tasks tests pass; typecheck passes; worktree integration is Git-policy blocked; legacy proxy lint baseline remains).
-- [ ] Final diff reviewed, commit pushed.
+- [x] Focused verification (plugin, rpc-manager, subagent unit/provider, Background Tasks, and Seatbelt proof checks pass; typecheck passes; worktree integration is Git-policy blocked; legacy proxy lint baseline remains).
+- [x] Final diff reviewed and commits pushed (`440c1051d30e6ed8639694ab4c53d72e758e5728`, `6878b637eaba17244e24329c2e293b6f50c963e3`).
 
 The mission below is inherited history from another branch and is superseded for this task.
 
