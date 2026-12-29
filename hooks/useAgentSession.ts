@@ -4018,9 +4018,12 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
             });
             upsertScheduledTask(updated.task);
           } catch (error) {
-            // The task may have been deleted or edited while this best-effort metadata read
-            // was in flight. The prompt is already scheduled; never turn that into a send error.
-            console.warn("Could not reconcile the Send Later tool preset:", error);
+            // The task may have been deleted while this best-effort metadata read was in flight.
+            // A 404 is the expected result of that race, not an application failure worth logging.
+            // The prompt is already scheduled; never turn reconciliation into a send error.
+            if (!(error instanceof ScheduledApiError && error.status === 404)) {
+              console.warn("Could not reconcile the Send Later tool preset:", error);
+            }
           }
         })();
       }
