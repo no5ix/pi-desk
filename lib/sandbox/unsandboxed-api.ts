@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { withTrustedSessionSpawnScope } from "./session-spawn-context.ts";
+import { getTrustedSessionSpawnExecutionMode, getTrustedSessionSpawnSessionId, withTrustedSessionSpawnScope } from "./session-spawn-context.ts";
 import { realpathSync } from "node:fs";
 import { resolve as resolvePath } from "node:path";
 import { logicalPluginExtensionIdentity } from "./plugin-identity.ts";
@@ -237,19 +237,20 @@ export function createUnsandboxedApiRegistry(
         onUpdate as Parameters<ToolDefinition["execute"]>[3],
         ctx,
       );
-      // Public host-owned tools execute in the unsandboxed runtime. Bind their
-      // asynchronous work to the real invoking session so any host-side child
-      // spawn is routed through that session's executor, never the runtime's
-      // unrestricted process context. Contexts used by non-session embedders
-      // retain their existing behavior; strict runtime launches fail closed if
-      // they attempt a spawn without a trusted session identity.
+      // A direct public tool call starts a sandboxed scope. If this dispatch is
+      // nested inside an already-authorized run_unsandboxed call for the same
+      // session, preserve that parent mode instead of accidentally downgrading
+      // the nested operation back into the session executor.
       const sessionManager = (ctx as ExtensionToolContext & {
         sessionManager?: { getSessionId?: () => string };
       }).sessionManager;
       const sessionId = sessionManager?.getSessionId?.();
-      return typeof sessionId === "string" && sessionId.length > 0
-        ? withTrustedSessionSpawnScope(sessionId, execute)
-        : execute();
+      if (typeof sessionId !== "string" || sessionId.length === 0) return execute();
+      const inheritedMode = getTrustedSessionSpawnSessionId() === sessionId
+        ? getTrustedSessionSpawnExecutionMode()
+        : null;
+      const executionMode = inheritedMode === "unsandboxed" ? "unsandboxed" : "sandboxed";
+      return withTrustedSessionSpawnScope(sessionId, execute, executionMode);
     },
     getBridgeToken() {
       return activeBridgeToken;
