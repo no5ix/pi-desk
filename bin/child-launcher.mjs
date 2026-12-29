@@ -519,7 +519,7 @@ async function launchSessionGitCommand(socket, message, connection, session) {
         const rawStatus = error.code ?? error.status ?? error.exitCode;
         const status = typeof rawStatus === "number"
           ? rawStatus
-          : typeof rawStatus === "string" && /^\\d+$/.test(rawStatus)
+          : typeof rawStatus === "string" && /^[0-9]+$/.test(rawStatus)
             ? Number(rawStatus)
             : null;
         reject(Object.assign(new Error(String(error.message || error)), { status }));
