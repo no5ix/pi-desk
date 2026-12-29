@@ -4,7 +4,6 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { BackgroundTaskRegistry } from '../../dist/src/core/registry.js';
-
 import {
   BG_REQUEST_CHANNEL,
   BG_RESPONSE_CHANNEL,
@@ -99,7 +98,6 @@ test('ordinary background tasks pass the unwrapped command to the generic spawn 
   }
 });
 
-
 test('EventBus background-task service preserves the trusted invocation scope into registry spawning', async () => {
   const runtimeRoot = await mkdtemp(join(tmpdir(), 'pi-bg-eventbus-scope-'));
   const workspace = await mkdtemp(join(tmpdir(), 'pi-bg-eventbus-workspace-'));
@@ -112,7 +110,9 @@ test('EventBus background-task service preserves the trusted invocation scope in
         listeners.set(channel, channelListeners);
       }
       channelListeners.add(listener);
-      return () => channelListeners?.delete(listener);
+      return () => {
+        channelListeners?.delete(listener);
+      };
     },
     emit(channel: string, data: unknown) {
       for (const listener of listeners.get(channel) ?? []) listener(data);
@@ -142,8 +142,12 @@ test('EventBus background-task service preserves the trusted invocation scope in
 
   try {
     const responsePromise = new Promise<Record<string, unknown>>((resolve, reject) => {
-      const timeout = setTimeout(() => reject(new Error('timed out waiting for EventBus response')), 5000);
-      const unsubscribe = events.on(BG_RESPONSE_CHANNEL, (data) => {
+      const timeout = setTimeout(
+        () => reject(new Error('timed out waiting for EventBus response')),
+        5000,
+      );
+      let unsubscribe = (): void => {};
+      unsubscribe = events.on(BG_RESPONSE_CHANNEL, (data) => {
         const response = data as Record<string, unknown>;
         clearTimeout(timeout);
         unsubscribe();
@@ -167,11 +171,19 @@ test('EventBus background-task service preserves the trusted invocation scope in
     });
 
     const response = await responsePromise;
-    assert.equal(response.ok, false, 'the deliberate spawn stop is returned as an error response');
+    assert.equal(
+      response.ok,
+      false,
+      'the deliberate spawn stop is returned as an error response',
+    );
     assert.match(String(response.error), /stop after observing EventBus registry spawn context/);
     assert.equal(observedTrustedSessionId, 'eventbus-session');
     assert.equal(observedRegistrySessionId, 'eventbus-session');
-    assert.equal(getTrustedSessionSpawnSessionId(), null, 'the caller scope is restored after EventBus handling');
+    assert.equal(
+      getTrustedSessionSpawnSessionId(),
+      null,
+      'the caller scope is restored after EventBus handling',
+    );
   } finally {
     service.close();
     await rm(runtimeRoot, { recursive: true, force: true });
