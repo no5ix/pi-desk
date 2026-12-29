@@ -1592,7 +1592,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // The body of a session read is the big part of the switch (a full-suite session's window
       // is the largest page the chat ships); headers-then-silence on a starved HTTP/1.1 pool
       // used to leave "Loading session…" pending forever, because `res.json()` had no deadline.
-      const d = await readJsonWithDeadline<SessionData>(res, PANEL_READ_TIMEOUT_MS);
+      let d = await readJsonWithDeadline<SessionData>(res, PANEL_READ_TIMEOUT_MS);
       // The reader moved the leaf ("Edit from here"): this read carries the new leaf's window,
       // and a background read that merely **started** after the navigate (the settle burst at a
       // run's end, the `connected` resnapshot, the queue-drain re-read) took a newer ticket and
@@ -1620,12 +1620,18 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // a shared trunk: when its first row is inside the loaded window, only the prefix before
       // that row is retained and the abandoned tail is replaced.
       const nextBranchToken = d.context.branchToken ?? d.leafId ?? "empty";
-      // Session promotion starts the opening read before the prompt RPC has necessarily
-      // persisted its first row. Keep the submitted bubble even if that read wins the race
-      // against React's render of the optimistic append.
+      // A session read can race both React's optimistic render and persistence of the
+      // submitted prompt. A non-empty snapshot is not proof that it contains this prompt:
+      // the server may already have written an assistant/tool row while the user row is
+      // still absent. Keep the live window until the prompt appears in a server snapshot.
       const pendingPrompt = optimisticPendingMessageRef.current;
+      const pendingPromptMissingFromRead = Boolean(
+        pendingPrompt
+        && !d.context.messages.some((message) => message.role === "user"
+          && userMessageKey(message) === userMessageKey(pendingPrompt)),
+      );
       if (
-        d.context.messages.length === 0
+        pendingPromptMissingFromRead
         && pendingPrompt
         && !messagesRef.current.some((message) => message.role === "user"
           && userMessageKey(message) === userMessageKey(pendingPrompt))
@@ -1633,6 +1639,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         const keptMessages = [...messagesRef.current, pendingPrompt];
         messagesRef.current = keptMessages;
         dispatchHistoryRows({ type: "messages", update: keptMessages });
+      } else if (pendingPrompt && !pendingPromptMissingFromRead) {
+        // The prompt is now durable in the session transcript. The delivered-message
+        // key remains until its SSE frame can replace the optimistic row in place.
+        optimisticPendingMessageRef.current = null;
       }
       const readLaggedBehindLiveAppend = !options?.rebranch && isLaggingLiveBranchRead({
         requestBranchToken: branchTokenAtLoadStart,
@@ -1699,7 +1709,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // snapshot's tail — which is how a steer "disappears until I reload". A read that is
       // behind the live tail keeps the live rows (its leaf/stats/plan meta still apply).
       const keepLiveTail = !options?.rebranch && !branchChanged && (
-        readLaggedBehindLiveAppend
+        pendingPromptMissingFromRead
+        || readLaggedBehindLiveAppend
         || liveTailAheadOfRead(
           pendingEntryIdsRef.current.length > 0
             ? [...entryIdsRef.current, ...pendingEntryIdsRef.current]
@@ -3237,7 +3248,11 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           if (sessionLoadSequenceRef.current.current() === invalidatedReadTicketRef.current) {
             invalidateSessionReads(sid);
           }
-          void loadSession(sid);
+          void loadSession(sid).finally(() => {
+            if (promptRunIdRef.current !== promptRunId) return;
+            optimisticUserMessageKeyRef.current = null;
+            optimisticPendingMessageRef.current = null;
+          });
           scheduleEventStreamClose(sid);
         }
         if (wasRunning) onAgentEnd?.(endRunTiming(event.aborted === true));
@@ -3250,13 +3265,17 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           rpcPromptPendingRef.current = false;
           setRunStall(null);
           setServerToolCallIds(NO_TOOL_CALL_IDS);
-          optimisticUserMessageKeyRef.current = null;
-          optimisticPendingMessageRef.current = null;
           const firstNotification = notifyPromptStage(runId, event.aborted === true);
           if (!promptWasPending && !firstNotification) break;
 
           const sid = sessionIdRef.current;
-          if (sid) void loadSession(sid);
+          if (sid) {
+            void loadSession(sid).finally(() => {
+              if (promptRunIdRef.current !== runId || sdkAgentActiveRef.current) return;
+              optimisticUserMessageKeyRef.current = null;
+              optimisticPendingMessageRef.current = null;
+            });
+          }
           // An extension-injected agent may already have started before the
           // command's prompt_done. Keep that active stage visible and let its
           // agent_settled event perform the next completion transition.
@@ -3374,6 +3393,12 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           // optimistic bubble; later same-text queue deliveries must render.
           const delivered = withMarker(normalizeToolCalls(completed));
           const deliveredKey = userMessageKey(delivered);
+          if (
+            optimisticPendingMessageRef.current
+            && userMessageKey(optimisticPendingMessageRef.current) === deliveredKey
+          ) {
+            optimisticPendingMessageRef.current = null;
+          }
           const optimisticKey = optimisticUserMessageKeyRef.current;
           optimisticUserMessageKeyRef.current = null;
           const lastRendered = messagesRef.current[messagesRef.current.length - 1];
