@@ -20,7 +20,7 @@
 import { spawn, execFile } from "node:child_process";
 import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { consumeSentinelAuthorizationNonce, verifySentinelAuthorization, SENTINEL_ENV_KEY_GRAMMAR, SENTINEL_ENV_MAX_VALUE_LENGTH } from "../lib/sandbox/sentinel-authorization.mjs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -177,7 +177,14 @@ async function launchSessionExecutor(socket, message, connection) {
   // rotate its executor while the previous child is still exiting; reusing a
   // session-id-only socket path lets the old generation unlink the new generation's endpoint.
   const generation = randomBytes(8).toString("hex");
-  const execSocket = path.join(canonicalScratchRoot, "sock", "sess-" + sessionId + "-" + generation + ".sock");
+  // Keep the AF_UNIX endpoint below the platform socket-path limit even when the
+  // session ID or scratch root is long. The full ID remains in the authenticated
+  // protocol frame; this short digest is only a filesystem endpoint name.
+  const socketSessionKey = createHash("sha256").update(sessionId).digest("hex").slice(0, 16);
+  const execSocket = path.join(canonicalScratchRoot, "sock", "s-" + socketSessionKey + "-" + generation + ".sock");
+  if (Buffer.byteLength(execSocket) >= 104) {
+    throw new Error("session executor socket path exceeds the macOS Unix-domain socket limit");
+  }
   const gitExecutablePath = await resolveGitExecutablePath();
   const gitBinaryPaths = await resolveGitBinaryPaths(gitExecutablePath);
   const profilePath = path.join(canonicalChildProfileDir, "session-" + sessionId + "-" + generation + ".sb");
