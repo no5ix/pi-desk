@@ -934,7 +934,7 @@ export function createPluginWorkerProxyExtension(options: {
       if (!command || typeof command.name !== "string" || registeredWorkerCommandNames.has(command.name)) return;
       const isHostOwned = () => hostRoutingEnabled
         && typeof command.sourceInfo?.path === "string" && options.hostOwnedPaths?.has(command.sourceInfo.path);
-      if (hostOwned && !options.invokeHostCommand) return;
+      if (isHostOwned() && !options.invokeHostCommand) return;
       noteParentCommands();
       if (workerCommandNames.has(command.name)) {
         throw new Error(`sandboxed plugin command "/${command.name}" conflicts with a command already registered in the parent session`);
@@ -962,7 +962,7 @@ export function createPluginWorkerProxyExtension(options: {
       if (!shortcut || typeof shortcut.key !== "string" || workerShortcutKeys.has(shortcut.key)) return;
       const isHostOwned = () => hostRoutingEnabled
         && typeof shortcut.sourceInfo?.path === "string" && options.hostOwnedPaths?.has(shortcut.sourceInfo.path);
-      if (hostOwned && !options.invokeHostShortcut) return;
+      if (isHostOwned() && !options.invokeHostShortcut) return;
       workerShortcutKeys.add(shortcut.key);
       pi.registerShortcut(shortcut.key as Parameters<ExtensionAPI["registerShortcut"]>[0], {
         description: shortcut.description ?? "",
