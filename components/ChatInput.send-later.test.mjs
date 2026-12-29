@@ -42,7 +42,7 @@ function chatInputCallback(name, context) {
 
 const MINUTE = 60_000;
 
-function composer({ at, armed = true, value = "the prompt", streaming = false } = {}) {
+function composer({ at, armed = true, value = "the prompt", streaming = false, onSendLater } = {}) {
   const calls = { builtin: [], sends: [], later: [], clears: [], notices: [] };
   const context = {
     value,
@@ -59,8 +59,11 @@ function composer({ at, armed = true, value = "the prompt", streaming = false } 
     isStreaming: streaming,
     runBuiltinCommand: async (prompt) => { calls.builtin.push(prompt); return true; },
     onSend: (text) => calls.sends.push(text),
-    onSendLater: (text, images, at) => calls.later.push([text, at]),
-    async submitResolvedMessage(text, images, submit) { calls.sends.push(text); submit(text, images); },
+    onSendLater: onSendLater ?? ((text, images, at) => { calls.later.push([text, at]); }),
+    async submitResolvedMessage(text, images, submit) {
+      calls.sends.push(text);
+      return await submit(text, images);
+    },
   };
   return { calls, send: chatInputCallback("handleSend", context) };
 }
@@ -84,6 +87,28 @@ test("a future Send Later moment creates the task once and drops the moment", as
   assert.equal(new Date(f.calls.later[0][1]).getTime(), armed, "the wire carries the moment the reader armed");
   assert.deepEqual(f.calls.clears, [null], "one-shot: an accepted schedule clears the pill, so one pill never schedules two runs");
   assert.deepEqual(f.calls.notices, [], "a moment that is good says nothing");
+});
+
+test("the draft and Send Later moment stay until the async scheduler accepts the prompt", async () => {
+  const armed = Date.now() + 10 * MINUTE;
+  let accept;
+  const f = composer({
+    at: armed,
+    onSendLater: () => new Promise((resolve) => { accept = resolve; }),
+  });
+  const sending = f.send();
+  await Promise.resolve();
+  assert.deepEqual(f.calls.clears, [], "the moment must remain armed while task creation is pending");
+  accept(true);
+  await sending;
+  assert.deepEqual(f.calls.clears, [null], "the moment clears only after scheduler acceptance");
+});
+
+test("a rejected async Send Later keeps the scheduled moment armed", async () => {
+  const armed = Date.now() + 10 * MINUTE;
+  const f = composer({ at: armed, onSendLater: async () => false });
+  await f.send();
+  assert.deepEqual(f.calls.clears, [], "a refused schedule must not clear its moment");
 });
 
 test("an armed Send Later schedules while a run is live, instead of queueing into it", async () => {
