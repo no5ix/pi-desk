@@ -3,6 +3,7 @@ import Type from "typebox";
 import type { AutocompleteItem, AutocompleteProvider, AutocompleteSuggestions } from "@earendil-works/pi-tui";
 import type { ExtensionWorkerToolInfo } from "./plugin-worker-types";
 import { createPluginWorkerEventBus, type PluginWorkerEventBus } from "./plugin-event-bus.ts";
+import { createCustomUiRefreshCoordinator } from "./custom-ui-refresh.ts";
 
 type HostRequestContext = SessionContextLike & {
   signal?: AbortSignal;
@@ -581,21 +582,24 @@ export function createPluginWorkerProxyExtension(options: {
         let lines: string[] = [];
         let disposed = false;
         let finished = false;
-        let refreshScheduled = false;
         let hasRefreshed = false;
         let width = 80;
-        const refresh = () => {
-          if (disposed || refreshScheduled) return;
-          refreshScheduled = true;
-          hasRefreshed = true;
-          void callWorker("render", { width }).then((value: unknown) => {
-            if (disposed) return;
+        const refreshCoordinator = createCustomUiRefreshCoordinator({
+          isDisposed: () => disposed,
+          render: () => callWorker("render", { width }),
+          onRender: (value: unknown) => {
             const linesValue = value && typeof value === "object" ? (value as { lines?: unknown }).lines : undefined;
             if (Array.isArray(linesValue)) lines = linesValue.map(String);
             tui.requestRender();
-          }).catch((error) => {
+          },
+          onError: (error) => {
             if (!disposed) console.error("sandboxed plugin custom UI render failed:", error);
-          }).finally(() => { refreshScheduled = false; });
+          },
+        });
+        const refresh = () => {
+          if (disposed) return;
+          hasRefreshed = true;
+          refreshCoordinator.request();
         };
         const component = {
           render: (nextWidth: number) => {
@@ -614,6 +618,7 @@ export function createPluginWorkerProxyExtension(options: {
           dispose: () => {
             if (disposed) return;
             disposed = true;
+            refreshCoordinator.cancel();
             customUiStates.delete(uiId);
             if (!finished) void callWorker("dispose").catch((error) => console.error("sandboxed plugin custom UI dispose failed:", error));
           },
