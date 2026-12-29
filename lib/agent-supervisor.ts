@@ -2608,6 +2608,12 @@ function runSupervisorEvaluator(
   env: SupervisorEnv,
 ): void {
   if (!env.enabled() || !supervisorOn(entry.host)) return;
+  if (trigger.kind === "stalled"
+    && (!entry.host.isRunning()
+      || (trigger.runEnds !== undefined && trigger.runEnds !== (entry.runEnds ?? 0)))) {
+    env.log(`[supervisor] ${shortSession(entry.host.sessionId)}: discarded a stale stalled escalation before opening its evaluator.`);
+    return;
+  }
   if (entry.pendingContinuation?.reason === "the evaluator's instruction" && !entry.evaluatorRunning) {
     entry.pendingEvaluations ??= [];
     const duplicate = entry.pendingEvaluations.some((pending) => pending.kind === trigger.kind
