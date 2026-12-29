@@ -975,7 +975,7 @@ export default async function backgroundTasksExtension(
       'Start a named long-running shell command; default terminal notification wakes a follow-up turn, so yield instead of polling',
     promptGuidelines: [
       'Use bg_run instead of bash for commands expected to run for a long time, such as test suites, dev servers, watchers, or builds.',
-      'Background task children always run under the invoking session’s Seatbelt profile. Sentinel-approved host execution is a separate, signed execution path for the exact reviewed command; never use bg_run or another tool to retry or bypass a Sentinel denial.',
+      'When per-session strict sandboxing is enabled, background task children always run under the invoking session’s Seatbelt profile. Sentinel-approved host execution is a separate, signed execution path for the exact reviewed command; never use bg_run or another tool to retry or bypass a Sentinel denial.',
       'Always set isAgent: true only when the background task launches an LLM/agent process; set isAgent: false for scripts, tests, dev servers, sleeps, and ordinary shell commands.',
       'When using bg_run, always set name to a concise 2-6 word human-readable label for the footer task dock; do not use the raw command as the name unless it is already short and meaningful.',
       'bg_run returns immediately. With notifyOnCompletion:true and triggerOnCompletion:true (both defaults), completed, failed, or killed terminal state is delivered as <background-task-notification> and automatically starts a follow-up agent turn.',
