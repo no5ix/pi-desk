@@ -3319,6 +3319,14 @@ export class BackgroundTaskRegistry {
             waiter();
         this.onChange();
         this.publishTerminal(task);
+        // Do not await the response gate here. EventBus run requests await task
+        // startup/finalization before they can emit their response and release this
+        // gate; awaiting it from finalizeTask creates a circular wait on spawn errors.
+        // Terminal publication is already independently queued by publishTerminal().
+        void this.deliverCompletionAfterTerminalGate(task);
+        this.pruneOldTasks();
+    }
+    async deliverCompletionAfterTerminalGate(task) {
         const deliveryGate = await this.waitForTerminalPublicationGate(task);
         if (deliveryGate.kind === 'rejected') {
             this.logger.error(`[background-tasks] completion delivery gate failed for ${task.id}: ${this.terminalPublicationError(deliveryGate.error)}`);
@@ -3333,13 +3341,16 @@ export class BackgroundTaskRegistry {
                 this.logger.error(`[background-tasks] notification failed for ${task.id}:`, notificationError);
             }
         }
-        try {
-            await this.writeMetadata(task);
+        // Persist only an actual notification-state change. Tasks with
+        // notifyOnCompletion:false need no post-response filesystem write.
+        if (task.notified) {
+            try {
+                await this.writeMetadata(task);
+            }
+            catch (metadataError) {
+                this.logger.error(`[background-tasks] failed to update notification metadata for ${task.id}:`, metadataError);
+            }
         }
-        catch (metadataError) {
-            this.logger.error(`[background-tasks] failed to update notification metadata for ${task.id}:`, metadataError);
-        }
-        this.pruneOldTasks();
     }
     pruneOldTasks() {
         if (this.tasks.size <= this.maxRecentTasks)
