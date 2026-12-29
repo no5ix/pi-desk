@@ -562,10 +562,10 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
         label: "Run in host",
         defaultActive: false,
         description: [
-          "Invoke registered APIs in this Pi session's parent runtime. Each API retains its own execution boundary and may delegate to the owning session executor.",
+          "Invoke registered APIs in this Pi session's parent runtime with the host runtime's normal permissions. Direct invocation of the same tools remains session-sandboxed.",
           "Use discover=true first to inspect available API names, descriptions, input schemas, and usage guidance.",
           "Use calls to invoke one or more APIs by their exact registered names. APIs may include gateway-only tools such as bg_run; do not call those names as standalone tools.",
-          "This is an explicit execution-boundary crossing. It does not invoke session-worker proxies, ordinary sandboxed tools, arbitrary JavaScript, imports, or unregistered functions.",
+          "This is an explicit execution-boundary crossing: tools called here, including background-task tools, run outside the session Seatbelt sandbox. It does not invoke session-worker proxies, arbitrary JavaScript, imports, or unregistered functions.",
           "For host shell and file operations, use the registered bash, write, and edit APIs here; ordinary bash/write/edit remain session-sandboxed.",
         ].join(" "),
         parameters: Type.Object({
