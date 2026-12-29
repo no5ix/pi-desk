@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { realpathSync } from "node:fs";
 import { resolve as resolvePath } from "node:path";
 import { logicalPluginExtensionIdentity } from "./plugin-identity.ts";
 import { Type, type TSchema } from "typebox";
