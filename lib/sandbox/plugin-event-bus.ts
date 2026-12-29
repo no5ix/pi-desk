@@ -36,7 +36,14 @@ export function createPluginWorkerEventBus(options: PluginWorkerEventBusOptions)
       // logical event bus. Forwarding to the worker must not short-circuit the
       // host EventBus: both sides need to observe a single emission.
       if (options.hasWorkerSubscriber(channel)) {
-        void options.emitToWorker(channel, payload).catch(reportError);
+        // A broken worker bridge must not prevent the host's own subscribers
+        // from observing the event. Handle both synchronous throws and rejected
+        // promises from adapters/embedders.
+        try {
+          void Promise.resolve(options.emitToWorker(channel, payload)).catch(reportError);
+        } catch (error) {
+          reportError(error);
+        }
       }
       options.raw.emit(channel, payload);
     },
