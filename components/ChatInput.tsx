@@ -105,7 +105,7 @@ interface Props {
    * A running, completed, existing or not-yet-created session all take it: the moment is
    * what is scheduled, not the conversation's state.
    */
-  onSendLater?: (message: string, images: AttachedImage[] | undefined, at: string) => void | Promise<void>;
+  onSendLater?: (message: string, images: AttachedImage[] | undefined, at: string) => void | boolean | Promise<void | boolean>;
   /** Files picked with "+": images and other files. Without it the picker takes images only.
    *  The second argument is this composer's own `placement`: the conversation has two cards with
    *  two drafts (the dock's and the one a prompt's row opens with "Edit from here"), and files
