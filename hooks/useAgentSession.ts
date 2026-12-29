@@ -3853,9 +3853,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     images?: AttachedImage[],
     at?: string,
     source: "dock" | "edit" = "dock",
-  ) => {
+  ): Promise<boolean> => {
     const trimmed = message.trim();
-    if (!trimmed && !images?.length) return;
+    if (!trimmed && !images?.length) return false;
     const sendDraftKey = source === "edit" ? editDraftKey : composerDraftKey;
     const atMs = at ? new Date(at).getTime() : Number.NaN;
     const cwdForTask = session?.cwd ?? newSessionCwd;
@@ -3866,7 +3866,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // The moment comes back with the words: a scheduled prompt returned without its pill is a
       // prompt whose Send fires at once, the opposite of what the reader wrote it for.
       restoreSubmission(message, images, sendDraftKey, atMs);
-      return;
+      return false;
     }
     if (!sendLaterTimeIsValid(atMs)) {
       addNotice({ type: "error", message: t("chat.sendLaterPast") });
@@ -3887,7 +3887,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         // Nothing moves and nothing is created; the words stay in the row's box.
         addNotice({ type: "error", message: t("chat.sendLaterEditBusy") });
         restoreSubmission(message, images, sendDraftKey, atMs);
-        return;
+        return false;
       }
       const entryId = editTarget;
       movedLeafFrom = activeLeafIdRef.current;
@@ -3965,6 +3965,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       if (!session && isNew && targetSessionId) promoteNewSession(0, createdTask?.task?.name ?? message);
       // No success toast: the conversation shows the waiting card the instant the task exists,
       // so the toast repeated the same news in a plate that covered the composer's own words.
+      return true;
     } catch (error) {
       console.error("Failed to schedule the prompt:", error);
       addNotice({ type: "error", message: errorMessage(error) });
@@ -3976,6 +3977,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         setEdit(editTarget);
       }
       restoreSubmission(message, images, sendDraftKey, atMs);
+      return false;
     }
   }, [addNotice, branchSummarySessionIdRef, composerDraftKey, displayModel, displayThinkingLevel, editDraftKey, editEntryId, ensureNewSession, isNew, loadTools, newSessionCwd, promoteNewSession, restoreSubmission, session, setEdit, t, toolPreset]);
 
