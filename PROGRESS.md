@@ -1,6 +1,6 @@
 # Supervisor recovery progress
 
-Implemented and verified the generic host-owned/worker-owned split. The real Background Tasks host-owned integration covers worker replacement, two-session isolation, session /bg-tasks delegation, and UI rendering/input/close. Focused verification: 263 tests passed, 4 OS-level Seatbelt tests skipped; typecheck and modified-file ESLint passed. The earlier pushed bridge and panel work is preserved.
+Implemented and verified the generic host-owned/worker-owned split. The real Background Tasks host-owned integration covers worker replacement, two-session isolation, session /bg-tasks delegation, and UI rendering/input/close. Focused verification: 264 tests passed, 4 OS-level Seatbelt tests skipped; typecheck and modified-file ESLint passed. The earlier pushed bridge and panel work is preserved.
 
 ---
 

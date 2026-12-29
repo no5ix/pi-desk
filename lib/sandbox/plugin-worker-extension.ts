@@ -266,9 +266,17 @@ async function handleWorkerHostRequest(frame: HostRequestFrame, ctx?: HostReques
   if (frame.method === "host.event") {
     const event = String(args.event ?? "");
     if (event === "__piDeskPluginSubscription") {
-      const payload = args.payload as { channel?: unknown; hostOwned?: unknown; sourcePath?: unknown; removed?: unknown } | undefined;
+      const payload = args.payload as { schema_version?: unknown; channel?: unknown; hostOwned?: unknown; sourcePath?: unknown; removed?: unknown } | undefined;
+      if (payload?.schema_version !== "pi-desk.plugin-subscription.v1"
+        || typeof payload?.hostOwned !== "boolean" || typeof payload?.removed !== "boolean"
+        || typeof payload?.sourcePath !== "string" || !payload.sourcePath.startsWith("/")
+        || payload.sourcePath.includes("\0") || payload.sourcePath.length > 4096) {
+        throw new Error("invalid plugin subscription payload");
+      }
       const channel = String(payload?.channel ?? "");
-      if (!channel || channel.length > 160) throw new Error("invalid plugin subscription channel");
+      if (!channel || channel.length > 160 || !/^[A-Za-z0-9][A-Za-z0-9_.:-]*$/.test(channel)) {
+        throw new Error("invalid plugin subscription channel");
+      }
       workerEventBus?.updateSubscription(
         channel,
         payload?.hostOwned === true,
