@@ -4,6 +4,7 @@ import test from "node:test";
 
 const source = await readFile(new URL("./ChatWindow.tsx", import.meta.url), "utf8");
 const css = await readFile(new URL("../app/native-theme.css", import.meta.url), "utf8");
+const pendingSource = await readFile(new URL("./ComposerSendLater.tsx", import.meta.url), "utf8");
 
 /**
  * A Send Later prompt a running conversation is waiting for stays sticky above the composer.
@@ -70,6 +71,15 @@ test("the send-later dock band is the composer's own centred column", () => {
     "the read-only attachment preview must not become a scroll dead zone");
   assert.ok(!/margin:[^;]*auto/.test(card),
     "the card no longer carries the transcript tail's trailing margin");
+  const bubble = cssRule(css, ".send-later-pending-bubble");
+  assert.match(bubble, /max-height:/, "a long pending prompt must not grow the overlay without bound");
+  assert.match(bubble, /overflow:\s*hidden/, "the collapsed prompt clips instead of creating a giant band");
+  const expanded = cssRule(css, ".send-later-pending-bubble.is-expanded");
+  assert.match(expanded, /pointer-events:\s*auto/, "the expanded prompt can be scrolled directly");
+  assert.match(expanded, /overflow-y:\s*auto/, "the expanded prompt keeps the full text readable");
+  assert.match(expanded, /max-height:/, "even the expanded prompt has a bounded height");
+  assert.match(pendingSource, /aria-expanded={expanded}/, "the long-prompt expand control exposes its state");
+  assert.match(pendingSource, /text.length > 240/, "only prompts that need expansion get the extra control");
 });
 
 function cssRule(haystack, selector) {

@@ -427,6 +427,7 @@ export function SendLaterPendingCard({
   const setBusyAction = (action: "send" | "edit" | "cancel" | "time", running: boolean) =>
     setBusy((prev) => (prev[action] === running ? prev : { ...prev, [action]: running }));
   const [error, setError] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState(false);
   const sendInFlightRef = useRef(false);
   const [runAccepted, setRunAccepted] = useState(task.lastRun?.status === "running");
   const actionsLocked = busy.send || runAccepted || task.lastRun?.status === "running";
@@ -453,6 +454,11 @@ export function SendLaterPendingCard({
   // Files a chat attached travel inside the prompt's own text; show them as the chips the
   // delivered prompt will show, not as the markup that carries them.
   const { text, files } = splitAttachedFiles(task.prompt);
+  const expandable = text.length > 240
+    || files.some((file) => file.text.length > 240)
+    || files.length > 1
+    || (task.images?.length ?? 0) > 1;
+  const bubbleId = `${fieldId}-prompt`;
 
   async function cancel() {
     if (sendInFlightRef.current || mutationLocked) return;
@@ -627,6 +633,21 @@ export function SendLaterPendingCard({
             <span className="composer-send-later-pill-time">{label}</span>
           </span>
         )}
+        {expandable && (
+          <button
+            type="button"
+            className="composer-send-later-action send-later-pending-expand"
+            aria-label={expanded ? t("i18n.collapse") : t("i18n.expand")}
+            aria-expanded={expanded}
+            aria-controls={bubbleId}
+            title={expanded ? t("i18n.collapse") : t("i18n.expand")}
+            onClick={() => setExpanded((value) => !value)}
+          >
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d={expanded ? "m18 15-6-6-6 6" : "m6 9 6 6 6-6"} />
+            </svg>
+          </button>
+        )}
         <SendLaterIconButton
           onClick={() => void sendNow()}
           label={t("chat.sendLaterPendingSendNow")}
@@ -712,7 +733,7 @@ export function SendLaterPendingCard({
           )}
         </div>
       )}
-      <div className="send-later-pending-bubble">
+      <div id={bubbleId} className={`send-later-pending-bubble${expanded ? " is-expanded" : ""}`}>
         {task.images?.length ? (
           <div className="send-later-pending-images">
             {task.images.map((image, index) => (
