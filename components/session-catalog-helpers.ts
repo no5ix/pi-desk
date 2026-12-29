@@ -11,9 +11,22 @@ import type { SessionInfo } from "@/lib/types";
  * title still survive until the next listing carries them.
  */
 export function mergeCatalogRow(current: SessionInfo, refreshed: SessionInfo): SessionInfo {
+  // A newly promoted session can reach the catalogue before its first prompt has
+  // been flushed to disk. That empty scan is older than the optimistic row and must
+  // not replace its title with "(no messages)" or mark it fully hydrated.
+  const staleEmptySnapshot = Boolean(
+    current.transient
+    && current.messageCount > 0
+    && refreshed.messageCount === 0,
+  );
   return {
     ...current,
     ...refreshed,
+    ...(staleEmptySnapshot ? {
+      firstMessage: current.firstMessage,
+      messageCount: current.messageCount,
+      transient: true,
+    } : {}),
     detailsPending: refreshed.detailsPending,
     relation: refreshed.relation,
     branch: refreshed.branch,
