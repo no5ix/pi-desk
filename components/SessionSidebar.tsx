@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useState, useCallback, useRef, useSyncExternalStore, type ReactNode } from "react";
+import { Fragment, memo, useEffect, useMemo, useState, useCallback, useRef, useSyncExternalStore, type ReactNode } from "react";
 import type { SessionInfo, SessionWorkspaceKind } from "@/lib/types";
 import { listSessionFamilies, sideChatTitle, type SessionFamily } from "@/lib/session-family";
 import { filterSessionsByQuery, normalizeSessionQuery } from "@/lib/session-title-search";
@@ -3835,15 +3835,18 @@ function SessionItem({
           {/* Trailing slot: the row's last-activity time at rest, swapped in
               place for the "…" action button on hover (always the button on
               touch devices, which have no hover, and while its menu is open,
-              since the pointer then sits on the portal). Transient runtime
-              rows expose no disk-backed actions and have no reliable time.
+              since the pointer then sits on the portal). A live row not yet
+              flushed to disk (transient) keeps its real time and the same
+              button; its menu leaves out the disk-backed items.
               The time and the button share one grid cell and the time stays
               laid out (hidden) under the button, so the slot is as wide as the
               wider of the two: a long label ("19小时") never spills over the
               title, and the title never reflows on hover. */}
-          {/* A scheduled prompt has no last-activity time and no disk-backed actions, so the
-              transient rule below hides the whole trailing slot: the row answers with the moment
-              it waits for, in the same column and the same measure, counting forward. */}
+          {/* A scheduled prompt has no last-activity time and no disk-backed actions, so it keeps
+              the time-only slot below: the row answers with the moment it waits for, in the same
+              column and the same measure, counting forward. Every other row — a live session not
+              yet on disk (transient) included, whose run is real and whose conversation opens —
+              takes the shared slot: the time at rest, the "…" menu on hover. */}
           {session.sendLater && (
             <div className="session-item-trailing">
               <span
@@ -3855,7 +3858,7 @@ function SessionItem({
             </div>
           )}
 
-          {!session.transient && (
+          {!session.sendLater && (
             <div
               className="session-item-trailing"
             >
@@ -3908,23 +3911,25 @@ function SessionItem({
                 display: "flex", flexDirection: "column", gap: 1,
               }}
             >
-              <button
-                role="menuitem"
-                onClick={() => { setMenuOpen(false); startRename(); }}
-                style={{
-                  display: "flex", alignItems: "center", gap: 8,
-                  width: "100%", height: 30, padding: "0 8px",
-                  background: "transparent", border: 0, borderRadius: "var(--radius-md)",
-                  color: "var(--text)", cursor: "pointer",
-                  fontSize: "var(--fs-body)", textAlign: "left",
-                }}
-              >
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
-                  <path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z" />
-                </svg>
-                {t("sidebar.rename")}
-              </button>
-              {onFork && (
+              {!session.transient && (
+                <button
+                  role="menuitem"
+                  onClick={() => { setMenuOpen(false); startRename(); }}
+                  style={{
+                    display: "flex", alignItems: "center", gap: 8,
+                    width: "100%", height: 30, padding: "0 8px",
+                    background: "transparent", border: 0, borderRadius: "var(--radius-md)",
+                    color: "var(--text)", cursor: "pointer",
+                    fontSize: "var(--fs-body)", textAlign: "left",
+                  }}
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
+                    <path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z" />
+                  </svg>
+                  {t("sidebar.rename")}
+                </button>
+              )}
+              {onFork && !session.transient && (
                 <button
                   role="menuitem"
                   onClick={() => { setMenuOpen(false); onFork(session); }}
@@ -3961,7 +3966,7 @@ function SessionItem({
                   {t(pin.pinned ? "sidebar.unpinChat" : "sidebar.pinChat")}
                 </button>
               )}
-              {onContinueInProject && (
+              {onContinueInProject && !session.transient && (
                 <button
                   role="menuitem"
                   onClick={() => { setMenuOpen(false); onContinueInProject(session); }}
@@ -4017,31 +4022,33 @@ function SessionItem({
                   {t(archive.archived ? "sidebar.unarchiveChat" : "sidebar.archiveChat")}
                 </button>
               )}
-              <button
-                role="menuitem"
-                className="is-danger"
-                title={t("sidebar.deleteWithShiftClick")}
-                onClick={(e) => {
-                  setMenuOpen(false);
-                  if (e.shiftKey) void performDelete();
-                  else beginDeleteConfirmation();
-                }}
-                style={{
-                  display: "flex", alignItems: "center", gap: 8,
-                  width: "100%", height: 30, padding: "0 8px",
-                  background: "transparent", border: 0, borderRadius: "var(--radius-md)",
-                  color: "var(--danger)", cursor: "pointer",
-                  fontSize: "var(--fs-body)", textAlign: "left",
-                }}
-              >
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
-                  <polyline points="3 6 5 6 21 6" />
-                  <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
-                  <path d="M10 11v6M14 11v6" />
-                  <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" />
-                </svg>
-                {t("sidebar.delete")}
-              </button>
+              {!session.transient && (
+                <button
+                  role="menuitem"
+                  className="is-danger"
+                  title={t("sidebar.deleteWithShiftClick")}
+                  onClick={(e) => {
+                    setMenuOpen(false);
+                    if (e.shiftKey) void performDelete();
+                    else beginDeleteConfirmation();
+                  }}
+                  style={{
+                    display: "flex", alignItems: "center", gap: 8,
+                    width: "100%", height: 30, padding: "0 8px",
+                    background: "transparent", border: 0, borderRadius: "var(--radius-md)",
+                    color: "var(--danger)", cursor: "pointer",
+                    fontSize: "var(--fs-body)", textAlign: "left",
+                  }}
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
+                    <polyline points="3 6 5 6 21 6" />
+                    <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+                    <path d="M10 11v6M14 11v6" />
+                    <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" />
+                  </svg>
+                  {t("sidebar.delete")}
+                </button>
+              )}
               <div style={{ height: 1, margin: "4px 3px", background: "var(--border)" }} />
               <div style={{ padding: "3px 8px 5px", color: "var(--text-dim)", fontSize: "var(--fs-micro)", lineHeight: 1.6 }}>
                 <div title={session.created}>

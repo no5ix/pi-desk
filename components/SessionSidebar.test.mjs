@@ -49,7 +49,9 @@ test("streams running sessions on the browser's one shared app-events stream", (
   assert.match(source, /return \(\) => \{\n\s*release\(\);\n\s*\};/);
   // The frames drive the running set and the cross-window list invalidation, as before.
   assert.match(source, /sseAuthoritativeRef\.current = true;/);
-  assert.match(source, /setRunningSessionIds\(new Set\(data\.runningSessionIds \?\? \[\]\)\)/);
+  // The frames drive the running set; the setter keeps the previous Set identity when
+  // nothing moved (727b73cd3), so an unchanged snapshot rerenders no row.
+  assert.match(source, /setRunningSessionIds\(\(current\) => reconcileRunningSessionIds\(current, data\.runningSessionIds \?\? \[\]\)\)/);
   assert.match(source, /await loadSessions\(\);/);
 });
 
@@ -187,7 +189,20 @@ test("lifecycle refreshes bypass the cache while cross-window polling reuses it"
 
 test("does not expose disk-backed actions for transient sessions", () => {
   assert.match(sessionItemSource, /if \(session\.transient\) return;/);
-  assert.match(sessionItemSource, /\{!session\.transient && \(\s*<div\s+className="session-item-trailing"/);
+  // The row's "…" menu exists for a transient row too (a running not-yet-flushed
+  // conversation), so the disk-backed items are gated where they render.
+  assert.match(sessionItemSource, /\{!session\.transient && \(\s*<button\s+role="menuitem"\s+onClick=\{\(\) => \{ setMenuOpen\(false\); startRename\(\); \}\}/);
+  assert.match(sessionItemSource, /\{onFork && !session\.transient && \(/);
+  assert.match(sessionItemSource, /\{onContinueInProject && !session\.transient && \(/);
+  assert.match(sessionItemSource, /\{!session\.transient && \(\s*<button\s+role="menuitem"\s+className="is-danger"/);
+});
+
+test("a transient running row keeps the trailing slot and the hover … button", () => {
+  // The not-yet-flushed new session (transient, running spinner) must offer the
+  // row's "…" on hover like every other row. Only the Send Later row — a prompt
+  // with no session file at all — keeps the time-only slot.
+  assert.match(sessionItemSource, /\{!session\.sendLater && \(\s*<div\s+className="session-item-trailing"/);
+  assert.match(sessionItemSource, /hovered \|\| treeFocused \|\| touchMode \|\| menuOpen \? \(\s*<button/);
 });
 
 test("hides subagent rows and aggregates their state into the main session row", () => {
@@ -336,7 +351,7 @@ test("a chat's row menu can continue it in a project", () => {
 });
 
 test("a chat cwd skips worktree lookup and stays out of project pickers", () => {
-  assert.match(source, /if \(!selectedCwd \|\| selectedCwdIsChat\) \{\s*setWorktreeState\(null\)/);
+  assert.match(source, /if \(!selectedCwd \|\| selectedCwdIsChat\) \{\s*setWorktreeState\(\(current\) => current === null \? current : null\);/);
   assert.match(source, /const selectedProjectRoot = selectedProjectObject\?\.kind === "project"/);
   assert.match(source, /selectedCwd=\{selectedCwdProp && !isChatCwd\(selectedCwdProp\) \? selectedCwdProp : null\}/);
   assert.match(source, /if \(isChatCwd\(cwd\)\) return projectSelection\(cwd, cwd, "chat"\)/);
@@ -368,8 +383,10 @@ test("session rows swap a compact time for the action button in one fixed-width 
   assert.match(sessionItemSource, /className="session-item-trailing"/);
   assert.match(sessionItemSource, /hovered \|\| treeFocused \|\| touchMode \|\| menuOpen \?/);
   assert.match(sessionItemSource, /formatCompactRelativeTime\(session\.modified, locale\)/);
-  // Transient runtime rows have neither actions nor a reliable time.
-  assert.match(sessionItemSource, /\{!session\.transient && \(\s*<div\s+className="session-item-trailing"/);
+  // Only the Send Later row (no session file, no reliable time) keeps the
+  // time-only slot; every other row — transient live rows included — swaps
+  // the time for the "…" button.
+  assert.match(sessionItemSource, /\{!session\.sendLater && \(\s*<div\s+className="session-item-trailing"/);
 });
 
 test("project header always shows its session count and running/unread chips", () => {
