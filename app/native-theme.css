@@ -15354,7 +15354,8 @@ html.native-desktop :is(
 
 .send-later-pending-row,
 .send-later-pending-field,
-.send-later-pending-bubble .message-attached-file-head {
+.send-later-pending-bubble .message-attached-file-head,
+.send-later-pending-bubble .message-attached-file-body {
   pointer-events: auto;
 }
 
