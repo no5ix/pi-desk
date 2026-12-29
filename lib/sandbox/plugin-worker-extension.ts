@@ -1,6 +1,44 @@
-import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { createEventBus, type EventBusController, type ExtensionAPI, type ExtensionContext, type ExtensionToolContext, type ExtensionUIContext, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import Type from "typebox";
+import type { AutocompleteItem, AutocompleteProvider, AutocompleteSuggestions } from "@earendil-works/pi-tui";
 import type { ExtensionWorkerToolInfo } from "./plugin-worker-types";
+import { createPluginWorkerEventBus, type PluginWorkerEventBus } from "./plugin-event-bus.ts";
+
+type HostRequestContext = SessionContextLike & {
+  signal?: AbortSignal;
+  ui?: ExtensionUIContext;
+};
+
+type CustomUiAction = {
+  type?: string;
+  uiId?: string;
+  result?: unknown;
+  options?: Record<string, unknown>;
+};
+type CustomUiContext = HostRequestContext;
+type WorkerAction = CustomUiAction & Record<string, unknown>;
+type HostRequestFrame = { method?: string; args?: WorkerAction };
+type WorkerResponse = {
+  events?: string[];
+  busEvents?: string[];
+  registrations?: {
+    tools?: ExtensionWorkerToolInfo[];
+    commands?: Array<{ name: string; description?: string }>;
+    shortcuts?: Array<{ key: string; description?: string }>;
+  };
+  errors?: unknown[];
+  result?: unknown;
+  actions?: unknown;
+  [key: string]: unknown;
+};
+
+type CustomUiState = {
+  done(value: unknown): void;
+  requestRender(): void;
+  dispose(): void;
+  close(result: unknown): void;
+  readonly finished: boolean;
+};
 
 const FORWARDED_EVENTS = [
   "project_trust", "session_start", "session_info_changed", "session_before_switch",
@@ -22,6 +60,15 @@ function reportWorkerErrors(value: unknown): void {
   if (Array.isArray(errors) && errors.length > 0) {
     console.error("sandboxed plugin worker reported errors:", errors);
   }
+}
+
+function serializableValue(value: unknown): unknown {
+  if (value === undefined) return undefined;
+  const encoded = JSON.stringify({ value });
+  if (Buffer.byteLength(encoded) > 4 * 1024 * 1024) throw new Error("plugin event payload is too large");
+  const decoded = JSON.parse(encoded) as { value?: unknown };
+  if (!Object.prototype.hasOwnProperty.call(decoded, "value")) throw new Error("plugin event payload is not serializable");
+  return decoded.value;
 }
 
 function serializable(value: unknown): Record<string, unknown> {
@@ -50,7 +97,7 @@ function loadSafe<T>(read: () => T, fallback: T): T {
   }
 }
 
-function rehydrateSchema(value: any): any {
+function rehydrateSchema(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(rehydrateSchema);
   if (!value || typeof value !== "object") return value;
   const schema: Record<string, unknown> = {};
@@ -68,10 +115,30 @@ function rehydrateSchema(value: any): any {
   }
   // Type.Unsafe restores the non-serializable TypeBox marker after the schema
   // crosses the JSON IPC boundary. Nested schemas are rehydrated recursively.
-  return Type.Unsafe(schema as any);
+  return Type.Unsafe(schema);
 }
 
-function sessionContext(ctx: any, pi?: ExtensionAPI): Record<string, unknown> {
+type SessionContextLike = {
+  sessionManager?: {
+    getSessionId?: () => string;
+    getLeafId?: () => string | null | undefined;
+    getEntries?: () => unknown;
+    getBranch?: () => unknown;
+  };
+  modelRegistry?: ExtensionContext["modelRegistry"];
+  model?: unknown;
+  scopedModels?: ExtensionContext["scopedModels"];
+  isProjectTrusted?: () => boolean;
+  hasUI?: boolean;
+  isIdle?: () => boolean;
+};
+type DynamicExtensionApi = ExtensionAPI & {
+  getCommands?: () => Array<{ name: string }>;
+  getSettings?: () => unknown;
+  refreshTools?: () => void;
+};
+
+function sessionContext(ctx: SessionContextLike, pi?: ExtensionAPI): Record<string, unknown> {
   let entries: unknown[] = [];
   try {
     const current = ctx?.sessionManager?.getEntries?.();
@@ -92,7 +159,7 @@ function sessionContext(ctx: any, pi?: ExtensionAPI): Record<string, unknown> {
       branchEntries = JSON.parse(JSON.stringify(bounded));
     }
   } catch { /* fall back to the bounded entry snapshot */ }
-  const safeSnapshot = (value: unknown, maxBytes = 2 * 1024 * 1024): any => {
+  const safeSnapshot = (value: unknown, maxBytes = 2 * 1024 * 1024): unknown => {
     try {
       const encoded = JSON.stringify(value ?? null);
       if (Buffer.byteLength(encoded) > maxBytes) return undefined;
@@ -100,31 +167,35 @@ function sessionContext(ctx: any, pi?: ExtensionAPI): Record<string, unknown> {
     } catch { return undefined; }
   };
   const modelRegistry = ctx?.modelRegistry;
-  const sanitizeModel = (model: any) => {
-    if (!model || typeof model.provider !== "string" || typeof model.id !== "string") return undefined;
+  const sanitizeModel = (model: unknown) => {
+    if (!model || typeof model !== "object") return undefined;
+    const candidate = model as {
+      provider?: unknown; id?: unknown; name?: unknown; reasoning?: unknown; thinkingLevelMap?: unknown;
+    };
+    if (typeof candidate.provider !== "string" || typeof candidate.id !== "string") return undefined;
     return {
-      provider: model.provider,
-      id: model.id,
-      ...(typeof model.name === "string" ? { name: model.name } : {}),
-      ...(typeof model.reasoning === "boolean" ? { reasoning: model.reasoning } : {}),
-      ...(model.thinkingLevelMap && typeof model.thinkingLevelMap === "object"
-        ? { thinkingLevelMap: safeSnapshot(model.thinkingLevelMap, 8 * 1024) }
+      provider: candidate.provider,
+      id: candidate.id,
+      ...(typeof candidate.name === "string" ? { name: candidate.name } : {}),
+      ...(typeof candidate.reasoning === "boolean" ? { reasoning: candidate.reasoning } : {}),
+      ...(candidate.thinkingLevelMap && typeof candidate.thinkingLevelMap === "object" && !Array.isArray(candidate.thinkingLevelMap)
+        ? { thinkingLevelMap: safeSnapshot(candidate.thinkingLevelMap, 8 * 1024) }
         : {}),
     };
   };
   const models = (modelRegistry?.getAll?.() ?? []).slice(0, 1000).map(sanitizeModel).filter(Boolean);
   const availableModels = (modelRegistry?.getAvailable?.() ?? []).slice(0, 1000).map(sanitizeModel).filter(Boolean);
   const scopedModels = (ctx?.scopedModels ?? []).slice(0, 500)
-    .map((item: any) => ({ model: sanitizeModel(item?.model) }))
-    .filter((item: any) => item.model);
+    .map((item: unknown) => ({ model: sanitizeModel((item as { model?: unknown })?.model) }))
+    .filter((item) => item.model);
   return {
     sessionId: ctx?.sessionManager?.getSessionId?.(),
     leafId: ctx?.sessionManager?.getLeafId?.(),
     sessionEntries: entries,
     sessionBranch: branchEntries,
     activeTools: (() => { try { return pi?.getActiveTools?.() ?? []; } catch { return []; } })(),
-    allTools: (() => { try { return (pi?.getAllTools?.() ?? []).map((tool: any) => tool.name).filter((name: unknown) => typeof name === "string"); } catch { return []; } })(),
-    commandNames: (() => { try { return (((pi as any)?.getCommands?.() ?? []) as Array<{ name: string }>).map((command) => command.name); } catch { return []; } })(),
+    allTools: (() => { try { return (pi?.getAllTools?.() ?? []).map((tool) => (tool as { name?: unknown }).name).filter((name: unknown) => typeof name === "string"); } catch { return []; } })(),
+    commandNames: (() => { try { return (((pi as DynamicExtensionApi)?.getCommands?.() ?? []) as Array<{ name: string }>).map((command) => command.name); } catch { return []; } })(),
     model: sanitizeModel(ctx?.model),
     models,
     availableModels,
@@ -139,7 +210,7 @@ function sessionContext(ctx: any, pi?: ExtensionAPI): Record<string, unknown> {
   };
 }
 
-async function handleWorkerHostRequest(frame: any, ctx?: any, pi?: ExtensionAPI, onWorkerAction?: (action: any, ctx: any) => Promise<boolean> | boolean, runtimeApiBridgeToken?: string, internalApiAuthorizationToken?: string, signal?: AbortSignal, caller?: { toolName: string; sourcePath?: string }, getRuntimeApiGateway?: () => ToolDefinition | undefined): Promise<unknown> {
+async function handleWorkerHostRequest(frame: HostRequestFrame, ctx?: HostRequestContext, pi?: ExtensionAPI, onWorkerAction?: (action: WorkerAction, ctx?: HostRequestContext) => unknown, runtimeApiBridgeToken?: string, internalApiAuthorizationToken?: string, signal?: AbortSignal, caller?: { toolName: string; sourcePath?: string }, getRuntimeApiGateway?: () => ToolDefinition | undefined, workerEventBus?: PluginWorkerEventBus): Promise<unknown> {
   const args = frame?.args ?? {};
   const opts = args.opts && typeof args.opts === "object" ? { ...args.opts, signal: ctx?.signal } : { signal: ctx?.signal };
   if (frame.method === "runtime.api.call") {
@@ -175,11 +246,13 @@ async function handleWorkerHostRequest(frame: any, ctx?: any, pi?: ExtensionAPI,
       },
       signal ?? ctx?.signal,
       undefined,
-      ctx,
+      ctx as ExtensionToolContext,
     );
-    const first = (response as any)?.structuredContent?.results?.[0];
+    const first = (response as {
+      structuredContent?: { results?: Array<{ isError?: boolean; error?: unknown; result?: unknown; resultWasUndefined?: boolean }> };
+    })?.structuredContent?.results?.[0];
     if (!first || first.isError === true || first.error) {
-      throw new Error(first?.error ?? "runtime API call failed without a result");
+      throw new Error(String(first?.error ?? "runtime API call failed without a result"));
     }
     if (!Object.prototype.hasOwnProperty.call(first, "result")) {
       throw new Error("runtime API gateway did not return the requested raw result");
@@ -189,9 +262,28 @@ async function handleWorkerHostRequest(frame: any, ctx?: any, pi?: ExtensionAPI,
     // semantics instead of being silently converted to null.
     return first.resultWasUndefined === true ? undefined : first.result;
   }
+  if (frame.method === "host.event") {
+    const event = String(args.event ?? "");
+    if (!event || event.length > 160) throw new Error("invalid plugin worker event channel");
+    const payload = args.payload;
+    // The routed bus marks this emission so the parent lifecycle replay cannot
+    // send it straight back into the same worker.
+    if (workerEventBus) workerEventBus.emitFromWorker(event, payload);
+    else {
+      const parentBus = pi?.events as { emit(channel: string, payload: unknown): void } | undefined;
+      parentBus?.emit(event, payload);
+    }
+    return true;
+  }
   if (frame.method === "host.action") {
     if (!pi) throw new Error("plugin host action has no parent runtime");
-    if (onWorkerAction && await onWorkerAction(args, ctx)) return true;
+    if (onWorkerAction) {
+      const handled = await onWorkerAction(args, ctx);
+      if (handled && typeof handled === "object" && "__piDeskPluginWorkerHandled" in handled) {
+        return (handled as { result?: unknown }).result;
+      }
+      if (handled) return true;
+    }
     applyWorkerActions([args], pi, ctx);
     return true;
   }
@@ -199,29 +291,31 @@ async function handleWorkerHostRequest(frame: any, ctx?: any, pi?: ExtensionAPI,
     const provider = String(args.provider ?? "");
     const id = String(args.id ?? "");
     const available = ctx?.modelRegistry?.getAvailable?.() ?? [];
-    const model = available.find((item: any) => item?.provider === provider && item?.id === id);
+    const model = available.find((item) => item?.provider === provider && item?.id === id);
     if (!model) return undefined;
     const scoped = ctx?.scopedModels ?? [];
-    if (scoped.length > 0 && !scoped.some((item: any) => item?.model?.provider === provider && item?.model?.id === id)) return undefined;
+    if (scoped.length > 0 && !scoped.some((item) => item?.model?.provider === provider && item?.model?.id === id)) return undefined;
     return model;
   };
   if (frame.method === "model.hasAuth") {
+    if (!ctx?.modelRegistry) throw new Error("model authentication requires a parent session context");
     const model = resolveAllowedModel();
     if (!model) return { ok: false, error: "model is unavailable or outside the session's enabled model scope" };
     const auth = await ctx.modelRegistry.getApiKeyAndHeaders(model);
     return auth?.ok === true ? { ok: true } : { ok: false, error: auth?.error ?? "model authentication unavailable" };
   }
   if (frame.method === "model.streamSimple") {
+    if (!ctx?.modelRegistry) throw new Error("model streaming requires a parent session context");
     const model = resolveAllowedModel();
     if (!model) throw new Error("requested model is unavailable or outside the session's enabled model scope");
     const auth = await ctx.modelRegistry.getApiKeyAndHeaders(model);
     if (auth?.ok !== true) throw new Error(auth?.error ?? "model authentication unavailable");
-    const stream = ctx.modelRegistry.streamSimple(model, args.context ?? {}, {
+    const stream = ctx.modelRegistry.streamSimple(model, args.context as Parameters<typeof ctx.modelRegistry.streamSimple>[1], {
       sessionId: ctx.sessionManager?.getSessionId?.(),
       cacheRetention: args.options?.cacheRetention,
       reasoning: args.options?.reasoning,
       signal: ctx.signal,
-    });
+    } as Parameters<typeof ctx.modelRegistry.streamSimple>[2]);
     return stream.result();
   }
   if (!ctx?.hasUI || !ctx?.ui) {
@@ -242,15 +336,15 @@ async function handleWorkerHostRequest(frame: any, ctx?: any, pi?: ExtensionAPI,
   }
 }
 
-function applyWorkerActions(actions: unknown, pi: ExtensionAPI, ctx?: any): void {
+function applyWorkerActions(actions: unknown, pi: ExtensionAPI, ctx?: HostRequestContext): void {
   if (!Array.isArray(actions)) return;
-  for (const action of actions as Array<Record<string, any>>) {
+  for (const action of actions as WorkerAction[]) {
     try {
       switch (action.type) {
-        case "sendMessage": pi.sendMessage?.(action.message, action.options); break;
-        case "sendUserMessage": pi.sendUserMessage?.(action.content, action.options); break;
-        case "appendEntry": pi.appendEntry?.(action.customType, action.data); break;
-        case "appendUsage": pi.appendUsage?.(action.usage); break;
+        case "sendMessage": pi.sendMessage?.(action.message as Parameters<ExtensionAPI["sendMessage"]>[0], action.options as Parameters<ExtensionAPI["sendMessage"]>[1]); break;
+        case "sendUserMessage": pi.sendUserMessage?.(action.content as Parameters<ExtensionAPI["sendUserMessage"]>[0], action.options as Parameters<ExtensionAPI["sendUserMessage"]>[1]); break;
+        case "appendEntry": pi.appendEntry?.(String(action.customType ?? ""), action.data); break;
+        case "appendUsage": pi.appendUsage?.(action.usage as Parameters<ExtensionAPI["appendUsage"]>[0]); break;
         case "setActiveTools": {
           const base = new Set<string>(Array.isArray(action.baseTools) ? action.baseTools.filter((name: unknown): name is string => typeof name === "string") : []);
           const requested = new Set<string>(Array.isArray(action.tools) ? action.tools.filter((name: unknown): name is string => typeof name === "string") : []);
@@ -261,16 +355,16 @@ function applyWorkerActions(actions: unknown, pi: ExtensionAPI, ctx?: any): void
           pi.setActiveTools?.(next);
           break;
         }
-        case "refreshTools": (pi as any).refreshTools?.(); break;
-        case "setSessionName": pi.setSessionName?.(action.name); break;
-        case "setLabel": pi.setLabel?.(action.targetId, action.label); break;
-        case "notify": ctx?.ui?.notify?.(String(action.message ?? ""), action.level ?? "info"); break;
+        case "refreshTools": (pi as DynamicExtensionApi).refreshTools?.(); break;
+        case "setSessionName": pi.setSessionName?.(String(action.name ?? "")); break;
+        case "setLabel": pi.setLabel?.(String(action.targetId ?? ""), action.label == null ? undefined : String(action.label)); break;
+        case "notify": ctx?.ui?.notify?.(String(action.message ?? ""), action.level as "info" | "warning" | "error" | undefined); break;
         case "setStatus": ctx?.ui?.setStatus?.(String(action.key ?? "plugin"), action.value == null ? undefined : String(action.value)); break;
-        case "setWorkingMessage": ctx?.ui?.setWorkingMessage?.(action.message ?? undefined); break;
+        case "setWorkingMessage": ctx?.ui?.setWorkingMessage?.(action.message == null ? undefined : String(action.message)); break;
         case "setWorkingVisible": ctx?.ui?.setWorkingVisible?.(action.visible === true); break;
-        case "setWorkingIndicator": ctx?.ui?.setWorkingIndicator?.(action.options ?? undefined); break;
-        case "setHiddenThinkingLabel": ctx?.ui?.setHiddenThinkingLabel?.(action.label ?? undefined); break;
-        case "setWidget": ctx?.ui?.setWidget?.(String(action.key ?? "plugin"), action.content ?? undefined, action.options ?? undefined); break;
+        case "setWorkingIndicator": ctx?.ui?.setWorkingIndicator?.(action.options as Parameters<ExtensionUIContext["setWorkingIndicator"]>[0]); break;
+        case "setHiddenThinkingLabel": ctx?.ui?.setHiddenThinkingLabel?.(action.label == null ? undefined : String(action.label)); break;
+        case "setWidget": ctx?.ui?.setWidget?.(String(action.key ?? "plugin"), action.content as string[] | undefined, action.options as Parameters<ExtensionUIContext["setWidget"]>[2]); break;
         case "setTitle": ctx?.ui?.setTitle?.(String(action.title ?? "")); break;
       }
     } catch (error) {
@@ -279,13 +373,14 @@ function applyWorkerActions(actions: unknown, pi: ExtensionAPI, ctx?: any): void
   }
 }
 
-function unwrapWorkerEnvelope(value: any, pi: ExtensionAPI, ctx?: any): any {
-  if (!value || value.__piDeskPluginWorkerEnvelope !== 1) return value;
-  applyWorkerActions(value.actions, pi, ctx);
-  return value.result;
+function unwrapWorkerEnvelope(value: unknown, pi: ExtensionAPI, ctx?: HostRequestContext): unknown {
+  if (!value || typeof value !== "object" || (value as { __piDeskPluginWorkerEnvelope?: unknown }).__piDeskPluginWorkerEnvelope !== 1) return value;
+  const envelope = value as { actions?: unknown; result?: unknown };
+  applyWorkerActions(envelope.actions, pi, ctx);
+  return envelope.result;
 }
 
-function applyAutocompleteCompletion(lines: string[], cursorLine: number, cursorCol: number, item: any, prefix: string) {
+function applyAutocompleteCompletion(lines: string[], cursorLine: number, cursorCol: number, item: { value?: unknown; label?: unknown }, prefix: string) {
   const currentLine = lines[cursorLine] ?? "";
   const beforePrefix = currentLine.slice(0, Math.max(0, cursorCol - prefix.length));
   const afterCursor = currentLine.slice(cursorCol);
@@ -335,8 +430,8 @@ export function createPluginWorkerProxyExtension(options: {
   ownerSessionId: string;
   registry: {
     ensureSession(id: string): Promise<void>;
-    callPluginWorker(id: string, op: string, payload?: Record<string, unknown>, options?: Record<string, unknown>): Promise<any>;
-    setPluginActionHandler?(id: string, handler: (frame: any) => Promise<unknown> | unknown): void;
+    callPluginWorker(id: string, op: string, payload?: Record<string, unknown>, options?: Record<string, unknown>): Promise<unknown>;
+    setPluginActionHandler?(id: string, handler: (frame: HostRequestFrame) => Promise<unknown> | unknown): void;
     getGeneration?(id: string): number;
   };
   paths: string[];
@@ -351,24 +446,134 @@ export function createPluginWorkerProxyExtension(options: {
   /** The delegated task used as the child's first prompt. */
   firstPrompt?: string;
   /** Session snapshot available before the parent AgentSession has been constructed. */
-  sessionStartContext?: any;
+  sessionStartContext?: SessionContextLike;
   /** Opaque parent-only credential for returning raw results; never serialized into the plugin worker. */
   runtimeApiBridgeToken?: string;
   /** Separate parent-only credential for source-scoped internal host APIs. */
   internalApiToken?: string;
   /** Resolve the executable gateway definition; getAllTools() exposes metadata only. */
   getRuntimeApiGateway?: () => ToolDefinition | undefined;
-}) {  return async (pi: ExtensionAPI) => {
-    let latestContext: any;
+  /** Parent bus to route through; tests and embedders may omit it. */
+  eventBus?: EventBusController;
+}) {
+  const workerEventChannels = new Set<string>();
+  let emitToWorker: (channel: string, payload: unknown) => Promise<unknown> = async () => {
+    throw new Error("plugin worker event bus is not ready");
+  };
+  const eventBus: PluginWorkerEventBus = createPluginWorkerEventBus({
+    raw: options.eventBus ?? createEventBus(),
+    hasWorkerSubscriber: (channel) => workerEventChannels.has(channel) && !(FORWARDED_EVENTS as readonly string[]).includes(channel),
+    emitToWorker: (channel, payload) => emitToWorker(channel, payload),
+    onWorkerError: (error) => console.error("sandboxed plugin event bus forwarding failed:", error),
+  });
+  const factory = async (pi: ExtensionAPI) => {
+    let latestContext: HostRequestContext | undefined;
     let workerGeneration = -1;
-    let loaded: any;
-    let initializationPromise: Promise<any> | undefined;
-    let handlePluginAction: (action: any, ctx: any) => Promise<boolean> | boolean = async () => false;
+    let loaded: WorkerResponse | undefined;
+    let initializationPromise: Promise<WorkerResponse> | undefined;
+    const customUiStates = new Map<string, CustomUiState>();
+    const handleCustomUiAction = async (action: CustomUiAction, ctx?: CustomUiContext): Promise<unknown> => {
+      const uiId = String(action?.uiId ?? "");
+      if (!uiId || uiId.length > 160) throw new Error("invalid custom UI id");
+      if (action?.type === "customUi.render") {
+        customUiStates.get(uiId)?.requestRender?.();
+        return true;
+      }
+      if (action?.type === "customUi.done") {
+        customUiStates.get(uiId)?.done?.(action.result ?? null);
+        return true;
+      }
+      if (action?.type !== "customUi.open") return false;
+      if (!ctx || !ctx.hasUI || typeof ctx.ui?.custom !== "function") {
+        throw new Error("the parent session has no interactive custom UI context");
+      }
+      if (customUiStates.has(uiId)) throw new Error("custom UI id is already active");
+      const callWorker = async (operation: string, args: Record<string, unknown> = {}) => {
+        const response = await options.registry.callPluginWorker(options.ownerSessionId, "plugins.call", {
+          kind: "customUi", tool: uiId, args: { action: operation, ...args }, context: sessionContext(ctx ?? {}, pi),
+        }, { signal: ctx?.signal, onHostRequest: (request: HostRequestFrame) => handleWorkerHostRequest(request, ctx, pi, handlePluginAction, options.runtimeApiBridgeToken, options.internalApiToken, ctx?.signal, undefined, options.getRuntimeApiGateway, eventBus) });
+        return unwrapWorkerEnvelope(response, pi, ctx);
+      };
+      let state: CustomUiState | undefined;
+      const customUi = ctx.ui?.custom;
+      if (typeof customUi !== "function") throw new Error("the parent session has no interactive custom UI context");
+      const result = await customUi.call(ctx.ui, (tui: { requestRender(): void }, _theme: unknown, _keybindings: unknown, done: (value: unknown) => void) => {
+        let lines: string[] = [];
+        let disposed = false;
+        let finished = false;
+        let refreshScheduled = false;
+        let hasRefreshed = false;
+        let width = 80;
+        const refresh = () => {
+          if (disposed || refreshScheduled) return;
+          refreshScheduled = true;
+          hasRefreshed = true;
+          void callWorker("render", { width }).then((value: unknown) => {
+            if (disposed) return;
+            const linesValue = value && typeof value === "object" ? (value as { lines?: unknown }).lines : undefined;
+            if (Array.isArray(linesValue)) lines = linesValue.map(String);
+            tui.requestRender();
+          }).catch((error) => {
+            if (!disposed) console.error("sandboxed plugin custom UI render failed:", error);
+          }).finally(() => { refreshScheduled = false; });
+        };
+        const component = {
+          render: (nextWidth: number) => {
+            width = Number.isFinite(nextWidth) ? nextWidth : width;
+            if (!hasRefreshed) refresh();
+            return lines;
+          },
+          handleInput: (data: string) => {
+            void callWorker("input", { data }).then(() => {
+              if (!disposed) refresh();
+            }).catch((error) => {
+              if (!disposed) console.error("sandboxed plugin custom UI input failed:", error);
+            });
+          },
+          invalidate: refresh,
+          dispose: () => {
+            if (disposed) return;
+            disposed = true;
+            customUiStates.delete(uiId);
+            if (!finished) void callWorker("dispose").catch((error) => console.error("sandboxed plugin custom UI dispose failed:", error));
+          },
+        };
+        state = {
+          done: (value: unknown) => { finished = true; done(value); },
+          requestRender: () => tui.requestRender(),
+          dispose: component.dispose,
+          close: (result: unknown) => {
+            if (finished) return;
+            component.dispose();
+            finished = true;
+            done(result);
+          },
+          get finished() { return finished; },
+        };
+        customUiStates.set(uiId, state);
+        refresh();
+        return component;
+      }, action.options ?? {});
+      try {
+        return { __piDeskPluginWorkerHandled: true, result: result ?? null };
+      } finally {
+        customUiStates.delete(uiId);
+        if (state && !state.finished) state.dispose();
+      }
+    };
+    const closeCustomUiStates = () => {
+      for (const state of customUiStates.values()) state.close?.("disposed");
+      customUiStates.clear();
+    };
+    let handlePluginAction: (action: WorkerAction, ctx?: HostRequestContext) => unknown = async (action: WorkerAction, ctx?: HostRequestContext) => {
+      if (typeof action?.type === "string" && action.type.startsWith("customUi.")) return handleCustomUiAction(action, ctx);
+      return false;
+    };
     // Install the fallback before initialization so actions scheduled by an
     // extension's module initializer still have a route after plugins.init resolves.
     options.registry.setPluginActionHandler?.(
       options.ownerSessionId,
-      (request: any) => handleWorkerHostRequest(request, latestContext, pi, handlePluginAction, options.runtimeApiBridgeToken, options.internalApiToken, undefined, undefined, options.getRuntimeApiGateway),
+      (request: HostRequestFrame) => handleWorkerHostRequest(request, latestContext, pi, handlePluginAction, options.runtimeApiBridgeToken, options.internalApiToken, undefined, undefined, options.getRuntimeApiGateway, eventBus),
     );
     // The SDK forbids action-method reads while this extension is loading, so these
     // seeds carry load-time fallbacks. The worker refreshes activeTools/toolNames/
@@ -381,7 +586,7 @@ export function createPluginWorkerProxyExtension(options: {
       projectTrusted: options.projectTrusted,
       // Sandboxed extensions still need the same merged Pi settings as their
       // in-process counterparts (including extension-owned configuration).
-      settings: serializable(loadSafe(() => (pi as any).getSettings?.(), {})),
+      settings: serializable(loadSafe(() => (pi as DynamicExtensionApi).getSettings?.(), {})),
       activeTools: loadSafe(() => pi.getActiveTools(), []),
       toolNames: loadSafe(() => pi.getAllTools().map((tool) => tool.name), []),
       commandNames: loadSafe(() => pi.getCommands().map((command) => command.name), []),
@@ -389,7 +594,7 @@ export function createPluginWorkerProxyExtension(options: {
     let settingsSynced = false;
     const syncSettingsAfterBind = async () => {
       if (settingsSynced) return;
-      const settings = loadSafe(() => (pi as any).getSettings?.(), undefined);
+      const settings = loadSafe(() => (pi as DynamicExtensionApi).getSettings?.(), undefined);
       // undefined: still loading (the stub throws); a real settings object is
       // serialized here and the worker receives it through plugins.settings.
       if (settings === undefined) return;
@@ -398,7 +603,7 @@ export function createPluginWorkerProxyExtension(options: {
         await options.registry.callPluginWorker(options.ownerSessionId, "plugins.settings", {
           settings: serializable(settings),
         }, {
-          onHostRequest: (request: any) => handleWorkerHostRequest(request, latestContext, pi, handlePluginAction, options.runtimeApiBridgeToken, options.internalApiToken, undefined, undefined, options.getRuntimeApiGateway),
+          onHostRequest: (request: HostRequestFrame) => handleWorkerHostRequest(request, latestContext, pi, handlePluginAction, options.runtimeApiBridgeToken, options.internalApiToken, undefined, undefined, options.getRuntimeApiGateway, eventBus),
         });
       } catch (error) {
         console.error("sandboxed plugin settings sync failed:", error);
@@ -409,12 +614,13 @@ export function createPluginWorkerProxyExtension(options: {
       const generation = options.registry.getGeneration?.(options.ownerSessionId) ?? -1;
       if (generation < 0) throw new Error("session plugin worker has no ready executor generation");
       if (workerGeneration !== generation) {
+        closeCustomUiStates();
         if (!initializationPromise) {
           initializationPromise = (async () => {
             const previous = loaded;
             const next = await options.registry.callPluginWorker(options.ownerSessionId, "plugins.init", initPayload, {
-              onHostRequest: (request: any) => handleWorkerHostRequest(request, latestContext, pi, handlePluginAction, options.runtimeApiBridgeToken, options.internalApiToken, undefined, undefined, options.getRuntimeApiGateway),
-            });
+              onHostRequest: (request: HostRequestFrame) => handleWorkerHostRequest(request, latestContext, pi, handlePluginAction, options.runtimeApiBridgeToken, options.internalApiToken, undefined, undefined, options.getRuntimeApiGateway, eventBus),
+            }) as WorkerResponse;
             reportWorkerErrors(next);
             if (previous && JSON.stringify(previous) !== JSON.stringify(next)) {
               throw new Error("sandboxed plugin metadata changed after executor restart; reload this Pi session to refresh its tools");
@@ -423,12 +629,16 @@ export function createPluginWorkerProxyExtension(options: {
               await options.registry.callPluginWorker(options.ownerSessionId, "plugins.event", {
                 event: "session_start",
                 payload: {},
-                context: sessionContext(latestContext, pi),
+                context: sessionContext(latestContext ?? {}, pi),
               }, {
-                onHostRequest: (request: any) => handleWorkerHostRequest(request, latestContext, pi, handlePluginAction, options.runtimeApiBridgeToken, options.internalApiToken, undefined, undefined, options.getRuntimeApiGateway),
+                onHostRequest: (request: HostRequestFrame) => handleWorkerHostRequest(request, latestContext, pi, handlePluginAction, options.runtimeApiBridgeToken, options.internalApiToken, undefined, undefined, options.getRuntimeApiGateway, eventBus),
               });
             }
             loaded = next;
+            workerEventChannels.clear();
+            for (const channel of next.busEvents ?? next.events ?? []) {
+              if (typeof channel === "string") workerEventChannels.add(channel);
+            }
             workerGeneration = generation;
             return next;
           })().finally(() => { initializationPromise = undefined; });
@@ -440,42 +650,68 @@ export function createPluginWorkerProxyExtension(options: {
       await syncSettingsAfterBind();
       return loaded;
     };
+    let workerBusQueue: Promise<unknown> = Promise.resolve();
+    emitToWorker = (channel: string, payload: unknown) => {
+      const requestedGeneration = workerGeneration;
+      const run = workerBusQueue.then(async () => {
+        await ensureWorkerReady();
+        if (requestedGeneration >= 0 && requestedGeneration !== workerGeneration) {
+          throw new Error("plugin worker generation changed before a bus event was delivered");
+        }
+        const deliveryGeneration = workerGeneration;
+        const response = await options.registry.callPluginWorker(options.ownerSessionId, "plugins.bus", {
+          event: channel,
+          payload: serializableValue(payload),
+          context: sessionContext(latestContext ?? {}, pi),
+        }, {
+          onHostRequest: (request: HostRequestFrame) => handleWorkerHostRequest(request, latestContext, pi, handlePluginAction, options.runtimeApiBridgeToken, options.internalApiToken, undefined, undefined, options.getRuntimeApiGateway, eventBus),
+        });
+        if (deliveryGeneration !== workerGeneration) {
+          throw new Error("plugin worker generation changed during a bus event delivery");
+        }
+        unwrapWorkerEnvelope(response, pi, latestContext);
+        return response;
+      });
+      workerBusQueue = run.catch(() => undefined);
+      return run;
+    };
     await ensureWorkerReady();
     let autocompleteRegistered = false;
-    handlePluginAction = async (action: any, ctx: any) => {
+    handlePluginAction = async (action: WorkerAction, ctx?: HostRequestContext) => {
+      if (typeof action?.type === "string" && action.type.startsWith("customUi.")) return handleCustomUiAction(action, ctx);
       if (action?.type !== "registerAutocompleteProvider") return false;
       if (autocompleteRegistered) return true;
-      const provider = {
+      const provider: AutocompleteProvider = {
         triggerCharacters: Array.isArray(action.triggerCharacters) ? action.triggerCharacters.map(String) : ["@"],
         shouldTriggerFileCompletion: () => true,
-        getSuggestions: async (lines: string[], cursorLine: number, cursorCol: number, signalOrOptions?: any) => {
+        getSuggestions: async (lines: string[], cursorLine: number, cursorCol: number, providerOptions: { signal: AbortSignal; force?: boolean }) => {
           const currentCtx = latestContext ?? ctx;
           await ensureWorkerReady();
-          const signal = signalOrOptions?.signal ?? (typeof signalOrOptions?.aborted === "boolean" ? signalOrOptions : undefined);
+          const signal = providerOptions.signal;
           const response = await options.registry.callPluginWorker(options.ownerSessionId, "plugins.call", {
             kind: "autocomplete", tool: "autocomplete",
             args: { method: "getSuggestions", lines, cursorLine, cursorCol },
-            context: sessionContext(currentCtx, pi),
+            context: sessionContext(currentCtx ?? {}, pi),
           }, {
             ...(signal ? { signal } : {}),
-            onHostRequest: (request: any) => handleWorkerHostRequest(request, currentCtx, pi, handlePluginAction, options.runtimeApiBridgeToken, options.internalApiToken, undefined, undefined, options.getRuntimeApiGateway),
+            onHostRequest: (request: HostRequestFrame) => handleWorkerHostRequest(request, currentCtx, pi, handlePluginAction, options.runtimeApiBridgeToken, options.internalApiToken, undefined, undefined, options.getRuntimeApiGateway, eventBus),
           });
-          return unwrapWorkerEnvelope(response, pi, currentCtx);
+          return unwrapWorkerEnvelope(response, pi, currentCtx) as AutocompleteSuggestions | null;
         },
-        applyCompletion: (lines: string[], cursorLine: number, cursorCol: number, item: any, prefix: string) => {
+        applyCompletion: (lines: string[], cursorLine: number, cursorCol: number, item: AutocompleteItem, prefix: string) => {
           const result = applyAutocompleteCompletion(lines, cursorLine, cursorCol, item, prefix);
           const currentCtx = latestContext ?? ctx;
           void ensureWorkerReady().then(() => options.registry.callPluginWorker(options.ownerSessionId, "plugins.call", {
             kind: "autocomplete", tool: "autocomplete",
             args: { method: "applyCompletion", lines, cursorLine, cursorCol, item, prefix },
-            context: sessionContext(currentCtx, pi),
+            context: sessionContext(currentCtx ?? {}, pi),
           }, {
-            onHostRequest: (request: any) => handleWorkerHostRequest(request, currentCtx, pi, handlePluginAction, options.runtimeApiBridgeToken, options.internalApiToken, undefined, undefined, options.getRuntimeApiGateway),
+            onHostRequest: (request: HostRequestFrame) => handleWorkerHostRequest(request, currentCtx, pi, handlePluginAction, options.runtimeApiBridgeToken, options.internalApiToken, undefined, undefined, options.getRuntimeApiGateway, eventBus),
           })).catch((error) => console.error("sandboxed autocomplete completion tracking failed:", error));
           return result;
         },
       };
-      ctx?.ui?.addAutocompleteProvider?.(provider as any);
+      ctx?.ui?.addAutocompleteProvider?.(() => provider);
       autocompleteRegistered = true;
       return true;
     };
@@ -509,27 +745,27 @@ export function createPluginWorkerProxyExtension(options: {
         // never in the unsandboxed runtime registry exposed by run_unsandboxed.
         __piDeskExecutionLocation: "session-worker",
         name: tool.name, label: tool.label, description: tool.description,
-        parameters: rehydrateSchema(tool.parameters) as any,
+        parameters: rehydrateSchema(tool.parameters) as ToolDefinition["parameters"],
         ...(sourceInfo ? { sourceInfo } : {}),
         ...(tool.promptSnippet ? { promptSnippet: tool.promptSnippet } : {}),
         ...(tool.promptGuidelines ? { promptGuidelines: tool.promptGuidelines } : {}),
-        ...(tool.exposure ? { exposure: tool.exposure as any } : {}),
-        ...(tool.namespace ? { namespace: tool.namespace as any } : {}),
-        ...(tool.annotations ? { annotations: tool.annotations as any } : {}),
+        ...(tool.exposure ? { exposure: tool.exposure as ToolDefinition["exposure"] } : {}),
+        ...(tool.namespace ? { namespace: tool.namespace as ToolDefinition["namespace"] } : {}),
+        ...(tool.annotations ? { annotations: tool.annotations as ToolDefinition["annotations"] } : {}),
         ...(tool.defaultActive !== undefined ? { defaultActive: tool.defaultActive } : {}),
-        ...(tool.loadMode !== undefined ? { loadMode: tool.loadMode as any } : {}),
-        execute: async (toolCallId: string, params: Record<string, unknown>, signal?: AbortSignal, onUpdate?: (partial: any) => void, ctx?: any) => {
+        ...(tool.loadMode !== undefined ? { loadMode: tool.loadMode as ExtensionWorkerToolInfo["loadMode"] } : {}),
+        execute: async (toolCallId: string, params: Record<string, unknown>, signal?: AbortSignal, onUpdate?: (partial: unknown) => void, ctx?: HostRequestContext) => {
           latestContext = ctx;
           await ensureWorkerReady();
           const response = await options.registry.callPluginWorker(options.ownerSessionId, "plugins.call", {
-            tool: tool.name, args: params, toolCallId, context: sessionContext(ctx, pi),
-          }, { onUpdate, onHostRequest: (request: any) => handleWorkerHostRequest(request, ctx, pi, handlePluginAction, options.runtimeApiBridgeToken, options.internalApiToken, signal, { toolName: tool.name, sourcePath: workerSourcePath }, options.getRuntimeApiGateway), ...(signal ? { signal } : {}) });
+            tool: tool.name, args: params, toolCallId, context: sessionContext(ctx ?? {}, pi),
+          }, { onUpdate, onHostRequest: (request: HostRequestFrame) => handleWorkerHostRequest(request, ctx, pi, handlePluginAction, options.runtimeApiBridgeToken, options.internalApiToken, signal, { toolName: tool.name, sourcePath: workerSourcePath }, options.getRuntimeApiGateway, eventBus), ...(signal ? { signal } : {}) });
           return unwrapWorkerEnvelope(response, pi, ctx);
         },
       };
-      (workerProxyDefinition.execute as any).__piDeskExecutionLocation = "session-worker";
+      (workerProxyDefinition.execute as typeof workerProxyDefinition.execute & { __piDeskExecutionLocation?: string }).__piDeskExecutionLocation = "session-worker";
       try {
-        pi.registerTool(workerProxyDefinition as any);
+        pi.registerTool(workerProxyDefinition as unknown as ToolDefinition);
         workerToolOwners.set(tool.name, workerSourcePath);
       } catch (error) {
         console.error("sandboxed plugin tool registration failed (" + tool.name + "):", error);
@@ -558,33 +794,33 @@ export function createPluginWorkerProxyExtension(options: {
       registeredWorkerCommandNames.add(command.name);
       pi.registerCommand(command.name, {
         description: command.description ?? "",
-        handler: async (args: string, ctx: any) => {
+        handler: async (args: string, ctx: HostRequestContext) => {
           latestContext = ctx;
           await ensureWorkerReady();
           const response = await options.registry.callPluginWorker(options.ownerSessionId, "plugins.call", {
-            kind: "command", tool: command.name, args: { args }, context: sessionContext(ctx, pi),
-          }, { onHostRequest: (request: any) => handleWorkerHostRequest(request, ctx, pi, handlePluginAction, options.runtimeApiBridgeToken, options.internalApiToken, undefined, undefined, options.getRuntimeApiGateway) });
+            kind: "command", tool: command.name, args: { args }, context: sessionContext(ctx ?? {}, pi),
+          }, { onHostRequest: (request: HostRequestFrame) => handleWorkerHostRequest(request, ctx, pi, handlePluginAction, options.runtimeApiBridgeToken, options.internalApiToken, undefined, undefined, options.getRuntimeApiGateway, eventBus) });
           return unwrapWorkerEnvelope(response, pi, ctx);
         },
-      } as any);
+      } as Parameters<ExtensionAPI["registerCommand"]>[1]);
     };
     const workerShortcutKeys = new Set<string>();
     const registerWorkerShortcut = (shortcut: { key: string; description?: string }) => {
       if (!shortcut || typeof shortcut.key !== "string" || workerShortcutKeys.has(shortcut.key)) return;
       workerShortcutKeys.add(shortcut.key);
-      pi.registerShortcut(shortcut.key as any, {
+      pi.registerShortcut(shortcut.key as Parameters<ExtensionAPI["registerShortcut"]>[0], {
         description: shortcut.description ?? "",
-        handler: async (ctx: any) => {
+        handler: async (ctx: HostRequestContext) => {
           latestContext = ctx;
           await ensureWorkerReady();
           const response = await options.registry.callPluginWorker(options.ownerSessionId, "plugins.call", {
-            kind: "shortcut", tool: shortcut.key, args: {}, context: sessionContext(ctx, pi),
-          }, { onHostRequest: (request: any) => handleWorkerHostRequest(request, ctx, pi, handlePluginAction, options.runtimeApiBridgeToken, options.internalApiToken, undefined, undefined, options.getRuntimeApiGateway) });
+            kind: "shortcut", tool: shortcut.key, args: {}, context: sessionContext(ctx ?? {}, pi),
+          }, { onHostRequest: (request: HostRequestFrame) => handleWorkerHostRequest(request, ctx, pi, handlePluginAction, options.runtimeApiBridgeToken, options.internalApiToken, undefined, undefined, options.getRuntimeApiGateway, eventBus) });
           return unwrapWorkerEnvelope(response, pi, ctx);
         },
-      } as any);
+      } as Parameters<ExtensionAPI["registerShortcut"]>[1]);
     };
-    const registerWorkerRegistrations = (registrations: any, refreshTools = false) => {
+    const registerWorkerRegistrations = (registrations: WorkerResponse | undefined, refreshTools = false) => {
       const before = workerToolOwners.size + registeredWorkerCommandNames.size + workerShortcutKeys.size;
       for (const tool of (registrations?.tools ?? []) as ExtensionWorkerToolInfo[]) registerWorkerTool(tool);
       for (const command of (registrations?.commands ?? []) as Array<{ name: string; description?: string }>) registerWorkerCommand(command);
@@ -593,12 +829,12 @@ export function createPluginWorkerProxyExtension(options: {
       // Tools registered from a forwarded lifecycle hook arrive after the SDK
       // created the session. Rebuild the parent agent's tool surface after adding
       // them so tool search can discover them in the turn that triggered registration.
-      if (refreshTools && after > before) (pi as any).refreshTools?.();
+      if (refreshTools && after > before) (pi as DynamicExtensionApi).refreshTools?.();
     };
     registerWorkerRegistrations(loaded);
     const subscribedEvents = new Set<string>(loaded?.events ?? []);
     let preplayedSessionStart = false;
-    let preplayedSessionStartResponse: any;
+    let preplayedSessionStartResponse: WorkerResponse | undefined;
     if (options.prepareSessionStart && subscribedEvents.has("session_start")) {
       // Subagent tool allowlists are resolved immediately after ResourceLoader setup. Some
       // plugins (including Context Mode) only register their agent-facing tools from
@@ -621,17 +857,17 @@ export function createPluginWorkerProxyExtension(options: {
         payload: { type: "session_start", reason: "startup" },
         context: sessionContext(bootstrapContext, pi),
       }, {
-        onHostRequest: (request: any) => handleWorkerHostRequest(request, bootstrapContext, pi, handlePluginAction, options.runtimeApiBridgeToken, options.internalApiToken, undefined, undefined, options.getRuntimeApiGateway),
+        onHostRequest: (request: HostRequestFrame) => handleWorkerHostRequest(request, bootstrapContext, pi, handlePluginAction, options.runtimeApiBridgeToken, options.internalApiToken, undefined, undefined, options.getRuntimeApiGateway, eventBus),
       });
       reportWorkerErrors(response);
       // This is still extension loading: registrations become part of the proxy extension
       // before the ResourceLoader returns it, so later profile selectors see the real tools.
-      registerWorkerRegistrations(response?.registrations);
-      preplayedSessionStartResponse = response;
+      registerWorkerRegistrations((response as WorkerResponse | undefined)?.registrations);
+      preplayedSessionStartResponse = response as WorkerResponse;
       preplayedSessionStart = true;
     }
     let preplayedBeforeAgentStart = false;
-    let preplayedBeforeAgentStartResponse: any;
+    let preplayedBeforeAgentStartResponse: WorkerResponse | undefined;
     if (options.prepareBeforeAgentStart && subscribedEvents.has("before_agent_start")) {
       // Some extensions register their tools from before_agent_start rather than at load
       // or session_start. This is the child's first real turn, so run that hook now with
@@ -653,16 +889,21 @@ export function createPluginWorkerProxyExtension(options: {
         payload: { type: "before_agent_start", prompt: options.firstPrompt ?? "", systemPromptOptions: {} },
         context: sessionContext(bootstrapContext, pi),
       }, {
-        onHostRequest: (request: any) => handleWorkerHostRequest(request, bootstrapContext, pi, handlePluginAction, options.runtimeApiBridgeToken, options.internalApiToken, undefined, undefined, options.getRuntimeApiGateway),
+        onHostRequest: (request: HostRequestFrame) => handleWorkerHostRequest(request, bootstrapContext, pi, handlePluginAction, options.runtimeApiBridgeToken, options.internalApiToken, undefined, undefined, options.getRuntimeApiGateway, eventBus),
       });
       reportWorkerErrors(response);
-      registerWorkerRegistrations(response?.registrations);
-      preplayedBeforeAgentStartResponse = response;
+      registerWorkerRegistrations((response as WorkerResponse | undefined)?.registrations);
+      preplayedBeforeAgentStartResponse = response as WorkerResponse;
       preplayedBeforeAgentStart = true;
     }
+    const registerWorkerEvent = pi.on as unknown as (
+      event: string,
+      handler: (payload: unknown, ctx: HostRequestContext) => Promise<unknown>,
+    ) => void;
     for (const event of FORWARDED_EVENTS) {
       if (!subscribedEvents.has(event)) continue;
-      pi.on(event as any, async (payload: unknown, ctx: any) => {
+      registerWorkerEvent(event, async (payload: unknown, ctx: HostRequestContext) => {
+        if (eventBus.isWorkerOrigin(event)) return;
         if (event === "session_start" && preplayedSessionStart) {
           preplayedSessionStart = false;
           latestContext = ctx;
@@ -682,14 +923,17 @@ export function createPluginWorkerProxyExtension(options: {
         const response = await options.registry.callPluginWorker(options.ownerSessionId, "plugins.event", {
           event,
           payload: serializable(payload),
-          context: sessionContext(ctx, pi),
-        }, { onHostRequest: (request: any) => handleWorkerHostRequest(request, ctx, pi, handlePluginAction, options.runtimeApiBridgeToken, options.internalApiToken, undefined, undefined, options.getRuntimeApiGateway) });
+          context: sessionContext(ctx ?? {}, pi),
+        }, { onHostRequest: (request: HostRequestFrame) => handleWorkerHostRequest(request, ctx, pi, handlePluginAction, options.runtimeApiBridgeToken, options.internalApiToken, undefined, undefined, options.getRuntimeApiGateway, eventBus) });
         reportWorkerErrors(response);
         // Lifecycle hooks can register tools after asynchronous bridge startup.
-        registerWorkerRegistrations(response?.registrations, true);
+        registerWorkerRegistrations((response as WorkerResponse | undefined)?.registrations, true);
         const results = unwrapWorkerEnvelope(response, pi, ctx);
+        if (event === "session_shutdown") closeCustomUiStates();
         return mergeEventResults(event, Array.isArray(results) ? results : []);
       });
     }
   };
+  (factory as typeof factory & { eventBus: PluginWorkerEventBus }).eventBus = eventBus;
+  return factory;
 }

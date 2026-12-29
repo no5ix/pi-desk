@@ -753,6 +753,7 @@ export class AgentSessionWrapper {
   private activeMutatingCommands = 0;
   private sessionReplacement: "fork" | "clone" | null = null;
   private agentRunNeedsCompletion = false;
+  private runBackgroundWorkStarted = false;
   /**
    * Whether the run that set `agentRunNeedsCompletion` is the app's own work, whose finish is
    * announced. A background task that finishes asks the agent for a turn about its result (the
@@ -1745,6 +1746,7 @@ export class AgentSessionWrapper {
         this.stallNotifiedMs = 0;
       }
       if (event.type === "agent_start") {
+        this.runBackgroundWorkStarted = false;
         // A run that starts in the moment after the extension reported a task settling, with no
         // request of this conversation behind it, is the extension handing in its result: the card
         // says it. A run the app asked for keeps its announcement. A second `agent_start` while a
@@ -1907,6 +1909,15 @@ export class AgentSessionWrapper {
     return this.longRunningCommandCollector?.snapshot() ?? [];
   }
   private trackActiveToolEvent(event: AgentEvent): void {
+    if (event.type === "tool_execution_start" || event.type === "tool_execution_update") {
+      const toolName = typeof event.toolName === "string" ? event.toolName : "";
+      const args = event.args as { code?: unknown; background?: unknown } | undefined;
+      if (toolName === "bg_run"
+        || (toolName === "codemode" && typeof args?.code === "string" && /\bbg_run\b/.test(args.code))
+        || (toolName === "ctx_execute" && args?.background === true)) {
+        this.runBackgroundWorkStarted = true;
+      }
+    }
     const toolCallId = event.toolCallId;
     if (typeof toolCallId !== "string") return;
     if (isNestedToolExecutionEvent(event)) {
@@ -2282,7 +2293,7 @@ export class AgentSessionWrapper {
       void noteConversationRunSettled(this.sessionId, {
         startedAt: runStartedAt ?? undefined,
         endedAt: finishedAt,
-        backgroundWorkStarted: false,
+        backgroundWorkStarted: this.runBackgroundWorkStarted,
         composerWorkPending,
       }).catch((error: unknown) => {
         console.error("[pi-web] failed to announce the finished conversation:", error instanceof Error ? error.message : error);
@@ -2323,7 +2334,7 @@ export class AgentSessionWrapper {
         this.sessionId,
         withRunSpan(this.lastRunOutcome, announceStartedAt, finishedAt),
         this.localRunRequestedAt,
-        false,
+        this.runBackgroundWorkStarted,
         composerWorkPending,
       );
     } catch (error) {
@@ -7146,9 +7157,10 @@ export async function startRpcSession(
     const subagentLoaderOptions = subagentResources
       ? subagentExtensionLoaderOptions(subagentResources, configuredPackageRoots(sessionCwd, agentDir, settingsManager))
       : null;
-    // Host extensions share the session's SDK event bus; no plugin-specific
-    // entrypoint or event-bus selection is needed here.
-    const sessionEventBus = createEventBus();
+    // Host extensions share the parent SDK event bus. The worker proxy adds a
+    // generic routed view for channels owned by the session worker.
+    const parentEventBus = createEventBus();
+    let sessionEventBus = parentEventBus;
     let pluginWorkerSessionId: string | undefined;
       if (pluginExtensionPlan.sandboxedPaths.length > 0 && sessionSandbox) {
         if (!sessionSandboxRuntimeActive) {
@@ -7181,6 +7193,7 @@ export async function startRpcSession(
           pluginWorkerProxy = createPluginWorkerProxyExtension({
             ownerSessionId: pluginWorkerSessionId,
             registry,
+            eventBus: parentEventBus,
             paths: pluginExtensionPlan.sandboxedPaths,
             runtimeApiBridgeToken,
             internalApiToken,
@@ -7206,6 +7219,7 @@ export async function startRpcSession(
           throw error;
         }
       }
+    sessionEventBus = (pluginWorkerProxy as unknown as { eventBus?: typeof parentEventBus } | undefined)?.eventBus ?? parentEventBus;
     
     // Built-in host APIs are attached to this session registry once the
     // session executor and policy are known.

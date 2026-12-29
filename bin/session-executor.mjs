@@ -129,6 +129,10 @@ const active = {
 let shuttingDown = false;
 const pluginHostRequests = new Map();
 const pluginWorker = createPluginWorkerHost({
+  sendEvent: (frame) => {
+    if (!leaseSocket || leaseSocket.destroyed) throw new Error("session executor lease is unavailable for plugin events");
+    leaseSocket.write(encodeFrame({ type: "plugin-event", ...frame }));
+  },
   executeTool: async (name, args, options = {}) => {
     const factory = toolFactories[name];
     if (!factory) throw new Error("nested tool is not available inside the session executor: " + name);
@@ -272,7 +276,7 @@ async function dispatch(socket, message) {
     return;
   }
   if (message.op === "plugins.init" || message.op === "plugins.call"
-    || message.op === "plugins.event" || message.op === "plugins.settings"
+    || message.op === "plugins.event" || message.op === "plugins.bus" || message.op === "plugins.settings"
     || message.op === "plugins.shutdown") {
     const check = validatePluginWorkerRequest(message);
     if (!check.ok) {
@@ -361,7 +365,9 @@ async function dispatch(socket, message) {
       socket.write(encodeFrame({ type: "plugin-request", id: message.id, requestId, method, args }));
     });
     try {
-      const result = await pluginWorker.emit(message, controller.signal, requestHost);
+      const result = message.op === "plugins.bus"
+        ? await pluginWorker.emitBus(message, controller.signal, requestHost)
+        : await pluginWorker.emit(message, controller.signal, requestHost);
       socket.write(encodeFrame({ type: "result", id: message.id, ok: true, result }));
     } catch (error) {
       socket.write(encodeFrame({ type: "result", id: message.id, ok: false, error: error instanceof Error ? error.message : String(error) }));

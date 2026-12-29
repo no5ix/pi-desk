@@ -9,7 +9,7 @@ see, and a task in the conversation the panel cannot stop.
 
 ## The contract it reads
 
-The extension publishes a host interface on the session's `EventBus`
+The extension publishes a host interface on the session's routed `EventBus`
 (`node_modules/pi-background-tasks/docs/api/eventbus-host-v1.md`):
 
 - `pi-background-tasks:host:request:v1` — `{schema_version, request_id, operation, payload}`.
@@ -54,24 +54,21 @@ worker. There is no Background Tasks-specific entrypoint resolver or loading exc
 
 ## Where the bridge lives (`lib/rpc-manager.ts`)
 
-`lib/sandbox/plugin-worker-plan.ts` resolves the entrypoint as above and hands it to the session
-as `additionalExtensionPaths`, together with an `extensionsOverride` that keeps **one**
-activation. In normal sessions, Pi Desk uses a session-scoped adapter and captures the
-extension's tool definitions into the session-owned API registry; the model invokes those APIs
-through the single `run_unsandboxed` gateway rather than receiving separate `bg_*` tools. Each
-child spawn is an owner-scoped `spawn_child` API call: Sentinel review, session-lease checks, and
-the final host-or-Seatbelt decision live in that adapter, not in a package-specific preflight RPC.
-The package keeps its original session registry and EventBus. Chat workspaces retain their
-dedicated loader and tool-surface policy. Two activations mean two registries and a panel that leases one of them: a task
-started in the conversation would not appear, and a task in the panel would not be stoppable.
-The user's own copy wins the dedupe — anything under `~/.pi/agent` (the plugin layout) or under
-pi's package dir counts as the user's — because that is the copy `/bg`, `/tasks` and the
-extension's update notice talk about.
+`lib/sandbox/plugin-worker-plan.ts` resolves the entrypoint as above and supplies the same enabled
+paths to the parent runtime and the per-session worker. The parent instance remains available for
+host capabilities; the session worker owns the session activation's registry. The generic router in
+`lib/sandbox/plugin-event-bus.ts` uses the worker's actual event subscriptions to choose the
+authoritative bus: host emissions on those channels go to the worker, and worker emissions return
+as authenticated executor frames on the parent bus. There is no second task registry and no
+Background Tasks-specific routing. Chat workspaces retain their dedicated loader and tool-surface
+policy. The user's own copy wins logical-identity dedupe — anything under `~/.pi/agent` (the plugin
+layout) or under pi's package dir counts as the user's — because that is the copy `/bg`, `/tasks`
+and the extension's update notice talk about.
 
 `lib/background-tasks/bridges.ts` keeps one `BackgroundTaskHostClient` per live conversation,
 keyed by session id and grouped by `cwd`. `lib/rpc-manager.ts` attaches it when the wrapper is
 created and releases it in `destroy()`/`shutdown()` — a bridge outliving its session is a client
-with two listeners on a bus whose extension is gone. The bridge is created on the **same
+with two listeners on a bus whose extension is gone. The bridge is created on the **same routed
 `EventBus` instance** the session's extensions were handed, before the session binds, which is
 why the activation's `ready` frame is heard and not missed.
 
@@ -81,7 +78,9 @@ only. A task id belonging to a sibling conversation is answered with the extensi
 `NOT_FOUND` — that is the true news, and truer than a pi-desk index of task ids (a second
 registry) or a probe of the project's other conversations, whose tasks the card does not show. An
 activation that does not answer is reported in `sessions[].state` and contributes no tasks and no
-counts — a partial answer is not "nothing is running".
+counts — a partial answer is not "nothing is running". Reconnecting to a live worker preserves its
+registry; a true worker/process shutdown closes that activation, and pi-desk does not invent a
+second persistent mirror of task state.
 
 `stop_all` acts on the frozen selection it is handed. The card hands it the running ids it is
 showing; the composer's stop control has a count and no list, so it sends `allRunning: true` and
@@ -344,6 +343,12 @@ is sent: a card with no numbers to show is a worse answer than the message. **No
 the extension API** — the app maps a command the extension already registers onto the surface it
 already has, and `/bg-tasks <taskId>` opens the card on the project's list, where the task is a row.
 `lib/background-tasks/command.test.mjs` and `hooks/mcp-slash-command.test.mjs` pin it.
+
+For an interactive host UI, the generic worker proxy keeps the plugin's `ctx.ui.custom` factory in
+the worker and exposes only an opaque component handle to the host. Render, input, invalidation,
+`done`, disposal, and worker shutdown cross the existing plugin RPC boundary as serializable data;
+callback-valued UI options and keybinding queries fail explicitly instead of being serialized or
+silently stubbed. The browser's non-interactive card mapping above is independent of that proxy.
 
 ## The finished task is announced by the card, not by the chat or a burst
 
