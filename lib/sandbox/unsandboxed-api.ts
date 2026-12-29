@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
-import { dirname, resolve as resolvePath } from "node:path";
+import { resolve as resolvePath } from "node:path";
 import { logicalPluginExtensionIdentity } from "./plugin-identity.ts";
 import { Type, type TSchema } from "typebox";
 import { Value } from "typebox/value";
@@ -237,7 +237,7 @@ export function withUnsandboxedApiRegistryBridge(
     const candidates = pathCandidates(extension);
     const matchedPath = candidates.find((candidate) => gatewayOnlyPaths.has(candidate));
     if (!matchedPath) return undefined;
-    const logicalIdentity = logicalExtensionOwnerPath(matchedPath);
+    const logicalIdentity = logicalPluginExtensionIdentity(matchedPath);
     return {
       // Different physical installations of the same package entry point share
       // one owner. This prevents global + workspace copies from colliding on
