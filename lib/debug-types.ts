@@ -315,8 +315,10 @@ export type DebugEventStreamState =
 /**
  * Why the page closed its stream: "released" (hidden page, #1283), "grace_end" (a non-selected id's
  * grace ran out), "send_failed", "set_tools" (a tool change moved to a new id), "rebuilt" (the
- * server rebuilt the wrapper), "deselected" (another session was shown), "stuck" (a source never
- * left CONNECTING), "replaced" (a stream for another id took its place).
+ * server rebuilt the wrapper), "deselected" (another session was shown), "selection_cleanup"
+ * (the selected-session effect released its stream), "session_identity_cleanup" (the hook moved
+ * to another session identity), "stuck" (a source never left CONNECTING), "replaced" (a stream
+ * for another id took its place).
  */
 export type DebugStreamCloseReason =
   | "released"
@@ -325,6 +327,8 @@ export type DebugStreamCloseReason =
   | "set_tools"
   | "rebuilt"
   | "deselected"
+  | "selection-cleanup"
+  | "session-identity-cleanup"
   | "stuck"
   | "replaced";
 
