@@ -54,6 +54,7 @@ import {
   onRpcSessionRegistered,
   persistRpcSessionFile,
   renameRpcSession,
+  reserveRpcSession,
   setRpcChatUnlock,
   setRpcSessionTools,
   shutdownAllRpcSessions,
@@ -1632,6 +1633,11 @@ export class RuntimeHost {
       }
       case "tasks.snapshots": return getRpcTaskSnapshots();
 
+      case "session.reserve": {
+        const cwd = required(params.cwd, "cwd");
+        const options = (params.options ?? {}) as Pick<RpcSessionStartOptions, "toolNames" | "initialModel" | "thinkingLevel">;
+        return reserveRpcSession(cwd, options);
+      }
       case "session.start": {
         const sessionId = required(params.sessionId, "sessionId");
         const sessionFile = stringOr(params.sessionFile, "") ?? "";
@@ -2199,7 +2205,7 @@ function flag(wrapper: unknown, read: () => boolean): boolean {
 const RUNTIME_METHOD_LIST = [
   "health", "info", "status", "events.replay",
   "sessions.list", "sessions.running", "sessions.hasBusyForCwd", "sessions.destroyForCwd", "sessions.enforceIdleCap",
-  "tasks.snapshots", "session.start", "session.exists", "session.persistFile", "session.chatAccess", "session.state", "session.command", "session.setTools",
+  "tasks.snapshots", "session.reserve", "session.start", "session.exists", "session.persistFile", "session.chatAccess", "session.state", "session.command", "session.setTools",
   "session.setChatUnlock", "session.supervisorChanged", "session.rename", "session.setName", "session.appendCustomEntry", "session.lease", "session.release", "session.shutdown",
   "session.queuedMessages", "session.subscribe", "session.liveRead", "session.entries", "session.entry",
   "session.manager", "session.view", "session.autoName",

@@ -3910,18 +3910,14 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         if (!sid) throw new Error("Unable to create a session for the prompt");
         targetSessionId = sid;
       }
-      // The Scheduled page names this task by the conversation's actual tools, not a safe
-      // default the reader never chose: a pinned preset travels as-is, and `configured`
-      // is resolved from the live tool list — pi's `defaultTools`, read back through
-      // `get_tools`. A read that answers nothing leaves the preset absent, and the task
-      // keeps its safe `read-only` default instead of guessing.
-      let sendLaterToolPreset: ConcreteToolPreset | undefined;
-      if (toolPreset !== CONFIGURED_TOOL_PRESET) {
-        sendLaterToolPreset = toolPreset;
-      } else if (targetSessionId) {
-        const liveTools = await loadTools(targetSessionId);
-        if (liveTools) sendLaterToolPreset = getPresetFromTools(liveTools);
-      }
+      // A targeted Send Later run keeps the conversation's own tools; its task preset is
+      // descriptive metadata, not the tool allow-list used by the run. Do not put the user's
+      // Send Later gesture behind get_tools: a just-created session may still be binding
+      // extensions, and that read used to delay the waiting card by several seconds. Keep the
+      // conservative read-only value in the create request, then reconcile the label in the
+      // background once the session can answer.
+      const sendLaterToolPreset: ConcreteToolPreset | undefined =
+        toolPreset !== CONFIGURED_TOOL_PRESET ? toolPreset : undefined;
       const createdTask = await createSendLaterTask(buildSendLaterTaskInput({
         ...(sendLaterToolPreset ? { toolPreset: sendLaterToolPreset } : {}),
         prompt: message,
@@ -3948,6 +3944,30 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // the store; they must not hold up the gesture that just created the task.
       upsertScheduledTask(createdTask.task);
       void refreshScheduledTasks();
+      if (toolPreset === CONFIGURED_TOOL_PRESET && targetSessionId) {
+        // The task already exists and its waiting card is visible. Resolve the configured
+        // preset after the user-facing operation, then correct only the task's descriptive
+        // preset. Targeted execution continues to use the target session's own live tools.
+        void (async () => {
+          const liveTools = await loadTools(targetSessionId);
+          if (!liveTools) return;
+          const resolvedPreset = getPresetFromTools(liveTools);
+          if (!resolvedPreset || resolvedPreset === createdTask.task.toolPreset) return;
+          try {
+            const updated = await scheduledApi.update(createdTask.task.id, {
+              toolPreset: resolvedPreset,
+              ...(resolvedPreset === "default" || resolvedPreset === "full"
+                ? { acknowledgeUnattendedWrites: true }
+                : {}),
+            });
+            upsertScheduledTask(updated.task);
+          } catch (error) {
+            // The task may have been deleted or edited while this best-effort metadata read
+            // was in flight. The prompt is already scheduled; never turn that into a send error.
+            console.warn("Could not reconcile the Send Later tool preset:", error);
+          }
+        })();
+      }
       // Nothing is added to the transcript: the prompt waits as a task, and the conversation
       // shows it as a waiting card derived from that task (components/ComposerSendLater.tsx
       // `SendLaterPendingCard`, `pendingSendLaterTasks`). The bubble a normal send appends is

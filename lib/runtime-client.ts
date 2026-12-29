@@ -1181,6 +1181,20 @@ export interface RuntimeSessionStartOptions {
 }
 
 /**
+ * Reserve a durable session id and header-only transcript without waiting for Pi's full
+ * extension/model initialization. The runtime later opens the same file through session.start.
+ */
+export async function reserveRpcSession(
+  cwd: string,
+  options: Pick<RuntimeSessionStartOptions, "toolNames" | "initialModel" | "thinkingLevel"> = {},
+): Promise<{ sessionId: string; sessionFile: string; cwd: string }> {
+  return requestRuntime<{ sessionId: string; sessionFile: string; cwd: string }>(
+    "session.reserve",
+    { cwd, options },
+  );
+}
+
+/**
  * Create or resume a session, in the runtime.
  *
  * `sessionId` is the app's key: a `__new__<uuid>` key means "a session of mine, not yet named",

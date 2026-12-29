@@ -143,6 +143,7 @@ export const RUNTIME_METHODS = [
   "sessions.destroyForCwd",
   "sessions.enforceIdleCap",
   "tasks.snapshots",
+  "session.reserve",
   "session.start",
   "session.exists",
   "session.persistFile",
@@ -204,6 +205,7 @@ export type RuntimeMethod = (typeof RUNTIME_METHODS)[number];
  * a prompt whose response is lost in a disconnect must not be sent twice.
  */
 export const RUNTIME_MUTATING_METHODS: readonly RuntimeMethod[] = [
+  "session.reserve",
   "session.start",
   "session.command",
   "session.setTools",
