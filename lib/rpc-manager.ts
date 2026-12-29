@@ -1178,6 +1178,21 @@ export class AgentSessionWrapper {
   }
 
   /**
+   * Keep the input-wait clock aligned with the actual dialog lifecycle, not the next watchdog tick.
+   * Multiple blocking dialogs share the first request's clock; closing one does not reset another.
+   */
+  private syncAwaitingInputLiveness(): void {
+    const awaiting = this.isRunning() && [...this.pendingUiRequests.values()].some((request) =>
+      isBlockingExtensionUiRequest(request as unknown as ExtensionUiRequest));
+    if (awaiting) {
+      this.awaitingInputSince ??= Date.now();
+    } else {
+      this.awaitingInputSince = null;
+      this.awaitingInputNotified = false;
+    }
+  }
+
+  /**
    * Runtime-owned permission wait. This is separate from MCP connection waits:
    * it is visible as its own phase and is never stall-eligible.
    */
@@ -4762,6 +4777,7 @@ export class AgentSessionWrapper {
         abortSignal.removeEventListener("abort", onAbort);
         this.pendingUiRequests.delete(id);
         this.pendingUiResponses.delete(id);
+        this.syncAwaitingInputLiveness();
         this.emit({ type: "extension_ui_closed", id });
       };
       const settle = (value: T) => {
@@ -4777,6 +4793,7 @@ export class AgentSessionWrapper {
       abortSignal.addEventListener("abort", onAbort, { once: true });
 
       this.pendingUiRequests.set(id, fullRequest as AgentEvent);
+      this.syncAwaitingInputLiveness();
       this.pendingUiResponses.set(id, {
         resolve: (response) => settle(parseResponse(response)),
         cancel: () => settle(defaultValue),
