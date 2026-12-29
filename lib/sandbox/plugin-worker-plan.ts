@@ -1,6 +1,7 @@
 import { DefaultPackageManager, type SettingsManager } from "@earendil-works/pi-coding-agent";
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
+import { logicalPluginExtensionIdentity } from "./plugin-identity.ts";
 
 type JsonObject = Record<string, unknown>;
 
@@ -141,7 +142,7 @@ export async function resolveSessionPluginExtensionPaths(
   const bundledRootSet = new Set(bundled.packageRoots.map((root) => {
     try { return realpathSync(root); } catch { return resolve(root); }
   }));
-  const enabled = extensions.filter((entry) => {
+  const discovered = extensions.filter((entry) => {
     if (entry?.enabled !== true || typeof entry.path !== "string" || !isAbsolute(entry.path)) return false;
     try {
       // Some SDK versions turn an object-form package manifest into the package
@@ -151,6 +152,18 @@ export async function resolveSessionPluginExtensionPaths(
     } catch {
       // The loader will report a missing/invalid entry with its normal diagnostic.
     }
+    return true;
+  });
+  // A vendored package and an installed copy can describe the same upstream
+  // extension under different npm package names. Load only the first enabled
+  // entry for each logical extension in both runtimes; keep unrelated extensions
+  // (including multiple entrypoints from one package) independent.
+  const seenIdentities = new Set<string>();
+  const enabled = discovered.filter((entry) => {
+    const identity = logicalPluginExtensionIdentity(entry.path as string);
+    if (!identity) return true;
+    if (seenIdentities.has(identity)) return false;
+    seenIdentities.add(identity);
     return true;
   });
 
