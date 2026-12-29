@@ -935,6 +935,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const defaultThinkingLevelRef = useRef<ConcreteThinkingLevel | null>(null);
   const promptRunIdRef = useRef(0);
   const optimisticUserMessageKeyRef = useRef<string | null>(null);
+  // Keep the submitted row available to an opening history read that races the
+  // first React render or the server's first persisted transcript snapshot.
+  const optimisticPendingMessageRef = useRef<AgentMessage | null>(null);
   const modelSwitchPendingRef = useRef(false);
   const draftKeyAliasesRef = useRef(new Map<string, string>());
   const sessionHookMountedRef = useRef(true);
@@ -1612,6 +1615,20 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // a shared trunk: when its first row is inside the loaded window, only the prefix before
       // that row is retained and the abandoned tail is replaced.
       const nextBranchToken = d.context.branchToken ?? d.leafId ?? "empty";
+      // Session promotion starts the opening read before the prompt RPC has necessarily
+      // persisted its first row. Keep the submitted bubble even if that read wins the race
+      // against React's render of the optimistic append.
+      const pendingPrompt = optimisticPendingMessageRef.current;
+      if (
+        d.context.messages.length === 0
+        && pendingPrompt
+        && !messagesRef.current.some((message) => message.role === "user"
+          && userMessageKey(message) === userMessageKey(pendingPrompt))
+      ) {
+        const keptMessages = [...messagesRef.current, pendingPrompt];
+        messagesRef.current = keptMessages;
+        dispatchHistoryRows({ type: "messages", update: keptMessages });
+      }
       const readLaggedBehindLiveAppend = !options?.rebranch && isLaggingLiveBranchRead({
         requestBranchToken: branchTokenAtLoadStart,
         currentBranchToken: historyBranchTokenRef.current,
@@ -2844,6 +2861,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       rpcPromptPendingRef.current = false;
       sdkAgentActiveRef.current = false;
       optimisticUserMessageKeyRef.current = null;
+      optimisticPendingMessageRef.current = null;
       const wasRunning = settleUiStage();
       if (promptWasPending) {
         notifyPromptStage(runId);
@@ -3228,6 +3246,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           setRunStall(null);
           setServerToolCallIds(NO_TOOL_CALL_IDS);
           optimisticUserMessageKeyRef.current = null;
+       optimisticPendingMessageRef.current = null;
           const firstNotification = notifyPromptStage(runId, event.aborted === true);
           if (!promptWasPending && !firstNotification) break;
 
@@ -3352,6 +3371,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           const deliveredKey = userMessageKey(delivered);
           const optimisticKey = optimisticUserMessageKeyRef.current;
           optimisticUserMessageKeyRef.current = null;
+       optimisticPendingMessageRef.current = null;
           const lastRendered = messagesRef.current[messagesRef.current.length - 1];
           const consumesOptimistic = Boolean(
             optimisticKey && lastRendered?.role === "user" && userMessageKey(lastRendered) === optimisticKey,
@@ -3729,6 +3749,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         : message,
       timestamp: Date.now(),
     };
+    optimisticPendingMessageRef.current = userMsg;
     setMessages((prev) => [...prev, userMsg]);
     // The bubble's slot in `entryIds` opens now and is filled when the stream
     // names the entry the delivered message became.
@@ -3809,6 +3830,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       addNotice({ type: "error", message: errorMessage(e) });
       restoreSubmission(message, images, composerDraftKey);
       optimisticUserMessageKeyRef.current = null;
+      optimisticPendingMessageRef.current = null;
       // Rejection only describes this submission. Another tab or an event we
       // missed may still have a real run active for the same session, so keep
       // its SSE connection until server state says the wrapper is idle.
