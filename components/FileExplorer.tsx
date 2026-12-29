@@ -204,7 +204,7 @@ async function fetchRawEntries(dirPath: string, options: ListingRequestOptions =
   const res = await fetchWithDeadline(
     `/api/files/${encodeFilePathForApi(dirPath)}?type=list`,
     PANEL_READ_TIMEOUT_MS,
-    {},
+    { cache: "no-store" },
     { message: options.deadlineMessage },
   );
   if (!res.ok) throw await responseError(res, "Failed to load files");
