@@ -746,13 +746,25 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
               continue;
             }
             try {
-              const result = await api.execute(
+              const executeApi = () => api.execute(
                 `${toolCallId}:unsandboxed:${index}`,
                 preparedArgs,
                 signal,
                 onUpdate,
                 ctx as ExtensionToolContext,
               );
+              // The gateway is itself a parent-runtime tool boundary. Bind each
+              // API invocation to the real session context before entering the API:
+              // bg_run may cross asynchronous extension/EventBus boundaries before
+              // its spawn reaches the trusted launcher. Never derive this identity
+              // from gateway arguments or API arguments.
+              const sessionManager = (ctx as ExtensionToolContext & {
+                sessionManager?: { getSessionId?: () => string };
+              } | undefined)?.sessionManager;
+              const sessionId = sessionManager?.getSessionId?.();
+              const result = typeof sessionId === "string" && sessionId.length > 0
+                ? await withTrustedSessionSpawnScope(sessionId, executeApi)
+                : await executeApi();
               results.push({
                 tool: call.tool,
                 result,
