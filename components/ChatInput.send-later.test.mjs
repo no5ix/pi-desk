@@ -127,6 +127,21 @@ test("a blank card's Send Later schedules a Continue while a run is live", async
   assert.equal(f.calls.later[0][0], "Continue", "the blank arrow's prompt is the one scheduled");
 });
 
+test("async submission completion is awaited before the composer draft is cleared", () => {
+  const source = readFileSync(new URL("./ChatInput.tsx", import.meta.url), "utf8");
+  const start = source.indexOf("const submitResolvedMessage = useCallback");
+  const end = source.indexOf("}, [draftKey, clearInput, sessionMentionTargetsRef]);", start);
+  assert.notEqual(start, -1, "submitResolvedMessage is missing");
+  assert.notEqual(end, -1, "submitResolvedMessage boundary is missing");
+  const submit = source.slice(start, end);
+  const awaitAt = submit.indexOf("const accepted = await submit(");
+  const clearAt = submit.indexOf("if (!clearBeforeSubmit && unchanged()) clearInput()");
+  assert.ok(awaitAt !== -1 && clearAt > awaitAt,
+    "the composer must retain its prompt until the async send callback settles");
+  assert.match(submit, /if \(accepted === false\) return false;/,
+    "a refused schedule must leave the draft intact");
+});
+
 test("the Send button and Enter route an armed press to handleSend, not sendQueued", () => {
   const source = readFileSync(new URL("./ChatInput.tsx", import.meta.url), "utf8");
   assert.match(source, /onClick=\{showStop \? stopRuns : sendLaterPress \? handleSend : isStreaming/, "the button schedules an armed press while streaming");
