@@ -2440,7 +2440,7 @@ export function AppShell() {
         if (!full) return;
         setSelectedSession((prev) => (
           prev?.id === sessionId
-            ? { ...prev, ...full, transient: full.transient ?? false }
+            ? mergeCatalogRow(prev, full)
             : prev
         ));
       })
