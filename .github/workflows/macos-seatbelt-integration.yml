@@ -43,3 +43,5 @@ jobs:
           lib/sandbox/seatbelt-proof.test.mjs
           lib/sandbox/child-launcher.test.mjs
           lib/sandbox/session-context.test.mjs
+          lib/sandbox/sandbox.test.mjs
+          lib/sandbox/session-executor.test.mjs
