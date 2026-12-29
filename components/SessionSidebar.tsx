@@ -1135,9 +1135,9 @@ function SessionSidebarBase({ selectedSessionId, optimisticSession, onSelectSess
   }, [selectedCwdProp]);
 
   // Load worktrees for the current effective cwd
-  useLayoutEffect(() => {
+  useEffect(() => {
     if (!selectedCwd || selectedCwdIsChat) {
-      setWorktreeState(null);
+      setWorktreeState((current) => current === null ? current : null);
       return;
     }
     let cancelled = false;
@@ -1146,7 +1146,7 @@ function SessionSidebarBase({ selectedSessionId, optimisticSession, onSelectSess
       .then((d: { projectRoot?: string; projectKey?: string; isGit?: boolean; isTopLevel?: boolean; currentWorktreePath?: string | null; worktrees?: WorktreeEntry[]; error?: string }) => {
         if (cancelled) return;
         if (d.error || !d.projectRoot) {
-          setWorktreeState(null);
+          setWorktreeState((current) => current === null ? current : null);
           return;
         }
         setWorktreeState({
@@ -1160,32 +1160,38 @@ function SessionSidebarBase({ selectedSessionId, optimisticSession, onSelectSess
         });
       })
       .catch(() => {
-        if (!cancelled) setWorktreeState(null);
+        if (!cancelled) setWorktreeState((current) => current === null ? current : null);
       });
     return () => { cancelled = true; };
   }, [selectedCwd, selectedCwdIsChat, refreshKey, wtPollTick]);
 
   // Keep the worktree/branch display honest when branches are switched outside
   // pi (terminal, IDE, another client): poll while the tab is visible and
-  // refresh on window focus. `git worktree list` is a cheap local op.
+  // refresh on window focus. Coalesce focus/visibility bursts so a focus loop
+  // during session creation cannot drive an unbounded React update cascade.
+  const lastWtPollAtRef = useRef(0);
   useEffect(() => {
-    const bump = () => setWtPollTick((t) => t + 1);
-    const onVisible = () => {
-      if (document.visibilityState === "visible") bump();
+    const bump = () => {
+      if (document.visibilityState !== "visible") return;
+      const now = Date.now();
+      if (now - lastWtPollAtRef.current < 1_000) return;
+      lastWtPollAtRef.current = now;
+      setWtPollTick((tick) => tick + 1);
     };
-    const id = setInterval(onVisible, 10_000);
-    window.addEventListener("focus", bump);
+    const onVisible = () => bump();
+    const id = window.setInterval(onVisible, 10_000);
+    window.addEventListener("focus", onVisible);
     document.addEventListener("visibilitychange", onVisible);
     return () => {
-      clearInterval(id);
-      window.removeEventListener("focus", bump);
+      window.clearInterval(id);
+      window.removeEventListener("focus", onVisible);
       document.removeEventListener("visibilitychange", onVisible);
     };
   }, []);
 
   // Most-recent projects, deduped by projectRoot, used to pick the default
   // cwd when no session is selected yet.
-  const recentProjects = getRecentProjects(allSessions);
+  const recentProjects = useMemo(() => getRecentProjects(allSessions), [allSessions]);
   // Auto-select cwd and restore session from URL on first load
   useEffect(() => {
     if (loading || skipInitialProjectSelection) return;
