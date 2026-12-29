@@ -127,6 +127,8 @@ export class AgentEventConnection {
   private current: Connection | null = null;
   private retry: { sessionId: string; timer: ReturnType<typeof setTimeout>; dueAt: number } | null = null;
   private retryGeneration = 0;
+  /** Explicit prompt/send callers may outlive a brief React selection-effect cleanup. */
+  private explicitWaiters = new Map<string, number>();
   private endedSessionId: string | null = null;
   /** The session whose live stream dropped; its next `connected` resumes it (`onResumed`). */
   private lostSessionId: string | null = null;
@@ -180,7 +182,7 @@ export class AgentEventConnection {
   maintain(sessionId: string): void {
     if (this.endedSessionId === sessionId || !this.options.shouldMaintain(sessionId)) return;
     const retryGeneration = this.retryGeneration;
-    void this.ensureConnected(sessionId).catch((error) => {
+    void this.ensureConnectedInternal(sessionId, false).catch((error) => {
       if (retryGeneration !== this.retryGeneration) return;
       if (error instanceof AgentEventConnectionError) {
         if (error.status === "startup_error") this.stopRetrying();
@@ -192,6 +194,17 @@ export class AgentEventConnection {
   }
 
   async ensureConnected(sessionId: string): Promise<void> {
+    this.explicitWaiters.set(sessionId, (this.explicitWaiters.get(sessionId) ?? 0) + 1);
+    try {
+      await this.ensureConnectedInternal(sessionId, true);
+    } finally {
+      const remaining = (this.explicitWaiters.get(sessionId) ?? 1) - 1;
+      if (remaining > 0) this.explicitWaiters.set(sessionId, remaining);
+      else this.explicitWaiters.delete(sessionId);
+    }
+  }
+
+  private async ensureConnectedInternal(sessionId: string, preserveExplicitWaiter: boolean): Promise<void> {
     if (this.endedSessionId === sessionId) throw new AgentEventConnectionError("closed");
     while (true) {
       let connection = this.current;
@@ -216,7 +229,10 @@ export class AgentEventConnection {
           error instanceof AgentEventConnectionError
           && error.status === "closed"
           && this.endedSessionId !== sessionId
-          && this.options.shouldMaintain(sessionId)
+          && (
+            this.options.shouldMaintain(sessionId)
+            || (preserveExplicitWaiter && (this.explicitWaiters.get(sessionId) ?? 0) > 0)
+          )
         ) {
           continue;
         }
