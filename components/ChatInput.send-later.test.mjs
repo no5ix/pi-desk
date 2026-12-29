@@ -107,6 +107,44 @@ test("the draft and Send Later moment stay until the async scheduler accepts the
   assert.deepEqual(f.calls.clears, [null], "the moment clears only after scheduler acceptance");
 });
 
+test("an accepted Send Later clears the temporary draft parked during new-session promotion", async () => {
+  const armed = Date.now() + 10 * MINUTE;
+  const cleared = { sent: [], drafts: [], copies: [] };
+  const context = {
+    value: "the prompt",
+    attachedImages: [],
+    attachedFilesRef: { current: [] },
+    canSendBlankPrompt: false,
+    onAudioUnlock() {},
+    sendLaterArmed: true,
+    sendLaterAt: armed,
+    sendLaterTimeIsValid,
+    setSendLaterAt() {},
+    setSendLaterPastNotice() {},
+    workspaceUnavailable: null,
+    isStreaming: false,
+    runBuiltinCommand: async () => false,
+    draftKeyRef: { current: "new-session-draft" },
+    clearSentDraft: (key) => cleared.sent.push(key),
+    clearDraft: (key) => cleared.drafts.push(key),
+    clearDeviceCopy: (key) => cleared.copies.push(key),
+    async submitResolvedMessage(text, images, submit) {
+      const accepted = await submit(text, images);
+      return accepted !== false;
+    },
+    onSendLater: async () => {
+      // ensureNewSession promotes the composer while the schedule request is pending.
+      context.draftKeyRef.current = "created-session-id";
+      return true;
+    },
+  };
+  const send = chatInputCallback("handleSend", context);
+  await send();
+  assert.deepEqual(cleared.sent, ["new-session-draft"]);
+  assert.deepEqual(cleared.drafts, ["new-session-draft"]);
+  assert.deepEqual(cleared.copies, ["new-session-draft"]);
+});
+
 test("a rejected async Send Later keeps the scheduled moment armed", async () => {
   const armed = Date.now() + 10 * MINUTE;
   const f = composer({ at: armed, onSendLater: async () => false });

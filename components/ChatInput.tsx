@@ -2032,12 +2032,24 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
         return;
       }
       const at = new Date(sendLaterAt).toISOString();
+      // Creating a session for a new-session Send Later promotes the composer from its
+      // temporary draft key to the new session id while this request is in flight. The
+      // draft-key transition parks the old draft before the scheduler accepts the task.
+      // Remember its owner so acceptance can retire that parked copy as well.
+      const submittedDraftKey = draftKeyRef.current;
       const accepted = await submitResolvedMessage(prompt, attachedImages, (text, images) => (
         onSendLater?.(text, images, at)
       ));
       // The moment belongs to this draft until the scheduler accepts it. On refusal the
       // callback restores both prompt and moment; do not clear the pill after that restoration.
-      if (accepted) setSendLaterAt(null);
+      if (accepted) {
+        setSendLaterAt(null);
+        if (submittedDraftKey && draftKeyRef.current !== submittedDraftKey) {
+          clearSentDraft(submittedDraftKey);
+          clearDraft(submittedDraftKey);
+          clearDeviceCopy(submittedDraftKey);
+        }
+      }
       return;
     }
     const builtinAllowed = !isStreaming || offersBuiltinSlashCommandWhileStreaming(prompt);
