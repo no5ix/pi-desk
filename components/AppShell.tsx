@@ -5194,6 +5194,7 @@ function extensionLanguage(filePath: string, current: string | null | undefined)
       <BackgroundTasksRunningProvider running={bgTasksRunning.runningBySession}>
         <SessionSidebar
           selectedSessionId={selectedSession?.id ?? null}
+          optimisticSession={selectedSession?.transient ? selectedSession : null}
           onSelectSession={handleSelectSession}
           onNewSession={handleNewSession}
           initialSessionId={initialSessionId}
