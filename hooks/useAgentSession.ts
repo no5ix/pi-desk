@@ -1655,6 +1655,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         hasLaterMessages: hasLaterMessagesRef.current,
       });
       const branchChanged = messagesRef.current.length > 0
+        && !pendingPromptMissingFromRead
         && historyBranchTokenRef.current !== nextBranchToken
         && !readLaggedBehindLiveAppend;
       // A non-navigation refresh can discover that another client moved the active leaf. Retire
@@ -3232,6 +3233,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         }
         break;
       case "agent_settled": {
+        const runId = promptRunIdRef.current;
         const agentWasActive = sdkAgentActiveRef.current;
         sdkAgentActiveRef.current = false;
         setRunStall(null);
