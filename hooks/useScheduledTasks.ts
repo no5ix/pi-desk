@@ -184,6 +184,17 @@ function syncRunningPoll(): void {
   }, delay);
 }
 
+/** Publish a mutation's answer immediately, without waiting for the next list round trip.
+ * Invalidate reads that began before the mutation so an older list cannot erase the new row. */
+export function upsertScheduledTask(task: ScheduledTaskView): void {
+  if (!task || typeof task.id !== "string") return;
+  loadId += 1;
+  const tasks = state.tasks.some((current) => current.id === task.id)
+    ? state.tasks.map((current) => current.id === task.id ? task : current)
+    : [...state.tasks, task];
+  setState({ tasks });
+}
+
 export async function refreshScheduledTasks(): Promise<void> {
   const id = ++loadId;
   // The running set as it stood when this request began. An answer about a task read before its

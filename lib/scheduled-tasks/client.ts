@@ -1,5 +1,6 @@
 import type { ScheduledRun, ScheduledTaskView } from "./types";
 import { errorMessage } from "../errors.ts";
+import { DEFAULT_FETCH_TIMEOUT_MS, fetchWithDeadline, readJsonWithDeadline } from "../fetch-timeout.ts";
 
 /** Browser-side wrappers for /api/scheduled-tasks. Import nothing server-only here. */
 
@@ -29,12 +30,21 @@ export class ScheduledApiError extends Error {
 const BASE = "/api/scheduled-tasks";
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`${BASE}${path}`, {
+  const method = init?.method ?? "GET";
+  const requestInit: RequestInit = {
     cache: "no-store",
     ...init,
     headers: init?.body ? { "Content-Type": "application/json", ...init.headers } : init?.headers,
-  });
-  const body = await response.json().catch(() => ({})) as {
+  };
+  // A list drives visible loading states and can sit behind the browser's SSE connection
+  // pool. Bound both headers and the body for reads; never retry a mutating request after
+  // an ambiguous timeout, because the scheduler may already have stored the task.
+  const response = method === "GET"
+    ? await fetchWithDeadline(`${BASE}${path}`, DEFAULT_FETCH_TIMEOUT_MS, requestInit)
+    : await fetch(`${BASE}${path}`, requestInit);
+  const body = (method === "GET" && response.ok
+    ? await readJsonWithDeadline(response, DEFAULT_FETCH_TIMEOUT_MS)
+    : await response.json().catch(() => ({}))) as {
     error?: string;
     code?: string;
     key?: string;
