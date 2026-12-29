@@ -7,6 +7,7 @@ import { filterSessionsByQuery, normalizeSessionQuery } from "@/lib/session-titl
 import {
   buildSessionTree,
   includeOptimisticSession,
+  retainOptimisticSessionRows,
   countRunningFamilySessions,
   countTreeDescendants,
   sessionRowTitle,
@@ -649,6 +650,11 @@ function SessionSidebarBase({ selectedSessionId, optimisticSession, onSelectSess
   const listScrollRef = useRef<HTMLDivElement>(null);
   const handleListScroll = useOverlayScrollbarScroll<HTMLDivElement>();
 
+  useEffect(() => {
+    if (!optimisticSession) return;
+    setAllSessions((current) => includeOptimisticSession(current, optimisticSession));
+  }, [optimisticSession]);
+
   const loadSessions = useCallback(async (showLoading = false, force = false, summary = false): Promise<boolean> => {
     const loadId = ++sessionLoadIdRef.current;
     try {
@@ -666,7 +672,10 @@ function SessionSidebarBase({ selectedSessionId, optimisticSession, onSelectSess
       };
       if (loadId !== sessionLoadIdRef.current) return false;
       sessionListVersionRef.current = data.sessionListVersion;
-      setAllSessions(data.sessions);
+      // Keep just-created sessions' provisional titles across navigation. The selected
+      // session may stop being optimisticSession as soon as the reader opens a new
+      // composer, but the server can still return its pre-prompt "(no messages)" row.
+      setAllSessions((current) => retainOptimisticSessionRows(data.sessions, current));
       setChatWorkspaceCwd(data.chatWorkspaceCwd ?? null);
       // A summary row whose file changed since the last scan is the only one
       // without its details; the others were checked against their file's stat.

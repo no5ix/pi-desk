@@ -32,7 +32,8 @@ import { deduplicateHistoryPageRows, historyRowsReducer, insertNewerHistoryPageR
 import { planLoadedWindowMerge } from "@/lib/history-page-control";
 import { isLaggingLiveBranchRead, liveTailAheadOfRead } from "@/lib/history-page-control";
 import type { TaskPlan } from "@/lib/task-tracker/plan";
-import { clearDraft, getDraft, historyEditDraftKey, rekeyDraft, restoreDraftSubmission } from "@/lib/draft-store";
+import { clearDraft, clearSentDraft, getDraft, historyEditDraftKey, rekeyDraft, restoreDraftSubmission } from "@/lib/draft-store";
+import { clearDeviceCopy } from "@/lib/composer-copies";
 import { getPreferredToolPreset, setPreferredToolPreset } from "@/lib/tool-preset-preference";
 import { readNewSessionSupervisor } from "@/lib/new-session-supervisor";
 import { CONFIGURED_TOOL_PRESET, getPresetFromToolNames, getPresetFromTools, getToolNamesForPreset, type ConcreteToolPreset, type ToolEntry, type ToolPreset } from "@/lib/tool-presets";
@@ -4041,7 +4042,19 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // the delivered prompt at the moment. The task's own sidebar row (`lib/sidebar-send-later.ts`)
       // is the honest one: it names the send, its moment and its project, and it retires when the
       // conversation gains a file.
-      if (!session && isNew && targetSessionId) promoteNewSession(0, message);
+      if (!session && isNew && targetSessionId) {
+        // Promotion rekeys the temporary composer draft to the new session id. Retire
+        // both identities before React mounts the session composer, or its first read can
+        // restore the just-scheduled prompt and its armed moment as if they were unsent.
+        promoteNewSession(0, message);
+        if (source === "dock") {
+          for (const key of new Set([sendDraftKey, targetSessionId])) {
+            if (!key) continue;
+            clearSentDraft(key);
+            clearDeviceCopy(key);
+          }
+        }
+      }
       // No success toast: the conversation shows the waiting card the instant the task exists,
       // so the toast repeated the same news in a plate that covered the composer's own words.
       return true;

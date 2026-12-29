@@ -153,6 +153,21 @@ export function buildSessionTree(sessions: SessionInfo[]): SessionTreeNode[] {
   return roots;
 }
 
+/**
+ * Carry provisional session rows through catalogue refreshes, even after the selected
+ * session changes and the shell stops passing that row as optimisticSession.
+ * The server's empty scan is not authoritative until the transcript has a message.
+ */
+export function retainOptimisticSessionRows(
+  sessions: SessionInfo[],
+  previous: SessionInfo[],
+): SessionInfo[] {
+  return previous.reduce(
+    (current, session) => session.transient ? includeOptimisticSession(current, session) : current,
+    sessions,
+  );
+}
+
 /** Include a just-created conversation until the server's session scan catches up. */
 export function includeOptimisticSession(
   sessions: SessionInfo[],
