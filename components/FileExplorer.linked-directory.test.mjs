@@ -96,8 +96,11 @@ test("directory listing requests bypass the browser HTTP cache", () => {
 });
 
 test("the project-root refresh token reaches every expanded directory row", () => {
-  assert.match(source, /<TreeNode\\s+node=\{projectRootNode\}[\\s\\S]*?onToggleExpanded=\{handleToggleExpanded\}[\\s\\S]*?refreshToken=\{refreshToken\}[\\s\\S]*?managedChildren/);
-  assert.match(source, /refreshToken=\{refreshToken\}/);
+  const rootStart = source.indexOf("node={projectRootNode}");
+  const rootEnd = source.indexOf("managedChildren", rootStart);
+  assert.notEqual(rootStart, -1);
+  assert.notEqual(rootEnd, -1);
+  assert.ok(source.slice(rootStart, rootEnd).includes("refreshToken={refreshToken}"));
 });
 
 test("the file tree has no empty placeholder or success-notice banner", () => {
