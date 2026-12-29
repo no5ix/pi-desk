@@ -848,7 +848,9 @@ export class BackgroundTaskRegistry {
       options.spawn ?? ((command, args, spawnOptions) => {
         const seam = (globalThis as { __piDeskTaskChildSpawn?: unknown }).__piDeskTaskChildSpawn;
         if (typeof seam === "function") {
-          return (seam as typeof nodeSpawn)(command, args, spawnOptions);
+          // The Pi Desk bridge may await session-executor startup before it
+          // returns a ChildProcess; preserve the registry's async spawn contract.
+          return (seam as BackgroundTaskSpawn)(command, args, spawnOptions);
         }
         // In the Pi Desk runtime the launcher socket means per-session
         // execution is available and a task child must go through its trusted
