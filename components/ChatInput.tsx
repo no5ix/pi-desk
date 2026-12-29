@@ -1957,10 +1957,10 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
   const submitResolvedMessage = useCallback(async (
     msg: string,
     images: AttachedImage[],
-    submit: (message: string, images?: AttachedImage[]) => void,
+    submit: (message: string, images?: AttachedImage[]) => void | boolean | Promise<void | boolean>,
     clearBeforeSubmit = false,
-  ) => {
-    if (submissionPendingRef.current || draftKeyRef.current !== draftKey) return;
+  ): Promise<boolean> => {
+    if (submissionPendingRef.current || draftKeyRef.current !== draftKey) return false;
     submissionPendingRef.current = true;
     const generation = submissionGenerationRef.current;
     const clearVersion = attachmentClearVersionRef.current;
@@ -1971,13 +1971,18 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
       const resolved = await resolveSessionReferences(msg, targets);
       if (generation !== submissionGenerationRef.current
         || draftKeyRef.current !== draftKey
-        || clearVersion !== attachmentClearVersionRef.current) return;
+        || clearVersion !== attachmentClearVersionRef.current) return false;
       const unchanged = () => valueRef.current === text && attachedImagesRef.current === images
         && attachedFilesRef.current === files;
       // Queue handlers can synchronously restore a rejected submission.
       if (clearBeforeSubmit && unchanged()) clearInput();
-      submit(composeMessageWithAttachedFiles(resolved, files), images.length ? images : undefined);
+      // Send Later is a durable async operation. Keep its draft visible and locked until the
+      // scheduler confirms success; clearing before this promise settles made the chat look
+      // like a fresh session while the session/task requests were still in flight.
+      const accepted = await submit(composeMessageWithAttachedFiles(resolved, files), images.length ? images : undefined);
+      if (accepted === false) return false;
       if (!clearBeforeSubmit && unchanged()) clearInput();
+      return true;
     } finally {
       if (generation === submissionGenerationRef.current) submissionPendingRef.current = false;
     }
@@ -2027,10 +2032,12 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
         return;
       }
       const at = new Date(sendLaterAt).toISOString();
-      setSendLaterAt(null);
-      await submitResolvedMessage(prompt, attachedImages, (text, images) => {
-        void onSendLater?.(text, images, at);
-      });
+      const accepted = await submitResolvedMessage(prompt, attachedImages, (text, images) => (
+        onSendLater?.(text, images, at)
+      ));
+      // The moment belongs to this draft until the scheduler accepts it. On refusal the
+      // callback restores both prompt and moment; do not clear the pill after that restoration.
+      if (accepted) setSendLaterAt(null);
       return;
     }
     const builtinAllowed = !isStreaming || offersBuiltinSlashCommandWhileStreaming(prompt);
