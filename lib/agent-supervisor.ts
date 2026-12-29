@@ -2704,7 +2704,12 @@ function runSupervisorEvaluator(
       if (trigger.kind === "stalled"
         && (!targetHost.isRunning()
           || (trigger.runEnds !== undefined && trigger.runEnds !== (live.runEnds ?? 0)))) {
-        env.log(`[supervisor] ${shortSession(host.sessionId)}: discarded a stalled evaluator verdict because the run it inspected is no longer current.`);
+        const replacementRun = targetHost.isRunning()
+          && trigger.runEnds !== undefined
+          && trigger.runEnds !== (live.runEnds ?? 0);
+        env.log(replacementRun
+          ? `[supervisor] ${shortSession(host.sessionId)}: discarded the stalled evaluator verdict because a replacement run is active; nothing is ended.`
+          : `[supervisor] ${shortSession(host.sessionId)}: discarded a stalled evaluator verdict because the run it inspected is no longer current.`);
         return;
       }
       if (result.kind === "none") {
