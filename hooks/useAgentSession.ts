@@ -3251,7 +3251,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
             invalidateSessionReads(sid);
           }
           void loadSession(sid).finally(() => {
-            if (promptRunIdRef.current !== promptRunId) return;
+            if (promptRunIdRef.current !== runId) return;
             optimisticUserMessageKeyRef.current = null;
             optimisticPendingMessageRef.current = null;
           });
