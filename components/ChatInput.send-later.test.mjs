@@ -43,9 +43,15 @@ function chatInputCallback(name, context) {
 const MINUTE = 60_000;
 
 function composer({ at, armed = true, value = "the prompt", streaming = false, onSendLater } = {}) {
-  const calls = { builtin: [], sends: [], later: [], clears: [], notices: [] };
+  const calls = { builtin: [], sends: [], later: [], clears: [], notices: [], sentDrafts: [], drafts: [], deviceCopies: [] };
   const context = {
     value,
+    // handleSend reads the current draft owner to clean up a temporary draft when
+    // ensureNewSession promotes the composer to its newly created session.
+    draftKeyRef: { current: "existing-session-draft" },
+    clearSentDraft: (key) => calls.sentDrafts.push(key),
+    clearDraft: (key) => calls.drafts.push(key),
+    clearDeviceCopy: (key) => calls.deviceCopies.push(key),
     attachedImages: [],
     attachedFilesRef: { current: [] },
     canSendBlankPrompt: false,
