@@ -158,8 +158,30 @@ export function includeOptimisticSession(
   sessions: SessionInfo[],
   optimisticSession: SessionInfo | null | undefined,
 ): SessionInfo[] {
-  if (!optimisticSession || sessions.some((session) => session.id === optimisticSession.id)) {
-    return sessions;
+  if (!optimisticSession) return sessions;
+  const existingIndex = sessions.findIndex((session) => session.id === optimisticSession.id);
+  if (existingIndex < 0) return [...sessions, optimisticSession];
+
+  const existing = sessions[existingIndex];
+  // The first disk scan can discover the session ID before it can see the prompt
+  // that created it. Keep the optimistic title/count in the row the sidebar
+  // actually renders; merely suppressing a duplicate leaves the stale "(no
+  // messages)" server row in front of the user.
+  if (
+    optimisticSession.transient
+    && optimisticSession.messageCount > 0
+    && existing.messageCount === 0
+  ) {
+    const merged = {
+      ...optimisticSession,
+      ...existing,
+      firstMessage: optimisticSession.firstMessage,
+      messageCount: optimisticSession.messageCount,
+      transient: true,
+    };
+    const result = [...sessions];
+    result[existingIndex] = merged;
+    return result;
   }
-  return [...sessions, optimisticSession];
+  return sessions;
 }
