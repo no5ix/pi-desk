@@ -141,6 +141,7 @@ import { isAutoTitleEnabled } from "./session-title-settings";
 import { resolveShellTools } from "./powershell-settings";
 import { CHAT_ONLY_RESOURCE_LOADER_OPTIONS, contextFilesSystemPrompt } from "./chat-only";
 import { createExactSystemPromptExtension } from "./exact-system-prompt";
+import { CODE_NAVIGATION_SYSTEM_PROMPT } from "./code-navigation-guidance.ts";
 import { createArtifactGuideExtension } from "./artifact-guide-extension";
 import { createUnparsedToolCallExtension } from "./unparsed-tool-call-extension.ts";
 import { createPiWebBuiltinExtensions, createSubagentCodemodeExtension, createSubagentMcpExtensions } from "./builtin-extensions";
@@ -7324,6 +7325,7 @@ export async function startRpcSession(
                 : {}),
               // A locked chat never starts processes, regardless of optional plugin availability.
               systemPrompt: chatWorkspacePrompt(chatFilesEnabled, { folder: chatFolder, unlocked: chatUnlocked, backgroundTasks: true }),
+              appendSystemPrompt: [CODE_NAVIGATION_SYSTEM_PROMPT],
               extensionFactories: [
                 createUnsandboxedApiExtension(unsandboxedApiState),
                 ...(builtins?.extensions ?? []),
@@ -7367,6 +7369,7 @@ export async function startRpcSession(
             }
         : {
             noExtensions: true,
+            appendSystemPrompt: [CODE_NAVIGATION_SYSTEM_PROMPT],
             ...((pluginExtensionPlan.unsandboxedPaths.length || builtinExtensionPaths.length)
               ? { additionalExtensionPaths: [...pluginExtensionPlan.unsandboxedPaths, ...builtinExtensionPaths] }
               : {}),
