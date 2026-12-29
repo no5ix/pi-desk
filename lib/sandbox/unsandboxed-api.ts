@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { withTrustedSessionSpawnScope } from "./session-spawn-context.ts";
 import { realpathSync } from "node:fs";
 import { resolve as resolvePath } from "node:path";
 import { logicalPluginExtensionIdentity } from "./plugin-identity.ts";
@@ -229,13 +230,26 @@ export function createUnsandboxedApiRegistry(
         throw new Error("internal API arguments do not match the registered schema: " + name);
       }
       if (signal?.aborted) throw new Error("internal API invocation was cancelled");
-      return definition.execute(
+      const execute = () => definition.execute(
         "public:" + owner + ":" + randomUUID(),
         preparedArgs,
         signal,
         onUpdate as Parameters<ToolDefinition["execute"]>[3],
         ctx,
       );
+      // Public host-owned tools execute in the unsandboxed runtime. Bind their
+      // asynchronous work to the real invoking session so any host-side child
+      // spawn is routed through that session's executor, never the runtime's
+      // unrestricted process context. Contexts used by non-session embedders
+      // retain their existing behavior; strict runtime launches fail closed if
+      // they attempt a spawn without a trusted session identity.
+      const sessionManager = (ctx as ExtensionToolContext & {
+        sessionManager?: { getSessionId?: () => string };
+      }).sessionManager;
+      const sessionId = sessionManager?.getSessionId?.();
+      return typeof sessionId === "string" && sessionId.length > 0
+        ? withTrustedSessionSpawnScope(sessionId, execute)
+        : execute();
     },
     getBridgeToken() {
       return activeBridgeToken;
