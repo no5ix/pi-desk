@@ -2564,6 +2564,10 @@ export function noteSupervisedStall(
   const env = resolveSupervisorEnv(overrides);
   const entry = supervisionStore().sessions.get(sessionId);
   if (!entry || !env.enabled() || !supervisorOn(entry.host)) return;
+  if (!entry.host.isRunning()) {
+    env.log(`[supervisor] ${shortSession(sessionId)}: ignored a stale stalled-run notification because the worker is no longer running.`);
+    return;
+  }
   entry.evaluatorRunning ??= false;
   entry.evaluatorAttempts ??= 0;
   runSupervisorEvaluator(entry, { kind: "stalled", runEnds: entry.runEnds ?? 0, ...details }, env);
@@ -2581,6 +2585,10 @@ function queuedEvaluationIsCurrent(entry: SupervisionEntry, trigger: SupervisorE
   if (trigger.kind === "subagent_silent") return trigger.subagentSessionId
     ? entry.subagentWatches.get(trigger.subagentSessionId)?.escalated === true
     : entry.subagentWatch?.escalated === true;
+  if (trigger.kind === "stalled") {
+    return entry.host.isRunning()
+      && (trigger.runEnds === undefined || trigger.runEnds === (entry.runEnds ?? 0));
+  }
   return true;
 }
 
@@ -2672,6 +2680,14 @@ function runSupervisorEvaluator(
       }
       if (!env.enabled() || !supervisorOn(targetHost)) {
         env.log(`[supervisor] ${shortSession(host.sessionId)}: ${env.enabled() ? "the conversation's switch is off" : "the installation's switch is off"}, so the evaluator's ${trigger.kind} verdict is not acted on.`);
+        return;
+      }
+      // A verdict belongs to the run that opened the evaluator, not whichever run happens
+      // to be active when the evaluator finishes. A user Stop or a replacement run makes it stale.
+      if (trigger.kind === "stalled"
+        && (!targetHost.isRunning()
+          || (trigger.runEnds !== undefined && trigger.runEnds !== (live.runEnds ?? 0)))) {
+        env.log(`[supervisor] ${shortSession(host.sessionId)}: discarded a stalled evaluator verdict because the run it inspected is no longer current.`);
         return;
       }
       if (result.kind === "none") {
