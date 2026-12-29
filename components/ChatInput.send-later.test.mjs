@@ -62,7 +62,10 @@ function composer({ at, armed = true, value = "the prompt", streaming = false, o
     onSendLater: onSendLater ?? ((text, images, at) => { calls.later.push([text, at]); }),
     async submitResolvedMessage(text, images, submit) {
       calls.sends.push(text);
-      return await submit(text, images);
+      // Match the real helper: only an explicit false means rejection. A void
+      // callback is a successful synchronous submission.
+      const accepted = await submit(text, images);
+      return accepted !== false;
     },
   };
   return { calls, send: chatInputCallback("handleSend", context) };
