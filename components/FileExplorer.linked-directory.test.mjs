@@ -54,10 +54,10 @@ test("a collapsed link that leaves the project is marked on its row", () => {
   assert.doesNotMatch(html, /Allow browsing/);
 });
 
-test("ordinary directories render no link notice", () => {
+test("ordinary directories render no link notice or empty placeholder", () => {
   const html = renderNode({ ...linkedNode, outsideLinkTarget: undefined, loaded: true });
   assert.doesNotMatch(html, /outside this project|Allow browsing/);
-  assert.match(html, />empty</);
+  assert.doesNotMatch(html, />empty</);
 });
 
 test("a folder that fails to load reports why instead of staying blank", () => {
@@ -82,4 +82,15 @@ test("a link that encloses the project or home folder warns before allowing", ()
   assert.doesNotMatch(source, /window\.confirm/);
   assert.match(source, /setConfirmEnclosingLink\(true\)/);
   assert.match(source, /\{confirmEnclosingLink && \(\s*<span>\{t\("files\.allowEnclosingLinkConfirm"/);
+});
+
+
+test("opening a directory bypasses a possibly stale prefetched listing", () => {
+  assert.match(source, /fetchEntries\\(node\\.fullPath, true, \\{ deadlineMessage: t\\("files\\.listTimeout"\\) \\}\\)/);
+});
+
+test("the file tree has no empty placeholder or success-notice banner", () => {
+  assert.doesNotMatch(source, />\\s*empty\\s*</);
+  assert.doesNotMatch(source, /file-tree-notice/);
+  assert.doesNotMatch(source, /files\\.pathCopied|files\\.relativePathCopied/);
 });
