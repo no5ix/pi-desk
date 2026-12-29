@@ -388,25 +388,27 @@ export function withUnsandboxedApiRegistryBridge(
         }) as typeof extension.tools.set;
 
         if (identity.gatewayOnly) {
-          // Keep the host-side command handlers available for the whole
-          // session. A plugin can subscribe to its host API protocol after the
-          // worker's initial load; the parent proxy consults hostOwnedPaths at
-          // invocation time, so these handlers must already be captured.
-          options.hostCommands?.set(identity.owner, new Map());
-          options.hostShortcuts?.set(identity.owner, new Map());
-          for (const [name, registered] of extension.commands ?? []) {
-            if (typeof registered?.handler === "function") {
-              options.hostCommands?.get(identity.owner)?.set(name, registered.handler);
+          // Only extensions explicitly classified as host-owned retain
+          // command and shortcut handlers in the parent runtime. Reconciliation
+          // may keep an extension gateway-only while removing its host ownership;
+          // do not recreate empty owner entries after the stale-owner sweep above.
+          if (identity.hostOwned) {
+            options.hostCommands?.set(identity.owner, new Map());
+            options.hostShortcuts?.set(identity.owner, new Map());
+            for (const [name, registered] of extension.commands ?? []) {
+              if (typeof registered?.handler === "function") {
+                options.hostCommands?.get(identity.owner)?.set(name, registered.handler);
+              }
             }
-          }
-          for (const [key, registered] of extension.shortcuts ?? []) {
-            if (typeof registered?.handler === "function") {
-              options.hostShortcuts?.get(identity.owner)?.set(key, registered.handler);
+            for (const [key, registered] of extension.shortcuts ?? []) {
+              if (typeof registered?.handler === "function") {
+                options.hostShortcuts?.get(identity.owner)?.set(key, registered.handler);
+              }
             }
           }
           // The worker proxy owns user-facing commands and shortcuts. Host
-          // lifecycle handlers remain for panels/services, while host-owned
-          // command handlers are retained in the session-local maps above.
+          // lifecycle handlers remain for panels/services, while explicitly
+          // host-owned command handlers are retained in the session-local maps.
           for (const mapName of ["commands", "shortcuts"] as const) {
             const registrations = extension[mapName];
             if (!(registrations instanceof Map)) continue;
