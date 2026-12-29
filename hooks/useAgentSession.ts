@@ -3371,7 +3371,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           const deliveredKey = userMessageKey(delivered);
           const optimisticKey = optimisticUserMessageKeyRef.current;
           optimisticUserMessageKeyRef.current = null;
-          optimisticPendingMessageRef.current = null;
           const lastRendered = messagesRef.current[messagesRef.current.length - 1];
           const consumesOptimistic = Boolean(
             optimisticKey && lastRendered?.role === "user" && userMessageKey(lastRendered) === optimisticKey,
