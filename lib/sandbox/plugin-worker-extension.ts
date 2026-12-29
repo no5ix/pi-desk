@@ -507,6 +507,13 @@ export function createPluginWorkerProxyExtension(options: {
       if ([...owners.entries()].some(([sourcePath, owner]) => owner.workerCount > 0 && !hostOwnedSourceChannels.has(sourcePath))) workerEventChannels.add(channel);
     }
   };
+  const publishHostOwnedPaths = (nextPaths: ReadonlySet<string>) => {
+    if (options.hostOwnedPaths) {
+      options.hostOwnedPaths.clear();
+      for (const path of nextPaths) options.hostOwnedPaths.add(path);
+    }
+    options.onHostOwnedPaths?.(nextPaths);
+  };
   const eventBus: PluginWorkerEventBus = createPluginWorkerEventBus({
     raw: options.eventBus ?? createEventBus(),
     hasWorkerSubscriber: (channel) => workerEventChannels.has(channel) && !(FORWARDED_EVENTS as readonly string[]).includes(channel),
@@ -551,13 +558,7 @@ export function createPluginWorkerProxyExtension(options: {
       else next.delete(sourcePath);
       const current = options.hostOwnedPaths ?? new Set<string>();
       const changed = current.size !== next.size || [...current].some((path) => !next.has(path));
-      if (changed) {
-        if (options.onHostOwnedPaths) options.onHostOwnedPaths(next);
-        else if (options.hostOwnedPaths) {
-          options.hostOwnedPaths.clear();
-          for (const path of next) options.hostOwnedPaths.add(path);
-        }
-      }
+      if (changed) publishHostOwnedPaths(next);
     },
   });
   const factory = async (pi: ExtensionAPI) => {
@@ -792,11 +793,7 @@ export function createPluginWorkerProxyExtension(options: {
                 }
                 if ((extension.events ?? []).includes("session_start")) sessionStartEnabled = true;
               }
-              if (options.onHostOwnedPaths) options.onHostOwnedPaths(nextHostOwnedPaths);
-              else {
-                options.hostOwnedPaths!.clear();
-                for (const path of nextHostOwnedPaths) options.hostOwnedPaths!.add(path);
-              }
+              publishHostOwnedPaths(nextHostOwnedPaths);
             } else {
               sessionStartEnabled = (next.events ?? []).includes("session_start");
             }
@@ -969,8 +966,10 @@ export function createPluginWorkerProxyExtension(options: {
           latestContext = ctx;
           await ensureWorkerReady();
           if (isHostOwned()) {
-            if (!ctx || !command.sourceInfo?.path) throw new Error("host-owned command requires the parent context and source path");
-            return options.invokeHostCommand!(command.sourceInfo.path, command.name, args, ctx);
+            if (!ctx || !command.sourceInfo?.path || !options.invokeHostCommand) {
+              throw new Error("host-owned command requires the parent context, source path, and host bridge");
+            }
+            return options.invokeHostCommand(command.sourceInfo.path, command.name, args, ctx);
           }
           const response = await options.registry.callPluginWorker(options.ownerSessionId, "plugins.call", {
             kind: "command", tool: command.name, args: { args }, context: sessionContext(ctx ?? {}, pi),
@@ -992,8 +991,10 @@ export function createPluginWorkerProxyExtension(options: {
           latestContext = ctx;
           await ensureWorkerReady();
           if (isHostOwned()) {
-            if (!ctx || !shortcut.sourceInfo?.path) throw new Error("host-owned shortcut requires the parent context and source path");
-            return options.invokeHostShortcut!(shortcut.sourceInfo.path, shortcut.key, ctx);
+            if (!ctx || !shortcut.sourceInfo?.path || !options.invokeHostShortcut) {
+              throw new Error("host-owned shortcut requires the parent context, source path, and host bridge");
+            }
+            return options.invokeHostShortcut(shortcut.sourceInfo.path, shortcut.key, ctx);
           }
           const response = await options.registry.callPluginWorker(options.ownerSessionId, "plugins.call", {
             kind: "shortcut", tool: shortcut.key, args: {}, context: sessionContext(ctx ?? {}, pi),
