@@ -85,7 +85,7 @@ function ChatBandFixture() {
                   </button>
                 </div>
                 <div className="send-later-pending-bubble" data-probe="send-later-bubble">
-                  <span className="send-later-pending-text">A prompt waiting for its moment</span>
+                  <span className="send-later-pending-text">{Array.from({ length: 40 }, (_, index) => `Line ${index + 1}: a prompt waiting for its moment.`).join("\n")}</span>
                 </div>
               </div>
             </div>

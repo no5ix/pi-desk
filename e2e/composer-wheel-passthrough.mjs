@@ -14,7 +14,8 @@ import { chromium } from "playwright";
  *
  * So this is measured, not argued: the real stylesheets, the band's real classes,
  * a wheel at each side of the band, and the composer's own controls checked after
- * it — the pass must show the margins scroll AND the composer still take a click.
+ * it — the pass must show the margins scroll AND the composer still take a click. The waiting
+ * prompt is its own bounded scroller: a wheel over it moves the prompt, not the conversation.
  * The last pass serves the band as it was (the overlay, its live-files row and the
  * composer's shell all taking the pointer) and expects the wheel to do nothing, so
  * the check is known to see the dead zone it was written for.
@@ -91,20 +92,24 @@ async function measureBand(page) {
 }
 
 async function measureSendLater(page) {
-  const bubble = await page.locator('[data-probe="send-later-bubble"]').boundingBox();
-  const x = Math.round(bubble.x + bubble.width / 2);
-  const y = Math.round(bubble.y + bubble.height / 2);
+  const bubble = page.locator('[data-probe="send-later-bubble"]');
+  const box = await bubble.boundingBox();
+  const x = Math.round(box.x + box.width / 2);
+  const y = Math.round(box.y + box.height / 2);
   await page.evaluate(() => { document.getElementById("chat-scroll").scrollTop = 400; });
+  await bubble.evaluate((el) => { el.scrollTop = 0; });
   const before = await page.evaluate(() => document.getElementById("chat-scroll").scrollTop);
+  const bubbleBefore = await bubble.evaluate((el) => el.scrollTop);
   const hit = await page.evaluate(([px, py]) => {
     const el = document.elementFromPoint(px, py);
     return el ? el.tagName.toLowerCase() + (el.className ? `.${el.className}` : "") : "null";
   }, [x, y]);
   await page.mouse.move(x, y);
-  await page.mouse.wheel(0, -300);
+  await page.mouse.wheel(0, 300);
   await page.waitForTimeout(320);
   const after = await page.evaluate(() => document.getElementById("chat-scroll").scrollTop);
-  return { delta: Math.round(after - before), hit };
+  const bubbleAfter = await bubble.evaluate((el) => el.scrollTop);
+  return { delta: Math.round(after - before), bubbleDelta: Math.round(bubbleAfter - bubbleBefore), hit };
 }
 
 for (const width of [1400, 980]) {
@@ -120,8 +125,11 @@ for (const width of [1400, 980]) {
     }
   }
   const sendLaterWheel = await measureSendLater(page);
-  if (sendLaterWheel.delta > -290) {
-    failures.push(`window ${width}px: the wheel over the Send Later prompt moved the page ${sendLaterWheel.delta}px, not the -300 it was asked for; the pointer landed on ${sendLaterWheel.hit}`);
+  if (sendLaterWheel.bubbleDelta <= 0) {
+    failures.push(`window ${width}px: the wheel over the Send Later prompt did not scroll the prompt; the pointer landed on ${sendLaterWheel.hit}`);
+  }
+  if (Math.abs(sendLaterWheel.delta) > 5) {
+    failures.push(`window ${width}px: the wheel over the Send Later prompt moved the conversation ${sendLaterWheel.delta}px instead of scrolling the prompt`);
   }
   await page.locator('[data-probe="send-later-action"]').click();
   const sendLaterClicks = await page.locator('[data-probe="send-later-clicks"]').textContent();
@@ -168,4 +176,4 @@ if (failures.length) {
   console.error("FAILURES:\n  " + failures.join("\n  "));
   process.exit(1);
 }
-console.log("e2e/composer-wheel-passthrough.mjs: the wheel beside the composer, live card, and Send Later prompt scrolls the conversation, and their controls keep the pointer");
+console.log("e2e/composer-wheel-passthrough.mjs: band margins scroll the conversation, the Send Later prompt scrolls itself, and their controls keep the pointer");

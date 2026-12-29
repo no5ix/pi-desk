@@ -62,7 +62,7 @@ test("the send-later dock band is the composer's own centred column", () => {
 
   // The transcript-flow margin is gone: the card no longer sits between conversation rows.
   const card = cssRule(css, ".send-later-pending");
-  assert.match(card, /pointer-events:\s*none/, "the prompt bubble must scroll through the overlay");
+  assert.match(card, /pointer-events:\s*none/, "the card and its margins remain transparent outside the prompt");
   const controls = cssRule(css, ".send-later-pending-row > button,\n.send-later-pending-field,\n.send-later-pending-bubble .message-attached-file-head");
   assert.match(controls, /pointer-events:\s*auto/, "the card's actual controls keep the pointer");
   assert.ok(!controls.includes(".send-later-pending-row,"),
@@ -73,13 +73,12 @@ test("the send-later dock band is the composer's own centred column", () => {
     "the card no longer carries the transcript tail's trailing margin");
   const bubble = cssRule(css, ".send-later-pending-bubble");
   assert.match(bubble, /max-height:/, "a long pending prompt must not grow the overlay without bound");
-  assert.match(bubble, /overflow:\s*hidden/, "the collapsed prompt clips instead of creating a giant band");
-  const expanded = cssRule(css, ".send-later-pending-bubble.is-expanded");
-  assert.match(expanded, /pointer-events:\s*auto/, "the expanded prompt can be scrolled directly");
-  assert.match(expanded, /overflow-y:\s*auto/, "the expanded prompt keeps the full text readable");
-  assert.match(expanded, /max-height:/, "even the expanded prompt has a bounded height");
-  assert.match(pendingSource, /aria-expanded={expanded}/, "the long-prompt expand control exposes its state");
-  assert.match(pendingSource, /text.length > 240/, "only prompts that need expansion get the extra control");
+  assert.match(bubble, /pointer-events:\s*auto/, "the prompt can be scrolled directly without expanding it");
+  assert.match(bubble, /overflow-y:\s*auto/, "the prompt is always scrollable");
+  assert.match(bubble, /overscroll-behavior:\s*contain/, "scrolling the prompt does not chain into the conversation");
+  assert.ok(!css.includes(".send-later-pending-bubble.is-expanded"), "the old expanded-only scroll state is gone");
+  assert.ok(!pendingSource.includes("send-later-pending-expand"), "the long-prompt arrow control is gone");
+  assert.ok(!pendingSource.includes("aria-expanded={expanded}"), "the prompt no longer has an expand state");
 });
 
 function cssRule(haystack, selector) {

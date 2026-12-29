@@ -15297,8 +15297,11 @@ html.native-desktop :is(
   flex-direction: column;
   gap: 8px;
   min-width: 0;
-  max-height: min(40dvh, 320px);
-  overflow: hidden;
+  max-height: min(50dvh, 420px);
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  pointer-events: auto;
   padding: 7px 12px;
   border: var(--send-later-edge);
   border-radius: var(--radius-lg);
@@ -15308,15 +15311,9 @@ html.native-desktop :is(
   line-height: 1.55;
   word-break: break-word;
 }
-/* Long prompts stay collapsed by default: the overlay cannot grow over the transcript and
-   wheel/touch gestures pass through to the conversation. Expand explicitly for a bounded
-   scroller that keeps the full prompt readable without making the whole band unbounded. */
-.send-later-pending-bubble.is-expanded {
-  pointer-events: auto;
-  max-height: min(50dvh, 420px);
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
+/* Long prompts stay in a bounded scroller: the overlay cannot grow over the transcript, while
+   wheel/touch gestures over the prompt scroll it directly. The band's margins still pass through
+   to the conversation. */
 .send-later-pending-text {
   white-space: pre-wrap;
 }
