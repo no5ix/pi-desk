@@ -45,8 +45,6 @@
     ".next-dev-30171/dev/types/**/*.ts",
     ".next-dev-30150/types/**/*.ts",
     ".next-dev-30150/dev/types/**/*.ts",
-    ".next-desktop/types/**/*.ts",
-    ".next-desktop/dev/types/**/*.ts",
     ".next-dev-30160/types/**/*.ts",
     ".next-dev-30160/dev/types/**/*.ts"
   ],
