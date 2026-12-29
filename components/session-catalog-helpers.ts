@@ -14,15 +14,16 @@ export function mergeCatalogRow(current: SessionInfo, refreshed: SessionInfo): S
   // A newly promoted session can reach the catalogue before its first prompt has
   // been flushed to disk. That empty scan is older than the optimistic row and must
   // not replace its title with "(no messages)" or mark it fully hydrated.
-  const staleEmptySnapshot = Boolean(
+  const hasProvisionalTitle = Boolean(
     current.transient
-    && current.messageCount > 0
+    && current.firstMessage.trim().length > 0
+    && current.firstMessage !== "(no messages)"
     && refreshed.messageCount === 0,
   );
   return {
     ...current,
     ...refreshed,
-    ...(staleEmptySnapshot ? {
+    ...(hasProvisionalTitle ? {
       firstMessage: current.firstMessage,
       messageCount: current.messageCount,
       transient: true,
