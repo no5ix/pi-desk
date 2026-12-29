@@ -1279,6 +1279,8 @@ export async function GET(
     return NextResponse.json({
       entries: withOutsideLinkTargets(filePath, entries, dirents, allowedRoots),
       path: filePath,
+    }, {
+      headers: { "Cache-Control": "no-store, max-age=0" },
     });
   } catch (error) {
     return NextResponse.json({ error: String(error) }, { status: 500 });
