@@ -737,27 +737,49 @@ export function createPluginWorkerProxyExtension(options: {
             // initial subscriptions are not also streamed as deltas.
             subscriptionOwners.clear();
             hostOwnedSourceChannels.clear();
-            for (const subscription of next.subscriptions ?? []) {
-              const { channel, sourcePath } = subscription;
-              if (typeof channel !== "string" || typeof sourcePath !== "string" || !sourcePath) continue;
-              const hostOwnedCount = Number.isSafeInteger(subscription.hostOwnedCount)
-                ? Math.max(0, subscription.hostOwnedCount) : 0;
-              const workerCount = Number.isSafeInteger(subscription.workerCount)
-                ? Math.max(0, subscription.workerCount) : 0;
-              if (hostOwnedCount === 0 && workerCount === 0) continue;
-              let owners = subscriptionOwners.get(channel);
-              if (!owners) {
-                owners = new Map();
-                subscriptionOwners.set(channel, owners);
-              }
-              owners.set(sourcePath, { hostOwnedCount, workerCount });
-              if (hostOwnedCount > 0) {
-                let channels = hostOwnedSourceChannels.get(sourcePath);
-                if (!channels) {
-                  channels = new Map();
-                  hostOwnedSourceChannels.set(sourcePath, channels);
+            if (Array.isArray(next.subscriptions)) {
+              for (const subscription of next.subscriptions) {
+                const { channel, sourcePath } = subscription;
+                if (typeof channel !== "string" || typeof sourcePath !== "string" || !sourcePath) continue;
+                const hostOwnedCount = Number.isSafeInteger(subscription.hostOwnedCount)
+                  ? Math.max(0, subscription.hostOwnedCount) : 0;
+                const workerCount = Number.isSafeInteger(subscription.workerCount)
+                  ? Math.max(0, subscription.workerCount) : 0;
+                if (hostOwnedCount === 0 && workerCount === 0) continue;
+                let owners = subscriptionOwners.get(channel);
+                if (!owners) {
+                  owners = new Map();
+                  subscriptionOwners.set(channel, owners);
                 }
-                channels.set(channel, hostOwnedCount);
+                owners.set(sourcePath, { hostOwnedCount, workerCount });
+                if (hostOwnedCount > 0) {
+                  let channels = hostOwnedSourceChannels.get(sourcePath);
+                  if (!channels) {
+                    channels = new Map();
+                    hostOwnedSourceChannels.set(sourcePath, channels);
+                  }
+                  channels.set(channel, hostOwnedCount);
+                }
+              }
+            } else {
+              // Compatibility for older workers and lightweight registry fakes
+              // that only return per-extension event names.
+              const extensions = hostRoutingEnabled && Array.isArray(next.extensions)
+                ? next.extensions
+                : [{ path: "", hostOwned: false, busEvents: next.busEvents ?? next.events ?? [] }];
+              for (const extension of extensions) {
+                for (const channel of extension.busEvents ?? []) {
+                  if (typeof channel !== "string") continue;
+                  if (!subscriptionOwners.has(channel)) subscriptionOwners.set(channel, new Map());
+                  subscriptionOwners.get(channel)!.set(extension.path ?? "", {
+                    hostOwnedCount: extension.hostOwned === true ? 1 : 0,
+                    workerCount: extension.hostOwned === true ? 0 : 1,
+                  });
+                  if (extension.hostOwned === true && typeof extension.path === "string") {
+                    if (!hostOwnedSourceChannels.has(extension.path)) hostOwnedSourceChannels.set(extension.path, new Map());
+                    hostOwnedSourceChannels.get(extension.path)!.set(channel, 1);
+                  }
+                }
               }
             }
             if (hostRoutingEnabled && Array.isArray(next.extensions)) {
