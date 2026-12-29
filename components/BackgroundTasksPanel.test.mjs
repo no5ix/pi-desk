@@ -465,9 +465,13 @@ test("a finished background task is announced by the card, and the notice waits 
   assert.match(announcer, /export const CONVERSATION_QUIET_MS/);
   // The run that called the extension's task tool is never announced on its own end: the app's
   // frames report an empty registry at the moment a fast answer lands, so the tool call is the
-  // race-free signal, and the session hands it to the announcer.
-  assert.match(rpc, /const BACKGROUND_TASK_TOOLS = new Set\(\["bg_run"\]\);/);
-  assert.match(rpc, /if \(typeof eventToolName === "string"\) \{[\s\S]*?if \(BACKGROUND_TASK_TOOLS\.has\(eventToolName\)\) \{\s*this\.runStartsBackgroundWork = true;/);
+  // race-free signal, and the session hands it to the announcer. The signal is latched in the
+  // wrapper's tool-event tracking (0f88000ee moved it off the old name set): a top-level bg_run, a
+  // codemode script whose code names bg_run, and a ctx_execute with background: true all set
+  // runBackgroundWorkStarted, and the run's end carries it to the announcer.
+  assert.match(rpc, /if \(toolName === "bg_run"[\s\S]*?this\.runBackgroundWorkStarted = true;/);
+  assert.match(rpc, /\|\| \(toolName === "ctx_execute" && args\?\.background === true\)\)/);
+  assert.match(rpc, /backgroundWorkStarted: this\.runBackgroundWorkStarted,/);
   assert.match(announcer, /const startedWork = request\.backgroundWorkStarted === true;/);
   assert.match(announcer, /export const COMPLETION_NOTICE_COOLDOWN_MS/);
   assert.match(announcer, /export function noteBackgroundTasksSettled/);
