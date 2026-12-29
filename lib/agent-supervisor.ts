@@ -2550,6 +2550,17 @@ export function clearSupervisedBackgroundTaskWatch(sessionId: string): void {
  * it says: an escalation whose evaluation failed, timed out, or printed nothing is a non-event — nothing is
  * sent, nothing is ended — and never a blocker wearing the coordinator's advice.
  */
+/** Whether an asynchronous stalled evaluation still belongs to the worker's current run. */
+export function isSupervisedStallCurrent(sessionId: string, runEnds?: number): boolean {
+  const entry = supervisionStore().sessions.get(sessionId);
+  if (!entry || (runEnds !== undefined && runEnds !== (entry.runEnds ?? 0))) return false;
+  try {
+    return entry.host.isRunning();
+  } catch {
+    return false;
+  }
+}
+
 export function noteSupervisedStall(
   sessionId: string,
   details: Omit<Extract<SupervisorEvaluationTrigger, { kind: "stalled" }>, "kind">,
@@ -2570,7 +2581,7 @@ export function noteSupervisedStall(
   }
   entry.evaluatorRunning ??= false;
   entry.evaluatorAttempts ??= 0;
-  runSupervisorEvaluator(entry, { kind: "stalled", runEnds: entry.runEnds ?? 0, ...details }, env);
+  runSupervisorEvaluator(entry, { kind: "stalled", ...details, runEnds: entry.runEnds ?? 0 }, env);
 }
 
 /**
