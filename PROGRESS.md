@@ -1,4 +1,10 @@
-# PROGRESS — mission: whole-project optimization (wt/optimization-whole-project)
+# PROGRESS — plugin dual-instance architecture (wt/plugin-both-side)
+
+Base `b56c90b90`. Generic bundled discovery, worker/host registration normalization, independent loading, and removal of manual Background Tasks path wiring are implemented. Focused discovery, dual-instance, rpc-manager, subagent unit/provider, and Background Tasks tests pass; `tsc --noEmit` passes. Subagent worktree integration remains blocked by the environment's Git policy. The old dynamic plugin-worker proxy still has 71 pre-existing `no-explicit-any` lint findings; no lint suppression was added.
+
+---
+
+# (Inherited) PROGRESS — mission: whole-project optimization (wt/optimization-whole-project)
 
 Base `ccefe38e`. Status: Phase 1 (audit + baseline) in progress. Parallel read-only audits launched for supervisor, task progress, streaming/memory/editor. `npm run ci:safe` install running (worktree had no node_modules). All content below is inherited from other tasks (labelled there); preserved for history.
 

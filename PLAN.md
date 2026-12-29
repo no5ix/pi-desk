@@ -1,4 +1,19 @@
-# MISSION — comprehensive performance, reliability, architecture optimization
+# Plugin dual-instance architecture — wt/plugin-both-side
+
+Base: `b56c90b90` (branch `wt/plugin-both-side`). Scope: generic discovery/loading of app-bundled and configured extensions in independent host and per-session worker instances; remove plugin-specific path exceptions; preserve Seatbelt and host execution boundaries.
+
+Acceptance criteria:
+- [x] Generic SDK discovery includes bundled plugins without plugin-name exceptions.
+- [x] Worker and host registrations normalize SDK shapes, retain ownership/metadata, and invoke on the correct side.
+- [x] Background Tasks uses ordinary discovery; no hardcoded path/event-bus exception remains in session loading.
+- [ ] Focused verification and final delivery (plugin, rpc-manager, subagent unit/provider, and Background Tasks tests pass; typecheck passes; worktree integration is Git-policy blocked; legacy proxy lint baseline remains).
+- [ ] Final diff reviewed, commit pushed.
+
+The mission below is inherited history from another branch and is superseded for this task.
+
+---
+
+# (Inherited) MISSION — comprehensive performance, reliability, architecture optimization
 
 Branch `wt/optimization-whole-project` · base `ccefe38e9742af4323af0b397c3ef6a8604a748c` · Node v24.22.1, Darwin arm64, npm 11.19.1.
 Baseline references (main checkout's long-lived processes, sampled at mission start): pi-desk-runtime 549 MB RSS, next-server 571 MB RSS.

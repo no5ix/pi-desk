@@ -44,7 +44,6 @@ import { createSubagentCodemodeExtension, createSubagentMcpExtensions } from "./
 import { createProjectCommandBashExtension } from "./project-command-env";
 import { createSessionSandboxToolDefinitions, createUnsandboxedBuiltinApiDefinitions, type SessionSandboxToolDeps } from "./sandbox/session-tools";
 import { createUnsandboxedApiExtension, createUnsandboxedApiRegistry, withUnsandboxedApiRegistryBridge } from "./sandbox/unsandboxed-api.ts";
-import { resolveBackgroundTasksExtension } from "./background-tasks/extension.ts";
 import { getSessionExecutorRegistry, performSessionWorktreeOperation, sessionSandboxActive } from "./sandbox/session-executor-registry.mjs";
 import { addWorktree, removeWorktree } from "./worktree";
 import { canonicalPath, readPermissionSettings, SANDBOX_MODE_STRICT } from "./sandbox/core.mjs";
@@ -978,32 +977,8 @@ export function createSubagentController(
               : {}),
           })
         : [];
-      const backgroundTasksSource = profile.loadExtensions && !chatOnly
-        ? resolveBackgroundTasksExtension(process.env, childCwd)
-        : { entryPath: null, reason: "disabled" as const };
-      if (backgroundTasksSource.entryPath) {
-        const entryPath = canonicalPath(backgroundTasksSource.entryPath);
-        // Merge by canonical identity so a package already discovered through the
-        // ordinary plugin manager is not loaded twice through a symlinked path.
-        pluginExtensionPlan.sandboxedPaths = [
-          ...pluginExtensionPlan.sandboxedPaths.filter((path) => canonicalPath(path) !== entryPath),
-          entryPath,
-        ];
-        pluginExtensionPlan.unsandboxedPaths = [
-          ...pluginExtensionPlan.unsandboxedPaths.filter((path) => canonicalPath(path) !== entryPath),
-          entryPath,
-        ];
-        pluginExtensionPlan.sandboxedRoots = [...new Set([...pluginExtensionPlan.sandboxedRoots, dirname(dirname(entryPath))])];
-        pluginExtensionPlan.sandboxedSources = [
-          ...pluginExtensionPlan.sandboxedSources.filter((source) => canonicalPath(source.path) !== entryPath),
-          { path: entryPath, source: "pi-desk-builtin", origin: "pi-desk", scope: "builtin" },
-        ];
-      }
       let pluginWorkerProxy: ReturnType<typeof createPluginWorkerProxyExtension> | undefined;
-      if (pluginExtensionPlan.sandboxedPaths.length > 0) {
-        if (!sessionSandboxActive()) {
-          throw new Error("Sandboxed plugins require the trusted per-session launcher; refusing to import them in the runtime process.");
-        }
+      if (pluginExtensionPlan.sandboxedPaths.length > 0 && sessionSandboxActive()) {
         pluginWorkerSessionId = sessionManager.getSessionId();
         const registry = getSessionExecutorRegistry();
         try {
@@ -1084,7 +1059,7 @@ export function createSubagentController(
               ])] }
             : {}),
           ...(extensionFactories.length > 0 ? { extensionFactories } : {}),
-          extensionsOverride: (base: any) =>
+          extensionsOverride: (base: Parameters<typeof withUnsandboxedApiRegistryBridge>[0]) =>
             withUnsandboxedApiRegistryBridge(
               childExtensionLoaderOptions.extensionsOverride?.(base) ?? base,
               unsandboxedApiState,

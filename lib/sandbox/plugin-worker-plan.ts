@@ -1,5 +1,14 @@
-import { DefaultPackageManager } from "@earendil-works/pi-coding-agent";
-import { dirname, isAbsolute } from "node:path";
+import { DefaultPackageManager, type SettingsManager } from "@earendil-works/pi-coding-agent";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, isAbsolute, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+type JsonObject = Record<string, unknown>;
+
+function objectOf(value: unknown): JsonObject {
+  return value && typeof value === "object" && !Array.isArray(value) ? value as JsonObject : {};
+}
 
 export interface SessionPluginExtensionPlan {
   /** Extension entry points loaded inside this session's strict plugin worker. */
@@ -12,45 +21,163 @@ export interface SessionPluginExtensionPlan {
   unsandboxedPaths: string[];
 }
 
+function defaultAppRoot(): string {
+  const moduleRoot = fileURLToPath(new URL("../../", import.meta.url));
+  return existsSync(join(moduleRoot, "package.json")) ? moduleRoot : process.cwd();
+}
+
+function dependencyPackageJson(require: NodeRequire, appRoot: string, name: string, spec: string): string | undefined {
+  if (spec.startsWith("file:")) {
+    return join(resolve(appRoot, spec.slice(5)), "package.json");
+  }
+  try {
+    return require.resolve(`${name}/package.json`);
+  } catch {
+    try {
+      let directory = dirname(require.resolve(name));
+      while (true) {
+        const candidate = join(directory, "package.json");
+        if (existsSync(candidate)) return candidate;
+        const parent = dirname(directory);
+        if (parent === directory) break;
+        directory = parent;
+      }
+    } catch {
+      // Try the conventional location below.
+    }
+    return join(appRoot, "node_modules", name, "package.json");
+  }
+}
+
+/** Feed app-bundled Pi packages into the SDK's ordinary package resolver. */
+function bundledPackageDiscovery(appRoot: string): { roots: string[]; entryPaths: string[]; packageRoots: string[] } {
+  const appManifestPath = join(appRoot, "package.json");
+  if (!existsSync(appManifestPath)) return { roots: [], entryPaths: [], packageRoots: [] };
+  let appManifest: JsonObject;
+  try {
+    appManifest = objectOf(JSON.parse(readFileSync(appManifestPath, "utf8")));
+  } catch {
+    return { roots: [], entryPaths: [], packageRoots: [] };
+  }
+  const require = createRequire(appManifestPath);
+  const dependencies = { ...objectOf(appManifest.dependencies), ...objectOf(appManifest.optionalDependencies) };
+  const roots = new Set<string>();
+  const packageRoots = new Set<string>();
+  const entryPaths = new Set<string>();
+  for (const [name, spec] of Object.entries(dependencies)) {
+    if (typeof spec !== "string") continue;
+    const packageJsonPath = dependencyPackageJson(require, appRoot, name, spec);
+    if (!packageJsonPath || !existsSync(packageJsonPath)) continue;
+    let packageManifest: JsonObject;
+    try {
+      packageManifest = objectOf(JSON.parse(readFileSync(packageJsonPath, "utf8")));
+    } catch {
+      continue;
+    }
+    const packageRoot = dirname(packageJsonPath);
+    const pi = objectOf(packageManifest.pi);
+    const entries: unknown[] = Array.isArray(pi.extensions)
+      ? pi.extensions
+      : Array.isArray(packageManifest.extensions) ? packageManifest.extensions : [];
+    if (entries.length === 0) continue;
+    packageRoots.add(packageRoot);
+    let allEntriesConcrete = entries.length > 0;
+    for (const entry of entries) {
+      const entryRecord = objectOf(entry);
+      const entryPath = typeof entry === "string" ? entry : typeof entryRecord.path === "string" ? entryRecord.path : undefined;
+      if (!entryPath) {
+        allEntriesConcrete = false;
+        continue;
+      }
+      const resolved = resolve(packageRoot, entryPath);
+      if (existsSync(resolved) && statSync(resolved).isFile()) entryPaths.add(resolved);
+      else allEntriesConcrete = false;
+    }
+    if (!allEntriesConcrete) roots.add(packageRoot);
+  }
+  return { roots: [...roots], entryPaths: [...entryPaths], packageRoots: [...packageRoots] };
+}
+
+function withBundledPackageSources(settingsManager: SettingsManager, roots: string[], entryPaths: string[]): SettingsManager {
+  if (roots.length === 0 && entryPaths.length === 0) return settingsManager;
+  const facade = Object.create(settingsManager);
+  const withEntryPaths = (current: JsonObject, patterns?: unknown[]) => ({
+    ...current,
+    extensions: [...(patterns ?? (Array.isArray(current.extensions) ? current.extensions : [])), ...entryPaths],
+  });
+  facade.getGlobalSettings = () => {
+    const current = objectOf(settingsManager.getGlobalSettings());
+    const packages = Array.isArray(current.packages) ? current.packages : [];
+    const configured = new Set(packages.map((entry) =>
+      typeof entry === "string" ? entry : entry?.source));
+    return withEntryPaths({
+      ...current,
+      packages: [...packages, ...roots.filter((root) => !configured.has(root))],
+    });
+  };
+  facade.getProjectSettings = () => {
+    const current = objectOf(settingsManager.getProjectSettings());
+    const global = objectOf(settingsManager.getGlobalSettings());
+    const globalPatterns = Array.isArray(global.extensions) ? global.extensions : [];
+    const projectPatterns = Array.isArray(current.extensions) ? current.extensions : [];
+    return withEntryPaths(current, [...globalPatterns, ...projectPatterns]);
+  };
+  facade.isProjectTrusted = () => settingsManager.isProjectTrusted();
+  return facade;
+}
+
 /**
  * Resolve enabled extensions once and load each extension in both execution
- * environments. The parent instance owns host-side execution; the session
- * worker instance owns session-side execution. Tool names remain identical:
- * the worker proxy provides the direct session tool, while run_unsandboxed
- * invokes the matching parent-runtime tool from the host registry.
- *
- * Do not consult the legacy per-plugin sandbox preference here. In the
- * dual-instance architecture the session copy is always inside the strict
- * per-session plugin worker, while the host copy is deliberately loaded in
- * the runtime. A plugin is never imported into the worker by discovery: only
- * the paths resolved by DefaultPackageManager are passed to the worker.
+ * environments. Discovery is data-only: only paths resolved by the SDK package
+ * manager are passed to either loader.
  */
 export async function resolveSessionPluginExtensionPaths(
   cwd: string,
   agentDir: string,
-  settingsManager: any,
+  settingsManager: SettingsManager,
+  appRoot: string = defaultAppRoot(),
 ): Promise<SessionPluginExtensionPlan> {
-  const manager = new DefaultPackageManager({ cwd, agentDir, settingsManager });
+  const bundled = bundledPackageDiscovery(appRoot);
+  const manager = new DefaultPackageManager({
+    cwd,
+    agentDir,
+    settingsManager: withBundledPackageSources(settingsManager, bundled.roots, bundled.entryPaths),
+  });
   const resolved = await manager.resolve(async () => "skip");
   const extensions = Array.isArray(resolved?.extensions) ? resolved.extensions : [];
-  const enabled = extensions.filter((entry) =>
-    entry?.enabled === true && typeof entry.path === "string" && entry.path.length > 0,
-  );
+  const bundledRootSet = new Set(bundled.packageRoots.map((root) => {
+    try { return realpathSync(root); } catch { return resolve(root); }
+  }));
+  const enabled = extensions.filter((entry) => {
+    if (entry?.enabled !== true || typeof entry.path !== "string" || !isAbsolute(entry.path)) return false;
+    try {
+      // Some SDK versions turn an object-form package manifest into the package
+      // directory. The concrete manifest entries above are the loadable files.
+      if (statSync(entry.path).isDirectory()
+        && bundledRootSet.has(realpathSync(entry.path))) return false;
+    } catch {
+      // The loader will report a missing/invalid entry with its normal diagnostic.
+    }
+    return true;
+  });
 
   const paths = [...new Set(enabled.map((entry) => entry.path as string))];
-  const roots: string[] = [];
+  const roots: string[] = [...bundled.packageRoots];
   const sources: SessionPluginExtensionPlan["sandboxedSources"] = [];
   for (const entry of enabled) {
     const path = entry.path as string;
-    const baseDir = typeof entry.metadata?.baseDir === "string" && isAbsolute(entry.metadata.baseDir)
-      ? entry.metadata.baseDir
-      : dirname(path);
+    const metadata = entry.metadata ?? {};
+    const baseDir = typeof metadata.packageRoot === "string" && isAbsolute(metadata.packageRoot)
+      ? metadata.packageRoot
+      : typeof metadata.baseDir === "string" && isAbsolute(metadata.baseDir)
+        ? metadata.baseDir
+        : dirname(path);
     roots.push(baseDir);
     sources.push({
       path,
-      ...(typeof entry.metadata?.source === "string" ? { source: entry.metadata.source } : {}),
-      ...(typeof entry.metadata?.origin === "string" ? { origin: entry.metadata.origin } : {}),
-      ...(typeof entry.metadata?.scope === "string" ? { scope: entry.metadata.scope } : {}),
+      ...(typeof metadata.source === "string" ? { source: metadata.source } : {}),
+      ...(typeof metadata.origin === "string" ? { origin: metadata.origin } : {}),
+      ...(typeof metadata.scope === "string" ? { scope: metadata.scope } : {}),
     });
   }
 

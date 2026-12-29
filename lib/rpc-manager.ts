@@ -5,7 +5,6 @@ import { isLocalProviderModel } from "./local-provider-model.ts";
 import { KeybindingsManager as TuiKeybindingsManager, TUI_KEYBINDINGS } from "@earendil-works/pi-tui";
 import { randomUUID } from "crypto";
 import { existsSync, statSync, writeFileSync } from "fs";
-import { dirname } from "node:path";
 import { isDeepStrictEqual } from "util";
 import { validateAgentImages } from "./image-attachments";
 import { userImageDisplayText, userMessageImageCount } from "./user-image-display";
@@ -187,7 +186,6 @@ import { ComposerQueue } from "./composer-queue";
 import type { PendingComposerMessage } from "./composer-queue-types";
 import { setComposerOutboxSteering } from "./composer-outbox-store.ts";
 import { isThinkingLevel } from "./thinking-levels.ts";
-import { resolveBackgroundTasksExtension } from "./background-tasks/extension";
 import { attachBackgroundTasksBridge, getBackgroundTasksBridge, readBackgroundTaskWatchFacts, releaseBackgroundTasksBridge } from "./background-tasks/bridges";
 import { runWokeByBackgroundTask } from "./background-tasks/completion-gate";
 import { readPermissionSettings, SANDBOX_MODE_STRICT, canonicalPath } from "./sandbox/core.mjs";
@@ -7148,33 +7146,9 @@ export async function startRpcSession(
     const subagentLoaderOptions = subagentResources
       ? subagentExtensionLoaderOptions(subagentResources, configuredPackageRoots(sessionCwd, agentDir, settingsManager))
       : null;
-    // Background Tasks is an ordinary dual-loaded plugin. Its host instance
-    // owns the panel-facing EventBus; its worker instance owns session-side tools.
-    const backgroundTasksEnabled = !subagentResources || subagentResources.loadExtensions;
-    const backgroundTasksSource = !backgroundTasksEnabled || chatOnly || isSentinel
-      ? { entryPath: null as string | null, reason: "disabled" as const }
-      : resolveBackgroundTasksExtension(process.env, sessionCwd);
-    const backgroundTasksAvailable = Boolean(backgroundTasksSource.entryPath);
-    if (backgroundTasksSource.entryPath) {
-      const entryPath = canonicalPath(backgroundTasksSource.entryPath);
-      const packageRoot = dirname(dirname(entryPath));
-      // Merge by canonical identity so a package already discovered through the
-      // ordinary plugin manager is not loaded twice through a symlinked path.
-      pluginExtensionPlan.sandboxedPaths = [
-        ...pluginExtensionPlan.sandboxedPaths.filter((path) => canonicalPath(path) !== entryPath),
-        entryPath,
-      ];
-      pluginExtensionPlan.unsandboxedPaths = [
-        ...pluginExtensionPlan.unsandboxedPaths.filter((path) => canonicalPath(path) !== entryPath),
-        entryPath,
-      ];
-      pluginExtensionPlan.sandboxedRoots = [...new Set([...pluginExtensionPlan.sandboxedRoots, packageRoot])];
-      pluginExtensionPlan.sandboxedSources = [
-        ...pluginExtensionPlan.sandboxedSources.filter((source) => canonicalPath(source.path) !== entryPath),
-        { path: entryPath, source: "pi-desk-builtin", origin: "pi-desk", scope: "builtin" },
-      ];
-    }
-    const backgroundTasksEventBus = backgroundTasksAvailable ? createEventBus() : undefined;
+    // Host extensions share the session's SDK event bus; no plugin-specific
+    // entrypoint or event-bus selection is needed here.
+    const sessionEventBus = createEventBus();
     let pluginWorkerSessionId: string | undefined;
       if (pluginExtensionPlan.sandboxedPaths.length > 0 && sessionSandbox) {
         if (!sessionSandboxRuntimeActive) {
@@ -7235,11 +7209,7 @@ export async function startRpcSession(
     
     // Built-in host APIs are attached to this session registry once the
     // session executor and policy are known.
-    const gatewayOnlyPluginPaths = pluginWorkerProxy
-      ? pluginExtensionPlan.unsandboxedPaths
-      : backgroundTasksAvailable && backgroundTasksSource.entryPath
-        ? [canonicalPath(backgroundTasksSource.entryPath)]
-        : [];
+    const gatewayOnlyPluginPaths = pluginExtensionPlan.unsandboxedPaths;
 
     const services = await (async () => {
       try {
@@ -7276,7 +7246,7 @@ export async function startRpcSession(
               ...subagentExtensionFactories,
               ...(pluginWorkerProxy ? [pluginWorkerProxy] : []),
             ],
-            ...(backgroundTasksEventBus ? { eventBus: backgroundTasksEventBus } : {}),
+            eventBus: sessionEventBus,
             extensionsOverride: (base: LoadExtensionsResult) =>
               withUnsandboxedApiRegistryBridge(
                 subagentLoaderOptions!.extensionsOverride?.(base) ?? base,
@@ -7297,7 +7267,8 @@ export async function startRpcSession(
               ...((pluginExtensionPlan.unsandboxedPaths.length || builtinExtensionPaths.length)
                 ? { additionalExtensionPaths: [...pluginExtensionPlan.unsandboxedPaths, ...builtinExtensionPaths] }
                 : {}),
-              systemPrompt: chatWorkspacePrompt(chatFilesEnabled, { folder: chatFolder, unlocked: chatUnlocked, backgroundTasks: backgroundTasksAvailable }),
+              // A locked chat never starts processes, regardless of optional plugin availability.
+              systemPrompt: chatWorkspacePrompt(chatFilesEnabled, { folder: chatFolder, unlocked: chatUnlocked, backgroundTasks: true }),
               extensionFactories: [
                 createUnsandboxedApiExtension(unsandboxedApiState),
                 ...(builtins?.extensions ?? []),
@@ -7329,7 +7300,7 @@ export async function startRpcSession(
                     gatewayOnlyPaths: gatewayOnlyPluginPaths,
                   },
                 ),
-              ...(backgroundTasksEventBus ? { eventBus: backgroundTasksEventBus } : {}),
+              eventBus: sessionEventBus,
             }
         : chatOnly
           ? {
@@ -7388,7 +7359,7 @@ export async function startRpcSession(
               ),
             // The inline session-scoped activation replaces the path-loaded one;
             // the dedupe counts both as pi-desk-bundled activations.
-            ...(backgroundTasksEventBus ? { eventBus: backgroundTasksEventBus } : {}),
+            eventBus: sessionEventBus,
           },
       ...(trustReloadOptions ? { resourceLoaderReloadOptions: trustReloadOptions } : {}),
         });
@@ -7872,7 +7843,9 @@ export async function startRpcSession(
         ? { onDirectTurnSettled: (aborted: boolean) => SUBAGENT_CONTROLLER.settleDirectTurn(inner.sessionId, aborted) }
         : {}),
       ...(mcpHost ? { mcpHost } : {}),
-      ...(backgroundTasksEventBus ? { backgroundTasksEventBus } : {}),
+      ...(!chatOnly && pluginExtensionPlan.unsandboxedPaths.length > 0
+        ? { backgroundTasksEventBus: sessionEventBus }
+        : {}),
       ...(chatOnlyExtensionModel ? { chatOnlyExtensionModel } : {}),
       sideChat: isSideChat,
     });

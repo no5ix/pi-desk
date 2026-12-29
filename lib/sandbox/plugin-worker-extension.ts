@@ -15,6 +15,15 @@ const FORWARDED_EVENTS = [
   "user_bash", "resources_discover",
 ] as const;
 
+function reportWorkerErrors(value: unknown): void {
+  const errors = value && typeof value === "object"
+    ? (value as { errors?: unknown }).errors
+    : undefined;
+  if (Array.isArray(errors) && errors.length > 0) {
+    console.error("sandboxed plugin worker reported errors:", errors);
+  }
+}
+
 function serializable(value: unknown): Record<string, unknown> {
   try {
     const encoded = JSON.stringify(value ?? {});
@@ -406,6 +415,7 @@ export function createPluginWorkerProxyExtension(options: {
             const next = await options.registry.callPluginWorker(options.ownerSessionId, "plugins.init", initPayload, {
               onHostRequest: (request: any) => handleWorkerHostRequest(request, latestContext, pi, handlePluginAction, options.runtimeApiBridgeToken, options.internalApiToken, undefined, undefined, options.getRuntimeApiGateway),
             });
+            reportWorkerErrors(next);
             if (previous && JSON.stringify(previous) !== JSON.stringify(next)) {
               throw new Error("sandboxed plugin metadata changed after executor restart; reload this Pi session to refresh its tools");
             }
@@ -471,17 +481,23 @@ export function createPluginWorkerProxyExtension(options: {
     };
     // Reserve the generic parent gateway name; it is registered by the
     // session-scoped unsandboxed API extension and must not be replaced by a plugin.
-    const workerToolNames = new Set<string>();
+    const workerToolOwners = new Map<string, string | undefined>();
     const registerWorkerTool = (tool: ExtensionWorkerToolInfo) => {
       if (!tool || typeof tool.name !== "string") return;
       if (tool.name === "run_unsandboxed") {
-        throw new Error("sandboxed plugin tool name 'run_unsandboxed' is reserved by Pi Desk");
+        console.error("sandboxed plugin tool name 'run_unsandboxed' is reserved by Pi Desk; skipping it");
+        return;
       }
-      if (workerToolNames.has(tool.name)) return;
-      // The SDK allows extension tools to replace built-ins; pi-fff relies on this for read/grep.
-      workerToolNames.add(tool.name);
       const workerSourceInfo = tool.sourceInfo && typeof tool.sourceInfo === "object" ? tool.sourceInfo : undefined;
       const workerSourcePath = typeof workerSourceInfo?.path === "string" ? workerSourceInfo.path : undefined;
+      if (workerToolOwners.has(tool.name)) {
+        if (workerToolOwners.get(tool.name) !== workerSourcePath) {
+          console.error("sandboxed plugin tool name collision between " + (workerToolOwners.get(tool.name) ?? "unknown") + " and " + (workerSourcePath ?? "unknown") + ": " + tool.name);
+          return;
+        }
+        return;
+      }
+      // The SDK allows extension tools to replace built-ins; pi-fff relies on this for read/grep.
       const configuredSourceInfo = workerSourcePath
         ? options.extensionSources?.find((source) => source.path === workerSourcePath)
         : undefined;
@@ -512,7 +528,12 @@ export function createPluginWorkerProxyExtension(options: {
         },
       };
       (workerProxyDefinition.execute as any).__piDeskExecutionLocation = "session-worker";
-      pi.registerTool(workerProxyDefinition as any);
+      try {
+        pi.registerTool(workerProxyDefinition as any);
+        workerToolOwners.set(tool.name, workerSourcePath);
+      } catch (error) {
+        console.error("sandboxed plugin tool registration failed (" + tool.name + "):", error);
+      }
     };
     // The parent's command list is an action-method read: unavailable while this
     // extension is loading. Seed the conflict set lazily once the runtime is bound;
@@ -564,11 +585,11 @@ export function createPluginWorkerProxyExtension(options: {
       } as any);
     };
     const registerWorkerRegistrations = (registrations: any, refreshTools = false) => {
-      const before = workerToolNames.size + registeredWorkerCommandNames.size + workerShortcutKeys.size;
+      const before = workerToolOwners.size + registeredWorkerCommandNames.size + workerShortcutKeys.size;
       for (const tool of (registrations?.tools ?? []) as ExtensionWorkerToolInfo[]) registerWorkerTool(tool);
       for (const command of (registrations?.commands ?? []) as Array<{ name: string; description?: string }>) registerWorkerCommand(command);
       for (const shortcut of (registrations?.shortcuts ?? []) as Array<{ key: string; description?: string }>) registerWorkerShortcut(shortcut);
-      const after = workerToolNames.size + registeredWorkerCommandNames.size + workerShortcutKeys.size;
+      const after = workerToolOwners.size + registeredWorkerCommandNames.size + workerShortcutKeys.size;
       // Tools registered from a forwarded lifecycle hook arrive after the SDK
       // created the session. Rebuild the parent agent's tool surface after adding
       // them so tool search can discover them in the turn that triggered registration.
@@ -602,6 +623,7 @@ export function createPluginWorkerProxyExtension(options: {
       }, {
         onHostRequest: (request: any) => handleWorkerHostRequest(request, bootstrapContext, pi, handlePluginAction, options.runtimeApiBridgeToken, options.internalApiToken, undefined, undefined, options.getRuntimeApiGateway),
       });
+      reportWorkerErrors(response);
       // This is still extension loading: registrations become part of the proxy extension
       // before the ResourceLoader returns it, so later profile selectors see the real tools.
       registerWorkerRegistrations(response?.registrations);
@@ -633,6 +655,7 @@ export function createPluginWorkerProxyExtension(options: {
       }, {
         onHostRequest: (request: any) => handleWorkerHostRequest(request, bootstrapContext, pi, handlePluginAction, options.runtimeApiBridgeToken, options.internalApiToken, undefined, undefined, options.getRuntimeApiGateway),
       });
+      reportWorkerErrors(response);
       registerWorkerRegistrations(response?.registrations);
       preplayedBeforeAgentStartResponse = response;
       preplayedBeforeAgentStart = true;
@@ -661,6 +684,7 @@ export function createPluginWorkerProxyExtension(options: {
           payload: serializable(payload),
           context: sessionContext(ctx, pi),
         }, { onHostRequest: (request: any) => handleWorkerHostRequest(request, ctx, pi, handlePluginAction, options.runtimeApiBridgeToken, options.internalApiToken, undefined, undefined, options.getRuntimeApiGateway) });
+        reportWorkerErrors(response);
         // Lifecycle hooks can register tools after asynchronous bridge startup.
         registerWorkerRegistrations(response?.registrations, true);
         const results = unwrapWorkerEnvelope(response, pi, ctx);
