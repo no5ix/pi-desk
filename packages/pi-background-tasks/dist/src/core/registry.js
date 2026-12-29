@@ -567,6 +567,10 @@ export class BackgroundTaskRegistry {
                 const seam = globalThis.__piDeskTaskChildSpawn;
                 if (typeof seam === "function")
                     return seam(command, args, spawnOptions);
+                if (typeof process.env.PI_DESK_CHILD_LAUNCH_SOCKET === "string"
+                    && process.env.PI_DESK_CHILD_LAUNCH_SOCKET.length > 0) {
+                    throw new Error("trusted Pi Desk background-task spawn bridge is unavailable; refusing an unrestricted child");
+                }
                 return nodeSpawn(command, args, spawnOptions);
             });
         this.killProcess = options.killProcess ?? process.kill.bind(process);
@@ -1125,6 +1129,7 @@ export class BackgroundTaskRegistry {
                     ...spawnOptions,
                     __piDeskOriginalCommand: normalizedCommand,
                     __piDeskPolicySignal: admission.controller.signal,
+                    __piDeskSessionId: ctx.sessionId,
                 }),
                 killProcess: this.killProcess,
                 killTree: this.killTree,
@@ -1323,6 +1328,7 @@ export class BackgroundTaskRegistry {
             const child = await this.spawn(invocation.shell, invocation.args, {
                 __piDeskOriginalCommand: normalizedCommand,
                 __piDeskPolicySignal: admission.controller.signal,
+                __piDeskSessionId: ctx.sessionId,
                 cwd: ctx.cwd,
                 detached: this.platform !== 'win32',
                 stdio: ['ignore', 'pipe', 'pipe'],
@@ -1661,6 +1667,7 @@ export class BackgroundTaskRegistry {
             const child = await this.spawn(launch.executable, piLaunchArgv(launch, [...request.argv]), {
                 __piDeskOriginalCommand: command,
                 __piDeskPolicySignal: admission.controller.signal,
+                __piDeskSessionId: ctx.sessionId,
                 cwd: ctx.cwd,
                 detached: this.platform !== 'win32',
                 shell: false,
