@@ -3839,6 +3839,12 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         void waitForPromptSettlement(sentSessionId, promptRunId);
       }
     } catch (e) {
+      // The event connection is shared by the selected conversation. Opening a
+      // different session can intentionally replace this send's pending SSE
+      // handshake; that old operation must not surface its replacement as a
+      // failed prompt (or restore its draft over the newly selected session).
+      // The new session owns the UI now, so leave its optimistic state untouched.
+      if (sentSessionId && sessionIdRef.current !== sentSessionId) return;
       console.error("Failed to send message:", e);
       const definitivelyRejected = !promptRequestStarted || isPromptRejectedError(e);
       // A transport/proxy failure after dispatch is ambiguous: the server may
