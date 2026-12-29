@@ -186,7 +186,8 @@ export function supervisorEvaluatorParentIndex(
  *
  * New one-shot forks carry a hidden custom entry at the end of the inherited branch. It is
  * appended again after the verdict, so a bounded tail read recovers the parent without copying
- * or scanning a large transcript. Legacy persistent evaluators are still paired from their first
+ * or scanning a large transcript. While the evaluator is live, the runtime reads that marker
+ * from its complete in-memory entries instead. Legacy persistent evaluators are paired from their first
  * message using the old brief markers and a bounded head read. Both paths are memoised per process.
  *
  * The parse demands **both** markers: a real conversation a user happens to have named
@@ -381,6 +382,25 @@ export function attachSupervisorEvaluatorRelations<T extends { id: string; relat
     if (!workerSessionId || (session.relation && relationKind !== "fork")) return session;
     return { ...session, relation: { kind: "evaluator" as const, parentSessionId: workerSessionId } };
   });
+}
+
+/** Add live evaluator relations without displacing a durable or stronger relation.
+ *
+ * The runtime can read the evaluator marker from its complete in-memory entry list
+ * even after output has pushed the JSONL marker outside the bounded tail window.
+ */
+export function collectLiveEvaluatorParents(
+  sessions: readonly { id: string; relation?: unknown }[],
+  knownParents: ReadonlyMap<string, string>,
+): Map<string, string> {
+  const parents = new Map(knownParents);
+  for (const session of sessions) {
+    const relation = session.relation as { kind?: unknown; parentSessionId?: unknown } | undefined;
+    if (relation?.kind !== "evaluator" || typeof relation.parentSessionId !== "string"
+      || !relation.parentSessionId || parents.has(session.id)) continue;
+    parents.set(session.id, relation.parentSessionId);
+  }
+  return parents;
 }
 
 /**

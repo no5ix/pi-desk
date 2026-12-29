@@ -90,13 +90,31 @@ export function forkSessionBranch(
 
 export const EVALUATOR_SESSION_META_TYPE = "pi-web:evaluator";
 
+/** Read the worker relation from an evaluator fork's in-memory entries.
+ *
+ * The marker can be followed by a large amount of evaluator output, so a bounded
+ * tail read of the JSONL is not sufficient while the evaluator is running. The
+ * runtime already holds the complete entry list; use it to keep the sidebar's
+ * family relation available for that whole run.
+ */
+export function readEvaluatorParentSessionId(entries: readonly SessionEntry[]): string | null {
+  for (let index = entries.length - 1; index >= 0; index -= 1) {
+    const entry = entries[index];
+    if (entry.type !== "custom" || entry.customType !== EVALUATOR_SESSION_META_TYPE) continue;
+    const parentSessionId = (entry.data as { parentSessionId?: unknown } | undefined)?.parentSessionId;
+    if (typeof parentSessionId === "string" && parentSessionId.trim()) return parentSessionId.trim();
+  }
+  return null;
+}
+
 /**
  * Create an ordinary Pi branch fork and append a hidden family marker.
  *
  * Appending through SessionManager avoids rewriting the copied transcript: evaluator forks can
  * inherit very large worker histories, so the relation must be O(1) extra I/O after Pi has copied
  * the branch. The marker is initially the leaf (for startup role detection); the wrapper appends
- * it again after its verdict so the sidebar can recover the relation from a bounded tail read.
+ * it again after its verdict so a bounded tail read can recover it after the run. While it is
+ * live, the runtime reads the same marker from its complete entry list.
  */
 export function createEvaluatorSessionBranch(
   sourcePath: string,

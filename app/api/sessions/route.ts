@@ -16,7 +16,7 @@ import {
 } from "@/lib/runtime-client";
 import { startServerPerf } from "@/lib/perf";
 import { attachScheduledRelations } from "@/lib/scheduled-tasks/run-index";
-import { attachSupervisorEvaluatorRelations, deriveEvaluatorParentsForList, supervisorEvaluatorParentIndex } from "@/lib/supervisor-evaluator-store";
+import { attachSupervisorEvaluatorRelations, collectLiveEvaluatorParents, deriveEvaluatorParentsForList, supervisorEvaluatorParentIndex } from "@/lib/supervisor-evaluator-store";
 import { attachSentinelRelations } from "@/lib/sentinel-store";
 import { ensureChatWorkspace, pruneEmptyChatFolders } from "@/lib/chat-workspace";
 import { allowFileRoot } from "@/lib/file-access";
@@ -73,7 +73,8 @@ export async function GET(req: Request) {
     // carry a hidden parent marker in their JSONL tail; the resolver also handles summary rows
     // whose session_info name is deferred and replaces their generic `fork` relation. Without
     // this, evaluator children would paint as top-level rows beside the worker they judge.
-    const evaluatorParents = new Map(supervisorEvaluatorParentIndex());
+    // Live runtime relations also cover output that buries the tail marker during a run.
+    const evaluatorParents = collectLiveEvaluatorParents(runtimeSessions, supervisorEvaluatorParentIndex());
     for (const [evaluatorId, workerId] of deriveEvaluatorParentsForList(merged, evaluatorParents)) {
       evaluatorParents.set(evaluatorId, workerId);
     }

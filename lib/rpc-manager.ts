@@ -126,7 +126,7 @@ import {
   subagentToolOptions,
   SUBAGENT_CONTROL_TOOL_NAMES,
 } from "./subagents";
-import { createBranchedSessionFromManager, createEvaluatorSessionBranch, EVALUATOR_SESSION_META_TYPE } from "./session-fork";
+import { createBranchedSessionFromManager, createEvaluatorSessionBranch, EVALUATOR_SESSION_META_TYPE, readEvaluatorParentSessionId } from "./session-fork";
 import {
   hasSideMetadata,
   readSideRelation,
@@ -5856,6 +5856,7 @@ function describeSessionInfo(session: AgentSessionWrapper, options: { includeTra
     const persisted = Boolean(sessionFile && existsSync(sessionFile));
     const subagent = readSubagentRun(entries as unknown as SessionEntry[], header?.id ?? session.sessionId, sessionFile ?? "");
     const side = subagent ? null : readSideRelation(entries as unknown as SessionEntry[]);
+    const evaluatorParentSessionId = subagent || side ? null : readEvaluatorParentSessionId(entries as unknown as SessionEntry[]);
 
     // An ensure_session call creates an idle, empty runtime while the composer
     // loads commands. Show submitted prompts even before the SDK records them.
@@ -5894,6 +5895,9 @@ function describeSessionInfo(session: AgentSessionWrapper, options: { includeTra
       } : side ? {
         parentSessionId: side.parentSessionId,
         relation: { kind: "side" as const, ...side },
+      } : evaluatorParentSessionId ? {
+        parentSessionId: evaluatorParentSessionId,
+        relation: { kind: "evaluator" as const, parentSessionId: evaluatorParentSessionId },
       } : {}),
       transient: !persisted,
     };
