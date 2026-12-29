@@ -10,5 +10,6 @@ export interface ExtensionWorkerToolInfo {
   annotations?: unknown;
   defaultActive?: boolean;
   loadMode?: string;
+  hostOwned?: boolean;
   sourceInfo?: { path?: string; source?: string; scope?: string; origin?: string };
 }

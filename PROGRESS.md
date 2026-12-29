@@ -1,3 +1,9 @@
+# Supervisor recovery progress
+
+Implemented and verified the generic host-owned/worker-owned split. The real Background Tasks host-owned integration covers worker replacement, two-session isolation, session /bg-tasks delegation, and UI rendering/input/close. Focused verification: 263 tests passed, 4 OS-level Seatbelt tests skipped; typecheck and modified-file ESLint passed. The earlier pushed bridge and panel work is preserved.
+
+---
+
 # PROGRESS — plugin dual-instance architecture (wt/plugin-both-side)
 
 Base `b56c90b90`. Generic bundled discovery, worker/host registration normalization, independent loading, and removal of manual Background Tasks path wiring are implemented. The obsolete resolver and its createRequire/webpack special case have also been removed, with integration coverage moved to the generic plan. Focused discovery, dual-instance, rpc-manager, subagent unit/provider, Background Tasks, and webpack assertion checks pass; `tsc --noEmit` passes. Real Seatbelt invocation remains blocked by the missing trusted launcher token and nested-sandbox environment; subagent worktree integration also remains Git-policy blocked. The old dynamic plugin-worker proxy still has 71 pre-existing `no-explicit-any` lint findings; no lint suppression was added.

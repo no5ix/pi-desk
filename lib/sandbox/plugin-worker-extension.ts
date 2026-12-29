@@ -23,13 +23,14 @@ type WorkerResponse = {
   busEvents?: string[];
   registrations?: {
     tools?: ExtensionWorkerToolInfo[];
-    commands?: Array<{ name: string; description?: string }>;
-    shortcuts?: Array<{ key: string; description?: string }>;
+    commands?: Array<{ name: string; description?: string; hostOwned?: boolean; sourceInfo?: { path?: string } }>;
+    shortcuts?: Array<{ key: string; description?: string; hostOwned?: boolean; sourceInfo?: { path?: string } }>;
   };
   errors?: unknown[];
   result?: unknown;
   actions?: unknown;
   [key: string]: unknown;
+  extensions?: Array<{ path?: string; hostOwned?: boolean; busEvents?: string[]; events?: string[]; sourceInfo?: unknown }>;
 };
 
 type CustomUiState = {
@@ -264,6 +265,18 @@ async function handleWorkerHostRequest(frame: HostRequestFrame, ctx?: HostReques
   }
   if (frame.method === "host.event") {
     const event = String(args.event ?? "");
+    if (event === "__piDeskPluginSubscription") {
+      const payload = args.payload as { channel?: unknown; hostOwned?: unknown; sourcePath?: unknown; removed?: unknown } | undefined;
+      const channel = String(payload?.channel ?? "");
+      if (!channel || channel.length > 160) throw new Error("invalid plugin subscription channel");
+      workerEventBus?.updateSubscription(
+        channel,
+        payload?.hostOwned === true,
+        typeof payload?.sourcePath === "string" ? payload.sourcePath : undefined,
+        payload?.removed === true,
+      );
+      return true;
+    }
     if (!event || event.length > 160) throw new Error("invalid plugin worker event channel");
     const payload = args.payload;
     // The routed bus marks this emission so the parent lifecycle replay cannot
@@ -455,21 +468,80 @@ export function createPluginWorkerProxyExtension(options: {
   getRuntimeApiGateway?: () => ToolDefinition | undefined;
   /** Parent bus to route through; tests and embedders may omit it. */
   eventBus?: EventBusController;
+  /** Parent-context invocation for entrypoints whose host API owns their registry. */
+  invokeHostTool?: (
+    sourcePath: string,
+    name: string,
+    args: Record<string, unknown>,
+    signal: AbortSignal | undefined,
+    onUpdate: ((partial: unknown) => void) | undefined,
+    ctx: HostRequestContext,
+    activeTools: readonly string[],
+  ) => Promise<unknown>;
+  /** Mutable per-session host-owned entrypoint set shared with the parent bridge. */
+  hostOwnedPaths?: Set<string>;
+  onHostOwnedPaths?: (paths: ReadonlySet<string>) => void;
+  invokeHostCommand?: (sourcePath: string, name: string, args: string, ctx: HostRequestContext) => Promise<unknown>;
+  invokeHostShortcut?: (sourcePath: string, key: string, ctx: HostRequestContext) => Promise<unknown>;
 }) {
   const workerEventChannels = new Set<string>();
+  const hostRoutingEnabled = options.hostOwnedPaths !== undefined && options.invokeHostTool !== undefined;
   let emitToWorker: (channel: string, payload: unknown) => Promise<unknown> = async () => {
     throw new Error("plugin worker event bus is not ready");
+  };
+  const subscriptionOwners = new Map<string, Map<string, boolean>>();
+  const hostOwnedSourceChannels = new Map<string, Set<string>>();
+  const reconcileWorkerChannels = () => {
+    workerEventChannels.clear();
+    for (const [channel, owners] of subscriptionOwners) {
+      if ((FORWARDED_EVENTS as readonly string[]).includes(channel)) continue;
+      if ([...owners.values()].some((hostOwned) => !hostOwned)) workerEventChannels.add(channel);
+    }
   };
   const eventBus: PluginWorkerEventBus = createPluginWorkerEventBus({
     raw: options.eventBus ?? createEventBus(),
     hasWorkerSubscriber: (channel) => workerEventChannels.has(channel) && !(FORWARDED_EVENTS as readonly string[]).includes(channel),
     emitToWorker: (channel, payload) => emitToWorker(channel, payload),
     onWorkerError: (error) => console.error("sandboxed plugin event bus forwarding failed:", error),
+    onClearSubscriptions: () => {
+      subscriptionOwners.clear();
+      hostOwnedSourceChannels.clear();
+      workerEventChannels.clear();
+    },
+    onWorkerSubscription: (channel, hostOwned, sourcePath, removed) => {
+      if (!sourcePath) return;
+      let owners = subscriptionOwners.get(channel);
+      if (!owners) {
+        owners = new Map();
+        subscriptionOwners.set(channel, owners);
+      }
+      if (removed) owners.delete(sourcePath);
+      else owners.set(sourcePath, hostOwned);
+      if (owners.size === 0) subscriptionOwners.delete(channel);
+      reconcileWorkerChannels();
+      let ownedChannels = hostOwnedSourceChannels.get(sourcePath);
+      if (!ownedChannels) {
+        ownedChannels = new Set();
+        hostOwnedSourceChannels.set(sourcePath, ownedChannels);
+      }
+      if (removed) ownedChannels.delete(channel);
+      else if (hostOwned) ownedChannels.add(channel);
+      if (ownedChannels.size === 0) hostOwnedSourceChannels.delete(sourcePath);
+      const next = new Set(options.hostOwnedPaths ?? []);
+      if (hostOwnedSourceChannels.has(sourcePath)) next.add(sourcePath);
+      else next.delete(sourcePath);
+      if (options.onHostOwnedPaths) options.onHostOwnedPaths(next);
+      else if (options.hostOwnedPaths) {
+        options.hostOwnedPaths.clear();
+        for (const path of next) options.hostOwnedPaths.add(path);
+      }
+    },
   });
   const factory = async (pi: ExtensionAPI) => {
     let latestContext: HostRequestContext | undefined;
     let workerGeneration = -1;
     let loaded: WorkerResponse | undefined;
+    let sessionStartEnabled = true;
     let initializationPromise: Promise<WorkerResponse> | undefined;
     const customUiStates = new Map<string, CustomUiState>();
     const handleCustomUiAction = async (action: CustomUiAction, ctx?: CustomUiContext): Promise<unknown> => {
@@ -564,6 +636,7 @@ export function createPluginWorkerProxyExtension(options: {
     const closeCustomUiStates = () => {
       for (const state of customUiStates.values()) state.close?.("disposed");
       customUiStates.clear();
+      eventBus.clearSubscriptions();
     };
     let handlePluginAction: (action: WorkerAction, ctx?: HostRequestContext) => unknown = async (action: WorkerAction, ctx?: HostRequestContext) => {
       if (typeof action?.type === "string" && action.type.startsWith("customUi.")) return handleCustomUiAction(action, ctx);
@@ -590,6 +663,7 @@ export function createPluginWorkerProxyExtension(options: {
       activeTools: loadSafe(() => pi.getActiveTools(), []),
       toolNames: loadSafe(() => pi.getAllTools().map((tool) => tool.name), []),
       commandNames: loadSafe(() => pi.getCommands().map((command) => command.name), []),
+      hostRouting: hostRoutingEnabled,
     };
     let settingsSynced = false;
     const syncSettingsAfterBind = async () => {
@@ -625,7 +699,7 @@ export function createPluginWorkerProxyExtension(options: {
             if (previous && JSON.stringify(previous) !== JSON.stringify(next)) {
               throw new Error("sandboxed plugin metadata changed after executor restart; reload this Pi session to refresh its tools");
             }
-            if (previous && replaySessionStart && latestContext) {
+            if (previous && replaySessionStart && latestContext && sessionStartEnabled) {
               await options.registry.callPluginWorker(options.ownerSessionId, "plugins.event", {
                 event: "session_start",
                 payload: {},
@@ -635,10 +709,41 @@ export function createPluginWorkerProxyExtension(options: {
               });
             }
             loaded = next;
-            workerEventChannels.clear();
-            for (const channel of next.busEvents ?? next.events ?? []) {
-              if (typeof channel === "string") workerEventChannels.add(channel);
+            if (subscriptionOwners.size === 0) {
+              const extensions = hostRoutingEnabled && Array.isArray(next.extensions)
+                ? next.extensions
+                : [{ path: "", hostOwned: false, busEvents: next.busEvents ?? next.events ?? [] }];
+              for (const extension of extensions) {
+                for (const channel of extension.busEvents ?? []) {
+                  if (typeof channel !== "string") continue;
+                  if (!subscriptionOwners.has(channel)) subscriptionOwners.set(channel, new Map());
+                  subscriptionOwners.get(channel)!.set(extension.path ?? "", extension.hostOwned === true);
+                  if (extension.hostOwned === true && typeof extension.path === "string") {
+                    if (!hostOwnedSourceChannels.has(extension.path)) hostOwnedSourceChannels.set(extension.path, new Set());
+                    hostOwnedSourceChannels.get(extension.path)!.add(channel);
+                  }
+                }
+              }
             }
+            if (hostRoutingEnabled && Array.isArray(next.extensions)) {
+              sessionStartEnabled = false;
+              const nextHostOwnedPaths = new Set<string>();
+              for (const extension of next.extensions) {
+                if (extension.hostOwned === true && typeof extension.path === "string") {
+                  nextHostOwnedPaths.add(extension.path);
+                  continue;
+                }
+                if ((extension.events ?? []).includes("session_start")) sessionStartEnabled = true;
+              }
+              if (options.onHostOwnedPaths) options.onHostOwnedPaths(nextHostOwnedPaths);
+              else {
+                options.hostOwnedPaths!.clear();
+                for (const path of nextHostOwnedPaths) options.hostOwnedPaths!.add(path);
+              }
+            } else {
+              sessionStartEnabled = (next.events ?? []).includes("session_start");
+            }
+            reconcileWorkerChannels();
             workerGeneration = generation;
             return next;
           })().finally(() => { initializationPromise = undefined; });
@@ -740,6 +845,8 @@ export function createPluginWorkerProxyExtension(options: {
       const sourceInfo = configuredSourceInfo
         ? { ...workerSourceInfo, ...configuredSourceInfo, path: workerSourcePath }
         : workerSourceInfo;
+      const hostOwned = hostRoutingEnabled && tool.hostOwned === true
+        && typeof workerSourcePath === "string" && options.hostOwnedPaths?.has(workerSourcePath);
       const workerProxyDefinition = {
         // Explicitly tag this parent-side proxy: it executes in the session worker,
         // never in the unsandboxed runtime registry exposed by run_unsandboxed.
@@ -757,6 +864,10 @@ export function createPluginWorkerProxyExtension(options: {
         execute: async (toolCallId: string, params: Record<string, unknown>, signal?: AbortSignal, onUpdate?: (partial: unknown) => void, ctx?: HostRequestContext) => {
           latestContext = ctx;
           await ensureWorkerReady();
+          if (hostOwned) {
+            if (!ctx || !workerSourcePath) throw new Error("host-owned plugin tool requires the parent tool context and source path");
+            return options.invokeHostTool!(workerSourcePath, tool.name, params, signal, onUpdate, ctx, loadSafe(() => pi.getActiveTools(), []));
+          }
           const response = await options.registry.callPluginWorker(options.ownerSessionId, "plugins.call", {
             tool: tool.name, args: params, toolCallId, context: sessionContext(ctx ?? {}, pi),
           }, { onUpdate, onHostRequest: (request: HostRequestFrame) => handleWorkerHostRequest(request, ctx, pi, handlePluginAction, options.runtimeApiBridgeToken, options.internalApiToken, signal, { toolName: tool.name, sourcePath: workerSourcePath }, options.getRuntimeApiGateway, eventBus), ...(signal ? { signal } : {}) });
@@ -784,8 +895,11 @@ export function createPluginWorkerProxyExtension(options: {
       for (const name of names) workerCommandNames.add(name);
     };
     const registeredWorkerCommandNames = new Set<string>();
-    const registerWorkerCommand = (command: { name: string; description?: string }) => {
+    const registerWorkerCommand = (command: { name: string; description?: string; hostOwned?: boolean; sourceInfo?: { path?: string } }) => {
       if (!command || typeof command.name !== "string" || registeredWorkerCommandNames.has(command.name)) return;
+      const hostOwned = hostRoutingEnabled && command.hostOwned === true
+        && typeof command.sourceInfo?.path === "string" && options.hostOwnedPaths?.has(command.sourceInfo.path);
+      if (hostOwned && !options.invokeHostCommand) return;
       noteParentCommands();
       if (workerCommandNames.has(command.name)) {
         throw new Error(`sandboxed plugin command "/${command.name}" conflicts with a command already registered in the parent session`);
@@ -797,6 +911,10 @@ export function createPluginWorkerProxyExtension(options: {
         handler: async (args: string, ctx: HostRequestContext) => {
           latestContext = ctx;
           await ensureWorkerReady();
+          if (hostOwned) {
+            if (!ctx || !command.sourceInfo?.path) throw new Error("host-owned command requires the parent context and source path");
+            return options.invokeHostCommand!(command.sourceInfo.path, command.name, args, ctx);
+          }
           const response = await options.registry.callPluginWorker(options.ownerSessionId, "plugins.call", {
             kind: "command", tool: command.name, args: { args }, context: sessionContext(ctx ?? {}, pi),
           }, { onHostRequest: (request: HostRequestFrame) => handleWorkerHostRequest(request, ctx, pi, handlePluginAction, options.runtimeApiBridgeToken, options.internalApiToken, undefined, undefined, options.getRuntimeApiGateway, eventBus) });
@@ -805,14 +923,21 @@ export function createPluginWorkerProxyExtension(options: {
       } as Parameters<ExtensionAPI["registerCommand"]>[1]);
     };
     const workerShortcutKeys = new Set<string>();
-    const registerWorkerShortcut = (shortcut: { key: string; description?: string }) => {
+    const registerWorkerShortcut = (shortcut: { key: string; description?: string; hostOwned?: boolean; sourceInfo?: { path?: string } }) => {
       if (!shortcut || typeof shortcut.key !== "string" || workerShortcutKeys.has(shortcut.key)) return;
+      const hostOwned = hostRoutingEnabled && shortcut.hostOwned === true
+        && typeof shortcut.sourceInfo?.path === "string" && options.hostOwnedPaths?.has(shortcut.sourceInfo.path);
+      if (hostOwned && !options.invokeHostShortcut) return;
       workerShortcutKeys.add(shortcut.key);
       pi.registerShortcut(shortcut.key as Parameters<ExtensionAPI["registerShortcut"]>[0], {
         description: shortcut.description ?? "",
         handler: async (ctx: HostRequestContext) => {
           latestContext = ctx;
           await ensureWorkerReady();
+          if (hostOwned) {
+            if (!ctx || !shortcut.sourceInfo?.path) throw new Error("host-owned shortcut requires the parent context and source path");
+            return options.invokeHostShortcut!(shortcut.sourceInfo.path, shortcut.key, ctx);
+          }
           const response = await options.registry.callPluginWorker(options.ownerSessionId, "plugins.call", {
             kind: "shortcut", tool: shortcut.key, args: {}, context: sessionContext(ctx ?? {}, pi),
           }, { onHostRequest: (request: HostRequestFrame) => handleWorkerHostRequest(request, ctx, pi, handlePluginAction, options.runtimeApiBridgeToken, options.internalApiToken, undefined, undefined, options.getRuntimeApiGateway, eventBus) });
@@ -823,8 +948,8 @@ export function createPluginWorkerProxyExtension(options: {
     const registerWorkerRegistrations = (registrations: WorkerResponse | undefined, refreshTools = false) => {
       const before = workerToolOwners.size + registeredWorkerCommandNames.size + workerShortcutKeys.size;
       for (const tool of (registrations?.tools ?? []) as ExtensionWorkerToolInfo[]) registerWorkerTool(tool);
-      for (const command of (registrations?.commands ?? []) as Array<{ name: string; description?: string }>) registerWorkerCommand(command);
-      for (const shortcut of (registrations?.shortcuts ?? []) as Array<{ key: string; description?: string }>) registerWorkerShortcut(shortcut);
+      for (const command of (registrations?.commands ?? []) as Array<{ name: string; description?: string; hostOwned?: boolean; sourceInfo?: { path?: string } }>) registerWorkerCommand(command);
+      for (const shortcut of (registrations?.shortcuts ?? []) as Array<{ key: string; description?: string; hostOwned?: boolean; sourceInfo?: { path?: string } }>) registerWorkerShortcut(shortcut);
       const after = workerToolOwners.size + registeredWorkerCommandNames.size + workerShortcutKeys.size;
       // Tools registered from a forwarded lifecycle hook arrive after the SDK
       // created the session. Rebuild the parent agent's tool surface after adding
@@ -832,7 +957,15 @@ export function createPluginWorkerProxyExtension(options: {
       if (refreshTools && after > before) (pi as DynamicExtensionApi).refreshTools?.();
     };
     registerWorkerRegistrations(loaded);
-    const subscribedEvents = new Set<string>(loaded?.events ?? []);
+    const subscribedEvents = new Set<string>();
+    if (hostRoutingEnabled && Array.isArray(loaded?.extensions)) {
+      for (const extension of loaded.extensions) {
+        if (extension.hostOwned === true) continue;
+        for (const event of extension.events ?? extension.busEvents ?? []) subscribedEvents.add(event);
+      }
+    } else {
+      for (const event of loaded?.events ?? []) subscribedEvents.add(event);
+    }
     let preplayedSessionStart = false;
     let preplayedSessionStartResponse: WorkerResponse | undefined;
     if (options.prepareSessionStart && subscribedEvents.has("session_start")) {

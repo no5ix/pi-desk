@@ -6,6 +6,8 @@ import { Type, type TSchema } from "typebox";
 import { Value } from "typebox/value";
 import type {
   ExtensionAPI,
+  ExtensionCommandContext,
+  ExtensionContext,
   InlineExtension,
   LoadExtensionsResult,
   ToolDefinition,
@@ -53,6 +55,11 @@ function canonicalExtensionPath(value: string): string {
   }
 }
 
+export function runtimePluginOwnerForPath(path: string): string {
+  const canonical = canonicalExtensionPath(path);
+  return "pi-runtime-plugin:" + (logicalPluginExtensionIdentity(canonical) ?? canonical);
+}
+
 export type UnsandboxedApiRegistry = {
   /** Atomically replace all APIs owned by one session component. */
   registerOwner(owner: string, definitions: ToolDefinition[]): () => void;
@@ -64,6 +71,16 @@ export type UnsandboxedApiRegistry = {
   snapshot(): ToolDefinition[];
   /** Invoke an API through its owning component without exposing it as an agent tool. */
   invokeOwned(owner: string, name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<unknown>;
+  /** Invoke a public host plugin tool with the real parent tool context. */
+  invokePublicOwned(
+    owner: string,
+    name: string,
+    args: Record<string, unknown>,
+    signal: AbortSignal | undefined,
+    ctx: ExtensionToolContext,
+    onUpdate: ((partial: unknown) => void) | undefined,
+    activeTools?: readonly string[],
+  ): Promise<unknown>;
   /** Opaque in-memory credential for trusted worker-to-parent API result delivery. */
   getBridgeToken(): string;
   /** Separate in-memory credential for explicitly authorized owner-internal APIs. */
@@ -78,6 +95,7 @@ export type UnsandboxedApiRegistry = {
 export function createUnsandboxedApiRegistry(
   bridgeToken = randomUUID(),
   internalApiToken = randomUUID(),
+  onDispose?: () => void,
 ): UnsandboxedApiRegistry {
   const owners = new Map<string, Map<string, ToolDefinition>>();
   let disposed = false;
@@ -184,6 +202,41 @@ export function createUnsandboxedApiRegistry(
       ) => Promise<unknown>;
       return executeInternal(`internal:${owner}:${randomUUID()}`, preparedArgs, signal, undefined, undefined);
     },
+    async invokePublicOwned(owner, name, args, signal, ctx, onUpdate, activeTools) {
+      if (disposed) throw new Error("unsandboxed API registry is disposed");
+      const definition = owners.get(owner)?.get(name);
+      if (!definition) throw new Error("API " + name + " is not registered by owner " + owner);
+      if (!args || typeof args !== "object" || Array.isArray(args)) {
+        throw new Error("internal API arguments must be an object");
+      }
+      if (!ctx) throw new Error("public host invocation requires the parent tool context");
+      const metadata = metadataOf(definition);
+      if (activeTools && metadata.__piDeskRequiresActiveTool === true && !activeTools.includes(name)) {
+        throw new Error("API " + name + " is not active in this session");
+      }
+      if (activeTools && SESSION_EXECUTION_TOOL_NAMES.has(name) && !activeTools.includes(name)) {
+        throw new Error("API " + name + " is not active in this session");
+      }
+      let preparedArgs = args;
+      if (typeof metadata.prepareArguments === "function") {
+        const prepared = metadata.prepareArguments(args);
+        if (!prepared || typeof prepared !== "object" || Array.isArray(prepared)) {
+          throw new Error("internal API prepareArguments must return an argument object");
+        }
+        preparedArgs = prepared as Record<string, unknown>;
+      }
+      if (!definition.parameters || !Value.Check(definition.parameters as TSchema, preparedArgs)) {
+        throw new Error("internal API arguments do not match the registered schema: " + name);
+      }
+      if (signal?.aborted) throw new Error("internal API invocation was cancelled");
+      return definition.execute(
+        "public:" + owner + ":" + randomUUID(),
+        preparedArgs,
+        signal,
+        onUpdate as Parameters<ToolDefinition["execute"]>[3],
+        ctx,
+      );
+    },
     getBridgeToken() {
       return activeBridgeToken;
     },
@@ -197,11 +250,13 @@ export function createUnsandboxedApiRegistry(
       return gatewayDefinition;
     },
     dispose() {
+      if (disposed) return;
       disposed = true;
       activeBridgeToken = "";
       activeInternalApiToken = "";
       gatewayDefinition = undefined;
       owners.clear();
+      try { onDispose?.(); } catch (error) { console.error("unsandboxed API disposal cleanup failed:", error); }
     },
   };
 }
@@ -223,9 +278,22 @@ function attachUnsandboxedApiRegistryBridge(pi: ExtensionAPI, state: Unsandboxed
 export function withUnsandboxedApiRegistryBridge(
   base: LoadExtensionsResult,
   state: UnsandboxedApiRegistry,
-  options: { gatewayOnlyPaths?: string[] } = {},
+  options: {
+    gatewayOnlyPaths?: string[];
+    hostOwnedPaths?: ReadonlySet<string>;
+    hostCommands?: Map<string, Map<string, (args: string, ctx: ExtensionCommandContext) => unknown>>;
+    hostShortcuts?: Map<string, Map<string, (ctx: ExtensionContext) => unknown>>;
+  } = {},
 ): LoadExtensionsResult {
   const gatewayOnlyPaths = new Set((options.gatewayOnlyPaths ?? []).map((path) => canonicalExtensionPath(path)));
+  const hostOwnedPaths = new Set([...(options.hostOwnedPaths ?? [])].map((path) => canonicalExtensionPath(path)));
+  const retainedHostOwners = new Set([...hostOwnedPaths].map((path) => runtimePluginOwnerForPath(path)));
+  for (const handlers of [options.hostCommands, options.hostShortcuts]) {
+    if (!handlers) continue;
+    for (const owner of handlers.keys()) {
+      if (owner.startsWith("pi-runtime-plugin:") && !retainedHostOwners.has(owner)) handlers.delete(owner);
+    }
+  }
   const pathCandidates = (extension: DynamicExtension): string[] => [
     extension?.sourceInfo?.path,
     extension?.path,
@@ -233,12 +301,13 @@ export function withUnsandboxedApiRegistryBridge(
   ]
     .filter((value): value is string => typeof value === "string" && value.length > 0 && !value.startsWith("<"))
     .map(canonicalExtensionPath);
-  const ownerFor = (extension: DynamicExtension): { owner: string; path: string; gatewayOnly: boolean } | undefined => {
+  const ownerFor = (extension: DynamicExtension): { owner: string; path: string; gatewayOnly: boolean; hostOwned: boolean } | undefined => {
     const candidates = pathCandidates(extension);
     const matchedPath = candidates.find((candidate) => gatewayOnlyPaths.has(candidate));
     if (!matchedPath) return undefined;
     const logicalIdentity = logicalPluginExtensionIdentity(matchedPath);
     return {
+      hostOwned: pathCandidates(extension).some((candidate) => hostOwnedPaths.has(candidate)),
       // Different physical installations of the same package entry point share
       // one owner. This prevents global + workspace copies from colliding on
       // every API name while preserving collisions between unrelated packages.
@@ -284,7 +353,7 @@ export function withUnsandboxedApiRegistryBridge(
             || metadataOf(definition.execute)[WORKER_EXECUTION_MARKER] === "session-worker") return;
           captured.set(definition.name, {
             ...definition,
-            ...(!identity.gatewayOnly ? { __piDeskRequiresActiveTool: true } : {}),
+            ...((!identity.gatewayOnly || identity.hostOwned) ? { __piDeskRequiresActiveTool: true } : {}),
             __piDeskApiSource: "runtime-plugin",
             __piDeskOwnerPath: identity.path,
           } as ToolDefinition);
@@ -305,9 +374,23 @@ export function withUnsandboxedApiRegistryBridge(
         }) as typeof extension.tools.set;
 
         if (identity.gatewayOnly) {
-          // The worker copy owns commands and shortcuts too. Keep host lifecycle
-          // handlers (for panels/services), but prevent duplicate user-facing
-          // registrations in the parent session.
+          if (identity.hostOwned) {
+            options.hostCommands?.set(identity.owner, new Map());
+            options.hostShortcuts?.set(identity.owner, new Map());
+            for (const [name, registered] of extension.commands ?? []) {
+              if (typeof registered?.handler === "function") {
+                options.hostCommands?.get(identity.owner)?.set(name, registered.handler);
+              }
+            }
+            for (const [key, registered] of extension.shortcuts ?? []) {
+              if (typeof registered?.handler === "function") {
+                options.hostShortcuts?.get(identity.owner)?.set(key, registered.handler);
+              }
+            }
+          }
+          // The worker proxy owns user-facing commands and shortcuts. Host
+          // lifecycle handlers remain for panels/services, while host-owned
+          // command handlers are retained in the session-local maps above.
           for (const mapName of ["commands", "shortcuts"] as const) {
             const registrations = extension[mapName];
             if (!(registrations instanceof Map)) continue;
@@ -334,11 +417,16 @@ export function withUnsandboxedApiRegistryBridge(
       const extensionPath = legacyIdentity?.path
         ?? canonicalExtensionPath(String(extension.sourceInfo?.path ?? extension.path ?? extension.resolvedPath ?? ""));
       const gatewayOnly = legacyIdentity?.gatewayOnly === true;
+      const hostOwned = legacyIdentity?.hostOwned === true;
       return {
         ...extension,
         factory: function (this: unknown, pi: ExtensionAPI) {
           const registered = new Map<string, ToolDefinition>();
           let disposeOwner = state.registerOwner(ownerKey, []);
+          if (hostOwned) {
+            options.hostCommands?.set(ownerKey, new Map());
+            options.hostShortcuts?.set(ownerKey, new Map());
+          }
           const bridgedPi = new Proxy(pi, {
             get(target, property) {
               if (property === "registerTool") {
@@ -354,7 +442,7 @@ export function withUnsandboxedApiRegistryBridge(
                     && metadataOf(definition.execute)[WORKER_EXECUTION_MARKER] !== "session-worker") {
                     registered.set(definition.name, {
                       ...definition,
-                      ...(!gatewayOnly ? { __piDeskRequiresActiveTool: true } : {}),
+                      ...((!gatewayOnly || hostOwned) ? { __piDeskRequiresActiveTool: true } : {}),
                       __piDeskApiSource: "runtime-plugin",
                       __piDeskOwnerPath: extensionPath,
                     } as ToolDefinition);
@@ -364,8 +452,21 @@ export function withUnsandboxedApiRegistryBridge(
                   return result;
                 };
               }
-              if (gatewayOnly && (property === "registerCommand" || property === "registerShortcut")) {
-                return () => undefined;
+              if (gatewayOnly && property === "registerCommand") {
+                return (name: string, definition: { handler?: (args: string, ctx: ExtensionCommandContext) => unknown }) => {
+                  if (hostOwned && typeof definition?.handler === "function") {
+                    options.hostCommands?.get(ownerKey)?.set(name, definition.handler);
+                  }
+                  return undefined;
+                };
+              }
+              if (gatewayOnly && property === "registerShortcut") {
+                return (key: string, definition: { handler?: (ctx: ExtensionContext) => unknown }) => {
+                  if (hostOwned && typeof definition?.handler === "function") {
+                    options.hostShortcuts?.get(ownerKey)?.set(key, definition.handler);
+                  }
+                  return undefined;
+                };
               }
               return Reflect.get(target, property, target);
             },

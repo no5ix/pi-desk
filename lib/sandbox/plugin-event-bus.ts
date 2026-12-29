@@ -5,6 +5,8 @@ export interface PluginWorkerEventBusOptions {
   hasWorkerSubscriber: (channel: string) => boolean;
   emitToWorker: (channel: string, payload: unknown) => Promise<unknown>;
   onWorkerError?: (error: unknown) => void;
+  onWorkerSubscription?: (channel: string, hostOwned: boolean, sourcePath: string | undefined, removed: boolean) => void;
+  onClearSubscriptions?: () => void;
 }
 
 export interface PluginWorkerEventBus extends EventBusController {
@@ -12,11 +14,17 @@ export interface PluginWorkerEventBus extends EventBusController {
   emitFromWorker(channel: string, payload: unknown): void;
   /** Recognize a synchronous worker-originated emission on this channel. */
   isWorkerOrigin(channel: string): boolean;
+  updateSubscription(channel: string, hostOwned: boolean, sourcePath: string | undefined, removed?: boolean): void;
+  clearSubscriptions(): void;
 }
 
 /** Route two EventBus instances without sharing a process-local registry. */
 export function createPluginWorkerEventBus(options: PluginWorkerEventBusOptions): PluginWorkerEventBus {
   const workerOriginChannels = new Map<string, number>();
+  const clearSubscriptions = () => {
+    workerOriginChannels.clear();
+    options.onClearSubscriptions?.();
+  };
   const reportError = (error: unknown) => {
     if (options.onWorkerError) options.onWorkerError(error);
     else console.error("sandboxed plugin event bus forwarding failed:", error);
@@ -42,6 +50,13 @@ export function createPluginWorkerEventBus(options: PluginWorkerEventBusOptions)
     isWorkerOrigin(channel: string): boolean {
       return (workerOriginChannels.get(channel) ?? 0) > 0;
     },
-    clear: options.raw.clear.bind(options.raw),
+    updateSubscription(channel: string, hostOwned: boolean, sourcePath?: string, removed = false): void {
+      options.onWorkerSubscription?.(channel, hostOwned, sourcePath, removed);
+    },
+    clearSubscriptions,
+    clear: () => {
+      options.raw.clear();
+      clearSubscriptions();
+    },
   };
 }

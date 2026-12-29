@@ -1,3 +1,20 @@
+# Supervisor recovery — generic dual-instance Background Tasks
+
+Target branch: wt/plugin-both-side
+Recovery base: ba5f0d71ed09651c9552074fbed59f79243e7391
+Scope: preserve the existing panel, notifications, and worker bridge while making host API entrypoints host-owned and preserving task state across worker replacement.
+
+Acceptance criteria:
+- [x] Generic discovery and logical identity drive host/session ownership; no plugin-name routing special cases.
+- [x] Host-owned tools, commands, shortcuts, events, and custom UI use the parent registry with real parent context.
+- [x] Worker-owned entrypoints retain the existing routed EventBus bridge.
+- [x] Worker replacement, session isolation, stale-owner cleanup, and generic plugin regressions have focused coverage.
+- [ ] Real nested Seatbelt invocation remains environmentally blocked; see BLOCKERS.md.
+
+The inherited mission below is historical and superseded by this recovery scope.
+
+---
+
 # Plugin dual-instance architecture — wt/plugin-both-side
 
 Base: `b56c90b90` (branch `wt/plugin-both-side`). Scope: generic discovery/loading of app-bundled and configured extensions in independent host and per-session worker instances; remove plugin-specific path exceptions; preserve Seatbelt and host execution boundaries.

@@ -1,5 +1,5 @@
 import type { AgentMessage as PiAgentMessage, ThinkingLevel } from "@earendil-works/pi-agent-core";
-import { compact as compactSession, estimateTokens, createAgentSessionFromServices, createAgentSessionServices, getAgentDir, initTheme, SessionManager, SettingsManager, Theme, createEventBus, type EventBus, type ModelRuntime } from "@earendil-works/pi-coding-agent";
+import { compact as compactSession, estimateTokens, createAgentSessionFromServices, createAgentSessionServices, getAgentDir, initTheme, SessionManager, SettingsManager, Theme, createEventBus, type EventBus, type ExtensionCommandContext, type ExtensionContext, type ExtensionToolContext, type ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { providerHeadersToRecord } from "@earendil-works/pi-ai/utils/headers";
 import { isLocalProviderModel } from "./local-provider-model.ts";
 import { KeybindingsManager as TuiKeybindingsManager, TUI_KEYBINDINGS } from "@earendil-works/pi-tui";
@@ -47,7 +47,7 @@ import { LongRunningCommandCollector } from "./long-running-command-collector.ts
 import { getPiDeskConfigPath, isPiDeskSentinelEnabledSync } from "./pi-desk-config/store.ts";
 import { resolveSessionPluginExtensionPaths } from "./sandbox/plugin-worker-plan.ts";
 import { createPluginWorkerProxyExtension } from "./sandbox/plugin-worker-extension.ts";
-import { createUnsandboxedApiExtension, createUnsandboxedApiRegistry, withUnsandboxedApiRegistryBridge } from "./sandbox/unsandboxed-api.ts";
+import { createUnsandboxedApiExtension, createUnsandboxedApiRegistry, runtimePluginOwnerForPath, withUnsandboxedApiRegistryBridge } from "./sandbox/unsandboxed-api.ts";
 import {
   agentRunPhase,
   decideAgentRunStall,
@@ -7086,7 +7086,14 @@ export async function startRpcSession(
     // an internal host API; those also require a source-path capability.
     // Create the registry before extension factories so all host plugin instances
     // publish their tools through the generic gateway.
-    const unsandboxedApiState = createUnsandboxedApiRegistry(runtimeApiBridgeToken, internalApiToken);
+    const hostOwnedPluginPaths = new Set<string>();
+    const hostCommands = new Map<string, Map<string, (args: string, ctx: ExtensionCommandContext) => unknown>>();
+    const hostShortcuts = new Map<string, Map<string, (ctx: ExtensionContext) => unknown>>();
+    const unsandboxedApiState = createUnsandboxedApiRegistry(runtimeApiBridgeToken, internalApiToken, () => {
+      hostCommands.clear();
+      hostShortcuts.clear();
+      hostOwnedPluginPaths.clear();
+    });
     let pluginWorkerProxy: ReturnType<typeof createPluginWorkerProxyExtension> | undefined;
     // Here the allow-list is the point: extensions stay loaded, their tools and what
     // the parent did not have stay out of the registry.
@@ -7159,8 +7166,9 @@ export async function startRpcSession(
       : null;
     // Host extensions share the parent SDK event bus. The worker proxy adds a
     // generic routed view for channels owned by the session worker.
-    const parentEventBus = createEventBus();
-    let sessionEventBus = parentEventBus;
+    const sessionEventBus = createEventBus();
+    const parentEventBus = sessionEventBus;
+    let routedEventBus = sessionEventBus;
     let pluginWorkerSessionId: string | undefined;
       if (pluginExtensionPlan.sandboxedPaths.length > 0 && sessionSandbox) {
         if (!sessionSandboxRuntimeActive) {
@@ -7190,10 +7198,39 @@ export async function startRpcSession(
           if (!registry.getSession(pluginWorkerSessionId)) {
             throw new Error("Sandboxed plugin executor could not be registered; refusing to load plugin code in the runtime.");
           }
+          const reconcileHostOwnedPaths = (nextPaths: ReadonlySet<string>) => {
+            const previousOwners = new Set([...hostOwnedPluginPaths].map((path) => runtimePluginOwnerForPath(path)));
+            const nextOwners = new Set([...nextPaths].map((path) => runtimePluginOwnerForPath(path)));
+            for (const owner of previousOwners) {
+              if (nextOwners.has(owner)) continue;
+              unsandboxedApiState.unregisterOwner(owner);
+              hostCommands.delete(owner);
+              hostShortcuts.delete(owner);
+            }
+            hostOwnedPluginPaths.clear();
+            for (const path of nextPaths) hostOwnedPluginPaths.add(path);
+          };
           pluginWorkerProxy = createPluginWorkerProxyExtension({
             ownerSessionId: pluginWorkerSessionId,
             registry,
             eventBus: parentEventBus,
+            hostOwnedPaths: hostOwnedPluginPaths,
+            onHostOwnedPaths: reconcileHostOwnedPaths,
+            invokeHostTool: (sourcePath, name, args, signal, onUpdate, ctx, activeTools) =>
+              unsandboxedApiState.invokePublicOwned(
+                runtimePluginOwnerForPath(sourcePath), name, args, signal,
+                ctx as ExtensionToolContext, onUpdate, activeTools,
+              ),
+            invokeHostCommand: async (sourcePath, name, args, ctx) => {
+              const handler = hostCommands.get(runtimePluginOwnerForPath(sourcePath))?.get(name);
+              if (!handler) throw new Error("host command is not registered: " + name);
+              return await handler(args, ctx as ExtensionCommandContext);
+            },
+            invokeHostShortcut: async (sourcePath, key, ctx) => {
+              const handler = hostShortcuts.get(runtimePluginOwnerForPath(sourcePath))?.get(key);
+              if (!handler) throw new Error("host shortcut is not registered: " + key);
+              return await handler(ctx as ExtensionContext);
+            },
             paths: pluginExtensionPlan.sandboxedPaths,
             runtimeApiBridgeToken,
             internalApiToken,
@@ -7219,7 +7256,7 @@ export async function startRpcSession(
           throw error;
         }
       }
-    sessionEventBus = (pluginWorkerProxy as unknown as { eventBus?: typeof parentEventBus } | undefined)?.eventBus ?? parentEventBus;
+    routedEventBus = (pluginWorkerProxy as unknown as { eventBus?: typeof parentEventBus } | undefined)?.eventBus ?? parentEventBus;
     
     // Built-in host APIs are attached to this session registry once the
     // session executor and policy are known.
@@ -7260,12 +7297,12 @@ export async function startRpcSession(
               ...subagentExtensionFactories,
               ...(pluginWorkerProxy ? [pluginWorkerProxy] : []),
             ],
-            eventBus: sessionEventBus,
+            eventBus: routedEventBus,
             extensionsOverride: (base: LoadExtensionsResult) =>
               withUnsandboxedApiRegistryBridge(
                 subagentLoaderOptions!.extensionsOverride?.(base) ?? base,
                 unsandboxedApiState,
-                { gatewayOnlyPaths: gatewayOnlyPluginPaths },
+                { gatewayOnlyPaths: gatewayOnlyPluginPaths, hostOwnedPaths: hostOwnedPluginPaths, hostCommands, hostShortcuts },
               ),
             ...subagentPromptLoaderOptions({
               appendSystemPrompt: subagentResources.appendSystemPrompt,
@@ -7312,9 +7349,12 @@ export async function startRpcSession(
                   unsandboxedApiState,
                   {
                     gatewayOnlyPaths: gatewayOnlyPluginPaths,
+                    hostOwnedPaths: hostOwnedPluginPaths,
+                    hostCommands,
+                    hostShortcuts,
                   },
                 ),
-              eventBus: sessionEventBus,
+              eventBus: routedEventBus,
             }
         : chatOnly
           ? {
@@ -7369,11 +7409,11 @@ export async function startRpcSession(
                 ? withoutAgentDelegation(base, CHAT_DELEGATION_TOOL_NAMES)
                 : preferUserBashExtension(preferPiWebSubagentExtension(base))),
                 unsandboxedApiState,
-                { gatewayOnlyPaths: gatewayOnlyPluginPaths },
+                { gatewayOnlyPaths: gatewayOnlyPluginPaths, hostOwnedPaths: hostOwnedPluginPaths, hostCommands, hostShortcuts },
               ),
             // The inline session-scoped activation replaces the path-loaded one;
             // the dedupe counts both as pi-desk-bundled activations.
-            eventBus: sessionEventBus,
+            eventBus: routedEventBus,
           },
       ...(trustReloadOptions ? { resourceLoaderReloadOptions: trustReloadOptions } : {}),
         });
@@ -7858,7 +7898,7 @@ export async function startRpcSession(
         : {}),
       ...(mcpHost ? { mcpHost } : {}),
       ...(!chatOnly && pluginExtensionPlan.unsandboxedPaths.length > 0
-        ? { backgroundTasksEventBus: sessionEventBus }
+        ? { backgroundTasksEventBus: routedEventBus }
         : {}),
       ...(chatOnlyExtensionModel ? { chatOnlyExtensionModel } : {}),
       sideChat: isSideChat,
