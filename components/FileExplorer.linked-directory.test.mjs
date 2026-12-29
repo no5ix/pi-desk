@@ -14,6 +14,7 @@ const { englishMessages } = await jiti.import("@/lib/i18n/locale-plugins.ts");
 const { translateMessage } = await jiti.import("@/lib/i18n/format.ts");
 
 const source = await readFile(new URL("./FileExplorer.tsx", import.meta.url), "utf8");
+const routeSource = await readFile(new URL("../app/api/files/[...path]/route.ts", import.meta.url), "utf8");
 const t = (key, params) => translateMessage("en", key, { en: englishMessages }, params);
 
 function renderNode(node, { open = true } = {}) {
@@ -87,6 +88,11 @@ test("a link that encloses the project or home folder warns before allowing", ()
 
 test("opening a directory bypasses a possibly stale prefetched listing", () => {
   assert.ok(source.includes('fetchEntries(node.fullPath, true, { deadlineMessage: t("files.listTimeout") })'));
+});
+
+test("directory listing requests bypass the browser HTTP cache", () => {
+  assert.match(source, /fetchWithDeadline\([\s\S]*?PANEL_READ_TIMEOUT_MS,\s*\{\s*cache: "no-store"\s*\}/);
+  assert.match(routeSource, /entries: withOutsideLinkTargets\([\s\S]*?Cache-Control": "no-store, max-age=0"/);
 });
 
 test("the file tree has no empty placeholder or success-notice banner", () => {
