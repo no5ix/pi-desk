@@ -1,13 +1,16 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, relative, resolve as resolvePath } from "node:path";
-import { Type } from "typebox";
+import { Type, type TSchema } from "typebox";
 import { Value } from "typebox/value";
 import type {
   ExtensionAPI,
   InlineExtension,
   LoadExtensionsResult,
   ToolDefinition,
+  AgentToolResult,
+  ExtensionToolContext,
+  RegisteredTool as SdkRegisteredTool,
 } from "@earendil-works/pi-coding-agent";
 
 const TOOL_NAME = "run_unsandboxed";
@@ -17,6 +20,29 @@ const SESSION_EXECUTION_TOOL_NAMES = new Set([
 ]);
 const WORKER_EXECUTION_MARKER = "__piDeskExecutionLocation";
 const PLATFORM_API_OWNER_PREFIX = "pi-desk-platform:";
+
+type DynamicMetadata = {
+  prepareArguments?: (args: Record<string, unknown>) => unknown;
+  [key: string]: unknown;
+};
+
+type RegisteredToolLike = ToolDefinition | { definition: ToolDefinition };
+type DynamicExtension = LoadExtensionsResult["extensions"][number] & {
+  factory?: (pi: ExtensionAPI) => unknown;
+  name?: string;
+};
+type DynamicPi = {
+  [API_REGISTRY_BRIDGE]?: UnsandboxedApiRegistry;
+  getActiveTools?: () => string[];
+  on?: ExtensionAPI["on"];
+};
+
+function metadataOf(value: unknown): DynamicMetadata {
+  return (typeof value === "object" && value !== null) || typeof value === "function"
+    ? value as DynamicMetadata
+    : {};
+}
+
 
 function canonicalExtensionPath(value: string): string {
   try {
@@ -155,7 +181,7 @@ export function createUnsandboxedApiRegistry(
         throw new Error("internal API arguments must be an object");
       }
       let preparedArgs = args;
-      const prepareArguments = (definition as any).prepareArguments;
+      const prepareArguments = metadataOf(definition).prepareArguments;
       if (typeof prepareArguments === "function") {
         const prepared = prepareArguments(args);
         if (!prepared || typeof prepared !== "object" || Array.isArray(prepared)) {
@@ -163,7 +189,7 @@ export function createUnsandboxedApiRegistry(
         }
         preparedArgs = prepared as Record<string, unknown>;
       }
-      if (!definition.parameters || !Value.Check(definition.parameters as any, preparedArgs)) {
+      if (!definition.parameters || !Value.Check(definition.parameters as TSchema, preparedArgs)) {
         throw new Error(`internal API arguments do not match the registered schema: ${name}`);
       }
       if (signal?.aborted) throw new Error("internal API invocation was cancelled");
@@ -225,14 +251,14 @@ export function withUnsandboxedApiRegistryBridge(
   options: { gatewayOnlyPaths?: string[] } = {},
 ): LoadExtensionsResult {
   const gatewayOnlyPaths = new Set((options.gatewayOnlyPaths ?? []).map((path) => canonicalExtensionPath(path)));
-  const pathCandidates = (extension: any): string[] => [
+  const pathCandidates = (extension: DynamicExtension): string[] => [
     extension?.sourceInfo?.path,
     extension?.path,
     extension?.resolvedPath,
   ]
     .filter((value): value is string => typeof value === "string" && value.length > 0 && !value.startsWith("<"))
     .map(canonicalExtensionPath);
-  const ownerFor = (extension: any): { owner: string; path: string; gatewayOnly: boolean } | undefined => {
+  const ownerFor = (extension: DynamicExtension): { owner: string; path: string; gatewayOnly: boolean } | undefined => {
     const candidates = pathCandidates(extension);
     const matchedPath = candidates.find((candidate) => gatewayOnlyPaths.has(candidate));
     if (!matchedPath) return undefined;
@@ -253,10 +279,10 @@ export function withUnsandboxedApiRegistryBridge(
   // un-loaded LoadExtensionsResult-like fixture, but production must intercept
   // the actual maps or host tools remain ordinary parent-session tools.
   const loadedOwners = base.extensions
-    .map((extension: any) => ownerFor(extension)?.owner)
+    .map((extension: DynamicExtension) => ownerFor(extension)?.owner)
     .filter((owner): owner is string => typeof owner === "string");
   const legacyOwners = base.extensions
-    .map((extension: any) => typeof extension?.factory === "function"
+    .map((extension: DynamicExtension) => typeof extension?.factory === "function"
       ? `pi-runtime-plugin:${extension.resolvedPath ?? extension.path ?? extension.name ?? randomUUID()}`
       : undefined)
     .filter((owner): owner is string => typeof owner === "string");
@@ -264,7 +290,7 @@ export function withUnsandboxedApiRegistryBridge(
 
   return {
     ...base,
-    extensions: base.extensions.map((extension: any) => {
+    extensions: base.extensions.map((extension: DynamicExtension) => {
       const identity = ownerFor(extension);
       if (identity && extension.tools instanceof Map) {
         const captured = new Map<string, ToolDefinition>();
@@ -273,14 +299,17 @@ export function withUnsandboxedApiRegistryBridge(
           disposeOwner();
           disposeOwner = state.registerOwner(identity.owner, [...captured.values()]);
         };
-        const capture = (registered: any) => {
-          const definition = registered?.definition ?? registered;
+        const capture = (registered: RegisteredToolLike) => {
+          const definition = registered && typeof registered === "object" && "definition" in registered
+            ? registered.definition
+            : registered;
           if (!definition || typeof definition.name !== "string" || !definition.name
             || definition.name === TOOL_NAME || typeof definition.execute !== "function"
-            || (definition as any)[WORKER_EXECUTION_MARKER] === "session-worker"
-            || (definition.execute as any)[WORKER_EXECUTION_MARKER] === "session-worker") return;
+            || metadataOf(definition)[WORKER_EXECUTION_MARKER] === "session-worker"
+            || metadataOf(definition.execute)[WORKER_EXECUTION_MARKER] === "session-worker") return;
           captured.set(definition.name, {
             ...definition,
+            ...(!identity.gatewayOnly ? { __piDeskRequiresActiveTool: true } : {}),
             __piDeskApiSource: "runtime-plugin",
             __piDeskOwnerPath: identity.path,
           } as ToolDefinition);
@@ -294,9 +323,9 @@ export function withUnsandboxedApiRegistryBridge(
         if (identity.gatewayOnly) extension.tools.clear();
 
         const originalToolSet = extension.tools.set.bind(extension.tools);
-        extension.tools.set = ((_name: string, registered: any) => {
+        extension.tools.set = ((_name: string, registered: RegisteredToolLike) => {
           capture(registered);
-          if (!identity.gatewayOnly) originalToolSet(_name, registered);
+          if (!identity.gatewayOnly) originalToolSet(_name, registered as SdkRegisteredTool);
           return extension.tools;
         }) as typeof extension.tools.set;
 
@@ -313,8 +342,8 @@ export function withUnsandboxedApiRegistryBridge(
         }
 
         const shutdownHandlers = extension.handlers?.get?.("session_shutdown") ?? [];
-        if (Array.isArray(shutdownHandlers) && !shutdownHandlers.includes(disposeOwner)) {
-          extension.handlers?.set?.("session_shutdown", [...shutdownHandlers, () => disposeOwner()]);
+        if (Array.isArray(shutdownHandlers) && !shutdownHandlers.some((handler) => handler === disposeOwner)) {
+          extension.handlers?.set?.("session_shutdown", [...shutdownHandlers, async () => { disposeOwner(); }]);
         }
         return extension;
       }
@@ -346,10 +375,11 @@ export function withUnsandboxedApiRegistryBridge(
                   if (definition && typeof definition.name === "string"
                     && definition.name !== TOOL_NAME
                     && typeof definition.execute === "function"
-                    && (definition as any)[WORKER_EXECUTION_MARKER] !== "session-worker"
-                    && (definition.execute as any)[WORKER_EXECUTION_MARKER] !== "session-worker") {
+                    && metadataOf(definition)[WORKER_EXECUTION_MARKER] !== "session-worker"
+                    && metadataOf(definition.execute)[WORKER_EXECUTION_MARKER] !== "session-worker") {
                     registered.set(definition.name, {
                       ...definition,
+                      ...(!gatewayOnly ? { __piDeskRequiresActiveTool: true } : {}),
                       __piDeskApiSource: "runtime-plugin",
                       __piDeskOwnerPath: extensionPath,
                     } as ToolDefinition);
@@ -380,7 +410,7 @@ export function registerUnsandboxedApiOwner(
   owner: string,
   definitions: ToolDefinition[],
 ): () => void {
-  const bridge = (pi as any)[API_REGISTRY_BRIDGE] as UnsandboxedApiRegistry | undefined;
+  const bridge = (pi as unknown as DynamicPi)[API_REGISTRY_BRIDGE] as UnsandboxedApiRegistry | undefined;
   if (!bridge) throw new Error("the Pi Desk API registry is not available in this extension runtime");
   // Extensions can tie this lease to their own unload/reload lifecycle.
   // It is identity-safe: a stale disposer cannot remove a newer owner activation.
@@ -432,7 +462,7 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
       attachUnsandboxedApiRegistryBridge(pi, state);
       // A registry belongs to this AgentSession only. Release all owner entries
       // when the session shuts down so no stale API closure can survive teardown.
-      (pi as any).on?.("session_shutdown", () => state.dispose());
+      (pi as unknown as DynamicPi).on?.("session_shutdown", () => state.dispose());
       const gateway: ToolDefinition = {
         name: TOOL_NAME,
         label: "Run in host",
@@ -459,13 +489,13 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
           bridgeToken: Type.Optional(Type.String({ minLength: 1, description: "Opaque credential for returning raw worker-bridge results. Never set manually." })),
           workerSourcePath: Type.Optional(Type.String({ minLength: 1, description: "Trusted worker caller identity; populated only by the runtime bridge." })),
           internalApiToken: Type.Optional(Type.String({ minLength: 1, description: "Authorization credential for explicitly authorized internal APIs. Never set manually." })),
-        }, { additionalProperties: false }) as any,
+        }, { additionalProperties: false }) as unknown as TSchema,
         execute: async (
           toolCallId: string,
           rawArgs: Record<string, unknown>,
           signal?: AbortSignal,
-          onUpdate?: (partial: any) => void,
-          ctx?: any,
+          onUpdate?: (partial: unknown) => void,
+          ctx?: ExtensionToolContext,
         ) => {
           // Model-originated gateway calls must respect the session's active-tool
           // selection. Worker-originated calls use a separate source-path capability
@@ -474,8 +504,9 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
           // not consult the model's active-tool selection, so avoid an unnecessary
           // SDK action-method read on this hot path.
           const isWorkerBridgeCall = rawArgs.bridgeToken === state.getBridgeToken();
-          const activeNames = !isWorkerBridgeCall && typeof (pi as any).getActiveTools === "function"
-            ? new Set<string>((pi as any).getActiveTools())
+          const getActiveTools = (pi as unknown as DynamicPi).getActiveTools;
+          const activeNames = !isWorkerBridgeCall && typeof getActiveTools === "function"
+            ? new Set<string>(getActiveTools())
             : null;
           // Runtime extension definitions are captured at registerTool time by
           // withUnsandboxedApiRegistryBridge. getAllTools() intentionally exposes
@@ -494,18 +525,19 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
             // They are restricted to trusted internal APIs below; public plugin
             // tools always execute through their session-worker proxy.
             if (!isWorkerBridgeCall
-              && (api as any).__piDeskRequiresActiveTool === true
+              && metadataOf(api).__piDeskRequiresActiveTool === true
               && activeNames && !activeNames.has(api.name)) continue;
             if (!isWorkerBridgeCall
               && SESSION_EXECUTION_TOOL_NAMES.has(api.name)
               && activeNames && !activeNames.has(api.name)) continue;
             // Internal APIs are only visible to a worker whose source path has
             // an explicit capability and which presents the internal API credential.
-            const isInternalApi = (api as any).__piDeskInternalApi === true;
+            const isInternalApi = metadataOf(api).__piDeskInternalApi === true;
             if (isInternalApi) {
               if (!isWorkerBridgeCall || !hasInternalApiCredential) continue;
-              const allowedWorkerPath = typeof (api as any).__piDeskAllowedWorkerSourcePath === "string"
-                ? canonicalExtensionPath((api as any).__piDeskAllowedWorkerSourcePath)
+              const allowedWorkerSourcePath = metadataOf(api).__piDeskAllowedWorkerSourcePath;
+              const allowedWorkerPath = typeof allowedWorkerSourcePath === "string"
+                ? canonicalExtensionPath(allowedWorkerSourcePath)
                 : undefined;
               if (!allowedWorkerPath || !callerPath || allowedWorkerPath !== callerPath) continue;
             } else if (isWorkerBridgeCall) {
@@ -517,8 +549,8 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
               continue;
             }
             const exposedName = isWorkerBridgeCall && isInternalApi
-              && typeof (api as any).__piDeskWorkerToolName === "string"
-              ? (api as any).__piDeskWorkerToolName as string
+              && typeof metadataOf(api).__piDeskWorkerToolName === "string"
+              ? metadataOf(api).__piDeskWorkerToolName as string
               : api.name;
             if (available.has(exposedName)) {
               // A trusted internal process bridge may deliberately shadow the
@@ -527,7 +559,7 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
               // order: plugin reloads and extension-factory ordering must not turn
               // a valid internal bridge into a duplicate-name failure.
               const previous = available.get(exposedName);
-              const previousIsInternal = (previous as any)?.__piDeskInternalApi === true;
+              const previousIsInternal = metadataOf(previous)?.__piDeskInternalApi === true;
               if (isWorkerBridgeCall && isInternalApi) {
                 available.set(exposedName, api);
                 continue;
@@ -545,9 +577,9 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
                 name: api.name,
                 description: api.description ?? "",
                 parameters: api.parameters ?? null,
-                ...(typeof (api as any).promptSnippet === "string" ? { promptSnippet: (api as any).promptSnippet } : {}),
-                ...(Array.isArray((api as any).promptGuidelines) ? { promptGuidelines: (api as any).promptGuidelines } : {}),
-                source: (api as any).__piDeskApiSource === "runtime-plugin" ? "runtime-plugin" : "pi-desk",
+                ...(typeof metadataOf(api).promptSnippet === "string" ? { promptSnippet: metadataOf(api).promptSnippet } : {}),
+                ...(Array.isArray(metadataOf(api).promptGuidelines) ? { promptGuidelines: metadataOf(api).promptGuidelines } : {}),
+                source: metadataOf(api).__piDeskApiSource === "runtime-plugin" ? "runtime-plugin" : "pi-desk",
               }));
             if (!Array.isArray(rawArgs.calls) || rawArgs.calls.length === 0) {
               return resultText({ apis });
@@ -594,7 +626,7 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
             }
             let preparedArgs: Record<string, unknown> = args;
             try {
-              const prepareArguments = (api as any).prepareArguments;
+              const prepareArguments = metadataOf(api).prepareArguments;
               if (typeof prepareArguments === "function") {
                 const prepared = prepareArguments(args);
                 if (!prepared || typeof prepared !== "object" || Array.isArray(prepared)) {
@@ -602,12 +634,12 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
                 }
                 preparedArgs = prepared as Record<string, unknown>;
               }
-              if (!Value.Check(api.parameters as any, preparedArgs)) {
+              if (!Value.Check(api.parameters as TSchema, preparedArgs)) {
                 let errors: string[] = [];
                 try {
-                  errors = [...Value.Errors(api.parameters as any, preparedArgs)]
+                  errors = [...Value.Errors(api.parameters as TSchema, preparedArgs)]
                     .slice(0, 8)
-                    .map((error) => `${(error as any).path || "/"}: ${error.message}`);
+                    .map((error) => `${(error as { path?: string }).path || "/"}: ${error.message}`);
                 } catch {
                   errors = ["the API arguments failed schema validation"];
                 }
@@ -627,12 +659,12 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
                 preparedArgs,
                 signal,
                 onUpdate,
-                ctx,
+                ctx as ExtensionToolContext,
               );
               results.push({
                 tool: call.tool,
                 result,
-                ...((result as any)?.isError === true ? { isError: true } : {}),
+                ...(metadataOf(result)?.isError === true ? { isError: true } : {}),
               });
             } catch (error) {
               results.push({
@@ -648,9 +680,9 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
                 name: api.name,
                 description: api.description ?? "",
                 parameters: api.parameters ?? null,
-                ...(typeof (api as any).promptSnippet === "string" ? { promptSnippet: (api as any).promptSnippet } : {}),
-                ...(Array.isArray((api as any).promptGuidelines) ? { promptGuidelines: (api as any).promptGuidelines } : {}),
-                source: (api as any).__piDeskApiSource === "runtime-plugin" ? "runtime-plugin" : "pi-desk",
+                ...(typeof metadataOf(api).promptSnippet === "string" ? { promptSnippet: metadataOf(api).promptSnippet } : {}),
+                ...(Array.isArray(metadataOf(api).promptGuidelines) ? { promptGuidelines: metadataOf(api).promptGuidelines } : {}),
+                source: metadataOf(api).__piDeskApiSource === "runtime-plugin" ? "runtime-plugin" : "pi-desk",
               }))
             : undefined;
           const content: Array<Record<string, unknown>> = [];
@@ -663,7 +695,7 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
               content.push({ type: "text", text: `Error: ${entry.error}` });
               continue;
             }
-            const nestedContent = (entry.result as any)?.content;
+            const nestedContent = metadataOf(entry.result)?.content;
             if (Array.isArray(nestedContent)) {
               content.push(...nestedContent);
             } else {
@@ -696,7 +728,7 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
               success,
               results: structuredResults,
             },
-          } as any;
+          } as unknown as AgentToolResult<unknown>;
         },
       } as ToolDefinition;
 

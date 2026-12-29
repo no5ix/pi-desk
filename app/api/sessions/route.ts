@@ -69,10 +69,10 @@ export async function GET(req: Request) {
     }
     perf?.span("scan+projects");
     const merged = withSubagentDisplayStatus(attachScheduledRelations(mergeSessionLists(persistedSessions, runtimeSessions)));
-    // The record file pairs a worker with **its** evaluator; the evaluator rows the record cannot
-    // name (the era before the durable record, and workers that grew one evaluator per block) are
-    // paired by the inspection brief in their own first message, memoised per process. Without
-    // this, those judges paint a top-level row beside the worker they judge.
+    // Legacy records still pair their worker with a persistent evaluator. New one-shot forks
+    // carry a hidden parent marker in their JSONL tail; the resolver also handles summary rows
+    // whose session_info name is deferred and replaces their generic `fork` relation. Without
+    // this, evaluator children would paint as top-level rows beside the worker they judge.
     const evaluatorParents = new Map(supervisorEvaluatorParentIndex());
     for (const [evaluatorId, workerId] of deriveEvaluatorParentsForList(merged, evaluatorParents)) {
       evaluatorParents.set(evaluatorId, workerId);

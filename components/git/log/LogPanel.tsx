@@ -1242,6 +1242,7 @@ export function LogPanel({
         onOpenFileHistory={onOpenFileHistory}
         onOpenBlame={onOpenBlame}
         multiHashes={multi}
+        currentBranch={currentBranch}
       />
     </div>
   );

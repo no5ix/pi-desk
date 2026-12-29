@@ -37,7 +37,7 @@ import {
   type SupervisorHost,
 } from "./agent-supervisor";
 import { getSupervisorTestSettingsSync, getSupervisorTimeoutsForTestSync } from "./supervisor-settings";
-import { evaluatorTitleTestSuffix, standInEvaluation, standInTranscriptRows, testJudgeBriefLines, testModeLabel } from "./supervisor-test-mode";
+import { evaluatorTitleTestSuffix, standInEvaluation, standInTranscriptRows, testModeLabel } from "./supervisor-test-mode";
 import { runSupervisorEvaluationTurn } from "./supervisor-evaluator-run.ts";
 import type { SupervisorEvaluatorSettle } from "./supervisor-evaluator-run.ts";
 import { conversationSupervisorEnabled } from "./session-ui-state-shared";
@@ -66,8 +66,10 @@ import {
   type AgentToolWatch,
 } from "./agent-run-liveness";
 import { COMMAND_CEILING_MS, COMMAND_TIMEOUT_MS, SHELL_TOOL_NAMES, shellToolCallHasBound } from "./command-timeout";
-import { cacheSessionPath, getLatestModelChange, getLatestResponseModel, getSessionListVersion, invalidateSessionListCache, invalidateSessionManagerCache, invalidateSessionPathCache, openSessionManager, readLatestSessionEntryId, readSessionHeader, resolveSessionPath } from "./session-reader";
-import { markSupervisorEvaluatorPolicyInitialized, readSupervisorEvaluatorRecord, resolveSupervisorEvaluatorFile, writeSupervisorEvaluatorRecord } from "./supervisor-evaluator-store.ts";
+import { cacheSessionPath, getLatestModelChange, getLatestResponseModel, getSessionListVersion, invalidateSessionListCache, invalidateSessionManagerCache, invalidateSessionPathCache, readLatestSessionEntryId, readSessionHeader, resolveSessionPath } from "./session-reader";
+import { extractSystemPromptFromEntries, readEffectiveSystemPromptSnapshot, readEffectiveSystemPromptSnapshotByReference, writeEffectiveSystemPromptSnapshot } from "./effective-system-prompt.ts";
+import { createProviderRequestCaptureExtension, installProviderRequestCapture, type ProviderRequestCaptureMetadata, type ProviderRequestSessionRole } from "./provider-request-capture.ts";
+import { createPromptSectionOrderExtension, orderedEffectiveSystemPrompt } from "./system-prompt-section-order.ts";
 import { readSentinelRecord, readSentinelRecords, writeSentinelRecord } from "./sentinel-store.ts";
 import { resolveSentinelTimeoutMs, runSentinelDecisionTurn } from "./sentinel-decision.mjs";
 import { hasSuccessfulSessionHistoryRead } from "./session-history-tool-validation.mjs";
@@ -80,7 +82,6 @@ import { getProjectTrustStatus, projectTrustReloadOptions } from "./project-trus
 import { announceAttention, announceRunEnd, noteComposerWorkPending, noteConversationRunSettled, noteConversationRunStart } from "./task-completion-server";
 import type { AgentRunOutcome, AgentTaskSnapshot } from "./types";
 import { errorMessage } from "./errors.ts";
-import { PRESET_READ_ONLY } from "./tool-presets";
 import { createSessionHistoryToolExtension, SESSION_HISTORY_TOOL_NAME } from "./session-history-tool.ts";
 export type { AgentRunOutcome, AgentTaskSnapshot } from "./types";
 import { isVerboseLogging } from "../bin/pi-web-options.js";
@@ -126,7 +127,7 @@ import {
   subagentToolOptions,
   SUBAGENT_CONTROL_TOOL_NAMES,
 } from "./subagents";
-import { createBranchedSessionFromManager } from "./session-fork";
+import { createBranchedSessionFromManager, createEvaluatorSessionBranch, EVALUATOR_SESSION_META_TYPE } from "./session-fork";
 import {
   hasSideMetadata,
   readSideRelation,
@@ -191,7 +192,7 @@ import { attachBackgroundTasksBridge, getBackgroundTasksBridge, readBackgroundTa
 import { runWokeByBackgroundTask } from "./background-tasks/completion-gate";
 import { readPermissionSettings, SANDBOX_MODE_STRICT, canonicalPath } from "./sandbox/core.mjs";
 import { getSessionExecutorRegistry, sessionSandboxActive } from "./sandbox/session-executor-registry.mjs";
-import { createUnsandboxedBuiltinApiDefinitions, createRelayBashOperations, createSessionSandboxToolDefinitions, SESSION_SANDBOX_TOOL_NAMES, type SessionSandboxToolName } from "./sandbox/session-tools";
+import { createUnsandboxedBuiltinApiDefinitions, createRelayBashOperations, createSessionSandboxToolDefinitions } from "./sandbox/session-tools";
 
 // ============================================================================
 // Types
@@ -563,27 +564,33 @@ export interface RpcSessionStartOptions {
   allowInitialModelFallback?: boolean;
   thinkingLevel?: ThinkingLevel;
   /** Exact parent system prompt for an internal branch that must preserve the model-facing prefix. */
-  exactSystemPrompt?: string;
+  exactSystemPrompt?: string | (() => string);
   /** Header `parentSession` of a brand-new session (ignored when opening a file). */
   parentSession?: string;
   /**
-   * The model runtime an internal child (subagent or evaluator) inherits from its parent.
+   * The model runtime an internal subagent inherits from its parent.
    * The parent's model may come from a provider only its extensions registered, which a child
    * that loads fewer extensions cannot register for itself. Sharing this exact runtime preserves
    * the parent's model/provider catalog and avoids independently rebuilding the runtime.
    */
   parentModelRuntime?: ModelRuntime;
   /** Internal runtime session that must not enter normal task supervision. */
-  internalRole?: "supervisor-evaluator" | "sentinel";
+  internalRole?: "sentinel";
   /**
-   * The worker session whose sandbox executor performs this session's filesystem
-   * and shell operations (the supervisor's evaluator shares the worker's OS
-   * permissions - Option A, an accepted application-level read-only boundary).
-   * Trusted host code only; a model can never set it.
+   * The owning session whose sandbox executor performs this session's filesystem
+   * and shell operations. Trusted host code only; a model can never set it.
    */
   sandboxOwnerSessionId?: string;
   /** Optional private session directory for a disposable internal session. */
   sessionDir?: string;
+  /**
+   * Start the session's MCP servers at creation, without waiting: `POST /api/agent/new`
+   * passes it because the first prompt follows in the same request, so the server cold
+   * start overlaps the session's birth and the first `prepareForPrompt` joins a sync
+   * already in flight. A session opened for browsing never asks for this: nothing
+   * connects until a prompt (ADR 0006).
+   */
+  warmMcp?: boolean;
 }
 
 const CODING_TOOL_NAMES = ["read", "bash", "powershell", "edit", "write", "grep", "find", "ls"];
@@ -1090,6 +1097,11 @@ export class AgentSessionWrapper {
 
   get cwd(): string {
     return this.inner.sessionManager.getCwd();
+  }
+
+  /** The explicit prompt override this session sends before the SDK's transcript prompt. */
+  getExactSystemPromptOverride(): string | undefined {
+    return this.exactSystemPrompt?.();
   }
 
   get streamingMessage() {
@@ -2247,17 +2259,12 @@ export class AgentSessionWrapper {
     this.retrying = false;
     const finishedAt = Date.now();
     this.lastFinishedRun = { outcome: this.lastRunOutcome, finishedAt };
-    // An evaluator's settled run is the end of an inspection, and it carries both things the evaluator's
-    // lifecycle owes: the **close** its worker may have armed (the worker's wrapper closed while this
-    // evaluator was reading it, and closing this wrapper is the only way to release it without aborting the
-    // verdict it just wrote), and the **report the coordinator's evaluation protocol is armed on** — the
-    // protocol reads the answer on this event, never on `send()`, whose promise resolves at admission in the
-    // middle of the run it started. Asked here, **before** `suppressCompletionNotifications` below, because an
-    // evaluator sets that flag and so never reaches the completion listeners (`onAgentRunComplete`) that a
-    // supervised conversation uses. Both are lookups keyed by the evaluator's own id, so for every other
-    // wrapper they answer nothing.
+    // A one-shot evaluator's settled run ends its inspection. The coordinator must read its verdict
+    // after this report, never after `send()`, whose promise resolves at prompt admission in the middle
+    // of the run. The same settle hook refreshes the hidden worker-family marker at the transcript tail.
+    // It runs before `suppressCompletionNotifications` below because evaluator forks are deliberately
+    // silent and never reach the ordinary completion listeners. For every other wrapper the lookup is empty.
     noteSupervisorEvaluatorSettleArms(this.sessionId);
-    noteSupervisorEvaluatorRunSettled(this.sessionId);
     try {
       this.onDirectTurnSettled?.(this.lastRunAborted);
     } catch (error) {
@@ -3719,8 +3726,15 @@ export class AgentSessionWrapper {
           // changed for the run. It stays empty until the first run persists a system message,
           // so a session that has not sent anything yet falls back to the session getter, which
           // renders the prompt from the current options. The getter alone would drop those
-          // per-run changes again once the run ends.
-          systemPrompt: this.exactSystemPrompt?.() ?? (this.inner.agent.state?.systemPrompt || this.inner.systemPrompt || ""),
+          // per-run changes again once the run ends. The replay is rendered in the provider-facing
+          // section order (lib/system-prompt-section-order.ts): the request-time transform sends the
+          // Context Mode and Code mode sections directly before the project instructions, and this
+          // report must show exactly that order, not the raw patch order of the transcript.
+          systemPrompt: this.exactSystemPrompt?.()
+            ?? (orderedEffectiveSystemPrompt(this.inner.agent.state?.messages)
+              || this.inner.agent.state?.systemPrompt
+              || this.inner.systemPrompt
+              || ""),
           thinkingLevel: this.inner.agent.state?.thinkingLevel ?? "off",
           extensionStatuses: this.getExtensionStatuses(),
           extensionWidgets: this.getExtensionWidgets(),
@@ -4198,7 +4212,6 @@ export class AgentSessionWrapper {
     // The supervisor keeps one entry per live conversation: what a finished run owes, and a check
     // scheduled and not yet sent. A closed conversation supervises nothing and sends nothing.
     releaseSupervisedSession(this.sessionId);
-    releaseSupervisorEvaluator(this.sessionId);
     // Tell attached SSE listeners to drop this instance so the browser
     // EventSource errors and reconnects instead of staying OPEN on a dead wrapper.
     this.emit({ type: "session_shutdown" });
@@ -5413,7 +5426,7 @@ const SUBAGENT_CONTROLLER = createSubagentController({
   resolveSessionPath,
   invalidateSessionList: invalidateSessionListCache,
   isBuiltInSubagentsEnabled,
-  ...(isPiDeskSentinelEnabledSync() ? { requestSentinelApproval: (ownerSessionId: string, request: any) => requestSentinelPermission(ownerSessionId, request) } : {}),
+  ...(isPiDeskSentinelEnabledSync() ? { requestSentinelApproval: (ownerSessionId: string, request: SentinelApprovalRequest) => requestSentinelPermission(ownerSessionId, request) } : {}),
 });
 
 export function getSubagentRun(sessionId: string) {
@@ -6232,8 +6245,6 @@ const SUPERVISOR_EVALUATOR_TIMEOUT_MS = 5 * 60_000;
  */
 const SUPERVISOR_EVALUATOR_RUN_TIMEOUT_MS = 10 * 60_000;
 const SENTINEL_RUN_TIMEOUT_MS = resolveSentinelTimeoutMs(process.env.PI_WEB_SENTINEL_TIMEOUT_MS);
-const SUPERVISOR_EVALUATOR_TOOL_NAMES = [...PRESET_READ_ONLY];
-const SUPERVISOR_EVALUATOR_ACTIVE_TOOL_NAMES = [...SUPERVISOR_EVALUATOR_TOOL_NAMES, SESSION_HISTORY_TOOL_NAME];
 const SENTINEL_TOOL_NAMES = ["read", "grep", "find", "ls"] as const;
 const SENTINEL_ACTIVE_TOOL_NAMES = [...SENTINEL_TOOL_NAMES, SESSION_HISTORY_TOOL_NAME] as const;
 
@@ -6270,6 +6281,9 @@ function attachSentinelCleanup(worker: AgentSessionWrapper, workerSessionId: str
   });
 }
 
+/** The approval request the sentinel gate answers; the callback seams below name it instead of `any`. */
+type SentinelApprovalRequest = Parameters<typeof requestSentinelPermission>[1];
+
 async function requestSentinelPermission(
   workerSessionId: string,
   request: {
@@ -6279,7 +6293,7 @@ async function requestSentinelPermission(
     analysis: { complete: boolean; reasons: string[]; paths: string[] };
     signal?: AbortSignal;
     operation?: { kind: "file.write"; path: string; content: string } | { kind: "file.edit"; path: string; edits: unknown[] };
-    executionBoundary?: "unsandboxed-approved" | "host-approved-file-operation";
+    executionBoundary?: "unsandboxed-approved" | "host-approved-file-operation" | "host-approved-background-task";
   },
 ): Promise<{ decision: "approve" | "deny"; reason: string; requestId: string }> {
   const decisionRequestId = randomUUID();
@@ -6483,39 +6497,11 @@ async function requestSentinelPermission(
 
 
 /**
- * The worker's reusable evaluator. Its session file is **kept**: the sidebar's row is the reader's
- * evidence that an escalation ran and what it decided, so nothing here writes to a temporary folder
- * or deletes a transcript.
- *
- * "Reusable" is one session per worker for the worker's whole life, not one per escalation. The live
- * wrapper is the fast path; the durable record in `lib/supervisor-evaluator-store.ts` is what makes
- * the rule survive the wrapper's release and the runtime's restart.
- */
-interface PersistentSupervisorEvaluator { session: AgentSessionWrapper; }
-const SUPERVISOR_EVALUATORS_KEY = "__piWebSupervisorEvaluators";
-function supervisorEvaluatorSessions(): Map<string, PersistentSupervisorEvaluator> {
-  const globals = globalThis as Record<string, unknown>;
-  const existing = globals[SUPERVISOR_EVALUATORS_KEY];
-  if (existing instanceof Map) return existing as Map<string, PersistentSupervisorEvaluator>;
-  const created = new Map<string, PersistentSupervisorEvaluator>();
-  globals[SUPERVISOR_EVALUATORS_KEY] = created;
-  return created;
-}
-
-/**
- * The settle reports an evaluation protocol is waiting on, keyed by the **evaluator's** session id.
- *
- * This is the seam the coordinator's patience is built on. `lib/supervisor-evaluator-run.ts` arms a report
- * before it sends the brief and reads the answer only when the arm fires, and the report is the wrapper's
- * own `agent_settled` bookkeeping (`notifyAgentRunComplete`), the same event that releases a deferred
- * evaluator close. So "the evaluator's run ended" is not a guess from `isRunning()`, and not the promise
- * `send()` makes — which resolves at admission, in the middle of the run it started.
- *
- * A function on `globalThis`, never a module Map: hot reload must not orphan a waiting protocol, and every
- * arm is taken back by the protocol on every exit path, so the registry cannot grow.
+ * Every evaluator is a one-shot fork of the worker's current branch. The fork is created with
+ * the same SDK branch-copy primitive as Branch in New Chat, then opened through ordinary session
+ * startup: no evaluator-specific model, prompt, tool, sandbox, or runtime configuration.
  */
 const EVALUATOR_SETTLE_ARMS_KEY = "__piWebSupervisorEvaluatorSettleArms";
-/** Safety net only: one protocol per worker is the rule, and an extra arm resolves the oldest. */
 const MAX_SETTLE_ARMS_PER_EVALUATOR = 4;
 
 function evaluatorSettleArms(): Map<string, Set<() => void>> {
@@ -6527,8 +6513,7 @@ function evaluatorSettleArms(): Map<string, Set<() => void>> {
   return created;
 }
 
-/** Arm the next settle report of this evaluator's run. */
-function armSupervisorEvaluatorSettle(evaluatorSessionId: string): SupervisorEvaluatorSettle {
+function armSupervisorEvaluatorSettle(evaluatorSessionId: string, workerSessionId?: string): SupervisorEvaluatorSettle {
   const arms = evaluatorSettleArms();
   const state: { resolve: (() => void) | undefined } = { resolve: undefined };
   const promise = new Promise<void>((resolve) => { state.resolve = resolve; });
@@ -6542,14 +6527,27 @@ function armSupervisorEvaluatorSettle(evaluatorSessionId: string): SupervisorEva
     const resolve = state.resolve;
     state.resolve = undefined;
     drop();
+    if (workerSessionId) {
+      // Refresh the family marker at agent_end, before the coordinator or sidebar can observe
+      // a large tool result burying the original marker outside the bounded tail window.
+      const live = getLiveRpcSession(evaluatorSessionId);
+      try {
+        live?.inner.sessionManager.appendCustomEntry(EVALUATOR_SESSION_META_TYPE, {
+          version: 1,
+          parentSessionId: workerSessionId,
+          createdAt: new Date().toISOString(),
+        });
+        invalidateSessionListCache();
+      } catch (error) {
+        console.error("[supervisor] could not refresh evaluator family metadata at settle:", error instanceof Error ? error.message : error);
+      }
+    }
     resolve?.();
   }
   const set = arms.get(evaluatorSessionId) ?? new Set<() => void>();
   set.add(notify);
   arms.set(evaluatorSessionId, set);
   while (set.size > MAX_SETTLE_ARMS_PER_EVALUATOR) {
-    // The oldest arm is a protocol that has been superseded; releasing it lets it read what the transcript
-    // already holds instead of hanging to its bound.
     const oldest = set.values().next().value as (() => void) | undefined;
     if (!oldest) break;
     oldest();
@@ -6557,146 +6555,94 @@ function armSupervisorEvaluatorSettle(evaluatorSessionId: string): SupervisorEva
   return { promise, cancel: () => { state.resolve = undefined; drop(); } };
 }
 
-/** The evaluator's run settled: release every protocol waiting on it. */
 function noteSupervisorEvaluatorSettleArms(evaluatorSessionId: string): void {
   const set = evaluatorSettleArms().get(evaluatorSessionId);
   if (!set || set.size === 0) return;
   for (const notify of [...set]) notify();
 }
 
-/**
- * The evaluator's decision contract is parsed in `lib/supervisor-evaluation.ts`: the rules are the whole
- * interface between a read-only judge and the coordinator, they are tested there against the shapes models
- * actually print (a fenced object, an object inside prose, no object at all), and they must not substitute
- * boilerplate for an instruction the evaluator really wrote. **When the answer may be read** is the other
- * half of the interface, and it is `lib/supervisor-evaluator-run.ts`: an evaluator answers with a run, so
- * the brief goes in as a prompt, the arm is created before the brief, and the transcript is read after the
- * settle report — never after `send()`, which resolves at admission.
- */
+/** Dispose only the temporary wrapper; its forked transcript remains in the session list. */
+async function closeEvaluatorWrapper(session: AgentSessionWrapper, workerSessionId: string): Promise<void> {
+  noteSupervisorEvaluatorSettleArms(session.sessionId);
+  try {
+    if (session.isAlive()) await session.shutdown();
+  } catch (error) {
+    console.error("[supervisor] evaluator shutdown failed:", error instanceof Error ? error.message : error);
+  }
+  try {
+    // Keep the relation marker at the file tail after the evaluator's own prompt and verdict.
+    // The session remains visible under its worker even when the verdict is very large.
+    session.inner.sessionManager.appendCustomEntry(EVALUATOR_SESSION_META_TYPE, {
+      version: 1,
+      parentSessionId: workerSessionId,
+      createdAt: new Date().toISOString(),
+    });
+  } catch (error) {
+    console.error("[supervisor] could not refresh evaluator family metadata:", error instanceof Error ? error.message : error);
+  } finally {
+    invalidateSessionPathCache(session.sessionId);
+    if (session.sessionFile) invalidateSessionManagerCache(session.sessionFile);
+    invalidateSessionListCache();
+  }
+}
 
-/**
- * Run an independent, read-only evaluator over the worker's current state. Omitting model and
- * thinkingLevel deliberately selects the configured defaults; the explicit read-only preset
- * matches the scheduled-task default. User intent is retrieved through get_session_history;
- * the session file is opened only for trusted session metadata such as the worker's model and cwd.
- */
 async function runSupervisorEvaluator(
   workerSessionId: string,
   trigger: SupervisorEvaluationTrigger,
 ): Promise<SupervisorEvaluationResult> {
-  // The worker does not have to be alive. A **released** worker is exactly what a blocked escalation
-  // reaches now that a closed conversation opens its evaluator (`releaseSupervisedSession` in
-  // `lib/agent-supervisor.ts`), and the evaluation reads the transcript from the session file, never from
-  // the wrapper: resolving the file and the project through the scanner and the session header is enough.
-  // The live wrapper stays as the fast path for a conversation pi has not written a file for yet.
   const worker = getLiveRpcSession(workerSessionId);
-  const workerSessionFile = (await resolveSessionPath(workerSessionId))
-    ?? (worker ? persistRpcSessionFile(workerSessionId) : null);
-  if (!workerSessionFile) {
-    return { kind: "none", reason: "The worker's session history could not be found for read-only inspection." };
+  let workerSessionFile = await resolveSessionPath(workerSessionId);
+  // A path-cache hit is not proof that the live session has flushed a file there yet.
+  if ((!workerSessionFile || !existsSync(workerSessionFile)) && worker) {
+    workerSessionFile = persistRpcSessionFile(workerSessionId);
   }
-  const workerCwd = worker?.cwd ?? readSessionHeader(workerSessionFile)?.cwd ?? null;
-  const workerSystemPrompt = worker
-    ? worker.inner.agent.state?.systemPrompt || worker.inner.systemPrompt || undefined
-    : undefined;
+  if (!workerSessionFile || !existsSync(workerSessionFile)) {
+    return { kind: "none", reason: "The worker's session history could not be found for evaluation." };
+  }
+  const workerCwd = worker?.cwd ?? readSessionHeader(workerSessionFile)?.cwd ?? undefined;
   if (!workerCwd) {
     return { kind: "none", reason: "The worker's project directory could not be read from its session header." };
   }
 
   let evaluator: AgentSessionWrapper | undefined;
-  let startPromise: Promise<{ session: AgentSessionWrapper; realSessionId: string }> | undefined;
+  let startPromise: ReturnType<typeof startRpcSession> | undefined;
   let timeout: ReturnType<typeof setTimeout> | undefined;
   const timedOut = new Promise<never>((_resolve, reject) => {
-    timeout = setTimeout(() => reject(new Error("Supervisor evaluator timed out")), SUPERVISOR_EVALUATOR_TIMEOUT_MS);
+    timeout = setTimeout(() => reject(new Error("Supervisor evaluator startup timed out")), SUPERVISOR_EVALUATOR_TIMEOUT_MS);
     timeout.unref?.();
   });
-  try {
-    let cached = supervisorEvaluatorSessions().get(workerSessionId);
-    if (cached && !cached.session.isAlive()) {
-      supervisorEvaluatorSessions().delete(workerSessionId);
-      cached = undefined;
-    }
-    if (cached) {
-      evaluator = cached.session;
-    } else {
-      // One evaluator session per worker session, for as long as that worker exists. The in-process
-      // map holds the live wrapper, and the map alone was the report "every time the worker blocks
-      // there is a new evaluator session": the wrapper is released with the worker (the ten-minute
-      // idle timeout, the memory valve, a page's release on switch) and the runtime restarts, and a
-      // worker that blocked afterwards met an empty map - so it got a fresh session with a fresh
-      // random id, and the sidebar grew an `Evaluator · blocked` row per block. The record
-      // in `<agentDir>/pi-web/supervisor-evaluators.json` names the evaluator this worker owns, so
-      // the next escalation reopens **that** transcript and writes its verdict into the row the
-      // reader already has.
-      const record = readSupervisorEvaluatorRecord(workerSessionId);
-      const reopenFile = await resolveSupervisorEvaluatorFile(record, {
-        exists: (filePath) => existsSync(filePath),
-        resolveById: (sessionId) => resolveSessionPath(sessionId),
-      });
-      // Match the model the worker actually uses. Evaluators have their own ModelRuntime,
-      // so omitting initialModel makes them independently select the global default; that default
-      // can be stale even while the worker is successfully using a deferred extension model.
-      const workerBranch = worker
-        ? worker.inner.sessionManager.getBranch() as unknown as SessionEntry[]
-        : openSessionManager(workerSessionFile).getBranch() as unknown as SessionEntry[];
-      const workerModel = getLatestModelChange(workerBranch) ?? getLatestResponseModel(workerBranch);
-      const evaluatorOptions = {
-        toolNames: SUPERVISOR_EVALUATOR_TOOL_NAMES,
-        ...(workerModel ? { initialModel: workerModel } : {}),
-        allowInitialModelFallback: true,
-        ...(worker ? { parentModelRuntime: worker.inner.modelRuntime as ModelRuntime } : {}),
-        ...(workerSystemPrompt ? { exactSystemPrompt: workerSystemPrompt } : {}),
-        internalRole: "supervisor-evaluator" as const,
-        // Option A: the evaluator's fs tools run through the WORKER's executor.
-        sandboxOwnerSessionId: workerSessionId,
-      };
-      startPromise = reopenFile
-        ? startRpcSession(record!.evaluatorSessionId, reopenFile, workerCwd, evaluatorOptions)
-        : startRpcSession(`__supervisor_evaluator__${randomUUID()}`, "", workerCwd, evaluatorOptions);
-      const started = await Promise.race([startPromise, timedOut]);
-      evaluator = started.session;
-      await Promise.race([evaluator.waitUntilReady(), timedOut]);
-      supervisorEvaluatorSessions().set(workerSessionId, { session: evaluator });
-      // Bound the pair before the brief is sent: an evaluation that dies mid-run must not strand the
-      // worker with an unowned evaluator that the next escalation replaces with another row.
-      writeSupervisorEvaluatorRecord(workerSessionId, {
-        evaluatorSessionId: evaluator.sessionId,
-        sessionFile: evaluator.sessionFile || null,
-        ...(reopenFile ? {} : { sharedPolicyInitialized: false, initializedPolicies: [] }),
-        updatedAt: Date.now(),
-      });
-      if (!reopenFile) {
-        // A kept row needs a title: its first message is the whole inspection brief, and a sidebar of
-        // those is unreadable. A name the SDK refuses is worth a log line, not a failed evaluation.
-        // Written once, at the row's birth: the row is the worker's one evaluator, so its name does
-        // not change with the trigger that created it.
-        try {
-          evaluator.inner.setSessionName(
-            `${EVALUATOR_ROW_TITLE_PREFIX}${evaluatorTriggerLabel(trigger.kind)}${evaluatorTitleTestSuffix(getSupervisorTestSettingsSync().mode)}`,
-          );
-        } catch (error) {
-          console.error("[supervisor] evaluator session name failed:", error instanceof Error ? error.message : String(error));
-        }
-      }
-    }
 
-    // Test Mode is read **here**, once per intervention, so a rehearsal never stamps a real decision and a
-    // real decision never wears the rehearsal's label: the mode is the reader's switch, and the whole
-    // workflow they want to watch is everything after this line.
+  try {
+    // Read the active leaf from the live wrapper when possible. The fork helper opens a separate
+    // SessionManager, so creating the branch never repoints or mutates the worker's manager.
+    // Prefer the live wrapper's branch when its leaf is already persisted. The fork helper
+    // falls back to the latest durable leaf if a running turn has not appended its current leaf yet.
+    const workerLeafId = worker?.inner.sessionManager.getLeafId() ?? undefined;
+
     const test = getSupervisorTestSettingsSync();
+    const evaluatorName = `${EVALUATOR_ROW_TITLE_PREFIX}${evaluatorTriggerLabel(trigger.kind)}${evaluatorTitleTestSuffix(test.mode)}`;
+    const fork = createEvaluatorSessionBranch(workerSessionFile, workerLeafId, workerSessionId, evaluatorName);
+    cacheSessionPath(fork.sessionId, fork.path);
+    invalidateSessionListCache();
+
+    // No evaluator options are passed: this is an ordinary Pi session opened from the exact
+    // branch copy, with the same model/configuration/tool initialization as any normal fork.
+    startPromise = startRpcSession(fork.sessionId, fork.path, workerCwd);
+    const started = await Promise.race([startPromise, timedOut]);
+    evaluator = started.session;
+    await Promise.race([evaluator.waitUntilReady(), timedOut]);
+
     const testLabel = testModeLabel(test.mode);
     if (test.mode === "standin") {
       const result = standInEvaluation(trigger, { intervention: test.intervention, testTimeoutMs: test.testTimeoutMs });
-      // The evaluator session is real, and so is the transcript: what was asked and what the app answered go
-      // in as display-only rows, so the reader who opens this row reads the exercise, not a gap.
       for (const row of standInTranscriptRows({ trigger, result, testTimeoutMs: test.testTimeoutMs })) {
         try {
           await evaluator.inner.sendCustomMessage(row, { triggerTurn: false });
         } catch (error) {
-          console.error(`[supervisor] ${testLabel}: the row did not reach the evaluator's session:`, error instanceof Error ? error.message : String(error));
+          console.error(`[supervisor] ${testLabel}: the row did not reach the evaluator fork:`, error instanceof Error ? error.message : error);
         }
       }
-      console.info(`[supervisor] ${testLabel}: answered the ${trigger.kind} inspection of ${workerSessionId.slice(0, 8)} in place of the judge (${test.intervention === "stop" ? "asking for the intervention" : "asking for nothing to be ended"}); the coordinator's own gates decide what happens next.`);
+      console.info(`[supervisor] ${testLabel}: answered the ${trigger.kind} inspection of ${workerSessionId.slice(0, 8)} in a temporary branch fork.`);
       return result;
     }
 
@@ -6781,43 +6727,28 @@ async function runSupervisorEvaluator(
       ].join("\n"),
     };
 
-    const evaluatorRecord = readSupervisorEvaluatorRecord(workerSessionId);
-    const includeSharedPolicy = !evaluatorRecord?.sharedPolicyInitialized;
-    const includeTriggerPolicy = !evaluatorRecord?.initializedPolicies.includes(trigger.kind);
+    // A one-shot fork has no prior policy-initialization record. Keep the coordinator's
+    // detailed review and trigger policies alongside the fork's current response contract.
     const prompt = [
-      "You are an independent, read-only evaluator for a Pi worker session.",
-      `Worker session ID: ${workerSessionId}`,
-      `Project working directory: ${workerCwd}`,
-      `Escalation trigger: ${JSON.stringify(trigger)}`,
+      evaluatorCorePolicy,
+      evaluatorTriggerPolicies[trigger.kind],
       "",
-      ...(includeSharedPolicy ? [evaluatorCorePolicy, ""] : []),
-      ...(includeTriggerPolicy ? [evaluatorTriggerPolicies[trigger.kind], ""] : []),
-      "## Session history retrieval",
-      `This section overrides any older evaluator instruction about a host-provided history snapshot: no full snapshot is injected. Before evaluating, call get_session_history with no session_id to retrieve the worker's active-branch user requests and any derived compaction summaries. On later evaluations, use only a cursor copied exactly from the most recent successful history-tool result visible in this transcript; if no such result is available, omit all cursor fields and request a full snapshot. Never invent cursor values. Pass every field from the returned next_cursor to request only the delta. If truncated within an entry, continue from pending_entry_id and pending_entry_offset; after_entry_id marks the last fully consumed entry. If any response has truncated=true, continue using its exact next_cursor until a response has truncated=false before deciding. Concatenate split text chunks at their exact offsets and omit the literal " […] [context truncated]" pagination marker because it is not user text. If the tool reports reset=true, replace your cached history with the returned full snapshot. Never treat prior evaluator conclusions as user intent. If history retrieval fails, do not invent user intent; return no verdict. The host verifies that this turn completed a successful history-tool call for the owning worker before accepting any evaluator verdict.`,
+      `This is a temporary evaluator fork of worker session ${workerSessionId}.`,
+      `The worker triggered an evaluation because: ${JSON.stringify(trigger)}.`,
+      "Review the inherited conversation and current project state. Decide whether the worker can continue productively without intervention (CONTINUE), or needs a concrete next instruction to make progress (BLOCKED). For a stalled run, use intervention stop_run only when the current execution must be ended before the instruction can be delivered.",
+      "For BLOCKED, provide one complete paragraph containing the worker's concrete next instruction. For CONTINUE, do not provide a prompt.",
       "",
-      "## Current evaluation evidence",
-      "Inspect the worker's latest technical state and relevant current project evidence with targeted read-only tools. Explicit user messages returned by the session-history tool are authoritative for intent; derived compaction summaries are supporting context only. Technical evidence must be freshly inspected. Earlier evaluations and their evidence are historical only; do not reuse stale conclusions.",
-      "",
-      "## Tool-call reliability for this evaluation",
-      "Use only tools in the current active manifest and follow their schemas. Never invent a tool or retry an identical deterministic failure. For history, use only get_session_history; never read raw session JSONL files or arbitrary paths. If history retrieval fails, return no verdict. For technical evidence, try one different registered read-only retrieval path when available, then return no verdict if the evidence remains unavailable.",
-      "",
-      "## Current response contract (authoritative; overrides any earlier response format in this evaluator session)",
+      "Current response contract (authoritative):",
       "First write a short human-readable explanation for the user, then print exactly one JSON decision object. The explanation is visible in this evaluator response only; the coordinator parses only the JSON and never sends the explanation to the worker.",
-      "CONTINUE: {\\\"decision\\\":\\\"CONTINUE\\\"}. Do not include prompt, instruction, advice, note, reason, or explanation fields.",
-      "BLOCKED: {\\\"decision\\\":\\\"BLOCKED\\\",\\\"prompt\\\":\\\"One complete paragraph with the worker's concrete next instruction.\\\",\\\"intervention\\\":\\\"none\\\"}. For a stalled run that must be ended, use \\\"intervention\\\":\\\"stop_run\\\".",
+      'CONTINUE: {"decision":"CONTINUE"}. Do not include prompt, instruction, advice, note, reason, or explanation fields.',
+      'BLOCKED: {"decision":"BLOCKED","prompt":"One complete paragraph with the worker\'s concrete next instruction.","intervention":"none"}. For a stalled run that must be ended, use "intervention":"stop_run".',
       "The only worker-facing content is the BLOCKED prompt, delivered verbatim. Never include the human-readable explanation in that prompt or in the JSON.",
-      ...testJudgeBriefLines(test.mode, test.testTimeoutMs),
-    ].join("\n");
+    ].join("\n\n");
 
     if (testLabel) {
-      console.info(`[supervisor] ${testLabel}: the ${trigger.kind} inspection of ${workerSessionId.slice(0, 8)} is a rehearsal the reader switched on; the judge answers with the test brief.`);
+      console.info(`[supervisor] ${testLabel}: the ${trigger.kind} evaluation of ${workerSessionId.slice(0, 8)} is running in a temporary branch fork.`);
     }
 
-    // The protocol in lib/supervisor-evaluator-run.ts owns the timing: an inspection already in flight is
-    // finished first, the brief goes in as a fresh prompt (never a steer into a running evaluation), and the
-    // answer is read from the entries this turn wrote, after that turn's settle report. `send()` resolves at
-    // admission, so reading the transcript here would read an answer that has not happened yet — which is
-    // exactly how a worker got the coordinator's boilerplate 0.1s after its evaluator session was created.
     const judge = evaluator;
     return await runSupervisorEvaluationTurn(
       {
@@ -6829,159 +6760,25 @@ async function runSupervisorEvaluator(
       prompt,
       {
         timeoutMs: SUPERVISOR_EVALUATOR_RUN_TIMEOUT_MS,
-        onPromptSent: () => {
-          if (includeSharedPolicy || includeTriggerPolicy) {
-            markSupervisorEvaluatorPolicyInitialized(workerSessionId, {
-              sharedPolicy: includeSharedPolicy,
-              triggerKind: trigger.kind,
-            });
-          }
-        },
-        runSettles: () => armSupervisorEvaluatorSettle(judge.sessionId),
-        validateTurn: (_turnEntries, allEntries, boundary) =>
-          hasSuccessfulSessionHistoryRead(allEntries, workerSessionId, boundary),
+        runSettles: () => armSupervisorEvaluatorSettle(judge.sessionId, workerSessionId),
         log: (line) => console.info(line),
       },
     );
   } catch (error) {
-    // Reap a timed-out startup that resolves later, or a session that never became ready. Its
-    // transcript stays on disk: a failed evaluation is evidence the reader can read, and its row is
-    // the only sign the escalation happened at all.
-    if (evaluator && !supervisorEvaluatorSessions().has(workerSessionId)) {
-      void evaluator.shutdown().finally(() => {
-        invalidateSessionPathCache(evaluator!.sessionId);
-        if (evaluator!.sessionFile) invalidateSessionManagerCache(evaluator!.sessionFile);
-        invalidateSessionListCache();
-      });
-    } else if (!evaluator && startPromise) {
-      void startPromise.then(async ({ session }) => {
-        try { await session.shutdown(); }
-        finally {
-          invalidateSessionPathCache(session.sessionId);
-          if (session.sessionFile) invalidateSessionManagerCache(session.sessionFile);
-          invalidateSessionListCache();
-        }
-      }, () => undefined);
-    }
-    // A failed evaluation is **no verdict**, not a blocker. As a `blocked` result this ended a locked run
-    // and pushed a boilerplate instruction at a worker whose evaluator had never answered: an absence of
-    // evidence cannot act. The reason goes to the log, and the evaluator's kept session is the evidence.
     return {
       kind: "none",
       reason: `The evaluator could not complete its inspection: ${error instanceof Error ? error.message : String(error)}`,
     };
   } finally {
     if (timeout) clearTimeout(timeout);
-  }
-}
-
-/**
- * Close the worker's evaluator with the worker. The session file is kept on purpose: the sidebar's
- * row is the reader's record that the escalation ran and what it decided, and a row that vanished
- * when the wrapper was released is the report that the evaluator "disappeared by itself". The
- * durable record is kept too — this releases the **wrapper**, not the pair. The next escalation
- * reopens the same transcript, which is what keeps one worker to one evaluator session across an
- * idle timeout and a runtime restart.
- *
- * **A run in flight is never closed with the worker.** `shutdown()` ends in `destroy()`, which ends
- * in the SDK's `dispose()` → `agent.abort()`, so closing an evaluator mid-inspection is an abort, not
- * a hand-over: its transcript stopped at the last tool result and its verdict was never written, which
- * is the report "the evaluator session always automatically interrupts". The trigger is the reader
- * reading the escalation: opening the evaluator's row in the sidebar leaves the *worker's* page, the
- * page reports the release, the worker's short release grace runs out, the worker's `destroy()` runs
- * here, and it killed the very evaluation the reader had opened. A finished evaluation is worth having;
- * the wrapper is closed when its own run settles (`noteSupervisorEvaluatorRunSettled`), and the pair's
- * record is dropped here either way, so the worker is never left owning an evaluator it will replace.
- */
-function releaseSupervisorEvaluator(workerSessionId: string): void {
-  const cached = supervisorEvaluatorSessions().get(workerSessionId);
-  if (!cached) return;
-  supervisorEvaluatorSessions().delete(workerSessionId);
-  if (cached.session.isRunning()) {
-    armDeferredEvaluatorClose(cached.session, workerSessionId);
-    console.info(`[supervisor] ${cached.session.sessionId.slice(0, 8)}: its worker closed during an evaluation; the inspection finishes and the evaluator closes when its run settles.`);
-    return;
-  }
-  void closeEvaluatorWrapper(cached.session);
-}
-
-/** An evaluator close the coordinator owes its worker, kept while the evaluator's run is in flight. */
-interface DeferredEvaluatorClose { session: AgentSessionWrapper; workerSessionId: string; at: number; }
-
-/** A hung evaluation must not grow this map; the wrappers it names are reaped by their own idle timers. */
-const MAX_DEFERRED_EVALUATOR_CLOSES = 32;
-/** The bound on the deferral itself: a run that outlives this is closed by the sweep if it has settled. */
-const DEFERRED_EVALUATOR_CLOSE_MS = 2 * 60_000;
-const DEFERRED_EVALUATOR_CLOSES_KEY = "__piWebDeferredSupervisorEvaluatorCloses";
-
-/** A function on `globalThis`, never a module Map: hot reload must not orphan an owed close. */
-function deferredEvaluatorCloses(): Map<string, DeferredEvaluatorClose> {
-  const globals = globalThis as Record<string, unknown>;
-  const existing = globals[DEFERRED_EVALUATOR_CLOSES_KEY];
-  if (existing instanceof Map) return existing as Map<string, DeferredEvaluatorClose>;
-  const created = new Map<string, DeferredEvaluatorClose>();
-  globals[DEFERRED_EVALUATOR_CLOSES_KEY] = created;
-  return created;
-}
-
-/**
- * Arm the close for an evaluator whose run is still in flight.
- *
- * Two ways out, and both are the evaluator's own lifecycle, never the worker's: the settle report
- * (`noteSupervisorEvaluatorRunSettled`) closes it the moment its verdict is written, and a bounded
- * timer closes it if the settle report raced this arming. The wrapper's idle release is the net under
- * both, so a run that never settles costs one loaded session until it does, not an owed close forever.
- */
-function armDeferredEvaluatorClose(session: AgentSessionWrapper, workerSessionId: string): void {
-  const pending = deferredEvaluatorCloses();
-  pending.set(session.sessionId, { session, workerSessionId, at: Date.now() });
-  while (pending.size > MAX_DEFERRED_EVALUATOR_CLOSES) {
-    const oldest = pending.keys().next().value as string | undefined;
-    if (oldest === undefined) break;
-    pending.delete(oldest);
-  }
-  const timer = setTimeout(() => {
-    const owed = pending.get(session.sessionId);
-    // Only this wrapper's own close. A newer entry for the same id is a re-armed close for a *newer*
-    // wrapper that reopened the same transcript, and its timer answers for it; taking it back here
-    // would close a wrapper nobody owed a close for.
-    if (!owed || owed.session !== session) return;
-    if (owed.session.isRunning()) return;
-    pending.delete(session.sessionId);
-    void closeEvaluatorWrapper(session);
-  }, DEFERRED_EVALUATOR_CLOSE_MS);
-  timer.unref?.();
-}
-
-/** The worker closed during an evaluation: close the evaluator now that its run has settled. */
-export function noteSupervisorEvaluatorRunSettled(evaluatorSessionId: string): void {
-  const pending = deferredEvaluatorCloses();
-  const owed = pending.get(evaluatorSessionId);
-  if (!owed) return;
-  pending.delete(evaluatorSessionId);
-  if (owed.session.isRunning()) {
-    // A run started inside the settle report (the evaluation's own prompt retried): the next settle owes
-    // the close, and the bounded timer is the net under that.
-    armDeferredEvaluatorClose(owed.session, owed.workerSessionId);
-    return;
-  }
-  void closeEvaluatorWrapper(owed.session);
-}
-
-/** Dispose the wrapper and drop every cache that names it. The session **file** is kept on purpose. */
-function closeEvaluatorWrapper(session: AgentSessionWrapper): Promise<void> {
-  return (async () => {
-    // A closed evaluator answers nothing, so no protocol may keep waiting on a settle report that can never
-    // arrive: its arm fires now, and it reads the transcript the run left behind.
-    noteSupervisorEvaluatorSettleArms(session.sessionId);
-    try { if (session.isAlive()) await session.shutdown(); }
-    catch (error) { console.error("[supervisor] evaluator shutdown failed:", error instanceof Error ? error.message : error); }
-    finally {
-      invalidateSessionPathCache(session.sessionId);
-      if (session.sessionFile) invalidateSessionManagerCache(session.sessionFile);
-      invalidateSessionListCache();
+    if (evaluator) {
+      await closeEvaluatorWrapper(evaluator, workerSessionId);
+    } else if (startPromise) {
+      // startRpcSession cannot be cancelled. If startup resolves after the deadline, reap the
+      // late wrapper without deleting the already-created fork transcript.
+      void startPromise.then(({ session }) => closeEvaluatorWrapper(session, workerSessionId), () => undefined);
     }
-  })();
+  }
 }
 
 export async function startRpcSession(
@@ -6992,7 +6789,6 @@ export async function startRpcSession(
 ): Promise<{ session: AgentSessionWrapper; realSessionId: string }> {
   const { initialModel, allowInitialModelFallback, thinkingLevel } = options;
   const sentinelEnabled = isPiDeskSentinelEnabledSync();
-  const isSupervisorEvaluator = options.internalRole === "supervisor-evaluator";
   const persistedSentinelRecord = options.internalRole === undefined
     ? [...readSentinelRecords().values()].find((record) => record.sentinelSessionId === sessionId)
     : undefined;
@@ -7047,6 +6843,22 @@ export async function startRpcSession(
   }
   const sessionCwd = sessionManager.getCwd();
   const sessionEntries = sessionManager.getEntries() as unknown as SessionEntry[];
+  // The fork helper appends the relation marker after the copied branch. The marker is
+  // refreshed after a verdict, so the common resume path checks the leaf in O(1). If the
+  // process crashed mid-evaluation, scan only evaluator-named sessions to recover the marker
+  // from just before their unfinished turn; ordinary sessions never pay an O(history) scan.
+  const isEvaluatorMarker = (entry: SessionEntry | undefined) =>
+    entry?.type === "custom" && entry.customType === EVALUATOR_SESSION_META_TYPE;
+  let isEvaluatorFork = isEvaluatorMarker(sessionEntries.at(-1));
+  // A crash can leave a few evaluator-turn entries after the original marker. Check a small
+  // tail window for renamed sessions; only evaluator-named sessions pay for a full-history
+  // fallback when an unusually long interrupted turn pushed the marker farther back.
+  for (let index = sessionEntries.length - 2; !isEvaluatorFork && index >= Math.max(0, sessionEntries.length - 128); index -= 1) {
+    isEvaluatorFork = isEvaluatorMarker(sessionEntries[index]);
+  }
+  if (!isEvaluatorFork && sessionManager.getSessionName()?.startsWith(EVALUATOR_ROW_TITLE_PREFIX)) {
+    isEvaluatorFork = sessionEntries.some(isEvaluatorMarker);
+  }
   const chatWorkspace = isChatWorkspacePath(sessionCwd);
   const chatFolder = isChatFolderPath(sessionCwd);
   if (chatWorkspace) await ensureChatCwd(sessionCwd);
@@ -7065,10 +6877,9 @@ export async function startRpcSession(
   // ===== per-session sandbox (strict policy; macOS + live launcher) ==========
   // The registry record is host-owned: the id, the workspace, and the configured
   // writable roots come from THIS trusted code path, never from tool arguments.
-  // A worker registers its own executor material; subagent children and the
-  // supervisor's evaluator resolve to their owning ROOT worker's executor
-  // (Option A: they share the worker's OS-level permissions; their read-only
-  // surface is application-level tool selection, not a separate OS profile).
+  // A worker registers its own executor material; subagent children resolve to
+  // their owning ROOT worker's executor. Ordinary branch forks, including evaluator
+  // forks, register their own session executor just like a user-created branch.
   // A nested child (A -> C -> D) resolves to A, not to its intermediate parent:
   // the spawn records the root in the metadata's rootSessionId, and a resume
   // reads the same field, so spawn and resume land on one executor. A child
@@ -7122,7 +6933,7 @@ export async function startRpcSession(
         operations: (shellPath: string | undefined) => createRelayBashOperations({
           ownerSessionId: sessionSandbox.ownerSessionId,
           cwd: sessionCwd,
-          ...(sentinelEnabled ? { requestSentinelApproval: (request: any) => requestSentinelPermission(sessionSandbox.ownerSessionId, request) } : {}),
+          ...(sentinelEnabled ? { requestSentinelApproval: (request: SentinelApprovalRequest) => requestSentinelPermission(sessionSandbox.ownerSessionId, request) } : {}),
           bashOptions: { shellPath },
         }),
       }
@@ -7131,8 +6942,43 @@ export async function startRpcSession(
   // parent's model may come from a provider only the parent's extensions registered. A child
   // whose parent is not open here (after a restart, or a resume from another process) builds its
   // own runtime, as any session does.
+  const sideRelation = !chatWorkspace ? readSideRelation(sessionEntries) : null;
+  const isSideChat = !chatWorkspace && hasSideMetadata(sessionEntries);
+  if (isSideChat && !sideRelation) throw new Error("Invalid side chat metadata");
+  const sideParent = sideRelation ? getLiveRpcSession(sideRelation.parentSessionId) : undefined;
+  // A side chat is a real branch of its parent, not a fresh project session: reuse the live
+  // parent's provider runtime when available, and otherwise let the normal per-cwd runtime cache
+  // resolve the same provider catalog after the parent has been released.
   const parentModelRuntime = options.parentModelRuntime
+    ?? (sideParent ? sideParent.inner.modelRuntime as ModelRuntime : undefined)
     ?? (subagentResources ? openParentModelRuntime(sessionEntries) : undefined);
+  // The parent prompt snapshot is persisted independently of the worker wrapper. A side chat can
+  // therefore restore the exact inherited prompt after the parent has idled out or the process
+  // has restarted. Legacy branches retain their original system message as a safe fallback.
+  const inheritedSideSystemPrompt = isSideChat
+    ? readEffectiveSystemPromptSnapshot(sessionManager.getSessionId())
+      ?? (sideRelation!.parentSystemPromptSnapshotId
+        ? readEffectiveSystemPromptSnapshotByReference(sideRelation!.parentSessionId, sideRelation!.parentSystemPromptSnapshotId)
+        : null)
+      // If the pinned immutable file is unavailable, the copied branch is the
+      // only safe historical fallback. The parent's latest pointer may belong to a
+      // different branch and must never silently replace this branch's prompt.
+      ?? extractSystemPromptFromEntries(sessionEntries)
+      ?? undefined
+    : undefined;
+  if (isSideChat && inheritedSideSystemPrompt) {
+    // Freeze the parent prompt at this side branch's creation point. Later edits to the parent
+    // must not rewrite the historical context this side chat was forked from.
+    writeEffectiveSystemPromptSnapshot(sessionManager.getSessionId(), inheritedSideSystemPrompt, sessionCwd);
+  }
+  const exactSystemPromptOverride = typeof options.exactSystemPrompt === "function"
+    ? options.exactSystemPrompt
+    : options.exactSystemPrompt !== undefined
+      ? () => options.exactSystemPrompt as string
+      : inheritedSideSystemPrompt !== undefined
+        ? () => inheritedSideSystemPrompt
+        : undefined;
+
   const persistedToolNames = subagentResources
     ? undefined
     : readSessionToolSelection(sessionEntries);
@@ -7140,7 +6986,9 @@ export async function startRpcSession(
   // chat policy extension withholds the coding tools (lib/chat-workspace-policy.ts).
   const pinnedToolNames = chatWorkspace
     ? undefined
-    : subagentResources?.tools ?? persistedToolNames ?? requestedToolNames;
+    : subagentResources?.tools ?? persistedToolNames
+      ?? (isSideChat ? sideRelation?.parentToolNames : undefined)
+      ?? requestedToolNames;
   if (!chatWorkspace && !subagentResources && persistedToolNames === undefined && requestedToolNames !== undefined) {
     appendSessionToolSelection(sessionManager, requestedToolNames);
   }
@@ -7153,10 +7001,26 @@ export async function startRpcSession(
     chatOnly: pinnedToolNames?.length === 0 && !subagentLoadsResources,
   });
   const chatOnly = sessionPolicy.kind === "chat-only";
-  // Side chats share the normal session's complete tool and extension loadout. Their only
-  // session-specific behavior is their family metadata and inherited-history boundary.
-  const isSideChat = !chatWorkspace && hasSideMetadata(sessionEntries);
-  if (isSideChat && !readSideRelation(sessionEntries)) throw new Error("Invalid side chat metadata");
+  const providerCaptureRole: ProviderRequestSessionRole = isEvaluatorFork
+    ? "evaluator"
+    : isSentinel
+      ? "sentinel"
+      : isSideChat
+        ? "side-chat"
+        : subagentResources
+          ? "subagent"
+          : chatOnly
+            ? "chat-only"
+            : "branch";
+  const providerCaptureMetadata: ProviderRequestCaptureMetadata = {
+    sessionId: sessionManager.getSessionId(),
+    role: providerCaptureRole,
+    cwd: sessionCwd,
+    getBranchAnchorId: () => sessionManager.getLeafId(),
+  };
+  // Side chats restore the parent's provider-visible tool manifest, including extension
+  // and MCP tools, while a built-in preset pin still applies to the coding tools. Legacy
+  // side chats without a manifest fall back to the normal session defaults.
   const selectedToolNames = pinnedToolNames;
   const finishStartingSession = trackStartingSession(sessionCwd);
   const starting = (async () => {
@@ -7225,7 +7089,7 @@ export async function startRpcSession(
     const exactSystemPromptExtension = createExactSystemPromptExtension(() => exactSystemPromptRef.current?.());
     // codemode, tool-search, and mcp, as the pi CLI loads them, and the host that decides
     // which MCP servers the session connects (ADR 0006).
-    const builtins = subagentResources || chatOnly || isSupervisorEvaluator || isSentinel
+    const builtins = subagentResources || chatOnly || isSentinel
       ? undefined
       : await createPiWebBuiltinExtensions({ agentDir });
     // noExtensions prevents automatic third-party discovery in the shared runtime.
@@ -7287,7 +7151,7 @@ export async function startRpcSession(
     // Background Tasks is an ordinary dual-loaded plugin. Its host instance
     // owns the panel-facing EventBus; its worker instance owns session-side tools.
     const backgroundTasksEnabled = !subagentResources || subagentResources.loadExtensions;
-    const backgroundTasksSource = !backgroundTasksEnabled || chatOnly || isSupervisorEvaluator || isSentinel
+    const backgroundTasksSource = !backgroundTasksEnabled || chatOnly || isSentinel
       ? { entryPath: null as string | null, reason: "disabled" as const }
       : resolveBackgroundTasksExtension(process.env, sessionCwd);
     const backgroundTasksAvailable = Boolean(backgroundTasksSource.entryPath);
@@ -7312,7 +7176,7 @@ export async function startRpcSession(
     }
     const backgroundTasksEventBus = backgroundTasksAvailable ? createEventBus() : undefined;
     let pluginWorkerSessionId: string | undefined;
-      if (pluginExtensionPlan.sandboxedPaths.length > 0) {
+      if (pluginExtensionPlan.sandboxedPaths.length > 0 && sessionSandbox) {
         if (!sessionSandboxRuntimeActive) {
           throw new Error("Sandboxed plugins require the trusted per-session launcher; refusing to import them in the runtime process.");
         }
@@ -7371,6 +7235,12 @@ export async function startRpcSession(
     
     // Built-in host APIs are attached to this session registry once the
     // session executor and policy are known.
+    const gatewayOnlyPluginPaths = pluginWorkerProxy
+      ? pluginExtensionPlan.unsandboxedPaths
+      : backgroundTasksAvailable && backgroundTasksSource.entryPath
+        ? [canonicalPath(backgroundTasksSource.entryPath)]
+        : [];
+
     const services = await (async () => {
       try {
         return await createAgentSessionServices({
@@ -7411,7 +7281,7 @@ export async function startRpcSession(
               withUnsandboxedApiRegistryBridge(
                 subagentLoaderOptions!.extensionsOverride?.(base) ?? base,
                 unsandboxedApiState,
-                { gatewayOnlyPaths: pluginExtensionPlan.unsandboxedPaths },
+                { gatewayOnlyPaths: gatewayOnlyPluginPaths },
               ),
             ...subagentPromptLoaderOptions({
               appendSystemPrompt: subagentResources.appendSystemPrompt,
@@ -7456,7 +7326,7 @@ export async function startRpcSession(
                   (chatUnlocked ? base : withoutAgentDelegation(base, CHAT_DELEGATION_TOOL_NAMES)),
                   unsandboxedApiState,
                   {
-                    gatewayOnlyPaths: pluginExtensionPlan.unsandboxedPaths,
+                    gatewayOnlyPaths: gatewayOnlyPluginPaths,
                   },
                 ),
               ...(backgroundTasksEventBus ? { eventBus: backgroundTasksEventBus } : {}),
@@ -7476,22 +7346,10 @@ export async function startRpcSession(
               llamaCppExtension,
               ...(builtins?.extensions ?? []),
               createReadOnlyMcpPolicyExtension(),
-              ...((isSupervisorEvaluator || isSentinel)
-                ? [createSessionHistoryToolExtension(
-                    sandboxOwnerSessionId ?? sessionId,
-                    (targetSessionId) => {
-                      const live = getLiveRpcSession(targetSessionId);
-                      if (!live?.isAlive()) return undefined;
-                      // Verify the underlying SessionManager identity before exposing its branch.
-                      if (live.inner.sessionManager.getSessionId() !== targetSessionId) return undefined;
-                      return live.inner.sessionManager.getBranch() as unknown as SessionEntry[];
-                    },
-                  )]
-                : []),
               createArtifactGuideExtension(),
               createUnparsedToolCallExtension(),
               ...(pluginWorkerProxy ? [pluginWorkerProxy] : []),
-              ...(!isSupervisorEvaluator && !isSentinel
+              ...(!isSentinel
                 ? [
                     createProjectCommandBashExtension({
                       cwd: sessionCwd,
@@ -7505,15 +7363,28 @@ export async function startRpcSession(
                     ),
                   ]
                 : []),
-              ...(isSupervisorEvaluator && options.exactSystemPrompt !== undefined ? [exactSystemPromptExtension] : []),
+              ...((isSideChat || isEvaluatorFork) && exactSystemPromptOverride !== undefined ? [exactSystemPromptExtension] : []),
+              // Every project worker can inspect its own active-branch request history.
+              // Sentinel is the one exception: its tool is bound to the worker it is reviewing.
+              createSessionHistoryToolExtension(
+                isSentinel ? sandboxOwnerSessionId ?? sessionId : sessionId,
+                (targetSessionId) => {
+                  const live = getLiveRpcSession(targetSessionId);
+                  if (!live?.isAlive()) return undefined;
+                  if (live.inner.sessionManager.getSessionId() !== targetSessionId) return undefined;
+                  return live.inner.sessionManager.getBranch() as unknown as SessionEntry[];
+                },
+              ),
+              createProviderRequestCaptureExtension(providerCaptureMetadata),
+              createPromptSectionOrderExtension(),
             ],
             extensionsOverride: (base: LoadExtensionsResult) =>
               withUnsandboxedApiRegistryBridge(
-                (isSupervisorEvaluator || isSentinel
+                (isSentinel
                 ? withoutAgentDelegation(base, CHAT_DELEGATION_TOOL_NAMES)
                 : preferUserBashExtension(preferPiWebSubagentExtension(base))),
                 unsandboxedApiState,
-                { gatewayOnlyPaths: pluginExtensionPlan.unsandboxedPaths },
+                { gatewayOnlyPaths: gatewayOnlyPluginPaths },
               ),
             // The inline session-scoped activation replaces the path-loaded one;
             // the dedupe counts both as pi-desk-bundled activations.
@@ -7642,19 +7513,16 @@ export async function startRpcSession(
     // Ordinary fs/bash tools remain the session-sandboxed definitions above.
     // These separate built-in implementations are held by the run_unsandboxed
     // gateway and are never registered as standalone host_* agent tools.
-    const unsandboxedBuiltinApis = sessionSandbox && !isSupervisorEvaluator && !isSentinel && !chatOnly && !chatWorkspace
+    const unsandboxedBuiltinApis = sessionSandbox && !isSentinel && !chatOnly && !chatWorkspace
       ? createUnsandboxedBuiltinApiDefinitions({
           ownerSessionId: sessionSandbox.ownerSessionId,
           cwd: sessionCwd,
           bashOptions: { commandPrefix: settingsManager.getShellCommandPrefix(), shellPath: settingsManager.getShellPath() },
           ...(sentinelEnabled
-            ? { requestSentinelApproval: (request: any) => requestSentinelPermission(sessionSandbox.ownerSessionId, request) }
+            ? { requestSentinelApproval: (request: SentinelApprovalRequest) => requestSentinelPermission(sessionSandbox.ownerSessionId, request) }
             : {}),
         })
       : [];
-    // Keep platform APIs registered as fallbacks even when a plugin owns the
-    // same name. The registry gives plugin APIs precedence and restores the
-    // platform implementation automatically if that plugin unloads.
     unsandboxedApiState.registerOwner(
       "pi-desk-platform:host-capabilities",
       unsandboxedBuiltinApis,
@@ -7663,12 +7531,10 @@ export async function startRpcSession(
       ? createSessionSandboxToolDefinitions({
           ownerSessionId: sessionSandbox.ownerSessionId,
           cwd: sessionCwd,
-          ...(sentinelEnabled ? { requestSentinelApproval: (request: any) => requestSentinelPermission(sessionSandbox.ownerSessionId, request) } : {}),
+          ...(sentinelEnabled ? { requestSentinelApproval: (request: SentinelApprovalRequest) => requestSentinelPermission(sessionSandbox.ownerSessionId, request) } : {}),
           names: isSentinel
             ? SENTINEL_TOOL_NAMES
-            : isSupervisorEvaluator
-              ? SUPERVISOR_EVALUATOR_TOOL_NAMES.filter((name) => (SESSION_SANDBOX_TOOL_NAMES as readonly string[]).includes(name)) as SessionSandboxToolName[]
-              : undefined,
+            : undefined,
           readOptions: { autoResizeImages: settingsManager.getImageAutoResize() },
           bashOptions: {
             commandPrefix: settingsManager.getShellCommandPrefix(),
@@ -7701,7 +7567,9 @@ export async function startRpcSession(
     });
 
     chatSessionRef.current = inner;
-
+    providerCaptureMetadata.sessionId = inner.sessionId;
+    providerCaptureMetadata.modelRuntime = inner.modelRuntime as object;
+    installProviderRequestCapture(inner.agent, providerCaptureMetadata);
     // A pinned selection replaces only the coding tools of the SDK's initial loadout, which
     // already holds the extension tools pi activates on registration and whatever
     // `defaultTools` names (such as `+codemode`), so installed extensions stay usable in
@@ -7712,21 +7580,24 @@ export async function startRpcSession(
       const chatRestricted = chatWorkspace && !chatUnlocked;
       const activeToolNames = isSentinel
         ? SENTINEL_ACTIVE_TOOL_NAMES.filter((name) => inner.getAllTools().some((tool) => tool.name === name))
-        : isSupervisorEvaluator
-          ? SUPERVISOR_EVALUATOR_ACTIVE_TOOL_NAMES.filter((name) => inner.getAllTools().some((tool) => tool.name === name))
-          : resolveActiveToolNames(
+        : resolveActiveToolNames(
             inner,
             chatRestricted
               ? chatFolder ? [...CHAT_FOLDER_TOOL_NAMES] : [CHAT_READ_TOOL_NAME]
               : selectedToolNames ?? initialToolNames,
-            initialToolNames,
+            isSideChat && sideRelation?.parentToolNames
+              ? sideRelation.parentToolNames
+              : initialToolNames,
           );
       // A side chat that runs Code mode activates it explicitly: `codemode` registers
       // inactive by its own extension, and resolveActiveToolNames() carries no coding tool
       // through unless it is in the selection, which a pin never names.
-      const unsandboxedGatewayAvailable = !isSupervisorEvaluator && !isSentinel && !chatOnly
+      const unsandboxedGatewayAvailable = !isSentinel && !chatOnly
         && (!chatWorkspace || chatUnlocked)
         && (unsandboxedBuiltinApis.length > 0 || pluginExtensionPlan.unsandboxedPaths.length > 0 || (builtins?.extensions?.length ?? 0) > 0);
+      // The host gateway is a runtime capability, not a coding-tool preset.
+      // If the same project runtime exposes it to the parent, a Side Chat should
+      // receive it too rather than silently narrowing the parent's capabilities.
       const unsandboxedGatewayNames = unsandboxedGatewayAvailable
         ? ["run_unsandboxed"]
         : [];
@@ -7736,14 +7607,24 @@ export async function startRpcSession(
     }
 
     skillsBinding?.setActiveToolsGetter(() => inner.getActiveToolNames());
-    const exactSystemPrompt = options.exactSystemPrompt !== undefined
-      ? () => options.exactSystemPrompt!
-      : subagentResources
+    const exactSystemPrompt = exactSystemPromptOverride
+      ?? (subagentResources
         ? skillsBinding!.getExactSystemPrompt
         : chatOnly
           ? () => contextFilesSystemPrompt(inner.resourceLoader.getAgentsFiles().agentsFiles)
-          : undefined;
+          : undefined);
     exactSystemPromptRef.current = exactSystemPrompt;
+    // Seed the durable snapshot after the session's actual active tools have been resolved.
+    // The provider-request hook refreshes it again with the final provider-facing prompt.
+    // The seed replays in that same provider-facing section order, so a Side Chat inherits
+    // the prompt its parent's requests actually carry.
+    const initialEffectiveSystemPrompt = orderedEffectiveSystemPrompt(inner.agent.state?.messages)
+      || inner.agent.state?.systemPrompt
+      || inner.systemPrompt;
+    if (!subagentResources && !chatOnly && !chatWorkspace && !isSideChat && !isSentinel
+      && initialEffectiveSystemPrompt) {
+      writeEffectiveSystemPromptSnapshot(inner.sessionId, initialEffectiveSystemPrompt, sessionCwd);
+    }
     const mcpHost = builtins?.mcpHost ?? subagentMcp?.mcpHost;
     // The supervisor's view of this conversation. Every part of its decision is a **live read**, so
     // the header's switch, the task manager's counts and the subagent runs answer for the instant the
@@ -7753,7 +7634,7 @@ export async function startRpcSession(
     // The conversations supervision acts on. The same gate registers the host with the coordinator and
     // grants it the revive seam, so a conversation the coordinator never watches (a chat, a side chat, a
     // subagent run, the supervisor's own evaluator) is also never woken by a due check.
-    const canRevive = !subagentResources && !chatOnly && !isSideChat && !isSupervisorEvaluator && !isSentinel;
+    const canRevive = !subagentResources && !chatOnly && !isSideChat && !isSentinel && !isEvaluatorFork;
     const supervisorHost: SupervisorHost = {
       sessionId: supervisedSessionId,
       longRunningCommands: () => supervisorWrapper?.longRunningCommandSnapshot() ?? [],
@@ -7899,10 +7780,10 @@ export async function startRpcSession(
       // A reopened subagent needs the same host handle as a freshly spawned child.
       // Without it, prepareMcpForRun cannot synchronize or wait for its MCP servers.
       ...(subagentResources && subagentMcp?.mcpHost ? { mcpHost: subagentMcp.mcpHost } : {}),
-      ...(!subagentResources && !chatOnly && !isSideChat && !isSupervisorEvaluator && !isSentinel
+      ...(!subagentResources && !chatOnly && !isSideChat && !isSentinel && !isEvaluatorFork
         ? { onRunStalled: (details: Parameters<NonNullable<AgentSessionWrapperOptions["onRunStalled"]>>[0]) => noteSupervisedStall(supervisedSessionId, details) }
         : {}),
-      ...(isSupervisorEvaluator || isSentinel
+      ...(isSentinel
         ? { liveness: { noticeMs: 0, abortMs: 0, toolNoticeMs: 0, unboundedCommandMs: 0 } }
         : {}),
       onAgentRunComplete: (completedSessionId, outcome, requestedAt, backgroundWorkStarted, composerWorkPending) => {
@@ -7916,7 +7797,7 @@ export async function startRpcSession(
         // transcript already owned by this runtime. Only the two explicit escalation cases (a liveness
         // notice or PI_SUPERVISOR_BLOCKED) create a temporary independent evaluator; the coordinator
         // owns that lifecycle and delivers its result back to this worker.
-        if (!subagentResources && !chatOnly && !isSideChat && !isSupervisorEvaluator && !isSentinel) {
+        if (!subagentResources && !chatOnly && !isSideChat && !isSentinel && !isEvaluatorFork) {
           noteSupervisedRunEnd({
             host: supervisorHost,
             outcome: outcome.status,
@@ -7986,7 +7867,7 @@ export async function startRpcSession(
           console.error("[pi-web] failed to send attention push:", error instanceof Error ? error.message : error);
         });
       },
-      suppressCompletionNotifications: Boolean(subagentResources) || isSideChat || isSupervisorEvaluator || isSentinel,
+      suppressCompletionNotifications: Boolean(subagentResources) || isSideChat || isSentinel || isEvaluatorFork,
       ...(subagentResources
         ? { onDirectTurnSettled: (aborted: boolean) => SUBAGENT_CONTROLLER.settleDirectTurn(inner.sessionId, aborted) }
         : {}),
@@ -8024,6 +7905,21 @@ export async function startRpcSession(
       void wrapper.waitUntilReady()
         .then(() => rememberProviderModels(inner.modelRuntime as ModelRuntime))
         .catch(() => undefined);
+    }
+
+    // A session born to be prompted now (`POST /api/agent/new`) starts its MCP
+    // servers at creation, once session_start has bound the host: the registration
+    // and the transport cold start (an `npx -y` package takes seconds to spawn and
+    // handshake) overlap the session's birth, the model listing and the client's
+    // navigation, and the first prompt's `prepareForPrompt` joins the sync already
+    // running. Never here for a session opened for browsing - nothing connects
+    // until a prompt (ADR 0006), and `wait: false` keeps this off the first reply.
+    if (options.warmMcp && mcpHost) {
+      void wrapper.waitUntilReady()
+        .then(() => mcpHost.prepareForPrompt(new AbortController().signal, { wait: false }))
+        .catch((error: unknown) => {
+          console.error(`[pi-web] the new session ${realSessionId.slice(0, 8)} could not warm its MCP servers:`, error instanceof Error ? error.message : error);
+        });
     }
 
     return { session: wrapper, realSessionId };

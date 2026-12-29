@@ -194,6 +194,8 @@ export interface AgentSessionLike {
     state?: {
       /** Replayed from the transcript's system messages since Pi 0.86; never assign it. */
       readonly systemPrompt?: string;
+      /** The transcript the replay runs over: the messages that fold into `systemPrompt`. */
+      readonly messages?: readonly PiAgentMessage[];
       thinkingLevel?: string;
       streamingMessage?: PiAgentMessage;
       /** The declared tools, with the descriptions `prepareLoadout` hooks set for the model. */

@@ -2609,12 +2609,17 @@ export function AppShell() {
       fire();
       void setupPushSubscription(locale);
     } else if (Notification.permission === "default") {
+      // Safari rejects `requestPermission()` outside a user gesture with
+      // NotAllowedError, and this path is a run finishing with nobody clicking, so the
+      // refusal is the normal answer. Swallow it: the unhandled rejection was the
+      // `[browser] NotAllowedError` the dev log printed once per finished run, and a
+      // notice the browser will not grant is no news to the reader.
       void Notification.requestPermission().then((p) => {
         if (p === "granted") {
           fire();
           void setupPushSubscription(locale);
         }
-      });
+      }).catch(() => undefined);
     }
   }, [handleSelectSession, locale]);
 
