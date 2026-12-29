@@ -4113,13 +4113,17 @@ export class BackgroundTaskRegistry {
         );
       }
     }
-    try {
-      await this.writeMetadata(task);
-    } catch (metadataError) {
-      this.logger.error(
-        `[background-tasks] failed to update notification metadata for ${task.id}:`,
-        metadataError,
-      );
+    // Persist only an actual notification-state change. Tasks with
+    // notifyOnCompletion:false need no post-response filesystem write.
+    if (task.notified) {
+      try {
+        await this.writeMetadata(task);
+      } catch (metadataError) {
+        this.logger.error(
+          `[background-tasks] failed to update notification metadata for ${task.id}:`,
+          metadataError,
+        );
+      }
     }
   }
 
