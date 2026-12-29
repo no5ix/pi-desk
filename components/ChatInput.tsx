@@ -2045,7 +2045,10 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
     if (isStreaming) return;
     // A run cannot start in a cwd that is gone; keep the draft until it is back or another project is picked.
     if (workspaceUnavailable) return;
-    await submitResolvedMessage(prompt, attachedImages, onSend);
+    // A normal send transfers ownership of the draft to the submission handler. Clear before
+    // awaiting session creation / prompt RPC so a fresh-session composer never shows the sent
+    // prompt during that work. handleSend restores it if the request is definitively rejected.
+    await submitResolvedMessage(prompt, attachedImages, onSend, true);
   }, [value, attachedImages, workspaceUnavailable, isStreaming, runBuiltinCommand, onSend, onSendLater, sendLaterArmed, sendLaterAt, onAudioUnlock, submitResolvedMessage, canSendBlankPrompt]);
 
   // `/Users/` from the @ menu starts the draft with a slash while that menu goes on inside it.

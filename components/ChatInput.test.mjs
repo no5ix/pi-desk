@@ -24,6 +24,54 @@ function renderWithI18n(element) {
   return renderToStaticMarkup(React.createElement(I18nProvider, null, element));
 }
 
+test("a normal send clears the composer before its asynchronous handler settles", async () => {
+  const sourceText = readFileSync(new URL("./ChatInput.tsx", import.meta.url), "utf8");
+  assert.match(sourceText, /await submitResolvedMessage\(prompt, attachedImages, onSend, true\);/);
+  const source = ts.createSourceFile("ChatInput.tsx", sourceText, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  let callbackSource = null;
+  const visit = (node) => {
+    if (ts.isVariableDeclaration(node) && node.name.getText(source) === "submitResolvedMessage") {
+      assert.ok(ts.isCallExpression(node.initializer));
+      callbackSource = node.initializer.arguments[0].getText(source);
+      return;
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  assert.ok(callbackSource, "the submission callback is present");
+
+  const images = [];
+  const calls = { cleared: 0, message: null };
+  let resolveSubmit;
+  const callback = new Script(ts.transpileModule(callbackSource, {
+    compilerOptions: { target: ts.ScriptTarget.ES2020 },
+  }).outputText).runInNewContext({
+    submissionPendingRef: { current: false },
+    draftKeyRef: { current: "new:first:/project" },
+    draftKey: "new:first:/project",
+    submissionGenerationRef: { current: 0 },
+    attachmentClearVersionRef: { current: 0 },
+    valueRef: { current: "first prompt" },
+    attachedFilesRef: { current: [] },
+    attachedImagesRef: { current: images },
+    sessionMentionTargetsRef: { current: new Map() },
+    resolveSessionReferences: async (message) => message,
+    clearInput() { calls.cleared += 1; },
+    composeMessageWithAttachedFiles: (message) => message,
+  });
+
+  const pending = callback("first prompt", images, (message) => {
+    calls.message = message;
+    return new Promise((resolve) => { resolveSubmit = resolve; });
+  }, true);
+
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(calls.cleared, 1, "the draft clears while the send handler is still pending");
+  assert.equal(calls.message, "first prompt");
+  resolveSubmit();
+  assert.equal(await pending, true);
+});
+
 test("renders the upstream model error", () => {
   const html = renderWithI18n(
     React.createElement(ModelErrorBanner, {
