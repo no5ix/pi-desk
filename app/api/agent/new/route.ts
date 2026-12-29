@@ -69,9 +69,11 @@ export async function POST(req: Request) {
       ...(toolNames ? { toolNames } : {}),
       ...(provider && modelId ? { initialModel: { provider, modelId } } : {}),
       ...(explicitThinkingLevel ? { thinkingLevel: explicitThinkingLevel } : {}),
-      // The first prompt follows in this very request: start the MCP servers now so
+      // A real prompt follows in this very request: start the MCP servers now so
       // their cold start overlaps the session's birth, not the first reply (ADR 0006).
-      warmMcp: true,
+      // Send Later's ensure_session only mints the id; warming MCP there adds work and
+      // can hold the runtime up before the scheduled task is even stored.
+      warmMcp: promptCommand.type !== "ensure_session",
     });
 
     // Keep the files-route allowed-roots cache (see app/api/files/[...path]/route.ts)
@@ -94,25 +96,36 @@ export async function POST(req: Request) {
       }
     }
 
-    const state = await session.send({ type: "get_state" }) as {
-      model?: { id: string; provider: string };
-      thinkingLevel?: string;
-    };
-
+    // ensure_session is the id-minting half of Send Later, not a prompt. Returning the
+    // id without a get_state avoids waiting for extension binding (and for MCP warm-up)
+    // before the task can be stored. The composer already holds the selected display
+    // model, so a null optional state does not discard that choice.
     if (promptCommand.type === "ensure_session") {
       return NextResponse.json({
         success: true,
         sessionId: realSessionId,
         data: null,
-        model: state.model
-          ? { provider: state.model.provider, modelId: state.model.id }
-          : null,
-        thinkingLevel: state.thinkingLevel,
+        model: null,
+        thinkingLevel: null,
       });
     }
 
-    const result = await session.send(promptCommand);
+    // Put the prompt on the runtime first, then read the optional display state
+    // concurrently. get_state waits for extension binding; awaiting it first (or waiting
+    // for it before starting the prompt) made a first prompt sit behind MCP/extension
+    // startup even though the composer had already shown its optimistic user row.
+    // promptAccepted is set as soon as admission answers, before the state read: if that
+    // read fails, the client reconciles a run the runtime may have accepted instead of
+    // restoring a prompt that could land twice.
+    const promptResult = session.send(promptCommand);
+    const stateRead = session.send({ type: "get_state" });
+    stateRead.catch(() => undefined);
+    const result = await promptResult;
     promptAccepted = promptCommand.type === "prompt";
+    const state = await stateRead as {
+      model?: { id: string; provider: string };
+      thinkingLevel?: string;
+    };
 
     return NextResponse.json({
       success: true,

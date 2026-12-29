@@ -97,7 +97,7 @@ import {
 } from "@/lib/streaming-message";
 import { errorMessage } from "@/lib/errors";
 import { scheduledApi, ScheduledApiError, type TaskInput } from "@/lib/scheduled-tasks/client";
-import { refreshScheduledTasks } from "./useScheduledTasks";
+import { refreshScheduledTasks, upsertScheduledTask } from "./useScheduledTasks";
 import type { ScheduledTaskView } from "@/lib/scheduled-tasks/types";
 import { buildSendLaterTaskInput, sendLaterTimeIsValid, uniqueSendLaterName } from "@/lib/send-later";
 
@@ -547,20 +547,22 @@ function isScheduledNameTakenError(error: unknown): boolean {
 /**
  * Create a Send Later task under a name no other task holds.
  *
- * The name is generated from the send's minute and the conversation, so scheduling a second
- * prompt into the same conversation in the same minute produces a name the scheduler refuses, and
- * the reader's prompt came back with a complaint about a name they never typed. The list is read
- * first, so the common case never meets the refusal, and one **bounded** retry covers the race
- * between the read and the create (a second tab, a Send Later fired from another window).
+ * Try the generated name first: listing every task before the common create added a network
+ * round trip to the very gesture that should show the waiting card. The scheduler remains the
+ * authority on duplicates. If it rejects the name, read the current names and make one bounded
+ * retry with a free suffix (a second tab can win the race after the first attempt).
  */
 async function createSendLaterTask(input: TaskInput): Promise<{ task: ScheduledTaskView }> {
-  for (let attempt = 0; ; attempt += 1) {
-    const name = uniqueSendLaterName(input.name ?? "", await takenScheduledTaskNames());
-    try {
-      return await scheduledApi.create({ ...input, name });
-    } catch (error) {
-      if (attempt > 0 || !isScheduledNameTakenError(error)) throw error;
-    }
+  const baseName = input.name ?? "";
+  try {
+    return await scheduledApi.create({ ...input, name: baseName });
+  } catch (error) {
+    if (!isScheduledNameTakenError(error)) throw error;
+    const taken = await takenScheduledTaskNames();
+    // Include the base even when the list could not be read: an empty taken set must not send
+    // the same conflicting name straight back to the scheduler.
+    const name = uniqueSendLaterName(baseName, [baseName, ...taken]);
+    return scheduledApi.create({ ...input, name });
   }
 }
 
@@ -3940,18 +3942,12 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         // default — what a normal send of this prompt would use.
         thinkingLevel: displayThinkingLevel,
       }));
-      // Ask the Scheduled store for its list now. The shared store's tasks are the only source
-      // of the conversation's waiting card, the sidebar's scheduled clock and the Scheduled page,
-      // and the create's `task_changed` frame reaches them only through the browser's one shared
-      // app-events stream — leader-elected, debounced, and documented to sit open-but-silent
-      // (the CONNECTING-forever reconnect, a starved HTTP/1.1 socket, a frozen background tab).
-      // A silent stream left the reader no card, no sidebar mark and an empty Scheduled page for
-      // a task that exists and fires on time — the report "the send later message won't show up
-      // …, but when the timer is up, the message would be processed": the run's frame was the
-      // first news the store ever heard. Every other mutation site (the Scheduled page, the
-      // editor, the card's Send-now/×/time) already refreshes beside the frame; the create was
-      // the one site that trusted the stream alone.
-      await refreshScheduledTasks();
+      // The create response is authoritative for this row. Publish it immediately so a slow
+      // or starved list request cannot hide the waiting card, sidebar mark, or Scheduled row.
+      // The shared app-events stream and a background list refresh then reconcile the rest of
+      // the store; they must not hold up the gesture that just created the task.
+      upsertScheduledTask(createdTask.task);
+      void refreshScheduledTasks();
       // Nothing is added to the transcript: the prompt waits as a task, and the conversation
       // shows it as a waiting card derived from that task (components/ComposerSendLater.tsx
       // `SendLaterPendingCard`, `pendingSendLaterTasks`). The bubble a normal send appends is
