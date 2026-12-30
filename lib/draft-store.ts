@@ -47,6 +47,8 @@ export interface ChatDraft {
    * it past and the press is refused in words, never silently turned into an immediate send.
    */
   sendLaterAt?: number | null;
+  /** Marks a prompt whose Send was clicked but whose server acknowledgement is not yet durable locally. */
+  pendingSubmissionFingerprint?: string;
 }
 
 /** A moment is a finite ms timestamp or nothing at all; a junk stored value is never an armed pill. */
@@ -373,15 +375,19 @@ function readStoredDraft(key: string): ChatDraft | null {
     if (!raw) return null;
     const parsed: unknown = JSON.parse(raw);
     const record = parsed && typeof parsed === "object"
-      ? (parsed as { text?: unknown; sendLaterAt?: unknown })
+      ? (parsed as { text?: unknown; sendLaterAt?: unknown; pendingSubmissionFingerprint?: unknown })
       : null;
     const text = record?.text ?? null;
-    if (typeof text !== "string" || !text || text.length > MAX_STORED_DRAFT_LENGTH) return null;
+    const pendingSubmissionFingerprint = typeof record?.pendingSubmissionFingerprint === "string"
+      ? record.pendingSubmissionFingerprint
+      : undefined;
+    if (typeof text !== "string" || (!text && !pendingSubmissionFingerprint) || text.length > MAX_STORED_DRAFT_LENGTH) return null;
     const sendLaterAt = normalizeSendLaterAt(record?.sendLaterAt);
     const draft: ChatDraft = {
       value: text,
       images: [],
       ...(sendLaterAt !== null ? { sendLaterAt } : {}),
+      ...(pendingSubmissionFingerprint ? { pendingSubmissionFingerprint } : {}),
     };
     drafts.set(key, draft);
     return draft;
@@ -423,8 +429,9 @@ function writeStoredDraft(storage: DraftStorage, key: string): void {
   const draft = drafts.get(key);
   const text = draft?.value ?? "";
   const sendLaterAt = normalizeSendLaterAt(draft?.sendLaterAt);
+  const pendingSubmissionFingerprint = draft?.pendingSubmissionFingerprint;
   try {
-    if (!text || text.length > MAX_STORED_DRAFT_LENGTH) {
+    if ((!text && !pendingSubmissionFingerprint) || text.length > MAX_STORED_DRAFT_LENGTH) {
       storage.removeItem(storageKey);
       return;
     }
@@ -433,6 +440,7 @@ function writeStoredDraft(storage: DraftStorage, key: string): void {
       text,
       at: Date.now(),
       ...(sendLaterAt !== null ? { sendLaterAt } : {}),
+      ...(pendingSubmissionFingerprint ? { pendingSubmissionFingerprint } : {}),
     }));
     if (added) evictOldStoredDrafts(storage);
   } catch {
@@ -674,7 +682,8 @@ function clearDraftWithMirror(key: string, mode: ClearOptions = {}): void {
  */
 function draftChangedSinceStored(previous: ChatDraft | null | undefined, draft: ChatDraft): boolean {
   return previous?.value !== draft.value
-    || normalizeSendLaterAt(previous?.sendLaterAt) !== normalizeSendLaterAt(draft.sendLaterAt);
+    || normalizeSendLaterAt(previous?.sendLaterAt) !== normalizeSendLaterAt(draft.sendLaterAt)
+    || previous?.pendingSubmissionFingerprint !== draft.pendingSubmissionFingerprint;
 }
 
 export function mergeRestoredSubmissionText(submitted: string, current: string): string {
