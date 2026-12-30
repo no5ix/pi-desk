@@ -1134,6 +1134,10 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
   // layout never feeds back on it, and a resize (a window drag, a keyboard, a panel)
   // re-wraps the same text, so the box is observed too.
   const [textLines, setTextLines] = useState(1);
+  // A send from the tall editor folds the whole card in one shape change. While the
+  // submission is resolving references, keep the line-count observer from immediately
+  // rebuilding the stacked shape around the still-preserved draft.
+  const submissionFoldRef = useRef(false);
   const stacked = !compact && (expanded || textLines > 1);
   // The device's threshold: a finger's card (a phone, a tablet, a phone in landscape) is
   // narrow, so the corner waits for the line past two there and for the line past one
@@ -1259,6 +1263,10 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
   // text's own box in the one-row shape, recorded, and re-used only where that box is wider than
   // the row ever gives (see `textRowWidthRef`).
   const measureTextLines = useCallback(() => {
+    if (submissionFoldRef.current) {
+      setTextLines((current) => current === 1 ? current : 1);
+      return;
+    }
     const ta = textareaRef.current;
     if (!ta) {
       setTextLines(1);
@@ -1751,6 +1759,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
     // corner rule stays for prompts typed back under the threshold. The line count moves
     // in the same batch: the card leaves the expanded shape and the stacked shape at
     // once, one fold, not a fold into the stacked card followed by a second fold.
+    submissionFoldRef.current = false;
     if (expanded) onExpandedChange?.(false);
     setTextLines(1);
     valueRef.current = "";
@@ -1984,6 +1993,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
   useEffect(() => () => {
     submissionGenerationRef.current += 1;
     submissionPendingRef.current = false;
+    submissionFoldRef.current = false;
   }, [draftKey]);
 
   // Reference expansion can await network IO. One shared gate covers Send and
@@ -2005,7 +2015,11 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
     // Reference expansion below can wait on network IO; it must not hold the
     // composer in its expanded layout. Keep the draft and attachments intact
     // until resolution and the submission callback have accepted the prompt.
-    if (clearBeforeSubmit && expanded) onExpandedChange?.(false);
+    if (clearBeforeSubmit && expanded) {
+      submissionFoldRef.current = true;
+      setTextLines(1);
+      onExpandedChange?.(false);
+    }
     try {
       const resolved = await resolveSessionReferences(msg, targets);
       if (generation !== submissionGenerationRef.current
@@ -2023,9 +2037,17 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
       if (!clearBeforeSubmit && unchanged()) clearInput();
       return true;
     } finally {
-      if (generation === submissionGenerationRef.current) submissionPendingRef.current = false;
+      if (generation === submissionGenerationRef.current) {
+        submissionPendingRef.current = false;
+        if (submissionFoldRef.current) {
+          // Resolution failed or the submission was abandoned: the draft is still here,
+          // so restore its real line count after releasing the temporary single-row fold.
+          submissionFoldRef.current = false;
+          measureTextLines();
+        }
+      }
     }
-  }, [draftKey, clearInput, expanded, onExpandedChange, sessionMentionTargetsRef]);
+  }, [draftKey, clearInput, expanded, measureTextLines, onExpandedChange, sessionMentionTargetsRef]);
 
   // An empty dock card's Send is a `Continue` prompt: with nothing in the box the arrow picks
   // the conversation's last reply back up, so the reader never hunts for a filler message to type.
