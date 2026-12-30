@@ -90,7 +90,7 @@ test("Markdown Preview extracts YAML frontmatter without displaying it as docume
   const frontmatter = parseFrontmatter(source);
   assert.equal(frontmatter.data?.title, "Example document");
   assert.match(frontmatter.rest, /^\s*# Body/);
-  const html = render(frontmatter.rest);
+  const html = render(source);
   assert.match(html, /<h1>Body<\/h1>/);
   assert.doesNotMatch(html, /Example document/);
 });
