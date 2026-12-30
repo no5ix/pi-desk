@@ -25,6 +25,8 @@ import { readFileSync } from "node:fs";
 
 const chatInput = readFileSync(new URL("./ChatInput.tsx", import.meta.url), "utf8");
 const sessionHook = readFileSync(new URL("../hooks/useAgentSession.ts", import.meta.url), "utf8");
+const draftStore = readFileSync(new URL("../lib/draft-store.ts", import.meta.url), "utf8");
+const promptRecovery = readFileSync(new URL("../lib/prompt-recovery.ts", import.meta.url), "utf8");
 const chatWindow = readFileSync(new URL("./ChatWindow.tsx", import.meta.url), "utf8");
 const icon = readFileSync(new URL("./ComposerExpandIcon.tsx", import.meta.url), "utf8");
 const heightSource = readFileSync(new URL("../lib/composer-textarea-height.ts", import.meta.url), "utf8");
@@ -570,6 +572,42 @@ test("the prompt entrance animation finishes before the send callback can start 
     "an ambiguous transport response is accepted only after runtime state/history confirms it");
   assert.match(sessionHook, /restoreSubmission\(message, images, composerDraftKey\);[\s\S]*?return false;/,
     "a prompt not confirmed by the server is restored for retry");
+});
+
+test("a reload reconciles an already-accepted prompt instead of restoring it as a draft", () => {
+  assert.match(chatInput, /pendingSubmissionFingerprint: userMessageFingerprint\(/,
+    "the pending draft carries a stable identity for the exact resolved payload");
+  assert.match(chatInput, /initialPendingDraft\?\.pendingSubmissionFingerprint/,
+    "a reload restores the pending-send marker before the normal draft persistence effect runs");
+  assert.match(chatInput, /clearPendingSubmission\(expectedValue, targetDraftKey\)/,
+    "the composer can retire only the matching restored pending submission");
+  assert.match(draftStore, /pendingSubmissionFingerprint\?: string;/,
+    "the pending identity is part of the durable draft shape");
+  assert.match(draftStore, /pendingSubmissionFingerprint \? \{ pendingSubmissionFingerprint \}/,
+    "the identity survives localStorage serialization and reload");
+  assert.match(promptRecovery, /export function userMessageFingerprint\(/,
+    "the same stable fingerprint is available for transcript reconciliation");
+  assert.match(sessionHook, /userMessageFingerprint\(message\) === fingerprint/,
+    "session history is checked for the exact submitted user message");
+  assert.match(sessionHook, /input\.clearPendingSubmission\(pendingDraft\.value, composerDraftKey\)/,
+    "a matching server message clears the stale prompt from the mounted composer");
+});
+
+test("waiting for model begins only at the actual prompt dispatch boundary", () => {
+  const start = sessionHook.indexOf("const handleSend = useCallback(async (");
+  const end = sessionHook.indexOf("const handleSendLater = useCallback", start);
+  const body = sessionHook.slice(start, end);
+  const begin = body.indexOf("const beginOptimisticPrompt = () => {");
+  const waitPhase = body.indexOf('setAgentPhase(isSlashCommandPrompt ? { kind: "running_command" } : { kind: "waiting_model" });', begin);
+  const connect = body.indexOf("await awaitPromptPreparation(ensureEventsConnected(sid))");
+  const dispatch = body.indexOf("beginOptimisticPrompt();", connect);
+  const request = body.indexOf('await sendAgentCommand(sid, {\n          type: "prompt"', dispatch);
+  assert.ok(begin >= 0 && waitPhase > begin && connect > begin && dispatch > connect && request > dispatch,
+    "session preparation and event-stream connection finish before the transcript and waiting state appear, immediately before prompt dispatch");
+  assert.match(body, /let optimisticStarted = false;/,
+    "a preparation failure does not try to remove an optimistic row that was never shown");
+  assert.match(body, /if \(optimisticStarted\) \{\s*rpcPromptPendingRef\.current = false;/,
+    "only a dispatched prompt owns optimistic cleanup");
 });
 
 test("submission uses one outer-card fold without a competing textarea resize", () => {
