@@ -564,7 +564,7 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
         const systemMessage = getCurrentSystemMessage(event.messages);
         if (!systemMessage?.sections) return;
         const sections = systemMessage.sections as Record<string, string>;
-        const policySection = `<pi_desk_execution_policy>\\n${SANDBOX_FIRST_EXECUTION_GUIDANCE}\\n</pi_desk_execution_policy>`;
+        const policySection = `<pi_desk_execution_policy>\n${SANDBOX_FIRST_EXECUTION_GUIDANCE}\n</pi_desk_execution_policy>`;
         if (sections.pi_desk_execution_policy === policySection) return;
         const entries = Object.entries(sections).filter(([name]) => name !== "pi_desk_execution_policy");
         const projectIndex = entries.findIndex(([name, value]) =>
