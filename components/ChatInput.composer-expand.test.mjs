@@ -586,7 +586,7 @@ test("the fold starts the prompt entrance immediately, and dispatch waits for it
   assert.match(chatInput, /const preparePromptEntrance = useCallback\(\(\) => \{/,
     "the editor is prepared before the composer is cleared");
   assert.match(chatInput, /editor\.style\.opacity = "0";[\s\S]*?editor\.style\.transform = "translateY\(8px\)";/,
-    "the editor is hidden synchronously so the fold cannot expose a flash frame");
+    "the first entrance frame is applied before the animation starts, with no visible base-style frame");
   assert.match(chatInput, /const finishSubmissionFold = useCallback\(\(\) => \{[\s\S]*?const entrance = startSubmissionEntrance\(\);/,
     "the entrance starts in the fold completion callback, with no intervening idle phase");
   assert.match(chatInput, /await animation\.finished\.catch\(\(\) => undefined\);/,
@@ -599,7 +599,7 @@ test("the fold starts the prompt entrance immediately, and dispatch waits for it
   const fold = body.indexOf("await waitForSubmissionFold();", clear);
   const dispatch = body.indexOf("submissionResult = submit(", fold);
   assert.ok(prepare >= 0 && clear > prepare && fold > clear && dispatch > fold,
-    "the editor is hidden before clear/fold, and dispatch begins only after the fold-triggered entrance finishes");
+    "the entrance is prepared before clear/fold, and dispatch begins only after the fold-triggered entrance finishes");
   assert.doesNotMatch(body, /await playPromptEntrance\(\)/,
     "submission does not schedule a second entrance phase after the fold promise resolves");
   assert.match(chatInput, /onSend: \(message: string, images\?: AttachedImage\[\]\) => void \| boolean \| Promise<void \| boolean>/,
@@ -720,7 +720,7 @@ test("the new-session welcome layout remains through runtime startup until the o
   assert.match(chatWindow, /onSubmissionPendingChange=\{handleSubmissionPendingChange\}/,
     "the dock composer owns the pending visual transaction");
   assert.match(chatInput, /onSubmissionPendingChange\?\.\(true\);[\s\S]*?preparePromptEntrance\(\);[\s\S]*?clearInput\(true\);/,
-    "the pending layout and hidden entrance state are latched after durable persistence and before the composer clears");
+    "the pending layout and entrance animation are prepared after durable persistence and before the composer clears");
   assert.match(chatInput, /if \(clearBeforeSubmit\) onSubmissionPendingChange\?\.\(false\);/,
     "the latch is released after dispatch acknowledgement or refusal");
 });
@@ -733,12 +733,12 @@ test("prompt entrance never exposes the base style when restarted", () => {
     "the previous filled animation is retired before the next submission");
   assert.ok(play.indexOf('editor.style.opacity = "0"') < play.indexOf("editor.animate("),
     "the invisible first frame is installed in the same task before the replacement animation starts");
-  assert.match(play, /editor\\.animate\\([\\s\\S]*?opacity: 0, transform: "translateY\\(8px\\)"[\\s\\S]*?opacity: 1, transform: "translateY\\(0\\)"/);
-  assert.match(play, /duration: 360[\\s\\S]*?fill: "both"/);
-  assert.match(play, /await animation\\.finished\\.catch/);
-  assert.match(play, /if \\(prefersReducedMotion\\(\\)\\)/,
+  assert.match(play, /editor\.animate\([\s\S]*?opacity: 0, transform: "translateY\(8px\)"[\s\S]*?opacity: 1, transform: "translateY\(0\)"/);
+  assert.match(play, /duration: 360[\s\S]*?fill: "both"/);
+  assert.match(play, /await animation\.finished\.catch/);
+  assert.match(play, /if \(prefersReducedMotion\(\)\)/,
     "the entrance respects the user's reduced-motion setting");
-  assert.match(play, /resetPromptEntrance\\(\\)/,
+  assert.match(play, /resetPromptEntrance\(\)/,
     "the filled animation and temporary inline styles are removed together after completion");
 });
 
