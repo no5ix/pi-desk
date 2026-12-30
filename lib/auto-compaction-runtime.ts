@@ -61,6 +61,24 @@ export function evaluateAutoCompactionEligibility(
   return { eligible: false, reason: "no_matching_task" };
 }
 
+export function findEarliestForegroundCompactionAnchorIndex(
+  entries: readonly { sourceEntry: { type: string; message?: { role?: string; content?: unknown } } }[],
+  toolCallIds: ReadonlySet<string>,
+): number {
+  if (toolCallIds.size === 0) return -1;
+  return entries.findIndex((entry) => {
+    const source = entry.sourceEntry;
+    if (source.type !== "message" || source.message?.role !== "assistant" || !Array.isArray(source.message.content)) {
+      return false;
+    }
+    return source.message.content.some((block) => {
+      if (!block || typeof block !== "object") return false;
+      const toolCall = block as { type?: unknown; id?: unknown };
+      return toolCall.type === "toolCall" && typeof toolCall.id === "string" && toolCallIds.has(toolCall.id);
+    });
+  });
+}
+
 export type AutoCompactionContinuationReason =
   | "session_destroyed"
   | "model_generation_resumed"
@@ -90,9 +108,8 @@ export function validateAutoCompactionContinuation(input: {
   activeBackgroundTaskIds: ReadonlySet<string>;
 }): AutoCompactionContinuation {
   if (!input.alive) return { ok: false, reason: "session_destroyed" };
-  const foregroundStillRunning = input.selectedForegroundTaskIds.some((id) =>
-    input.activeForegroundTaskIds.has(id),
-  );
+  const foregroundStillRunning = input.selectedForegroundTaskIds.length > 0
+    && input.selectedForegroundTaskIds.every((id) => input.activeForegroundTaskIds.has(id));
   if (input.isStreaming && (input.hasStreamingMessage || !foregroundStillRunning)) {
     return { ok: false, reason: "model_generation_resumed" };
   }
