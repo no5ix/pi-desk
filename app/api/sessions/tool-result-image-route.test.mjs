@@ -11,6 +11,7 @@ const jiti = createJiti(import.meta.url, {
   moduleCache: false,
 });
 const { GET } = await jiti.import("./[id]/entries/[entryId]/tool-result-image/route.ts");
+const { setRuntimeRequestHandlerForTests } = await jiti.import("../../lib/runtime-client.ts");
 const { cacheSessionPath, invalidateSessionPathCache } = await jiti.import("../../../lib/session-reader.ts");
 
 // A 1x1 PNG.
@@ -33,7 +34,15 @@ test("a tool result image is served once and then cached for good", async (t) =>
     },
   ].map((entry) => JSON.stringify(entry)).join("\n") + "\n");
   cacheSessionPath(id, filePath);
+  let runtimeCalls = 0;
+  // This is a disk-backed route test. Never discover or attach to the developer's
+  // real checkout runtime, whose persistent event stream would keep this worker alive.
+  setRuntimeRequestHandlerForTests(async () => {
+    runtimeCalls += 1;
+    throw new Error("the fixture has no live runtime session");
+  });
   t.after(async () => {
+    setRuntimeRequestHandlerForTests(null);
     invalidateSessionPathCache(id);
     await rm(dir, { recursive: true, force: true });
   });
@@ -46,6 +55,7 @@ test("a tool result image is served once and then cached for good", async (t) =>
   assert.equal(response.headers.get("Content-Type"), "image/png");
   assert.equal(response.headers.get("Cache-Control"), "private, max-age=31536000, immutable");
   assert.deepEqual(Buffer.from(await response.arrayBuffer()), Buffer.from(PNG, "base64"));
+  assert.equal(runtimeCalls, 1, "a disk fallback must not repeat the same runtime lookup");
 
   const missing = await GET(
     new Request(`http://localhost/api/sessions/${id}/entries/r1/tool-result-image?blockIndex=0`),
@@ -53,4 +63,5 @@ test("a tool result image is served once and then cached for good", async (t) =>
   );
   assert.equal(missing.status, 404);
   assert.equal(missing.headers.get("Cache-Control")?.includes("immutable") ?? false, false);
+  assert.equal(runtimeCalls, 2, "each request performs at most one live lookup");
 });
