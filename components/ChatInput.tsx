@@ -99,7 +99,7 @@ import { armComposerCaret, isTouchPointer, repaintComposerCaret } from "@/lib/co
 export type { AttachedImage } from "./ComposerAttachments";
 
 interface Props {
-  onSend: (message: string, images?: AttachedImage[]) => void;
+  onSend: (message: string, images?: AttachedImage[]) => void | boolean | Promise<void | boolean>;
   /**
    * Send Later: schedule this prompt into this conversation at an ISO moment, showing the
    * prompt in the chat now and sending it then. Absent means the box cannot schedule (a
@@ -1131,6 +1131,21 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
     submissionFoldPromiseRef.current = null;
     resolve?.();
   }, []);
+
+  // The prompt row enters only after the card has completed its fold. Await the actual
+  // Web Animations object rather than starting network/transcript work alongside its frames.
+  const playPromptEntrance = useCallback(async () => {
+    const editor = composerRef.current?.querySelector<HTMLElement>(".chat-composer-editor");
+    if (!editor) return;
+    editor.classList.remove("is-prompt-entering");
+    void editor.offsetWidth;
+    editor.classList.add("is-prompt-entering");
+    const animations = editor.getAnimations().filter((animation) => animation.playState !== "finished");
+    if (animations.length) {
+      await Promise.all(animations.map((animation) => animation.finished.catch(() => undefined)));
+    }
+    editor.classList.remove("is-prompt-entering");
+  }, []);
   // The phone's keyboard lifts the composer by shrinking the app, and WebKit paints
   // the caret where the field stood before the travel: this puts it back.
   useComposerCaret(textareaRef);
@@ -2143,41 +2158,29 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
         }
         clearInput(true);
         await waitForSubmissionFold();
-        // A draft-key switch or unmount can interrupt the fold. Do not let the old
-        // composer submit after its ownership has been retired.
+        // The prompt row's entrance is the final visual phase. Do not invoke the send
+        // callback (which starts the optimistic transcript and waiting state) until it ends.
+        if (generation !== submissionGenerationRef.current || draftKeyRef.current !== draftKey) return false;
+        await playPromptEntrance();
         if (generation !== submissionGenerationRef.current || draftKeyRef.current !== draftKey) return false;
       }
-      // Send Later is a durable async operation. Keep its draft visible and locked until the
-      // scheduler confirms success; clearing before this promise settles made the chat look
-      // like a fresh session while the session/task requests were still in flight.
-      // The prompt entrance begins only after the send callback has been invoked.
-      // The callback is now being invoked: the prompt has crossed the durable
-      // submission boundary, so it must no longer be recoverable as an unsent draft.
+      // Keep the durable snapshot while the send callback is running. Its Promise is the
+      // acknowledgement boundary: invoking it only starts the request; it does not prove
+      // that the server accepted the prompt.
+      let submissionResult: void | boolean | Promise<void | boolean> = undefined;
+      startTransition(() => {
+        submissionResult = submit(composeMessageWithAttachedFiles(resolved, files), images.length ? images : undefined);
+      });
+      const accepted = await (submissionResult as void | boolean | Promise<void | boolean>);
+      if (accepted === false) {
+        if (clearBeforeSubmit) pendingSubmissionDraftRef.current = null;
+        return false;
+      }
       if (clearBeforeSubmit && pendingSubmissionDraftRef.current) {
         pendingSubmissionDraftRef.current = null;
         if (draftKey) clearSentDraft(draftKey);
         if (draftKey) clearDeviceCopy(draftKey);
       }
-      let submissionResult: void | boolean | Promise<void | boolean> = undefined;
-      startTransition(() => {
-        submissionResult = submit(composeMessageWithAttachedFiles(resolved, files), images.length ? images : undefined);
-        if (clearBeforeSubmit) {
-          const editor = composerRef.current?.querySelector<HTMLElement>(".chat-composer-editor");
-          if (editor) {
-            editor.classList.remove("is-prompt-entering");
-            const clearEntrance = (animation: AnimationEvent) => {
-              if (animation.target !== editor || animation.animationName !== "composer-prompt-fade-up") return;
-              editor.classList.remove("is-prompt-entering");
-              editor.removeEventListener("animationend", clearEntrance);
-            };
-            editor.addEventListener("animationend", clearEntrance);
-            void editor.offsetWidth;
-            editor.classList.add("is-prompt-entering");
-          }
-        }
-      });
-      const accepted = await (submissionResult as void | boolean | Promise<void | boolean>);
-      if (accepted === false) return false;
       if (!clearBeforeSubmit && unchanged()) clearInput();
       return true;
     } finally {
@@ -2185,7 +2188,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
         submissionPendingRef.current = false;
       }
     }
-  }, [draftKey, clearInput, sessionMentionTargetsRef, waitForSubmissionFold]);
+  }, [draftKey, clearInput, sessionMentionTargetsRef, waitForSubmissionFold, playPromptEntrance]);
 
   // An empty dock card's Send is a `Continue` prompt: with nothing in the box the arrow picks
   // the conversation's last reply back up, so the reader never hunts for a filler message to type.
