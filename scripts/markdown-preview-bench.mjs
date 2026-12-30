@@ -15,6 +15,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { basename, dirname, resolve } from "node:path";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { build } from "esbuild";
 import { chromium } from "playwright";
 import { createJiti } from "jiti";
 
@@ -84,18 +85,26 @@ function BenchmarkPre({ children }) {
 
 const benchmarkMarkdownComponents = { code: BenchmarkCode, pre: BenchmarkPre };
 
-async function measureBrowserLayout(browser, html, themeCss) {
+async function measureBrowserLayout(browser, source, themeCss, clientBundle) {
   const page = await browser.newPage({ viewport: { width: 1180, height: 820 } });
   try {
-    const browserReadyStart = performance.now();
+    const shellStart = performance.now();
     await page.setContent("<!doctype html><html><head><style>"
       + "html,body{margin:0;height:100%;font:14px/1.55 system-ui,sans-serif}.preview-scroll{height:820px;overflow:auto}"
       + ".markdown-body{padding:24px 32px}pre{overflow:auto}table{border-collapse:collapse;width:100%}"
       + "td,th{padding:4px 8px;border:1px solid #ccc}" + themeCss
-      + "</style></head><body><div class=\"preview-scroll\">" + html + "</div></body></html>", { waitUntil: "load" });
-    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-    const browserReadyMs = performance.now() - browserReadyStart;
-    return await page.evaluate(async (browserReadyMs) => {
+      + "</style></head><body><div class=\"preview-scroll\"><div id=\"markdown-root\"></div></div></body></html>", { waitUntil: "load" });
+    const browserShellReadyMs = performance.now() - shellStart;
+    const bundleStart = performance.now();
+    await page.addScriptTag({ content: clientBundle });
+    const browserBundleInitMs = performance.now() - bundleStart;
+    const clientRenderReadyMs = await page.evaluate(async (markdownSource) => {
+      const start = performance.now();
+      window.renderMarkdownPreview(markdownSource);
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      return performance.now() - start;
+    }, source);
+    return await page.evaluate(async ({ browserShellReadyMs, browserBundleInitMs, clientRenderReadyMs }) => {
       const scroller = document.querySelector(".preview-scroll");
       const root = document.querySelector(".markdown-file-preview");
       const samples = [];
@@ -127,7 +136,9 @@ async function measureBrowserLayout(browser, html, themeCss) {
       }
       const layoutTimes = samples.map((sample) => sample.layoutMs).sort((a, b) => a - b);
       return {
-        browserReadyMs: Number(browserReadyMs.toFixed(2)),
+        browserShellReadyMs: Number(browserShellReadyMs.toFixed(2)),
+        browserBundleInitMs: Number(browserBundleInitMs.toFixed(2)),
+        clientRenderReadyMs: Number(clientRenderReadyMs.toFixed(2)),
         samples,
         maxLayoutMs: Math.max(...samples.map((sample) => sample.layoutMs)),
         medianLayoutMs: layoutTimes[1],
@@ -135,13 +146,49 @@ async function measureBrowserLayout(browser, html, themeCss) {
         scrollHeightDeltaRatio: Number(scrollHeightDeltaRatio.toFixed(4)),
         domElements: document.querySelectorAll("*").length,
       };
-    }, browserReadyMs);
+    }, { browserShellReadyMs, browserBundleInitMs, clientRenderReadyMs });
   } finally {
     await page.close();
   }
 }
 
 const themeCss = await readFile(new URL("../app/native-theme.css", import.meta.url), "utf8");
+const browserBundleResult = await build({
+  bundle: true,
+  write: false,
+  platform: "browser",
+  format: "iife",
+  target: "es2020",
+  alias: { "@": resolve(process.cwd()) },
+  stdin: {
+    sourcefile: "markdown-preview-bench.client.jsx",
+    resolveDir: process.cwd(),
+    loader: "jsx",
+    contents: `
+      import React from "react";
+      import { createRoot } from "react-dom/client";
+      import { flushSync } from "react-dom";
+      import ReactMarkdown from "react-markdown";
+      import { markdownPreviewRemarkPlugins, markdownPreviewRehypePlugins } from "./lib/markdown.ts";
+      const root = createRoot(document.getElementById("markdown-root"));
+      const components = {
+        code: ${BenchmarkCode.toString()},
+        pre: ${BenchmarkPre.toString()},
+      };
+      window.renderMarkdownPreview = (source) => flushSync(() => root.render(
+        React.createElement("div", { className: "markdown-body markdown-file-preview" },
+          React.createElement(ReactMarkdown, {
+            remarkPlugins: markdownPreviewRemarkPlugins,
+            rehypePlugins: markdownPreviewRehypePlugins,
+            components,
+          }, source),
+        ),
+      ));
+    `,
+  },
+  logLevel: "silent",
+});
+const browserBundle = browserBundleResult.outputFiles[0].text;
 const inputs = inputFiles.length
   ? await Promise.all(inputFiles.map(async (filePath) => ({ label: basename(filePath), source: await readFile(resolve(filePath), "utf8") })))
   : blockCounts.map((blocks) => ({ label: "synthetic-" + blocks + "-blocks", blocks, source: fixture(blocks) }));
@@ -170,7 +217,7 @@ try {
     const renderEnd = performance.now();
     const parseMs = parseCompletedAt === null ? null : parseCompletedAt - renderStart;
     const pipelineMs = parseCompletedAt === null ? null : renderEnd - parseCompletedAt;
-    const browserLayout = await measureBrowserLayout(browser, html, themeCss);
+    const browserLayout = await measureBrowserLayout(browser, source, themeCss, browserBundle);
     const result = {
       file: input.label,
       blocks: input.blocks ?? null,
