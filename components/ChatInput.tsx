@@ -1118,6 +1118,10 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
     : {};
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  // Submission has one visible animation owner: the outer composer card.
+  const submissionFoldRef = useRef(false);
+  const submissionFoldGenerationRef = useRef(0);
+  const skipNextExpandedTextareaEffectRef = useRef(false);
   // The phone's keyboard lifts the composer by shrinking the app, and WebKit paints
   // the caret where the field stood before the travel: this puts it back.
   useComposerCaret(textareaRef);
@@ -1142,6 +1146,12 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
   useEffect(() => {
     const ta = textareaRef.current;
     if (!ta) return;
+    // clearInput has already sized the empty textarea in the layout phase. Do not
+    // start a competing textarea-height transition for the same submission fold.
+    if (skipNextExpandedTextareaEffectRef.current) {
+      skipNextExpandedTextareaEffectRef.current = false;
+      return;
+    }
     if (expanded) {
       ta.style.height = "auto";
       return;
@@ -1779,7 +1789,14 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
     // words keep the editor the reader wrote them in. The line count moves in the same batch:
     // the card leaves the expanded shape and the stacked shape at once, one fold, not a fold
     // into the stacked card followed by a second fold.
-    if (expanded) changeExpanded(false);
+    if (expanded || textLines > 1) {
+      submissionFoldRef.current = true;
+      submissionFoldGenerationRef.current += 1;
+    }
+    if (expanded) {
+      skipNextExpandedTextareaEffectRef.current = true;
+      changeExpanded(false);
+    }
     setTextLines(1);
     valueRef.current = "";
     setValue("");
@@ -1797,8 +1814,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
     if (draftKeyRef.current && draftKeyRef.current !== draftKey) clearDeviceCopy(draftKeyRef.current);
     clearImages();
     clearAttachedFiles();
-    growComposerTextarea(textareaRef.current);
-  }, [clearAttachedFiles, clearImages, draftKey, expanded, changeExpanded, setHashQuery]);
+  }, [clearAttachedFiles, clearImages, draftKey, expanded, textLines, changeExpanded, setHashQuery]);
 
   useEffect(() => {
     if (!draftKey || draftKeyRef.current !== draftKey) return;
