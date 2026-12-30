@@ -71,7 +71,7 @@ jobs:
         run: npx tsc --noEmit
       - name: Benchmark representative large Markdown documents
         run: |
-          npm run bench:markdown-preview -- \
+          NODE_ENV=production npm run bench:markdown-preview -- \
             --files=docs/agents/fork-ui.md,docs/agents/sessions.md,AGENTS.md \
             --json=test-results/markdown-preview-benchmark.json
       - uses: actions/upload-artifact@v7
