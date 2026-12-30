@@ -25,7 +25,9 @@ test("leaving a session shortens its countdown to the release grace, and a retur
   const previousTimeout = process.env.PI_WEB_IDLE_TIMEOUT_MS;
   process.env.PI_CODING_AGENT_DIR = dir;
   delete process.env.PI_WEB_IDLE_TIMEOUT_MS;
+  let runtime;
   t.after(async () => {
+    await runtime?.stop();
     if (previousDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
     else process.env.PI_CODING_AGENT_DIR = previousDir;
     if (previousTimeout === undefined) delete process.env.PI_WEB_IDLE_TIMEOUT_MS;
@@ -36,7 +38,7 @@ test("leaving a session shortens its countdown to the release grace, and a retur
   await mkdir(cwd);
   await writeFile(join(dir, "settings.json"), "{}");
 
-  await withRuntimeHost(t, { agentDir: dir });
+  runtime = await withRuntimeHost(t, { agentDir: dir });
   const { startRpcSession } = await jiti.import("../../../lib/runtime-client.ts");
   const { getRpcSession, SESSION_IDLE_TIMEOUT_MS, resolveReleaseGraceMs } = await jiti.import("../../../lib/rpc-manager.ts");
   const { POST } = await jiti.import("./[id]/release/route.ts");
@@ -45,7 +47,7 @@ test("leaving a session shortens its countdown to the release grace, and a retur
   const id = started.realSessionId;
   const session = getRpcSession(id);
   assert.ok(session, "the host started a wrapper for the session");
-  t.after(async () => { await session.shutdown().catch(() => undefined); });
+  // The runtime host harness owns session teardown.
 
   let now = Date.now();
   t.mock.method(Date, "now", () => now);
@@ -109,7 +111,9 @@ test("a release with an event stream attached is not a release: another page is 
   const dir = await mkdtemp(join(tmpdir(), "pi-web-agent-release-watched-"));
   const previousDir = process.env.PI_CODING_AGENT_DIR;
   process.env.PI_CODING_AGENT_DIR = dir;
+  let runtime;
   t.after(async () => {
+    await runtime?.stop();
     if (previousDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
     else process.env.PI_CODING_AGENT_DIR = previousDir;
     await rm(dir, { recursive: true, force: true });
@@ -131,7 +135,7 @@ test("a release with an event stream attached is not a release: another page is 
   const id = started.realSessionId;
   const session = getRpcSession(id);
   assert.ok(session, "the host started a wrapper for the session");
-  t.after(async () => { await session.shutdown().catch(() => undefined); });
+  // The runtime host harness owns session teardown.
   // A page watching is a counted browser stream, which is what the client's
   // stream count reads: the subscribe round trip alone does not count.
   const watching = await openRuntimeEventStream(id);
@@ -145,7 +149,6 @@ test("a release with an event stream attached is not a release: another page is 
   assert.deepEqual(await response.json(), { success: true, released: false, running: false });
   const idle = session.getDebugSnapshot().idle;
   assert.equal(idle.nextCheckAt, now + SESSION_IDLE_TIMEOUT_MS, "the watching page keeps the session warm");
-  // Release before teardown: withRuntimeHost's stop() clears the request
-  // handler first, and a stream released after that never settles.
+  // Release the test stream before the host begins shutting down.
   releaseStream();
 });
