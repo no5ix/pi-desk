@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { build } from "esbuild";
 import { mkdir, readFile } from "node:fs/promises";
 import { createServer } from "node:http";
-import { chromium } from "playwright";
+import { chromium, devices, webkit } from "playwright";
 
 /**
  * The Markdown preview is patched, not rebuilt.
@@ -83,10 +83,15 @@ const server = createServer(async (req, res) => {
 await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 const base = `http://127.0.0.1:${server.address().port}/?file=notes.md&mode=preview&theme=dark`;
 
-const browser = await chromium.launch({ headless: true });
+const mobileWebKit = process.env.PLAYWRIGHT_BROWSER === "webkit" && process.env.PLAYWRIGHT_DEVICE === "iphone";
+const browserType = process.env.PLAYWRIGHT_BROWSER === "webkit" ? webkit : chromium;
+const browser = await browserType.launch({ headless: true });
 const failures = [];
 const note = (text) => failures.push(text);
-const page = await browser.newPage({ viewport: { width: 1100, height: 900 } });
+const context = mobileWebKit
+  ? await browser.newContext(devices["iPhone 13"])
+  : await browser.newContext({ viewport: { width: 1100, height: 900 } });
+const page = await context.newPage();
 page.on("pageerror", (error) => {
   const message = error?.stack ?? error?.message ?? String(error);
   if (message === "Event" || /Failed to load (online|font)/.test(message)) return;
@@ -135,12 +140,17 @@ const tagged = await page.evaluate(() => {
 });
 assert.ok(tagged, "the preview has an image, a heading and a scrollable document");
 
-// A state change in the panel that renders the document: the outline's own
-// toggle. It re-renders the file panel; it must not replace the document.
-await page.locator(".file-viewer-toc-toggle").click();
-await page.waitForTimeout(250);
-await page.locator(".file-viewer-toc-toggle").click();
-await page.waitForTimeout(250);
+// The outline column is a desktop affordance. Keep the node-identity
+// regression on both engines, and exercise the outline geometry where the
+// two-column layout is actually available.
+if (!mobileWebKit) {
+  // A state change in the panel that renders the document: the outline's own
+  // toggle. It re-renders the file panel; it must not replace the document.
+  await page.locator(".file-viewer-toc-toggle").click();
+  await page.waitForTimeout(250);
+  await page.locator(".file-viewer-toc-toggle").click();
+  await page.waitForTimeout(250);
+}
 
 const after = await page.evaluate(() => {
   const image = document.querySelector(".markdown-file-preview img");
@@ -166,18 +176,20 @@ assert.ok(Math.abs(after.scrollTop - tagged.scrollTop) <= 1,
 // overlap, and the document kept the width the panel gave it before the outline
 // opened. This is the shape the reader asked for — an outline that covers the
 // Markdown, or squeezes it, is a bad way to read one.
-const geometry = await page.evaluate(() => {
-  const toc = document.querySelector(".file-toc");
-  const content = document.querySelector(".file-viewer-content");
-  if (!toc || !content) return null;
-  const a = toc.getBoundingClientRect();
-  const b = content.getBoundingClientRect();
-  return { toc: { x: a.x, right: a.right, w: a.width }, content: { x: b.x, right: b.right, w: b.width } };
-});
-if (geometry) {
-  assert.ok(geometry.content.right <= geometry.toc.x + 0.5,
-    `the outline sits beside the document, not over it (${JSON.stringify(geometry)})`);
-  assert.ok(geometry.toc.w >= 200, `the outline has a column's width (${geometry.toc.w})`);
+if (!mobileWebKit) {
+  const geometry = await page.evaluate(() => {
+    const toc = document.querySelector(".file-toc");
+    const content = document.querySelector(".file-viewer-content");
+    if (!toc || !content) return null;
+    const a = toc.getBoundingClientRect();
+    const b = content.getBoundingClientRect();
+    return { toc: { x: a.x, right: a.right, w: a.width }, content: { x: b.x, right: b.right, w: b.width } };
+  });
+  if (geometry) {
+    assert.ok(geometry.content.right <= geometry.toc.x + 0.5,
+      `the outline sits beside the document, not over it (${JSON.stringify(geometry)})`);
+    assert.ok(geometry.toc.w >= 200, `the outline has a column's width (${geometry.toc.w})`);
+  }
 }
 
 // Closing the panel must suspend the preview subtree without unmounting the
@@ -208,5 +220,6 @@ assert.match(viewer, /const markdownPreviewScope = useMemo/, "the values the ren
 
 console.log("Markdown preview: the document is patched across a panel re-render — the image node, its bytes and the reader's scroll all held their place.");
 assert.deepEqual(failures, [], "the preview page reported no errors");
+await context.close();
 await browser.close();
 server.close();
