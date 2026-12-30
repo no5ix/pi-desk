@@ -6865,6 +6865,7 @@ function extensionLanguage(filePath: string, current: string | null | undefined)
                     projectRows={filesProjectMenuRows}
                     panelCwd={panelCwd}
                     onPickFolder={(root) => void handleSelectKnownProject(root)}
+                    gitCwd={gitFolder}
                   />
                 )}
                 <button

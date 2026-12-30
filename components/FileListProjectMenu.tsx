@@ -48,13 +48,15 @@ interface Props {
   panelCwd: string | null;
   /** A picked project, worktree, or recent folder becomes the file list's folder. */
   onPickFolder: (root: string) => void;
+  /** The checkout the Git view reads (its own gated folder); null when it has none. */
+  gitCwd: string | null;
 }
 
 const ICON = { width: 16, height: 16, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.75, strokeLinecap: "round", strokeLinejoin: "round" } as const;
 
 export function FileListProjectMenu({
   menuRef, pos, width, maxHeight, closing, open, onClose, onOpenFolder,
-  projectRows, panelCwd, onPickFolder,
+  projectRows, panelCwd, onPickFolder, gitCwd,
 }: Props) {
   const { t } = useI18n();
   const [portalReady, setPortalReady] = useState(false);
@@ -155,6 +157,18 @@ export function FileListProjectMenu({
                 <span className="composer-plus-row-icon" aria-hidden="true"><ProjectFolderIcon size={16} /></span>
                 <span className="git-repo-row-name">{t("files.projectsMenu")}</span>{chevron}
               </button>
+              {/* One press makes the file list show the checkout the Git view reads.
+                  The panel's two folders stay separate: this is the file list's way of
+                  following the Git view, never the other way around. */}
+              {gitCwd ? (
+                <button type="button" role="menuitemradio" aria-checked={gitCwd === panelCwd}
+                  className={`git-repo-row git-repo-project-row${gitCwd === panelCwd ? " is-selected" : ""}`}
+                  title={gitCwd} onClick={() => pick(gitCwd)}>
+                  <span className="composer-plus-row-icon" aria-hidden="true"><WorktreeIcon size={16} /></span>
+                  <span className="git-repo-row-name">{t("files.gitViewWorktreeFolder")}</span>
+                  <span className="git-repo-row-parent">{gitCwd}</span>
+                </button>
+              ) : null}
 
             </>
           ) : (
