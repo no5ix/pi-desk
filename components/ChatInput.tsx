@@ -902,13 +902,22 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
   // Expansion is deliberately local: changing the tall-editor shape must not ask the
   // conversation owner to re-render its transcript. The callback below is notification
   // only (the dock uses it to persist the device preference).
+  const composerRef = useRef<HTMLDivElement | null>(null);
+  const pendingShapeStartHeightRef = useRef<number | null>(null);
+  const captureShapeStartHeight = useCallback(() => {
+    const card = composerRef.current;
+    if (!card) return;
+    const height = card.getBoundingClientRect().height;
+    if (height > 0) pendingShapeStartHeightRef.current = height;
+  }, []);
   const [expandedState, setExpandedState] = useState(initialExpanded);
   const canExpand = canExpandProp ?? Boolean(onExpandedChange);
   const expanded = canExpand && expandedState;
   const changeExpanded = useCallback((next: boolean) => {
+    if (next !== expanded) captureShapeStartHeight();
     setExpandedState(next);
     onExpandedChange?.(next);
-  }, [onExpandedChange]);
+  }, [captureShapeStartHeight, expanded, onExpandedChange]);
   useEffect(() => {
     if (!canExpand && expandedState) setExpandedState(false);
   }, [canExpand, expandedState]);
@@ -1011,7 +1020,6 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
   // the side chat and Send; the model, the reasoning, the tools, the session automation and
   // the file picker are rows of the `+`'s menu, where each one is a full-width target.
   const coarsePointer = useCoarsePointer();
-  const composerRef = useRef<HTMLDivElement | null>(null);
   const [composerTier, setComposerTier] = useState<ComposerTier>(() => (isMobile ? "narrow" : "normal"));
 
   useEffect(() => {
@@ -1221,9 +1229,9 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
       if (!entry) return;
       // Width invalidates the one-row line-count measurement; border-box height retains the
       // previous painted frame for the next shape transition without forcing a layout read.
-      const borderBox = entry.borderBoxSize?.[0];
-      const height = borderBox?.blockSize ?? (entry.contentRect.height + cardHeightChromeRef.current);
-      if (height > 0) cardHeightRef.current = height;
+      // This observer is for width invalidation only. Height changes during a fold are
+      // frequent animation frames; their starting geometry is captured synchronously before
+      // the state change, not sampled asynchronously from ResizeObserver.
       const width = entry.contentRect.width;
       if (width !== cardWidthRef.current) {
         cardWidthRef.current = width;
@@ -1242,7 +1250,9 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
     if (!card) return;
     // Use the last painted border-box height, including an in-flight frame. Reading the DOM
     // here would see the already-committed destination and make an ordinary shape change jump.
-    const from = cardHeightRef.current || card.getBoundingClientRect().height;
+    const capturedStart = pendingShapeStartHeightRef.current;
+    pendingShapeStartHeightRef.current = null;
+    const from = capturedStart ?? cardHeightRef.current ?? card.getBoundingClientRect().height;
     const submissionFold = submissionFoldRef.current;
     const submissionFoldGeneration = submissionFoldGenerationRef.current;
     // During submission, disable descendant transitions before applying the final textarea
@@ -1277,13 +1287,17 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
     }
     const settle = (event: TransitionEvent) => {
       if (event.target !== card || event.propertyName !== "height") return;
+      const completed = event.type === "transitionend";
       card.removeEventListener("transitionend", settle);
       card.removeEventListener("transitioncancel", settle);
+      const settledHeight = completed ? to : card.getBoundingClientRect().height;
       card.style.height = "";
       card.style.overflow = "";
-      cardHeightRef.current = to;
+      cardHeightRef.current = settledHeight;
       delete card.dataset.folding;
-      if (submissionFold) {
+      // A cancelled transition is not a completed fold. In particular, it must never
+      // trigger the prompt entrance while the card is still moving or being superseded.
+      if (submissionFold && completed) {
         const editor = card.querySelector<HTMLElement>(".chat-composer-editor");
         if (editor) {
           editor.classList.remove("is-prompt-entering");
@@ -1347,6 +1361,11 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
       return;
     }
     const shape = cardShapeRef.current;
+    const commitLineCount = (lines: number) => {
+      const nextStacked = !compact && (shape.expanded || lines > 1);
+      if (nextStacked !== shape.stacked) captureShapeStartHeight();
+      setTextLines((current) => (current === lines ? current : lines));
+    };
     if (!shape.stacked && !shape.expanded) {
       // The one-row shape: this box IS the width the prompt is typed at. Record it, and count
       // at it (nothing is pinned, so the flex layout the reader is looking at is what answers).
@@ -1355,12 +1374,12 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
     } else if (rowWidthStaleRef.current) {
       rowWidthStaleRef.current = false;
       const stale = measureComposerTextLines(ta);
-      setTextLines((current) => (current === stale ? current : stale));
+      commitLineCount(stale);
       return;
     }
     const lines = measureComposerTextLines(ta, { width: textRowWidthRef.current });
-    setTextLines((current) => (current === lines ? current : lines));
-  }, []);
+    commitLineCount(lines);
+  }, [compact, captureShapeStartHeight]);
   // The count is taken in the layout phase, in the commit that carries the new prompt: a
   // passive effect runs after the paint, so a paste showed the wrapped text clipped in the
   // one-row card for a frame and folded on the next — the composer jumped once. Measured
@@ -1832,6 +1851,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
     // shape committed by the latest layout effect instead of the callback's captured render.
     const currentShape = cardShapeRef.current;
     if (currentShape.stacked) {
+      captureShapeStartHeight();
       submissionFoldRef.current = true;
       submissionFoldGenerationRef.current += 1;
     }
@@ -1856,7 +1876,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
     if (draftKeyRef.current && draftKeyRef.current !== draftKey) clearDeviceCopy(draftKeyRef.current);
     clearImages();
     clearAttachedFiles();
-  }, [clearAttachedFiles, clearImages, draftKey, changeExpanded, setHashQuery]);
+  }, [clearAttachedFiles, clearImages, draftKey, changeExpanded, setHashQuery, captureShapeStartHeight]);
 
   useEffect(() => {
     if (!draftKey || draftKeyRef.current !== draftKey) return;
