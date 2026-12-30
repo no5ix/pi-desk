@@ -477,3 +477,21 @@ test("an expanded send transitions directly to the empty one-line composer", () 
   assert.doesNotMatch(body.slice(0, resolve), /changeExpanded\(false\)|setTextLines\(1\)/,
     "submission must not fold the still-populated draft in a separate visual step");
 });
+
+
+test("submission uses one outer-card fold without a competing textarea resize", () => {
+  const start = chatInput.indexOf("const clearInput = useCallback");
+  const end = chatInput.indexOf("  }, [clearAttachedFiles, clearImages, draftKey, expanded, textLines", start);
+  assert.ok(start >= 0 && end > start, "the shared clear operation is present");
+  const clear = chatInput.slice(start, end);
+  assert.ok(clear.includes("submissionFoldRef.current = true;"), "a tall or stacked submission marks one coordinated fold");
+  assert.ok(!clear.includes("growComposerTextarea(textareaRef.current)"), "clearInput does not measure the old textarea contents before the empty value commits");
+  assert.ok(chatInput.includes("if (skipNextExpandedTextareaEffectRef.current)"), "the passive expanded-state resize is skipped for submission");
+
+  const layoutStart = chatInput.indexOf("const submissionFold = submissionFoldRef.current;");
+  const layoutEnd = chatInput.indexOf("  }, [stacked, expanded]);", layoutStart);
+  assert.ok(layoutStart >= 0 && layoutEnd > layoutStart, "the card layout effect coordinates the submission fold");
+  const layout = chatInput.slice(layoutStart, layoutEnd);
+  assert.ok(layout.indexOf("card.classList.add(\\"is-measuring\\")") < layout.indexOf("growComposerTextarea(ta, { animate: false })"), "the textarea is set to its final height with child transitions disabled");
+  assert.ok(layout.includes("card.addEventListener(\\"transitioncancel\\", settle)"), "an interrupted fold also releases its transaction state");
+});
