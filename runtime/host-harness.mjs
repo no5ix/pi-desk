@@ -62,13 +62,14 @@ export async function startRuntimeHost(options = {}) {
     async stop() {
       if (stopped) return;
       stopped = true;
-      setRuntimeRequestHandlerForTests(null);
       // Tear down the host itself, not just its sessions. enforceIdleCap released wrappers
       // but left the sampler and process-wide watcher subscriptions installed, so a second
-      // host in the same test worker inherited callbacks from the first one.
+      // host in the same test worker inherited callbacks from the first one. Keep the test
+      // RPC seam installed through extension shutdown so cleanup cannot attach to a real runtime.
       try {
         await host.shutdown("test");
       } finally {
+        setRuntimeRequestHandlerForTests(null);
         if (ownsAgentDir) rmSync(agentDir, { recursive: true, force: true });
       }
     },
