@@ -5,6 +5,7 @@ import test from "node:test";
 const panel = await readFile(new URL("./GitPanel.tsx", import.meta.url), "utf8");
 const shell = await readFile(new URL("./AppShell.tsx", import.meta.url), "utf8");
 const icons = await readFile(new URL("./GitIcons.tsx", import.meta.url), "utf8");
+const projectMenu = await readFile(new URL("./FileListProjectMenu.tsx", import.meta.url), "utf8");
 const css = await readFile(new URL("../app/native-theme.css", import.meta.url), "utf8");
 const i18n = await readFile(new URL("../lib/i18n/locale-plugins.ts", import.meta.url), "utf8");
 
@@ -73,4 +74,17 @@ test("the glyph is the app's own and the label is in every locale", () => {
   assert.ok(icons.includes("export function FileListIcon"), "the file-list glyph lives with the shared git icons");
   const hits = i18n.split('"git.fileListWorktree"').length - 1;
   assert.equal(hits, 3, "en, zh-CN and zh-TW all name the row");
+});
+
+/**
+ * The file list's Open Project/Folder menu shares the width contract:
+ * its worktrees page carries the same page tag, so the same rule sizes the
+ * menu to the longest row name plus its whole branch name.
+ */
+test("the file list menu's worktrees page carries the branch-fit page tag", () => {
+  assert.ok(projectMenu.includes('native-popover app-menu git-repo-menu file-list-project-menu${page === "worktrees" ? " git-repo-menu-worktrees" : ""}'),
+    "the Open Project/Folder submenu is tagged on the worktrees page, so the lifted 45% cap applies there too");
+  assert.match(projectMenu, /page === "worktrees"/, "the menu has a worktrees page at all");
+  assert.match(projectMenu, /<span className="git-repo-row-branch">\{repo\.branch \?\? t\("git\.detached"\)\}<\/span>/,
+    "its rows carry branch names, which is what must show whole");
 });

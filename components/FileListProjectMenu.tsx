@@ -138,7 +138,7 @@ export function FileListProjectMenu({
 
   return !portalReady || typeof document === "undefined" ? null : createPortal(
       <div ref={(node) => { panelRef.current = node; menuRef.current = node; }}
-        className={`native-popover app-menu git-repo-menu file-list-project-menu${popClass(closing)}`}
+        className={`native-popover app-menu git-repo-menu file-list-project-menu${page === "worktrees" ? " git-repo-menu-worktrees" : ""}${popClass(closing)}`}
         role="menu"
         aria-label={page === "root" ? t("files.openProjectFolderTitle") : page === "recent" ? t("files.recentExternalFolders") : page === "projects" ? t("files.projectsMenu") : projectName}
         style={{ position: "fixed", top: menuAt.top, left: menuAt.left, minWidth: page === "root" ? width : undefined, maxHeight }}>
