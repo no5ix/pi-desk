@@ -75,6 +75,7 @@ function LoginForm() {
               onChange={(event) => setPassword(event.target.value)}
               placeholder={t("auth.password")}
               autoComplete="current-password"
+              suppressHydrationWarning
               autoFocus
               required
               disabled={busy}
