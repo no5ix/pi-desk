@@ -2523,6 +2523,11 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     ensuringNewSessionRef.current = promise;
     try {
       return await promise;
+    } catch (error) {
+      // A Stop queued before the id existed is only meaningful for this mint attempt.
+      // If creation fails, do not carry that stale Stop into a later retry.
+      pendingStopBeforeIdRef.current = false;
+      throw error;
     } finally {
       ensuringNewSessionRef.current = null;
     }
