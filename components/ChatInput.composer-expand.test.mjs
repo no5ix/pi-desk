@@ -487,7 +487,7 @@ test("submission uses one outer-card fold without a competing textarea resize", 
   assert.ok(clear.includes("submissionFoldRef.current = true;"), "a tall or stacked submission marks one coordinated fold");
   assert.ok(!clear.includes("growComposerTextarea(textareaRef.current)"), "clearInput does not measure the old textarea contents before the empty value commits");
   assert.ok(chatInput.includes("if (skipNextExpandedTextareaEffectRef.current)"), "the passive expanded-state resize is skipped for submission");
-  assert.ok(chatInput.includes("const shouldPaintClearedComposer = clearBeforeSubmit && unchanged() && stacked;"), "stacked and expanded submissions both yield a paint before transcript work");
+  assert.ok(chatInput.includes("const shouldPaintClearedComposer = clearBeforeSubmit && unchanged() && cardShapeRef.current.stacked;"), "stacked and expanded submissions both yield a paint before transcript work");
 
   const layoutStart = chatInput.indexOf("const submissionFold = submissionFoldRef.current;");
   const layoutEnd = chatInput.indexOf("  }, [stacked, expanded]);", layoutStart);
