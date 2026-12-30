@@ -2283,8 +2283,40 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
       const accepted = await (submissionResult as void | boolean | Promise<void | boolean>);
       if (accepted === false) {
         if (clearBeforeSubmit) {
+          const refusedDraft = pendingSubmissionDraftRef.current;
           pendingSubmissionDraftRef.current = null;
           pendingSubmissionInFlightRef.current = false;
+          if (refusedDraft && draftKeyRef.current === draftKey) {
+            // The editor was cleared for the fold, but the server refused the prompt.
+            // Return the exact snapshot to the visible composer and persist it as an
+            // ordinary retryable draft (without the pending fingerprint, which would
+            // otherwise make reload reconciliation mistake this refusal for acceptance).
+            const retryDraft: ChatDraft = {
+              value: refusedDraft.value,
+              images: refusedDraft.images,
+              files: refusedDraft.files ?? [],
+              ...(refusedDraft.sendLaterAt !== undefined ? { sendLaterAt: refusedDraft.sendLaterAt } : {}),
+            };
+            const retryImages = draftImagesToAttachedImages(retryDraft.images);
+            valueRef.current = retryDraft.value;
+            attachedImagesRef.current = retryImages;
+            attachedFilesRef.current = retryDraft.files ?? [];
+            setValue(retryDraft.value);
+            setAttachedImages(retryImages);
+            setAttachedFiles(attachedFilesRef.current);
+            if (retryDraft.sendLaterAt !== undefined) armSendLaterAt(retryDraft.sendLaterAt);
+            if (draftKey) {
+              setDraft(draftKey, retryDraft);
+              flushDraftImmediately(draftKey);
+            }
+            requestAnimationFrame(() => {
+              const textarea = textareaRef.current;
+              if (!textarea) return;
+              textarea.focus();
+              textarea.setSelectionRange(textarea.value.length, textarea.value.length);
+              growComposerTextarea(textarea);
+            });
+          }
         }
         return false;
       }
