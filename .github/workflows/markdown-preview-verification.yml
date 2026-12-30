@@ -7,6 +7,7 @@ on:
     paths:
       - ".github/workflows/markdown-preview-verification.yml"
       - "components/FileViewer.tsx"
+      - "components/ChatInput.tsx"
       - "components/FileViewer.test.mjs"
       - "components/AppShell.tsx"
       - "components/AppShell.file-viewer-state.test.mjs"
