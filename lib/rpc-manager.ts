@@ -2043,6 +2043,9 @@ export class AgentSessionWrapper {
       try {
         this.checkAutomaticIdleCompaction();
       } catch (error) {
+        this.reportAutoCompactionDiagnostic("failed", "monitor_error", {
+          error: error instanceof Error ? error.message : String(error),
+        });
         console.warn(`[pi-web] automatic compaction monitor failed for ${this.sessionId}:`, error instanceof Error ? error.message : error);
       }
     }, 1_500);
@@ -2054,21 +2057,23 @@ export class AgentSessionWrapper {
     reason: string,
     details: Record<string, unknown> = {},
   ): void {
-    if (!this.isAlive()) return;
+    const alive = this.isAlive();
     // Emit only transitions, not one identical diagnostic every 1.5 seconds.
     const foregroundIds = Array.isArray(details.foregroundTaskIds) ? details.foregroundTaskIds.join(",") : "";
     const backgroundIds = Array.isArray(details.backgroundTaskIds) ? details.backgroundTaskIds.join(",") : "";
     const key = `${stage}:${reason}:${foregroundIds}:${backgroundIds}`;
     if (key === this.lastAutoCompactionDiagnosticKey) return;
     this.lastAutoCompactionDiagnosticKey = key;
-    this.emit({
-      type: "auto_compaction_diagnostic",
-      stage,
-      reason,
-      sessionId: this.sessionId,
-      timestamp: Date.now(),
-      ...details,
-    } as unknown as AgentEvent);
+    if (alive) {
+      this.emit({
+        type: "auto_compaction_diagnostic",
+        stage,
+        reason,
+        sessionId: this.sessionId,
+        timestamp: Date.now(),
+        ...details,
+      } as unknown as AgentEvent);
+    }
     console.info(`[pi-web] automatic compaction ${stage}: ${reason}`, {
       sessionId: this.sessionId,
       ...details,
@@ -2422,7 +2427,11 @@ export class AgentSessionWrapper {
       }
       this.syncAutomaticIdleCompactionMonitor();
       this.checkAutomaticIdleCompaction();
-    } catch { /* The background-task host can be unavailable during extension startup or shutdown. */ }
+    } catch (error) {
+      this.reportAutoCompactionDiagnostic("failed", "background_registry_refresh_failed", {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
   }
   /**
    * Announce the run that has just settled, once per `agent_start`.
