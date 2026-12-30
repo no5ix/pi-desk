@@ -82,6 +82,11 @@ const resolveReferences = submitFlow.indexOf("const resolved = await resolveSess
 assert.ok(foldBeforeResolve >= 0, "accepted Send/queue submissions fold the expanded composer");
 assert.ok(resolveReferences > foldBeforeResolve,
   "the composer begins folding before asynchronous reference resolution");
+assert.ok(submitFlow.includes("submissionFoldRef.current = true;")
+  && submitFlow.includes("setTextLines(1);"),
+  "the expanded editor and its stacked line-count state fold in the same submission update");
+assert.ok(chatInput.includes("if (submissionFoldRef.current) {\n      setTextLines((current) => current === 1 ? current : 1);"),
+  "line measurement cannot immediately re-expand the composer while submission is resolving");
 
 for (const needle of [
   'className={`chat-composer',
