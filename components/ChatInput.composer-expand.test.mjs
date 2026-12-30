@@ -472,6 +472,29 @@ test("a send from the tall editor folds it in the batch that clears the box (no 
   assert.match(body, /draftKey, changeExpanded, setHashQuery/, "the callback reads the latest shape from its ref instead of capturing render state");
 });
 
+test("a submission remains a durable draft until the send callback starts", () => {
+  const clearStart = chatInput.indexOf("const clearInput = useCallback((preservePendingSubmission = false)");
+  const clearEnd = chatInput.indexOf("  }, [clearAttachedFiles", clearStart);
+  assert.ok(clearStart >= 0 && clearEnd > clearStart, "clearInput supports a pending-send preservation mode");
+  const clear = chatInput.slice(clearStart, clearEnd);
+  assert.match(clear, /if \(!preservePendingSubmission && draftKey\) clearSentDraft\(draftKey\);/,
+    "the visual clear does not retire the durable draft during the fold");
+  assert.match(clear, /if \(!preservePendingSubmission && draftKey\) clearDeviceCopy\(draftKey\);/,
+    "the device copy also remains recoverable until submission starts");
+
+  const submitStart = chatInput.indexOf("const submitResolvedMessage = useCallback");
+  const submitEnd = chatInput.indexOf("  }, [draftKey, clearInput, sessionMentionTargetsRef, waitForSubmissionFold]);", submitStart);
+  const submit = chatInput.slice(submitStart, submitEnd);
+  const snapshot = submit.indexOf("pendingSubmissionDraftRef.current = {");
+  const fold = submit.indexOf("await waitForSubmissionFold();", snapshot);
+  const retire = submit.indexOf("pendingSubmissionDraftRef.current = null;", fold);
+  const callback = submit.indexOf("submissionResult = submit(", retire);
+  assert.ok(snapshot >= 0 && fold > snapshot && retire > fold && callback > retire,
+    "the draft snapshot survives the fold and is retired only immediately before the actual send callback");
+  assert.match(chatInput, /const draft = pendingSubmissionDraftRef\.current \?\? \{/,
+    "the normal draft persistence effect writes the pending snapshot while the visible composer is empty");
+});
+
 test("an expanded send transitions directly to the empty one-line composer", () => {
   const clear = /const clearInput = useCallback\(\(\) => \{([\s\S]*?)\n  \}, \[/.exec(chatInput);
   assert.ok(clear, "the composer owns one atomic clear operation");
