@@ -3495,9 +3495,18 @@ function TextFileViewer({
   // the panel's ticks: a new object each render re-renders the document, and a
   // new *component type* replaces it, which is what makes an image reload and a
   // reader's scroll jump. It is a hook, so it sits above the early returns.
+  // AppShell supplies onOpenFile through an inline closure. Keep the renderer scope
+  // stable across unrelated shell renders while always dispatching through the latest
+  // callback, otherwise ReactMarkdown reparses and remounts the entire document.
+  const onOpenFileRef = useRef(onOpenFile);
+  onOpenFileRef.current = onOpenFile;
+  const stableOnOpenFile = useCallback(
+    (path: string, page?: number) => onOpenFileRef.current?.(path, page),
+    [],
+  );
   const markdownPreviewScope = useMemo<MarkdownPreviewScope>(
-    () => ({ cwd: cwd ?? null, markdownDirectory: getFileDirectory(filePath), sourceSessionId, onOpenFile, deferCodeHighlight: deferMarkdownCodeHighlight }),
-    [cwd, filePath, sourceSessionId, onOpenFile, deferMarkdownCodeHighlight],
+    () => ({ cwd: cwd ?? null, markdownDirectory: getFileDirectory(filePath), sourceSessionId, onOpenFile: stableOnOpenFile, deferCodeHighlight: deferMarkdownCodeHighlight }),
+    [cwd, filePath, sourceSessionId, stableOnOpenFile, deferMarkdownCodeHighlight],
   );
   // Preserve the parsed ReactMarkdown tree across unrelated viewer updates such as
   // TOC folding, save status and scroll-state reports.
