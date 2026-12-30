@@ -611,7 +611,12 @@ test("waiting for model begins only at the actual prompt dispatch boundary", () 
   const dispatch = body.indexOf("beginOptimisticPrompt();", connect);
   const request = body.indexOf('await sendAgentCommand(sid, {\n          type: "prompt"', dispatch);
   assert.ok(begin >= 0 && waitPhase > begin && connect > begin && dispatch > connect && request > dispatch,
-    "session preparation and event-stream connection finish before the transcript and waiting state appear, immediately before prompt dispatch");
+    "new-session preparation and event-stream connection finish before the transcript and waiting state appear, immediately before prompt dispatch");
+  const existingConnect = body.indexOf("await awaitPromptPreparation(ensureEventsConnected(session.id))");
+  const existingDispatch = body.indexOf("beginOptimisticPrompt();", existingConnect);
+  const existingRequest = body.indexOf('await sendAgentCommand(session.id, {\n          type: "prompt"', existingDispatch);
+  assert.ok(existingConnect > 0 && existingDispatch > existingConnect && existingRequest > existingDispatch,
+    "existing sessions use the same dispatch boundary after their event stream is ready");
   assert.match(body, /let optimisticStarted = false;/,
     "a preparation failure does not try to remove an optimistic row that was never shown");
   assert.match(body, /if \(optimisticStarted\) \{\s*rpcPromptPendingRef\.current = false;/,
