@@ -464,7 +464,7 @@ function PackageDetail({
       </div>
       {PLUGIN_SANDBOX_SETTINGS_ENABLED && (
         <div className="config-detail-heading-note">
-          When enabled, extension code runs inside the session's Seatbelt executor. Filesystem and child-process access are restricted, but network access is not blocked. Tools, commands, shortcuts, lifecycle hooks, basic UI prompts, status/messages, text widgets, and compatible autocomplete providers are bridged. Provider/MCP registrations and arbitrary custom TUI components are not. The worker also uses a scratch HOME and does not inherit user environment variables or the real PI_CODING_AGENT_DIR; plugins that need those settings or browser-cookie access may need Sandboxed turned off. Restart the session after changing this setting.
+          When enabled, extension code runs inside the session&apos;s Seatbelt executor. Filesystem and child-process access are restricted, but network access is not blocked. Tools, commands, shortcuts, lifecycle hooks, basic UI prompts, status/messages, text widgets, and compatible autocomplete providers are bridged. Provider/MCP registrations and arbitrary custom TUI components are not. The worker also uses a scratch HOME and does not inherit user environment variables or the real PI_CODING_AGENT_DIR; plugins that need those settings or browser-cookie access may need Sandboxed turned off. Restart the session after changing this setting.
         </div>
       )}
 
@@ -576,7 +576,7 @@ function StandaloneExtensionDetail({ extension, busy, actionError, actionMessage
       {actionError && <div role="alert" className="config-detail-heading-note" style={{ color: "var(--danger)" }}>{actionError}</div>}
       {PLUGIN_SANDBOX_SETTINGS_ENABLED && (
         <div className="config-detail-heading-note">
-          When enabled, extension code runs inside the session's Seatbelt worker. Filesystem and child-process access are restricted; network access is not blocked. Restart the session after changing this setting.
+          When enabled, extension code runs inside the session&apos;s Seatbelt worker. Filesystem and child-process access are restricted; network access is not blocked. Restart the session after changing this setting.
         </div>
       )}
       <ConfigDetailGrid>

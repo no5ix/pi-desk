@@ -27,7 +27,9 @@ import {
   createLsToolDefinition,
   createReadToolDefinition,
   createWriteToolDefinition,
+  type AgentToolUpdateCallback,
   type BashOperations,
+  type ExtensionToolContext,
   type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import { getSessionExecutorRegistry } from "./session-executor-registry.mjs";
@@ -425,7 +427,7 @@ export function createUnsandboxedBuiltinApiDefinitions(deps: {
     ...base,
     name: toolName,
     description: String(base.description ?? "") + "\n\nExplicit host-side file capability outside the session Seatbelt sandbox. Use only when the task explicitly requires host-side file access; this may include the owning session's project workspace. Credential stores, Pi agent data, Git metadata, hard-linked files, and another live session's workspace remain blocked.",
-    execute: async (toolCallId: string, params: Record<string, unknown>, signal?: AbortSignal, onUpdate?: any, ctx?: any) => {
+    execute: async (toolCallId: string, params: Record<string, unknown>, signal?: AbortSignal, onUpdate?: AgentToolUpdateCallback<unknown>, ctx?: ExtensionToolContext) => {
       if (signal?.aborted) throw new Error("aborted");
       const registry = getSessionExecutorRegistry();
       const ownerRecord = registry.getSession(deps.ownerSessionId);
