@@ -357,7 +357,7 @@ test("folding the card runs the composer's own autosize again", () => {
 });
 
 test("Escape in the field folds the card, and a running agent keeps its abort", () => {
-  const fold = /if \(e\.key === "Escape" && !isComposing && expanded && !isStreaming && onExpandedChange\)/.exec(chatInput);
+  const fold = /if \(e\.key === "Escape" && !isComposing && expanded && !isStreaming && canExpand\)/.exec(chatInput);
   assert.ok(fold, "the fold is asked for while nothing is streaming");
   const foldAt = fold.index;
   const abortAt = chatInput.indexOf('e.key === "Escape" && !isComposing && isStreaming && onAbort');
