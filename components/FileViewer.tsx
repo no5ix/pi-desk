@@ -589,7 +589,7 @@ function useFileWatch(
   enabled: boolean,
   handlers: {
     onConnected: (info: { changed: boolean }) => void;
-    onChange: (info: { mtime?: string; size?: number; version?: string; self?: boolean; selfWriteId?: string }) => void;
+    onChange: (info: { mtime?: string; size?: number; mtimeMs?: number; ctimeMs?: number; ino?: number; version?: string; self?: boolean; selfWriteId?: string }) => void;
     onDisconnected: () => void;
   },
 ) {
@@ -2670,7 +2670,16 @@ function TextFileViewer({
       // own event from a different window's write through the same server.
       const frameStamp = baseFromStamp({ version: info.version, mtime: info.mtime });
       const known = autoSaveRef.current?.base() ?? null;
-      if (frameStamp && known && frameStamp.version === known.version) return;
+      // Check the exact request first: a same-size save can legitimately retain the
+      // same mtime+size version while its own filesystem event is still in flight.
+      if (info.selfWriteId && info.selfWriteId === activeWriteRef.current?.id) return;
+      // The save version is intentionally only mtime+size for optimistic writes.
+      // It is not a unique filesystem identity: two same-size writes in one
+      // millisecond can share it. New watcher frames also carry ctime/inode, so only
+      // suppress an equal version when those stronger identity fields are absent
+      // (compatibility with older servers).
+      const hasFilesystemIdentity = info.ctimeMs !== undefined || info.ino !== undefined;
+      if (frameStamp && known && frameStamp.version === known.version && !hasFilesystemIdentity) return;
       // A frame the server says it wrote itself, arriving while this viewer's own
       // write is in flight, is that write's echo: the frame is fired from the
       // folder watcher before the write's answer lands, so the version it names is
@@ -2680,7 +2689,6 @@ function TextFileViewer({
       // A server-side self-write flag alone is not enough: another browser window
       // shares this server process. Ignore only the event carrying this viewer's
       // exact request ID; another window's write remains an external change.
-      if (info.selfWriteId && info.selfWriteId === activeWriteRef.current?.id) return;
       // Unsaved edits win over a disk write the editor has not seen: the bar
       // offers the reload, and a save against a version the disk left is refused by
       // the route rather than overwriting what arrived.

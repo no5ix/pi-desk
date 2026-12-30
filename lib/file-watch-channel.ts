@@ -61,7 +61,7 @@ export interface FileWatchHandlers {
    * Another browser window shares this server process but has a different ID, so its
    * write remains a real outside change.
    */
-  onChange?: (info: { mtime?: string; size?: number; version?: string; self?: boolean; selfWriteId?: string }) => void;
+  onChange?: (info: { mtime?: string; size?: number; mtimeMs?: number; ctimeMs?: number; ino?: number; version?: string; self?: boolean; selfWriteId?: string }) => void;
   /** The file is gone. */
   onRemoved?: () => void;
   /** The stream dropped: show the disconnected state, the shared stream reconnects. */
@@ -315,10 +315,12 @@ export function createFileWatchChannel(env: FileWatchChannelEnv = {}): FileWatch
       notify(key, (handlers) => handlers.onChange?.({
         mtime: frame.mtime,
         size: frame.size,
-        // The stamp fields are added when the frame carries them. A server that has no
-        // version (an older build, the reconnect frame) answers with the shape the
-        // watcher has always sent, so a viewer's "is this the change I made?" test is
-        // asked a question the answer can be given, and not met by two `undefined`s.
+        // Preserve the full watcher signature as well as the save-version stamp.
+        // The latter is based on mtime+size and can collide for a same-size rewrite
+        // within one millisecond; ctime/inode still identify that disk replacement.
+        ...(frame.mtimeMs !== undefined ? { mtimeMs: frame.mtimeMs } : {}),
+        ...(frame.ctimeMs !== undefined ? { ctimeMs: frame.ctimeMs } : {}),
+        ...(frame.ino !== undefined ? { ino: frame.ino } : {}),
         ...(frame.version !== undefined ? { version: frame.version } : {}),
         ...(frame.self !== undefined ? { self: frame.self } : {}),
         ...(frame.selfWriteId !== undefined ? { selfWriteId: frame.selfWriteId } : {}),
