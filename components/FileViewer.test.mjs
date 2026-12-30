@@ -8,6 +8,7 @@ import { fallbackFileDisplayMode, offeredFileDisplayModes, SOURCE_VIEW_ENABLED }
 import { isEditableExtension } from "../lib/editor/language.ts";
 
 const source = await readFile(new URL("./FileViewer.tsx", import.meta.url), "utf8");
+const theme = await readFile(new URL("../app/native-theme.css", import.meta.url), "utf8");
 
 test("a large source view pays the syntax highlighter for a window, not the file", () => {
   // The limit is measured and lives in one module; restating it here is the
@@ -116,6 +117,24 @@ test("the plain rows are the tail of a capped source view, and nothing else", ()
   // A file inside the window in a mode with no source rows keeps its whole text
   // for the highlighter.
   assert.equal(render(under, "source").content.split("\n").length, SOURCE_HIGHLIGHT_MAX_LINES - 1);
+});
+
+test("closed panels defer Markdown parsing while preserving the selected preview mode", () => {
+  assert.match(source, /previewEnabled\?: boolean;/);
+  assert.match(source, /previewEnabled = true/);
+  assert.match(source, /const shouldRenderMarkdownPreview =\s*previewEnabled && effectiveDisplayMode === "preview" && isMarkdown && hasPreview;/);
+  assert.match(source, /shouldRenderMarkdownPreview \? normalizeDisplayMath\(previewWords\) : ""/);
+  assert.match(source, /shouldRenderMarkdownPreview \? parseFrontmatter\(previewWords\) : null/);
+  assert.match(source, /data-preview-deferred="true"/);
+  assert.match(source, /const markdownPreviewContent = useMemo\([\s\S]*?if \(!shouldRenderMarkdownPreview\) return null/);
+  assert.match(source, /const tocHeadings = useMemo\([\s\S]*?previewEnabled \? parseMarkdownHeadings/);
+});
+
+test("large Markdown previews defer off-screen block layout and paint", () => {
+  assert.match(source, /const markdownPreviewIsLarge = previewWords\.length >= 32_000/);
+  assert.match(source, /markdown-file-preview--large/);
+  assert.match(theme, /\.markdown-file-preview--large > \* \{[\s\S]*?content-visibility: auto;[\s\S]*?contain-intrinsic-size: auto 64px;/);
+  assert.match(theme, /\.markdown-file-preview--large li \{[\s\S]*?content-visibility: auto;/);
 });
 
 test("markdown preview links carry PDF page fragments", () => {
