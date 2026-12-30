@@ -3,7 +3,7 @@ import { isApiRequestAllowed } from "@/lib/request-security";
 import { COMPARE_FAILURE_STATUS, compareFiles } from "@/lib/file-compare";
 
 /**
- * `GET /api/files/compare?a=<absolute>&b=<absolute>` — the patch between two
+ * `GET /api/files/compare?a=<absolute>&b=<absolute>` — the text sides of a comparison between two
  * files the user picked in the tree ("Select for Compare").
  *
  * The pair is read from disk by `lib/file-compare.ts`; the file panel hands
@@ -36,8 +36,7 @@ export async function GET(request: NextRequest) {
     identical: result.identical,
     a: left,
     b: right,
-    // Both sides, so the file panel's Diff tab hands the pair to Monaco's diff
-    // editor instead of painting the patch as DOM rows.
+    // Both sides are passed to Monaco, which calculates the diff in its worker.
     aContent: result.aContent,
     bContent: result.bContent,
   }, { headers });
