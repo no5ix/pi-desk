@@ -607,6 +607,27 @@ test("a reload reconciles an already-accepted prompt instead of restoring it as 
     "a matching server message clears the stale prompt from the mounted composer");
 });
 
+
+test("session promotion rekeys the pending outbox snapshot without repopulating the cleared composer", () => {
+  const rekeyStart = chatInput.indexOf("rekeyDraft(previousKey: string, nextKey: string)");
+  const rekeyEnd = chatInput.indexOf("clearPendingSubmission(expectedValue, targetDraftKey)", rekeyStart);
+  const rekey = chatInput.slice(rekeyStart, rekeyEnd);
+  assert.match(rekey, /pendingSubmissionInFlightRef\.current && pendingDraft\?\.pendingSubmissionFingerprint/,
+    "promotion detects the unresolved submission");
+  assert.match(rekey, /pendingInFlight && pendingDraft\s*\?\s*pendingDraft/,
+    "the exact submitted snapshot, not the empty visible editor, is passed to draft rekeying");
+  assert.match(rekey, /if \(pendingInFlight \|\| unchanged\) return;/,
+    "the in-flight prompt is not repainted into the composer during promotion");
+
+  const transitionStart = chatInput.indexOf("const previousDraftKey = draftKeyRef.current;");
+  const transitionEnd = chatInput.indexOf("  }, [draftKey, setHashQuery]);", transitionStart);
+  const transition = chatInput.slice(transitionStart, transitionEnd);
+  assert.match(transition, /if \(pendingInFlight && draftKey\) rekeyStoredDraft\(previousDraftKey, draftKey, previousDraft\)/,
+    "the fallback key transition also moves the pending snapshot intact");
+  assert.match(transition, /if \(pendingSubmissionInFlightRef.current && pendingSubmissionDraftRef.current\?\.pendingSubmissionFingerprint\) \{\s*draftKeyRef.current = draftKey;\s*return;/,
+    "a fallback promotion keeps the visible composer empty");
+});
+
 test("waiting for model begins only at the actual prompt dispatch boundary", () => {
   const start = sessionHook.indexOf("const handleSend = useCallback(async (");
   const end = sessionHook.indexOf("const handleSendLater = useCallback", start);
