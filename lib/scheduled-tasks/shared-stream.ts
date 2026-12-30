@@ -130,15 +130,22 @@ export function openSharedEventStreamHandle<T>(options: SharedStreamOptions<T>):
   let source: SourceLike | null = null;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   let lastErrorAt = 0;
+  let activeUrl = options.url;
   let channel: ChannelLike | null = null;
 
-  const openSource = (sourceUrl: string = options.url) => {
+  const openSource = (sourceUrl: string = activeUrl) => {
     if (closed) return;
+    activeUrl = sourceUrl;
     const stream = env.createSource(sourceUrl);
     source = stream;
     lastErrorAt = 0;
-    stream.onopen = () => { lastErrorAt = 0; options.onOpen?.(); };
+    stream.onopen = () => {
+      if (closed || source !== stream) return;
+      lastErrorAt = 0;
+      options.onOpen?.();
+    };
     const deliver = (message: { data: string }) => {
+      if (closed || source !== stream) return;
       let event: T;
       try { event = JSON.parse(message.data) as T; } catch { return; /* a malformed frame */ }
       options.onEvent(event);
@@ -150,6 +157,7 @@ export function openSharedEventStreamHandle<T>(options: SharedStreamOptions<T>):
       stream.onmessage = deliver;
     }
     stream.onerror = (event) => {
+      if (closed || source !== stream) return;
       // A hiccup is a hiccup for the viewer of this stream: the browser reconnects, and
       // the onOpen that follows tells the page to reload what it missed.
       if (!closed) {
@@ -160,7 +168,7 @@ export function openSharedEventStreamHandle<T>(options: SharedStreamOptions<T>):
       if (stream.readyState !== (env.closedState ?? 2) || closed) return;
       stream.close();
       source = null;
-      retryTimer ??= setTimeout(() => { retryTimer = null; openSource(); }, retryMs);
+      retryTimer ??= setTimeout(() => { retryTimer = null; openSource(activeUrl); }, retryMs);
     };
   };
 
@@ -183,7 +191,7 @@ export function openSharedEventStreamHandle<T>(options: SharedStreamOptions<T>):
         closeSource();
         options.onLeadership?.(false);
       },
-      reconnect: (url?: string) => { if (!closed) { closeSource(); openSource(url ?? options.url); } },
+      reconnect: (url?: string) => { if (!closed) { closeSource(); openSource(url ?? activeUrl); } },
       reconnectIfUnhealthy: () => {
         const staleConnecting = source?.readyState === 0 && lastErrorAt > 0
           && Date.now() - lastErrorAt >= (env.staleConnectingMs ?? 30_000);
@@ -240,7 +248,7 @@ export function openSharedEventStreamHandle<T>(options: SharedStreamOptions<T>):
       // leader over the channel, and the leader reconnects on its own.
       if (closed || !releaseLeadership) return;
       closeSource();
-      openSource(url ?? options.url);
+      openSource(url ?? activeUrl);
     },
     reconnectIfUnhealthy: () => {
       const staleConnecting = source?.readyState === 0 && lastErrorAt > 0
@@ -248,7 +256,7 @@ export function openSharedEventStreamHandle<T>(options: SharedStreamOptions<T>):
       if (closed || retryTimer || !releaseLeadership || !source
         || (source.readyState !== (env.closedState ?? 2) && !staleConnecting)) return;
       closeSource();
-      openSource();
+      openSource(activeUrl);
     },
     post: (message: unknown) => {
       if (!closed && channel) channel.postMessage(message);
