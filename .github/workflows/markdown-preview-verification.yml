@@ -42,7 +42,7 @@ jobs:
           cache: npm
       - run: npm ci
       - name: Install Chromium for benchmark and FileViewer browser regression
-        run: npx playwright install --with-deps chromium
+        run: npx playwright install --with-deps chromium webkit
       - name: Run focused Markdown Preview regression tests
         run: |
           node --experimental-strip-types --test \
@@ -66,3 +66,5 @@ jobs:
           retention-days: 14
       - name: Exercise real FileViewer close and reopen behavior
         run: node e2e/markdown-preview-stability.mjs
+      - name: Exercise iPhone-sized WebKit preview behavior
+        run: PLAYWRIGHT_BROWSER=webkit PLAYWRIGHT_DEVICE=iphone node e2e/markdown-preview-stability.mjs
