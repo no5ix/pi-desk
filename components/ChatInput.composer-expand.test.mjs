@@ -538,7 +538,7 @@ test("a submission remains durable through both animations and the send acknowle
     && refusal.includes("setAttachedImages(retryImages);")
     && refusal.includes("setAttachedFiles(attachedFilesRef.current);")
     && refusal.includes("setDraft(retryDraftKey, retryDraft);") && refusal.includes("const retryDraftKey = draftKeyRef.current;")
-    && refusal.includes("flushDraftImmediately(draftKey);"),
+    && refusal.includes("flushDraftImmediately(retryDraftKey);"),
     "a refused send restores the exact text and attachments to the composer and synchronously persists an ordinary retryable draft");
   assert.doesNotMatch(refusal, /clearSentDraft\(draftKey\)|clearDeviceCopy\(draftKey\)/,
     "a refused send never retires the retryable draft or its device copy");
