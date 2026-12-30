@@ -260,7 +260,7 @@ test("the card has two shapes: one row for one line, the prompt above the contro
   const cardHeight = cssRule(css, "\.chat-composer");
   assert.match(cardHeight, /box-shadow var\(--dur-base\) var\(--ease-native\),(?:\s|\/\*[\s\S]*?\*\/)*height var\(--dur-fold\) var\(--ease-fold\),/,
     "the card animates its height on the fold's own duration and easing: a whole band of card appearing in --dur-base is what read as a jump (a comment between the two declarations is the stylesheet's, not a missing transition)");
-  const cardObserver = /useEffect\(\(\) => \{[\s\S]*?new ResizeObserver\(\(\[entry\]\) => \{[\s\S]*?observer\.observe\(card\);[\s\S]*?\}, \[\]\);/.exec(chatInput);
+  const cardObserver = /useEffect\(\(\) => \{\s*const card = composerRef\.current;[\s\S]*?new ResizeObserver\(\(\[entry\]\) => \{[\s\S]*?observer\.observe\(card\);[\s\S]*?return \(\) => observer\.disconnect\(\);[\s\S]*?\}, \[\]\);/.exec(chatInput);
   assert.ok(cardObserver, "the card observer tracks the width needed for line-count invalidation");
   assert.ok(cardObserver[0].includes("entry.contentRect.width"), "the observer uses its delivered width instead of reading layout again");
   assert.ok(!/offsetHeight|offsetWidth/.test(cardObserver[0]), "height-only fold frames do not trigger redundant synchronous box reads");
@@ -341,11 +341,12 @@ test("the corner is not drawn where there is no room to grow", () => {
   assert.ok(/onExpandedChange\?: \(expanded: boolean\) => void;/.test(chatInput), "absent means no button, stated in the props");
   assert.ok(/onExpandedChange=\{panel \? undefined : handleComposerExpanded\}/.test(chatWindow),
     "a docked side chat has no corner: its column is a panel beside the chat");
-  assert.ok(/expanded=\{panel \? false : composerExpanded\}/.test(chatWindow), "and it never opens expanded");
+  assert.ok(/initialExpanded=\{panel \? false : initialComposerExpanded\}/.test(chatWindow), "the side panel is initialized collapsed while the conversation restores its saved preference");
+  assert.ok(/canExpand=\{!panel\}/.test(chatWindow), "and the side panel cannot open the tall editor later");
 });
 
 test("folding the card runs the composer's own autosize again", () => {
-  const effect = /useEffect\(\(\) => \{[\s\S]{0,700}\}, \[expanded\]\);/.exec(chatInput);
+  const effect = /useEffect\(\(\) => \{\s*\/\/ Consume the one-shot even if the textarea was temporarily absent during a ref change\.[\s\S]*?\}, \[expanded\]\);/.exec(chatInput);
   assert.ok(effect, "an effect keyed to the corner's state");
   const body = effect[0];
   assert.ok(body.includes('ta.style.height = "auto"'), "expanded: the box is released to the stylesheet");
