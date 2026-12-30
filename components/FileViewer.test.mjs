@@ -127,7 +127,7 @@ test("closed panels defer Markdown parsing while preserving the selected preview
   assert.match(source, /shouldRenderMarkdownPreview \? parseFrontmatter\(previewWords\) : null/);
   assert.match(source, /data-preview-deferred="true"/);
   assert.match(source, /const markdownPreviewContent = useMemo\([\s\S]*?if \(!shouldRenderMarkdownPreview\) return null/);
-  assert.match(source, /const onOpenFileRef = useRef\(onOpenFile\);[\s\S]*?const stableOnOpenFile = useCallback\([\s\S]*?\[\]\);[\s\S]*?onOpenFile: hasOpenFileHandler \? stableOnOpenFile : undefined/);
+  assert.match(source, /const onOpenFileRef = useRef\(onOpenFile\);[\s\S]*?const stableOnOpenFile = useCallback\([\s\S]*?\[\],\s*\);[\s\S]*?onOpenFile: hasOpenFileHandler \? stableOnOpenFile : undefined/);
   assert.match(source, /const tocHeadings = useMemo\([\s\S]*?previewEnabled && tocOpen \? parseMarkdownHeadings/);
 });
 
