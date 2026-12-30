@@ -452,3 +452,28 @@ test("a send from the tall editor folds it in the batch that clears the box (no 
     "the fold is asked before the words go — one batch, one commit, the animation starts with the send");
   assert.match(body, /expanded, onExpandedChange/, "the callback's deps carry the editor's state it folds");
 });
+
+test("an expanded send transitions directly to the empty one-line composer", () => {
+  const clear = /const clearInput = useCallback\\(\\(\\) => \\{([\\s\\S]*?)\\n  \\}, \\[/.exec(chatInput);
+  assert.ok(clear, "the composer owns one atomic clear operation");
+  const clearBody = clear[1];
+  const collapse = clearBody.indexOf("if (expanded) changeExpanded(false);");
+  const lineReset = clearBody.indexOf("setTextLines(1);");
+  const emptyDraft = clearBody.indexOf('setValue("");');
+  assert.ok(collapse >= 0 && lineReset > collapse && emptyDraft > lineReset,
+    "expanded state, line count, and empty text are reset together in clearInput");
+
+  const submit = /const submitResolvedMessage = useCallback\\(async \\(([\\s\\S]*?)\\n  \\}, \\[draftKey, clearInput, expanded, sessionMentionTargetsRef\\]\\);/.exec(chatInput);
+  assert.ok(submit, "the shared submission path is present");
+  const body = submit[1];
+  const resolve = body.indexOf("await resolveSessionReferences(msg, targets)");
+  const clearBeforeSubmit = body.indexOf("if (clearBeforeSubmit && unchanged()) {");
+  const paint = body.indexOf("await waitForComposerFoldPaint()", clearBeforeSubmit);
+  const send = body.indexOf("startTransition(() =>", clearBeforeSubmit);
+  assert.ok(resolve >= 0 && clearBeforeSubmit > resolve,
+    "the original draft remains intact until reference resolution succeeds");
+  assert.ok(paint > clearBeforeSubmit && send > paint,
+    "the single cleared one-line state gets a paint before transcript submission");
+  assert.doesNotMatch(body.slice(0, resolve), /changeExpanded\\(false\\)|setTextLines\\(1\\)/,
+    "submission must not fold the still-populated draft in a separate visual step");
+});
