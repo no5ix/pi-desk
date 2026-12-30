@@ -1846,6 +1846,12 @@ export class AgentSessionWrapper {
         // execution cache as well, so a missed/delayed end frame cannot keep a stale
         // foreground task eligible after the SDK has ended the run.
         this.activeToolEvents.clear();
+        if (this.autoCompactionForegroundStarts.size > 0) {
+          const endedAt = Date.now();
+          for (const id of this.autoCompactionForegroundStarts.keys()) {
+            this.longRunningCollector().recordForegroundEnd(id, endedAt);
+          }
+        }
         this.autoCompactionForegroundStarts.clear();
         this.autoCompactionNestedAnchors.clear();
         this.autoCompactionCompactedForegroundIds.clear();
@@ -2041,6 +2047,7 @@ export class AgentSessionWrapper {
       }
       for (const id of this.autoCompactionForegroundStarts.keys()) {
         if (id.startsWith(nestedPrefix)) {
+          this.longRunningCollector().recordForegroundEnd(id, Date.now(), foregroundExitCode(event));
           this.autoCompactionForegroundStarts.delete(id);
           this.autoCompactionCompactedForegroundIds.delete(id);
         }
