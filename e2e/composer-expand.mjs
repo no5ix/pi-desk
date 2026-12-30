@@ -72,7 +72,7 @@ const themeCss = await readFile("app/native-theme.css", "utf8");
 // Submission resolves references first, then clears the draft as one coordinated visual transaction.
 // Keep animation ownership and cancellation cleanup pinned against the production component.
 const clearStart = chatInput.indexOf("const clearInput = useCallback");
-const clearEnd = chatInput.indexOf("  }, [clearAttachedFiles, clearImages, draftKey, expanded, textLines", clearStart);
+const clearEnd = chatInput.indexOf("  }, [clearAttachedFiles, clearImages, draftKey, expanded, stacked", clearStart);
 assert.ok(clearStart >= 0 && clearEnd > clearStart, "ChatInput owns the shared clear operation");
 const clearFlow = chatInput.slice(clearStart, clearEnd);
 assert.ok(clearFlow.includes("submissionFoldRef.current = true;"), "clearing a tall or stacked composer marks one submission fold");
