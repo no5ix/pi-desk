@@ -1218,11 +1218,15 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
     const card = composerRef.current;
     if (!card) return;
     const cardStyle = getComputedStyle(card);
+    const cardBounds = card.getBoundingClientRect();
+    const pixels = (value: string) => Number.parseFloat(value) || 0;
     // Match ResizeObserverEntry.contentRect's content-box width so the first callback does
     // not look like a resize merely because the initial measurement included border/padding.
-    cardWidthRef.current = card.clientWidth
-      - (Number.parseFloat(cardStyle.paddingLeft) || 0)
-      - (Number.parseFloat(cardStyle.paddingRight) || 0);
+    cardWidthRef.current = cardBounds.width
+      - pixels(cardStyle.borderLeftWidth)
+      - pixels(cardStyle.borderRightWidth)
+      - pixels(cardStyle.paddingLeft)
+      - pixels(cardStyle.paddingRight);
     if (typeof ResizeObserver !== "function") return;
     const observer = new ResizeObserver(([entry]) => {
       if (!entry) return;
