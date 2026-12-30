@@ -2001,6 +2001,11 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
     const text = valueRef.current;
     const files = attachedFilesRef.current;
     const targets = new Map(sessionMentionTargetsRef.current);
+    // Fold the tall editor as soon as an accepted Send/queue submission starts.
+    // Reference expansion below can wait on network IO; it must not hold the
+    // composer in its expanded layout. Keep the draft and attachments intact
+    // until resolution and the submission callback have accepted the prompt.
+    if (clearBeforeSubmit && expanded) onExpandedChange?.(false);
     try {
       const resolved = await resolveSessionReferences(msg, targets);
       if (generation !== submissionGenerationRef.current
@@ -2020,7 +2025,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
     } finally {
       if (generation === submissionGenerationRef.current) submissionPendingRef.current = false;
     }
-  }, [draftKey, clearInput, sessionMentionTargetsRef]);
+  }, [draftKey, clearInput, expanded, onExpandedChange, sessionMentionTargetsRef]);
 
   // An empty dock card's Send is a `Continue` prompt: with nothing in the box the arrow picks
   // the conversation's last reply back up, so the reader never hunts for a filler message to type.
