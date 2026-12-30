@@ -599,7 +599,7 @@ export class RuntimeHost {
   }
 
   /** Graceful shutdown: record what is running, shut the sessions down, end the streams. */
-  async shutdown(reason: string): Promise<void> {
+  async shutdown(reason: string, sessionShutdownDeadlineMs = 15_000): Promise<void> {
     if (this.shuttingDown) return;
     this.shuttingDown = true;
     this.shutdownReason = reason;
@@ -635,7 +635,7 @@ export class RuntimeHost {
       );
       await Promise.race([aborts, grace]);
     }
-    const { running: ended } = await shutdownAllRpcSessions(15_000);
+    const { running: ended } = await shutdownAllRpcSessions(sessionShutdownDeadlineMs);
     // Backstop: every wrapper destroy() released its own executor; sweep the
     // registry so no sandbox executor, shell tree, or private temp dir of this
     // runtime outlives a graceful shutdown.
