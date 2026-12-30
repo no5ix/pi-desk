@@ -3391,7 +3391,6 @@ export class AgentSessionWrapper {
     if (type === "prompt" && clientRunId && this.cancelledPromptRunIds.delete(clientRunId)) {
       throw new Error(MCP_WAIT_STOPPED_MESSAGE);
     }
-    if (type === "prompt" && clientRunId) this.activePromptRunIds.add(clientRunId);
     const promptStopGeneration = type === "prompt" ? this.stopGeneration : null;
     const promptAdmissionSignal = type === "prompt" ? this.promptAdmissionAbortController.signal : null;
     const waitForPromptAdmission = async (operation: Promise<void>): Promise<void> => {
@@ -3464,6 +3463,9 @@ export class AgentSessionWrapper {
     if (tracksAdmission) this.promptAdmissionInFlight += 1;
 
     try {
+      // Register only after entering the try/finally that releases this id. Keep this
+      // before the first await so a concurrent Stop can distinguish an active POST.
+      if (type === "prompt" && clientRunId) this.activePromptRunIds.add(clientRunId);
       // Status reconciliation must not postpone forced cleanup after Stop.
       if (type !== "get_state") this.resetIdleTimer();
       if (this.shouldWaitForExtensions(type)) {
