@@ -2665,14 +2665,12 @@ function TextFileViewer({
       if (changed) synchronize();
     },
     onChange: (info) => {
-      // Ignore a frame already reflected in the save machine's base. If the write
-      // has not settled yet, the request ID check below distinguishes this viewer's
-      // own event from a different window's write through the same server.
+      // An exact request ID is the only reliable way to identify this viewer's own
+      // in-flight write. A server-side self flag alone is insufficient because other
+      // browser windows share the same server process.
+      if (info.selfWriteId && info.selfWriteId === activeWriteRef.current?.id) return;
       const frameStamp = baseFromStamp({ version: info.version, mtime: info.mtime });
       const known = autoSaveRef.current?.base() ?? null;
-      // Check the exact request first: a same-size save can legitimately retain the
-      // same mtime+size version while its own filesystem event is still in flight.
-      if (info.selfWriteId && info.selfWriteId === activeWriteRef.current?.id) return;
       // The save version is intentionally only mtime+size for optimistic writes.
       // It is not a unique filesystem identity: two same-size writes in one
       // millisecond can share it. New watcher frames also carry ctime/inode, so only
@@ -2680,15 +2678,6 @@ function TextFileViewer({
       // (compatibility with older servers).
       const hasFilesystemIdentity = info.ctimeMs !== undefined || info.ino !== undefined;
       if (frameStamp && known && frameStamp.version === known.version && !hasFilesystemIdentity) return;
-      // A frame the server says it wrote itself, arriving while this viewer's own
-      // write is in flight, is that write's echo: the frame is fired from the
-      // folder watcher before the write's answer lands, so the version it names is
-      // not the base yet. The answer is the word that moves the base; raising the
-      // bar's "changed on disk" offer here would answer the app's own save, which is
-      // the false report this whole path exists to quiet.
-      // A server-side self-write flag alone is not enough: another browser window
-      // shares this server process. Ignore only the event carrying this viewer's
-      // exact request ID; another window's write remains an external change.
       // Unsaved edits win over a disk write the editor has not seen: the bar
       // offers the reload, and a save against a version the disk left is refused by
       // the route rather than overwriting what arrived.

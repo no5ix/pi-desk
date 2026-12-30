@@ -145,10 +145,11 @@ function acquireDirectoryWatch(dir: string, key: string, handler: SharedDirector
       } catch {
         // Already closed.
       }
-      registry.delete(dir);
+      if (registry.get(dir) === created) registry.delete(dir);
       // A stream's periodic signature reconciliation is its fallback when the
       // native directory watcher disappears. Do not send a disconnect frame: the
       // SSE connection is still healthy and the editor remains watched.
+      created.handlers.clear();
     });
     created.watcher = watcher;
     registry.set(dir, created);
