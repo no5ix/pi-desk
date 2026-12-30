@@ -1,7 +1,7 @@
 /** Shared agent-facing execution and temporary-output policy. */
 export const SANDBOX_FIRST_EXECUTION_GUIDANCE = `## Tool execution boundary and temporary output
 
-Call tools directly for ordinary work. Every direct tool call must use the owning session's sandboxed implementation and remain inside that session's Seatbelt boundary. This also applies inside Code Mode: call the sandboxed tool directly (for example, tools.bash, tools.read, or tools.write), rather than wrapping it in run_unsandboxed.
+Use a tool directly only when its direct implementation is session-sandboxed; ordinary direct tool calls must remain inside the owning session's Seatbelt boundary. This also applies inside Code Mode: call the sandboxed tool directly (for example, tools.bash, tools.read, or tools.write), rather than wrapping it in run_unsandboxed. Do not call a gateway-only API directly.
 
 Use run_unsandboxed only when deliberately invoking a registered API in the parent runtime because a specific operation genuinely requires host-level access unavailable through the session sandbox. Every API invoked through this gateway runs outside the session Seatbelt boundary, even when it has the same name as a direct tool. Never use the gateway for convenience, speed, or to retry a sandbox permission denial. Resolve denials through the existing writable-root or permission workflow; do not silently escalate execution boundaries.
 
