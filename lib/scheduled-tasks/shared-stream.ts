@@ -64,6 +64,18 @@ export interface SharedStreamOptions<T> {
    * on the channel exactly as an unnamed one is. */
   eventNames?: readonly string[];
   env?: SharedStreamEnv;
+  /**
+   * A message a peer tab posted on the shared BroadcastChannel, offered before
+   * frame delivery: return true to consume it (a tab-to-tab protocol message) so
+   * it never reaches `onEvent` as if it were a stream frame.
+   */
+  onChannelMessage?: (data: unknown) => boolean;
+  /**
+   * This tab's leadership changed: true when it takes the lock and owns the
+   * connection, false when it releases it. A stream whose URL must cover every
+   * tab's needs (the file watcher's) learns here when it owns the connection.
+   */
+  onLeadership?: (leading: boolean) => void;
 }
 
 function browserEnv(): SharedStreamEnv | null {
@@ -87,8 +99,16 @@ export interface SharedStreamHandle {
    * the local server restarts, so a page that learns the server came back (it becomes
    * visible, the network comes back) asks for a new connection. A tab that does not lead
    * asks for nothing: its leader owns the connection and reconnects on its own.
+   * A URL reopens the leader's lock-held connection at new coordinates (the file
+   * watcher's watched set moved); the lock is never released, so leadership never churns.
    */
-  reconnect(): void;
+  reconnect(url?: string): void;
+  /**
+   * Send a message to the other tabs of this browser over the shared channel
+   * (the leader forwards stream frames the same way). The no-BroadcastChannel
+   * fallback has no peers: a no-op.
+   */
+  post(message: unknown): void;
 }
 
 /** Start receiving events; the returned function stops, and releases leadership if held. */
@@ -99,7 +119,7 @@ export function openSharedEventStream<T>(options: SharedStreamOptions<T>): () =>
 /** The same, with the handle a viewer needs to force a fresh connection. */
 export function openSharedEventStreamHandle<T>(options: SharedStreamOptions<T>): SharedStreamHandle {
   const env = options.env ?? browserEnv();
-  if (!env) return { stop: () => undefined, reconnect: () => undefined };
+  if (!env) return { stop: () => undefined, reconnect: () => undefined, post: () => undefined };
   const retryMs = env.retryMs ?? 3000;
 
   let closed = false;
@@ -107,9 +127,9 @@ export function openSharedEventStreamHandle<T>(options: SharedStreamOptions<T>):
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   let channel: ChannelLike | null = null;
 
-  const openSource = () => {
+  const openSource = (sourceUrl: string = options.url) => {
     if (closed) return;
-    const stream = env.createSource(options.url);
+    const stream = env.createSource(sourceUrl);
     source = stream;
     stream.onopen = () => { options.onOpen?.(); };
     const deliver = (message: { data: string }) => {
@@ -144,16 +164,30 @@ export function openSharedEventStreamHandle<T>(options: SharedStreamOptions<T>):
 
   if (!env.locks || !env.createChannel) {
     openSource();
-    // No locks: this tab owns its stream, and so it is the one to reopen it.
+    // No locks: this tab owns its stream, and so it is the one to reopen it. It is
+    // always the leader, and it has no peers to run a protocol with.
+    options.onLeadership?.(true);
     return {
-      stop: () => { closed = true; closeSource(); },
-      reconnect: () => { if (!closed) { closeSource(); openSource(); } },
+      stop: () => {
+        if (closed) return;
+        closed = true;
+        closeSource();
+        options.onLeadership?.(false);
+      },
+      reconnect: (url?: string) => { if (!closed) { closeSource(); openSource(url ?? options.url); } },
+      post: () => undefined,
     };
   }
 
   channel = env.createChannel(options.name);
+  let leading = false;
   channel.onmessage = (message) => {
-    if (!closed) options.onEvent(message.data as T);
+    if (closed) return;
+    // A protocol message from a peer tab is consumed here, before it can be
+    // mistaken for a stream frame; a frame the leader forwarded goes on to the
+    // viewer exactly as before.
+    if (options.onChannelMessage?.(message.data) === true) return;
+    options.onEvent(message.data as T);
   };
   const abort = new AbortController();
   let releaseLeadership: (() => void) | null = null;
@@ -163,7 +197,9 @@ export function openSharedEventStreamHandle<T>(options: SharedStreamOptions<T>):
     .request(options.name, { signal: abort.signal }, () => new Promise<void>((resolve) => {
       if (closed) { resolve(); return; }
       releaseLeadership = resolve;
+      leading = true;
       openSource();
+      options.onLeadership?.(true);
     }))
     .catch(() => undefined); // an AbortError when we stopped while still waiting
 
@@ -172,16 +208,25 @@ export function openSharedEventStreamHandle<T>(options: SharedStreamOptions<T>):
       closed = true;
       abort.abort();
       closeSource();
+      if (leading) {
+        leading = false;
+        // Say so before releasing, while the channel still lives: a stream that
+        // coordinates tabs (the file watcher) posts its goodbye on the channel.
+        options.onLeadership?.(false);
+      }
       releaseLeadership?.();
       channel?.close();
       channel = null;
     },
-    reconnect: () => {
+    reconnect: (url?: string) => {
       // Only the leader has a connection to reopen; a follower's frames come from the
       // leader over the channel, and the leader reconnects on its own.
       if (closed || !releaseLeadership) return;
       closeSource();
-      openSource();
+      openSource(url ?? options.url);
+    },
+    post: (message: unknown) => {
+      if (!closed && channel) channel.postMessage(message);
     },
   };
 }
