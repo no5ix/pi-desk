@@ -2160,9 +2160,15 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
         await waitForSubmissionFold();
         // The prompt row's entrance is the final visual phase. Do not invoke the send
         // callback (which starts the optimistic transcript and waiting state) until it ends.
-        if (generation !== submissionGenerationRef.current || draftKeyRef.current !== draftKey) return false;
+        if (generation !== submissionGenerationRef.current || draftKeyRef.current !== draftKey) {
+          pendingSubmissionDraftRef.current = null;
+          return false;
+        }
         await playPromptEntrance();
-        if (generation !== submissionGenerationRef.current || draftKeyRef.current !== draftKey) return false;
+        if (generation !== submissionGenerationRef.current || draftKeyRef.current !== draftKey) {
+          pendingSubmissionDraftRef.current = null;
+          return false;
+        }
       }
       // Keep the durable snapshot while the send callback is running. Its Promise is the
       // acknowledgement boundary: invoking it only starts the request; it does not prove
