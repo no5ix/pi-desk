@@ -11235,22 +11235,6 @@ html.dark {
   padding: 28px 32px 64px !important;
 }
 
-/* Large file previews keep normal Markdown semantics while off-screen blocks
-   skip layout and paint. Ordinary notes retain the existing rendering path. */
-.markdown-file-preview--large > * {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 64px;
-}
-
-.markdown-file-preview--large > :is(ul, ol, pre, blockquote, table, div, section, details) {
-  contain-intrinsic-size: auto 180px;
-}
-
-.markdown-file-preview--large li {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 28px;
-}
-
 .file-viewer-image-stage {
   display: flex;
   min-height: 0;
