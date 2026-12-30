@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useCallback, useRef, useEffect, useLayoutEffect, useMemo, useReducer } from "react";
+import { useState, useCallback, useRef, useEffect, useLayoutEffect, useMemo, useReducer, startTransition } from "react";
 import type {
   AgentMessage,
   BlockingExtensionUiRequest,
@@ -876,6 +876,11 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   // on session B.
   const [taskPlanSeed, setTaskPlanSeed] = useState<TaskPlan | null>(null);
   const [queuedMessages, setQueuedMessages] = useState<QueuedMessages>({ steering: [], followUp: [] });
+  // Queue rows animate inside ChatInput, but their state is owned here alongside the transcript.
+  // Keep those visual updates interruptible so a queue change does not block composer motion.
+  const updateQueuedMessages = useCallback((update: QueuedMessages | ((previous: QueuedMessages) => QueuedMessages)) => {
+    startTransition(() => setQueuedMessages(update));
+  }, []);
 
   const eventConnectionRef = useRef<AgentEventConnection | null>(null);
   const eventStreamGraceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -1970,9 +1975,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           if (liveState.systemPrompt !== undefined) setSystemPrompt(liveState.systemPrompt ?? null);
           if (liveState.extensionStatuses !== undefined) setExtensionStatuses(liveState.extensionStatuses ?? []);
           syncExtensionWidgetState(liveState);
-          if (liveState.queuedMessages !== undefined) setQueuedMessages(previous => mergeQueuedMessages(previous, liveState.queuedMessages));
+          if (liveState.queuedMessages !== undefined) updateQueuedMessages(previous => mergeQueuedMessages(previous, liveState.queuedMessages));
         } else if (!agentState.running) {
-          setQueuedMessages({ steering: [], followUp: [] });
+          updateQueuedMessages({ steering: [], followUp: [] });
         }
         if (agentState.running && liveState?.isStreaming) {
           seedStreamingSnapshot(liveState.streamingMessage);
@@ -3134,7 +3139,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       setIsCompacting(state?.isCompacting ?? false);
       syncRunStall(state);
       syncRunningToolCallIds(state);
-      setQueuedMessages(previous => mergeQueuedMessages(previous, state?.queuedMessages));
+      updateQueuedMessages(previous => mergeQueuedMessages(previous, state?.queuedMessages));
       const busy = data.running && state
         && (state.isStreaming || state.isPromptRunning || state.isCompacting);
       if (busy) {
@@ -3319,7 +3324,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
               syncExtensionWidgetState(d.state);
               // Aborted turns can leave messages queued in pi (delivered with the
               // next turn); dead wrapper (no state) means the queue is gone.
-              setQueuedMessages(previous => mergeQueuedMessages(previous, d.state?.queuedMessages));
+              updateQueuedMessages(previous => mergeQueuedMessages(previous, d.state?.queuedMessages));
             })
             .catch(() => {});
         }
@@ -3691,7 +3696,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         const consumed =
           queuedMessagesRef.current.steering.length > nextSteering.length
           || queuedMessagesRef.current.followUp.length > nextFollowUp.length;
-        setQueuedMessages((previous) => ({
+        updateQueuedMessages((previous) => ({
           ...previous,
           steering: nextSteering,
           followUp: nextFollowUp,
@@ -3744,7 +3749,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
             pending: event.items as PendingComposerMessage[], pendingVersion: event.pendingVersion as number | undefined,
           });
           const claimed = (frame.pending?.length ?? 0) < (previousQueue.pending?.length ?? 0);
-          setQueuedMessages(previous => ({ ...previous, ...mergeComposerQueueSnapshot(previous, {
+          updateQueuedMessages(previous => ({ ...previous, ...mergeComposerQueueSnapshot(previous, {
             pending: event.items as PendingComposerMessage[], pendingVersion: event.pendingVersion as number | undefined,
           }) }));
           const sid = sessionIdRef.current;
@@ -3882,18 +3887,23 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       timestamp: Date.now(),
     };
     optimisticPendingMessageRef.current = userMsg;
-    setMessages((prev) => [...prev, userMsg]);
-    // The bubble's slot in `entryIds` opens now and is filled when the stream
-    // names the entry the delivered message became.
-    queueLiveEntryId("");
+    // These are the optimistic transcript and run-state updates. Keep them in a transition:
+    // the composer has already made its local fold urgent, and a large transcript must not
+    // monopolize the main thread before that fold can animate.
     optimisticUserMessageKeyRef.current = userMessageKey(userMsg);
     promptRunIdRef.current = promptRunId;
     agentRunningRef.current = true;
-    setAgentRunning(true);
-    setAgentPhase(isSlashCommandPrompt ? { kind: "running_command" } : { kind: "waiting_model" });
-    dispatch({ type: "start" });
     pendingScrollToUserRef.current = true;
-    setPromptAnchorActive(true);
+    startTransition(() => {
+      setMessages((prev) => [...prev, userMsg]);
+      // The bubble's slot in `entryIds` opens now and is filled when the stream
+      // names the entry the delivered message became.
+      queueLiveEntryId("");
+      setAgentRunning(true);
+      setAgentPhase(isSlashCommandPrompt ? { kind: "running_command" } : { kind: "waiting_model" });
+      dispatch({ type: "start" });
+      setPromptAnchorActive(true);
+    });
 
     const piImages = images?.map((img) => ({ type: "image" as const, data: img.data, mimeType: img.mimeType }));
     let sentSessionId: string | null = null;
@@ -4876,7 +4886,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         type: action === "send" ? "send_composer_message" : "take_composer_message", id,
       });
       if (sessionGenerationRef.current === generation) {
-        setQueuedMessages(previous => ({ ...previous, ...mergeComposerQueueSnapshot(previous, result) }));
+        updateQueuedMessages(previous => ({ ...previous, ...mergeComposerQueueSnapshot(previous, result) }));
       }
       const item = result.item;
       if (action === "edit" && item) {
@@ -4913,7 +4923,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       }>(sid, { type: "clear_queue" });
       // clearQueue also emits an empty queue_update, but that only reaches us
       // while SSE is connected — clear locally so idle recalls update the UI.
-      setQueuedMessages(previous => ({ ...previous, steering: [], followUp: [] }));
+      updateQueuedMessages(previous => ({ ...previous, steering: [], followUp: [] }));
       const texts = [...(result?.steering ?? []), ...(result?.followUp ?? [])];
       // The recalled prompt comes back whole: the same restore a queued row's "Edit" uses, so a
       // steer recalled from pi's queue lands in the composer with its images, not just its text.
@@ -5222,7 +5232,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           if (agentState.state.systemPrompt !== undefined) setSystemPrompt(agentState.state.systemPrompt ?? null);
           if (agentState.state.extensionStatuses !== undefined) setExtensionStatuses(agentState.state.extensionStatuses ?? []);
           syncExtensionWidgetState(agentState.state);
-          if (agentState.state.queuedMessages !== undefined) setQueuedMessages(previous => mergeQueuedMessages(previous, agentState.state?.queuedMessages));
+          if (agentState.state.queuedMessages !== undefined) updateQueuedMessages(previous => mergeQueuedMessages(previous, agentState.state?.queuedMessages));
         }
       });
     }
