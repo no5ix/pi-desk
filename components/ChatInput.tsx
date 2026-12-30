@@ -2151,6 +2151,10 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
   const pendingSubmissionInFlightRef = useRef(false);
   const pendingSubmissionAttachmentsReadyRef = useRef(!initialPendingDraft?.pendingSubmissionHasAttachments);
   useLayoutEffect(() => {
+    // Session promotion can change the draft key while this send is still in flight.
+    // Keep its snapshot attached to the transaction; the normal draft mirror/rekey path
+    // moves it to the promoted session key.
+    if (pendingSubmissionInFlightRef.current) return;
     const stored = draftKey ? getDraft(draftKey) : null;
     pendingSubmissionDraftRef.current = stored?.pendingSubmissionFingerprint ? stored : null;
     pendingSubmissionInFlightRef.current = false;
