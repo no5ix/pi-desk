@@ -726,8 +726,11 @@ export class AgentSessionWrapper {
   private activeToolEvents = new Map<string, AgentEvent>();
   private autoCompactionInProgress = false;
   private autoCompactionAbortController: AbortController | null = null;
-  private autoCompactionForegroundStarts = new Map<string, { command: string; name: string }>();
+  private autoCompactionForegroundStarts = new Map<string, { command: string; name: string; anchorToolCallId: string }>();
   private autoCompactionBackgroundTasks = new Map<string, { command: string; name: string; startTime: number }>();
+  private readonly autoCompactionCompactedForegroundIds = new Set<string>();
+  private readonly autoCompactionCompactedBackgroundIds = new Set<string>();
+  private autoCompactionTimer: ReturnType<typeof setInterval> | null = null;
   private longRunningCommandCollector: LongRunningCommandCollector | null = null;
   private pendingUiResponses = new Map<string, PendingUiResponse>();
   private pendingUiRequests = new Map<string, AgentEvent>();
@@ -1955,13 +1958,31 @@ export class AgentSessionWrapper {
     const toolCallId = event.toolCallId;
     if (typeof toolCallId !== "string") return;
     if (isNestedToolExecutionEvent(event)) {
-
+      const parentToolCallId = typeof event.parentToolCallId === "string" ? event.parentToolCallId : "";
+      const parentTask = this.autoCompactionForegroundStarts.get(parentToolCallId);
+      const anchorToolCallId = parentTask?.anchorToolCallId ?? parentToolCallId;
       if (event.type === "tool_execution_start") {
         const args = event.args as { command?: unknown } | undefined;
         const nestedToolName = typeof event.toolName === "string" ? event.toolName : "";
-        if (SHELL_TOOL_NAMES.has(nestedToolName) && typeof args?.command === "string" && args.command.trim()) this.longRunningCollector().recordForegroundStart(toolCallId, args.command, nestedToolName, Date.now());
+        if (typeof args?.command === "string" && args.command.trim()) {
+          // Nested calls (for example shell tools invoked by codemode) are real
+          // foreground waits too. Keep their own execution ID for lifecycle tracking,
+          // but anchor compaction at the parent assistant tool call in the transcript.
+          this.autoCompactionForegroundStarts.set(toolCallId, {
+            command: args.command,
+            name: nestedToolName,
+            anchorToolCallId,
+          });
+          if (SHELL_TOOL_NAMES.has(nestedToolName)) {
+            this.longRunningCollector().recordForegroundStart(toolCallId, args.command, nestedToolName, Date.now());
+          }
+          this.syncAutomaticIdleCompactionMonitor();
+        }
       } else if (event.type === "tool_execution_end") {
         this.longRunningCollector().recordForegroundEnd(toolCallId, Date.now(), foregroundExitCode(event));
+        this.autoCompactionForegroundStarts.delete(toolCallId);
+        this.autoCompactionCompactedForegroundIds.delete(toolCallId);
+        this.syncAutomaticIdleCompactionMonitor();
       }
       return;
     }
@@ -1971,19 +1992,49 @@ export class AgentSessionWrapper {
         const args = event.args as { command?: unknown } | undefined;
         if (typeof args?.command === "string" && args.command.trim()) {
           const toolName = typeof event.toolName === "string" ? event.toolName : "";
-          this.autoCompactionForegroundStarts.set(toolCallId, { command: args.command, name: toolName });
+          this.autoCompactionForegroundStarts.set(toolCallId, { command: args.command, name: toolName, anchorToolCallId: toolCallId });
           if (SHELL_TOOL_NAMES.has(toolName)) this.longRunningCollector().recordForegroundStart(toolCallId, args.command, toolName, Date.now());
+          this.syncAutomaticIdleCompactionMonitor();
         }
       }
     } else if (event.type === "tool_execution_end") {
       this.longRunningCollector().recordForegroundEnd(toolCallId, Date.now(), foregroundExitCode(event));
       this.autoCompactionForegroundStarts.delete(toolCallId);
+      this.autoCompactionCompactedForegroundIds.delete(toolCallId);
       this.activeToolEvents.delete(toolCallId);
       const nestedPrefix = `${toolCallId}/`;
       for (const id of this.activeToolEvents.keys()) {
         if (id.startsWith(nestedPrefix)) this.activeToolEvents.delete(id);
       }
+      for (const id of this.autoCompactionForegroundStarts.keys()) {
+        if (id.startsWith(nestedPrefix)) {
+          this.autoCompactionForegroundStarts.delete(id);
+          this.autoCompactionCompactedForegroundIds.delete(id);
+        }
+      }
+      this.syncAutomaticIdleCompactionMonitor();
     }
+  }
+
+  /**
+   * Context usage can cross the configured threshold long after a command starts,
+   * without another tool event. Monitor only while execution work is outstanding;
+   * the event handler still performs an immediate check when tasks change.
+   */
+  private syncAutomaticIdleCompactionMonitor(): void {
+    const hasActiveTasks = this.autoCompactionForegroundStarts.size > 0 || this.autoCompactionBackgroundTasks.size > 0;
+    if (!hasActiveTasks) {
+      if (this.autoCompactionTimer) {
+        clearInterval(this.autoCompactionTimer);
+        this.autoCompactionTimer = null;
+      }
+      return;
+    }
+    if (this.autoCompactionTimer || !this.isAlive()) return;
+    this.autoCompactionTimer = setInterval(() => {
+      this.checkAutomaticIdleCompaction();
+    }, 1_500);
+    this.autoCompactionTimer.unref?.();
   }
 
   private checkAutomaticIdleCompaction(): void {
@@ -1997,11 +2048,14 @@ export class AgentSessionWrapper {
     if (patterns.length === 0) return;
     const matchesTask = (command: string, name: string): boolean =>
       command.length > 0 && patterns.some((pattern) => matchesTaskPattern(pattern.value, command, name));
-    const foregroundEntries = [...this.autoCompactionForegroundStarts.entries()].filter(([, task]) =>
-      matchesTask(task.command, task.name),
+    const foregroundEntries = [...this.autoCompactionForegroundStarts.entries()].filter(([id, task]) =>
+      !this.autoCompactionCompactedForegroundIds.has(id) && matchesTask(task.command, task.name),
+    );
+    const backgroundEntries = [...this.autoCompactionBackgroundTasks.entries()].filter(([id, task]) =>
+      !this.autoCompactionCompactedBackgroundIds.has(id) && matchesTask(task.command, task.name),
     );
     const foregroundWaiting = foregroundEntries.length > 0;
-    const backgroundWaiting = [...this.autoCompactionBackgroundTasks.values()].some((task) => matchesTask(task.command, task.name));
+    const backgroundWaiting = backgroundEntries.length > 0;
 
     // Pi keeps isStreaming true for the whole agent loop, including the interval in
     // which a foreground tool is executing and the model is waiting for its result.
@@ -2019,9 +2073,17 @@ export class AgentSessionWrapper {
       running: this.isRunning(),
     } as unknown as AgentEvent);
     void this.compactContextWithoutAbortingTask({
-      foregroundToolCallIds: new Set(foregroundEntries.map(([id]) => id)),
+      foregroundToolCallIds: new Set(foregroundEntries.map(([, task]) => task.anchorToolCallId)),
       matchesTask,
       signal: controller.signal,
+    }).then((compacted) => {
+      if (!compacted) return;
+      for (const [id] of foregroundEntries) {
+        if (this.autoCompactionForegroundStarts.has(id)) this.autoCompactionCompactedForegroundIds.add(id);
+      }
+      for (const [id] of backgroundEntries) {
+        if (this.autoCompactionBackgroundTasks.has(id)) this.autoCompactionCompactedBackgroundIds.add(id);
+      }
     }).catch((error: unknown) => {
       if (!controller.signal.aborted) {
         console.warn(`[pi-web] automatic idle compaction failed for ${this.sessionId}:`, error instanceof Error ? error.message : error);
@@ -2049,10 +2111,10 @@ export class AgentSessionWrapper {
     foregroundToolCallIds: Set<string>;
     matchesTask: (command: string, name: string) => boolean;
     signal: AbortSignal;
-  }): Promise<void> {
+  }): Promise<boolean> {
     const session = this.inner as AgentSession;
     const model = session.routedModel?.model ?? session.model;
-    if (!model) return;
+    if (!model) return false;
 
     const projection = session.sessionManager.buildSessionProjection();
     const activeToolCallIds = options.foregroundToolCallIds;
@@ -2067,7 +2129,7 @@ export class AgentSessionWrapper {
           entry.sourceEntry.message.role === "user" &&
           entry.messages.some((message) => message.role === "user"),
         );
-    if (!anchor) return;
+    if (!anchor) return false;
 
     const anchorIndex = projection.entries.findIndex((entry) => entry.sourceEntry.id === anchor.sourceEntry.id);
     const previousCompactionIndex = projection.entries.findIndex((entry) =>
@@ -2079,12 +2141,12 @@ export class AgentSessionWrapper {
     // Pi carries the prior summary forward separately and only summarizes the
     // retained conversation tail after that compaction.
     const boundaryStart = previousCompactionIndex >= 0 ? previousCompactionIndex + 1 : 0;
-    if (anchorIndex <= boundaryStart) return;
+    if (anchorIndex <= boundaryStart) return false;
     const messagesToSummarize = projection.entries
       .slice(boundaryStart, anchorIndex)
       .filter((entry) => entry.sourceEntry.type !== "compaction")
       .flatMap((entry) => entry.messages.filter((message) => message.role !== "system"));
-    if (messagesToSummarize.length === 0) return;
+    if (messagesToSummarize.length === 0) return false;
 
     // The task may finish while the summarization request is in flight. In that
     // case, discard the summary rather than changing context during a new model turn.
@@ -2210,7 +2272,7 @@ export class AgentSessionWrapper {
       this.sessionId,
     );
     signal.throwIfAborted();
-    if (!summary.summary.trim() || !(await taskStillRunning())) return;
+    if (!summary.summary.trim() || !(await taskStillRunning())) return false;
 
     const entryId = session.sessionManager.appendCompaction(
       summary.summary,
@@ -2229,6 +2291,7 @@ export class AgentSessionWrapper {
       // The persisted session is canonical; the next model request will use this projection.
       console.info(`[pi-web] compacted session ${this.sessionId} without aborting its active task`);
     }
+    return true;
   }
 
   private async refreshAutoCompactionBackgroundTasks(): Promise<void> {
@@ -2259,6 +2322,10 @@ export class AgentSessionWrapper {
         }
       }
       this.autoCompactionBackgroundTasks = running;
+      for (const id of this.autoCompactionCompactedBackgroundIds) {
+        if (!running.has(id)) this.autoCompactionCompactedBackgroundIds.delete(id);
+      }
+      this.syncAutomaticIdleCompactionMonitor();
       this.checkAutomaticIdleCompaction();
     } catch { /* The background-task host can be unavailable during extension startup or shutdown. */ }
   }
@@ -4352,6 +4419,14 @@ export class AgentSessionWrapper {
     this.longRunningCommandCollector = null;
     this.autoCompactionAbortController?.abort();
     this.autoCompactionAbortController = null;
+    if (this.autoCompactionTimer) {
+      clearInterval(this.autoCompactionTimer);
+      this.autoCompactionTimer = null;
+    }
+    this.autoCompactionForegroundStarts.clear();
+    this.autoCompactionBackgroundTasks.clear();
+    this.autoCompactionCompactedForegroundIds.clear();
+    this.autoCompactionCompactedBackgroundIds.clear();
     this._alive = false;
     this.postRunCompactionGuard = false;
     // The liveness timer is unref'ed, so it cannot hold the process; it must still stop,
