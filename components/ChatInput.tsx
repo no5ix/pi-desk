@@ -1221,7 +1221,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
       if (!entry) return;
       // The card's width is the only input this observer owns. Its height animates on every
       // fold frame, so reading the card's height here did redundant layout work on the hot path.
-      const borderBox = Array.isArray(entry.borderBoxSize) ? entry.borderBoxSize[0] : entry.borderBoxSize;
+      const borderBox = entry.borderBoxSize?.[0];
       const height = borderBox?.blockSize ?? (entry.contentRect.height + cardHeightChromeRef.current);
       if (height > 0) cardHeightRef.current = height;
       const width = entry.contentRect.width;
