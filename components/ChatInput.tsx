@@ -2102,8 +2102,8 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
   }, [attachedImages.length, clearInput, onBuiltinCommand]);
 
   const submissionPendingRef = useRef(false);
-  // Keep the accepted prompt durable while the visual fold runs. A reload during
-  // that interval must restore the prompt rather than losing an in-flight send.
+  // Keep the clicked prompt durable through the fold, entrance animation, and server
+  // acknowledgement. A reload during any of those phases must not lose the submission.
   const pendingSubmissionDraftRef = useRef<ChatDraft | null>(null);
   const submissionGenerationRef = useRef(0);
   useEffect(() => () => {
@@ -2142,7 +2142,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
       if (clearBeforeSubmit && unchanged()) {
         // Preserve the exact composition (including images/files and Send Later state)
         // under its durable draft key while the visible editor folds to empty. The
-        // persistence effect continues writing this snapshot until the send starts.
+        // persistence effect continues writing this snapshot until the server acknowledges it.
         pendingSubmissionDraftRef.current = {
           value: text,
           images: images.map((image) => imageToDraftImage(image)),
