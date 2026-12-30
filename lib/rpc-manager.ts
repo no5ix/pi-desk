@@ -858,6 +858,9 @@ export class AgentSessionWrapper {
   // Stop can arrive before the browser's prompt POST reaches this wrapper. Correlate that
   // Stop with the prompt's client-generated id so a late-arriving prompt cannot start.
   private readonly cancelledPromptRunIds = new Set<string>();
+  // Distinguishes a prompt already admitted by this wrapper from a POST still in transit.
+  // Active prompts are cancelled by stopGeneration; only not-yet-arrived prompts need markers. 
+  private readonly activePromptRunIds = new Set<string>();
   private waitingForSentinel = false;
   private unsubscribe: (() => void) | null = null;
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
@@ -3388,6 +3391,7 @@ export class AgentSessionWrapper {
     if (type === "prompt" && clientRunId && this.cancelledPromptRunIds.delete(clientRunId)) {
       throw new Error(MCP_WAIT_STOPPED_MESSAGE);
     }
+    if (type === "prompt" && clientRunId) this.activePromptRunIds.add(clientRunId);
     const promptStopGeneration = type === "prompt" ? this.stopGeneration : null;
     const promptAdmissionSignal = type === "prompt" ? this.promptAdmissionAbortController.signal : null;
     const waitForPromptAdmission = async (operation: Promise<void>): Promise<void> => {
@@ -3780,10 +3784,10 @@ export class AgentSessionWrapper {
         const stopClientRunId = typeof command.clientRunId === "string" && command.clientRunId.length > 0
           ? command.clientRunId
           : null;
-        if (stopClientRunId) {
-          // The prompt POST may still be in transit even when another run makes this
-          // wrapper look busy. stopGeneration only protects prompts that have already
-          // entered send(); the client id also protects a late-arriving POST after Stop.
+        if (stopClientRunId && !this.activePromptRunIds.has(stopClientRunId)) {
+          // Only a POST that has not reached this wrapper needs a marker. A prompt already
+          // in send() is invalidated by stopGeneration; retaining its id would leave a stale
+          // marker that could interfere with a retried request after the run has settled.
           this.cancelledPromptRunIds.add(stopClientRunId);
           while (this.cancelledPromptRunIds.size > 64) {
             this.cancelledPromptRunIds.delete(this.cancelledPromptRunIds.values().next().value as string);
@@ -4302,6 +4306,7 @@ export class AgentSessionWrapper {
           throw new Error(`Unsupported command: ${type}`);
       }
     } finally {
+      if (type === "prompt" && clientRunId) this.activePromptRunIds.delete(clientRunId);
       if (tracksAdmission && !admissionHandedOff) this.promptAdmissionInFlight = Math.max(0, this.promptAdmissionInFlight - 1);
       if (tracksMutation) this.activeMutatingCommands = Math.max(0, this.activeMutatingCommands - 1);
     }
