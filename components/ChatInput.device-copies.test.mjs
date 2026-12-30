@@ -40,8 +40,7 @@ test("a copy that arrives from the server never touches the composer", () => {
 
 test("the composer writes only its own device's copy", () => {
   assert.match(chatInput, /import \{ clearDeviceCopy, pushDeviceCopy, watchDeviceCopies \} from "@\/lib\/composer-copies";/);
-  const mirror = chatInput.match(/const mirror = [\s\S]*?\n  \}, \[attachedFiles, attachedImages, draftKey, value, sendLaterAt\]\);/)
-    ?? chatInput.match(/const draft = \{\s*value,[\s\S]*?\n  \}, \[attachedFiles, attachedImages, draftKey, value, sendLaterAt\]\);/);
+  const mirror = chatInput.match(/const draft = [\s\S]*?\n  \}, \[attachedFiles, attachedImages, draftKey, value, sendLaterAt, draftAttachmentRestoreVersion\]\);/);
   assert.ok(mirror, "typing is mirrored on every change");
   assert.match(mirror[0], /setDraft\(draftKey, draft\);\s*\/\/[\s\S]*?pushDeviceCopy\(draftKey, draft\);/,
     "the local draft and this device's copy are written together");

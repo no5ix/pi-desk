@@ -32,6 +32,11 @@ const icon = readFileSync(new URL("./ComposerExpandIcon.tsx", import.meta.url), 
 const heightSource = readFileSync(new URL("../lib/composer-textarea-height.ts", import.meta.url), "utf8");
 const css = readFileSync(new URL("../app/native-theme.css", import.meta.url), "utf8");
 
+// The tail of the shared submission path's dependency array. Every anchor that slices the
+// submitResolvedMessage body ends at this exact line, so when the path gains a dependency
+// this constant moves once and every slice follows it.
+const SUBMIT_DEPS = "  }, [draftKey, clearInput, sessionMentionTargetsRef, waitForSubmissionFold, playPromptEntrance, onSubmissionPendingChange]);";
+
 /** One CSS block, by selector. The fork indents whole sections, so the selector only has
     to open its own line; the block runs to the `}` that closes its line. `nth` walks past
     the first match, which is how a `pointer: coarse` override is read next to its base. */
@@ -296,7 +301,7 @@ test("the card has two shapes: one row for one line, the prompt above the contro
   assert.ok(shapeBody.includes('card.addEventListener("transitionend", settle);')
     && shapeBody.includes('card.addEventListener("transitioncancel", settle);'),
     "both completed and interrupted transitions release their listeners");
-  assert.ok(shapeBody.includes('const completed = event.type === "transitionend";')
+  assert.ok(shapeBody.includes('const completed = event?.type === "transitionend";')
     && shapeBody.includes("finishSubmissionFold();"),
     "the fold waiter is released only when the height transition settles or is interrupted");
   assert.ok(shapeBody.includes('event.target !== card || event.propertyName !== "height"'),
@@ -304,7 +309,7 @@ test("the card has two shapes: one row for one line, the prompt above the contro
   assert.ok(shapeBody.includes('card.removeEventListener("transitioncancel", settle);'),
     "the transition cancellation listener is always detached");
   const submitStart = chatInput.indexOf("const submitResolvedMessage = useCallback");
-  const submitEnd = chatInput.indexOf("  }, [draftKey, clearInput, sessionMentionTargetsRef, waitForSubmissionFold, playPromptEntrance]);", submitStart);
+  const submitEnd = chatInput.indexOf(SUBMIT_DEPS, submitStart);
   const submitBody = chatInput.slice(submitStart, submitEnd);
   assert.ok(submitBody.indexOf("await waitForSubmissionFold();") < submitBody.indexOf("await playPromptEntrance();")
     && submitBody.indexOf("await playPromptEntrance();") < submitBody.indexOf("submissionResult = submit("),
@@ -312,9 +317,12 @@ test("the card has two shapes: one row for one line, the prompt above the contro
   const entranceStart = chatInput.indexOf("const playPromptEntrance = useCallback");
   const entranceEnd = chatInput.indexOf("  }, []);", entranceStart);
   const entranceBody = chatInput.slice(entranceStart, entranceEnd);
-  assert.ok(entranceBody.indexOf('editor.classList.add("is-prompt-entering")') < entranceBody.indexOf("editor.getAnimations()")
-    && entranceBody.indexOf("editor.getAnimations()") < entranceBody.lastIndexOf('editor.classList.remove("is-prompt-entering")'),
-    "the entrance class is applied, awaited, and finally removed (the initial removal resets a stale interrupted animation)");
+  const entranceTake = entranceBody.indexOf("const previous = promptEntranceAnimationRef.current;");
+  const entranceCreate = entranceBody.indexOf("editor.animate(");
+  const entranceCancel = entranceBody.indexOf("previous?.cancel();");
+  const entranceAwait = entranceBody.indexOf("await animation.finished");
+  assert.ok(entranceTake >= 0 && entranceCreate > entranceTake && entranceCancel > entranceCreate && entranceAwait > entranceCancel,
+    "the entrance creates its animation before cancelling the previous filled one, then awaits the browser's own frames");
   assert.ok(chatInput.includes("const captureShapeStartHeight = useCallback(() => {")
     && chatInput.includes("if (next !== expanded) captureShapeStartHeight();")
     && chatInput.includes("if (nextStacked !== shape.stacked) captureShapeStartHeight();"),
@@ -325,8 +333,10 @@ test("the card has two shapes: one row for one line, the prompt above the contro
     "the content is pinned to the bottom edge while the card folds");
   assert.ok(css.includes(".chat-composer[data-folding] > .chat-composer-editor {") && css.includes("flex: 0 0 auto;"),
     "the editor keeps its natural height so the card clips rather than squashing it");
-  assert.ok(css.includes(".chat-composer-editor.is-prompt-entering") && css.includes("@keyframes composer-prompt-fade-up"),
-    "the prompt row has a separate fade-up entrance after submission's fold");
+  assert.ok(chatInput.includes('{ opacity: 0, transform: "translateY(8px)" }')
+    && chatInput.includes('{ opacity: 1, transform: "translateY(0)" }')
+    && chatInput.includes('fill: "both"'),
+    "the prompt row has a separate fade-up entrance after submission's fold, painted with the Web Animations API");
   assert.ok(css.includes(".chat-composer-editor[data-inline] > .chat-input-textarea {") && css.includes("height var(--dur-base) var(--ease-native)"),
     "the text keeps its existing height and corner-gutter transitions for non-submission changes");
   const tall = cssRule(css, ".chat-composer.is-expanded .chat-composer-editor > .chat-input-textarea");
@@ -485,7 +495,7 @@ test("a prompt is synchronously persisted before the composer fold can be interr
   assert.match(chatInput, /flushDraftImmediately,/,
     "the composer can force the durable draft store to disk");
   const submitStart = chatInput.indexOf("const submitResolvedMessage = useCallback");
-  const submitEnd = chatInput.indexOf("  }, [draftKey, clearInput, sessionMentionTargetsRef, waitForSubmissionFold, playPromptEntrance]);", submitStart);
+  const submitEnd = chatInput.indexOf(SUBMIT_DEPS, submitStart);
   const submit = chatInput.slice(submitStart, submitEnd);
   const snapshot = submit.indexOf("pendingSubmissionDraftRef.current = {");
   const persist = submit.indexOf("setDraft(draftKey, pendingSubmissionDraftRef.current);", snapshot);
@@ -512,7 +522,7 @@ test("a submission remains durable through both animations and the send acknowle
     "the device copy also remains recoverable until the server acknowledges the send");
 
   const submitStart = chatInput.indexOf("const submitResolvedMessage = useCallback");
-  const submitEnd = chatInput.indexOf("  }, [draftKey, clearInput, sessionMentionTargetsRef, waitForSubmissionFold, playPromptEntrance]);", submitStart);
+  const submitEnd = chatInput.indexOf(SUBMIT_DEPS, submitStart);
   const submit = chatInput.slice(submitStart, submitEnd);
   const snapshot = submit.indexOf("pendingSubmissionDraftRef.current = {");
   const fold = submit.indexOf("await waitForSubmissionFold();", snapshot);
@@ -554,7 +564,7 @@ test("an expanded send transitions directly to the empty one-line composer", () 
   assert.ok(collapse >= 0 && lineReset > collapse && emptyDraft > lineReset,
     "expanded state, line count, and empty text are reset together in clearInput");
 
-  const submit = /const submitResolvedMessage = useCallback\(async \(([\s\S]*?)\n  \}, \[draftKey, clearInput, sessionMentionTargetsRef, waitForSubmissionFold, playPromptEntrance\]\);/.exec(chatInput);
+  const submit = /const submitResolvedMessage = useCallback\(async \(([\s\S]*?)\n  \}, \[draftKey, clearInput, sessionMentionTargetsRef, waitForSubmissionFold, playPromptEntrance, onSubmissionPendingChange\]\);/.exec(chatInput);
   assert.ok(submit, "the shared submission path is present");
   const body = submit[1];
   const resolve = body.indexOf("await resolveSessionReferences(msg, targets)");
@@ -575,10 +585,10 @@ test("an expanded send transitions directly to the empty one-line composer", () 
 test("the prompt entrance animation finishes before the send callback can start waiting for the model", () => {
   assert.match(chatInput, /const playPromptEntrance = useCallback\(async \(\) => \{/,
     "the composer owns an awaitable prompt entrance animation");
-  assert.match(chatInput, /editor\.getAnimations\(\)/,
+  assert.match(chatInput, /await animation\.finished\.catch\(\(\) => undefined\);/,
     "the animation wait observes the browser's actual animation rather than a guessed delay");
   const start = chatInput.indexOf("const submitResolvedMessage = useCallback");
-  const end = chatInput.indexOf("  }, [draftKey, clearInput, sessionMentionTargetsRef, waitForSubmissionFold, playPromptEntrance]);", start);
+  const end = chatInput.indexOf(SUBMIT_DEPS, start);
   const body = chatInput.slice(start, end);
   assert.ok(body.indexOf("await waitForSubmissionFold();") < body.indexOf("await playPromptEntrance();")
     && body.indexOf("await playPromptEntrance();") < body.indexOf("submissionResult = submit("),

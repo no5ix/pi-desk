@@ -17,7 +17,7 @@ const { isBareMcpCommand } = await jiti.import("@/lib/mcp-command.ts");
 const { composeMessageWithAttachedFiles } = await jiti.import("@/lib/chat-attachments.ts");
 const { ModelSelector } = await jiti.import("./ModelSelector.tsx");
 const { ComposerToolPresetRows } = await jiti.import("./ComposerToolPresetRows.tsx");
-const { clearDraft, clearSentDraft, getDraft, mergeRestoredSubmissionDraft, mergeRestoredSubmissionText, registerDraftMirror, rekeyDraft, setDraft } = await jiti.import("@/lib/draft-store");
+const { clearDraft, clearSentDraft, flushDraftImmediately, getDraft, mergeRestoredSubmissionDraft, mergeRestoredSubmissionText, registerDraftMirror, rekeyDraft, setDraft } = await jiti.import("@/lib/draft-store");
 const { I18nProvider } = await jiti.import("@/hooks/useI18n");
 
 function renderWithI18n(element) {
@@ -53,6 +53,7 @@ test("a normal send clears its composer and parked draft before the async send s
   const callback = new Script(ts.transpileModule(callbackSource, {
     compilerOptions: { target: ts.ScriptTarget.ES2020 },
   }).outputText).runInNewContext({
+    ...submissionSandboxDefaults(),
     submissionPendingRef: { current: false },
     draftKeyRef: { current: composerKey },
     draftKey: composerKey,
@@ -67,6 +68,13 @@ test("a normal send clears its composer and parked draft before the async send s
       calls.cleared += 1;
       valueRef.current = "";
       clearSentDraft(composerKey);
+    },
+    // The accepted send retires the sent record; the composer's persistence effect
+    // immediately rewrites the live draft, and that effect's write belongs to this miniature
+    // — a completed send must not take back a prompt typed while it was in flight.
+    clearSentDraft: (key) => {
+      clearSentDraft(key);
+      setDraft(key, { value: valueRef.current, images: [] });
     },
     composeMessageWithAttachedFiles: (message) => message,
   });
@@ -763,6 +771,37 @@ test("Enter on pi's built-in /mcp submits it at once; other extension commands s
   assert.match(sourceText, /if \(sendShortcut && submitsSlashCommandOnEnter\(value, selectedCommand, isStreaming\)\) \{/);
 });
 
+// The shared submission path runs in these sandboxes with the component closure names it
+// reads. The pending-submission refs, the fold/entrance awaiters, React's startTransition,
+// and the device-copy clear join the sandbox as inert defaults, so a test's context only
+// names what it observes; a test that cares overrides through its own context.
+function submissionSandboxDefaults() {
+  return {
+    startTransition: (fn) => fn(),
+    onSubmissionPendingChange: () => {},
+    waitForSubmissionFold: async () => {},
+    playPromptEntrance: async () => {},
+    pendingSubmissionDraftRef: { current: null },
+    pendingSubmissionInFlightRef: { current: false },
+    pendingSubmissionAttachmentsReadyRef: { current: false },
+    attachmentsTouchedRef: { current: new Set() },
+    sendLaterAtRef: { current: null },
+    imageToDraftImage: (image) => ({ data: image.data, mimeType: image.mimeType }),
+    userMessageFingerprint: (message) => JSON.stringify(message),
+    setDraft,
+    flushDraftImmediately,
+    clearSentDraft,
+    clearDeviceCopy: () => {},
+    setValue: () => {},
+    setAttachedImages: () => {},
+    setAttachedFiles: () => {},
+    textareaRef: { current: null },
+    growComposerTextarea: () => {},
+    draftImagesToAttachedImages: (images) => images,
+    requestAnimationFrame: (cb) => cb(),
+  };
+}
+
 function chatInputCallback(name, context) {
   const sourceText = readFileSync(new URL("./ChatInput.tsx", import.meta.url), "utf8");
   const source = ts.createSourceFile("ChatInput.tsx", sourceText, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
@@ -774,7 +813,7 @@ function chatInputCallback(name, context) {
   }
   return new Script(ts.transpileModule(findCallback(source).getText(source), {
     compilerOptions: { target: ts.ScriptTarget.ES2020 },
-  }).outputText).runInNewContext(context);
+  }).outputText).runInNewContext({ ...submissionSandboxDefaults(), ...context });
 }
 
 test("while a run streams, a bare /mcp opens Settings or is queued as before", async () => {
@@ -1276,7 +1315,10 @@ test("reference submission is single-flight and preserves newer drafts", async (
   };
   const send = chatInputCallback("handleSend", context);
   const queue = chatInputCallback("sendQueued", context);
-  const normal = send(); await Promise.resolve();
+  // Send and the queue presses are separate task-queue events. handleSend reaches the
+  // shared submission gate through microtasks (the builtin-command gate awaits), so the
+  // miniature yields a macrotask before queueing — what the real event loop gives it.
+  const normal = send(); await new Promise((resolve) => setImmediate(resolve));
   await queue("steer"); await queue("followup");
   mixed.release(); await normal;
   assert.deepEqual(mixed.sent, ["original:original-id:old"]);

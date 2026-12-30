@@ -177,16 +177,16 @@ test("a blank card's Send Later schedules a Continue while a run is live", async
 test("async submission completion is awaited before the composer draft is cleared", () => {
   const source = readFileSync(new URL("./ChatInput.tsx", import.meta.url), "utf8");
   const start = source.indexOf("const submitResolvedMessage = useCallback");
-  const end = source.indexOf("}, [draftKey, clearInput, sessionMentionTargetsRef]);", start);
+  const end = source.indexOf("}, [draftKey, clearInput, sessionMentionTargetsRef, waitForSubmissionFold, playPromptEntrance, onSubmissionPendingChange]);", start);
   assert.notEqual(start, -1, "submitResolvedMessage is missing");
   assert.notEqual(end, -1, "submitResolvedMessage boundary is missing");
   const submit = source.slice(start, end);
-  const awaitAt = submit.indexOf("const accepted = await submit(");
+  const awaitAt = submit.indexOf("const accepted = await (submissionResult");
   const clearAt = submit.indexOf("if (!clearBeforeSubmit && unchanged()) clearInput()");
   assert.ok(awaitAt !== -1 && clearAt > awaitAt,
     "the composer must retain its prompt until the async send callback settles");
-  assert.match(submit, /if \(accepted === false\) return false;/,
-    "a refused schedule must leave the draft intact");
+  assert.match(submit, /if \(accepted === false\) \{[\s\S]*?setValue\(retryDraft\.value\);[\s\S]*?return false;/,
+    "a refused schedule must restore the draft and report the refusal");
 });
 
 test("the Send button and Enter route an armed press to handleSend, not sendQueued", () => {

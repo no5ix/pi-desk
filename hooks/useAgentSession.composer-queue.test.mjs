@@ -17,6 +17,8 @@ function callback(name, overrides = {}) {
   find(source); assert.ok(node);
   const env = {
     Error, TypeError, mergeComposerQueueSnapshot,
+    // The hook's catch paths format a failure with the shared helper (lib/errors.ts).
+    errorMessage: (error) => (error instanceof Error ? error.message : String(error)),
     sessionIdRef: { current: 'session-a' }, sessionGenerationRef: { current: 1 },
     editEntryId: null, composerDraftKey: 'session-a', addNotice() {}, restoreSubmission() {}, setQueuedMessages() {},
     // The handler opens by clearing the stall mirror on every event; the miniature has no
@@ -33,6 +35,9 @@ function callback(name, overrides = {}) {
     setData(update) { dataBox.current = typeof update === 'function' ? update(dataBox.current) : update; },
     ...overrides,
   };
+  // The queue rows animate through the hook's startTransition wrapper, which only forwards
+  // to setQueuedMessages — the miniature keeps that forwarding and drops the transition.
+  env.updateQueuedMessages = (update) => env.setQueuedMessages(update);
   return { env, run: new Script(ts.transpileModule(node.getText(source), { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText).runInNewContext(env) };
 }
 test('ordinary streaming send enters the editable outbox with images', async () => {
