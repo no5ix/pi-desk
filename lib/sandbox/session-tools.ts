@@ -328,7 +328,7 @@ export function createSessionSandboxToolDefinitions(deps: SessionSandboxToolDeps
   const relay = (base: ToolDefinition, toolName: Exclude<SessionSandboxToolName, "bash">) => {
     definitions.push({
       ...base,
-      description: `${base.description ?? ""}\n\n${SANDBOX_FIRST_EXECUTION_GUIDANCE}`,
+      description: base.description,
       execute: relayToolCall(deps, toolName) as ToolDefinition["execute"],
     });
   };
@@ -360,9 +360,9 @@ export function createSessionSandboxToolDefinitions(deps: SessionSandboxToolDeps
         });
         definitions.push({
           ...bash,
-          description: `${bash.description}\n\n${SANDBOX_FIRST_EXECUTION_GUIDANCE}\nPi Desk security boundary: ordinary commands run only inside this session's Seatbelt sandbox. ${deps.requestSentinelApproval
+          description: `${bash.description}\n\nPi Desk security boundary: ordinary commands run only inside this session's Seatbelt sandbox. ${deps.requestSentinelApproval
             ? "Commands flagged for review are sent to the owning session's Sentinel; a denial means nothing ran and must not be retried through another tool."
-            : "If an operation genuinely requires host access, deliberately use run_unsandboxed with the corresponding registered API. Do not silently retry a sandboxed operation through another shell or background runner."} Never claim that a denied or failed operation changed a file. Keep ordinary project work on the sandboxed tools and use host capabilities only for the specific operation that needs host access.`,
+            : "If an operation genuinely requires host access, deliberately use run_unsandboxed with the corresponding registered API. Do not silently retry a sandboxed operation through another shell or background runner."} Never claim that a denied or failed operation changed a file.`,
         } as unknown as ToolDefinition);
         break;
       }
