@@ -341,7 +341,7 @@ test("live detail and state routes work without a persisted JSONL file", async (
   const id = started.realSessionId;
   const wrapper = getRpcSession(id);
   assert.ok(wrapper, "the host started a wrapper for the session");
-  t.after(async () => { await wrapper.shutdown().catch(() => undefined); });
+  // The runtime host harness owns wrapper teardown and shuts every session down.
   // One user message in the manager, nothing persisted yet: the routes must
   // serve the live wrapper, not the (missing) file.
   wrapper.inner.sessionManager.appendMessage({ role: "user", content: "hello live", timestamp: Date.now() });
@@ -390,7 +390,7 @@ test("session detail sends plain JSON for the server to compress", async (t) => 
   const id = started.realSessionId;
   const wrapper = getRpcSession(id);
   assert.ok(wrapper, "the host started a wrapper for the session");
-  t.after(async () => { await wrapper.shutdown().catch(() => undefined); });
+  // The runtime host harness owns wrapper teardown and shuts every session down.
   const firstMessage = "large session detail content ".repeat(500);
   wrapper.inner.sessionManager.appendMessage({ role: "user", content: firstMessage, timestamp: Date.now() });
   await rm(wrapper.inner.sessionManager.getSessionFile(), { force: true });
