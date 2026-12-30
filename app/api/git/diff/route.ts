@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAllowedFileRoots, isWindowsAbsolutePath } from "@/lib/file-access";
 import { readDiffPathDenial } from "@/lib/git-diff-access";
-import { getGitFileDiff } from "@/lib/git-changes";
+import { getGitFileDiff, isStashFileRef } from "@/lib/git-changes";
 import { errorMessage } from "@/lib/errors";
 
 /**
@@ -39,7 +39,11 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: "Access denied", reason: denial, supported: false }, { status: 403 });
     }
 
-    if (ref && !isCommitSha(ref)) {
+    // A commit hash, or the shelf's own entry name (stash@{n}) — the git view's
+    // Stash rows open a file's diff against the shelve. The pattern is checked
+    // here; the resolver in lib/git-changes.ts checks it again before git sees
+    // it, and only the resolved 40-hex hash continues.
+    if (ref && !isCommitSha(ref) && !isStashFileRef(ref)) {
       return NextResponse.json({ error: "ref must be a commit", supported: false }, { status: 400 });
     }
     return NextResponse.json(await getGitFileDiff(cwd, filePath, ref || undefined));

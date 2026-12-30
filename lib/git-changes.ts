@@ -484,6 +484,32 @@ async function findFileRepositoryRoot(cwd: string, filePath: string): Promise<st
   return (await findRepositoryRoot(directory)) ?? (await findRepositoryRoot(cwd));
 }
 
+/**
+ * A shelf's file diff names its stash entry, not a commit hash: `stash@{n}` as
+ * the panel lists it. The shape is the gate — the ref reaches git as one
+ * argument of `rev-parse`, and only the resolved hash continues into the
+ * commit machinery, so a typed string can never become a revision range, a
+ * ref name, or an option.
+ */
+const STASH_FILE_REF = /^stash@\{\d+\}$/;
+
+export function isStashFileRef(value: string): boolean {
+  return STASH_FILE_REF.test(value);
+}
+
+/** The stash commit for `stash@{n}`: a real commit whose first parent is HEAD
+ *  at the shelve, so the existing one-file commit machinery reads it as any
+ *  merge is read — against the first parent. `null` is a gone entry. */
+async function resolveStashCommit(repositoryRoot: string, ref: string): Promise<string | null> {
+  if (!STASH_FILE_REF.test(ref)) return null;
+  try {
+    const out = await runGit(repositoryRoot, ["rev-parse", "--verify", "--end-of-options", ref + "^{commit}"]);
+    const sha = out.trim();
+    return /^[0-9a-f]{40}$/i.test(sha) ? sha : null;
+  } catch {
+    return null;
+  }
+}
 export async function getGitFileDiff(cwd: string, filePath: string, ref?: string): Promise<GitFileDiffResponse> {
   const repositoryRoot = await findFileRepositoryRoot(cwd, filePath);
   if (!repositoryRoot) return { supported: false };
@@ -495,7 +521,14 @@ export async function getGitFileDiff(cwd: string, filePath: string, ref?: string
     // side lives at the old path.
     const relative = toGitPath(path.relative(resolveExistingPath(repositoryRoot), resolveExistingPath(filePath)));
     if (!relative || relative.startsWith("..")) return { supported: false };
-    const sha = ref.trim();
+    const requested = ref.trim();
+    // A shelf row asks for `stash@{n}`; a commit row asks for a hash. The stash
+    // entry resolves to its commit before anything reads it, so every call
+    // below receives a hash it can put in `${sha}^` ranges.
+    const sha = isStashFileRef(requested)
+      ? await resolveStashCommit(repositoryRoot, requested)
+      : requested;
+    if (!sha) return { supported: false };
     const parentCount = await readCommitParentCount(repositoryRoot, sha);
     const record = await readCommitRecordForPath(repositoryRoot, sha, parentCount, relative);
     // A commit that did not touch this file has no diff of this file. The shape

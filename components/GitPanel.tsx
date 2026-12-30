@@ -1134,7 +1134,9 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
       changesSeed={workingChanges.data}
       onChanged={refresh}
       onOpenFile={(filePath) => onOpenFile(filePath, filePath.split("/").pop() ?? filePath)}
-      onOpenFileDiff={({ filePath, label }) => openFileDiff(filePath, label)}
+      // A shelf row's diff carries its entry: the tab opens with `stash@{n}` as the
+      // diff source, and the server reads that entry's change to the file.
+      onOpenFileDiff={({ filePath, label, shelfId }) => openFileDiff(filePath, label, shelfId)}
     />
   );
 

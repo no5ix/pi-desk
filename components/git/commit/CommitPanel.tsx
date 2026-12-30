@@ -81,7 +81,10 @@ interface Props {
   changesSeed?: WorkingTreeFile[] | null;
   onChanged: () => void;
   onOpenFile: (filePath: string) => void;
-  onOpenFileDiff: (options: { label: string; filePath: string; staged: boolean }) => void;
+  /** A file's diff, opened as a panel tab. `shelfId` names the shelf entry the
+   *  diff belongs to (`stash@{n}`): a shelf row's diff is that entry's change to
+   *  the file, not the working tree's. */
+  onOpenFileDiff: (options: { label: string; filePath: string; staged: boolean; shelfId?: string }) => void;
 }
 
 /** The Recent fold's own length, from `.git-recent-fold`'s `grid-template-rows` transition
@@ -126,7 +129,12 @@ export function CommitPanel({
           onOpenFileDiff={onOpenFileDiff}
         />
       ) : tab === "shelf" ? (
-        <ShelfTab target={target} refreshToken={refreshToken} onChanged={onChanged} />
+        <ShelfTab
+          target={target}
+          refreshToken={refreshToken}
+          onChanged={onChanged}
+          onOpenFileDiff={onOpenFileDiff}
+        />
       ) : null}
     </div>
   );
@@ -636,7 +644,8 @@ function ShelfTab({
   target,
   refreshToken,
   onChanged,
-}: Pick<Props, "target" | "refreshToken" | "onChanged">) {
+  onOpenFileDiff,
+}: Pick<Props, "target" | "refreshToken" | "onChanged" | "onOpenFileDiff">) {
   const { t } = useI18n();
   const { menu, open, close } = useGitMenu();
   // git's answer to a shelve, an apply, a drop: the hook reports it to the panel's foot row.
@@ -689,15 +698,18 @@ function ShelfTab({
     },
   ];
 
+  // The shelf file's Diff, in the panel's Diff tab: the entry rides along as the
+  // tab's diff source (`diffCommitSha`), and the server reads that entry's commit
+  // against its first parent — what the shelf took. The shape this replaced copied
+  // the patch text to the clipboard, so the item named "Diff" opened nothing.
+  const openShelfFileDiff = (entry: ShelveEntry, filePath: string) =>
+    onOpenFileDiff({ label: filePath, filePath, staged: false, shelfId: entry.id });
+
   const fileMenuFor = (entry: ShelveEntry, filePath: string): GitMenuItem[] => [
     {
       id: "diff",
       label: t("git.fileDiff"),
-      onSelect: () => {
-        void gitCommand<string>(target, "showShelfFileDiff", { stashId: entry.id, filePath })
-          .then((patch) => navigator.clipboard?.writeText(patch).catch(() => {}))
-          .catch(() => {});
-      },
+      onSelect: () => openShelfFileDiff(entry, filePath),
     },
     {
       id: "unshelve-file",
@@ -766,23 +778,36 @@ function ShelfTab({
               </GitIconButton>
             </div>
             <div className="git-shelf-files-list">
-              {entry.files.map((filePath) => (
-                <div
-                  key={filePath}
-                  className="git-file-row"
-                  onContextMenu={(event) => {
-                    event.preventDefault();
-                    open(event.currentTarget, fileMenuFor(entry, filePath));
-                  }}
-                >
-                  <span className="git-file-path">{filePath}</span>
-                  <GitRowMenuButton
-                    label={t("git.rowMenu")}
-                    items={fileMenuFor(entry, filePath)}
-                    onOpen={(anchor, _items, point) => open(anchor, fileMenuFor(entry, filePath), point)}
-                  />
-                </div>
-              ))}
+              {entry.files.map((filePath) => {
+                const dir = dirOf(filePath);
+                return (
+                  <div
+                    key={filePath}
+                    className="git-file-row"
+                    onContextMenu={(event) => {
+                      event.preventDefault();
+                      open(event.currentTarget, fileMenuFor(entry, filePath));
+                    }}
+                  >
+                    {/* The name is the press, as it is on the commit tab's rows: a tap
+                        opens this file's diff inside this shelf. */}
+                    <button
+                      type="button"
+                      className="git-file-name"
+                      title={filePath}
+                      onClick={() => openShelfFileDiff(entry, filePath)}
+                    >
+                      {filePath.split("/").pop()}
+                    </button>
+                    {dir ? <span className="git-file-path" title={filePath}>{dir}</span> : null}
+                    <GitRowMenuButton
+                      label={t("git.rowMenu")}
+                      items={fileMenuFor(entry, filePath)}
+                      onOpen={(anchor, _items, point) => open(anchor, fileMenuFor(entry, filePath), point)}
+                    />
+                  </div>
+                );
+              })}
             </div>
           </div>
         ))}
