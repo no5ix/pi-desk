@@ -116,7 +116,7 @@ function loadMonacoForDiff(languages: readonly string[]): Promise<MonacoModule> 
     ensureMonacoWorkerEnvironment();
     // Start tokenizer chunks beside the core entry, but do not await them.
     registerTokenizers();
-    const monaco: MonacoModule = await import("@/lib/editor/monaco-entry");
+    const monaco: MonacoModule = await import("monaco-editor/esm/vs/editor/edcore.main");
     if (!themesConfigured) {
       themesConfigured = true;
       installCancellationGate();
