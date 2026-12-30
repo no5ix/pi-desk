@@ -249,14 +249,13 @@ export function createFileWatchStream(
         const key = watchKey(entry);
         let last: FileSignature = ABSENT;
         let initialized = false;
-        let pending = false;
         const fire = () => {
           // Registration precedes the baseline read. Queue notifications until every
           // baseline has been captured and the connected frame is on the wire, so a
           // write in that interval cannot be mistaken for the initial state or arrive
           // before the client has established its reconnect baseline.
           if (!initialized) {
-            pending = true;
+            // The post-connected reconciliation below checks the current signature.
             return;
           }
           const current = signatureOf(entry.filePath);
