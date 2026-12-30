@@ -28,7 +28,11 @@ function decodeCursors(value: string | null, ids: readonly string[]): CursorMap 
     return result;
   } catch { return {}; }
 }
-function encodeCursors(cursors: CursorMap): string { return Buffer.from(JSON.stringify(cursors)).toString("base64url"); }
+function encodeCursors(cursors: CursorMap, ids: readonly string[]): string {
+  // Keep Last-Event-ID compact too: browsers replay it as a request header on
+  // automatic reconnect, so repeating every terminal UUID there wastes header space.
+  return Buffer.from(JSON.stringify(ids.map((id) => cursors[id] ?? null))).toString("base64url");
+}
 
 export async function GET(req: Request): Promise<Response> {
   const url = new URL(req.url);
@@ -79,7 +83,7 @@ export async function GET(req: Request): Promise<Response> {
         if (closed) return;
         try {
           if (event.type === "output") cursors[terminalId] = event.offset;
-          const id = encodeCursors(cursors);
+          const id = encodeCursors(cursors, ids);
           const chunk = encoder.encode(`id: ${id}\ndata: ${JSON.stringify({ terminalId, event })}\n\n`);
           // Preserve frame order while the reader is backpressured. If a client cannot
           // drain the bounded queue, close cleanly so EventSource resumes from the
