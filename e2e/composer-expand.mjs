@@ -84,6 +84,9 @@ const layoutFlow = chatInput.slice(layoutStart, layoutEnd);
 assert.ok(layoutFlow.indexOf('card.classList.add("is-measuring")') < layoutFlow.indexOf("growComposerTextarea(ta, { animate: false })"), "the textarea reaches its final geometry without starting its own transition");
 assert.ok(layoutFlow.includes('card.addEventListener("transitionend", settle)') && layoutFlow.includes('card.addEventListener("transitioncancel", settle)'), "the card releases the fold on either transition completion or cancellation");
 assert.ok(chatInput.includes("if (skipNextExpandedTextareaEffectRef.current)"), "the passive textarea effect cannot start a second submission animation");
+assert.ok(layoutFlow.includes("const from = card.getBoundingClientRect().height;"), "a new shape starts at the current rendered height, not the previous target");
+assert.ok(layoutFlow.includes("const interruptedHeight = card.getBoundingClientRect().height;") && layoutFlow.includes("card.style.height = `${interruptedHeight}px`;"), "an interrupted fold preserves its visual height for the next layout effect");
+assert.ok(chatInput.includes("const shouldPaintClearedComposer = clearBeforeSubmit && unchanged() && stacked;"), "both stacked and expanded submissions get a paint before transcript work");
 
 for (const needle of [
   'className={`chat-composer',
