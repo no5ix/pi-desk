@@ -1975,6 +1975,13 @@ export class AgentSessionWrapper {
       // fail closed rather than persisting a summary against a synthetic transcript ID.
       const anchorToolCallId = inheritedAnchor ?? (parentToolCallId.includes("/") ? "" : parentToolCallId);
       if (event.type === "tool_execution_start") {
+        // Ignore a late child-start frame after its parent ended. Top-level parents live
+        // in activeToolEvents; nested parents live in autoCompactionNestedAnchors (or the
+        // foreground map when the parent itself is a shell execution).
+        const parentIsActive = this.activeToolEvents.has(parentToolCallId)
+          || this.autoCompactionNestedAnchors.has(parentToolCallId)
+          || this.autoCompactionForegroundStarts.has(parentToolCallId);
+        if (!parentIsActive) return;
         // Keep the transcript anchor for every nested execution, including non-shell
         // intermediates, so a deeper shell descendant never anchors to a synthetic ID.
         this.autoCompactionNestedAnchors.set(toolCallId, anchorToolCallId);
