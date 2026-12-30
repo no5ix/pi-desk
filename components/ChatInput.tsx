@@ -1122,48 +1122,86 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
   const submissionFoldPromiseRef = useRef<Promise<void> | null>(null);
   const submissionFoldResolveRef = useRef<(() => void) | null>(null);
   const skipNextExpandedTextareaEffectRef = useRef(false);
+  const promptEntranceAnimationRef = useRef<Animation | null>(null);
+  const promptEntrancePreparedRef = useRef(false);
+  const submissionEntrancePromiseRef = useRef<Promise<void> | null>(null);
+  const resetPromptEntrance = useCallback(() => {
+    promptEntranceAnimationRef.current?.cancel();
+    promptEntranceAnimationRef.current = null;
+    const editor = composerRef.current?.querySelector<HTMLElement>(".chat-composer-editor");
+    editor?.style.removeProperty("opacity");
+    editor?.style.removeProperty("transform");
+    promptEntrancePreparedRef.current = false;
+  }, []);
+  // Hide the editor in the same task that clears the submitted draft. Keeping its layout
+  // intact lets the card fold normally, but no fully-visible frame can leak between the fold
+  // and the entrance animation (including when a previous WAAPI animation has a filled frame).
+  const preparePromptEntrance = useCallback(() => {
+    const editor = composerRef.current?.querySelector<HTMLElement>(".chat-composer-editor");
+    promptEntranceAnimationRef.current?.cancel();
+    promptEntranceAnimationRef.current = null;
+    promptEntrancePreparedRef.current = false;
+    submissionEntrancePromiseRef.current = null;
+    if (!editor || prefersReducedMotion()) {
+      editor?.style.removeProperty("opacity");
+      editor?.style.removeProperty("transform");
+      return;
+    }
+    editor.style.opacity = "0";
+    editor.style.transform = "translateY(8px)";
+    promptEntrancePreparedRef.current = true;
+  }, []);
+  const playPromptEntrance = useCallback(async () => {
+    const editor = composerRef.current?.querySelector<HTMLElement>(".chat-composer-editor");
+    if (!editor) return;
+    if (prefersReducedMotion()) {
+      resetPromptEntrance();
+      return;
+    }
+    if (!promptEntrancePreparedRef.current) preparePromptEntrance();
+    if (!promptEntrancePreparedRef.current) return;
+    let animation: Animation;
+    try {
+      animation = editor.animate(
+        [
+          { opacity: 0, transform: "translateY(8px)" },
+          { opacity: 1, transform: "translateY(0)" },
+        ],
+        { duration: 360, easing: "cubic-bezier(0.32, 0.72, 0, 1)", fill: "both" },
+      );
+    } catch {
+      resetPromptEntrance();
+      return;
+    }
+    promptEntranceAnimationRef.current = animation;
+    await animation.finished.catch(() => undefined);
+    if (promptEntranceAnimationRef.current === animation) resetPromptEntrance();
+  }, [preparePromptEntrance, resetPromptEntrance]);
+  // Start the entrance from the fold's own completion callback. The promise is shared so a
+  // cleanup/transition race cannot start two entrances or leave the sender waiting on a
+  // second phase after the card has already settled.
+  const startSubmissionEntrance = useCallback(() => {
+    if (!submissionEntrancePromiseRef.current) {
+      submissionEntrancePromiseRef.current = playPromptEntrance();
+    }
+    return submissionEntrancePromiseRef.current;
+  }, [playPromptEntrance]);
   const waitForSubmissionFold = useCallback((): Promise<void> => {
-    if (!submissionFoldRef.current) return Promise.resolve();
+    if (!submissionFoldRef.current) return startSubmissionEntrance();
     if (!submissionFoldPromiseRef.current) {
       submissionFoldPromiseRef.current = new Promise<void>((resolve) => {
         submissionFoldResolveRef.current = resolve;
       });
     }
     return submissionFoldPromiseRef.current;
-  }, []);
+  }, [startSubmissionEntrance]);
   const finishSubmissionFold = useCallback(() => {
     const resolve = submissionFoldResolveRef.current;
     submissionFoldResolveRef.current = null;
     submissionFoldPromiseRef.current = null;
-    resolve?.();
-  }, []);
-
-  // The prompt row enters only after the card has completed its fold. Await the actual
-  // Web Animations object rather than starting network/transcript work alongside its frames.
-  const promptEntranceAnimationRef = useRef<Animation | null>(null);
-  const playPromptEntrance = useCallback(async () => {
-    const editor = composerRef.current?.querySelector<HTMLElement>(".chat-composer-editor");
-    if (!editor) return;
-    if (prefersReducedMotion()) {
-      promptEntranceAnimationRef.current?.cancel();
-      promptEntranceAnimationRef.current = null;
-      return;
-    }
-    // Create the next animation before cancelling the previous filled animation. Removing
-    // and re-adding a CSS class exposed the fully-visible base style for a frame, which
-    // looked like a flash on subsequent sends.
-    const previous = promptEntranceAnimationRef.current;
-    const animation = editor.animate(
-      [
-        { opacity: 0, transform: "translateY(8px)" },
-        { opacity: 1, transform: "translateY(0)" },
-      ],
-      { duration: 360, easing: "cubic-bezier(0.32, 0.72, 0, 1)", fill: "both" },
-    );
-    promptEntranceAnimationRef.current = animation;
-    previous?.cancel();
-    await animation.finished.catch(() => undefined);
-  }, []);
+    const entrance = startSubmissionEntrance();
+    if (resolve) void entrance.then(resolve, resolve);
+  }, [startSubmissionEntrance]);
   // The phone's keyboard lifts the composer by shrinking the app, and WebKit paints
   // the caret where the field stood before the travel: this puts it back.
   useComposerCaret(textareaRef);
@@ -2294,16 +2332,12 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
           flushDraftImmediately(draftKey);
         }
         onSubmissionPendingChange?.(true);
+        preparePromptEntrance();
         clearInput(true);
         await waitForSubmissionFold();
-        // The prompt row's entrance is the final visual phase. Do not invoke the send
-        // callback (which starts the optimistic transcript and waiting state) until it ends.
-        if (generation !== submissionGenerationRef.current || draftKeyRef.current !== draftKey) {
-          pendingSubmissionDraftRef.current = null;
-          pendingSubmissionInFlightRef.current = false;
-          return false;
-        }
-        await playPromptEntrance();
+        // waitForSubmissionFold resolves only after the fold and its immediately-following
+        // entrance animation have both completed. The send callback remains at the true
+        // dispatch boundary, after the visual transition is finished.
         if (generation !== submissionGenerationRef.current || draftKeyRef.current !== draftKey) {
           pendingSubmissionDraftRef.current = null;
           pendingSubmissionInFlightRef.current = false;
@@ -2364,12 +2398,13 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
       if (!clearBeforeSubmit && unchanged()) clearInput();
       return true;
     } finally {
+      if (clearBeforeSubmit) resetPromptEntrance();
       if (generation === submissionGenerationRef.current) {
         submissionPendingRef.current = false;
       }
       if (clearBeforeSubmit) onSubmissionPendingChange?.(false);
     }
-  }, [draftKey, clearInput, sessionMentionTargetsRef, waitForSubmissionFold, playPromptEntrance, onSubmissionPendingChange]);
+  }, [draftKey, clearInput, sessionMentionTargetsRef, preparePromptEntrance, waitForSubmissionFold, resetPromptEntrance, onSubmissionPendingChange]);
 
   // An empty dock card's Send is a `Continue` prompt: with nothing in the box the arrow picks
   // the conversation's last reply back up, so the reader never hunts for a filler message to type.

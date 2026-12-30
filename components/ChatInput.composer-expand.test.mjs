@@ -35,7 +35,7 @@ const css = readFileSync(new URL("../app/native-theme.css", import.meta.url), "u
 // The tail of the shared submission path's dependency array. Every anchor that slices the
 // submitResolvedMessage body ends at this exact line, so when the path gains a dependency
 // this constant moves once and every slice follows it.
-const SUBMIT_DEPS = "  }, [draftKey, clearInput, sessionMentionTargetsRef, waitForSubmissionFold, playPromptEntrance, onSubmissionPendingChange]);";
+const SUBMIT_DEPS = "  }, [draftKey, clearInput, sessionMentionTargetsRef, preparePromptEntrance, waitForSubmissionFold, resetPromptEntrance, onSubmissionPendingChange]);";
 
 /** One CSS block, by selector. The fork indents whole sections, so the selector only has
     to open its own line; the block runs to the `}` that closes its line. `nth` walks past
@@ -582,17 +582,26 @@ test("an expanded send transitions directly to the empty one-line composer", () 
 });
 
 
-test("the prompt entrance animation finishes before the send callback can start waiting for the model", () => {
-  assert.match(chatInput, /const playPromptEntrance = useCallback\(async \(\) => \{/,
-    "the composer owns an awaitable prompt entrance animation");
+test("the fold starts the prompt entrance immediately, and dispatch waits for it", () => {
+  assert.match(chatInput, /const preparePromptEntrance = useCallback\(\(\) => \{/,
+    "the editor is prepared before the composer is cleared");
+  assert.match(chatInput, /editor\.style\.opacity = "0";[\s\S]*?editor\.style\.transform = "translateY\(8px\)";/,
+    "the editor is hidden synchronously so the fold cannot expose a flash frame");
+  assert.match(chatInput, /const finishSubmissionFold = useCallback\(\(\) => \{[\s\S]*?const entrance = startSubmissionEntrance\(\);/,
+    "the entrance starts in the fold completion callback, with no intervening idle phase");
   assert.match(chatInput, /await animation\.finished\.catch\(\(\) => undefined\);/,
     "the animation wait observes the browser's actual animation rather than a guessed delay");
   const start = chatInput.indexOf("const submitResolvedMessage = useCallback");
   const end = chatInput.indexOf(SUBMIT_DEPS, start);
   const body = chatInput.slice(start, end);
-  assert.ok(body.indexOf("await waitForSubmissionFold();") < body.indexOf("await playPromptEntrance();")
-    && body.indexOf("await playPromptEntrance();") < body.indexOf("submissionResult = submit("),
-    "the order is fold, entrance animation, then prompt submission and waiting state");
+  const prepare = body.indexOf("preparePromptEntrance();");
+  const clear = body.indexOf("clearInput(true);", prepare);
+  const fold = body.indexOf("await waitForSubmissionFold();", clear);
+  const dispatch = body.indexOf("submissionResult = submit(", fold);
+  assert.ok(prepare >= 0 && clear > prepare && fold > clear && dispatch > fold,
+    "the editor is hidden before clear/fold, and dispatch begins only after the fold-triggered entrance finishes");
+  assert.doesNotMatch(body, /await playPromptEntrance\(\)/,
+    "submission does not schedule a second entrance phase after the fold promise resolves");
   assert.match(chatInput, /onSend: \(message: string, images\?: AttachedImage\[\]\) => void \| boolean \| Promise<void \| boolean>/,
     "the composer awaits the send handler's acceptance result");
   assert.match(sessionHook, /await sendAgentCommand\(session\.id, \{[\s\S]*?type: "prompt"/,
@@ -704,27 +713,29 @@ test("composer folds do not run a second damped spacer animation", () => {
 });
 
 
-test("new-session submission keeps the welcome layout until the optimistic prompt exists", () => {
+test("the new-session welcome layout remains through runtime startup until the optimistic prompt exists", () => {
   assert.match(chatWindow, /const \[newSessionSubmissionPending, setNewSessionSubmissionPending\] = useState\(false\);/);
-  assert.match(chatWindow, /const isEmptyNew = \(isNew \|\| newSessionSubmissionPending\) && !loading && !error && messages\.length === 0/,
-    "session promotion alone must not replace the new-session layout with an empty transcript");
+  assert.match(chatWindow, /const isEmptyNew = \(newSessionSubmissionPending \|\| \(isNew && !sessionBusy && !loading && !error\)\)[\s\S]*?messages\.length === 0/,
+    "the pending-submission latch overrides runtime busy/loading gates until the optimistic user row exists");
   assert.match(chatWindow, /onSubmissionPendingChange=\{handleSubmissionPendingChange\}/,
     "the dock composer owns the pending visual transaction");
-  assert.match(chatInput, /onSubmissionPendingChange\?\.\(true\);[\s\S]*?clearInput\(true\);/,
-    "the pending layout is latched after durable persistence and before the composer clears");
+  assert.match(chatInput, /onSubmissionPendingChange\?\.\(true\);[\s\S]*?preparePromptEntrance\(\);[\s\S]*?clearInput\(true\);/,
+    "the pending layout and hidden entrance state are latched after durable persistence and before the composer clears");
   assert.match(chatInput, /if \(clearBeforeSubmit\) onSubmissionPendingChange\?\.\(false\);/,
     "the latch is released after dispatch acknowledgement or refusal");
 });
 
-test("prompt entrance restarts without exposing the base style and holds its final frame", () => {
+test("prompt entrance never exposes the base style when restarted", () => {
   const entrance = chatInput.slice(chatInput.indexOf("const promptEntranceAnimationRef"), chatInput.indexOf("// The phone's keyboard", chatInput.indexOf("const promptEntranceAnimationRef")));
+  assert.ok(entrance.indexOf("promptEntranceAnimationRef.current?.cancel()") < entrance.indexOf('editor.style.opacity = "0"'),
+    "the previous filled animation is cancelled and the hidden inline style is installed in the same task");
   assert.match(entrance, /editor\.animate\([\s\S]*?opacity: 0, transform: "translateY\(8px\)"[\s\S]*?opacity: 1, transform: "translateY\(0\)"/);
-  assert.ok(entrance.indexOf("editor.animate(") < entrance.indexOf("previous?.cancel()"),
-    "the replacement animation is installed before the previous filled animation is cancelled");
   assert.match(entrance, /duration: 360[\s\S]*?fill: "both"/);
   assert.match(entrance, /await animation\.finished\.catch/);
   assert.match(entrance, /if \(prefersReducedMotion\(\)\)/,
     "the entrance respects the user's reduced-motion setting");
+  assert.match(entrance, /resetPromptEntrance\(\)/,
+    "the filled animation and its temporary inline styles are removed together after completion");
 });
 
 

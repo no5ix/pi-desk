@@ -1885,7 +1885,11 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
   }, [activeToolResults, messages]);
   const inputHistory = useMemo(() => buildComposerHistory(messages), [messages]);
 
-  const isEmptyNew = (isNew || newSessionSubmissionPending) && !loading && !error && messages.length === 0 && !isStreaming && !sessionBusy;
+  // Keep the welcome layout latched while a new-session prompt is being prepared and
+  // dispatched. Session creation can mark the runtime busy or loading before the optimistic
+  // user row lands; neither state should replace the composer with an empty transcript page.
+  const isEmptyNew = (newSessionSubmissionPending || (isNew && !sessionBusy && !loading && !error))
+    && messages.length === 0 && !isStreaming;
   // The conversation's scrollport is an overlay scrollbar like the file list's: no bar at
   // rest, the thumb only while the box moves, and it fades on the same beat — one hook
   // (`hooks/useOverlayScrollbar.ts`) and one paint rule for the file tree, the sidebar's
