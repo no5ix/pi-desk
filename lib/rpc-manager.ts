@@ -1778,6 +1778,12 @@ export class AgentSessionWrapper {
     this.unsubscribe = this.inner.subscribe((event: AgentEvent) => {
       this.lastEventType = typeof event.type === "string" ? event.type : null;
       this.lastEventAt = Date.now();
+      // A user steer/follow-up can resume model generation while a long-running shell
+      // command is still active. Abort the side-channel summarizer as soon as Pi exposes
+      // a streaming assistant message; do not wait for its final task-state check.
+      if (this.autoCompactionAbortController && this.inner.agent.state?.streamingMessage) {
+        this.autoCompactionAbortController.abort("model_generation_resumed");
+      }
       // SSE heartbeats are this app's own timer and never reach here; only SDK events
       // do, and only the ones that say work advanced count as progress.
       if (isAgentProgressEvent(event)) {
@@ -1873,7 +1879,10 @@ export class AgentSessionWrapper {
         notifyRunningChange();
       }
       this.trackActiveToolEvent(event);
-      this.checkAutomaticIdleCompaction();
+      // Task starts need an immediate check; the 1.5-second monitor handles later
+      // context changes. Avoid synchronous config/file work on every streamed token,
+      // tool progress update, and unrelated SDK event.
+      if (event.type === "tool_execution_start") this.checkAutomaticIdleCompaction();
       // Cancel the compaction the guard predicted, before the page is told it started.
       if (event.type === "compaction_start") this.cancelPredictedPostRunCompaction(event);
       if (IDLE_RESET_EVENT_TYPES.has(event.type)) this.resetIdleTimer();
@@ -2238,7 +2247,8 @@ export class AgentSessionWrapper {
       this.reportAutoCompactionDiagnostic("completed", "compacted", diagnosticDetails);
     }).catch((error: unknown) => {
       const aborted = controller.signal.aborted || (error instanceof Error && error.name === "AbortError");
-      this.reportAutoCompactionDiagnostic(aborted ? "abandoned" : "failed", aborted ? "aborted" : "summarization_error", {
+      const abortReason = typeof controller.signal.reason === "string" ? controller.signal.reason : "aborted";
+      this.reportAutoCompactionDiagnostic(aborted ? "abandoned" : "failed", aborted ? abortReason : "summarization_error", {
         ...diagnosticDetails,
         error: error instanceof Error ? error.message : String(error),
       });
@@ -2466,6 +2476,14 @@ export class AgentSessionWrapper {
     if (!finalTaskCheck.ok) return abandoned(finalTaskCheck.reason);
     signal.throwIfAborted();
     if (!this.isAlive()) return abandoned("session_destroyed");
+
+    // The summarizer runs asynchronously while the user can still steer the session.
+    // Even if a short generation starts and finishes between our task checks, never
+    // append a compaction built from an obsolete transcript projection.
+    const currentProjection = session.sessionManager.buildSessionProjection();
+    const originalTailId = projection.entries.at(-1)?.sourceEntry.id;
+    const currentTailId = currentProjection.entries.at(-1)?.sourceEntry.id;
+    if (currentTailId !== originalTailId) return abandoned("transcript_changed_during_compaction");
 
     const entryId = session.sessionManager.appendCompaction(
       summary.summary,
