@@ -85,3 +85,10 @@ test("visibility restoration maintains the selected agent event stream", () => {
   assert.ok(handler.includes("void renewLease()"));
   assert.ok(handler.includes("maintainEventsConnected(sid)"));
 });
+
+test("parallel and forced agent-state reads are deadline-bounded", () => {
+  const load = source.slice(source.indexOf("const loadSession ="), source.indexOf("\\n  const invalidateSessionReads"));
+  assert.match(load, /fetchWithRetry\\(\\`\\/api\\/sessions\\/\\$\\{encodeURIComponent\\(sid\\)\\}\\/state\\`, \\{ shouldRetry: isCurrent \\}\\)/);
+  assert.match(load, /readJsonWithDeadline<\\{ running: boolean; state\\?: AgentStateResponse \\}>\\(response, PANEL_READ_TIMEOUT_MS\\)/);
+  assert.match(load, /readJsonWithDeadline<\\{ running: boolean; state\\?: AgentStateResponse \\}>\\(stateRes, PANEL_READ_TIMEOUT_MS\\)/);
+});
