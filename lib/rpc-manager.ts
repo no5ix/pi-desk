@@ -46,6 +46,8 @@ import { readSessionUiState } from "./session-ui-state";
 import { backgroundTasksRunningCount, listBackgroundTasksRunning } from "./background-tasks/running-index";
 import { matchesTaskPattern, readAutoCompactionConfig, resolveAutoCompactionProjectId } from "./auto-compaction";
 import { evaluateAutoCompactionEligibility, validateAutoCompactionContinuation } from "./auto-compaction-runtime.ts";
+
+const AUTO_COMPACTION_RETRY_DELAY_MS = 30_000;
 import { LongRunningCommandCollector } from "./long-running-command-collector.ts";
 import { getPiDeskConfigPath, isPiDeskSentinelEnabledSync } from "./pi-desk-config/store.ts";
 import { resolveSessionPluginExtensionPaths } from "./sandbox/plugin-worker-plan.ts";
@@ -731,6 +733,8 @@ export class AgentSessionWrapper {
   private autoCompactionNestedAnchors = new Map<string, string>();
   private autoCompactionBackgroundTasks = new Map<string, { command: string; name: string; startTime: number }>();
   private readonly autoCompactionCompactedForegroundIds = new Set<string>();
+  private autoCompactionForegroundAttemptedAt = new Map<string, number>();
+  private autoCompactionBackgroundAttemptedAt = new Map<string, number>();
   private readonly autoCompactionCompactedBackgroundIds = new Set<string>();
   private autoCompactionTimer: ReturnType<typeof setInterval> | null = null;
   private lastAutoCompactionDiagnosticKey = "";
@@ -1855,6 +1859,7 @@ export class AgentSessionWrapper {
         this.autoCompactionForegroundStarts.clear();
         this.autoCompactionNestedAnchors.clear();
         this.autoCompactionCompactedForegroundIds.clear();
+        this.autoCompactionForegroundAttemptedAt.clear();
         this.syncAutomaticIdleCompactionMonitor();
       }
       // Renames (this window, another window, or an extension) bump the list
@@ -2010,6 +2015,7 @@ export class AgentSessionWrapper {
         const nestedPrefix = `${toolCallId}/`;
         this.autoCompactionForegroundStarts.delete(toolCallId);
         this.autoCompactionCompactedForegroundIds.delete(toolCallId);
+        this.autoCompactionForegroundAttemptedAt.delete(toolCallId);
         this.autoCompactionNestedAnchors.delete(toolCallId);
         // A parent execution ending also closes any child executions it spawned.
         for (const id of this.autoCompactionForegroundStarts.keys()) {
@@ -2017,6 +2023,7 @@ export class AgentSessionWrapper {
           this.longRunningCollector().recordForegroundEnd(id, Date.now(), foregroundExitCode(event));
           this.autoCompactionForegroundStarts.delete(id);
           this.autoCompactionCompactedForegroundIds.delete(id);
+          this.autoCompactionForegroundAttemptedAt.delete(id);
         }
         for (const id of this.autoCompactionNestedAnchors.keys()) {
           if (id.startsWith(nestedPrefix)) this.autoCompactionNestedAnchors.delete(id);
@@ -2040,6 +2047,7 @@ export class AgentSessionWrapper {
       this.longRunningCollector().recordForegroundEnd(toolCallId, Date.now(), foregroundExitCode(event));
       this.autoCompactionForegroundStarts.delete(toolCallId);
       this.autoCompactionCompactedForegroundIds.delete(toolCallId);
+      this.autoCompactionForegroundAttemptedAt.delete(toolCallId);
       this.activeToolEvents.delete(toolCallId);
       const nestedPrefix = `${toolCallId}/`;
       for (const id of this.activeToolEvents.keys()) {
@@ -2050,6 +2058,7 @@ export class AgentSessionWrapper {
           this.longRunningCollector().recordForegroundEnd(id, Date.now(), foregroundExitCode(event));
           this.autoCompactionForegroundStarts.delete(id);
           this.autoCompactionCompactedForegroundIds.delete(id);
+          this.autoCompactionForegroundAttemptedAt.delete(id);
         }
       }
       for (const id of this.autoCompactionNestedAnchors.keys()) {
@@ -2096,7 +2105,8 @@ export class AgentSessionWrapper {
     // Emit only transitions, not one identical diagnostic every 1.5 seconds.
     const foregroundIds = Array.isArray(details.foregroundTaskIds) ? details.foregroundTaskIds.join(",") : "";
     const backgroundIds = Array.isArray(details.backgroundTaskIds) ? details.backgroundTaskIds.join(",") : "";
-    const key = `${stage}:${reason}:${foregroundIds}:${backgroundIds}`;
+    const retryIds = Array.isArray(details.retryBackoffTaskIds) ? details.retryBackoffTaskIds.join(",") : "";
+    const key = `${stage}:${reason}:${foregroundIds}:${backgroundIds}:${retryIds}`;
     if (key === this.lastAutoCompactionDiagnosticKey) return;
     this.lastAutoCompactionDiagnosticKey = key;
     if (alive) {
@@ -2126,16 +2136,39 @@ export class AgentSessionWrapper {
     const patterns = config.projects[project.id]?.taskPatterns ?? [];
     const matchesTask = (command: string, name: string): boolean =>
       command.length > 0 && patterns.some((pattern) => matchesTaskPattern(pattern.value, command, name));
-    const matchingForegroundEntries = [...this.autoCompactionForegroundStarts.entries()].filter(([id, task]) =>
-      !this.autoCompactionCompactedForegroundIds.has(id) && matchesTask(task.command, task.name),
+    const matchingForegroundEntries = [...this.autoCompactionForegroundStarts.entries()].filter(([, task]) =>
+      matchesTask(task.command, task.name),
     );
+    const now = Date.now();
+    const activeForegroundEntries = matchingForegroundEntries.filter(([id]) =>
+      !this.autoCompactionCompactedForegroundIds.has(id),
+    );
+    const retryingForegroundEntries = activeForegroundEntries.filter(([id]) => {
+      const attemptedAt = this.autoCompactionForegroundAttemptedAt.get(id);
+      return attemptedAt !== undefined && now - attemptedAt < AUTO_COMPACTION_RETRY_DELAY_MS;
+    });
     // Never authorize compaction with a synthetic nested ID that cannot be located in
     // the persisted assistant transcript.
-    const foregroundEntries = matchingForegroundEntries.filter(([, task]) => Boolean(task.anchorToolCallId));
-    const unanchoredForegroundTaskCount = matchingForegroundEntries.length - foregroundEntries.length;
-    const backgroundEntries = [...this.autoCompactionBackgroundTasks.entries()].filter(([id, task]) =>
-      !this.autoCompactionCompactedBackgroundIds.has(id) && matchesTask(task.command, task.name),
+    const foregroundEntries = activeForegroundEntries.filter(([id, task]) =>
+      Boolean(task.anchorToolCallId) && !retryingForegroundEntries.some(([retryId]) => retryId === id),
     );
+    const unanchoredForegroundTaskCount = activeForegroundEntries.filter(([, task]) => !task.anchorToolCallId).length;
+    const matchingBackgroundEntries = [...this.autoCompactionBackgroundTasks.entries()].filter(([, task]) =>
+      matchesTask(task.command, task.name),
+    );
+    const activeBackgroundEntries = matchingBackgroundEntries.filter(([id]) =>
+      !this.autoCompactionCompactedBackgroundIds.has(id),
+    );
+    const retryingBackgroundEntries = activeBackgroundEntries.filter(([id]) => {
+      const attemptedAt = this.autoCompactionBackgroundAttemptedAt.get(id);
+      return attemptedAt !== undefined && now - attemptedAt < AUTO_COMPACTION_RETRY_DELAY_MS;
+    });
+    const backgroundEntries = activeBackgroundEntries.filter(([id]) =>
+      !retryingBackgroundEntries.some(([retryId]) => retryId === id),
+    );
+    const alreadyCompactedTaskCount =
+      matchingForegroundEntries.filter(([id]) => this.autoCompactionCompactedForegroundIds.has(id)).length
+      + matchingBackgroundEntries.filter(([id]) => this.autoCompactionCompactedBackgroundIds.has(id)).length;
     const decision = evaluateAutoCompactionEligibility({
       alive,
       compacting: this.autoCompactionInProgress || this.inner.isCompacting,
@@ -2145,6 +2178,8 @@ export class AgentSessionWrapper {
       hasTaskPatterns: patterns.length > 0,
       matchingForegroundTasks: foregroundEntries.length,
       unanchoredForegroundTasks: unanchoredForegroundTaskCount,
+      retryBackoffTasks: retryingForegroundEntries.length + retryingBackgroundEntries.length,
+      alreadyCompactedTasks: alreadyCompactedTaskCount,
       matchingBackgroundTasks: backgroundEntries.length,
       isStreaming: this.inner.isStreaming,
       hasStreamingMessage: Boolean(this.inner.agent.state?.streamingMessage),
@@ -2155,9 +2190,15 @@ export class AgentSessionWrapper {
       projectId: project.id,
       matchingForegroundTaskCount: foregroundEntries.length,
       unanchoredForegroundTaskCount,
+      retryBackoffTaskCount: retryingForegroundEntries.length + retryingBackgroundEntries.length,
+      alreadyCompactedTaskCount,
       matchingBackgroundTaskCount: backgroundEntries.length,
       foregroundTaskIds: foregroundEntries.map(([id]) => id),
       backgroundTaskIds: backgroundEntries.map(([id]) => id),
+      retryBackoffTaskIds: [
+        ...retryingForegroundEntries.map(([id]) => id),
+        ...retryingBackgroundEntries.map(([id]) => id),
+      ],
     };
     this.reportAutoCompactionDiagnostic("eligibility", decision.reason, diagnosticDetails);
     if (!decision.eligible) return;
@@ -2165,6 +2206,9 @@ export class AgentSessionWrapper {
     const controller = new AbortController();
     this.autoCompactionAbortController = controller;
     this.autoCompactionInProgress = true;
+    const attemptedAt = Date.now();
+    for (const [id] of foregroundEntries) this.autoCompactionForegroundAttemptedAt.set(id, attemptedAt);
+    for (const [id] of backgroundEntries) this.autoCompactionBackgroundAttemptedAt.set(id, attemptedAt);
     this.emit({
       type: "auto_compaction_start",
       running: this.isRunning(),
@@ -2465,6 +2509,9 @@ export class AgentSessionWrapper {
       this.autoCompactionBackgroundTasks = running;
       for (const id of this.autoCompactionCompactedBackgroundIds) {
         if (!running.has(id)) this.autoCompactionCompactedBackgroundIds.delete(id);
+      }
+      for (const id of this.autoCompactionBackgroundAttemptedAt.keys()) {
+        if (!running.has(id)) this.autoCompactionBackgroundAttemptedAt.delete(id);
       }
       this.syncAutomaticIdleCompactionMonitor();
       this.checkAutomaticIdleCompaction();
@@ -4573,6 +4620,8 @@ export class AgentSessionWrapper {
     this.autoCompactionBackgroundTasks.clear();
     this.autoCompactionCompactedForegroundIds.clear();
     this.autoCompactionCompactedBackgroundIds.clear();
+    this.autoCompactionForegroundAttemptedAt.clear();
+    this.autoCompactionBackgroundAttemptedAt.clear();
     this._alive = false;
     this.postRunCompactionGuard = false;
     // The liveness timer is unref'ed, so it cannot hold the process; it must still stop,
