@@ -116,7 +116,7 @@ function MarkdownPreviewCode(props: { className?: string; children?: ReactNode }
     if (lang === "mermaid") {
       return <MermaidBlock code={raw.replace(/\n$/, "")} defaultPreview />;
     }
-    return <CodeBlock code={raw.replace(/\n$/, "")} lang={lang} />;
+    return <CodeBlock code={raw.replace(/\n$/, "")} lang={lang} deferHighlight />;
   }
   return <code className={className} {...rest}>{children}</code>;
 }
