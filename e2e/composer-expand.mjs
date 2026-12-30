@@ -81,8 +81,8 @@ const layoutStart = chatInput.indexOf("const submissionFold = submissionFoldRef.
 const layoutEnd = chatInput.indexOf("  }, [stacked, expanded]);", layoutStart);
 assert.ok(layoutStart >= 0 && layoutEnd > layoutStart, "the card layout effect coordinates the fold");
 const layoutFlow = chatInput.slice(layoutStart, layoutEnd);
-assert.ok(layoutFlow.indexOf("card.classList.add(\\"is-measuring\\")") < layoutFlow.indexOf("growComposerTextarea(ta, { animate: false })"), "the textarea reaches its final geometry without starting its own transition");
-assert.ok(layoutFlow.includes("card.addEventListener(\\"transitionend\\", settle)") && layoutFlow.includes("card.addEventListener(\\"transitioncancel\\", settle)"), "the card releases the fold on either transition completion or cancellation");
+assert.ok(layoutFlow.indexOf('card.classList.add("is-measuring")') < layoutFlow.indexOf("growComposerTextarea(ta, { animate: false })"), "the textarea reaches its final geometry without starting its own transition");
+assert.ok(layoutFlow.includes('card.addEventListener("transitionend", settle)') && layoutFlow.includes('card.addEventListener("transitioncancel", settle)'), "the card releases the fold on either transition completion or cancellation");
 assert.ok(chatInput.includes("if (skipNextExpandedTextareaEffectRef.current)"), "the passive textarea effect cannot start a second submission animation");
 
 for (const needle of [
