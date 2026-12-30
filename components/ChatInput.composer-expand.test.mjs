@@ -144,7 +144,7 @@ test("the corner is measured out of the box, released and restored", () => {
 test("a prompt that shrinks back to the device's threshold folds the card again", () => {
   // The corner that arrived with the second line has to leave with it, and a card left open
   // as the editor after the last line was deleted kept a tall box around one character.
-  const fold = /const wasCornerRef = useRef\(false\);[\s\S]*?\}, \[textLines, cornerMinLines, expanded, onExpandedChange\]\);/.exec(chatInput);
+  const fold = /const wasCornerRef = useRef\(false\);[\s\S]*?\}, \[textLines, cornerMinLines, expanded, changeExpanded\]\);/.exec(chatInput);
   assert.ok(fold, "an effect keyed to the line count");
   const body = fold[0];
   assert.ok(/wasCornerRef\.current = true;/.test(body) && /textLines > cornerMinLines/.test(body),
@@ -446,15 +446,15 @@ test("a send from the tall editor folds it in the batch that clears the box (no 
     "the tall editor folds in the batch that empties the box — not two ChatWindow commits later");
   assert.match(body, /setTextLines\(1\);/,
     "the line count moves in the same batch, so the card takes one fold, not two");
-  const foldAt = body.indexOf("onExpandedChange?.(false)");
+  const foldAt = body.indexOf("changeExpanded(false)");
   const wordsGoneAt = body.indexOf('setValue("")');
   assert.ok(foldAt >= 0 && wordsGoneAt >= 0 && foldAt < wordsGoneAt,
     "the fold is asked before the words go — one batch, one commit, the animation starts with the send");
-  assert.match(body, /expanded, onExpandedChange/, "the callback's deps carry the editor's state it folds");
+  assert.match(body, /expanded, changeExpanded/, "the callback's deps carry the editor's state it folds");
 });
 
 test("an expanded send transitions directly to the empty one-line composer", () => {
-  const clear = /const clearInput = useCallback\\(\\(\\) => \\{([\\s\\S]*?)\\n  \\}, \\[/.exec(chatInput);
+  const clear = /const clearInput = useCallback\(\(\) => \{([\s\S]*?)\n  \}, \[/.exec(chatInput);
   assert.ok(clear, "the composer owns one atomic clear operation");
   const clearBody = clear[1];
   const collapse = clearBody.indexOf("if (expanded) changeExpanded(false);");
@@ -463,7 +463,7 @@ test("an expanded send transitions directly to the empty one-line composer", () 
   assert.ok(collapse >= 0 && lineReset > collapse && emptyDraft > lineReset,
     "expanded state, line count, and empty text are reset together in clearInput");
 
-  const submit = /const submitResolvedMessage = useCallback\\(async \\(([\\s\\S]*?)\\n  \\}, \\[draftKey, clearInput, expanded, sessionMentionTargetsRef\\]\\);/.exec(chatInput);
+  const submit = /const submitResolvedMessage = useCallback\(async \(([\s\S]*?)\n  \}, \[draftKey, clearInput, expanded, sessionMentionTargetsRef\]\);/.exec(chatInput);
   assert.ok(submit, "the shared submission path is present");
   const body = submit[1];
   const resolve = body.indexOf("await resolveSessionReferences(msg, targets)");
@@ -474,6 +474,6 @@ test("an expanded send transitions directly to the empty one-line composer", () 
     "the original draft remains intact until reference resolution succeeds");
   assert.ok(paint > clearBeforeSubmit && send > paint,
     "the single cleared one-line state gets a paint before transcript submission");
-  assert.doesNotMatch(body.slice(0, resolve), /changeExpanded\\(false\\)|setTextLines\\(1\\)/,
+  assert.doesNotMatch(body.slice(0, resolve), /changeExpanded\(false\)|setTextLines\(1\)/,
     "submission must not fold the still-populated draft in a separate visual step");
 });
