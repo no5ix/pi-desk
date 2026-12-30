@@ -1969,9 +1969,11 @@ export class AgentSessionWrapper {
     if (isNestedToolExecutionEvent(event)) {
       const parentToolCallId = typeof event.parentToolCallId === "string" ? event.parentToolCallId : "";
       const parentTask = this.autoCompactionForegroundStarts.get(parentToolCallId);
-      const anchorToolCallId = this.autoCompactionNestedAnchors.get(parentToolCallId)
-        ?? parentTask?.anchorToolCallId
-        ?? parentToolCallId;
+      const inheritedAnchor = this.autoCompactionNestedAnchors.get(parentToolCallId)
+        ?? parentTask?.anchorToolCallId;
+      // A nested ID contains "/" by SDK contract. If its start frame was missed,
+      // fail closed rather than persisting a summary against a synthetic transcript ID.
+      const anchorToolCallId = inheritedAnchor ?? (parentToolCallId.includes("/") ? "" : parentToolCallId);
       if (event.type === "tool_execution_start") {
         // Keep the transcript anchor for every nested execution, including non-shell
         // intermediates, so a deeper shell descendant never anchors to a synthetic ID.
