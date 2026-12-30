@@ -9,7 +9,7 @@
  *   node --experimental-strip-types scripts/markdown-preview-bench.mjs --blocks=250,1000,2500
  *   node --experimental-strip-types scripts/markdown-preview-bench.mjs --json=test-results/markdown-preview-bench.json
  */
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -62,26 +62,32 @@ function timerPlugin(onParsed) {
   };
 }
 
-async function measureBrowserLayout(browser, html) {
+async function measureBrowserLayout(browser, html, themeCss) {
   const page = await browser.newPage({ viewport: { width: 1180, height: 820 } });
   try {
     await page.setContent("<!doctype html><html><head><style>"
-      + "body{margin:0;font:14px/1.55 system-ui,sans-serif}.markdown-body{padding:24px 32px}"
-      + "pre{overflow:auto}table{border-collapse:collapse;width:100%}td,th{padding:4px 8px;border:1px solid #ccc}"
-      + "</style></head><body>" + html + "</body></html>", { waitUntil: "load" });
-    return await page.evaluate(() => {
-      const start = performance.now();
-      const elements = [...document.querySelectorAll("*")];
-      let checksum = 0;
-      for (const element of elements) {
-        const rect = element.getBoundingClientRect();
-        checksum += rect.width + rect.height;
+      + "html,body{margin:0;height:100%;font:14px/1.55 system-ui,sans-serif}.preview-scroll{height:820px;overflow:auto}"
+      + ".markdown-body{padding:24px 32px}pre{overflow:auto}table{border-collapse:collapse;width:100%}"
+      + "td,th{padding:4px 8px;border:1px solid #ccc}" + themeCss
+      + "</style></head><body><div class=\"preview-scroll\">" + html + "</div></body></html>", { waitUntil: "load" });
+    return await page.evaluate(async () => {
+      const scroller = document.querySelector(".preview-scroll");
+      const root = document.querySelector(".markdown-file-preview");
+      const positions = [0, 0.5, 1];
+      const samples = [];
+      for (const fraction of positions) {
+        scroller.scrollTop = Math.max(0, (scroller.scrollHeight - scroller.clientHeight) * fraction);
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const start = performance.now();
+        const rect = root.getBoundingClientRect();
+        const scrollHeight = root.scrollHeight;
+        samples.push({ fraction, layoutMs: Number((performance.now() - start).toFixed(2)), scrollHeight, top: rect.top });
       }
       return {
-        layoutMs: Number((performance.now() - start).toFixed(2)),
-        domElements: elements.length,
-        scrollHeight: document.documentElement.scrollHeight,
-        geometryChecksum: Math.round(checksum),
+        layoutSamples: samples,
+        maxLayoutMs: Math.max(...samples.map((sample) => sample.layoutMs)),
+        domElements: document.querySelectorAll("*").length,
+        scrollHeight: root.scrollHeight,
       };
     });
   } finally {
@@ -89,6 +95,7 @@ async function measureBrowserLayout(browser, html) {
   }
 }
 
+const themeCss = await readFile(new URL("../app/native-theme.css", import.meta.url), "utf8");
 const browser = await chromium.launch({ headless: true });
 const results = [];
 try {
@@ -102,7 +109,7 @@ try {
     let parseCompletedAt = null;
     const renderStart = performance.now();
     const html = renderToStaticMarkup(
-      React.createElement("div", { className: "markdown-body markdown-file-preview" },
+      React.createElement("div", { className: "markdown-body markdown-file-preview" + (normalized.length >= 32_000 ? " markdown-file-preview--large" : "") },
         parsedFrontmatter.data ? React.createElement("pre", null, JSON.stringify(parsedFrontmatter.data)) : null,
         React.createElement(ReactMarkdown, {
           remarkPlugins: [timerPlugin((time) => { parseCompletedAt ??= time; }), ...markdownPreviewRemarkPlugins],
@@ -113,7 +120,7 @@ try {
     const renderEnd = performance.now();
     const parseMs = parseCompletedAt === null ? null : parseCompletedAt - renderStart;
     const pipelineMs = parseCompletedAt === null ? null : renderEnd - parseCompletedAt;
-    const browserLayout = await measureBrowserLayout(browser, html);
+    const browserLayout = await measureBrowserLayout(browser, html, themeCss);
     const result = {
       blocks,
       sourceBytes: Buffer.byteLength(source),
