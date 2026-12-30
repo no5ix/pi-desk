@@ -299,12 +299,7 @@ export interface ChatInputHandle {
     sendLaterAt?: number | null,
   ) => void;
   /** Clear a pending send only when the restored composer still matches the accepted payload. */
-  clearPendingSubmission: (
-    expectedValue: string,
-    expectedImages: ChatDraftImage[],
-    expectedFiles: ChatDraftFile[],
-    targetDraftKey: string,
-  ) => boolean;
+  clearPendingSubmission: (expectedValue: string, targetDraftKey: string) => boolean;
   /**
    * A scheduled prompt the reader is taking back to rewrite: its words, pictures and attached
    * files return to this box (the composer's own restore path, attachments included) and the moment
@@ -1622,15 +1617,13 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
       setAtQuery(null);
       setHistoryMenuOpen(false);
     },
-    clearPendingSubmission(expectedValue, expectedImages, expectedFiles, targetDraftKey) {
+    clearPendingSubmission(expectedValue, targetDraftKey) {
       if (targetDraftKey !== draftKeyRef.current || valueRef.current !== expectedValue) return false;
-      const currentImages = attachedImagesRef.current.map(imageToDraftImage);
-      const currentFiles = attachedFilesRef.current;
-      // Empty attachment refs can mean the async IndexedDB restore has not landed yet.
-      // A non-empty, different set means the reader has already changed this composition.
-      if (currentImages.length && JSON.stringify(currentImages) !== JSON.stringify(expectedImages)) return false;
-      if (currentFiles.length && JSON.stringify(currentFiles) !== JSON.stringify(expectedFiles)) return false;
+      // A changed attachment set is a new composition even when its text stayed the same.
+      if (attachmentsTouchedRef.current.has(targetDraftKey)) return false;
       pendingSubmissionDraftRef.current = null;
+      pendingSubmissionInFlightRef.current = false;
+      pendingSubmissionAttachmentsReadyRef.current = true;
       clearInput();
       return true;
     },
@@ -1917,12 +1910,20 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
 
   useEffect(() => {
     if (!draftKey || draftKeyRef.current !== draftKey) return;
-    const draft = pendingSubmissionDraftRef.current ?? {
-      value,
-      images: attachedImages.map(imageToDraftImage),
-      files: attachedFiles,
-      ...(sendLaterAt !== null ? { sendLaterAt } : {}),
-    };
+    const pendingDraft = pendingSubmissionDraftRef.current;
+    if (pendingDraft?.pendingSubmissionHasAttachments && !pendingSubmissionAttachmentsReadyRef.current) return;
+    if (pendingDraft && !pendingSubmissionInFlightRef.current && value !== pendingDraft.value) {
+      pendingSubmissionDraftRef.current = null;
+    }
+    const activePendingDraft = pendingSubmissionDraftRef.current;
+    const draft = activePendingDraft && (pendingSubmissionInFlightRef.current || value === activePendingDraft.value)
+      ? activePendingDraft
+      : {
+          value,
+          images: attachedImages.map(imageToDraftImage),
+          files: attachedFiles,
+          ...(sendLaterAt !== null ? { sendLaterAt } : {}),
+        };
     setDraft(draftKey, draft);
     // This device's copy of its own composer (lib/composer-copies.ts). No other
     // device can write this record, so there is no race to lose and nothing that
@@ -1945,7 +1946,16 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
     let alive = true;
     void loadStoredDraftAttachments(startedIn)
       .then((draft) => {
-        if (!alive || !draft || draftKeyRef.current !== startedIn) return;
+        if (!alive || draftKeyRef.current !== startedIn) return;
+        pendingSubmissionAttachmentsReadyRef.current = true;
+        if (pendingSubmissionDraftRef.current?.pendingSubmissionFingerprint && draft) {
+          pendingSubmissionDraftRef.current = {
+            ...pendingSubmissionDraftRef.current,
+            images: draft.images,
+            files: draft.files ?? [],
+          };
+        }
+        if (!draft) return;
         // The user has edited this composer's attachments: their box is the truth now.
         if (attachmentsTouchedRef.current.has(startedIn)) return;
         const restoredImages = draftImagesToAttachedImages(draft.images);
@@ -1961,7 +1971,10 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
           return restoredFiles;
         });
       })
-      .catch(() => { /* a store the browser refuses: the draft stays as this page has it */ });
+      .catch(() => {
+        pendingSubmissionAttachmentsReadyRef.current = true;
+        /* a store the browser refuses: the draft stays as this page has it */
+      });
     return () => { alive = false; };
   }, [draftKey]);
 
@@ -2125,7 +2138,18 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
   const submissionPendingRef = useRef(false);
   // Keep the clicked prompt durable through the fold, entrance animation, and server
   // acknowledgement. A reload during any of those phases must not lose the submission.
-  const pendingSubmissionDraftRef = useRef<ChatDraft | null>(null);
+  const initialPendingDraft = draftKey ? getDraft(draftKey) : null;
+  const pendingSubmissionDraftRef = useRef<ChatDraft | null>(
+    initialPendingDraft?.pendingSubmissionFingerprint ? initialPendingDraft : null,
+  );
+  const pendingSubmissionInFlightRef = useRef(false);
+  const pendingSubmissionAttachmentsReadyRef = useRef(!initialPendingDraft?.pendingSubmissionHasAttachments);
+  useLayoutEffect(() => {
+    const stored = draftKey ? getDraft(draftKey) : null;
+    pendingSubmissionDraftRef.current = stored?.pendingSubmissionFingerprint ? stored : null;
+    pendingSubmissionInFlightRef.current = false;
+    pendingSubmissionAttachmentsReadyRef.current = !stored?.pendingSubmissionHasAttachments;
+  }, [draftKey]);
   const submissionGenerationRef = useRef(0);
   useEffect(() => () => {
     submissionGenerationRef.current += 1;
@@ -2174,11 +2198,14 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
               })),
             ]
           : submittedMessage;
+        pendingSubmissionInFlightRef.current = true;
+        pendingSubmissionAttachmentsReadyRef.current = true;
         pendingSubmissionDraftRef.current = {
           value: text,
           images: images.map((image) => imageToDraftImage(image)),
           files,
           pendingSubmissionFingerprint: userMessageFingerprint({ role: "user", content: submittedContent }),
+          pendingSubmissionHasAttachments: images.length > 0 || files.length > 0,
           ...(sendLaterAtRef.current !== null ? { sendLaterAt: sendLaterAtRef.current } : {}),
         };
         // Do not rely on the normal debounced effect: the reader can reload during
@@ -2194,11 +2221,13 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
         // callback (which starts the optimistic transcript and waiting state) until it ends.
         if (generation !== submissionGenerationRef.current || draftKeyRef.current !== draftKey) {
           pendingSubmissionDraftRef.current = null;
+          pendingSubmissionInFlightRef.current = false;
           return false;
         }
         await playPromptEntrance();
         if (generation !== submissionGenerationRef.current || draftKeyRef.current !== draftKey) {
           pendingSubmissionDraftRef.current = null;
+          pendingSubmissionInFlightRef.current = false;
           return false;
         }
       }
@@ -2211,11 +2240,15 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
       });
       const accepted = await (submissionResult as void | boolean | Promise<void | boolean>);
       if (accepted === false) {
-        if (clearBeforeSubmit) pendingSubmissionDraftRef.current = null;
+        if (clearBeforeSubmit) {
+          pendingSubmissionDraftRef.current = null;
+          pendingSubmissionInFlightRef.current = false;
+        }
         return false;
       }
       if (clearBeforeSubmit && pendingSubmissionDraftRef.current) {
         pendingSubmissionDraftRef.current = null;
+        pendingSubmissionInFlightRef.current = false;
         if (draftKey) clearSentDraft(draftKey);
         if (draftKey) clearDeviceCopy(draftKey);
       }
