@@ -13,6 +13,8 @@ on:
       - "components/MermaidBlock.tsx"
       - "components/MermaidBlock.test.mjs"
       - "components/MarkdownPreviewCompatibility.test.mjs"
+      - "e2e/ayu-theme.fixture.jsx"
+      - "e2e/markdown-preview-stability.mjs"
       - "lib/markdown.ts"
       - "lib/frontmatter.ts"
       - "app/native-theme.css"
@@ -47,6 +49,8 @@ jobs:
             components/AppShell.file-viewer-state.test.mjs \
             components/MermaidBlock.test.mjs \
             components/MarkdownPreviewCompatibility.test.mjs
+      - name: Exercise real FileViewer close and reopen behavior
+        run: node e2e/markdown-preview-stability.mjs
       - name: Type-check the complete application
         run: npx tsc --noEmit
       - name: Benchmark representative large Markdown documents
