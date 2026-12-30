@@ -1,0 +1,96 @@
+import { pageStreamLabel, registerPageStream } from "@/lib/page-stream-registry";
+import { hasTerminal, subscribeTerminal, type TerminalEvent } from "@/lib/terminal-manager";
+
+export const dynamic = "force-dynamic";
+export const runtime = "nodejs";
+const MAX_TERMINALS_PER_STREAM = 64;
+type CursorMap = Record<string, number>;
+
+function decodeCursors(value: string | null): CursorMap {
+  if (!value) return {};
+  try {
+    const parsed = JSON.parse(Buffer.from(value, "base64url").toString("utf8")) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const result: CursorMap = {};
+    for (const [id, offset] of Object.entries(parsed)) {
+      if (typeof offset === "number" && Number.isSafeInteger(offset) && offset >= 0) result[id] = offset;
+    }
+    return result;
+  } catch { return {}; }
+}
+function encodeCursors(cursors: CursorMap): string { return Buffer.from(JSON.stringify(cursors)).toString("base64url"); }
+
+export async function GET(req: Request): Promise<Response> {
+  const url = new URL(req.url);
+  let requested: unknown;
+  try { requested = JSON.parse(url.searchParams.get("ids") ?? "[]"); } catch { requested = null; }
+  if (!Array.isArray(requested) || requested.length === 0 || requested.length > MAX_TERMINALS_PER_STREAM) {
+    return new Response("Invalid terminal subscription set", { status: 400 });
+  }
+  const ids = [...new Set(requested.filter((id): id is string => typeof id === "string" && id.length > 0 && id.length <= 128))]
+    .filter((id) => hasTerminal(id));
+  if (ids.length === 0) return new Response("No terminals found", { status: 404 });
+  const headerCursor = req.headers.get("last-event-id");
+  const cursors = decodeCursors(headerCursor || url.searchParams.get("cursors"));
+  let closeStream: (closeController: boolean) => void = () => {};
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      const encoder = new TextEncoder();
+      let closed = false;
+      let heartbeat: ReturnType<typeof setInterval> | null = null;
+      const subscriptions = new Map<string, () => void>();
+      const releasePage = registerPageStream(pageStreamLabel("terminal", req));
+      const cleanup = (closeController: boolean) => {
+        if (closed) return;
+        closed = true;
+        releasePage();
+        if (heartbeat) clearInterval(heartbeat);
+        for (const unsubscribe of subscriptions.values()) unsubscribe();
+        subscriptions.clear();
+        req.signal.removeEventListener("abort", abort);
+        if (closeController) { try { controller.close(); } catch { /* already closed */ } }
+      };
+      const abort = () => cleanup(true);
+      const send = (terminalId: string, event: TerminalEvent) => {
+        if (closed) return;
+        try {
+          if ((controller.desiredSize ?? 0) <= 0) { cleanup(true); return; }
+          if (event.type === "output") cursors[terminalId] = event.offset;
+          const id = encodeCursors(cursors);
+          controller.enqueue(encoder.encode(`id: ${id}\ndata: ${JSON.stringify({ terminalId, event })}\n\n`));
+          if (event.type === "exit" || event.type === "closed") {
+            subscriptions.get(terminalId)?.();
+            subscriptions.delete(terminalId);
+          }
+        } catch { cleanup(false); }
+      };
+      closeStream = cleanup;
+      controller.enqueue(encoder.encode(":\n\n"));
+      for (const id of ids) {
+        const subscription = subscribeTerminal(id, (event) => send(id, event), cursors[id]);
+        if (!subscription) continue;
+        subscriptions.set(id, subscription.unsubscribe);
+        send(id, subscription.output);
+        if (subscription.exited) send(id, { type: "exit", exitCode: subscription.exitCode ?? 0 });
+        if (closed) return;
+      }
+      req.signal.addEventListener("abort", abort, { once: true });
+      if (req.signal.aborted) { abort(); return; }
+      heartbeat = setInterval(() => {
+        try {
+          if ((controller.desiredSize ?? 0) <= 0) cleanup(true);
+          else if (!closed) controller.enqueue(encoder.encode(":\n\n"));
+        } catch { cleanup(false); }
+      }, 30_000);
+    },
+    cancel() { closeStream(false); },
+  }, { highWaterMark: 256 * 1024, size: (chunk) => chunk.byteLength });
+  return new Response(stream, {
+    headers: {
+      "Content-Type": "text/event-stream",
+      "Cache-Control": "no-cache, no-transform",
+      Connection: "keep-alive",
+      "X-Accel-Buffering": "no",
+    },
+  });
+}

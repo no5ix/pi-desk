@@ -20,7 +20,7 @@ export function mergeCatalogRow(current: SessionInfo, refreshed: SessionInfo): S
     && current.firstMessage !== "(no messages)"
     && refreshed.messageCount === 0,
   );
-  return {
+  const merged: SessionInfo = {
     ...current,
     ...refreshed,
     ...(hasProvisionalTitle ? {
@@ -33,6 +33,10 @@ export function mergeCatalogRow(current: SessionInfo, refreshed: SessionInfo): S
     branch: refreshed.branch,
     isWorktree: refreshed.isWorktree,
   };
+  // Deserialized nested values can be new objects even when their data is unchanged.
+  // Keep the selected row identity stable so memoized chat content skips sidebar beats.
+  if (JSON.stringify(current) === JSON.stringify(merged)) return current;
+  return merged;
 }
 
 /**

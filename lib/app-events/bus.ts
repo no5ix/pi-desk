@@ -109,15 +109,14 @@ function connect(env: AppEventBusEnv): void {
     },
     onOpen: notifyOpen,
   });
-  // A tab that was in the background, or offline, must not trust what it missed: force a
-  // fresh connection (only the leader owns one) and let its `onOpen` re-read. The three
-  // consumers used to register these listeners themselves; with one connection they
-  // belong here, once.
+  // Visibility and online events repair only a source the browser has permanently
+  // closed; EventSource handles its own CONNECTING retry. A real BFCache restore below
+  // forces a new source because the frozen document's socket may no longer be usable.
   if (typeof document === "undefined" && typeof window === "undefined") return;
   const onVisible = () => {
-    if (document.visibilityState === "visible") stream?.reconnect();
+    if (document.visibilityState === "visible") stream?.reconnectIfClosed();
   };
-  const onOnline = () => stream?.reconnect();
+  const onOnline = () => stream?.reconnectIfClosed();
   // A page restored from the browser's back/forward cache comes back with its
   // sockets torn down: the EventSource the leader held is dead, and the next
   // frame may be minutes away. `pageshow` is the restore's own signal (it also
@@ -125,7 +124,10 @@ function connect(env: AppEventBusEnv): void {
   // so re-arm here too — on a phone, a page left open and returned to is the
   // ordinary way the stream dies, and a bus that only watches visibility
   // leaves every topic silent until the next frame happens to arrive.
-  const onPageShow = () => stream?.reconnect();
+  const onPageShow = (event: PageTransitionEvent) => {
+    if (event.persisted) stream?.reconnect();
+    else stream?.reconnectIfClosed();
+  };
   document.addEventListener?.("visibilitychange", onVisible);
   window.addEventListener?.("online", onOnline);
   window.addEventListener?.("pageshow", onPageShow);
