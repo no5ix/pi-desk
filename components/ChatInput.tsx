@@ -1219,8 +1219,8 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
     if (typeof ResizeObserver !== "function") return;
     const observer = new ResizeObserver(([entry]) => {
       if (!entry) return;
-      // The card's width is the only input this observer owns. Its height animates on every
-      // fold frame, so reading the card's height here did redundant layout work on the hot path.
+      // Width invalidates the one-row line-count measurement; border-box height retains the
+      // previous painted frame for the next shape transition without forcing a layout read.
       const borderBox = entry.borderBoxSize?.[0];
       const height = borderBox?.blockSize ?? (entry.contentRect.height + cardHeightChromeRef.current);
       if (height > 0) cardHeightRef.current = height;
@@ -1240,8 +1240,8 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
     const card = composerRef.current;
     const ta = textareaRef.current;
     if (!card) return;
-    // Read the rendered height, not a ResizeObserver snapshot or the previous target: a
-    // quick reversal must start at the in-flight visual height, not jump to the old endpoint.
+    // Use the last painted border-box height, including an in-flight frame. Reading the DOM
+    // here would see the already-committed destination and make an ordinary shape change jump.
     const from = cardHeightRef.current || card.getBoundingClientRect().height;
     const submissionFold = submissionFoldRef.current;
     const submissionFoldGeneration = submissionFoldGenerationRef.current;
@@ -1287,8 +1287,12 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
         const editor = card.querySelector<HTMLElement>(".chat-composer-editor");
         if (editor) {
           editor.classList.remove("is-prompt-entering");
-          const clearEntrance = () => editor.classList.remove("is-prompt-entering");
-          editor.addEventListener("animationend", clearEntrance, { once: true });
+          const clearEntrance = (animation: AnimationEvent) => {
+            if (animation.target !== editor || animation.animationName !== "composer-prompt-fade-up") return;
+            editor.classList.remove("is-prompt-entering");
+            editor.removeEventListener("animationend", clearEntrance);
+          };
+          editor.addEventListener("animationend", clearEntrance);
           void editor.offsetWidth;
           editor.classList.add("is-prompt-entering");
         }
