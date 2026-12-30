@@ -127,7 +127,7 @@ test("closed panels defer Markdown parsing while preserving the selected preview
   assert.match(source, /shouldRenderMarkdownPreview \? parseFrontmatter\(previewWords\) : null/);
   assert.match(source, /data-preview-deferred="true"/);
   assert.match(source, /const markdownPreviewContent = useMemo\([\s\S]*?if \(!shouldRenderMarkdownPreview\) return null/);
-  assert.match(source, /const onOpenFileRef = useRef\(onOpenFile\);[\s\S]*?const stableOnOpenFile = useCallback\([\s\S]*?\[\]\);[\s\S]*?onOpenFile: stableOnOpenFile/);
+  assert.match(source, /const onOpenFileRef = useRef\(onOpenFile\);[\s\S]*?const stableOnOpenFile = useCallback\([\s\S]*?\[\]\);[\s\S]*?onOpenFile: hasOpenFileHandler \? stableOnOpenFile : undefined/);
   assert.match(source, /const tocHeadings = useMemo\([\s\S]*?previewEnabled && tocOpen \? parseMarkdownHeadings/);
 });
 
@@ -135,6 +135,7 @@ test("large Markdown previews defer code highlighting without distorting documen
   assert.match(source, /const deferMarkdownCodeHighlight = previewWords\.length >= 32_000/);
   assert.match(source, /deferCodeHighlight: boolean;/);
   assert.match(source, /deferHighlight=\{deferCodeHighlight\}/);
+  assert.match(source, /delete \(rest as \{ node\?: unknown \}\)\.node;/);
   assert.match(source, /nearViewportRoot=\{fileViewerScrollRoot\}/);
   assert.match(source, /const fileViewerScrollRoot = \(element: Element\): Element \| null => element\.closest\("\.file-viewer-content"\);/);
   assert.doesNotMatch(theme, /\.markdown-file-preview--large/);
