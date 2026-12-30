@@ -108,8 +108,9 @@ export function validateAutoCompactionContinuation(input: {
   activeBackgroundTaskIds: ReadonlySet<string>;
 }): AutoCompactionContinuation {
   if (!input.alive) return { ok: false, reason: "session_destroyed" };
-  const foregroundStillRunning = input.selectedForegroundTaskIds.length > 0
-    && input.selectedForegroundTaskIds.every((id) => input.activeForegroundTaskIds.has(id));
+  const foregroundStillRunning = input.selectedForegroundTaskIds.some((id) =>
+    input.activeForegroundTaskIds.has(id),
+  );
   if (input.isStreaming && (input.hasStreamingMessage || !foregroundStillRunning)) {
     return { ok: false, reason: "model_generation_resumed" };
   }
