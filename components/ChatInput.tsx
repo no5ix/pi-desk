@@ -1933,7 +1933,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
     // a row on another device has no pill to show it on (lib/composer-copies.ts
     // `sendPush` is where that field is dropped).
     pushDeviceCopy(draftKey, draft);
-  }, [attachedFiles, attachedImages, draftKey, value, sendLaterAt]);
+  }, [attachedFiles, attachedImages, draftKey, value, sendLaterAt, draftAttachmentRestoreVersion]);
 
   // A reload brings the prompt back from localStorage. The attachments are bytes, so they come
   // from the byte store a moment later (lib/draft-attachment-store.ts), and only a composer that
@@ -1948,6 +1948,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
       .then((draft) => {
         if (!alive || draftKeyRef.current !== startedIn) return;
         pendingSubmissionAttachmentsReadyRef.current = true;
+        setDraftAttachmentRestoreVersion((version) => version + 1);
         if (pendingSubmissionDraftRef.current?.pendingSubmissionFingerprint && draft) {
           pendingSubmissionDraftRef.current = {
             ...pendingSubmissionDraftRef.current,
@@ -1972,8 +1973,8 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
         });
       })
       .catch(() => {
-        pendingSubmissionAttachmentsReadyRef.current = true;
-        /* a store the browser refuses: the draft stays as this page has it */
+        // Keep persistence gated: writing an empty attachment set after an IndexedDB
+        // read failure could destroy the only recoverable copy of the pending send.
       });
     return () => { alive = false; };
   }, [draftKey]);
@@ -2144,6 +2145,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
   );
   const pendingSubmissionInFlightRef = useRef(false);
   const pendingSubmissionAttachmentsReadyRef = useRef(!initialPendingDraft?.pendingSubmissionHasAttachments);
+  const [draftAttachmentRestoreVersion, setDraftAttachmentRestoreVersion] = useState(0);
   useLayoutEffect(() => {
     const stored = draftKey ? getDraft(draftKey) : null;
     pendingSubmissionDraftRef.current = stored?.pendingSubmissionFingerprint ? stored : null;
