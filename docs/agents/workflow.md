@@ -1,19 +1,6 @@
-# Agent workflow and repository operating rules
+# Repository engineering rules
 
-These rules apply to Pi and other coding agents working in this fork. `AGENTS.md` is the short entry point; this document holds the repeatable workflow.
-
-## Autonomous task execution
-
-Treat the user's request as an assignment to finish, not an invitation to stop after analysis. Make ordinary implementation decisions independently. Do not ask for approval on routine choices, and do not stop because context is low or one subtask is blocked. Checkpoint, compact, resume, and complete independent work while recording the blocker precisely.
-
-For any multi-step task, establish:
-- The requested outcome and explicit exclusions.
-- The exact base branch/ref and starting commit SHA.
-- Acceptance criteria that can be demonstrated.
-- Relevant files, tests, runtime behavior, and dependencies.
-- A verification plan and a clear definition of done.
-
-Keep `PLAN.md`, `PROGRESS.md`, `DECISIONS.md`, and `BLOCKERS.md` specific to the current branch/task. Do not duplicate unrelated task plans from another branch. Preserve history, but mark inherited, stale, or superseded notes as such. Update progress at meaningful milestones and record evidence, not optimistic status labels.
+These rules apply to Pi and other coding agents working in this fork. `AGENTS.md` is the short entry point; this document records repository-wide engineering, verification, and maintenance rules.
 
 ## Implementation is not verification
 
@@ -35,16 +22,9 @@ A test that could not run is not a passing test. If the environment blocks one c
 
 **Pre-existing failures are fixed, not reported.** A baseline classification explains a failure; it does not excuse one. Every pre-existing failure an agent meets on the checks it runs is fixed before the task is reported done: verify it reproduces on the base state, fix it in the task commit when it sits on the task surface and in its own commit when it does not, and name it in the final report. A check that cannot run at all is recorded with its exact command and exit evidence; a failure that can run is never left standing for the next agent.
 
-## Blocked work must not stop execution
+## Handling blocked verification
 
-When a command, tool, dependency, test, or implementation path fails:
-- Capture the exact error and the step that failed.
-- Try a different safe method or implementation.
-- Complete all work that does not depend on the blocker.
-- Keep the unresolved item in `BLOCKERS.md`, including what was attempted and what would unblock it.
-- Ask the user only when an actual product decision, credential, permission, or other external action is indispensable.
-
-A blocked verification step does not prevent documentation, independent implementation, code review, or other tests from being completed.
+When a check cannot run, record the exact command, error, and remaining uncertainty in the task report. Try a safe alternative where practical, and continue independent implementation and review work. Ask for user input only when a product decision, credential, permission, or other external action is indispensable.
 
 ## Subagent selection
 
