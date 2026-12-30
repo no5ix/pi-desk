@@ -67,7 +67,7 @@ export async function startRuntimeHost(options = {}) {
       // host in the same test worker inherited callbacks from the first one. Keep the test
       // RPC seam installed through extension shutdown so cleanup cannot attach to a real runtime.
       try {
-        await host.shutdown("test");
+        await host.shutdown("test", 1_000);
       } finally {
         // A wrapper whose extension binding never settled can outlive the host's graceful
         // shutdown deadline. Force the remaining wrappers through their bounded destroy path
