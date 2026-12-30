@@ -1783,6 +1783,8 @@ export class AgentSessionWrapper {
       // a streaming assistant message; do not wait for its final task-state check.
       if (this.autoCompactionAbortController && this.inner.agent.state?.streamingMessage) {
         this.autoCompactionAbortController.abort("model_generation_resumed");
+      } else if (this.autoCompactionAbortController && event.type === "compaction_start") {
+        this.autoCompactionAbortController.abort("manual_compaction_started");
       }
       // SSE heartbeats are this app's own timer and never reach here; only SDK events
       // do, and only the ones that say work advanced count as progress.
@@ -2551,7 +2553,9 @@ export class AgentSessionWrapper {
         const result = await bridge.client.list(cursor ? { cursor, limit: 50 } : { limit: 50 });
         // A session may be destroyed, its bridge replaced, or its extension reactivated
         // while the paginated read is in flight. Never publish that obsolete snapshot.
-        if (!this.isAlive() || getBackgroundTasksBridge(this.sessionId) !== bridge || !bridge.client.getState().ready) {
+        if (!this.isAlive()) return;
+        if (getBackgroundTasksBridge(this.sessionId) !== bridge || !bridge.client.getState().ready) {
+          this.clearAutoCompactionBackgroundSnapshot();
           return;
         }
         if (activationId === null) {
