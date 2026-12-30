@@ -2165,10 +2165,11 @@ export class AgentSessionWrapper {
       const attemptedAt = this.autoCompactionForegroundAttemptedAt.get(id);
       return attemptedAt !== undefined && now - attemptedAt < AUTO_COMPACTION_RETRY_DELAY_MS;
     });
+    const retryingForegroundIds = new Set(retryingForegroundEntries.map(([id]) => id));
     // Never authorize compaction with a synthetic nested ID that cannot be located in
     // the persisted assistant transcript.
     const foregroundEntries = activeForegroundEntries.filter(([id, task]) =>
-      Boolean(task.anchorToolCallId) && !retryingForegroundEntries.some(([retryId]) => retryId === id),
+      Boolean(task.anchorToolCallId) && !retryingForegroundIds.has(id),
     );
     const activeMatchingForegroundTaskCount = matchingForegroundEntries.filter(([, task]) => Boolean(task.anchorToolCallId)).length;
     const unanchoredForegroundTaskCount = activeForegroundEntries.filter(([, task]) => !task.anchorToolCallId).length;
@@ -2182,9 +2183,8 @@ export class AgentSessionWrapper {
       const attemptedAt = this.autoCompactionBackgroundAttemptedAt.get(id);
       return attemptedAt !== undefined && now - attemptedAt < AUTO_COMPACTION_RETRY_DELAY_MS;
     });
-    const backgroundEntries = activeBackgroundEntries.filter(([id]) =>
-      !retryingBackgroundEntries.some(([retryId]) => retryId === id),
-    );
+    const retryingBackgroundIds = new Set(retryingBackgroundEntries.map(([id]) => id));
+    const backgroundEntries = activeBackgroundEntries.filter(([id]) => !retryingBackgroundIds.has(id));
     const alreadyCompactedTaskCount =
       matchingForegroundEntries.filter(([id]) => this.autoCompactionCompactedForegroundIds.has(id)).length
       + matchingBackgroundEntries.filter(([id]) => this.autoCompactionCompactedBackgroundIds.has(id)).length;
