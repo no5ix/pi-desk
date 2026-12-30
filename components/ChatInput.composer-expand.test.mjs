@@ -474,7 +474,7 @@ test("an expanded send transitions directly to the empty one-line composer", () 
   assert.ok(submit, "the shared submission path is present");
   const body = submit[1];
   const resolve = body.indexOf("await resolveSessionReferences(msg, targets)");
-  const clearBeforeSubmit = body.indexOf("if (clearBeforeSubmit && unchanged()) {");
+  const clearBeforeSubmit = body.indexOf("if (clearBeforeSubmit && unchanged()) clearInput();");
   const send = body.indexOf("startTransition(() =>", clearBeforeSubmit);
   assert.ok(resolve >= 0 && clearBeforeSubmit > resolve,
     "the original draft remains intact until reference resolution succeeds");
