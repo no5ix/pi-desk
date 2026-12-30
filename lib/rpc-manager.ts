@@ -2130,7 +2130,8 @@ export class AgentSessionWrapper {
     const foregroundIds = Array.isArray(details.foregroundTaskIds) ? details.foregroundTaskIds.join(",") : "";
     const backgroundIds = Array.isArray(details.backgroundTaskIds) ? details.backgroundTaskIds.join(",") : "";
     const retryIds = Array.isArray(details.retryBackoffTaskIds) ? details.retryBackoffTaskIds.join(",") : "";
-    const key = `${stage}:${reason}:${foregroundIds}:${backgroundIds}:${retryIds}`;
+    const source = typeof details.source === "string" ? details.source : "";
+    const key = `${stage}:${reason}:${source}:${foregroundIds}:${backgroundIds}:${retryIds}`;
     if (key === this.lastAutoCompactionDiagnosticKey) return;
     this.lastAutoCompactionDiagnosticKey = key;
     if (alive) {
