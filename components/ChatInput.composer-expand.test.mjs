@@ -511,10 +511,12 @@ test("a submission remains durable through both animations and the send acknowle
   const entrance = submit.indexOf("await playPromptEntrance();", fold);
   const callback = submit.indexOf("submissionResult = submit(", entrance);
   const acknowledgement = submit.indexOf("const accepted = await (submissionResult", callback);
-  const retire = submit.indexOf("pendingSubmissionDraftRef.current = null;", acknowledgement);
+  const acceptedBranch = submit.indexOf("if (clearBeforeSubmit && pendingSubmissionDraftRef.current)", acknowledgement);
+  const retire = submit.indexOf("pendingSubmissionDraftRef.current = null;", acceptedBranch);
+  const clearSent = submit.indexOf("clearSentDraft(draftKey)", retire);
   assert.ok(snapshot >= 0 && fold > snapshot && entrance > fold && callback > entrance
-    && acknowledgement > callback && retire > acknowledgement,
-    "the draft remains durable until the fold, entrance animation, and send acknowledgement have all completed");
+    && acknowledgement > callback && acceptedBranch > acknowledgement && retire > acceptedBranch && clearSent > retire,
+    "the draft remains durable until the fold, entrance animation, and successful send acknowledgement have all completed");
   assert.match(chatInput, /const draft = pendingSubmissionDraftRef.current \?\? \{/,
     "the normal draft persistence effect writes the pending snapshot while the visible composer is empty");
   assert.match(chatInput, /if \(accepted === false\) \{\s*if \(clearBeforeSubmit\) pendingSubmissionDraftRef.current = null;/,
