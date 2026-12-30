@@ -119,7 +119,7 @@ try {
         React.createElement(ReactMarkdown, {
           remarkPlugins: [timerPlugin((time) => { parseCompletedAt ??= time; }), ...markdownPreviewRemarkPlugins],
           rehypePlugins: markdownPreviewRehypePlugins,
-        }, parsedFrontmatter.rest),
+        }, normalized),
       ),
     );
     const renderEnd = performance.now();
