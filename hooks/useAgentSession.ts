@@ -3875,8 +3875,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     promptPreparationAbort.signal.addEventListener("abort", onPromptPreparationAbort, { once: true });
     const awaitPromptPreparation = async <T,>(operation: Promise<T>): Promise<T> => Promise.race([operation, promptStopped]);
     cancelEventStreamGrace();
-    beginRunTiming();
-    rpcPromptPendingRef.current = true;
 
     const imageBlocks = images?.map((img) => ({ type: "image" as const, source: { type: "base64" as const, media_type: img.mimeType, data: img.data } }));
     const userMsg: AgentMessage = {
@@ -3886,28 +3884,33 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         : message,
       timestamp: Date.now(),
     };
-    optimisticPendingMessageRef.current = userMsg;
-    // These are the optimistic transcript and run-state updates. Keep them in a transition:
-    // the composer has already made its local fold urgent, and a large transcript must not
-    // monopolize the main thread before that fold can animate.
-    optimisticUserMessageKeyRef.current = userMessageKey(userMsg);
-    promptRunIdRef.current = promptRunId;
-    agentRunningRef.current = true;
-    pendingScrollToUserRef.current = true;
-    startTransition(() => {
-      setMessages((prev) => [...prev, userMsg]);
-      // The bubble's slot in `entryIds` opens now and is filled when the stream
-      // names the entry the delivered message became.
-      queueLiveEntryId("");
-      setAgentRunning(true);
-      setAgentPhase(isSlashCommandPrompt ? { kind: "running_command" } : { kind: "waiting_model" });
-      dispatch({ type: "start" });
-      setPromptAnchorActive(true);
-    });
+    const beginOptimisticPrompt = () => {
+      // Do not show "Waiting for model" while the session is still being created or the
+      // event stream is connecting. The prompt row and run state begin at the actual
+      // dispatch boundary, after the composer has completed both animations.
+      beginRunTiming();
+      rpcPromptPendingRef.current = true;
+      optimisticPendingMessageRef.current = userMsg;
+      optimisticUserMessageKeyRef.current = userMessageKey(userMsg);
+      promptRunIdRef.current = promptRunId;
+      agentRunningRef.current = true;
+      pendingScrollToUserRef.current = true;
+      startTransition(() => {
+        setMessages((prev) => [...prev, userMsg]);
+        // The bubble's slot in `entryIds` opens now and is filled when the stream
+        // names the entry the delivered message became.
+        queueLiveEntryId("");
+        setAgentRunning(true);
+        setAgentPhase(isSlashCommandPrompt ? { kind: "running_command" } : { kind: "waiting_model" });
+        dispatch({ type: "start" });
+        setPromptAnchorActive(true);
+      });
+    };
 
     const piImages = images?.map((img) => ({ type: "image" as const, data: img.data, mimeType: img.mimeType }));
     let sentSessionId: string | null = null;
     let promptRequestStarted = false;
+    let optimisticStarted = false;
 
     try {
       if (isNew && newSessionCwd) {
@@ -3929,6 +3932,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         await awaitPromptPreparation(ensureEventsConnected(sid));
         if (promptPreparationAbortRef.current === promptPreparationAbort) promptPreparationAbortRef.current = null;
         promptPreparationAbort.signal.removeEventListener("abort", onPromptPreparationAbort);
+        beginOptimisticPrompt();
+        optimisticStarted = true;
         promptRequestStarted = true;
         await sendAgentCommand(sid, {
           type: "prompt",
@@ -3941,6 +3946,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         await awaitPromptPreparation(ensureEventsConnected(session.id));
         if (promptPreparationAbortRef.current === promptPreparationAbort) promptPreparationAbortRef.current = null;
         promptPreparationAbort.signal.removeEventListener("abort", onPromptPreparationAbort);
+        beginOptimisticPrompt();
+        optimisticStarted = true;
         promptRequestStarted = true;
         await sendAgentCommand(session.id, {
           type: "prompt",
@@ -4001,21 +4008,23 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         // The runtime did not confirm acceptance. Fall through to the ordinary rejection
         // recovery below, which removes the optimistic row and restores the original prompt.
       }
-      rpcPromptPendingRef.current = false;
-      setMessages((prev) => {
-        const optimisticIndex = prev.lastIndexOf(userMsg);
-        return optimisticIndex === -1
-          ? prev
-          : [...prev.slice(0, optimisticIndex), ...prev.slice(optimisticIndex + 1)];
-      });
-      // The bubble is back out of the list, so the id queued for its slot is a surplus: left
-      // in the queue it is taken by the next live row, and every live row after it is then
-      // addressed by its neighbour's entry.
-      dropQueuedLiveEntryId();
+      if (optimisticStarted) {
+        rpcPromptPendingRef.current = false;
+        setMessages((prev) => {
+          const optimisticIndex = prev.lastIndexOf(userMsg);
+          return optimisticIndex === -1
+            ? prev
+            : [...prev.slice(0, optimisticIndex), ...prev.slice(optimisticIndex + 1)];
+        });
+        // The bubble is back out of the list, so the id queued for its slot is a surplus: left
+        // in the queue it is taken by the next live row, and every live row after it is then
+        // addressed by its neighbour's entry.
+        dropQueuedLiveEntryId();
+        optimisticUserMessageKeyRef.current = null;
+        optimisticPendingMessageRef.current = null;
+      }
       if (!cancelledByStop) addNotice({ type: "error", message: errorMessage(e) });
       restoreSubmission(message, images, composerDraftKey);
-      optimisticUserMessageKeyRef.current = null;
-      optimisticPendingMessageRef.current = null;
       // Rejection only describes this submission. Another tab or an event we
       // missed may still have a real run active for the same session, so keep
       // its SSE connection until server state says the wrapper is idle.
