@@ -83,3 +83,11 @@ test("a pair's two documents are tokenized as the two files they are", () => {
   assert.match(source, /\[filePath, modifiedPath, languageKey\]/,
     "the widget is rebuilt for a pair whose languages changed, and the key is a string, not a fresh array");
 });
+
+test("Monaco core readiness is independent of tokenizer readiness", () => {
+  const loader = source.match(/function loadMonacoForDiff\([\s\S]*?\n\}/)?.[0] ?? "";
+  assert.ok(loader, "the shared diff loader exists");
+  assert.match(loader, /void Promise\.all\(unique\.map\(loadLanguageTokenizer\)\)/);
+  assert.doesNotMatch(loader, /await tokenizers|await Promise\.all\(unique\.map\(loadLanguageTokenizer\)\)/);
+  assert.match(source, /export function preloadMonacoDiffForPaths\(paths: readonly string\[\]\)/);
+});
