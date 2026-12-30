@@ -774,10 +774,8 @@ export function rekeyDraft(
             ? currentDraft.images.map((image) => ({ ...image }))
             : storedPrevious.images.map((image) => ({ ...image })),
           ...((currentDraft.files?.length ?? 0) > 0
-            ? { files: currentDraft.files.map((file) => ({ ...file })) }
-            : storedPrevious.files?.length
-              ? { files: storedPrevious.files.map((file) => ({ ...file })) }
-              : { files: undefined }),
+            ? { files: currentDraft.files!.map((file) => ({ ...file })) }
+            : {}),
         }
       : cloneDraft(currentDraft)
     : (storedPrevious ?? (currentDraft ? cloneDraft(currentDraft) : null));
