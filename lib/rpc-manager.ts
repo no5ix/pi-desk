@@ -3662,7 +3662,11 @@ export class AgentSessionWrapper {
           let watchCompactionStart: (() => void) | undefined;
           if (!streamingBehavior) {
             watchCompactionStart = this.inner.subscribe((event) => {
-              if (event.type === "compaction_start" && !preflightSettled) {
+              if (
+                event.type === "compaction_start"
+                && !preflightSettled
+                && promptStopGeneration === this.stopGeneration
+              ) {
                 parked = true;
                 acceptPreflight();
               }
@@ -3691,6 +3695,14 @@ export class AgentSessionWrapper {
           }
 
           void prompt.then(async () => {
+            // Stop can win while the SDK prompt promise is still pending. If the SDK
+            // resolved without having accepted the preflight, do not acknowledge a
+            // submission that the user already cancelled.
+            if (promptStopGeneration !== this.stopGeneration && !preflightAccepted) {
+              rejectPreflight(new Error(MCP_WAIT_STOPPED_MESSAGE));
+              finishPrompt();
+              return;
+            }
             // Compatibility fallback if a future SDK resolves without invoking
             // the internal callback. This waits for the run, but never acks early.
             acceptPreflight();
@@ -3699,6 +3711,14 @@ export class AgentSessionWrapper {
             finishPrompt();
             if (!streamingBehavior) this.emit(this.promptDoneEvent());
           }, (error) => {
+            // Stop can arrive after inner.prompt() but before its asynchronous rejection.
+            // In particular, do not let a late compaction refusal park and resurrect a
+            // prompt after recallParkedPrompts() has already run.
+            if (promptStopGeneration !== this.stopGeneration) {
+              rejectPreflight(new Error(MCP_WAIT_STOPPED_MESSAGE));
+              finishPrompt();
+              return;
+            }
             // pi's SDK refuses prompts while a manual compaction runs. Park the
             // submission and flush it at compaction end (the TUI's
             // compactionQueuedMessages). An extension command typed meanwhile
