@@ -311,18 +311,24 @@ test("the card has two shapes: one row for one line, the prompt above the contro
   const submitStart = chatInput.indexOf("const submitResolvedMessage = useCallback");
   const submitEnd = chatInput.indexOf(SUBMIT_DEPS, submitStart);
   const submitBody = chatInput.slice(submitStart, submitEnd);
-  assert.ok(submitBody.indexOf("await waitForSubmissionFold();") < submitBody.indexOf("await playPromptEntrance();")
-    && submitBody.indexOf("await playPromptEntrance();") < submitBody.indexOf("submissionResult = submit("),
-    "the prompt's fold and fade-up both finish before the send callback is invoked");
+  assert.ok(submitBody.indexOf("preparePromptEntrance();") < submitBody.indexOf("clearInput(true);")
+    && submitBody.indexOf("clearInput(true);") < submitBody.indexOf("await waitForSubmissionFold();")
+    && submitBody.indexOf("await waitForSubmissionFold();") < submitBody.indexOf("submissionResult = submit("),
+    "the previous animation is retired before the clear, and the fold-triggered entrance finishes before dispatch");
+  const prepareStart = chatInput.indexOf("const preparePromptEntrance = useCallback");
+  const prepareEnd = chatInput.indexOf("const playPromptEntrance = useCallback", prepareStart);
+  const prepareBody = chatInput.slice(prepareStart, prepareEnd);
+  assert.ok(prepareBody.indexOf("promptEntranceAnimationRef.current?.cancel()") >= 0
+    && prepareBody.indexOf("submissionEntrancePromiseRef.current = null;") > prepareBody.indexOf("promptEntranceAnimationRef.current?.cancel()"),
+    "a new send retires the prior filled animation and clears the prior entrance promise");
   const entranceStart = chatInput.indexOf("const playPromptEntrance = useCallback");
-  const entranceEnd = chatInput.indexOf("  }, []);", entranceStart);
+  const entranceEnd = chatInput.indexOf("  }, [preparePromptEntrance, resetPromptEntrance]);", entranceStart);
   const entranceBody = chatInput.slice(entranceStart, entranceEnd);
-  const entranceTake = entranceBody.indexOf("const previous = promptEntranceAnimationRef.current;");
   const entranceCreate = entranceBody.indexOf("editor.animate(");
-  const entranceCancel = entranceBody.indexOf("previous?.cancel();");
+  const entranceFirstFrame = entranceBody.indexOf('editor.style.opacity = "0";');
   const entranceAwait = entranceBody.indexOf("await animation.finished");
-  assert.ok(entranceTake >= 0 && entranceCreate > entranceTake && entranceCancel > entranceCreate && entranceAwait > entranceCancel,
-    "the entrance creates its animation before cancelling the previous filled one, then awaits the browser's own frames");
+  assert.ok(entranceFirstFrame >= 0 && entranceCreate > entranceFirstFrame && entranceAwait > entranceCreate,
+    "the hidden first frame is installed before WAAPI starts and the actual animation is awaited");
   assert.ok(chatInput.includes("const captureShapeStartHeight = useCallback(() => {")
     && chatInput.includes("if (next !== expanded) captureShapeStartHeight();")
     && chatInput.includes("if (nextStacked !== shape.stacked) captureShapeStartHeight();"),
@@ -525,16 +531,15 @@ test("a submission remains durable through both animations and the send acknowle
   const submitEnd = chatInput.indexOf(SUBMIT_DEPS, submitStart);
   const submit = chatInput.slice(submitStart, submitEnd);
   const snapshot = submit.indexOf("pendingSubmissionDraftRef.current = {");
-  const fold = submit.indexOf("await waitForSubmissionFold();", snapshot);
-  const entrance = submit.indexOf("await playPromptEntrance();", fold);
-  const callback = submit.indexOf("submissionResult = submit(", entrance);
+  const foldAndEntrance = submit.indexOf("await waitForSubmissionFold();", snapshot);
+  const callback = submit.indexOf("submissionResult = submit(", foldAndEntrance);
   const acknowledgement = submit.indexOf("const accepted = await (submissionResult", callback);
   const acceptedBranch = submit.indexOf("if (clearBeforeSubmit && pendingSubmissionDraftRef.current)", acknowledgement);
   const retire = submit.indexOf("pendingSubmissionDraftRef.current = null;", acceptedBranch);
   const clearSent = submit.indexOf("clearSentDraft(draftKey)", retire);
-  assert.ok(snapshot >= 0 && fold > snapshot && entrance > fold && callback > entrance
+  assert.ok(snapshot >= 0 && foldAndEntrance > snapshot && callback > foldAndEntrance
     && acknowledgement > callback && acceptedBranch > acknowledgement && retire > acceptedBranch && clearSent > retire,
-    "the draft remains durable until the fold, entrance animation, and successful send acknowledgement have all completed");
+    "the draft remains durable until the fold-triggered entrance and successful send acknowledgement have both completed");
   assert.match(chatInput, /const activePendingDraft = pendingSubmissionDraftRef\.current;[\s\S]*?const draft = activePendingDraft && \(pendingSubmissionInFlightRef\.current \|\| value === activePendingDraft\.value\)\s*\? activePendingDraft\s*:\s*\{/,
     "the normal draft persistence effect keeps the in-flight snapshot while the visible composer is empty, then falls back to the editable draft");
   const refusalStart = submit.indexOf("if (accepted === false) {");
@@ -564,18 +569,18 @@ test("an expanded send transitions directly to the empty one-line composer", () 
   assert.ok(collapse >= 0 && lineReset > collapse && emptyDraft > lineReset,
     "expanded state, line count, and empty text are reset together in clearInput");
 
-  const submit = /const submitResolvedMessage = useCallback\(async \(([\s\S]*?)\n  \}, \[draftKey, clearInput, sessionMentionTargetsRef, waitForSubmissionFold, playPromptEntrance, onSubmissionPendingChange\]\);/.exec(chatInput);
+  const submit = /const submitResolvedMessage = useCallback\(async \(([\s\S]*?)\n  \}, \[draftKey, clearInput, sessionMentionTargetsRef, preparePromptEntrance, waitForSubmissionFold, resetPromptEntrance, onSubmissionPendingChange\]\);/.exec(chatInput);
   assert.ok(submit, "the shared submission path is present");
   const body = submit[1];
   const resolve = body.indexOf("await resolveSessionReferences(msg, targets)");
   const clearBeforeSubmit = body.indexOf("if (clearBeforeSubmit && unchanged()) {");
-  const waitForFold = body.indexOf("await waitForSubmissionFold();", clearBeforeSubmit);
-  const entrance = body.indexOf("await playPromptEntrance();", waitForFold);
-  const send = body.indexOf("startTransition(() =>", entrance);
+  const prepare = body.indexOf("preparePromptEntrance();", clearBeforeSubmit);
+  const waitForFold = body.indexOf("await waitForSubmissionFold();", prepare);
+  const send = body.indexOf("startTransition(() =>", waitForFold);
   assert.ok(resolve >= 0 && clearBeforeSubmit > resolve,
     "the original draft remains intact until reference resolution succeeds");
-  assert.ok(waitForFold > clearBeforeSubmit && entrance > waitForFold && send > entrance,
-    "the composer completes its fold and prompt-row entrance before submission starts");
+  assert.ok(prepare > clearBeforeSubmit && waitForFold > prepare && send > waitForFold,
+    "the entrance is prepared before the clear, then the fold-triggered entrance completes before submission starts");
   assert.ok(body.includes("waitForSubmissionFold"), "submission coordinates with the real card transition rather than a guessed delay");
   assert.doesNotMatch(body.slice(0, resolve), /changeExpanded\(false\)|setTextLines\(1\)/,
     "submission must not fold the still-populated draft in a separate visual step");
