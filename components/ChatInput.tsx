@@ -1809,7 +1809,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
     // words keep the editor the reader wrote them in. The line count moves in the same batch:
     // the card leaves the expanded shape and the stacked shape at once, one fold, not a fold
     // into the stacked card followed by a second fold.
-    if (expanded || textLines > 1) {
+    if (!compact && (expanded || textLines > 1)) {
       submissionFoldRef.current = true;
       submissionFoldGenerationRef.current += 1;
     }
@@ -1834,7 +1834,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
     if (draftKeyRef.current && draftKeyRef.current !== draftKey) clearDeviceCopy(draftKeyRef.current);
     clearImages();
     clearAttachedFiles();
-  }, [clearAttachedFiles, clearImages, draftKey, expanded, textLines, changeExpanded, setHashQuery]);
+  }, [clearAttachedFiles, clearImages, draftKey, expanded, textLines, compact, changeExpanded, setHashQuery]);
 
   useEffect(() => {
     if (!draftKey || draftKeyRef.current !== draftKey) return;
