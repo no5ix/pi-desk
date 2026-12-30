@@ -18,7 +18,6 @@ import {
   rekeyDraft as rekeyStoredDraft,
   setDraft,
   type ChatDraft,
-  type ChatDraftFile,
   type ChatDraftImage,
 } from "@/lib/draft-store";
 import { clearDeviceCopy, pushDeviceCopy, watchDeviceCopies } from "@/lib/composer-copies";
