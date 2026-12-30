@@ -2559,8 +2559,18 @@ export class AgentSessionWrapper {
         // A session may be destroyed, its bridge replaced, or its extension reactivated
         // while the paginated read is in flight. Never publish that obsolete snapshot.
         if (!this.isAlive()) return;
-        if (getBackgroundTasksBridge(this.sessionId) !== bridge || !bridge.client.getState().ready) {
+        const bridgeState = bridge.client.getState();
+        if (getBackgroundTasksBridge(this.sessionId) !== bridge || !bridgeState.ready) {
           this.clearAutoCompactionBackgroundSnapshot();
+          return;
+        }
+        if (result.sessionId !== this.sessionId || (bridgeState.activationId && result.activationId !== bridgeState.activationId)) {
+          this.reportAutoCompactionDiagnostic("abandoned", "background_snapshot_identity_mismatch", {
+            expectedSessionId: this.sessionId,
+            actualSessionId: result.sessionId,
+            expectedActivationId: bridgeState.activationId,
+            actualActivationId: result.activationId,
+          });
           return;
         }
         if (activationId === null) {
