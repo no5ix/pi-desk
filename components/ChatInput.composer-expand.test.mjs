@@ -440,9 +440,9 @@ test("a send from the tall editor folds it in the batch that clears the box (no 
   const clear = /const clearInput = useCallback\(\(\) => \{[\s\S]*?\n  \}, \[[^\]]*\]\);/.exec(chatInput);
   assert.ok(clear, "the composer clears the accepted prompt in one callback");
   const body = clear[0];
-  assert.match(body, /const currentShape = cardShapeRef\\.current;[\\s\\S]*?if \\(currentShape\\.stacked\\) \\{\\s*submissionFoldRef\\.current = true;\\s*submissionFoldGenerationRef\\.current \\+= 1;\\s*\\}/,
+  assert.match(body, /const currentShape = cardShapeRef\.current;[\s\S]*?if \(currentShape\.stacked\) \{\s*submissionFoldRef\.current = true;\s*submissionFoldGenerationRef\.current \+= 1;\s*\}/,
     "a stacked or expanded composer claims the coordinated submission fold");
-  assert.match(body, /if \\(currentShape\\.expanded\\) \\{\\s*skipNextExpandedTextareaEffectRef\\.current = true;\\s*changeExpanded\\(false\\);\\s*\\}/,
+  assert.match(body, /if \(currentShape\.expanded\) \{\s*skipNextExpandedTextareaEffectRef\.current = true;\s*changeExpanded\(false\);\s*\}/,
     "the expanded state folds locally and suppresses the competing textarea effect");
   assert.match(body, /setTextLines\(1\);/,
     "the line count moves in the same batch, so the card takes one fold, not two");
