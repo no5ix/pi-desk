@@ -57,7 +57,7 @@ import { markdownImageAddress, markdownPreviewRehypePlugins, markdownPreviewRema
 import { CodeBlock, MermaidBlock } from "./MermaidBlock";
 import { FrontmatterCard } from "./FrontmatterCard";
 import { DiffView } from "./DiffView";
-import { MonacoDiffView } from "./MonacoDiffView";
+import { MonacoDiffView, preloadMonacoDiffForPaths } from "./MonacoDiffView";
 import { MarkdownMenuButton } from "./MarkdownMenuButton";
 import type { GitFileDiffResponse, SessionFileDiffResponse } from "@/lib/git-types";
 import { getFileIcon } from "./FileIcons";
@@ -2458,6 +2458,7 @@ function TextFileViewer({
    * transferred) every time the panel changed folder or an agent run ended.
    */
   const fetchCompareDiff = useCallback(async (targetPath: string, pairWith: string) => {
+    preloadMonacoDiffForPaths([targetPath, pairWith]);
     const requestId = ++gitDiffRequestRef.current;
     compareAbortRef.current?.abort();
     const controller = new AbortController();
@@ -2500,7 +2501,7 @@ function TextFileViewer({
             ...(sides ?? {}),
           }
         : null);
-      setCompareState(typeof next.patch === "string"
+      setCompareState(sides
         ? { status: next.identical ? "identical" : "ok" }
         : { status: "failed" });
     } catch {
@@ -2526,6 +2527,7 @@ function TextFileViewer({
   useEffect(() => () => compareAbortRef.current?.abort(), []);
 
   const fetchGitDiff = useCallback(async (targetPath: string) => {
+    preloadMonacoDiffForPaths([targetPath]);
     const requestId = ++gitDiffRequestRef.current;
     setGitDiffLoading(true);
     if (!cwd) {
