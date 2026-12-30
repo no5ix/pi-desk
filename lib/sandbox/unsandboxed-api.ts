@@ -4,7 +4,7 @@ import { realpathSync } from "node:fs";
 import { resolve as resolvePath } from "node:path";
 import { logicalPluginExtensionIdentity } from "./plugin-identity.ts";
 import { Type, type TSchema } from "typebox";
-import { getCurrentSystemMessage } from "@earendil-works/pi-ai";
+import { getCurrentSystemMessage, type TextContent } from "@earendil-works/pi-ai";
 import { SANDBOX_FIRST_EXECUTION_GUIDANCE } from "./execution-guidance.ts";
 import { Value } from "typebox/value";
 import type {
@@ -22,10 +22,12 @@ import type {
 const TOOL_NAME = "run_unsandboxed";
 const EXECUTION_POLICY_SECTION = "pi_desk_execution_policy";
 
-function withSandboxFirstExecutionSection(sections: Record<string, string>): Record<string, string> {
+function withSandboxFirstExecutionSection<T extends string | null>(sections: Record<string, T>): Record<string, T> {
+  const namesProjectContext = (value: T): boolean =>
+    typeof value === "string" && value.includes("<project_instructions");
   const projectIndex = Object.entries(sections).findIndex(([name, value]) =>
     name !== EXECUTION_POLICY_SECTION
-    && (name === "project_context" || name === "project_instructions" || value.includes("<project_instructions")),
+    && (name === "project_context" || name === "project_instructions" || namesProjectContext(value)),
   );
   const policyIndex = Object.keys(sections).indexOf(EXECUTION_POLICY_SECTION);
   if (sections[EXECUTION_POLICY_SECTION] === SANDBOX_FIRST_EXECUTION_GUIDANCE
@@ -36,15 +38,22 @@ function withSandboxFirstExecutionSection(sections: Record<string, string>): Rec
   const entries = Object.entries(sections).filter(([name]) => name !== EXECUTION_POLICY_SECTION);
   const insertionIndex = entries.findIndex(([name, value]) =>
     name === "project_context" || name === "project_instructions"
-    || value.includes("<project_instructions"),
+    || namesProjectContext(value),
   );
   entries.splice(
     insertionIndex < 0 ? entries.length : insertionIndex,
     0,
-    [EXECUTION_POLICY_SECTION, SANDBOX_FIRST_EXECUTION_GUIDANCE],
+    [EXECUTION_POLICY_SECTION, SANDBOX_FIRST_EXECUTION_GUIDANCE] as [string, T],
   );
-  return Object.fromEntries(entries);
+  return Object.fromEntries(entries) as Record<string, T>;
 }
+function systemMessageContentIncludes(content: string | TextContent[] | undefined, needle: string): boolean {
+  if (content === undefined) return false;
+  return typeof content === "string"
+    ? content.includes(needle)
+    : content.some((block) => block.text.includes(needle));
+}
+
 const MAX_BATCH_SIZE = 16;
 const SESSION_EXECUTION_TOOL_NAMES = new Set([
   "read", "write", "edit", "grep", "find", "ls", "bash",
@@ -613,7 +622,7 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
       (pi as unknown as DynamicPi).on?.("context_with_system", (event) => {
         const systemMessage = getCurrentSystemMessage(event.messages);
         if (systemMessage?.sections?.pi_desk_execution_policy === SANDBOX_FIRST_EXECUTION_GUIDANCE
-          || systemMessage?.content.includes(SANDBOX_FIRST_EXECUTION_GUIDANCE)) return;
+          || systemMessageContentIncludes(systemMessage?.content, SANDBOX_FIRST_EXECUTION_GUIDANCE)) return;
 
         // Prefer a narrow in-place patch to preserve mid-conversation system
         // messages, tool declarations, and provider cache prefixes.
