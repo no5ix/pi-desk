@@ -23,6 +23,8 @@ interface MermaidBlockProps {
   fit?: boolean;
   /** An artifact action shown beside the preview/source toggle. */
   headerAction?: ReactNode;
+  /** The scroll container that controls when this diagram is rendered. */
+  nearViewportRoot?: (element: Element) => Element | null;
 }
 
 // Without a readable viewBox the variable stays unset and the CSS falls back
@@ -79,7 +81,7 @@ export async function renderMermaidSvg(code: string, isDark: boolean): Promise<s
   return (await mermaid.render(id, code)).svg;
 }
 
-export function MermaidBlock({ code, isStreaming, defaultPreview = false, fit = false, headerAction }: MermaidBlockProps) {
+export function MermaidBlock({ code, isStreaming, defaultPreview = false, fit = false, headerAction, nearViewportRoot }: MermaidBlockProps) {
   const { isDark } = useTheme();
   const { t } = useI18n();
   const [showPreview, setShowPreview] = useState(defaultPreview);
@@ -101,7 +103,7 @@ export function MermaidBlock({ code, isStreaming, defaultPreview = false, fit = 
   //
   // The zoom dialog keeps its diagram: a diagram the reader has opened is in front of
   // them by definition, and releasing it under the dialog would empty the dialog.
-  const { ref: blockRef, near } = useNearViewport({ root: chatScrollRoot });
+  const { ref: blockRef, near } = useNearViewport({ root: nearViewportRoot ?? chatScrollRoot });
   const diagramWanted = previewVisible && (near || zoomOpen);
 
   const updatePreviewZoom = useCallback((delta: number) => {
