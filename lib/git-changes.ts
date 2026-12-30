@@ -668,7 +668,7 @@ export async function getGitFileDiff(cwd: string, filePath: string, ref?: string
     readWorkingOriginalSide(repositoryRoot, relativePath, oldPath, status, gitConfig),
   ]);
   if (patchFor && !patchFor.includes("\n@@ ")) return { supported: false };
-  if (!patchFor && status !== "added" && stat.size > TEXT_PREVIEW_MAX_BYTES) {
+  if (!patchFor && stat.size > TEXT_PREVIEW_MAX_BYTES) {
     return original === null
       ? { supported: false }
       : { supported: true, status, original, modified: newContent };
