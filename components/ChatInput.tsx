@@ -98,7 +98,8 @@ import { armComposerCaret, isTouchPointer, repaintComposerCaret } from "@/lib/co
  * monopolizing the main thread before that first paint. A hidden tab must not stall sending.
  */
 function waitForComposerFoldPaint(): Promise<void> {
-  if (typeof window === "undefined" || document.visibilityState === "hidden") {
+  if (typeof window === "undefined" || document.visibilityState === "hidden"
+    || typeof window.requestAnimationFrame !== "function") {
     return new Promise((resolve) => setTimeout(resolve, 0));
   }
   return new Promise((resolve) => {
@@ -2038,23 +2039,23 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
     const text = valueRef.current;
     const files = attachedFilesRef.current;
     const targets = new Map(sessionMentionTargetsRef.current);
-    // Fold the tall editor as soon as an accepted Send/queue submission starts.
-    // Reference expansion below can wait on network IO; it must not hold the
-    // composer in its expanded layout. Keep the draft and attachments intact
-    // until resolution and the submission callback have accepted the prompt.
-    const foldBeforeSubmit = clearBeforeSubmit && expanded;
-    if (foldBeforeSubmit) {
-      submissionFoldRef.current = true;
-      setTextLines(1);
-      changeExpanded(false);
-      // resolveSessionReferences() is async even when there are no references. Its
-      // continuation can immediately call onSend(), which updates ChatWindow and may
-      // synchronously render the entire transcript. Yield through a real paint before
-      // allowing that work to begin, otherwise the local state change is invisible until
-      // the expensive parent render finishes.
-      await waitForComposerFoldPaint();
-    }
     try {
+      // Fold the tall editor as soon as an accepted Send/queue submission starts.
+      // Reference expansion below can wait on network IO; it must not hold the
+      // composer in its expanded layout. Keep the draft and attachments intact
+      // until resolution and the submission callback have accepted the prompt.
+      const foldBeforeSubmit = clearBeforeSubmit && expanded;
+      if (foldBeforeSubmit) {
+        submissionFoldRef.current = true;
+        setTextLines(1);
+        changeExpanded(false);
+        // resolveSessionReferences() is async even when there are no references. Its
+        // continuation can immediately call onSend(), which updates ChatWindow and may
+        // synchronously render the entire transcript. Yield through a real paint before
+        // allowing that work to begin, otherwise the local state change is invisible until
+        // the expensive parent render finishes.
+        await waitForComposerFoldPaint();
+      }
       const resolved = await resolveSessionReferences(msg, targets);
       if (generation !== submissionGenerationRef.current
         || draftKeyRef.current !== draftKey
