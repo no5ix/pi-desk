@@ -2181,7 +2181,14 @@ export class AgentSessionWrapper {
       Boolean(task.anchorToolCallId) && !retryingForegroundIds.has(id),
     );
     const activeMatchingForegroundTaskCount = matchingForegroundEntries.filter(([, task]) => Boolean(task.anchorToolCallId)).length;
-    const unanchoredForegroundTaskCount = activeForegroundEntries.filter(([, task]) => !task.anchorToolCallId).length;
+    const unanchoredForegroundTaskCount = matchingForegroundEntries.filter(([, task]) => !task.anchorToolCallId).length;
+    // Every active matching foreground call must remain on the kept side of the boundary,
+    // including tasks already compacted once or currently in retry cooldown.
+    const protectedForegroundToolCallIds = new Set(
+      matchingForegroundEntries
+        .map(([, task]) => task.anchorToolCallId)
+        .filter((id) => Boolean(id)),
+    );
     const matchingBackgroundEntries = [...this.autoCompactionBackgroundTasks.entries()].filter(([, task]) =>
       matchesTask(task.command, task.name),
     );
@@ -2246,7 +2253,7 @@ export class AgentSessionWrapper {
     } as unknown as AgentEvent);
     void this.compactContextWithoutAbortingTask({
       foregroundExecutionIds: new Set(foregroundEntries.map(([id]) => id)),
-      foregroundToolCallIds: new Set(foregroundEntries.map(([, task]) => task.anchorToolCallId)),
+      foregroundToolCallIds: protectedForegroundToolCallIds,
       backgroundTaskIds: new Set(backgroundEntries.map(([id]) => id)),
       backgroundActivationId,
       matchesTask,
