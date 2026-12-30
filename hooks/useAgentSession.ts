@@ -39,7 +39,7 @@ import { readNewSessionSupervisor } from "@/lib/new-session-supervisor";
 import { CONFIGURED_TOOL_PRESET, getPresetFromToolNames, getPresetFromTools, getToolNamesForPreset, type ConcreteToolPreset, type ToolEntry, type ToolPreset } from "@/lib/tool-presets";
 import type { ContextUsage, SessionStatsInfo } from "@/lib/pi-types";
 import { mergeSessionStats, type SessionFileStats } from "@/lib/session-stats";
-import { userMessageKey } from "@/lib/prompt-recovery";
+import { userMessageFingerprint, userMessageKey } from "@/lib/prompt-recovery";
 import { isSupervisorNotice } from "@/lib/supervisor-notice";
 import { AgentEventConnection, SESSION_LEASE_TIMEOUT_MS } from "@/lib/agent-event-connection";
 import { AGENT_EVENT_HEARTBEAT_MS, isNestedToolExecutionEvent, isSystemMessageEvent } from "@/lib/agent-event-wire";
@@ -1652,6 +1652,29 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // a shared trunk: when its first row is inside the loaded window, only the prefix before
       // that row is retained and the abandoned tail is replaced.
       const nextBranchToken = d.context.branchToken ?? d.leafId ?? "empty";
+      // A reload can happen after the runtime accepted the prompt but before the browser
+      // received the POST acknowledgement. The composer keeps a compact fingerprint with
+      // its durable pending draft; once a server transcript contains that exact user message,
+      // retire the stale composer copy instead of resurrecting an already-sent prompt.
+      if (composerDraftKey) {
+        const pendingDraft = getDraft(composerDraftKey);
+        const fingerprint = pendingDraft?.pendingSubmissionFingerprint;
+        if (fingerprint && d.context.messages.some((message) => message.role === "user"
+          && userMessageFingerprint(message) === fingerprint)) {
+          const input = opts.chatInputRef?.current;
+          if (input) {
+            input.clearPendingSubmission(
+              pendingDraft.value,
+              pendingDraft.images,
+              pendingDraft.files ?? [],
+              composerDraftKey,
+            );
+          } else {
+            clearSentDraft(composerDraftKey);
+            clearDeviceCopy(composerDraftKey);
+          }
+        }
+      }
       // A session read can race both React's optimistic render and persistence of the
       // submitted prompt. A non-empty snapshot is not proof that it contains this prompt:
       // the server may already have written an assistant/tool row while the user row is
@@ -2021,7 +2044,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       if (loadFlightsRef.current.get(flightKey) === flight) loadFlightsRef.current.delete(flightKey);
     });
     return await flight;
-  }, [cachedHistoryFlags, chatWorkspace, resetLiveEntryIds, seedStreamingSnapshot, setToolPresetState, syncExtensionWidgetState, syncLiveModel]);
+  }, [cachedHistoryFlags, chatWorkspace, composerDraftKey, opts.chatInputRef, resetLiveEntryIds, seedStreamingSnapshot, setToolPresetState, syncExtensionWidgetState, syncLiveModel]);
 
   // A run's end makes every read already out stale: its snapshot lacks the run's
   // last messages and its state still shows the run (#2070's race). Taking a ticket
