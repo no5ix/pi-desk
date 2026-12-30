@@ -7,10 +7,11 @@
  * Usage:
  *   node --experimental-strip-types scripts/markdown-preview-bench.mjs
  *   node --experimental-strip-types scripts/markdown-preview-bench.mjs --blocks=250,1000,2500
+ *   node --experimental-strip-types scripts/markdown-preview-bench.mjs --files=docs/large-a.md,docs/large-b.md
  *   node --experimental-strip-types scripts/markdown-preview-bench.mjs --json=test-results/markdown-preview-bench.json
  */
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
+import { basename, dirname, resolve } from "node:path";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { chromium } from "playwright";
@@ -24,7 +25,8 @@ const flag = (name, fallback) => {
 const blockCounts = flag("blocks", "250,1000,2500")
   .split(",").map((value) => Number(value.trim()))
   .filter((value) => Number.isSafeInteger(value) && value > 0);
-if (!blockCounts.length) throw new Error("--blocks must contain positive integers");
+const inputFiles = flag("files", "").split(",").map((value) => value.trim()).filter(Boolean);
+if (!inputFiles.length && !blockCounts.length) throw new Error("--blocks must contain positive integers");
 
 const jiti = createJiti(import.meta.url, { jsx: { runtime: "automatic" }, tsconfigPaths: true });
 const [{ default: ReactMarkdown }, markdown, frontmatterModule] = await Promise.all([
@@ -96,11 +98,14 @@ async function measureBrowserLayout(browser, html, themeCss) {
 }
 
 const themeCss = await readFile(new URL("../app/native-theme.css", import.meta.url), "utf8");
+const inputs = inputFiles.length
+  ? await Promise.all(inputFiles.map(async (filePath) => ({ label: basename(filePath), source: await readFile(resolve(filePath), "utf8") })))
+  : blockCounts.map((blocks) => ({ label: "synthetic-" + blocks + "-blocks", blocks, source: fixture(blocks) }));
 const browser = await chromium.launch({ headless: true });
 const results = [];
 try {
-  for (const blocks of blockCounts) {
-    const source = fixture(blocks);
+  for (const input of inputs) {
+    const { source } = input;
     const normalizeStart = performance.now();
     const normalized = normalizeDisplayMath(source);
     const parsedFrontmatter = parseFrontmatter(normalized);
@@ -122,7 +127,8 @@ try {
     const pipelineMs = parseCompletedAt === null ? null : renderEnd - parseCompletedAt;
     const browserLayout = await measureBrowserLayout(browser, html, themeCss);
     const result = {
-      blocks,
+      file: input.label,
+      blocks: input.blocks ?? null,
       sourceBytes: Buffer.byteLength(source),
       normalizeAndFrontmatterMs: Number(normalizeMs.toFixed(2)),
       markdownParseMs: parseMs === null ? null : Number(parseMs.toFixed(2)),
