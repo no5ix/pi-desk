@@ -101,6 +101,8 @@ export type { AttachedImage } from "./ComposerAttachments";
 
 interface Props {
   onSend: (message: string, images?: AttachedImage[]) => void | boolean | Promise<void | boolean>;
+  /** Keeps a brand-new conversation in its welcome layout until its optimistic prompt is dispatched. */
+  onSubmissionPendingChange?: (pending: boolean) => void;
   /**
    * Send Later: schedule this prompt into this conversation at an ISO moment, showing the
    * prompt in the chat now and sending it then. Absent means the box cannot schedule (a
@@ -871,7 +873,7 @@ export function ModelScopeWarningBanner({
 }
 
 const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
-  onSend, onSendLater, sendLaterLocale, onAttachFiles, onAbort, isStopping = false, subagentsRunning, onAbortSubagents, backgroundTasksRunning = 0, onAbortBackgroundTasks, evaluatorRunning = false, onSteer, onSideChat, onFollowUp, isStreaming, model, modelNames, modelList, modelError, workspaceUnavailable, onRecheckWorkspace, modelScopeWarnings, onDismissModelScopeWarnings, onOpenModelsConfig, onModelChange, modelSwitching,
+  onSend, onSubmissionPendingChange, onSendLater, sendLaterLocale, onAttachFiles, onAbort, isStopping = false, subagentsRunning, onAbortSubagents, backgroundTasksRunning = 0, onAbortBackgroundTasks, evaluatorRunning = false, onSteer, onSideChat, onFollowUp, isStreaming, model, modelNames, modelList, modelError, workspaceUnavailable, onRecheckWorkspace, modelScopeWarnings, onDismissModelScopeWarnings, onOpenModelsConfig, onModelChange, modelSwitching,
   defaultModel, onSetDefaultModel,
   onCompact, onAbortCompaction, isCompacting, compactError, compactNotice, compactResult, summarizationRetry, toolPreset, onToolPresetChange,
   thinkingLevel, isAutoThinkingSelection = false, onThinkingLevelChange, availableThinkingLevels, thinkingLevelMap,
@@ -1148,7 +1150,8 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
     if (animations.length) {
       await Promise.all(animations.map((animation) => animation.finished.catch(() => undefined)));
     }
-    editor.classList.remove("is-prompt-entering");
+    // Keep the finished keyframe applied. Removing the class here resets transform to
+    // the editor's underlying style and produces a small upward snap at the end of the fade.
   }, []);
   // The phone's keyboard lifts the composer by shrinking the app, and WebKit paints
   // the caret where the field stood before the travel: this puts it back.
@@ -2259,6 +2262,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
           setDraft(draftKey, pendingSubmissionDraftRef.current);
           flushDraftImmediately(draftKey);
         }
+        onSubmissionPendingChange?.(true);
         clearInput(true);
         await waitForSubmissionFold();
         // The prompt row's entrance is the final visual phase. Do not invoke the send
@@ -2332,8 +2336,9 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
       if (generation === submissionGenerationRef.current) {
         submissionPendingRef.current = false;
       }
+      if (clearBeforeSubmit) onSubmissionPendingChange?.(false);
     }
-  }, [draftKey, clearInput, sessionMentionTargetsRef, waitForSubmissionFold, playPromptEntrance]);
+  }, [draftKey, clearInput, sessionMentionTargetsRef, waitForSubmissionFold, playPromptEntrance, onSubmissionPendingChange]);
 
   // An empty dock card's Send is a `Continue` prompt: with nothing in the box the arrow picks
   // the conversation's last reply back up, so the reader never hunts for a filler message to type.

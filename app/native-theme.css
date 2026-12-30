@@ -8709,10 +8709,10 @@ html.dark {
 /* The empty prompt row enters only after submission's card fold has finished. It does not
    compete with the height transition and is not used for ordinary expand/collapse. */
 .chat-composer-editor.is-prompt-entering {
-  animation: composer-prompt-fade-up 180ms var(--ease-native) both;
+  animation: composer-prompt-fade-up 320ms var(--ease-native) both;
 }
 @keyframes composer-prompt-fade-up {
-  from { opacity: 0; transform: translateY(5px); }
+  from { opacity: 0; transform: translateY(7px); }
   to { opacity: 1; transform: translateY(0); }
 }
 @media (prefers-reduced-motion: reduce) {

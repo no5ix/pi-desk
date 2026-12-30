@@ -692,3 +692,25 @@ test("composer folds do not run a second damped spacer animation", () => {
   assert.ok(direct >= 0 && adopt > direct && paintSpacer > adopt && damped > paintSpacer,
     "while the card owns a height transition, the transcript spacer mirrors that measured height instead of starting a second damped animation");
 });
+
+
+test("new-session submission keeps the welcome layout until the optimistic prompt exists", () => {
+  assert.match(chatWindow, /const \[newSessionSubmissionPending, setNewSessionSubmissionPending\] = useState\(false\);/);
+  assert.match(chatWindow, /const isEmptyNew = \(isNew \|\| newSessionSubmissionPending\) && !loading && !error && messages\.length === 0/,
+    "session promotion alone must not replace the new-session layout with an empty transcript");
+  assert.match(chatWindow, /onSubmissionPendingChange=\{handleSubmissionPendingChange\}/,
+    "the dock composer owns the pending visual transaction");
+  assert.match(chatInput, /onSubmissionPendingChange\?\.\(true\);[\s\S]*?clearInput\(true\);/,
+    "the pending layout is latched after durable persistence and before the composer clears");
+  assert.match(chatInput, /if \(clearBeforeSubmit\) onSubmissionPendingChange\?\.\(false\);/,
+    "the latch is released after dispatch acknowledgement or refusal");
+});
+
+test("prompt entrance keeps its final frame and has a perceptible duration without an end snap", () => {
+  assert.match(chatInput, /editor\.classList\.add\("is-prompt-entering"\);[\s\S]*?await Promise\.all\(animations\.map\(\(animation\) => animation\.finished\.catch\(\(\) => undefined\)\)\);/);
+  const entrance = chatInput.slice(chatInput.indexOf("const playPromptEntrance"), chatInput.indexOf("// The phone's keyboard", chatInput.indexOf("const playPromptEntrance")));
+  assert.doesNotMatch(entrance, /classList\.remove\("is-prompt-entering"\)/,
+    "removing the class after finish would reset transform and cause the observed upward jump");
+  assert.match(css, /animation: composer-prompt-fade-up 320ms var\(--ease-native\) both;/);
+  assert.match(css, /from \{ opacity: 0; transform: translateY\(7px\); \}/);
+});

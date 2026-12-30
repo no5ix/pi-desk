@@ -676,6 +676,10 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
   // The desktop window stays hidden until the conversation it opens on is
   // loaded (or its load failed and the error is what the user will see).
   useReportDesktopReady(!loading, "chat");
+  const [newSessionSubmissionPending, setNewSessionSubmissionPending] = useState(false);
+  const handleSubmissionPendingChange = useCallback((pending: boolean) => {
+    setNewSessionSubmissionPending(pending && isNew);
+  }, [isNew]);
   const [quoteInputOpen, setQuoteInputOpen] = useState(false);
   const [quoteSubmitting, setQuoteSubmitting] = useState(false);
   const [quoteError, setQuoteError] = useState<string | null>(null);
@@ -1881,7 +1885,7 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
   }, [activeToolResults, messages]);
   const inputHistory = useMemo(() => buildComposerHistory(messages), [messages]);
 
-  const isEmptyNew = isNew && !loading && !error && messages.length === 0 && !isStreaming && !sessionBusy;
+  const isEmptyNew = (isNew || newSessionSubmissionPending) && !loading && !error && messages.length === 0 && !isStreaming && !sessionBusy;
   // The conversation's scrollport is an overlay scrollbar like the file list's: no bar at
   // rest, the thumb only while the box moves, and it fades on the same beat — one hook
   // (`hooks/useOverlayScrollbar.ts`) and one paint rule for the file tree, the sidebar's
@@ -2509,6 +2513,7 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
       canExpand={!panel}
       onExpandedChange={panel ? undefined : handleComposerExpanded}
       onSend={handleSend}
+      onSubmissionPendingChange={handleSubmissionPendingChange}
       autoFocus={isNew}
       draftKey={session?.id ?? newSessionDraftKey ?? undefined}
     />
