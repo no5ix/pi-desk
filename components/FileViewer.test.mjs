@@ -135,6 +135,7 @@ test("large Markdown previews defer code highlighting without distorting documen
   assert.match(source, /deferCodeHighlight: boolean;/);
   assert.match(source, /deferHighlight=\{deferCodeHighlight\}/);
   assert.match(source, /nearViewportRoot=\{fileViewerScrollRoot\}/);
+  assert.match(source, /const fileViewerScrollRoot = \(element: Element\): Element \| null => element\.closest\("\.file-viewer-content"\);/);
   assert.doesNotMatch(theme, /\.markdown-file-preview--large/);
   assert.doesNotMatch(source, /markdown-file-preview--large/);
 });
