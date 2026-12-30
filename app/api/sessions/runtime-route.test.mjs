@@ -324,7 +324,10 @@ test("live detail and state routes work without a persisted JSONL file", async (
   const dir = await mkdtemp(join(tmpdir(), "pi-web-live-route-"));
   const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
   process.env.PI_CODING_AGENT_DIR = dir;
+  let runtime;
   t.after(async () => {
+    // Stop the host before removing the state directory, independent of after-hook ordering.
+    await runtime?.stop();
     if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
     else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
     await rm(dir, { recursive: true, force: true });
@@ -334,7 +337,7 @@ test("live detail and state routes work without a persisted JSONL file", async (
   await writeFile(join(dir, "settings.json"), "{}");
 
   const { withRuntimeHost } = await import("../../../runtime/host-harness.mjs");
-  await withRuntimeHost(t, { agentDir: dir });
+  runtime = await withRuntimeHost(t, { agentDir: dir });
   const { startRpcSession } = await jiti.import("../../../lib/runtime-client.ts");
   const { getRpcSession } = await jiti.import("../../../lib/rpc-manager.ts");
   const started = await startRpcSession("__new__live-route", "", cwd, {});
@@ -373,7 +376,10 @@ test("session detail sends plain JSON for the server to compress", async (t) => 
   const dir = await mkdtemp(join(tmpdir(), "pi-web-live-route-gzip-"));
   const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
   process.env.PI_CODING_AGENT_DIR = dir;
+  let runtime;
   t.after(async () => {
+    // Stop the host before removing the state directory, independent of after-hook ordering.
+    await runtime?.stop();
     if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
     else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
     await rm(dir, { recursive: true, force: true });
@@ -383,7 +389,7 @@ test("session detail sends plain JSON for the server to compress", async (t) => 
   await writeFile(join(dir, "settings.json"), "{}");
 
   const { withRuntimeHost } = await import("../../../runtime/host-harness.mjs");
-  await withRuntimeHost(t, { agentDir: dir });
+  runtime = await withRuntimeHost(t, { agentDir: dir });
   const { startRpcSession } = await jiti.import("../../../lib/runtime-client.ts");
   const { getRpcSession } = await jiti.import("../../../lib/rpc-manager.ts");
   const started = await startRpcSession("__new__live-route-gzip", "", cwd, {});
