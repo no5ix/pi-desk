@@ -62,7 +62,7 @@ function LoginForm() {
             <p>{t("auth.prompt")}</p>
           </div>
         </header>
-        <form className="web-login-form" onSubmit={submit}>
+        {/* iOS browser autofill may add __gCrUniqueID before React hydrates. Keep the\n            suppression on only the affected form controls so real page mismatches\n            remain visible during development. */}\n        <form className="web-login-form" onSubmit={submit} suppressHydrationWarning>
           <div className="web-login-composer">
             <label className="web-login-label" htmlFor="web-login-password">{t("auth.password")}</label>
             <input
