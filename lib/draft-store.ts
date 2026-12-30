@@ -361,7 +361,7 @@ function writeMirroredDraft(mirror: string, draft: ChatDraft): void {
   seededKeys.add(mirror);
   const previous = drafts.get(mirror);
   setMemoryDraft(mirror, draft);
-  if (!draft.value) removeStoredDraft(mirror);
+  if (!draft.value && !draft.pendingSubmissionFingerprint) removeStoredDraft(mirror);
   else if (draftChangedSinceStored(previous, draft)) scheduleStoredDraft(mirror);
 }
 
@@ -561,7 +561,8 @@ function cloneDraft(draft: ChatDraft): ChatDraft {
 
 function isEmptyDraft(draft: ChatDraft): boolean {
   // Attached text files count: a composer holding only a file is not empty.
-  return !draft.value && draft.images.length === 0 && (draft.files?.length ?? 0) === 0;
+  return !draft.value && draft.images.length === 0 && (draft.files?.length ?? 0) === 0
+    && !draft.pendingSubmissionFingerprint;
 }
 
 export function getDraft(key: string): ChatDraft | null {
@@ -610,7 +611,7 @@ export function setDraft(key: string, draft: ChatDraft, options: DraftWriteOptio
   seededKeys.add(key);
   const previous = drafts.get(key);
   setMemoryDraft(key, draft);
-  if (!draft.value) removeStoredDraft(key);
+  if (!draft.value && !draft.pendingSubmissionFingerprint) removeStoredDraft(key);
   else if (draftChangedSinceStored(previous, draft)) scheduleStoredDraft(key);
   const mirror = mirrorKeyFor(key);
   if (mirror) writeMirroredDraft(mirror, draft);
