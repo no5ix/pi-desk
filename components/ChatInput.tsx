@@ -1815,11 +1815,14 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
     // words keep the editor the reader wrote them in. The line count moves in the same batch:
     // the card leaves the expanded shape and the stacked shape at once, one fold, not a fold
     // into the stacked card followed by a second fold.
-    if (stacked) {
+    // Reference resolution can await while the reader changes the editor shape. Read the
+    // shape committed by the latest layout effect instead of the callback's captured render.
+    const currentShape = cardShapeRef.current;
+    if (currentShape.stacked) {
       submissionFoldRef.current = true;
       submissionFoldGenerationRef.current += 1;
     }
-    if (expanded) {
+    if (currentShape.expanded) {
       skipNextExpandedTextareaEffectRef.current = true;
       changeExpanded(false);
     }
@@ -1840,7 +1843,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
     if (draftKeyRef.current && draftKeyRef.current !== draftKey) clearDeviceCopy(draftKeyRef.current);
     clearImages();
     clearAttachedFiles();
-  }, [clearAttachedFiles, clearImages, draftKey, expanded, stacked, changeExpanded, setHashQuery]);
+  }, [clearAttachedFiles, clearImages, draftKey, changeExpanded, setHashQuery]);
 
   useEffect(() => {
     if (!draftKey || draftKeyRef.current !== draftKey) return;
@@ -2085,7 +2088,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
       // send, clear the draft only after reference resolution succeeds, but before the
       // transcript callback can trigger an expensive conversation render. The empty
       // one-line composer and its collapse therefore enter React as one state change.
-      const shouldPaintClearedComposer = clearBeforeSubmit && unchanged() && stacked;
+      const shouldPaintClearedComposer = clearBeforeSubmit && unchanged() && cardShapeRef.current.stacked;
       if (clearBeforeSubmit && unchanged()) {
         clearInput();
         if (shouldPaintClearedComposer) await waitForComposerFoldPaint();
@@ -2109,7 +2112,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
         submissionPendingRef.current = false;
       }
     }
-  }, [draftKey, clearInput, stacked, sessionMentionTargetsRef]);
+  }, [draftKey, clearInput, sessionMentionTargetsRef]);
 
   // An empty dock card's Send is a `Continue` prompt: with nothing in the box the arrow picks
   // the conversation's last reply back up, so the reader never hunts for a filler message to type.
