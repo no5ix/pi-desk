@@ -43,7 +43,12 @@ function openSource(): void {
   params.set("ids", JSON.stringify(ids));
   // EventSource carries the composite cursor in Last-Event-ID on automatic reconnect.
   // This query cursor seeds a new source after the subscribed terminal set changes.
-  params.set("cursors", btoa(JSON.stringify(cursors)));
+  // IDs are already in the URL. Align offsets to that list instead of repeating
+  // every UUID in a cursor object; this keeps large terminal sets below common
+  // request-line limits while preserving null for terminals with no known cursor.
+  params.set("cursors", btoa(JSON.stringify(ids.map((id) => (
+    Number.isSafeInteger(cursors[id]) && cursors[id] >= 0 ? cursors[id] : null
+  )))));
   const stream = new EventSource(`/api/terminal/events?${params.toString()}`);
   source = stream;
   lastErrorAt = 0;
