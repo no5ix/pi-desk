@@ -588,6 +588,10 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
           if (!promptOptions.forceSystemPrompt.includes(SANDBOX_FIRST_EXECUTION_GUIDANCE)) {
             promptOptions.forceSystemPrompt = `${promptOptions.forceSystemPrompt}\n\n${SANDBOX_FIRST_EXECUTION_GUIDANCE}`;
           }
+          // Keep the structured transcript in sync with the exact provider prompt.
+          // Otherwise the request-time fallback would add this section on every
+          // provider call, only for Pi's forced-prompt projection to discard it.
+          promptOptions.sections = withSandboxFirstExecutionSection(promptOptions.sections ?? {});
           return;
         }
         promptOptions.sections = withSandboxFirstExecutionSection(promptOptions.sections ?? {});
