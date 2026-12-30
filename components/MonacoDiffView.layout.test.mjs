@@ -94,6 +94,17 @@ test("Monaco core readiness is independent of tokenizer readiness", () => {
 
 test("both editor surfaces use Monaco's direct shared entry, without a local HMR barrel", async () => {
   const codeEditor = await read("./CodeEditor.tsx");
+  const entry = 'monaco-editor/esm/vs/editor/edcore.main';
+  assert.match(codeEditor, new RegExp('import\\("' + entry.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\test("both editor surfaces use Monaco's direct shared entry, without a local HMR barrel", async () => {
+  const codeEditor = await read("./CodeEditor.tsx");
   assert.match(codeEditor, /import\("@\/lib\/editor\/monaco-entry"\)/);
   assert.match(source, /import\("@\/lib\/editor\/monaco-entry"\)/);
+});') + '"\\)'));
+  assert.match(source, new RegExp('import\\("' + entry.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\test("both editor surfaces use Monaco's direct shared entry, without a local HMR barrel", async () => {
+  const codeEditor = await read("./CodeEditor.tsx");
+  assert.match(codeEditor, /import\("@\/lib\/editor\/monaco-entry"\)/);
+  assert.match(source, /import\("@\/lib\/editor\/monaco-entry"\)/);
+});') + '"\\)'));
+  assert.doesNotMatch(codeEditor, /@\\/lib\\/editor\\/monaco-entry/);
+  assert.doesNotMatch(source, /@\\/lib\\/editor\\/monaco-entry/);
 });
