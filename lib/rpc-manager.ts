@@ -45,7 +45,7 @@ import { conversationSupervisorEnabled } from "./session-ui-state-shared";
 import { readSessionUiState } from "./session-ui-state";
 import { backgroundTasksRunningCount, listBackgroundTasksRunning } from "./background-tasks/running-index";
 import { matchesTaskPattern, readAutoCompactionConfig, resolveAutoCompactionProjectId } from "./auto-compaction";
-import { evaluateAutoCompactionEligibility, validateAutoCompactionContinuation } from "./auto-compaction-runtime.ts";
+import { evaluateAutoCompactionEligibility, findEarliestForegroundCompactionAnchorIndex, validateAutoCompactionContinuation } from "./auto-compaction-runtime.ts";
 
 const AUTO_COMPACTION_RETRY_DELAY_MS = 30_000;
 import { LongRunningCommandCollector } from "./long-running-command-collector.ts";
@@ -732,6 +732,8 @@ export class AgentSessionWrapper {
   private autoCompactionForegroundStarts = new Map<string, { command: string; name: string; anchorToolCallId: string }>();
   private autoCompactionNestedAnchors = new Map<string, string>();
   private autoCompactionBackgroundTasks = new Map<string, { command: string; name: string; startTime: number }>();
+  private autoCompactionBackgroundRefreshPromise: Promise<void> | null = null;
+  private autoCompactionBackgroundRefreshQueued = false;
   private readonly autoCompactionCompactedForegroundIds = new Set<string>();
   private autoCompactionForegroundAttemptedAt = new Map<string, number>();
   private autoCompactionBackgroundAttemptedAt = new Map<string, number>();
@@ -2278,12 +2280,9 @@ export class AgentSessionWrapper {
 
     const projection = session.sessionManager.buildSessionProjection();
     const activeToolCallIds = options.foregroundToolCallIds;
+    const foregroundAnchorIndex = findEarliestForegroundCompactionAnchorIndex(projection.entries, activeToolCallIds);
     const anchor = activeToolCallIds.size > 0
-      ? [...projection.entries].reverse().find((entry) =>
-          entry.sourceEntry.type === "message" &&
-          entry.sourceEntry.message.role === "assistant" &&
-          entry.sourceEntry.message.content.some((block) => block.type === "toolCall" && activeToolCallIds.has(block.id)),
-        )
+      ? (foregroundAnchorIndex >= 0 ? projection.entries[foregroundAnchorIndex] : undefined)
       : [...projection.entries].reverse().find((entry) =>
           entry.sourceEntry.type === "message" &&
           entry.sourceEntry.message.role === "user" &&
@@ -2482,31 +2481,109 @@ export class AgentSessionWrapper {
     return { compacted: true };
   }
 
-  private async refreshAutoCompactionBackgroundTasks(): Promise<void> {
+  private refreshAutoCompactionBackgroundTasks(): Promise<void> {
+    if (!this.isAlive()) return Promise.resolve();
+    if (this.autoCompactionBackgroundRefreshPromise) {
+      // Coalesce event bursts, but guarantee one more read after the in-flight snapshot
+      // so a change arriving during pagination cannot be lost.
+      this.autoCompactionBackgroundRefreshQueued = true;
+      return this.autoCompactionBackgroundRefreshPromise;
+    }
+
+    const refresh = async (): Promise<void> => {
+      do {
+        this.autoCompactionBackgroundRefreshQueued = false;
+        await this.refreshAutoCompactionBackgroundTasksOnce();
+      } while (this.autoCompactionBackgroundRefreshQueued && this.isAlive());
+    };
+    const promise = refresh().finally(() => {
+      if (this.autoCompactionBackgroundRefreshPromise === promise) {
+        this.autoCompactionBackgroundRefreshPromise = null;
+      }
+      if (this.autoCompactionBackgroundRefreshQueued && this.isAlive()) {
+        void this.refreshAutoCompactionBackgroundTasks();
+      }
+    });
+    this.autoCompactionBackgroundRefreshPromise = promise;
+    return promise;
+  }
+
+  private clearAutoCompactionBackgroundSnapshot(): void {
+    this.autoCompactionBackgroundTasks.clear();
+    this.autoCompactionCompactedBackgroundIds.clear();
+    this.autoCompactionBackgroundAttemptedAt.clear();
+    this.syncAutomaticIdleCompactionMonitor();
+  }
+
+  private async refreshAutoCompactionBackgroundTasksOnce(): Promise<void> {
     const bridge = getBackgroundTasksBridge(this.sessionId);
-    if (!bridge || !this.isAlive()) return;
+    if (!this.isAlive()) return;
+    if (!bridge || !bridge.client.getState().ready) {
+      this.clearAutoCompactionBackgroundSnapshot();
+      return;
+    }
+
     try {
       const tasks: Array<{ kind: string; task: { id: string; command: string; name?: string; status: string; startTime: number; endTime?: number; exitCode?: number | null; isAgent?: boolean } }> = [];
       let cursor: string | undefined;
+      let activationId: string | null = null;
+      let revision: number | null = null;
+      let complete = false;
       for (let page = 0; page < 5; page += 1) {
         const result = await bridge.client.list(cursor ? { cursor, limit: 50 } : { limit: 50 });
+        // A session may be destroyed, its bridge replaced, or its extension reactivated
+        // while the paginated read is in flight. Never publish that obsolete snapshot.
+        if (!this.isAlive() || getBackgroundTasksBridge(this.sessionId) !== bridge || !bridge.client.getState().ready) {
+          return;
+        }
+        if (activationId === null) {
+          activationId = result.activationId;
+          revision = result.revision;
+        } else if (result.activationId !== activationId || result.revision !== revision) {
+          this.reportAutoCompactionDiagnostic("abandoned", "background_snapshot_changed", {
+            expectedActivationId: activationId,
+            actualActivationId: result.activationId,
+            expectedRevision: revision,
+            actualRevision: result.revision,
+          });
+          return;
+        }
         tasks.push(...result.tasks);
         cursor = result.nextCursor ?? undefined;
-        if (!cursor) break;
+        if (!cursor) {
+          complete = true;
+          break;
+        }
       }
+
+      // A truncated page walk is not an authoritative empty/partial registry. Preserve
+      // the last complete snapshot and let continuation validation fail closed if needed.
+      if (!complete) {
+        this.reportAutoCompactionDiagnostic("abandoned", "background_snapshot_incomplete", {
+          activationId,
+          revision,
+          pagesRead: 5,
+        });
+        return;
+      }
+
       const running = new Map<string, { command: string; name: string; startTime: number }>();
       for (const view of tasks) {
-        // Only ordinary shell execution tasks participate. Agent/delegate task kinds are
-        // intentionally excluded; this feature does not supervise subagent sessions.
         if (view.kind !== "shell" || view.task.isAgent === true) continue;
         const task = view.task;
         const command = typeof task.command === "string" ? task.command : "";
         const name = typeof task.name === "string" ? task.name : "";
         if (task.status === "running") running.set(task.id, { command, name, startTime: task.startTime });
         if ((task.status === "completed" || task.status === "failed" || task.status === "killed") && typeof task.endTime === "number") {
-          // Capture terminal tasks here, while the list still retains them; a later
-          // snapshot may prune them before any other reader sees the end time.
-          this.longRunningCollector().recordBackground({ id: task.id, command, taskName: name || undefined, startedAt: task.startTime, endedAt: task.endTime, exitCode: task.exitCode, status: task.status });
+          this.longRunningCollector().recordBackground({
+            id: task.id,
+            command,
+            taskName: name || undefined,
+            startedAt: task.startTime,
+            endedAt: task.endTime,
+            exitCode: task.exitCode,
+            status: task.status,
+          });
         }
       }
       this.autoCompactionBackgroundTasks = running;
@@ -2519,6 +2596,7 @@ export class AgentSessionWrapper {
       this.syncAutomaticIdleCompactionMonitor();
       this.checkAutomaticIdleCompaction();
     } catch (error) {
+      if (getBackgroundTasksBridge(this.sessionId) === bridge) this.clearAutoCompactionBackgroundSnapshot();
       this.reportAutoCompactionDiagnostic("failed", "background_registry_refresh_failed", {
         error: error instanceof Error ? error.message : String(error),
       });
@@ -4621,6 +4699,8 @@ export class AgentSessionWrapper {
     this.autoCompactionForegroundStarts.clear();
     this.autoCompactionNestedAnchors.clear();
     this.autoCompactionBackgroundTasks.clear();
+    this.autoCompactionBackgroundRefreshQueued = false;
+    this.autoCompactionBackgroundRefreshPromise = null;
     this.autoCompactionCompactedForegroundIds.clear();
     this.autoCompactionCompactedBackgroundIds.clear();
     this.autoCompactionForegroundAttemptedAt.clear();
