@@ -3500,7 +3500,9 @@ function TextFileViewer({
   // stable across unrelated shell renders while always dispatching through the latest
   // callback, otherwise ReactMarkdown reparses and remounts the entire document.
   const onOpenFileRef = useRef(onOpenFile);
-  onOpenFileRef.current = onOpenFile;
+  useEffect(() => {
+    onOpenFileRef.current = onOpenFile;
+  }, [onOpenFile]);
   const stableOnOpenFile = useCallback(
     (path: string, page?: number) => onOpenFileRef.current?.(path, page),
     [],
