@@ -556,6 +556,7 @@ function cloneDraft(draft: ChatDraft): ChatDraft {
     images: draft.images.map((image) => ({ ...image })),
     ...(draft.files ? { files: draft.files.map((file) => ({ ...file })) } : {}),
     ...(sendLaterAt !== null ? { sendLaterAt } : {}),
+    ...(draft.pendingSubmissionFingerprint ? { pendingSubmissionFingerprint: draft.pendingSubmissionFingerprint } : {}),
   };
 }
 
