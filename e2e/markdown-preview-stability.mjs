@@ -184,7 +184,7 @@ if (geometry) {
 // FileViewer. Reopening must restore Preview mode rather than falling back to
 // Source or Edit, and the real Markdown document must become available again.
 await page.locator("#toggle-file-panel").click();
-await page.waitForSelector('[data-preview-deferred="true"]');
+await page.waitForSelector('[data-preview-deferred="true"]', { state: "attached" });
 assert.equal(
   await page.locator(".markdown-file-preview").count(),
   0,
