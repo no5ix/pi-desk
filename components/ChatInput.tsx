@@ -1227,7 +1227,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
     const observer = new ResizeObserver(([entry]) => {
       if (!entry) return;
       // The card's width is the only input this observer owns. Its height animates on every
-      // fold frame, so reading offsetHeight here did redundant layout work on the hot path.
+      // fold frame, so reading the card's height here did redundant layout work on the hot path.
       const width = entry.contentRect.width;
       if (width !== cardWidthRef.current) {
         cardWidthRef.current = width;
