@@ -51,7 +51,7 @@ test("the corner exists, and it is drawn only past the device's threshold", () =
   }
   assert.ok(/data-expanded=\{expanded \? "true" : "false"\}/.test(markup), "the corner states which end of the gesture it is");
   assert.ok(/aria-expanded=\{expanded\}/.test(markup), "the corner tells a reader what is expanded");
-  assert.ok(/onClick=\{\(\) => onExpandedChange\?\.\(!expanded\)\}/.test(markup), "the host owns the state: the composer only asks");
+  assert.ok(/onClick=\{\(\) => changeExpanded\(!expanded\)\}/.test(markup), "the composer changes its locally owned expansion state");
   assert.ok(/<ComposerExpandIcon expanded=\{expanded\} \/>/.test(markup), "one glyph, turned by the state");
   // The resting card is a one-row card: a corner above a one-line prompt is a glyph for a
   // gesture that does nothing, and it pushed the text into a gutter it did not need.
@@ -61,7 +61,7 @@ test("the corner exists, and it is drawn only past the device's threshold", () =
     "and a second exported number for a mobile device: **more than two lines**, the rule the user set there - a phone's narrow card wraps an ordinary sentence past the desktop threshold, so the corner rose over a prompt that never asked for the editor");
   assert.ok(/const cornerMinLines = composerCornerMinLines\(isMobile \|\| coarsePointer\);/.test(chatInput),
     "the device's threshold comes from the one exported helper, asked on the composer's own mobile test (a phone, or any touch device) - a desktop window dragged narrow is not a phone");
-  assert.ok(/const cornerVisible = !compact && Boolean\(onExpandedChange\)\n\s*&& \(expanded \|\| textLines > cornerMinLines\);/.test(chatInput),
+  assert.ok(/const cornerVisible = !compact && canExpand\n\s*&& \(expanded \|\| textLines > cornerMinLines\);/.test(chatInput),
     "compact (the quote box) has no corner, no host means no corner, and the corner needs the editor open OR a prompt past the device's threshold");
   assert.ok(/const \[textLines, setTextLines\] = useState\(1\);/.test(chatInput),
     "the line count is the composer's own measurement, not a `\\n` count: a long sentence WRAPS, and a wrapped sentence must raise the corner like a typed newline");
