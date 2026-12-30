@@ -1140,18 +1140,24 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
 
   // The prompt row enters only after the card has completed its fold. Await the actual
   // Web Animations object rather than starting network/transcript work alongside its frames.
+  const promptEntranceAnimationRef = useRef<Animation | null>(null);
   const playPromptEntrance = useCallback(async () => {
     const editor = composerRef.current?.querySelector<HTMLElement>(".chat-composer-editor");
     if (!editor) return;
-    editor.classList.remove("is-prompt-entering");
-    void editor.offsetWidth;
-    editor.classList.add("is-prompt-entering");
-    const animations = editor.getAnimations().filter((animation) => animation.playState !== "finished");
-    if (animations.length) {
-      await Promise.all(animations.map((animation) => animation.finished.catch(() => undefined)));
-    }
-    // Keep the finished keyframe applied. Removing the class here resets transform to
-    // the editor's underlying style and produces a small upward snap at the end of the fade.
+    // Create the next animation before cancelling the previous filled animation. Removing
+    // and re-adding a CSS class exposed the fully-visible base style for a frame, which
+    // looked like a flash on subsequent sends.
+    const previous = promptEntranceAnimationRef.current;
+    const animation = editor.animate(
+      [
+        { opacity: 0, transform: "translateY(8px)" },
+        { opacity: 1, transform: "translateY(0)" },
+      ],
+      { duration: 360, easing: "cubic-bezier(0.32, 0.72, 0, 1)", fill: "both" },
+    );
+    promptEntranceAnimationRef.current = animation;
+    previous?.cancel();
+    await animation.finished.catch(() => undefined);
   }, []);
   // The phone's keyboard lifts the composer by shrinking the app, and WebKit paints
   // the caret where the field stood before the travel: this puts it back.
@@ -1320,9 +1326,12 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
       }
       return;
     }
-    const settle = (event: TransitionEvent) => {
-      if (event.target !== card || event.propertyName !== "height") return;
-      const completed = event.type === "transitionend";
+    let foldFallbackTimer: ReturnType<typeof setTimeout> | null = null;
+    const settle = (event?: TransitionEvent) => {
+      if (event && (event.target !== card || event.propertyName !== "height")) return;
+      if (foldFallbackTimer !== null) clearTimeout(foldFallbackTimer);
+      foldFallbackTimer = null;
+      const completed = event?.type === "transitionend";
       card.removeEventListener("transitionend", settle);
       card.removeEventListener("transitioncancel", settle);
       const settledHeight = completed ? to : card.getBoundingClientRect().height;
@@ -1330,9 +1339,11 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
       card.style.overflow = "";
       cardHeightRef.current = settledHeight;
       delete card.dataset.folding;
-      // A cancelled transition is not a completed fold. In particular, it must never
-      // trigger the prompt entrance while the card is still moving or being superseded.
-      if (submissionFold && submissionFoldGenerationRef.current === submissionFoldGeneration) {
+      // A cancelled transition or a browser that omits transitionend must not strand the
+      // submission between the fold and entrance phases. The fallback is derived from the
+      // card's actual computed transition timing, not a fixed multi-second wait.
+      if (submissionFold && submissionFoldRef.current
+        && submissionFoldGenerationRef.current === submissionFoldGeneration) {
         submissionFoldRef.current = false;
         finishSubmissionFold();
       }
@@ -1350,11 +1361,26 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
     // A reversed or superseded CSS transition emits transitioncancel, not transitionend.
     card.addEventListener("transitioncancel", settle);
     card.style.height = `${to}px`;
+    // WebKit can occasionally omit transitionend when the card is reparented or its
+    // transition is interrupted by a layout change. Resolve just after the computed
+    // height transition would have ended so the entrance phase cannot stall for seconds.
+    const timing = getComputedStyle(card);
+    const parseTime = (value: string) => {
+      const amount = Number.parseFloat(value) || 0;
+      return value.trim().endsWith("ms") ? amount : amount * 1000;
+    };
+    const durations = timing.transitionDuration.split(",").map((value) => parseTime(value));
+    const delays = timing.transitionDelay.split(",").map((value) => parseTime(value));
+    const transitionMs = Math.max(0, ...durations.map((duration, index) =>
+      duration + (delays[index % Math.max(1, delays.length)] ?? 0)));
+    foldFallbackTimer = setTimeout(() => settle(), transitionMs + 80);
     // The inline height is only the transition destination. A new shape reads the rendered
     // in-flight height and pins that exact frame before starting its own transition.
     return () => {
       card.removeEventListener("transitionend", settle);
       card.removeEventListener("transitioncancel", settle);
+      if (foldFallbackTimer !== null) clearTimeout(foldFallbackTimer);
+      foldFallbackTimer = null;
       if (submissionFold && submissionFoldGenerationRef.current === submissionFoldGeneration) {
         submissionFoldRef.current = false;
         finishSubmissionFold();

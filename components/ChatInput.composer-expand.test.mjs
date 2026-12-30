@@ -706,16 +706,23 @@ test("new-session submission keeps the welcome layout until the optimistic promp
     "the latch is released after dispatch acknowledgement or refusal");
 });
 
-test("prompt entrance keeps its final frame and has a perceptible duration without an end snap", () => {
-  assert.match(chatInput, /editor\.classList\.add\("is-prompt-entering"\);[\s\S]*?await Promise\.all\(animations\.map\(\(animation\) => animation\.finished\.catch\(\(\) => undefined\)\)\);/);
-  const entrance = chatInput.slice(chatInput.indexOf("const playPromptEntrance"), chatInput.indexOf("// The phone's keyboard", chatInput.indexOf("const playPromptEntrance")));
-  const restart = entrance.indexOf('editor.classList.remove("is-prompt-entering")');
-  const start = entrance.indexOf('editor.classList.add("is-prompt-entering")');
-  const finish = entrance.indexOf("await Promise.all");
-  assert.ok(restart >= 0 && start > restart && finish > start,
-    "the class is removed only to restart the next entrance, before its new animation begins");
-  assert.doesNotMatch(entrance.slice(finish), /classList\.remove\("is-prompt-entering"\)/,
-    "the finished class remains applied so transform does not snap back to the underlying style");
-  assert.match(css, /animation: composer-prompt-fade-up 320ms var\(--ease-native\) both;/);
-  assert.match(css, /from \{ opacity: 0; transform: translateY\(7px\); \}/);
+test("prompt entrance restarts without exposing the base style and holds its final frame", () => {
+  const entrance = chatInput.slice(chatInput.indexOf("const promptEntranceAnimationRef"), chatInput.indexOf("// The phone's keyboard", chatInput.indexOf("const promptEntranceAnimationRef")));
+  assert.match(entrance, /editor\.animate\([\s\S]*?opacity: 0, transform: "translateY\(8px\)"[\s\S]*?opacity: 1, transform: "translateY\(0\)"/);
+  assert.ok(entrance.indexOf("editor.animate(") < entrance.indexOf("previous?.cancel()"),
+    "the replacement animation is installed before the previous filled animation is cancelled");
+  assert.match(entrance, /duration: 360[\s\S]*?fill: "both"/);
+  assert.match(entrance, /await animation\.finished\.catch/);
+});
+
+
+test("a missed height transition event cannot strand prompt submission", () => {
+  const start = chatInput.indexOf("let foldFallbackTimer:");
+  const end = chatInput.indexOf("    // `data-folding`", start);
+  const fold = chatInput.slice(start, end);
+  assert.match(fold, /getComputedStyle\(card\)/);
+  assert.match(fold, /transitionDuration\.split\(","\)/);
+  assert.match(fold, /foldFallbackTimer = setTimeout\(\(\) => settle\(\), transitionMs \+ 80\)/);
+  assert.match(fold, /clearTimeout\(foldFallbackTimer\)/);
+  assert.match(fold, /finishSubmissionFold\(\)/);
 });
