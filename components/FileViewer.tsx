@@ -2896,10 +2896,12 @@ function TextFileViewer({
     if (strip) observer.observe(strip);
     return () => observer.disconnect();
   }, [measureTocFloor, reclampTocWidth]);
-  // Preserve outline state while avoiding a full-document scan for a hidden panel.
+  // The outline is optional: do not scan a large document until the reader opens it.
+  // The panel's own visibility still gates the work, so a closed FileViewer never parses
+  // headings in the background.
   const tocHeadings = useMemo(
-    () => (previewEnabled ? parseMarkdownHeadings(draft ?? viewerContent) : []),
-    [previewEnabled, draft, viewerContent],
+    () => (previewEnabled && tocOpen ? parseMarkdownHeadings(draft ?? viewerContent) : []),
+    [previewEnabled, tocOpen, draft, viewerContent],
   );
   /**
    * The outline's own folding. A heading's line is its key, and a line in the set
