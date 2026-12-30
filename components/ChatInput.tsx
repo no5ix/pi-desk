@@ -1058,6 +1058,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
 
   const enterSendMode = useEnterSendMode();
   const [value, setValue] = useState(() => (draftKey ? getDraft(draftKey)?.value ?? "" : ""));
+  const [draftAttachmentRestoreVersion, setDraftAttachmentRestoreVersion] = useState(0);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [projectDropdownOpen, setProjectDropdownOpen] = useState(false);
   // The `+` is the row's one control besides Send, on every tier: it carries the attach,
@@ -2145,7 +2146,6 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
   );
   const pendingSubmissionInFlightRef = useRef(false);
   const pendingSubmissionAttachmentsReadyRef = useRef(!initialPendingDraft?.pendingSubmissionHasAttachments);
-  const [draftAttachmentRestoreVersion, setDraftAttachmentRestoreVersion] = useState(0);
   useLayoutEffect(() => {
     const stored = draftKey ? getDraft(draftKey) : null;
     pendingSubmissionDraftRef.current = stored?.pendingSubmissionFingerprint ? stored : null;
