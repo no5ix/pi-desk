@@ -600,6 +600,19 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
         const systemMessage = getCurrentSystemMessage(event.messages);
         if (systemMessage?.sections?.pi_desk_execution_policy === SANDBOX_FIRST_EXECUTION_GUIDANCE
           || systemMessage?.content.includes(SANDBOX_FIRST_EXECUTION_GUIDANCE)) return;
+
+        // Prefer a narrow in-place patch to preserve mid-conversation system
+        // messages, tool declarations, and provider cache prefixes.
+        if (event.messages[0]?.role === "system") {
+          const leadingSystem = event.messages[0] as typeof event.messages[number] & {
+            sections?: Record<string, string>;
+          };
+          leadingSystem.sections = withSandboxFirstExecutionSection(leadingSystem.sections ?? {});
+          return;
+        }
+
+        // A malformed or custom transcript may have no leading system message.
+        // Reconstruct it only in that exceptional case, retaining current tools.
         const nextSystemMessage = {
           ...(systemMessage ?? { role: "system" as const, content: "", timestamp: 0 }),
           sections: withSandboxFirstExecutionSection(systemMessage?.sections ?? {}),
