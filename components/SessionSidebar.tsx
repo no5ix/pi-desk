@@ -2202,6 +2202,23 @@ function SessionSidebarBase({ selectedSessionId, optimisticSession, onSelectSess
             <span className="sidebar-project-tree-title">{t("sidebar.projects")}</span>
             {/* Count active project groups, not sessions or archived projects. */}
             <span className="sidebar-project-tree-count">({activeProjects.length})</span>
+            {/* The section's disclosure arrow, mirroring aria-expanded: down while the
+                list is open, turned right when folded — the same 10px glyph and native
+                curve as a family row's `.session-item-children-chevron`. */}
+            <svg
+              className={`sidebar-section-chevron${projectsSectionFolded ? " is-collapsed" : ""}`}
+              aria-hidden="true"
+              width="10"
+              height="10"
+              viewBox="0 0 10 10"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <polyline points="2 3.5 5 6.5 8 3.5" />
+            </svg>
           </button>
           <div className="sidebar-project-tree-tools">
             <button
@@ -2312,6 +2329,21 @@ function SessionSidebarBase({ selectedSessionId, optimisticSession, onSelectSess
                 ({chatFamilies.length})
               </span>
             )}
+            {/* Same disclosure arrow as the Projects header, on the same state rule. */}
+            <svg
+              className={`sidebar-section-chevron${chatsFolded ? " is-collapsed" : ""}`}
+              aria-hidden="true"
+              width="10"
+              height="10"
+              viewBox="0 0 10 10"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <polyline points="2 3.5 5 6.5 8 3.5" />
+            </svg>
           </button>
           {/* Beside the section's fold button, so the unread number is clickable. */}
           <span className="sidebar-project-tree-meta">

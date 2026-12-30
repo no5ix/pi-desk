@@ -3687,8 +3687,24 @@ html.dark .sidebar-view-switcher-thumb {
   flex: 0 1 auto;
 }
 
-.sidebar-chats-title:hover .sidebar-project-tree-title {
+.sidebar-chats-title:hover .sidebar-project-tree-title,
+.sidebar-chats-title:hover .sidebar-section-chevron {
   color: var(--text-muted);
+}
+
+/* The section headers' disclosure arrow (Projects, Chats): points down while the
+   section is open and turns right when folded — the same 10px glyph, dim ink and
+   native curve as a family row's `.session-item-children-chevron`, so every fold
+   in the sidebar turns the same way. The rotation carries the expand/collapse
+   animation: the section's rows are added and removed beside this frame. */
+.sidebar-section-chevron {
+  flex: 0 0 auto;
+  color: var(--text-dim);
+  transition: transform var(--dur-base) var(--ease-native);
+}
+
+.sidebar-section-chevron.is-collapsed {
+  transform: rotate(-90deg);
 }
 
 .sidebar-project-tree-add:disabled {
@@ -3761,6 +3777,9 @@ html.dark .sidebar-view-switcher-thumb {
   .sidebar-project-tree-add.is-busy svg,
   .sidebar-empty-add.is-busy svg {
     animation: none;
+  }
+  .sidebar-section-chevron {
+    transition: none;
   }
 }
 
