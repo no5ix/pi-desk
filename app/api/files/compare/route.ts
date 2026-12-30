@@ -6,8 +6,8 @@ import { COMPARE_FAILURE_STATUS, compareFiles } from "@/lib/file-compare";
  * `GET /api/files/compare?a=<absolute>&b=<absolute>` — the patch between two
  * files the user picked in the tree ("Select for Compare").
  *
- * The pair is read from disk and compared by `lib/file-compare.ts`; the answer
- * is a unified patch, which `DiffView` renders in the file panel's Diff mode.
+ * The pair is read from disk by `lib/file-compare.ts`; the file panel hands
+ * both sides to Monaco, which computes and renders the diff in its worker.
  * Authorization is the file API's: a browsable root, resolved through links,
  * never a credential store.
  */
@@ -33,7 +33,6 @@ export async function GET(request: NextRequest) {
   }
   return NextResponse.json({
     ok: true,
-    patch: result.patch,
     identical: result.identical,
     a: left,
     b: right,
