@@ -2032,7 +2032,11 @@ export class AgentSessionWrapper {
     }
     if (this.autoCompactionTimer || !this.isAlive()) return;
     this.autoCompactionTimer = setInterval(() => {
-      this.checkAutomaticIdleCompaction();
+      try {
+        this.checkAutomaticIdleCompaction();
+      } catch (error) {
+        console.warn(`[pi-web] automatic compaction monitor failed for ${this.sessionId}:`, error instanceof Error ? error.message : error);
+      }
     }, 1_500);
     this.autoCompactionTimer.unref?.();
   }
@@ -2287,10 +2291,9 @@ export class AgentSessionWrapper {
     // Pi's public prepareRequest projection reads the newly appended canonical
     // compaction entry before the next model request, after the tool result is saved.
     const entry = session.sessionManager.getEntry(entryId);
-    if (entry) {
-      // The persisted session is canonical; the next model request will use this projection.
-      console.info(`[pi-web] compacted session ${this.sessionId} without aborting its active task`);
-    }
+    if (!entry) return false;
+    // The persisted session is canonical; the next model request will use this projection.
+    console.info(`[pi-web] compacted session ${this.sessionId} without aborting its active task`);
     return true;
   }
 
