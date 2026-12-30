@@ -91,7 +91,8 @@ let themesConfigured = false;
  */
 
 /**
- * Load Monaco for the diff editor: the core, the contributions, the tokenizers.
+ * Load Monaco core and diff contributions. Language tokenizers start alongside
+ * the core but are deliberately not awaited by this loader.
  *
  * A **pair** of languages, because a comparison is two files: `config.json`
  * compared with `defaults.json` is one language, and `a.ts` compared with
