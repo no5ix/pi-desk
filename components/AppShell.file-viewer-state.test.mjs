@@ -39,8 +39,11 @@ test("the active viewer restores tab state and saves it with a revision", () => 
   assert.match(block, /handleFileViewerStateChange\(\s*editorTab\.id,\s*editorTab\.viewerRevision \?\? 0,/);
 });
 
-test("closing the file panel pauses the active viewer watcher", () => {
-  assert.match(fileContentBlock(), /watchEnabled=\{rightPanelOpen\}/);
+test("closing the file panel pauses preview work and file watching without unmounting the viewer", () => {
+  const block = fileContentBlock();
+  assert.match(block, /previewEnabled=\{rightPanelOpen\}/);
+  assert.match(block, /watchEnabled=\{rightPanelOpen\}/);
+  assert.equal(block.match(/<FileViewer/g)?.length, 1, "the viewer remains mounted to preserve its state");
 });
 
 test("markdown preview links forward a PDF page fragment to the viewer", () => {
