@@ -1144,6 +1144,11 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
   const playPromptEntrance = useCallback(async () => {
     const editor = composerRef.current?.querySelector<HTMLElement>(".chat-composer-editor");
     if (!editor) return;
+    if (prefersReducedMotion()) {
+      promptEntranceAnimationRef.current?.cancel();
+      promptEntranceAnimationRef.current = null;
+      return;
+    }
     // Create the next animation before cancelling the previous filled animation. Removing
     // and re-adding a CSS class exposed the fully-visible base style for a frame, which
     // looked like a flash on subsequent sends.

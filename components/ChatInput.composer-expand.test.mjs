@@ -713,6 +713,8 @@ test("prompt entrance restarts without exposing the base style and holds its fin
     "the replacement animation is installed before the previous filled animation is cancelled");
   assert.match(entrance, /duration: 360[\s\S]*?fill: "both"/);
   assert.match(entrance, /await animation\.finished\.catch/);
+  assert.match(entrance, /if \(prefersReducedMotion\(\)\)/,
+    "the entrance respects the user's reduced-motion setting");
 });
 
 

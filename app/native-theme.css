@@ -8708,9 +8708,7 @@ html.dark {
 
 /* The empty prompt row enters only after submission's card fold has finished. It does not
    compete with the height transition and is not used for ordinary expand/collapse. */
-@media (prefers-reduced-motion: reduce) {
-  .chat-composer-editor.is-prompt-entering { animation: none; }
-}
+
 
 /* The lazy-loaded chat re-attaches the viewport to the row it was standing on
    when an older page is prepended (components/ChatWindow.tsx). Left at `auto`,
