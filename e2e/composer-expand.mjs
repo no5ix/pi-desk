@@ -68,6 +68,21 @@ const port = await new Promise((resolve) => server.listen(0, "127.0.0.1", () => 
 const chatInput = await readFile("components/ChatInput.tsx", "utf8");
 const chatWindow = await readFile("components/ChatWindow.tsx", "utf8");
 const themeCss = await readFile("app/native-theme.css", "utf8");
+
+// Sending from the expanded editor must start folding before reference expansion,
+// which can await network IO. Keep this ordering pinned so a later refactor cannot
+// reintroduce the delayed-collapse regression.
+const submitFlowStart = chatInput.indexOf("const submitResolvedMessage = useCallback");
+assert.notEqual(submitFlowStart, -1, "ChatInput owns the shared submission flow");
+const submitFlowEnd = chatInput.indexOf("\n  }, [draftKey, clearInput,", submitFlowStart);
+assert.notEqual(submitFlowEnd, -1, "the shared submission callback has a stable boundary");
+const submitFlow = chatInput.slice(submitFlowStart, submitFlowEnd);
+const foldBeforeResolve = submitFlow.indexOf("if (clearBeforeSubmit && expanded) onExpandedChange?.(false);");
+const resolveReferences = submitFlow.indexOf("const resolved = await resolveSessionReferences(msg, targets);");
+assert.ok(foldBeforeResolve >= 0, "accepted Send/queue submissions fold the expanded composer");
+assert.ok(resolveReferences > foldBeforeResolve,
+  "the composer begins folding before asynchronous reference resolution");
+
 for (const needle of [
   'className={`chat-composer',
   'className="chat-composer-editor"',
