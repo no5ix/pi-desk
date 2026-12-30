@@ -944,6 +944,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const thinkingLevelPinsRef = useRef<Record<string, string>>({});
   const defaultThinkingLevelRef = useRef<ConcreteThinkingLevel | null>(null);
   const promptRunIdRef = useRef(0);
+  // Unique across page reloads: Stop can race the prompt POST before it reaches the runtime.
+  const promptClientRequestIdRef = useRef<string | null>(null);
+  // Cancels the pre-dispatch work (session creation / event-stream handshake) when Stop wins.
+  const promptPreparationAbortRef = useRef<AbortController | null>(null);
   const optimisticUserMessageKeyRef = useRef<string | null>(null);
   // Keep the submitted row available to an opening history read that races the
   // first React render or the server's first persisted transcript snapshot.
@@ -2400,7 +2404,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   // Send the Stop for a running session. The UI is already in the stopping state (the
   // click set it); the run's settle events clear it. A refused Stop clears it at once and
   // says so, because the run is live and the reader must know the button did not take.
-  const requestSessionStop = useCallback(async (sid: string): Promise<void> => {
+  const requestSessionStop = useCallback(async (sid: string, clientRunId?: string): Promise<void> => {
     try {
       // Stop is the one command whose answer depends on a run that may be stuck: a run in
       // `waiting_model` with the stall abort disabled unwinds when the provider answers, which
@@ -2415,7 +2419,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ type: "abort" }),
+          body: JSON.stringify({ type: "abort", ...(clientRunId ? { clientRunId } : {}) }),
           // The page's open event streams own the browser's six connections per origin; the
           // Stop is the one request that must not sit behind them. Engines that know fetch
           // priority order this first; the rest ignore the field.
@@ -2495,7 +2499,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // start is already on its way to being stopped.
       if (pendingStopBeforeIdRef.current) {
         pendingStopBeforeIdRef.current = false;
-        void requestSessionStop(realId);
+        void requestSessionStop(realId, promptClientRequestIdRef.current ?? undefined);
       }
       // The rows this tab appended live in the file the server just named: from here
       // their thinking cards have an address to ask.
@@ -3851,6 +3855,15 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     }
 
     const promptRunId = promptRunIdRef.current + 1;
+    const clientRunId = `${Date.now()}-${promptRunId}`;
+    promptClientRequestIdRef.current = clientRunId;
+    const promptPreparationAbort = new AbortController();
+    promptPreparationAbortRef.current = promptPreparationAbort;
+    let rejectPromptPreparation!: (error: Error) => void;
+    const promptStopped = new Promise<never>((_resolve, reject) => { rejectPromptPreparation = reject; });
+    const onPromptPreparationAbort = () => rejectPromptPreparation(new Error("Prompt stopped before dispatch"));
+    promptPreparationAbort.signal.addEventListener("abort", onPromptPreparationAbort, { once: true });
+    const awaitPromptPreparation = async <T,>(operation: Promise<T>): Promise<T> => Promise.race([operation, promptStopped]);
     cancelEventStreamGrace();
     beginRunTiming();
     rpcPromptPendingRef.current = true;
@@ -3884,8 +3897,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     try {
       if (isNew && newSessionCwd) {
         const selectedModel = newSessionModel;
-        const existingSid = sessionIdRef.current ?? await ensuringNewSessionRef.current;
-        const sid = existingSid ?? await ensureNewSession();
+        const existingSid = sessionIdRef.current ?? await awaitPromptPreparation(Promise.resolve(ensuringNewSessionRef.current));
+        const sid = existingSid ?? await awaitPromptPreparation(ensureNewSession());
 
         if (!sid) throw new Error("Unable to create a session for the prompt");
         sentSessionId = sid;
@@ -3895,22 +3908,28 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         if (selectedModel) {
           setPendingModel(selectedModel);
           if (existingSid) {
-            await sendAgentCommand(sid, { type: "set_model", provider: selectedModel.provider, modelId: selectedModel.modelId });
+            await awaitPromptPreparation(sendAgentCommand(sid, { type: "set_model", provider: selectedModel.provider, modelId: selectedModel.modelId }));
           }
         }
-        await ensureEventsConnected(sid);
+        await awaitPromptPreparation(ensureEventsConnected(sid));
+        if (promptPreparationAbortRef.current === promptPreparationAbort) promptPreparationAbortRef.current = null;
+        promptPreparationAbort.signal.removeEventListener("abort", onPromptPreparationAbort);
         promptRequestStarted = true;
         await sendAgentCommand(sid, {
           type: "prompt",
+          clientRunId,
           message,
           ...(piImages?.length ? { images: piImages } : {}),
         });
       } else if (session) {
         sentSessionId = session.id;
-        await ensureEventsConnected(session.id);
+        await awaitPromptPreparation(ensureEventsConnected(session.id));
+        if (promptPreparationAbortRef.current === promptPreparationAbort) promptPreparationAbortRef.current = null;
+        promptPreparationAbort.signal.removeEventListener("abort", onPromptPreparationAbort);
         promptRequestStarted = true;
         await sendAgentCommand(session.id, {
           type: "prompt",
+          clientRunId,
           message,
           ...(piImages?.length ? { images: piImages } : {}),
         });
@@ -3926,9 +3945,18 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // handshake; that old operation must not surface its replacement as a
       // failed prompt (or restore its draft over the newly selected session).
       // The new session owns the UI now, so leave its optimistic state untouched.
+      if (promptPreparationAbortRef.current === promptPreparationAbort) promptPreparationAbortRef.current = null;
+      promptPreparationAbort.signal.removeEventListener("abort", onPromptPreparationAbort);
       if (sentSessionId && sessionIdRef.current !== sentSessionId) return;
-      console.error("Failed to send message:", e);
       const definitivelyRejected = !promptRequestStarted || isPromptRejectedError(e);
+      const cancelledByStop = stoppingRef.current && definitivelyRejected;
+      if (!cancelledByStop) console.error("Failed to send message:", e);
+      if (cancelledByStop) {
+        // Stop may have won the race with ensureEventsConnected, before the prompt POST was
+        // sent. There will be no agent_end event in that case, so settle the local Stop here.
+        stoppingRef.current = false;
+        setStopping(false);
+      }
       // A transport/proxy failure after dispatch is ambiguous: the server may
       // have accepted the prompt before the response was lost. Keep SSE alive
       // until server state confirms the run is idle.
@@ -3947,7 +3975,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // in the queue it is taken by the next live row, and every live row after it is then
       // addressed by its neighbour's entry.
       dropQueuedLiveEntryId();
-      addNotice({ type: "error", message: errorMessage(e) });
+      if (!cancelledByStop) addNotice({ type: "error", message: errorMessage(e) });
       restoreSubmission(message, images, composerDraftKey);
       optimisticUserMessageKeyRef.current = null;
       optimisticPendingMessageRef.current = null;
@@ -4209,6 +4237,11 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     // synchronously and answers immediately, and the run unwinds over the events stream.
     stoppingRef.current = true;
     setStopping(true);
+    const promptPreparation = promptPreparationAbortRef.current;
+    if (promptPreparation) {
+      promptPreparationAbortRef.current = null;
+      promptPreparation.abort();
+    }
     if (bashRunningRef.current) {
       if (sid) {
         try {
@@ -4233,7 +4266,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       }
       return;
     }
-    await requestSessionStop(sid);
+    await requestSessionStop(sid, promptClientRequestIdRef.current ?? undefined);
   }, [isNew, newSessionCwd, requestSessionStop, session]);
 
   const { handleAbortRetry, handleSetAutomation } = useSessionAutomationActions<AgentStateResponse>({

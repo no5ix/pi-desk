@@ -850,6 +850,14 @@ export class AgentSessionWrapper {
   private backgroundTasksReleased = false;
   // The MCP wait of the prompt being admitted; Stop ends it.
   private mcpPromptWait: { controller: AbortController; done: Promise<void> } | null = null;
+  // A prompt captures this before any asynchronous admission work. Stop advances it so a
+  // prompt still waiting for extension binding/admission cannot start after the Stop was accepted.
+  private stopGeneration = 0;
+  // Lets Stop release prompt admission even if extension binding never finishes.
+  private promptAdmissionAbortController = new AbortController();
+  // Stop can arrive before the browser's prompt POST reaches this wrapper. Correlate that
+  // Stop with the prompt's client-generated id so a late-arriving prompt cannot start.
+  private readonly cancelledPromptRunIds = new Set<string>();
   private waitingForSentinel = false;
   private unsubscribe: (() => void) | null = null;
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1335,12 +1343,14 @@ export class AgentSessionWrapper {
     // line claiming it did.
     if (!this.isRunning()) throw new Error("the run is not in flight");
     // A post-run compaction predicted for the killed run is moot, exactly as it is for a Stop.
+    this.stopGeneration += 1;
+    this.promptAdmissionAbortController.abort();
+    this.promptAdmissionAbortController = new AbortController();
     this.postRunCompactionGuard = false;
     this.extensionUiAbortController.abort(new DOMException(`Supervisor ended the run: ${reason}`, "AbortError"));
     if (this.mcpPromptWait) {
-      const wait = this.mcpPromptWait;
-      wait.controller.abort();
-      await wait.done;
+      // The run abort must not wait for an MCP transport that is slow to clean up.
+      this.mcpPromptWait.controller.abort();
     }
     console.warn(`[supervisor] session ${this.sessionId}: ending the run — ${reason}`);
     await this.withFinalIdleReset(() => this.inner.abort());
@@ -2784,17 +2794,28 @@ export class AgentSessionWrapper {
     if (signal.aborted) stop();
     signal.addEventListener("abort", stop, { once: true });
     // Registered before the binding is awaited, so a Stop meanwhile already ends it.
-    const waited = (async () => {
+    const preparation = (async () => {
       await this.waitForExtensionsBound();
       if (!controller.signal.aborted) await mcpHost.prepareForPrompt(controller.signal);
     })().catch((error: unknown) => {
-      console.error("[pi-web] MCP servers could not be prepared:", error instanceof Error ? error.message : error);
+      if (!controller.signal.aborted) {
+        console.error("[pi-web] MCP servers could not be prepared:", error instanceof Error ? error.message : error);
+      }
     });
+    let rejectStopped!: (error: Error) => void;
+    const stopped = new Promise<never>((_resolve, reject) => { rejectStopped = reject; });
+    const onStop = () => rejectStopped(new Error(MCP_WAIT_STOPPED_MESSAGE));
+    controller.signal.addEventListener("abort", onStop, { once: true });
+    if (controller.signal.aborted) onStop();
+    const waited = Promise.race([preparation, stopped]).then(() => undefined, () => undefined);
     const wait = { controller, done: waited };
     this.mcpPromptWait = wait;
     try {
-      await waited;
+      await Promise.race([preparation, stopped]);
+    } catch {
+      // Cancellation is the result; MCP transport cleanup continues in the background.
     } finally {
+      controller.signal.removeEventListener("abort", onStop);
       signal.removeEventListener("abort", stop);
       if (this.mcpPromptWait === wait) this.mcpPromptWait = null;
     }
@@ -3361,6 +3382,32 @@ export class AgentSessionWrapper {
 
   async send(command: Record<string, unknown>): Promise<unknown> {
     const type = command.type as string;
+    const clientRunId = typeof command.clientRunId === "string" && command.clientRunId.length > 0
+      ? command.clientRunId
+      : null;
+    if (type === "prompt" && clientRunId && this.cancelledPromptRunIds.delete(clientRunId)) {
+      throw new Error(MCP_WAIT_STOPPED_MESSAGE);
+    }
+    const promptStopGeneration = type === "prompt" ? this.stopGeneration : null;
+    const promptAdmissionSignal = type === "prompt" ? this.promptAdmissionAbortController.signal : null;
+    const waitForPromptAdmission = async (operation: Promise<void>): Promise<void> => {
+      if (!promptAdmissionSignal) return operation;
+      let rejectStopped!: (error: Error) => void;
+      const stopped = new Promise<never>((_resolve, reject) => { rejectStopped = reject; });
+      const onStop = () => rejectStopped(new Error(MCP_WAIT_STOPPED_MESSAGE));
+      promptAdmissionSignal.addEventListener("abort", onStop, { once: true });
+      if (promptAdmissionSignal.aborted) onStop();
+      try {
+        await Promise.race([operation, stopped]);
+      } finally {
+        promptAdmissionSignal.removeEventListener("abort", onStop);
+      }
+    };
+    const assertPromptNotStopped = () => {
+      if (promptStopGeneration !== null && promptStopGeneration !== this.stopGeneration) {
+        throw new Error(MCP_WAIT_STOPPED_MESSAGE);
+      }
+    };
     // A status read (the chat's reconciliation, every few seconds while it runs) would hide the
     // last command that did something; it never resets the idle timer either.
     if (type !== "get_state") {
@@ -3415,7 +3462,12 @@ export class AgentSessionWrapper {
     try {
       // Status reconciliation must not postpone forced cleanup after Stop.
       if (type !== "get_state") this.resetIdleTimer();
-      if (this.shouldWaitForExtensions(type)) await this.waitForExtensionsBound();
+      if (this.shouldWaitForExtensions(type)) {
+        const readiness = this.waitForExtensionsBound();
+        if (type === "prompt") await waitForPromptAdmission(readiness);
+        else await readiness;
+      }
+      assertPromptNotStopped();
       if (this.sessionReplacement && !allowedDuringReplacement) {
         throw new Error("Session is being copied to a new session");
       }
@@ -3434,6 +3486,7 @@ export class AgentSessionWrapper {
       if (type === "prompt" && await cwdIsGone(this.cwd)) {
         throw cwdMissingError(this.cwd);
       }
+      assertPromptNotStopped();
 
       switch (type) {
       case "queue_composer": {
@@ -3464,6 +3517,7 @@ export class AgentSessionWrapper {
         // this submission starts a run or joins its streaming queue.
         const releaseAdmission = await this.acquirePromptAdmission();
         try {
+          assertPromptNotStopped();
           if (this.inner.isBashRunning) {
             throw new Error("Cannot send a prompt while a shell command is running");
           }
@@ -3575,12 +3629,25 @@ export class AgentSessionWrapper {
               });
             const wait = { controller, done: waited.then(() => undefined, () => undefined) };
             this.mcpPromptWait = wait;
+            let rejectStopped!: (error: Error) => void;
+            const stopped = new Promise<never>((_resolve, reject) => { rejectStopped = reject; });
+            const onStop = () => rejectStopped(new Error(MCP_WAIT_STOPPED_MESSAGE));
+            controller.signal.addEventListener("abort", onStop, { once: true });
+            if (controller.signal.aborted) onStop();
             try {
-              await waited;
+              await Promise.race([waited, stopped]);
+            } catch (error) {
+              // The MCP transport may ignore AbortSignal and keep cleaning up in the background.
+              // Settle the admitted prompt now; the underlying preparation's completion callback
+              // is idempotent and may run later when that transport finally closes.
+              if (controller.signal.aborted) finishPrompt();
+              throw error;
             } finally {
+              controller.signal.removeEventListener("abort", onStop);
               if (this.mcpPromptWait === wait) this.mcpPromptWait = null;
             }
           }
+          assertPromptNotStopped();
           // A new prompt, not one queued into a run: what an earlier run's Stop said is over.
           // Not at acceptance: pi accepts a command that awaits a run of its own after that
           // run settled, and the run's Stop must still keep its push and chime away.
@@ -3690,18 +3757,32 @@ export class AgentSessionWrapper {
         // Stop cancels the run and, through `inner.abort()`, any compaction: the prediction
         // of a post-run one is moot, and a later compaction is not this run's leftover.
         this.postRunCompactionGuard = false;
+        const stopClientRunId = typeof command.clientRunId === "string" && command.clientRunId.length > 0
+          ? command.clientRunId
+          : null;
+        if (stopClientRunId && !this.isRunning()) {
+          this.cancelledPromptRunIds.add(stopClientRunId);
+          while (this.cancelledPromptRunIds.size > 64) {
+            this.cancelledPromptRunIds.delete(this.cancelledPromptRunIds.values().next().value as string);
+          }
+        }
+        this.stopGeneration += 1;
+        this.promptAdmissionAbortController.abort();
+        this.promptAdmissionAbortController = new AbortController();
         this.composerQueue.pause();
-        this.forceShutdownOnIdle = true;
-        // Arm the forced cleanup now: the reset above ran before this flag,
-        // and the final reset only runs once the SDK run has unwound.
+        // A Stop can beat the first prompt POST to the runtime. Do not arm forced teardown
+        // for that idle session: its correlated cancellation marker must remain available
+        // for the prompt request that is still travelling through the web process.
+        this.forceShutdownOnIdle = this.isRunning();
+        // If a run is in flight, the final reset/teardown arm applies after the SDK unwinds.
         this.resetIdleTimer();
         // Stop must unwind extension commands that have not started the agent yet.
         this.extensionUiAbortController.abort(new DOMException("Extension UI cancelled by Stop", "AbortError"));
         // A prompt still waiting for MCP servers is withdrawn before it starts a run.
         if (this.mcpPromptWait) {
-          const wait = this.mcpPromptWait;
-          wait.controller.abort();
-          await wait.done;
+          // Signal cancellation synchronously. Never wait for the MCP provider's cleanup:
+          // it may ignore AbortSignal or take seconds to close its transport.
+          this.mcpPromptWait.controller.abort();
         }
         // Stop ends the compaction, whose end would send the parked prompts:
         // they go back to the composer instead, as the TUI's abort restores
