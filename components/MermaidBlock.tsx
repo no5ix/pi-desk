@@ -393,7 +393,13 @@ export const CodeBlock = memo(function CodeBlock({ code, lang, headerAction, isS
   const fenceTheme = /^markdown?$/.test((lang ?? "").toLowerCase()) ? markdownCodeTheme : calmCodeTheme;
 
   useEffect(() => {
-    if (!deferHighlight) return;
+    if (!deferHighlight) {
+      setNearViewport(true);
+      return;
+    }
+    // The same fence can survive an edit that moves the document across the
+    // large-file threshold. Do not let its former eager state bypass deferral.
+    setNearViewport(false);
     const node = blockRef.current;
     if (!node) return;
     if (typeof IntersectionObserver === "undefined") {
