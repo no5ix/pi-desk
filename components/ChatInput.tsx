@@ -1247,9 +1247,9 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
     // height. The outer card remains pinned and becomes the only animated surface.
     if (submissionFold) card.classList.add("is-measuring");
     // The text first, and written now rather than on the next frame: the card's target is
-    // measured over the height the text is about to keep, and the px -> px write is what the
-    // textarea's own transition animates (lib/composer-textarea-height.ts defers only the
-    // write, never the animation).
+    // measured over the height the text is about to keep. Ordinary shape changes animate the
+    // textarea's px -> px write; submission has already disabled descendant transitions so
+    // the outer card alone animates the collapse.
     growComposerTextarea(ta, { animate: false });
     // The card's target is measured with every box in the card already at its final value.
     // The stacked shape moves the text's bottom margin (0 in the one row, 6px above the
