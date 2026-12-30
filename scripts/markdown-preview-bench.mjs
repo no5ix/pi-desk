@@ -2,7 +2,8 @@
 /**
  * Controlled Markdown Preview benchmark.
  * Separates normalization/frontmatter, the Markdown parser, the remaining
- * ReactMarkdown pipeline/React serialization, and browser layout preparation.
+ * ReactMarkdown pipeline/React serialization, and browser readiness/layout reads.
+ * It also rejects large-preview CSS that materially changes the document scroll height.
  *
  * Usage:
  *   node --experimental-strip-types scripts/markdown-preview-bench.mjs
@@ -67,12 +68,15 @@ function timerPlugin(onParsed) {
 async function measureBrowserLayout(browser, html, themeCss) {
   const page = await browser.newPage({ viewport: { width: 1180, height: 820 } });
   try {
+    const browserReadyStart = performance.now();
     await page.setContent("<!doctype html><html><head><style>"
       + "html,body{margin:0;height:100%;font:14px/1.55 system-ui,sans-serif}.preview-scroll{height:820px;overflow:auto}"
       + ".markdown-body{padding:24px 32px}pre{overflow:auto}table{border-collapse:collapse;width:100%}"
       + "td,th{padding:4px 8px;border:1px solid #ccc}" + themeCss
       + "</style></head><body><div class=\"preview-scroll\">" + html + "</div></body></html>", { waitUntil: "load" });
-    return await page.evaluate(async () => {
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    const browserReadyMs = performance.now() - browserReadyStart;
+    return await page.evaluate(async (browserReadyMs) => {
       const scroller = document.querySelector(".preview-scroll");
       const root = document.querySelector(".markdown-file-preview");
       const measureMode = async (optimized) => {
@@ -110,12 +114,19 @@ async function measureBrowserLayout(browser, html, themeCss) {
       };
       const baseline = await measureMode(false);
       const optimized = await measureMode(true);
+      const scrollHeightDeltaRatio = Math.abs(optimized.scrollHeight - baseline.scrollHeight)
+        / Math.max(1, baseline.scrollHeight);
+      if (scrollHeightDeltaRatio > 0.02) {
+        throw new Error(`Large-preview styling changed document height by ${(scrollHeightDeltaRatio * 100).toFixed(1)}%`);
+      }
       return {
+        browserReadyMs: Number(browserReadyMs.toFixed(2)),
         baseline,
         optimized,
+        scrollHeightDeltaRatio: Number(scrollHeightDeltaRatio.toFixed(4)),
         domElements: document.querySelectorAll("*").length,
       };
-    });
+    }, browserReadyMs);
   } finally {
     await page.close();
   }
