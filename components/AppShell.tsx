@@ -4077,6 +4077,7 @@ export function AppShell() {
           onLanguageChange={(language) => handleFileLanguageChange(editorTab.id, language)}
           indentOverride={editorTab.indentOverride ?? null}
           onIndentChange={(indent) => handleFileIndentChange(editorTab.id, indent)}
+          previewEnabled={rightPanelOpen}
           watchEnabled={rightPanelOpen}
           onStateChange={(viewerState) => handleFileViewerStateChange(
             editorTab.id,
