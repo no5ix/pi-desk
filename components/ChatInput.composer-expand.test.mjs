@@ -313,8 +313,8 @@ test("the card has two shapes: one row for one line, the prompt above the contro
   const entranceEnd = chatInput.indexOf("  }, []);", entranceStart);
   const entranceBody = chatInput.slice(entranceStart, entranceEnd);
   assert.ok(entranceBody.indexOf('editor.classList.add("is-prompt-entering")') < entranceBody.indexOf("editor.getAnimations()")
-    && entranceBody.indexOf("editor.getAnimations()") < entranceBody.indexOf('editor.classList.remove("is-prompt-entering")'),
-    "the entrance class is applied, awaited, and removed in that order");
+    && entranceBody.indexOf("editor.getAnimations()") < entranceBody.lastIndexOf('editor.classList.remove("is-prompt-entering")'),
+    "the entrance class is applied, awaited, and finally removed (the initial removal resets a stale interrupted animation)");
   assert.ok(chatInput.includes("const captureShapeStartHeight = useCallback(() => {")
     && chatInput.includes("if (next !== expanded) captureShapeStartHeight();")
     && chatInput.includes("if (nextStacked !== shape.stacked) captureShapeStartHeight();"),
@@ -527,8 +527,21 @@ test("a submission remains durable through both animations and the send acknowle
     "the draft remains durable until the fold, entrance animation, and successful send acknowledgement have all completed");
   assert.match(chatInput, /const activePendingDraft = pendingSubmissionDraftRef\.current;[\s\S]*?const draft = activePendingDraft && \(pendingSubmissionInFlightRef\.current \|\| value === activePendingDraft\.value\)\s*\? activePendingDraft\s*:\s*\{/,
     "the normal draft persistence effect keeps the in-flight snapshot while the visible composer is empty, then falls back to the editable draft");
-  assert.match(chatInput, /if \(accepted === false\) \{\s*if \(clearBeforeSubmit\) pendingSubmissionDraftRef.current = null;/,
-    "a refused send releases the pending snapshot without deleting the stored retryable draft");
+  const refusalStart = submit.indexOf("if (accepted === false) {");
+  const refusalEnd = submit.indexOf("\n      }", refusalStart);
+  const refusal = submit.slice(refusalStart, refusalEnd);
+  assert.ok(refusal.includes("const refusedDraft = pendingSubmissionDraftRef.current;")
+    && refusal.includes("pendingSubmissionDraftRef.current = null;")
+    && refusal.includes("pendingSubmissionInFlightRef.current = false;")
+    && refusal.includes("valueRef.current = retryDraft.value;")
+    && refusal.includes("setValue(retryDraft.value);")
+    && refusal.includes("setAttachedImages(retryImages);")
+    && refusal.includes("setAttachedFiles(attachedFilesRef.current);")
+    && refusal.includes("setDraft(draftKey, retryDraft);")
+    && refusal.includes("flushDraftImmediately(draftKey);"),
+    "a refused send restores the exact text and attachments to the composer and synchronously persists an ordinary retryable draft");
+  assert.doesNotMatch(refusal, /clearSentDraft\\(draftKey\\)|clearDeviceCopy\\(draftKey\\)/,
+    "a refused send never retires the retryable draft or its device copy");
 });
 
 test("an expanded send transitions directly to the empty one-line composer", () => {
