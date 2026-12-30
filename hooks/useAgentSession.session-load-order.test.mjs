@@ -90,6 +90,16 @@ test("parallel and forced agent-state reads are deadline-bounded", () => {
   const load = source.slice(source.indexOf("const loadSession ="), source.indexOf("\n  const invalidateSessionReads"));
   assert.ok(load.includes("fetchWithRetry("), "both state fetch paths use the retrying deadline wrapper");
   assert.ok(load.includes("readJsonWithDeadline<"), "state response bodies have their own deadline");
-  assert.equal((load.match(/readJsonWithDeadline</g) ?? []).length, 3, "the transcript, parallel state, and forced state bodies are all bounded");
+  const stateRequestStart = load.indexOf("const stateRequest =");
+  const transcriptRequestStart = load.indexOf("const res = await fetchWithRetry");
+  const forcedStateRequestStart = load.indexOf("const stateRes = await fetchWithRetry");
+  assert.ok(stateRequestStart >= 0 && transcriptRequestStart > stateRequestStart && forcedStateRequestStart > transcriptRequestStart,
+    "parallel state, transcript, and forced state request paths are present");
+  assert.equal((load.slice(stateRequestStart, transcriptRequestStart).match(/readJsonWithDeadline</g) ?? []).length, 1,
+    "the parallel agent-state body has its own deadline");
+  assert.equal((load.slice(forcedStateRequestStart).match(/readJsonWithDeadline</g) ?? []).length, 1,
+    "the forced agent-state body has its own deadline");
+  assert.equal((load.match(/readJsonWithDeadline</g) ?? []).length, 3,
+    "the transcript body and both agent-state bodies are deadline-bounded");
   assert.ok(load.includes("PANEL_READ_TIMEOUT_MS"));
 });
