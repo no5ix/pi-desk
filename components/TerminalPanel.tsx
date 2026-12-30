@@ -18,6 +18,7 @@ import {
 import { macOptionSequence } from "@/lib/terminal-input";
 import { isTouchFocusDevice, registerTerminalComposerField, registerTerminalInputField } from "@/lib/terminal-focus";
 import type { TerminalEvent } from "@/lib/terminal-manager";
+import { pauseTerminalEventStream, resumeTerminalEventStream, subscribeTerminalEvents } from "@/lib/terminal-event-client";
 import { TerminalComposer, useTerminalComposerVisible } from "./TerminalComposer";
 import { TerminalExtraKeys, useTerminalExtraKeysVisible } from "./TerminalExtraKeys";
 import type { TerminalTab } from "./terminal-tab-state";
@@ -108,7 +109,7 @@ export function TerminalPanel({ tab, active, onRestart, onClosed, onCloseError }
     const container = containerRef.current;
     if (!container) return;
     let disposed = false;
-    let events: EventSource | null = null;
+    let unsubscribeEvents: (() => void) | null = null;
     let offset: number | undefined;
     let connected = false;
     // The command line asks this before sending, from outside the effect's closure.
@@ -257,49 +258,48 @@ export function TerminalPanel({ tab, active, onRestart, onClosed, onCloseError }
     resizeObserver.observe(container);
 
     const connect = () => {
-      if (disposed || exited || !navigator.onLine) return;
-      events?.close();
-      events = new EventSource(`/api/terminal/${encodeURIComponent(id)}/events${offset === undefined ? "" : `?after=${offset}`}`);
-      events.onmessage = (message) => {
-        // The stream is delivering, so the shell is there to take input. WebKit
-        // gives no guarantee that EventSource's `open` fires, and xterm mirrors
-        // `disableStdin` onto its helper field's `readOnly` — a read-only field
-        // opens no keyboard on iOS — so the first message opens input too.
-        setConnected(true);
-        if (!exited && !inputFailed) terminal.options.disableStdin = false;
-        const event = JSON.parse(message.data) as TerminalEvent;
-        if (event.type === "output") {
-          if (event.reset) terminal.reset();
-          else if (offset !== undefined && event.offset <= offset) return;
-          terminal.write(event.data);
-          offset = event.offset;
-        } else {
-          exited = true;
+      if (disposed || exited || !navigator.onLine || unsubscribeEvents) return;
+      unsubscribeEvents = subscribeTerminalEvents(id, {
+        onEvent: (event: TerminalEvent) => {
+          // The shared stream is delivering, so the shell is there to take input.
+          // WebKit does not guarantee that EventSource's `open` fires before data.
+          setConnected(true);
+          if (!exited && !inputFailed) terminal.options.disableStdin = false;
+          if (event.type === "output") {
+            if (event.reset) terminal.reset();
+            else if (offset !== undefined && event.offset <= offset) return;
+            terminal.write(event.data);
+            offset = event.offset;
+          } else {
+            exited = true;
+            setConnected(false);
+            terminal.options.disableStdin = true;
+            unsubscribeEvents?.();
+            unsubscribeEvents = null;
+            setExitCode(event.type === "exit" ? event.exitCode : null);
+            setStatus("exited");
+          }
+        },
+        onOpen: () => {
+          if (disposed || exited) return;
+          setConnected(true);
+          if (inputFailed) return;
+          terminal.options.disableStdin = false;
+          setStatus("ready");
+          fitAndResize();
+          writer.resize(terminal.cols, terminal.rows);
+          // A phone gets no focus here: focusing the field on connect leaves it the active
+          // element, and every later tap is a focus that does not move — no keyboard, the
+          // reported bug. The tap raises the keyboard itself, and the command line is always there.
+          if (container.offsetWidth && container.offsetHeight && !isTouchFocusDevice()) terminal.focus();
+        },
+        onError: (closed) => {
+          if (disposed || exited) return;
           setConnected(false);
           terminal.options.disableStdin = true;
-          events?.close();
-          setExitCode(event.type === "exit" ? event.exitCode : null);
-          setStatus("exited");
-        }
-      };
-      events.onopen = () => {
-        setConnected(true);
-        if (inputFailed) return;
-        terminal.options.disableStdin = false;
-        setStatus("ready");
-        fitAndResize();
-        writer.resize(terminal.cols, terminal.rows);
-        // A phone gets no focus here: focusing the field on connect leaves it the active
-        // element, and every later tap is then a focus that does not move — no keyboard, the
-        // reported bug. The tap raises the keyboard itself, and the command line is always there.
-        if (container.offsetWidth && container.offsetHeight && !isTouchFocusDevice()) terminal.focus();
-      };
-      events.onerror = () => {
-        if (disposed || exited) return;
-        setConnected(false);
-        terminal.options.disableStdin = true;
-        setStatus(events?.readyState === EventSource.CLOSED ? "error" : "connecting");
-      };
+          setStatus(closed ? "error" : "connecting");
+        },
+      });
     };
 
     startRef.current = (async () => {
@@ -324,17 +324,21 @@ export function TerminalPanel({ tab, active, onRestart, onClosed, onCloseError }
     const pageHide = () => {
       setConnected(false);
       terminal.options.disableStdin = true;
-      events?.close();
+      pauseTerminalEventStream();
       if (!exited && !inputFailed) setStatus("connecting");
     };
-    const pageShow = (event: PageTransitionEvent) => { if (event.persisted) connect(); };
+    const pageShow = (event: PageTransitionEvent) => { if (event.persisted) resumeTerminalEventStream(true); };
+    const onVisible = () => { if (document.visibilityState === "visible") resumeTerminalEventStream(); };
+    const onOnline = () => { resumeTerminalEventStream(); connect(); };
     window.addEventListener("pagehide", pageHide);
     window.addEventListener("pageshow", pageShow);
     window.addEventListener("offline", pageHide);
-    window.addEventListener("online", connect);
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("online", onOnline);
     return () => {
       disposed = true;
-      events?.close();
+      unsubscribeEvents?.();
+      unsubscribeEvents = null;
       void writer.stop();
       resizeObserver.disconnect();
       themeObserver.disconnect();
@@ -351,7 +355,8 @@ export function TerminalPanel({ tab, active, onRestart, onClosed, onCloseError }
       window.removeEventListener("pagehide", pageHide);
       window.removeEventListener("pageshow", pageShow);
       window.removeEventListener("offline", pageHide);
-      window.removeEventListener("online", connect);
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("online", onOnline);
       terminal.dispose();
       terminalRef.current = null;
     };
