@@ -53,9 +53,11 @@ export function evaluateAutoCompactionEligibility(
   if (input.isStreaming && (input.hasStreamingMessage || input.activeMatchingForegroundTasks === 0)) {
     return { eligible: false, reason: "model_generating" };
   }
+  // An unanchored active foreground command can sit before the chosen boundary.
+  // Fail closed even if another task would otherwise authorize compaction.
+  if (input.unanchoredForegroundTasks > 0) return { eligible: false, reason: "transcript_anchor_missing" };
   if (input.matchingForegroundTasks > 0) return { eligible: true, reason: "eligible_foreground" };
   if (input.matchingBackgroundTasks > 0) return { eligible: true, reason: "eligible_background" };
-  if (input.unanchoredForegroundTasks > 0) return { eligible: false, reason: "transcript_anchor_missing" };
   if (input.retryBackoffTasks > 0) return { eligible: false, reason: "retry_backoff" };
   if (input.alreadyCompactedTasks > 0) return { eligible: false, reason: "task_already_compacted" };
   return { eligible: false, reason: "no_matching_task" };
