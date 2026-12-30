@@ -20,6 +20,7 @@ export interface AutoCompactionEligibilityInput {
   matchingForegroundTasks: number;
   matchingBackgroundTasks: number;
   isStreaming: boolean;
+  hasStreamingMessage: boolean;
 }
 
 export type AutoCompactionEligibility =
@@ -42,7 +43,7 @@ export function evaluateAutoCompactionEligibility(
   }
   if (input.contextPercent < input.contextThreshold) return { eligible: false, reason: "below_threshold" };
   if (!input.hasTaskPatterns) return { eligible: false, reason: "no_task_patterns" };
-  if (input.isStreaming && input.matchingForegroundTasks === 0) {
+  if (input.isStreaming && (input.hasStreamingMessage || input.matchingForegroundTasks === 0)) {
     return { eligible: false, reason: "model_generating" };
   }
   if (input.matchingForegroundTasks > 0) return { eligible: true, reason: "eligible_foreground" };
@@ -70,6 +71,7 @@ export type AutoCompactionContinuation =
 export function validateAutoCompactionContinuation(input: {
   alive: boolean;
   isStreaming: boolean;
+  hasStreamingMessage: boolean;
   selectedForegroundTaskIds: readonly string[];
   activeForegroundTaskIds: ReadonlySet<string>;
   selectedBackgroundTaskIds: readonly string[];
@@ -81,7 +83,7 @@ export function validateAutoCompactionContinuation(input: {
   const foregroundStillRunning = input.selectedForegroundTaskIds.some((id) =>
     input.activeForegroundTaskIds.has(id),
   );
-  if (input.isStreaming && !foregroundStillRunning) {
+  if (input.isStreaming && (input.hasStreamingMessage || !foregroundStillRunning)) {
     return { ok: false, reason: "model_generation_resumed" };
   }
   if (foregroundStillRunning) return { ok: true, reason: "task_still_running" };
