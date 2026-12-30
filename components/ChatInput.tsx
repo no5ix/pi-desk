@@ -1297,8 +1297,8 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
     // A reversed or superseded CSS transition emits transitioncancel, not transitionend.
     card.addEventListener("transitioncancel", settle);
     card.style.height = `${to}px`;
-    // The observer's next callback lags a frame; the animation's own end is the number a
-    // quick reverse (a fold straight after the open) has to start from.
+    // The inline height is only the transition destination. A new shape reads the rendered
+    // in-flight height and pins that exact frame before starting its own transition.
     return () => {
       card.removeEventListener("transitionend", settle);
       card.removeEventListener("transitioncancel", settle);
