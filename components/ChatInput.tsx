@@ -1241,6 +1241,11 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
     const ta = textareaRef.current;
     if (!card) return;
     const from = cardHeightRef.current || card.offsetHeight;
+    const submissionFold = submissionFoldRef.current;
+    const submissionFoldGeneration = submissionFoldGenerationRef.current;
+    // During submission, disable descendant transitions before applying the final textarea
+    // height. The outer card remains pinned and becomes the only animated surface.
+    if (submissionFold) card.classList.add("is-measuring");
     // The text first, and written now rather than on the next frame: the card's target is
     // measured over the height the text is about to keep, and the px -> px write is what the
     // textarea's own transition animates (lib/composer-textarea-height.ts defers only the
@@ -1254,7 +1259,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
     // jumped 6px taller the moment the hand-written height was released. Measured: Send sat
     // against the card's bottom edge for the whole 240ms and dropped into place after it —
     // the padding that reads as wrong, then fixes itself.
-    card.classList.add("is-measuring");
+    if (!submissionFold) card.classList.add("is-measuring");
     card.style.height = "auto";
     const to = card.offsetHeight;
     card.classList.remove("is-measuring");
@@ -1262,13 +1267,22 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
     void card.offsetHeight;
     if (prefersReducedMotion() || from === to) {
       card.style.height = "";
+      cardHeightRef.current = to;
+      if (submissionFold && submissionFoldGenerationRef.current === submissionFoldGeneration) {
+        submissionFoldRef.current = false;
+      }
       return;
     }
     const settle = (event: TransitionEvent) => {
       if (event.target !== card || event.propertyName !== "height") return;
+      card.removeEventListener("transitionend", settle);
+      card.removeEventListener("transitioncancel", settle);
       card.style.height = "";
       card.style.overflow = "";
       delete card.dataset.folding;
+      if (submissionFold && submissionFoldGenerationRef.current === submissionFoldGeneration) {
+        submissionFoldRef.current = false;
+      }
     };
     // `data-folding` is the duration of the animation: while the box is smaller than its
     // content, the content is pinned to the card's BOTTOM edge, so the `+` and Send keep the
@@ -1280,12 +1294,18 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
     card.style.overflow = "hidden";
     card.dataset.folding = "true";
     card.addEventListener("transitionend", settle);
+    // A reversed or superseded CSS transition emits transitioncancel, not transitionend.
+    card.addEventListener("transitioncancel", settle);
     card.style.height = `${to}px`;
     // The observer's next callback lags a frame; the animation's own end is the number a
     // quick reverse (a fold straight after the open) has to start from.
     cardHeightRef.current = to;
     return () => {
       card.removeEventListener("transitionend", settle);
+      card.removeEventListener("transitioncancel", settle);
+      if (submissionFold && submissionFoldGenerationRef.current === submissionFoldGeneration) {
+        submissionFoldRef.current = false;
+      }
       // Unmounted mid-transition: hand the box back, so no inline height is left behind.
       card.style.height = "";
       card.style.overflow = "";
