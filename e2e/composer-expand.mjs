@@ -95,7 +95,7 @@ for (const needle of [
   "minHeight: compact ? 96 : 24,",
   "maxHeight: 200,",
   'className="chat-composer-expand"',
-  "const cornerVisible = !compact && Boolean(onExpandedChange)",
+  "const cornerVisible = !compact && canExpand",
   "const cornerMinLines = composerCornerMinLines(isMobile || coarsePointer)",
   "(expanded || textLines > cornerMinLines)",
   "{cornerVisible && (",
