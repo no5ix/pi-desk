@@ -68,6 +68,7 @@ export async function startRuntimeHost(options = {}) {
       // RPC seam installed through extension shutdown so cleanup cannot attach to a real runtime.
       try {
         await host.shutdown("test");
+      } finally {
         // A wrapper whose extension binding never settled can outlive the host's graceful
         // shutdown deadline. Force the remaining wrappers through their bounded destroy path
         // so their liveness timers, MCP hosts, and per-session executors cannot leak into the
@@ -75,7 +76,6 @@ export async function startRuntimeHost(options = {}) {
         for (const wrapper of listRpcSessionWrappers()) {
           try { wrapper.destroy(); } catch { /* continue tearing down the remaining wrappers */ }
         }
-      } finally {
         setRuntimeRequestHandlerForTests(null);
         if (ownsAgentDir) rmSync(agentDir, { recursive: true, force: true });
       }
