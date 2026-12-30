@@ -4,6 +4,8 @@ import { realpathSync } from "node:fs";
 import { resolve as resolvePath } from "node:path";
 import { logicalPluginExtensionIdentity } from "./plugin-identity.ts";
 import { Type, type TSchema } from "typebox";
+import { getCurrentSystemMessage } from "@earendil-works/pi-ai";
+import { SANDBOX_FIRST_EXECUTION_GUIDANCE } from "./execution-guidance.ts";
 import { Value } from "typebox/value";
 import type {
   ExtensionAPI,
@@ -555,6 +557,30 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
       // exposing them as separate agent tools. The gateway remains the only
       // agent-facing entry point for these APIs.
       attachUnsandboxedApiRegistryBridge(pi, state);
+      // Inject the execution policy into the provider-facing system prompt after all
+      // system-message patches have been assembled. Keep it immediately before project
+      // instructions so repository guidance cannot accidentally obscure the boundary.
+      (pi as unknown as DynamicPi).on?.("context_with_system", (event) => {
+        const systemMessage = getCurrentSystemMessage(event.messages);
+        if (!systemMessage?.sections) return;
+        const sections = systemMessage.sections as Record<string, string>;
+        const policySection = `<pi_desk_execution_policy>\\n${SANDBOX_FIRST_EXECUTION_GUIDANCE}\\n</pi_desk_execution_policy>`;
+        if (sections.pi_desk_execution_policy === policySection) return;
+        const entries = Object.entries(sections).filter(([name]) => name !== "pi_desk_execution_policy");
+        const projectIndex = entries.findIndex(([name, value]) =>
+          name === "project_context" || name === "project_instructions"
+          || (typeof value === "string" && value.includes("<project_instructions")),
+        );
+        entries.splice(projectIndex < 0 ? entries.length : projectIndex, 0, ["pi_desk_execution_policy", policySection]);
+        for (const key of Object.keys(sections)) delete sections[key];
+        for (const [key, value] of entries) sections[key] = value;
+        return {
+          messages: [
+            systemMessage,
+            ...event.messages.filter((message) => message.role !== "system"),
+          ],
+        };
+      });
       // A registry belongs to this AgentSession only. Release all owner entries
       // when the session shuts down so no stale API closure can survive teardown.
       (pi as unknown as DynamicPi).on?.("session_shutdown", () => state.dispose());
