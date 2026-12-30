@@ -1663,12 +1663,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           && userMessageFingerprint(message) === fingerprint)) {
           const input = opts.chatInputRef?.current;
           if (input) {
-            input.clearPendingSubmission(
-              pendingDraft.value,
-              pendingDraft.images,
-              pendingDraft.files ?? [],
-              composerDraftKey,
-            );
+            input.clearPendingSubmission(pendingDraft.value, composerDraftKey);
           } else {
             clearSentDraft(composerDraftKey);
             clearDeviceCopy(composerDraftKey);
