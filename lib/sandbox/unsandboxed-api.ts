@@ -23,13 +23,23 @@ const TOOL_NAME = "run_unsandboxed";
 const EXECUTION_POLICY_SECTION = "pi_desk_execution_policy";
 
 function withSandboxFirstExecutionSection(sections: Record<string, string>): Record<string, string> {
+  const projectIndex = Object.entries(sections).findIndex(([name, value]) =>
+    name !== EXECUTION_POLICY_SECTION
+    && (name === "project_context" || name === "project_instructions" || value.includes("<project_instructions")),
+  );
+  const policyIndex = Object.keys(sections).indexOf(EXECUTION_POLICY_SECTION);
+  if (sections[EXECUTION_POLICY_SECTION] === SANDBOX_FIRST_EXECUTION_GUIDANCE
+    && (projectIndex < 0 || policyIndex < projectIndex)) {
+    return sections;
+  }
+
   const entries = Object.entries(sections).filter(([name]) => name !== EXECUTION_POLICY_SECTION);
-  const projectIndex = entries.findIndex(([name, value]) =>
+  const insertionIndex = entries.findIndex(([name, value]) =>
     name === "project_context" || name === "project_instructions"
     || value.includes("<project_instructions"),
   );
   entries.splice(
-    projectIndex < 0 ? entries.length : projectIndex,
+    insertionIndex < 0 ? entries.length : insertionIndex,
     0,
     [EXECUTION_POLICY_SECTION, SANDBOX_FIRST_EXECUTION_GUIDANCE],
   );
