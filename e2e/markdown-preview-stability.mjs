@@ -67,7 +67,7 @@ const server = createServer(async (req, res) => {
   }
   if (url.pathname === "/" || url.pathname.startsWith("/index")) {
     res.writeHead(200, { "content-type": "text/html" });
-    res.end(`<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="/styles.css"></head>
+    res.end(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="/styles.css"></head>
 <body style="margin:0;background:var(--bg)"><div id="root"></div><script type="module" src="/fixture.js"></script></body></html>`);
     return;
   }
