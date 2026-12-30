@@ -142,11 +142,11 @@ interface Props {
   isStreaming: boolean;
   /** Text-only composer without the session controls or outer spacing. */
   compact?: boolean;
-  /** The card's corner button: a tall editor, so a long prompt is typed in one
-   *  screen instead of a two-hundred-pixel box (app/native-theme.css owns the height). */
-  expanded?: boolean;
-  /** Absent means no corner button: the quote composer and the compact tiers have no
-   *  room to grow into, so the control is not drawn at all. */
+  /** Initial tall-editor preference. Expansion is owned locally by this composer. */
+  initialExpanded?: boolean;
+  /** Whether this composer can open its tall editor. Compact/side-panel composers cannot. */
+  canExpand?: boolean;
+  /** Notifies the owner so it can persist the preference; it does not control rendering. */
   onExpandedChange?: (expanded: boolean) => void;
   model?: { provider: string; modelId: string } | null;
   isAutoModelSelection?: boolean;
@@ -894,10 +894,25 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
   onComposerWorktreeRemoved,
   autoFocus = false,
   compact = false,
-  expanded = false,
+  initialExpanded = false,
+  canExpand: canExpandProp,
   onExpandedChange,
   placement = "dock",
 }: Props, ref) {
+  // Expansion is deliberately local: changing the tall-editor shape must not ask the
+  // conversation owner to re-render its transcript. The callback below is notification
+  // only (the dock uses it to persist the device preference).
+  const [expandedState, setExpandedState] = useState(initialExpanded);
+  const canExpand = canExpandProp ?? Boolean(onExpandedChange);
+  const expanded = canExpand && expandedState;
+  const changeExpanded = useCallback((next: boolean) => {
+    setExpandedState(next);
+    onExpandedChange?.(next);
+  }, [onExpandedChange]);
+  useEffect(() => {
+    if (!canExpand && expandedState) setExpandedState(false);
+  }, [canExpand, expandedState]);
+
   // The row's composer ("Edit from here") owns its own box: no band gutter, no centring.
   const inlinePlacement = placement === "inline";
   // The two queue bands: a row that mounts while its band is opening rides the band's animation;
@@ -1144,7 +1159,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
   // everywhere else. `isMobile || coarsePointer` is the composer's own mobile test, the same
   // pair that puts the row in the menu tier; a desktop window dragged narrow is not a phone.
   const cornerMinLines = composerCornerMinLines(isMobile || coarsePointer);
-  const cornerVisible = !compact && Boolean(onExpandedChange)
+  const cornerVisible = !compact && canExpand
     && (expanded || textLines > cornerMinLines);
   // The card's height is its content's height, and the row -> stacked switch adds a whole
   // band under the text (the `+` and Send move to a row of their own), so left alone it is
@@ -1331,9 +1346,9 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
       wasCornerRef.current = true;
       return;
     }
-    if (wasCornerRef.current && expanded && onExpandedChange) onExpandedChange(false);
+    if (wasCornerRef.current && expanded) changeExpanded(false);
     wasCornerRef.current = false;
-  }, [textLines, cornerMinLines, expanded, onExpandedChange]);
+  }, [textLines, cornerMinLines, expanded, changeExpanded]);
   const projectDropdownRef = useRef<HTMLDivElement>(null);
   const plusMenuRef = useRef<HTMLDivElement>(null);
   const historyMenuRef = useRef<HTMLDivElement>(null);
@@ -1747,20 +1762,15 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
   }, [markAttachmentsTouched]);
 
   const clearInput = useCallback(() => {
-    // The prompt is leaving the box, and the tall editor is part of the box: it folds in
-    // this same batch. The line-count chain that used to own the fold (the empty measure
-    // -> setTextLines -> the corner rule's onExpandedChange) lands only after two more
-    // ChatWindow commits, and in a conversation that has just taken a large prompt every
-    // one of those commits renders the transcript — so a send from the expanded card sat
-    // tall for hundreds of milliseconds and then folded on a beat of its own, which is
-    // the collapse the reader calls laggy. Every path that empties an accepted prompt
-    // comes through here (send, builtin, queue, Send Later, side chat), and a refused
-    // send never clears, so its words keep the editor the reader wrote them in. The
-    // corner rule stays for prompts typed back under the threshold. The line count moves
-    // in the same batch: the card leaves the expanded shape and the stacked shape at
-    // once, one fold, not a fold into the stacked card followed by a second fold.
+    // The prompt is leaving the box, and the tall editor is part of the box: fold both
+    // shapes in this local state update. Expansion is owned by ChatInput, so this transition
+    // does not render the conversation transcript. Every accepted send path comes through
+    // here (send, builtin, queue, Send Later, side chat); a refused send never clears, so its
+    // words keep the editor the reader wrote them in. The line count moves in the same batch:
+    // the card leaves the expanded shape and the stacked shape at once, one fold, not a fold
+    // into the stacked card followed by a second fold.
     submissionFoldRef.current = false;
-    if (expanded) onExpandedChange?.(false);
+    if (expanded) changeExpanded(false);
     setTextLines(1);
     valueRef.current = "";
     setValue("");
@@ -1779,7 +1789,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
     clearImages();
     clearAttachedFiles();
     growComposerTextarea(textareaRef.current);
-  }, [clearAttachedFiles, clearImages, draftKey, expanded, onExpandedChange, setHashQuery]);
+  }, [clearAttachedFiles, clearImages, draftKey, expanded, changeExpanded, setHashQuery]);
 
   useEffect(() => {
     if (!draftKey || draftKeyRef.current !== draftKey) return;
@@ -2018,7 +2028,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
     if (clearBeforeSubmit && expanded) {
       submissionFoldRef.current = true;
       setTextLines(1);
-      onExpandedChange?.(false);
+      changeExpanded(false);
     }
     try {
       const resolved = await resolveSessionReferences(msg, targets);
@@ -2047,7 +2057,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
         }
       }
     }
-  }, [draftKey, clearInput, expanded, measureTextLines, onExpandedChange, sessionMentionTargetsRef]);
+  }, [draftKey, clearInput, expanded, measureTextLines, changeExpanded, sessionMentionTargetsRef]);
 
   // An empty dock card's Send is a `Continue` prompt: with nothing in the box the arrow picks
   // the conversation's last reply back up, so the reader never hunts for a filler message to type.
@@ -2656,9 +2666,9 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
       // The corner's tall editor takes Escape as its own way back — the card folds,
       // the run is left alone. The two cannot collide: the fold asks for `!isStreaming`,
       // so a running agent keeps the abort below it.
-      if (e.key === "Escape" && !isComposing && expanded && !isStreaming && onExpandedChange) {
+      if (e.key === "Escape" && !isComposing && expanded && !isStreaming && canExpand) {
         e.preventDefault();
-        onExpandedChange(false);
+        changeExpanded(false);
         return;
       }
 
@@ -2698,7 +2708,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
         }
       }
     },
-    [isMobile, enterSendMode, isStreaming, onSteer, onFollowUp, onAbort, slashMenuOpen, slashQuery, displayedSlashCommands, slashActiveIndex, applySlashCommand, sendQueued, handleSend, sendLaterTakesPress, getNextSlashIndex, hashMenuOpen, hashQuery, hashMatches, hashActiveIndex, applyHashCompletion, atMenuOpen, atQuery, atMatches, atActiveIndex, applyAtCompletion, historyMenuOpen, inputHistory, historyActiveIndex, applyHistoryInput, value, setHashActiveIndex, setHashMenuOpen, expanded, onExpandedChange]
+    [isMobile, enterSendMode, isStreaming, onSteer, onFollowUp, onAbort, slashMenuOpen, slashQuery, displayedSlashCommands, slashActiveIndex, applySlashCommand, sendQueued, handleSend, sendLaterTakesPress, getNextSlashIndex, hashMenuOpen, hashQuery, hashMatches, hashActiveIndex, applyHashCompletion, atMenuOpen, atQuery, atMatches, atActiveIndex, applyAtCompletion, historyMenuOpen, inputHistory, historyActiveIndex, applyHistoryInput, value, setHashActiveIndex, setHashMenuOpen, expanded, canExpand, changeExpanded]
   );
 
   const handleInput = useCallback(() => {
@@ -3635,7 +3645,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
               aria-expanded={expanded}
               aria-label={t(expanded ? "chat.collapseComposer" : "chat.expandComposer")}
               title={t(expanded ? "chat.collapseComposer" : "chat.expandComposer")}
-              onClick={() => onExpandedChange?.(!expanded)}
+              onClick={() => changeExpanded(!expanded)}
             >
               <ComposerExpandIcon expanded={expanded} />
             </button>

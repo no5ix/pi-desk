@@ -711,9 +711,10 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
   // The composer's corner. A long prompt is written in a tall editor, not in a
   // two-hundred-pixel box that scrolls, and on a phone the corner is the only way to
   // reach it. Remembered per device: it is a way of writing, not a per-session fact.
-  const [composerExpanded, setComposerExpanded] = useState(() => getPrefBool(APP_PREF_KEYS.composerExpanded, false));
+  // Read the saved preference once. ChatInput owns subsequent expansion state so the
+  // expand/collapse interaction never re-renders this transcript-heavy component.
+  const [initialComposerExpanded] = useState(() => getPrefBool(APP_PREF_KEYS.composerExpanded, false));
   const handleComposerExpanded = useCallback((next: boolean) => {
-    setComposerExpanded(next);
     setPrefBool(APP_PREF_KEYS.composerExpanded, next);
   }, []);
 
@@ -2117,10 +2118,8 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
   // a send from the dock is an ordinary new message), and the placement — the row owns the width
   // and the alignment, so the inline card drops the band's centring.
   const [editComposerSlot, setEditComposerSlot] = useState<HTMLDivElement | null>(null);
-  const [editComposerExpanded, setEditComposerExpanded] = useState(false);
   const handleEditComposerSlot = useCallback((el: HTMLDivElement | null) => {
     setEditComposerSlot(el);
-    if (!el) setEditComposerExpanded(false);
   }, []);
 
   // The prompt the row is rewriting, for the card that opens in it.
@@ -2491,7 +2490,8 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
       placement="dock"
       // The corner is for the conversation's composer. A docked side chat has no room to
       // grow into — its column is a panel beside the chat — so the button is not drawn.
-      expanded={panel ? false : composerExpanded}
+      initialExpanded={panel ? false : initialComposerExpanded}
+      canExpand={!panel}
       onExpandedChange={panel ? undefined : handleComposerExpanded}
       onSend={handleSend}
       autoFocus={isNew}
@@ -2516,8 +2516,8 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
       draftKey={editDraftKey}
       onSend={(text, images) => handleSend(text, images, "edit")}
       onSendLater={(text, images, at) => handleSendLater(text, images, at, "edit")}
-      expanded={editComposerExpanded}
-      onExpandedChange={setEditComposerExpanded}
+      initialExpanded={false}
+      canExpand
       // One box per news: the outbox tray, a running turn's steer and follow-up, the side chat,
       // the project and branch chips, the running-task discs and the session's banners stay with
       // the dock's card. The row's card rewrites one prompt, and a queued item restored into the
