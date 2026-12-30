@@ -492,6 +492,6 @@ test("submission uses one outer-card fold without a competing textarea resize", 
   const layoutEnd = chatInput.indexOf("  }, [stacked, expanded]);", layoutStart);
   assert.ok(layoutStart >= 0 && layoutEnd > layoutStart, "the card layout effect coordinates the submission fold");
   const layout = chatInput.slice(layoutStart, layoutEnd);
-  assert.ok(layout.indexOf("card.classList.add(\\"is-measuring\\")") < layout.indexOf("growComposerTextarea(ta, { animate: false })"), "the textarea is set to its final height with child transitions disabled");
-  assert.ok(layout.includes("card.addEventListener(\\"transitioncancel\\", settle)"), "an interrupted fold also releases its transaction state");
+  assert.ok(layout.indexOf('card.classList.add("is-measuring")') < layout.indexOf("growComposerTextarea(ta, { animate: false })"), "the textarea is set to its final height with child transitions disabled");
+  assert.ok(layout.includes('card.addEventListener("transitioncancel", settle)'), "an interrupted fold also releases its transaction state");
 });
