@@ -2474,7 +2474,6 @@ function TextFileViewer({
         signal: controller.signal,
       });
       const next = await response.json() as {
-        patch?: string;
         identical?: boolean;
         aContent?: string;
         bContent?: string;
@@ -2494,13 +2493,7 @@ function TextFileViewer({
         setCompareState({ status: "failed", code: next.code });
         return;
       }
-      setGitDiff(response.ok && (typeof next.patch === "string" || sides)
-        ? {
-            supported: true,
-            ...(typeof next.patch === "string" ? { patch: next.patch } : {}),
-            ...(sides ?? {}),
-          }
-        : null);
+      setGitDiff(sides ? { supported: true, ...sides } : null);
       setCompareState(sides
         ? { status: next.identical ? "identical" : "ok" }
         : { status: "failed" });
