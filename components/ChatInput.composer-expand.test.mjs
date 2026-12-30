@@ -720,7 +720,7 @@ test("prompt entrance restarts without exposing the base style and holds its fin
 
 test("a missed height transition event cannot strand prompt submission", () => {
   const start = chatInput.indexOf("let foldFallbackTimer:");
-  const end = chatInput.indexOf("    // `data-folding`", start);
+  const end = chatInput.indexOf("  }, [stacked, expanded, finishSubmissionFold]);", start);
   const fold = chatInput.slice(start, end);
   assert.match(fold, /getComputedStyle\(card\)/);
   assert.match(fold, /transitionDuration\.split\(","\)/);
