@@ -2066,6 +2066,21 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
       // text exactly where it is. Painted NOW, in the observer's own frame.
       deferredShrink = -1;
       clearReleaseTimer();
+      // The composer card already owns a real height transition. Running the spacer through a
+      // second damped animation makes the transcript lag behind that card and schedules another
+      // frame loop for the same motion. While the card is folding, mirror its measured band height
+      // directly; keep the damped curve for other composer-band changes that arrive as a jump.
+      if (composer.querySelector(".chat-composer[data-folding]")) {
+        if (frame !== null) {
+          cancelAnimationFrame(frame);
+          frame = null;
+        }
+        follow.adopt(plan.target);
+        spacer.style.height = `${plan.target}px`;
+        insetLayer.style.setProperty("--chat-composer-inset", `${plan.target}px`);
+        composerBandPendingDeltaRef.current = 0;
+        return;
+      }
       if (follow.measure(plan.target)) paint();
     };
     // Hand a held shrink to the curve, and re-hold it while the viewport is in the partial window.
