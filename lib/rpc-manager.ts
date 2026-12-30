@@ -3760,7 +3760,10 @@ export class AgentSessionWrapper {
         const stopClientRunId = typeof command.clientRunId === "string" && command.clientRunId.length > 0
           ? command.clientRunId
           : null;
-        if (stopClientRunId && !this.isRunning()) {
+        if (stopClientRunId) {
+          // The prompt POST may still be in transit even when another run makes this
+          // wrapper look busy. stopGeneration only protects prompts that have already
+          // entered send(); the client id also protects a late-arriving POST after Stop.
           this.cancelledPromptRunIds.add(stopClientRunId);
           while (this.cancelledPromptRunIds.size > 64) {
             this.cancelledPromptRunIds.delete(this.cancelledPromptRunIds.values().next().value as string);
