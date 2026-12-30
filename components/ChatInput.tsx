@@ -16,6 +16,7 @@ import {
   normalizeSendLaterAt,
   rekeyDraft as rekeyStoredDraft,
   setDraft,
+  type ChatDraft,
   type ChatDraftImage,
 } from "@/lib/draft-store";
 import { clearDeviceCopy, pushDeviceCopy, watchDeviceCopies } from "@/lib/composer-copies";
@@ -1838,7 +1839,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
     setAttachedFiles(next);
   }, [markAttachmentsTouched]);
 
-  const clearInput = useCallback(() => {
+  const clearInput = useCallback((preservePendingSubmission = false) => {
     // The prompt is leaving the box, and the tall editor is part of the box: fold both
     // shapes in this local state update. Expansion is owned by ChatInput, so this transition
     // does not render the conversation transcript. Every accepted send path comes through
@@ -1867,11 +1868,11 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
     // The sent prompt is no longer a draft anywhere: the composer's key, the project's parked
     // copy of a New Session draft, and this device's composer copy all go together, so a reload
     // never offers back what was just sent.
-    if (draftKey) clearSentDraft(draftKey);
+    if (!preservePendingSubmission && draftKey) clearSentDraft(draftKey);
     if (draftKeyRef.current && draftKeyRef.current !== draftKey) clearDraft(draftKeyRef.current);
     // The sent prompt is no longer a draft anywhere: this device's copy goes too,
     // or the other devices' rows would keep offering what was just sent.
-    if (draftKey) clearDeviceCopy(draftKey);
+    if (!preservePendingSubmission && draftKey) clearDeviceCopy(draftKey);
     if (draftKeyRef.current && draftKeyRef.current !== draftKey) clearDeviceCopy(draftKeyRef.current);
     clearImages();
     clearAttachedFiles();
@@ -1879,7 +1880,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
 
   useEffect(() => {
     if (!draftKey || draftKeyRef.current !== draftKey) return;
-    const draft = {
+    const draft = pendingSubmissionDraftRef.current ?? {
       value,
       images: attachedImages.map(imageToDraftImage),
       files: attachedFiles,
@@ -2085,6 +2086,9 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
   }, [attachedImages.length, clearInput, onBuiltinCommand]);
 
   const submissionPendingRef = useRef(false);
+  // Keep the accepted prompt durable while the visual fold runs. A reload during
+  // that interval must restore the prompt rather than losing an in-flight send.
+  const pendingSubmissionDraftRef = useRef<ChatDraft | null>(null);
   const submissionGenerationRef = useRef(0);
   useEffect(() => () => {
     submissionGenerationRef.current += 1;
@@ -2120,7 +2124,16 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
       // its collapse before invoking the send callback. This keeps transcript/loading work
       // out of the collapse's animation frames.
       if (clearBeforeSubmit && unchanged()) {
-        clearInput();
+        // Preserve the exact composition (including images/files and Send Later state)
+        // under its durable draft key while the visible editor folds to empty. The
+        // persistence effect continues writing this snapshot until the send starts.
+        pendingSubmissionDraftRef.current = {
+          value: text,
+          images: images.map((image) => imageToDraftImage(image)),
+          files,
+          ...(sendLaterAtRef.current !== null ? { sendLaterAt: sendLaterAtRef.current } : {}),
+        };
+        clearInput(true);
         await waitForSubmissionFold();
         // A draft-key switch or unmount can interrupt the fold. Do not let the old
         // composer submit after its ownership has been retired.
@@ -2130,6 +2143,13 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
       // scheduler confirms success; clearing before this promise settles made the chat look
       // like a fresh session while the session/task requests were still in flight.
       // The prompt entrance begins only after the send callback has been invoked.
+      // The callback is now being invoked: the prompt has crossed the durable
+      // submission boundary, so it must no longer be recoverable as an unsent draft.
+      if (clearBeforeSubmit && pendingSubmissionDraftRef.current) {
+        pendingSubmissionDraftRef.current = null;
+        if (draftKey) clearSentDraft(draftKey);
+        if (draftKey) clearDeviceCopy(draftKey);
+      }
       let submissionResult: void | boolean | Promise<void | boolean> = undefined;
       startTransition(() => {
         submissionResult = submit(composeMessageWithAttachedFiles(resolved, files), images.length ? images : undefined);
