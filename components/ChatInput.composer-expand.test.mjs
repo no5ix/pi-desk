@@ -292,13 +292,13 @@ test("the card has two shapes: one row for one line, the prompt above the contro
   assert.ok(shapeBody.includes('card.removeEventListener("transitioncancel", settle);')
     && shapeBody.includes('card.style.height = "";'),
     "the transition listeners and inline height are cleaned up");
-  assert.ok(css.includes(".chat-composer.is-measuring,") && css.includes("transition: none !important;"), "the measuring class disables descendant transitions in the stylesheet");
+  assert.ok(css.includes(".chat-composer.is-measuring,") && css.includes("transition: none !important;"),
     "the measuring class disables descendant transitions in the stylesheet");
-  assert.ok(css.includes(".chat-composer[data-folding] {") && css.includes("justify-content: flex-end;"), "the content is pinned to the bottom edge while the card folds");
+  assert.ok(css.includes(".chat-composer[data-folding] {") && css.includes("justify-content: flex-end;"),
     "the content is pinned to the bottom edge while the card folds");
-  assert.ok(css.includes(".chat-composer[data-folding] > .chat-composer-editor {") && css.includes("flex: 0 0 auto;"), "the editor keeps its natural height so the card clips rather than squashing it");
+  assert.ok(css.includes(".chat-composer[data-folding] > .chat-composer-editor {") && css.includes("flex: 0 0 auto;"),
     "the editor keeps its natural height so the card clips rather than squashing it");
-  assert.ok(css.includes(".chat-composer-editor[data-inline] > .chat-input-textarea {") && css.includes("height var(--dur-base) var(--ease-native)"), "the text keeps its existing height and corner-gutter transitions for non-submission changes");
+  assert.ok(css.includes(".chat-composer-editor[data-inline] > .chat-input-textarea {") && css.includes("height var(--dur-base) var(--ease-native)"),
     "the text keeps its existing height and corner-gutter transitions for non-submission changes");
   const tall = cssRule(css, ".chat-composer.is-expanded .chat-composer-editor > .chat-input-textarea");
   assert.ok(tall, "the editor's height is a rule, not the composer's inline box");
