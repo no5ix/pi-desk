@@ -116,7 +116,7 @@ async function measureBrowserLayout(browser, html, themeCss) {
         scrollHeightDeltaRatio: Number(scrollHeightDeltaRatio.toFixed(4)),
         domElements: document.querySelectorAll("*").length,
       };
-
+    }, browserReadyMs);
   } finally {
     await page.close();
   }
@@ -139,7 +139,7 @@ try {
     let parseCompletedAt = null;
     const renderStart = performance.now();
     const html = renderToStaticMarkup(
-      React.createElement("div", { className: "markdown-body markdown-file-preview" + (normalized.length >= 32_000 ? " markdown-file-preview--large" : "") },
+      React.createElement("div", { className: "markdown-body markdown-file-preview" },
         parsedFrontmatter.data ? React.createElement("pre", null, JSON.stringify(parsedFrontmatter.data)) : null,
         React.createElement(ReactMarkdown, {
           remarkPlugins: [timerPlugin((time) => { parseCompletedAt ??= time; }), ...markdownPreviewRemarkPlugins],
