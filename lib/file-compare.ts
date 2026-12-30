@@ -1,9 +1,8 @@
 /**
  * Compare two files the way the file tree's "Select for Compare" does it: the
- * pair is read from disk, and Git — which the app already runs for everything
- * Git — writes the patch. `git diff --no-index` compares two paths as plain
- * files, so a comparison works inside a repository, outside one, and between
- * the two, and the answer is the unified patch `lib/patch.ts` already renders.
+ * pair is read from disk and handed to Monaco, which computes the comparison
+ * in its editor worker. The server does not run a second diff algorithm or send
+ * a redundant patch back to the browser.
  *
  * Both paths go through the file API's authorization: a browsable root, resolved
  * through symlinks, and never a credential store.
@@ -26,9 +25,9 @@ export type CompareFailureCode = "DENIED" | "NOT_FOUND" | "TOO_LARGE" | "BINARY"
  * The pair, or the reason it has no diff.
  *
  * `aContent` / `bContent` are the two files' text: the file panel's Diff tab hands
- * them to Monaco's diff editor, which needs the pair to lay out columns, colour
- * changes, fold, and switch between split and unified. `patch` stays for a surface
- * that renders a patch (the `DiffView` fallback).
+ * them to Monaco's diff editor, which lays out columns, colours changes, folds,
+ * and switches between split and unified. Patch-only session records continue to
+ * use the separate `DiffView` renderer.
  *
  * One line on purpose: node's type stripper, which the focused tests run under,
  * cannot blank a multi-line type alias, and an unimportable module has no tests.
@@ -40,9 +39,8 @@ export const COMPARE_FAILURE_STATUS: Record<CompareFailureCode, number> = {
   NOT_FOUND: 404,
   TOO_LARGE: 413,
   BINARY: 415,
-  // The pair is readable and authorized; git could not write the patch. The pane
-  // answers with its own "the comparison did not load" sentence, so no new words
-  // are needed and the failure is not dressed up as a permission problem.
+  // Reserved for a future server-side comparison failure; normal comparisons
+  // no longer invoke Git because Monaco owns the diff calculation.
   DIFF_FAILED: 500,
 };
 
