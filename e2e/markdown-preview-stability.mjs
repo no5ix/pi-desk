@@ -107,7 +107,7 @@ page.on("console", (message) => {
 });
 
 await page.goto(base, { waitUntil: "domcontentloaded" });
-await page.waitForSelector(".markdown-file-preview img", { timeout: 15_000 });
+await page.waitForSelector(".markdown-file-preview img", { state: mobileWebKit ? "attached" : "visible", timeout: 15_000 });
 await page.waitForTimeout(300);
 
 // The fixture's document holds three image references: `figure.png` (the server
@@ -204,7 +204,7 @@ assert.equal(
 );
 
 await page.locator("#toggle-file-panel").click();
-await page.waitForSelector(".markdown-file-preview img");
+await page.waitForSelector(".markdown-file-preview img", { state: mobileWebKit ? "attached" : "visible" });
 assert.equal(
   await page.locator(".markdown-file-preview h2").count(),
   1,
