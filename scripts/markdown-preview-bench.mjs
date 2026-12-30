@@ -65,6 +65,25 @@ function timerPlugin(onParsed) {
   };
 }
 
+function BenchmarkCode({ className, children }) {
+  const raw = String(children ?? "");
+  const isBlock = Boolean(className?.includes("language-")) || raw.includes("\n");
+  if (!isBlock) return React.createElement("code", { className }, children);
+  const language = className?.replace("language-", "") ?? "text";
+  return React.createElement("div", { className: "markdown-code-block" },
+    React.createElement("div", { className: "markdown-code-header" },
+      React.createElement("span", { className: "markdown-code-lang" }, language)),
+    React.createElement("div", { className: "markdown-code-body" },
+      React.createElement("pre", null, React.createElement("code", { className }, children))),
+  );
+}
+
+function BenchmarkPre({ children }) {
+  return children;
+}
+
+const benchmarkMarkdownComponents = { code: BenchmarkCode, pre: BenchmarkPre };
+
 async function measureBrowserLayout(browser, html, themeCss) {
   const page = await browser.newPage({ viewport: { width: 1180, height: 820 } });
   try {
@@ -144,6 +163,7 @@ try {
         React.createElement(ReactMarkdown, {
           remarkPlugins: [timerPlugin((time) => { parseCompletedAt ??= time; }), ...markdownPreviewRemarkPlugins],
           rehypePlugins: markdownPreviewRehypePlugins,
+          components: benchmarkMarkdownComponents,
         }, normalized),
       ),
     );
