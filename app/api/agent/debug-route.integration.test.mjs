@@ -2,8 +2,17 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import test from "node:test";
+import test, { after } from "node:test";
 import { createJiti } from "jiti";
+
+// These integration cases intentionally exercise an unavailable runtime. Never let
+// the test process discover the developer's live checkout runtime and attach its event stream.
+const previousRuntimeCwd = process.env.PI_RUNTIME_CWD;
+process.env.PI_RUNTIME_CWD = join(tmpdir(), `pi-web-debug-no-runtime-${process.pid}`);
+after(() => {
+  if (previousRuntimeCwd === undefined) delete process.env.PI_RUNTIME_CWD;
+  else process.env.PI_RUNTIME_CWD = previousRuntimeCwd;
+});
 
 const jiti = createJiti(import.meta.url, {
   alias: { "@": process.cwd() },
