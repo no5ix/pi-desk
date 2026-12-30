@@ -63,10 +63,14 @@ export async function startRuntimeHost(options = {}) {
       if (stopped) return;
       stopped = true;
       setRuntimeRequestHandlerForTests(null);
-      // The session registry is process-wide (the one global the core keys itself by): release what
-      // the host opened, so the next file in the same process starts from an empty runtime.
-      await host.call("sessions.enforceIdleCap", { maxBytes: 0, graceMs: 0 }).catch(() => undefined);
-      if (ownsAgentDir) rmSync(agentDir, { recursive: true, force: true });
+      // Tear down the host itself, not just its sessions. enforceIdleCap released wrappers
+      // but left the sampler and process-wide watcher subscriptions installed, so a second
+      // host in the same test worker inherited callbacks from the first one.
+      try {
+        await host.shutdown("test");
+      } finally {
+        if (ownsAgentDir) rmSync(agentDir, { recursive: true, force: true });
+      }
     },
   };
 }
