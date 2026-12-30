@@ -1842,8 +1842,14 @@ export class AgentSessionWrapper {
         this.lastRunOutcome = agentRunOutcome(event);
         invalidateSessionListCache();
         notifyRunningChange();
-        // Every tool call of the run has finished; nothing is left to replay.
+        // Every foreground tool call of the run has finished. Clear the compaction
+        // execution cache as well, so a missed/delayed end frame cannot keep a stale
+        // foreground task eligible after the SDK has ended the run.
         this.activeToolEvents.clear();
+        this.autoCompactionForegroundStarts.clear();
+        this.autoCompactionNestedAnchors.clear();
+        this.autoCompactionCompactedForegroundIds.clear();
+        this.syncAutomaticIdleCompactionMonitor();
       }
       // Renames (this window, another window, or an extension) bump the list
       // version so every sidebar refetches titles. The running-events frame is
