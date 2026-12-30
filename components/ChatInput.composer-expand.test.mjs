@@ -583,6 +583,14 @@ test("a reload reconciles an already-accepted prompt instead of restoring it as 
     "the composer can retire only the matching restored pending submission");
   assert.match(draftStore, /pendingSubmissionFingerprint\?: string;/,
     "the pending identity is part of the durable draft shape");
+  assert.match(draftStore, /pendingSubmissionHasAttachments\?: boolean;/,
+    "attachment-bearing pending sends wait for their IndexedDB bytes to be restored before rewriting the draft");
+  assert.match(chatInput, /pendingSubmissionAttachmentsReadyRef\.current = !initialPendingDraft\?\.pendingSubmissionHasAttachments/,
+    "the composer does not overwrite an attachment-bearing outbox record before its bytes load");
+  assert.match(chatInput, /if \(pendingDraft\?\.pendingSubmissionHasAttachments && !pendingSubmissionAttachmentsReadyRef\.current\) return;/,
+    "draft persistence waits until the original attachment set has been rehydrated");
+  assert.match(chatInput, /attachmentsTouchedRef\.current\.has\(targetDraftKey\)/,
+    "reconciliation never clears a prompt after the user has changed its attachments");
   assert.match(draftStore, /pendingSubmissionFingerprint \? \{ pendingSubmissionFingerprint \}/,
     "the identity survives localStorage serialization and reload");
   assert.match(promptRecovery, /export function userMessageFingerprint\(/,
