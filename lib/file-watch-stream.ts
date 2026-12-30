@@ -250,7 +250,7 @@ export function createFileWatchStream(
         let last: FileSignature = ABSENT;
         let initialized = false;
         const fire = () => {
-          // Registration precedes the baseline read. Queue notifications until every
+          // Registration precedes the baseline read. Defer event processing until every
           // baseline has been captured and the connected frame is on the wire, so a
           // write in that interval cannot be mistaken for the initial state or arrive
           // before the client has established its reconnect baseline.
@@ -300,7 +300,7 @@ export function createFileWatchStream(
         try {
           // Install the directory watcher before reading the baseline. The previous
           // order (stat, then fs.watch) left a real lost-event window between them.
-          releases.push(acquireDirectoryWatch(watchedDirectory, `${streamId}\\u0000${key}`, {
+          releases.push(acquireDirectoryWatch(watchedDirectory, `${streamId}\u0000${key}`, {
             filePath: entry.filePath,
             fire,
             fail: () => {
@@ -343,12 +343,9 @@ export function createFileWatchStream(
         }),
       });
 
-      // Flush any notification that arrived while the initial signatures were
-      // being captured. The connected frame must be first so clients can compare
-      // changes against the same baseline the watcher uses.
+      // Reconcile once after the connected frame. This catches a write between
+      // baseline capture and delivery even if the native notification arrived early.
       for (const reconcile of reconcileEntries) {
-        // A queued native event and the baseline read are reconciled by the same
-        // signature comparison used for normal events.
         reconcile();
       }
 
