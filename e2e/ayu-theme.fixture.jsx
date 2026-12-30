@@ -1,4 +1,5 @@
 import { createRoot } from "react-dom/client";
+import { useState } from "react";
 import { I18nProvider } from "../hooks/useI18n";
 import { FileViewer } from "../components/FileViewer";
 import { CodeBlock } from "../components/MermaidBlock";
@@ -244,20 +245,35 @@ globalThis.EventSource = StubEventSource;
 
 const host = document.createElement("div");
 host.id = "file-panel";
-host.style.cssText = "flex:1;min-height:0;display:block";
+host.style.cssText = "display:flex;flex:1;min-height:0;flex-direction:column";
 const root = document.getElementById("root");
 root.style.cssText = "display:flex;flex-direction:column;height:100vh";
 root.appendChild(host);
 
+function FileViewerHarness() {
+  const [panelOpen, setPanelOpen] = useState(true);
+  return (
+    <>
+      <button id="toggle-file-panel" type="button" onClick={() => setPanelOpen((open) => !open)}>
+        {panelOpen ? "Close file panel" : "Open file panel"}
+      </button>
+      <div style={{ display: panelOpen ? "flex" : "none", flex: 1, minHeight: 0 }}>
+        <FileViewer
+          filePath={`/repo/${key}`}
+          cwd="/repo"
+          initialDisplayMode={mode}
+          compareWith={params.get("compare") ? `/repo/${params.get("compare")}` : undefined}
+          previewEnabled={panelOpen}
+          watchEnabled={false}
+        />
+      </div>
+    </>
+  );
+}
+
 createRoot(host).render(
   <I18nProvider>
-    <FileViewer
-      filePath={`/repo/${key}`}
-      cwd="/repo"
-      initialDisplayMode={mode}
-      compareWith={params.get("compare") ? `/repo/${params.get("compare")}` : undefined}
-      watchEnabled={false}
-    />
+    <FileViewerHarness />
   </I18nProvider>,
 );
 
