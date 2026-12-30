@@ -1187,12 +1187,9 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
   // card's own surface while the box grows; the box goes back to its content (and to
   // `overflow: visible`, which the `+`'s menu needs) when the transition ends.
   //
-  // The height the card STOOD at cannot be read here: a layout effect runs after the DOM
-  // already carries the new shape, so `offsetHeight` in it is the height the card is moving
-  // TO, and pinning that to itself (`from === to`) silently kills the animation — which is
-  // why one line to two landed as a jump. The number is kept in a ref that a ResizeObserver
-  // refreshes on every box change (mid-animation frames included), and the animation starts
-  // from it.
+  // The height the card stood at is captured synchronously before the state change that
+  // changes its shape. A layout effect runs after React has committed that shape, so reading
+  // the card there would see the destination, not the frame the reader was looking at.
   // The width the prompt's line count is taken at. Measured from the layout while the card
   // shows its ONE row — the box the prompt is typed at — and handed back to the measurement
   // while the card shows a WIDER box (the stacked card, the tall editor), where the same count
@@ -1203,10 +1200,9 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
   // that no longer exists).
   const cardShapeRef = useRef({ stacked: false, expanded: false });
   const cardWidthRef = useRef(0);
-  // Keep the last painted border-box height: the layout effect runs after React commits the
-  // new shape, when getBoundingClientRect already reports the destination and cannot animate.
+  // Fallback height for non-interactive shape changes; normal expand, collapse and text-wrap
+  // transitions use the synchronous pre-change capture above.
   const cardHeightRef = useRef(0);
-  const cardHeightChromeRef = useRef(0);
   const rowWidthStaleRef = useRef(false);
   useEffect(() => {
     const card = composerRef.current;
@@ -1215,8 +1211,6 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
     const cardBounds = card.getBoundingClientRect();
     const pixels = (value: string) => Number.parseFloat(value) || 0;
     cardHeightRef.current = cardBounds.height;
-    cardHeightChromeRef.current = pixels(cardStyle.paddingTop) + pixels(cardStyle.paddingBottom)
-      + pixels(cardStyle.borderTopWidth) + pixels(cardStyle.borderBottomWidth);
     // Match ResizeObserverEntry.contentRect's content-box width so the first callback does
     // not look like a resize merely because the initial measurement included border/padding.
     cardWidthRef.current = cardBounds.width
@@ -1227,9 +1221,8 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
     if (typeof ResizeObserver !== "function") return;
     const observer = new ResizeObserver(([entry]) => {
       if (!entry) return;
-      // Width invalidates the one-row line-count measurement; border-box height retains the
-      // previous painted frame for the next shape transition without forcing a layout read.
-      // This observer is for width invalidation only. Height changes during a fold are
+      // Width invalidates the one-row line-count measurement. This observer does not sample
+      // height: height changes during a fold are
       // frequent animation frames; their starting geometry is captured synchronously before
       // the state change, not sampled asynchronously from ResizeObserver.
       const width = entry.contentRect.width;
@@ -1248,8 +1241,8 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
     const card = composerRef.current;
     const ta = textareaRef.current;
     if (!card) return;
-    // Use the last painted border-box height, including an in-flight frame. Reading the DOM
-    // here would see the already-committed destination and make an ordinary shape change jump.
+    // Prefer the actual pre-change geometry. Reading the DOM here would see the already-
+    // committed destination and make an ordinary shape change jump.
     const capturedStart = pendingShapeStartHeightRef.current;
     pendingShapeStartHeightRef.current = null;
     const from = capturedStart ?? (cardHeightRef.current || card.getBoundingClientRect().height);
