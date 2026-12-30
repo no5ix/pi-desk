@@ -38,6 +38,7 @@ import { COMMAND_CEILING_MS, COMMAND_TIMEOUT_MS } from "../command-timeout.ts";
 import { analyzeBashCommand } from "./sentinel-command-analysis.mjs";
 import { authorizeSentinelCommand, requestSentinelAuthorization } from "./sentinel-command-authorization.mjs";
 import { canonicalPath, isPathInside, SENSITIVE_READ_DENY, writePermissionReason } from "./core.mjs";
+import { SANDBOX_FIRST_EXECUTION_GUIDANCE } from "./execution-guidance.ts";
 
 export const SESSION_SANDBOX_TOOL_NAMES = ["read", "write", "edit", "grep", "find", "ls", "bash"] as const;
 export type SessionSandboxToolName = (typeof SESSION_SANDBOX_TOOL_NAMES)[number];
@@ -325,7 +326,11 @@ export function createSessionSandboxToolDefinitions(deps: SessionSandboxToolDeps
   const names = deps.names ?? SESSION_SANDBOX_TOOL_NAMES;
   const definitions: ToolDefinition[] = [];
   const relay = (base: ToolDefinition, toolName: Exclude<SessionSandboxToolName, "bash">) => {
-    definitions.push({ ...base, execute: relayToolCall(deps, toolName) as ToolDefinition["execute"] });
+    definitions.push({
+      ...base,
+      description: `${base.description ?? ""}\n\n${SANDBOX_FIRST_EXECUTION_GUIDANCE}`,
+      execute: relayToolCall(deps, toolName) as ToolDefinition["execute"],
+    });
   };
   for (const name of names) {
     switch (name) {
@@ -355,7 +360,7 @@ export function createSessionSandboxToolDefinitions(deps: SessionSandboxToolDeps
         });
         definitions.push({
           ...bash,
-          description: `${bash.description}\n\nPi Desk security boundary: ordinary commands run only inside this session's Seatbelt sandbox. ${deps.requestSentinelApproval
+          description: `${bash.description}\n\n${SANDBOX_FIRST_EXECUTION_GUIDANCE}\nPi Desk security boundary: ordinary commands run only inside this session's Seatbelt sandbox. ${deps.requestSentinelApproval
             ? "Commands flagged for review are sent to the owning session's Sentinel; a denial means nothing ran and must not be retried through another tool."
             : "If an operation genuinely requires host access, deliberately use run_unsandboxed with the corresponding registered API. Do not silently retry a sandboxed operation through another shell or background runner."} Never claim that a denied or failed operation changed a file. Keep ordinary project work on the sandboxed tools and use host capabilities only for the specific operation that needs host access.`,
         } as unknown as ToolDefinition);

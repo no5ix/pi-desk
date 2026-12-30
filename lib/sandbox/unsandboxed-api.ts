@@ -567,7 +567,7 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
           "Use discover=true first to inspect available API names, descriptions, input schemas, and usage guidance.",
           "Use calls to invoke one or more APIs by their exact registered names. APIs may include gateway-only tools such as bg_run; do not call those names as standalone tools.",
           "This is an explicit execution-boundary crossing: tools called here, including background-task tools, run outside the session Seatbelt sandbox. It does not invoke session-worker proxies, arbitrary JavaScript, imports, or unregistered functions.",
-          "For host shell and file operations, use the registered bash, write, and edit APIs here; ordinary bash/write/edit remain session-sandboxed.",
+          "Prefer direct session-sandboxed tools for ordinary project work, including inside Code Mode. Use this gateway only for a specific operation that genuinely requires host-level access unavailable through the session sandbox. Never use it for convenience or to retry a sandbox permission denial; use the existing permission workflow instead. For temporary logs and intermediate output, prefer the session's private $TMPDIR through sandboxed execution.",
         ].join(" "),
         parameters: Type.Object({
           discover: Type.Optional(Type.Boolean({

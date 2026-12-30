@@ -1,6 +1,7 @@
 import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
 import { convertToLlm } from "@earendil-works/pi-coding-agent";
 import { CODE_NAVIGATION_SYSTEM_PROMPT } from "./code-navigation-guidance.ts";
+import { SANDBOX_FIRST_EXECUTION_GUIDANCE } from "./sandbox/execution-guidance.ts";
 
 export interface SubagentPromptPlan {
   chatOnly: boolean;
@@ -20,7 +21,7 @@ export function buildSubagentPromptPlan(options: {
 }): SubagentPromptPlan {
   const chatOnly = options.tools.length === 0 && !options.loadSkills && !options.loadExtensions;
   const exactPrompt = chatOnly || options.promptMode === "replace";
-  const appendSystemPrompt = [options.profileSystemPrompt, CODE_NAVIGATION_SYSTEM_PROMPT];
+  const appendSystemPrompt = [options.profileSystemPrompt, CODE_NAVIGATION_SYSTEM_PROMPT, SANDBOX_FIRST_EXECUTION_GUIDANCE];
   // Exact-prompt children bypass the loader append, so global navigation guidance is
   // included in the exact prompt itself. Inherited context still travels with the task (#2005).
   if (options.inheritedParentContext && !exactPrompt) {
@@ -33,7 +34,7 @@ export function buildSubagentPromptPlan(options: {
       ? `${options.task}\n\n${options.inheritedParentContext}`
       : options.task,
     ...(exactPrompt
-      ? { exactSystemPrompt: `${options.profileSystemPrompt}\n\n${CODE_NAVIGATION_SYSTEM_PROMPT}` }
+      ? { exactSystemPrompt: `${options.profileSystemPrompt}\n\n${CODE_NAVIGATION_SYSTEM_PROMPT}\n\n${SANDBOX_FIRST_EXECUTION_GUIDANCE}` }
       : {}),
   };
 }
