@@ -2163,7 +2163,8 @@ export class AgentSessionWrapper {
     const patterns = config.projects[project.id]?.taskPatterns ?? [];
     const matchesTask = (command: string, name: string): boolean =>
       command.length > 0 && patterns.some((pattern) => matchesTaskPattern(pattern.value, command, name));
-    const matchingForegroundEntries = [...this.autoCompactionForegroundStarts.entries()].filter(([, task]) =>
+    const allForegroundEntries = [...this.autoCompactionForegroundStarts.entries()];
+    const matchingForegroundEntries = allForegroundEntries.filter(([, task]) =>
       matchesTask(task.command, task.name),
     );
     const now = Date.now();
@@ -2181,11 +2182,11 @@ export class AgentSessionWrapper {
       Boolean(task.anchorToolCallId) && !retryingForegroundIds.has(id),
     );
     const activeMatchingForegroundTaskCount = matchingForegroundEntries.filter(([, task]) => Boolean(task.anchorToolCallId)).length;
-    const unanchoredForegroundTaskCount = matchingForegroundEntries.filter(([, task]) => !task.anchorToolCallId).length;
-    // Every active matching foreground call must remain on the kept side of the boundary,
-    // including tasks already compacted once or currently in retry cooldown.
+    // Even a non-matching foreground shell call must remain on the kept side of the
+    // boundary if a background task is what authorizes compaction.
+    const unanchoredForegroundTaskCount = allForegroundEntries.filter(([, task]) => !task.anchorToolCallId).length;
     const protectedForegroundToolCallIds = new Set(
-      matchingForegroundEntries
+      allForegroundEntries
         .map(([, task]) => task.anchorToolCallId)
         .filter((id) => Boolean(id)),
     );
