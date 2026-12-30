@@ -127,7 +127,7 @@ test("closed panels defer Markdown parsing while preserving the selected preview
   assert.match(source, /shouldRenderMarkdownPreview \? parseFrontmatter\(previewWords\) : null/);
   assert.match(source, /data-preview-deferred="true"/);
   assert.match(source, /const markdownPreviewContent = useMemo\([\s\S]*?if \(!shouldRenderMarkdownPreview\) return null/);
-  assert.match(source, /const tocHeadings = useMemo\([\s\S]*?previewEnabled \? parseMarkdownHeadings/);
+  assert.match(source, /const tocHeadings = useMemo\([\s\S]*?previewEnabled && tocOpen \? parseMarkdownHeadings/);
 });
 
 test("large Markdown previews defer code highlighting without distorting document geometry", () => {
