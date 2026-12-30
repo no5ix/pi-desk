@@ -2333,7 +2333,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
         submissionPendingRef.current = false;
       }
     }
-  }, [draftKey, clearInput, sessionMentionTargetsRef, waitForSubmissionFold, playPromptEntrance]);
+  }, [draftKey, clearInput, sessionMentionTargetsRef, waitForSubmissionFold, playPromptEntrance, armSendLaterAt]);
 
   // An empty dock card's Send is a `Continue` prompt: with nothing in the box the arrow picks
   // the conversation's last reply back up, so the reader never hunts for a filler message to type.
