@@ -114,7 +114,7 @@ function connect(env: AppEventBusEnv): void {
   // forces a new source because the frozen document's socket may no longer be usable.
   if (typeof document === "undefined" && typeof window === "undefined") return;
   const onVisible = () => {
-    if (document.visibilityState === "visible") stream?.reconnectIfClosed();
+    if (document.visibilityState === "visible") stream?.reconnectIfUnhealthy();
   };
   const onOnline = () => stream?.reconnectIfClosed();
   // A page restored from the browser's back/forward cache comes back with its

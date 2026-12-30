@@ -42,6 +42,8 @@ export interface SharedStreamEnv {
   /** EventSource.CLOSED */
   closedState?: number;
   retryMs?: number;
+  /** A CONNECTING source with no new error for this long is considered stuck. */
+  staleConnectingMs?: number;
 }
 
 export interface SharedStreamOptions<T> {
@@ -104,7 +106,7 @@ export interface SharedStreamHandle {
    */
   reconnect(url?: string): void;
   /** Reopen only when the browser has permanently closed this source. */
-  reconnectIfClosed(): void;
+  reconnectIfUnhealthy(): void;
   /**
    * Send a message to the other tabs of this browser over the shared channel
    * (the leader forwards stream frames the same way). The no-BroadcastChannel
@@ -121,19 +123,21 @@ export function openSharedEventStream<T>(options: SharedStreamOptions<T>): () =>
 /** The same, with the handle a viewer needs to force a fresh connection. */
 export function openSharedEventStreamHandle<T>(options: SharedStreamOptions<T>): SharedStreamHandle {
   const env = options.env ?? browserEnv();
-  if (!env) return { stop: () => undefined, reconnect: () => undefined, reconnectIfClosed: () => undefined, post: () => undefined };
+  if (!env) return { stop: () => undefined, reconnect: () => undefined, reconnectIfUnhealthy: () => undefined, post: () => undefined };
   const retryMs = env.retryMs ?? 3000;
 
   let closed = false;
   let source: SourceLike | null = null;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  let lastErrorAt = 0;
   let channel: ChannelLike | null = null;
 
   const openSource = (sourceUrl: string = options.url) => {
     if (closed) return;
     const stream = env.createSource(sourceUrl);
     source = stream;
-    stream.onopen = () => { options.onOpen?.(); };
+    lastErrorAt = 0;
+    stream.onopen = () => { lastErrorAt = 0; options.onOpen?.(); };
     const deliver = (message: { data: string }) => {
       let event: T;
       try { event = JSON.parse(message.data) as T; } catch { return; /* a malformed frame */ }
@@ -148,7 +152,10 @@ export function openSharedEventStreamHandle<T>(options: SharedStreamOptions<T>):
     stream.onerror = (event) => {
       // A hiccup is a hiccup for the viewer of this stream: the browser reconnects, and
       // the onOpen that follows tells the page to reload what it missed.
-      if (!closed) options.onError?.(event);
+      if (!closed) {
+        lastErrorAt = Date.now();
+        options.onError?.(event);
+      }
       // EventSource retries by itself unless the browser gave up on it for good.
       if (stream.readyState !== (env.closedState ?? 2) || closed) return;
       stream.close();
@@ -177,8 +184,11 @@ export function openSharedEventStreamHandle<T>(options: SharedStreamOptions<T>):
         options.onLeadership?.(false);
       },
       reconnect: (url?: string) => { if (!closed) { closeSource(); openSource(url ?? options.url); } },
-      reconnectIfClosed: () => {
-        if (closed || retryTimer || !source || source.readyState !== (env.closedState ?? 2)) return;
+      reconnectIfUnhealthy: () => {
+        const staleConnecting = source?.readyState === 0 && lastErrorAt > 0
+          && Date.now() - lastErrorAt >= (env.staleConnectingMs ?? 30_000);
+        if (closed || retryTimer || !source
+          || (source.readyState !== (env.closedState ?? 2) && !staleConnecting)) return;
         closeSource();
         openSource();
       },
@@ -232,8 +242,11 @@ export function openSharedEventStreamHandle<T>(options: SharedStreamOptions<T>):
       closeSource();
       openSource(url ?? options.url);
     },
-    reconnectIfClosed: () => {
-      if (closed || retryTimer || !releaseLeadership || !source || source.readyState !== (env.closedState ?? 2)) return;
+    reconnectIfUnhealthy: () => {
+      const staleConnecting = source?.readyState === 0 && lastErrorAt > 0
+        && Date.now() - lastErrorAt >= (env.staleConnectingMs ?? 30_000);
+      if (closed || retryTimer || !releaseLeadership || !source
+        || (source.readyState !== (env.closedState ?? 2) && !staleConnecting)) return;
       closeSource();
       openSource();
     },
