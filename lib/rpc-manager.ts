@@ -2244,6 +2244,7 @@ export class AgentSessionWrapper {
       foregroundExecutionIds: new Set(foregroundEntries.map(([id]) => id)),
       foregroundToolCallIds: new Set(foregroundEntries.map(([, task]) => task.anchorToolCallId)),
       backgroundTaskIds: new Set(backgroundEntries.map(([id]) => id)),
+      backgroundActivationId: this.autoCompactionBackgroundActivationId,
       matchesTask,
       signal: controller.signal,
     }).then((result) => {
@@ -2293,6 +2294,7 @@ export class AgentSessionWrapper {
     foregroundExecutionIds: Set<string>;
     foregroundToolCallIds: Set<string>;
     backgroundTaskIds: Set<string>;
+    backgroundActivationId: string | null;
     matchesTask: (command: string, name: string) => boolean;
     signal: AbortSignal;
   }): Promise<{ compacted: true } | { compacted: false; reason: string }> {
@@ -2379,6 +2381,9 @@ export class AgentSessionWrapper {
         if (activationId === null) {
           activationId = result.activationId;
           revision = result.revision;
+          if (options.backgroundActivationId !== activationId) {
+            return { ok: false, reason: "background_activation_changed" };
+          }
         } else if (result.activationId !== activationId || result.revision !== revision) {
           return { ok: false, reason: "background_snapshot_incomplete" };
         }
