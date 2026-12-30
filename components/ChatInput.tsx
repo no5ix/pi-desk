@@ -1585,14 +1585,26 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
         return;
       }
 
-      const currentDraft = {
-        value: valueRef.current,
-        images: attachedImagesRef.current.map(imageToDraftImage),
-        files: attachedFilesRef.current,
-        ...(sendLaterAtRef.current !== null
-          ? { sendLaterAt: sendLaterAtRef.current }
-          : {}),
-      };
+      const pendingDraft = pendingSubmissionDraftRef.current;
+      const pendingInFlight = Boolean(pendingSubmissionInFlightRef.current && pendingDraft?.pendingSubmissionFingerprint);
+      // During promotion the visible composer is intentionally empty, but the pending
+      // submission snapshot is the draft that must move to the new session key.
+      const currentDraft = pendingInFlight && pendingDraft
+        ? pendingDraft
+        : {
+            value: valueRef.current,
+            images: attachedImagesRef.current.map(imageToDraftImage),
+            files: attachedFilesRef.current,
+            ...(sendLaterAtRef.current !== null
+              ? { sendLaterAt: sendLaterAtRef.current }
+              : {}),
+            ...(pendingDraft?.pendingSubmissionFingerprint && valueRef.current === pendingDraft.value
+              ? {
+                  pendingSubmissionFingerprint: pendingDraft.pendingSubmissionFingerprint,
+                  ...(pendingDraft.pendingSubmissionHasAttachments ? { pendingSubmissionHasAttachments: true } : {}),
+                }
+              : {}),
+          };
       const moved = rekeyStoredDraft(previousKey, nextKey, currentDraft) ?? { value: "", images: [] };
       const unchanged = moved.value === currentDraft.value
         && (moved.files?.length ?? 0) === currentDraft.files.length
@@ -1602,7 +1614,9 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
           && image.mimeType === currentDraft.images[index]?.mimeType
         ));
       draftKeyRef.current = nextKey;
-      if (unchanged) return;
+      // Promotion changes draft ownership, not the visible composition. Do not repaint the
+      // pending text while the send callback is still unresolved.
+      if (pendingInFlight || unchanged) return;
 
       const movedImages = draftImagesToAttachedImages(moved.images);
       valueRef.current = moved.value;
@@ -1989,14 +2003,32 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
     if (previousDraftKey === draftKey) return;
 
     if (previousDraftKey) {
-      setDraft(previousDraftKey, {
-        value: valueRef.current,
-        images: attachedImagesRef.current.map(imageToDraftImage),
-        files: attachedFilesRef.current,
-        ...(sendLaterAtRef.current !== null
-          ? { sendLaterAt: sendLaterAtRef.current }
-          : {}),
-      });
+      const pendingDraft = pendingSubmissionDraftRef.current;
+      const pendingInFlight = Boolean(pendingSubmissionInFlightRef.current && pendingDraft?.pendingSubmissionFingerprint);
+      const previousDraft = pendingInFlight && pendingDraft
+        ? pendingDraft
+        : {
+            value: valueRef.current,
+            images: attachedImagesRef.current.map(imageToDraftImage),
+            files: attachedFilesRef.current,
+            ...(sendLaterAtRef.current !== null
+              ? { sendLaterAt: sendLaterAtRef.current }
+              : {}),
+            ...(pendingDraft?.pendingSubmissionFingerprint && valueRef.current === pendingDraft.value
+              ? {
+                  pendingSubmissionFingerprint: pendingDraft.pendingSubmissionFingerprint,
+                  ...(pendingDraft.pendingSubmissionHasAttachments ? { pendingSubmissionHasAttachments: true } : {}),
+                }
+              : {}),
+          };
+      if (pendingInFlight && draftKey) rekeyStoredDraft(previousDraftKey, draftKey, previousDraft);
+      else setDraft(previousDraftKey, previousDraft);
+    }
+
+    // A promotion during an in-flight send changes ownership, not the visible composition.
+    if (pendingSubmissionInFlightRef.current && pendingSubmissionDraftRef.current?.pendingSubmissionFingerprint) {
+      draftKeyRef.current = draftKey;
+      return;
     }
 
     const draft = draftKey ? getDraft(draftKey) : null;

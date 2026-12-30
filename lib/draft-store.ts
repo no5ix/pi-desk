@@ -780,6 +780,15 @@ export function rekeyDraft(
  * Only text that genuinely differs (two composers, one project) is worth joining.
  */
 function mergeRekeyedDraft(next: ChatDraft, previous: ChatDraft): ChatDraft {
+  // A pending send is an outbox record, not ordinary editable draft text. Promotion/reload can
+  // encounter it alongside a stale destination copy; merging those values invalidates identity.
+  const pending = previous.pendingSubmissionFingerprint
+    ? previous
+    : next.pendingSubmissionFingerprint
+      ? next
+      : null;
+  if (pending) return cloneDraft(pending);
+
   const oneText =
     !next.value.trim() || !previous.value.trim() || next.value.trim() === previous.value.trim();
   const value = oneText

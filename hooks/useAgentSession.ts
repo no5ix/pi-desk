@@ -4043,7 +4043,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         optimisticPendingMessageRef.current = null;
       }
       if (!cancelledByStop) addNotice({ type: "error", message: errorMessage(e) });
-      restoreSubmission(message, images, composerDraftKey);
+      restoreSubmission(message, images, sendDraftKey);
       // Rejection only describes this submission. Another tab or an event we
       // missed may still have a real run active for the same session, so keep
       // its SSE connection until server state says the wrapper is idle.
