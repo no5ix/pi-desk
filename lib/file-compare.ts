@@ -15,8 +15,7 @@ import { isWriteProtectedPath } from "./file-write.ts";
 import { isPathWithinRoots, resolveRealRoots } from "./path-security.ts";
 import { looksBinary } from "./file-write.ts";
 
-/** The cap is per file. A bigger pair is a binary or a generated bundle, and a
- *  patch of it is not something a person reads. */
+/** The cap is per file. Oversized files are not sent to the browser for comparison. */
 export const MAX_COMPARE_BYTES = 2 * 1024 * 1024;
 
 export type CompareFailureCode = "DENIED" | "NOT_FOUND" | "TOO_LARGE" | "BINARY" | "DIFF_FAILED";
