@@ -2101,6 +2101,7 @@ export class AgentSessionWrapper {
     }
     if (this.autoCompactionTimer || !this.isAlive()) return;
     this.autoCompactionTimer = setInterval(() => {
+      if (!this.isAlive()) return;
       try {
         this.checkAutomaticIdleCompaction();
       } catch (error) {
