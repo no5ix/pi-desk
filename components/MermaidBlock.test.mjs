@@ -85,6 +85,13 @@ test("CodeBlock owns the pre background without a competing shorthand", () => {
   }
 });
 
+test("CodeBlock defers syntax highlighting when a Markdown preview fence is outside the viewport", () => {
+  const html = renderCode({ code: "const x = 1;", lang: "javascript", deferHighlight: true });
+  assert.doesNotMatch(html, /class="token/);
+  assert.match(html, /const x = 1;/);
+  assert.match(html, /class="markdown-code-block"/);
+});
+
 test("CodeBlock renders plain text without tokenization while streaming", () => {
   const html = renderCode({ code: "const x = 1;", lang: "javascript", isStreaming: true });
 
