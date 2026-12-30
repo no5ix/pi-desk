@@ -260,18 +260,18 @@ test("the card has two shapes: one row for one line, the prompt above the contro
   const cardHeight = cssRule(css, "\.chat-composer");
   assert.match(cardHeight, /box-shadow var\(--dur-base\) var\(--ease-native\),(?:\s|\/\*[\s\S]*?\*\/)*height var\(--dur-fold\) var\(--ease-fold\),/,
     "the card animates its height on the fold's own duration and easing: a whole band of card appearing in --dur-base is what read as a jump (a comment between the two declarations is the stylesheet's, not a missing transition)");
-  assert.ok(/const cardHeightRef = useRef\(0\);/.test(chatInput), "the card's height is kept in a ref");
-  const heightKeeper = /const cardHeightRef = useRef\(0\);[\s\S]*?\}, \[\]\);/.exec(chatInput);
-  assert.ok(heightKeeper && /new ResizeObserver/.test(heightKeeper[0]) && /observer\.observe\(card\)/.test(heightKeeper[0]),
-    "and a ResizeObserver on the card refreshes it on every box change, mid-animation frames included");
+  const cardObserver = /useEffect\(\(\) => \{[\s\S]*?new ResizeObserver\(\(\[entry\]\) => \{[\s\S]*?observer\.observe\(card\);[\s\S]*?\}, \[\]\);/.exec(chatInput);
+  assert.ok(cardObserver, "the card observer tracks the width needed for line-count invalidation");
+  assert.ok(cardObserver[0].includes("entry.contentRect.width"), "the observer uses its delivered width instead of reading layout again");
+  assert.ok(!/offsetHeight|offsetWidth/.test(cardObserver[0]), "height-only fold frames do not trigger redundant synchronous box reads");
   const shape = /useLayoutEffect\(\(\) => \{[\s\S]*?\}, \[stacked, expanded\]\);/.exec(chatInput);
   assert.ok(shape, "an effect keyed to the card's shape AND the corner's open: the tall editor is the same move, taken further");
   const shapeBody = shape[0];
-  assert.ok(shapeBody.includes("const from = cardHeightRef.current || card.offsetHeight;"),
-    "the previous card height comes from the observer-backed ref");
-  assert.ok(shapeBody.includes("cardHeightRef.current = to;"),
-    "the measured target is kept so a quick reverse starts from the last target");
-  assert.ok(shapeBody.includes("growComposerTextarea(ta, { animate: false });"),
+  assert.ok(shapeBody.includes("const from = card.getBoundingClientRect().height;"),
+    "the fold starts from the exact currently rendered height, including an in-flight transition");
+  assert.ok(shapeBody.includes("const interruptedHeight = card.getBoundingClientRect().height;")
+    && shapeBody.includes("card.style.height = `${interruptedHeight}px`;"),
+    "an interrupted transition pins its current visual height for the next layout effect");
     "the textarea is put at its final height before the card target is measured");
   assert.ok(shapeBody.includes('card.style.height = "auto";') && shapeBody.includes("const to = card.offsetHeight;"),
     "the card target is its natural content height, measured with its height released");
@@ -438,8 +438,10 @@ test("a send from the tall editor folds it in the batch that clears the box (no 
   const clear = /const clearInput = useCallback\(\(\) => \{[\s\S]*?\n  \}, \[[^\]]*\]\);/.exec(chatInput);
   assert.ok(clear, "the composer clears the accepted prompt in one callback");
   const body = clear[0];
-  assert.match(body, /if \(expanded\) \{\s*skipNextExpandedTextareaEffectRef\.current = true;\s*changeExpanded\(false\);\s*\}/, "the expansion state folds locally and suppresses the competing textarea effect");
-    "the tall editor folds in the batch that empties the box — not two ChatWindow commits later");
+  assert.match(body, /if \(stacked\) \{\s*submissionFoldRef\.current = true;\s*submissionFoldGenerationRef\.current \+= 1;\s*\}/,
+    "a stacked or expanded composer claims the coordinated submission fold");
+  assert.match(body, /if \(expanded\) \{\s*skipNextExpandedTextareaEffectRef\.current = true;\s*changeExpanded\(false\);\s*\}/,
+    "the expanded state folds locally and suppresses the competing textarea effect");
   assert.match(body, /setTextLines\(1\);/,
     "the line count moves in the same batch, so the card takes one fold, not two");
   const foldAt = body.indexOf("changeExpanded(false)");
