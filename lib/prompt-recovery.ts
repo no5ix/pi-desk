@@ -56,14 +56,16 @@ export function userMessageFingerprint(message: Partial<AgentMessage>): string {
       if (signature) parts.push(signature);
     }
   }
-  let hash = 14695981039346656037n;
+  let first = 0x811c9dc5;
+  let second = 0x9e3779b9;
   for (const part of parts) {
     for (let index = 0; index < part.length; index++) {
-      hash ^= BigInt(part.charCodeAt(index));
-      hash = BigInt.asUintN(64, hash * 1099511628211n);
+      const code = part.charCodeAt(index);
+      first = Math.imul(first ^ code, 0x01000193);
+      second = Math.imul(second ^ code, 0x85ebca6b);
     }
-    hash ^= 0xffn;
-    hash = BigInt.asUintN(64, hash * 1099511628211n);
+    first = Math.imul(first ^ 0xff, 0x01000193);
+    second = Math.imul(second ^ 0xff, 0x85ebca6b);
   }
-  return hash.toString(16).padStart(16, "0");
+  return `${(first >>> 0).toString(16).padStart(8, "0")}${(second >>> 0).toString(16).padStart(8, "0")}`;
 }
