@@ -110,8 +110,6 @@ interface SharedDirectoryHandler {
   filePath: string;
   /** The watcher says this file may have moved: the stream compares signatures and sends. */
   fire: () => void;
-  /** The watcher died (the directory moved away, the backend failed): the stream ends and reconnects. */
-  fail: () => void;
 }
 interface SharedDirectoryWatch {
   watcher: fs.FSWatcher;
@@ -148,8 +146,9 @@ function acquireDirectoryWatch(dir: string, key: string, handler: SharedDirector
         // Already closed.
       }
       registry.delete(dir);
-      for (const entryHandler of created.handlers.values()) entryHandler.fail();
-      created.handlers.clear();
+      // A stream's periodic signature reconciliation is its fallback when the
+      // native directory watcher disappears. Do not send a disconnect frame: the
+      // SSE connection is still healthy and the editor remains watched.
     });
     created.watcher = watcher;
     registry.set(dir, created);
@@ -231,22 +230,11 @@ export function createFileWatchStream(
       const writer = createSseWriter(controller, { label: "file-watch", onClose: () => release() });
       queuedBytes = writer.queuedBytes;
       let connectedSent = false;
-      const deferredFrames: FileWatchFrame[] = [];
       const send = (frame: FileWatchFrame) => {
-        // Consumers must establish the server's baseline before receiving any
-        // change/error frame. Native callbacks can run while later entries are
-        // still being registered, so hold those frames until connected is sent.
-        if (!connectedSent && frame.type !== "connected") {
-          deferredFrames.push(frame);
-          return;
-        }
         // Not droppable: the frame is the only notice that the file moved; a lost
         // one leaves a viewer showing a stale buffer until the next change.
         writer.sendJson(frame);
-        if (frame.type === "connected") {
-          connectedSent = true;
-          for (const deferred of deferredFrames.splice(0)) writer.sendJson(deferred);
-        }
+        if (frame.type === "connected") connectedSent = true;
       };
 
       /**
@@ -311,20 +299,11 @@ export function createFileWatchStream(
           releases.push(acquireDirectoryWatch(watchedDirectory, `${streamId}\u0000${key}`, {
             filePath: entry.filePath,
             fire,
-            fail: () => {
-              // The periodic reconciliation below remains active even if the native
-              // watcher fails, so ending the whole stream is unnecessary.
-              try {
-                send({ type: "error", message: `Filesystem watcher failed for ${path.basename(entry.filePath)}; periodic reconciliation remains active.` });
-              } catch {
-                // The stream is already closing.
-              }
-            },
           }));
-        } catch (error) {
-          // A native watcher can fail for a path that remains readable. Keep it in
-          // the reconciliation set rather than leaving the editor permanently stale.
-          send({ type: "error", message: `Failed to watch ${path.basename(entry.filePath)}: ${String(error)}` });
+        } catch {
+          // A native watcher can fail for a path that remains readable. The periodic
+          // signature reconciliation below still detects changes without marking the
+          // healthy SSE connection as disconnected.
         }
 
         last = signatureOf(entry.filePath);
