@@ -446,7 +446,7 @@ test("a send from the tall editor folds it in the batch that clears the box (no 
   const wordsGoneAt = body.indexOf('setValue("")');
   assert.ok(foldAt >= 0 && wordsGoneAt >= 0 && foldAt < wordsGoneAt,
     "the fold is asked before the words go — one batch, one commit, the animation starts with the send");
-  assert.match(body, /expanded, textLines, compact, changeExpanded/, "the callback dependencies carry the local shape it folds");
+  assert.match(body, /expanded, stacked, changeExpanded/, "the callback dependencies carry the local shape it folds");
 });
 
 test("an expanded send transitions directly to the empty one-line composer", () => {
@@ -477,7 +477,7 @@ test("an expanded send transitions directly to the empty one-line composer", () 
 
 test("submission uses one outer-card fold without a competing textarea resize", () => {
   const start = chatInput.indexOf("const clearInput = useCallback");
-  const end = chatInput.indexOf("  }, [clearAttachedFiles, clearImages, draftKey, expanded, textLines", start);
+  const end = chatInput.indexOf("  }, [clearAttachedFiles, clearImages, draftKey, expanded, stacked", start);
   assert.ok(start >= 0 && end > start, "the shared clear operation is present");
   const clear = chatInput.slice(start, end);
   assert.ok(clear.includes("submissionFoldRef.current = true;"), "a tall or stacked submission marks one coordinated fold");
