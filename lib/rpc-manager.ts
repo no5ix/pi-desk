@@ -2648,7 +2648,7 @@ export class AgentSessionWrapper {
             activationId,
             revision,
             pagesRead: page + 1,
-            reason: "repeated_cursor",
+            cursorError: "repeated_cursor",
           });
           return;
         }
