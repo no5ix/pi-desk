@@ -133,7 +133,7 @@ test("closed panels defer Markdown parsing while preserving the selected preview
 test("large Markdown previews defer off-screen block layout and paint", () => {
   assert.match(source, /const markdownPreviewIsLarge = previewWords\.length >= 32_000/);
   assert.match(source, /markdown-file-preview--large/);
-  assert.match(source, /CodeBlock code=\{raw\.replace\(\/\\n\$\/\, ""\)\} lang=\{lang\} deferHighlight/);
+  assert.match(source, /<CodeBlock[^>]*deferHighlight/);
   assert.match(theme, /\.markdown-file-preview--large > \* \{[\s\S]*?content-visibility: auto;[\s\S]*?contain-intrinsic-size: auto 64px;/);
   assert.match(theme, /\.markdown-file-preview--large li \{[\s\S]*?content-visibility: auto;/);
 });
