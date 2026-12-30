@@ -2112,9 +2112,13 @@ export class AgentSessionWrapper {
     const patterns = config.projects[project.id]?.taskPatterns ?? [];
     const matchesTask = (command: string, name: string): boolean =>
       command.length > 0 && patterns.some((pattern) => matchesTaskPattern(pattern.value, command, name));
-    const foregroundEntries = [...this.autoCompactionForegroundStarts.entries()].filter(([id, task]) =>
+    const matchingForegroundEntries = [...this.autoCompactionForegroundStarts.entries()].filter(([id, task]) =>
       !this.autoCompactionCompactedForegroundIds.has(id) && matchesTask(task.command, task.name),
     );
+    // Never authorize compaction with a synthetic nested ID that cannot be located in
+    // the persisted assistant transcript.
+    const foregroundEntries = matchingForegroundEntries.filter(([, task]) => Boolean(task.anchorToolCallId));
+    const unanchoredForegroundTaskCount = matchingForegroundEntries.length - foregroundEntries.length;
     const backgroundEntries = [...this.autoCompactionBackgroundTasks.entries()].filter(([id, task]) =>
       !this.autoCompactionCompactedBackgroundIds.has(id) && matchesTask(task.command, task.name),
     );
@@ -2126,6 +2130,7 @@ export class AgentSessionWrapper {
       contextThreshold: config.contextThreshold,
       hasTaskPatterns: patterns.length > 0,
       matchingForegroundTasks: foregroundEntries.length,
+      unanchoredForegroundTasks: unanchoredForegroundTaskCount,
       matchingBackgroundTasks: backgroundEntries.length,
       isStreaming: this.inner.isStreaming,
       hasStreamingMessage: Boolean(this.inner.agent.state?.streamingMessage),
@@ -2135,6 +2140,7 @@ export class AgentSessionWrapper {
       contextThreshold: config.contextThreshold,
       projectId: project.id,
       matchingForegroundTaskCount: foregroundEntries.length,
+      unanchoredForegroundTaskCount,
       matchingBackgroundTaskCount: backgroundEntries.length,
       foregroundTaskIds: foregroundEntries.map(([id]) => id),
       backgroundTaskIds: backgroundEntries.map(([id]) => id),
