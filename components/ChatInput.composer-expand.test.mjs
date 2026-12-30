@@ -294,14 +294,18 @@ test("the card has two shapes: one row for one line, the prompt above the contro
     && shapeBody.includes('card.addEventListener("transitioncancel", settle);'),
     "both completed and interrupted transitions release their listeners");
   assert.ok(shapeBody.includes('const completed = event.type === "transitionend";')
-    && shapeBody.includes("if (submissionFold && completed)"),
-    "only a genuinely completed fold may start the prompt entrance");
+    && shapeBody.includes("finishSubmissionFold();"),
+    "the fold waiter is released only when the height transition settles or is interrupted");
   assert.ok(shapeBody.includes('event.target !== card || event.propertyName !== "height"'),
     "only the card height transition settles the fold");
   assert.ok(shapeBody.includes('card.removeEventListener("transitioncancel", settle);'),
     "the transition cancellation listener is always detached");
-  assert.ok(shapeBody.includes('editor.classList.add("is-prompt-entering")'),
-    "the prompt row fades up only after the submission fold completes");
+  const submitStart = chatInput.indexOf("const submitResolvedMessage = useCallback");
+  const submitEnd = chatInput.indexOf("  }, [draftKey, clearInput, sessionMentionTargetsRef, waitForSubmissionFold]);", submitStart);
+  const submitBody = chatInput.slice(submitStart, submitEnd);
+  assert.ok(submitBody.indexOf("await waitForSubmissionFold();") < submitBody.indexOf("submissionResult = submit(")
+    && submitBody.indexOf("submissionResult = submit(") < submitBody.indexOf('editor.classList.add("is-prompt-entering")'),
+    "the prompt is sent only after the fold, and its fade-up starts after the send callback is invoked");
   assert.ok(chatInput.includes("const captureShapeStartHeight = useCallback(() => {")
     && chatInput.includes("if (next !== expanded) captureShapeStartHeight();")
     && chatInput.includes("if (nextStacked !== shape.stacked) captureShapeStartHeight();"),
@@ -482,12 +486,14 @@ test("an expanded send transitions directly to the empty one-line composer", () 
   assert.ok(submit, "the shared submission path is present");
   const body = submit[1];
   const resolve = body.indexOf("await resolveSessionReferences(msg, targets)");
-  const clearBeforeSubmit = body.indexOf("if (clearBeforeSubmit && unchanged()) clearInput();");
-  const send = body.indexOf("startTransition(() =>", clearBeforeSubmit);
+  const clearBeforeSubmit = body.indexOf("if (clearBeforeSubmit && unchanged()) {");
+  const waitForFold = body.indexOf("await waitForSubmissionFold();", clearBeforeSubmit);
+  const send = body.indexOf("startTransition(() =>", waitForFold);
   assert.ok(resolve >= 0 && clearBeforeSubmit > resolve,
     "the original draft remains intact until reference resolution succeeds");
-  assert.ok(send > clearBeforeSubmit && !body.includes("waitForComposerFoldPaint"),
-    "the prompt is submitted immediately after local clearing, without waiting for the animation");
+  assert.ok(waitForFold > clearBeforeSubmit && send > waitForFold,
+    "the composer clears and completes its fold before submission starts");
+  assert.ok(body.includes("waitForSubmissionFold"), "submission coordinates with the real card transition rather than a guessed delay");
   assert.doesNotMatch(body.slice(0, resolve), /changeExpanded\(false\)|setTextLines\(1\)/,
     "submission must not fold the still-populated draft in a separate visual step");
 });
@@ -501,10 +507,10 @@ test("submission uses one outer-card fold without a competing textarea resize", 
   assert.ok(clear.includes("submissionFoldRef.current = true;"), "a tall or stacked submission marks one coordinated fold");
   assert.ok(!clear.includes("growComposerTextarea(textareaRef.current)"), "clearInput does not measure the old textarea contents before the empty value commits");
   assert.ok(chatInput.includes("if (skipNextExpandedTextareaEffectRef.current)"), "the passive expanded-state resize is skipped for submission");
-  assert.ok(!chatInput.includes("waitForComposerFoldPaint"), "submission never blocks on a composer animation frame");
+  assert.ok(chatInput.includes("await waitForSubmissionFold();"), "submission waits for the actual collapse transition, not a fixed timer or animation-frame guess");
 
   const layoutStart = chatInput.indexOf("const submissionFold = submissionFoldRef.current;");
-  const layoutEnd = chatInput.indexOf("  }, [stacked, expanded]);", layoutStart);
+  const layoutEnd = chatInput.indexOf("  }, [stacked, expanded, finishSubmissionFold]);", layoutStart);
   assert.ok(layoutStart >= 0 && layoutEnd > layoutStart, "the card layout effect coordinates the submission fold");
   const layout = chatInput.slice(layoutStart, layoutEnd);
   assert.ok(layout.indexOf('card.classList.add("is-measuring")') < layout.indexOf("growComposerTextarea(ta, { animate: false })"), "the textarea is set to its final height with child transitions disabled");
