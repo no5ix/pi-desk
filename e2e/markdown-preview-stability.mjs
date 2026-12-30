@@ -180,6 +180,25 @@ if (geometry) {
   assert.ok(geometry.toc.w >= 200, `the outline has a column's width (${geometry.toc.w})`);
 }
 
+// Closing the panel must suspend the preview subtree without unmounting the
+// FileViewer. Reopening must restore Preview mode rather than falling back to
+// Source or Edit, and the real Markdown document must become available again.
+await page.locator("#toggle-file-panel").click();
+await page.waitForSelector('[data-preview-deferred="true"]');
+assert.equal(
+  await page.locator(".markdown-file-preview").count(),
+  0,
+  "a closed panel does not retain the expensive Markdown preview subtree",
+);
+
+await page.locator("#toggle-file-panel").click();
+await page.waitForSelector(".markdown-file-preview img");
+assert.equal(
+  await page.locator(".markdown-file-preview h2").count(),
+  1,
+  "reopening restores the selected Preview mode and its Markdown content",
+);
+
 // The renderers are module-level and the scope is memoised, which is what keeps
 // the types stable; a map rebuilt in the render is the regression.
 const viewer = await readFile("components/FileViewer.tsx", "utf8");
