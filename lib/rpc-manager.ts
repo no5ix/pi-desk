@@ -728,6 +728,7 @@ export class AgentSessionWrapper {
   private autoCompactionInProgress = false;
   private autoCompactionAbortController: AbortController | null = null;
   private autoCompactionForegroundStarts = new Map<string, { command: string; name: string; anchorToolCallId: string }>();
+  private autoCompactionNestedAnchors = new Map<string, string>();
   private autoCompactionBackgroundTasks = new Map<string, { command: string; name: string; startTime: number }>();
   private readonly autoCompactionCompactedForegroundIds = new Set<string>();
   private readonly autoCompactionCompactedBackgroundIds = new Set<string>();
@@ -1962,8 +1963,13 @@ export class AgentSessionWrapper {
     if (isNestedToolExecutionEvent(event)) {
       const parentToolCallId = typeof event.parentToolCallId === "string" ? event.parentToolCallId : "";
       const parentTask = this.autoCompactionForegroundStarts.get(parentToolCallId);
-      const anchorToolCallId = parentTask?.anchorToolCallId ?? parentToolCallId;
+      const anchorToolCallId = this.autoCompactionNestedAnchors.get(parentToolCallId)
+        ?? parentTask?.anchorToolCallId
+        ?? parentToolCallId;
       if (event.type === "tool_execution_start") {
+        // Keep the transcript anchor for every nested execution, including non-shell
+        // intermediates, so a deeper shell descendant never anchors to a synthetic ID.
+        this.autoCompactionNestedAnchors.set(toolCallId, anchorToolCallId);
         const args = event.args as { command?: unknown } | undefined;
         const nestedToolName = typeof event.toolName === "string" ? event.toolName : "";
         if (SHELL_TOOL_NAMES.has(nestedToolName) && typeof args?.command === "string" && args.command.trim()) {
@@ -1983,12 +1989,16 @@ export class AgentSessionWrapper {
         const nestedPrefix = `${toolCallId}/`;
         this.autoCompactionForegroundStarts.delete(toolCallId);
         this.autoCompactionCompactedForegroundIds.delete(toolCallId);
+        this.autoCompactionNestedAnchors.delete(toolCallId);
         // A parent execution ending also closes any child executions it spawned.
         for (const id of this.autoCompactionForegroundStarts.keys()) {
           if (!id.startsWith(nestedPrefix)) continue;
           this.longRunningCollector().recordForegroundEnd(id, Date.now(), foregroundExitCode(event));
           this.autoCompactionForegroundStarts.delete(id);
           this.autoCompactionCompactedForegroundIds.delete(id);
+        }
+        for (const id of this.autoCompactionNestedAnchors.keys()) {
+          if (id.startsWith(nestedPrefix)) this.autoCompactionNestedAnchors.delete(id);
         }
         this.syncAutomaticIdleCompactionMonitor();
       }
@@ -2019,6 +2029,9 @@ export class AgentSessionWrapper {
           this.autoCompactionForegroundStarts.delete(id);
           this.autoCompactionCompactedForegroundIds.delete(id);
         }
+      }
+      for (const id of this.autoCompactionNestedAnchors.keys()) {
+        if (id.startsWith(nestedPrefix)) this.autoCompactionNestedAnchors.delete(id);
       }
       this.syncAutomaticIdleCompactionMonitor();
     }
@@ -4528,6 +4541,7 @@ export class AgentSessionWrapper {
       this.autoCompactionTimer = null;
     }
     this.autoCompactionForegroundStarts.clear();
+    this.autoCompactionNestedAnchors.clear();
     this.autoCompactionBackgroundTasks.clear();
     this.autoCompactionCompactedForegroundIds.clear();
     this.autoCompactionCompactedBackgroundIds.clear();
