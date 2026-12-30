@@ -101,21 +101,21 @@ let themesConfigured = false;
  */
 function loadMonacoForDiff(languages: readonly string[]): Promise<MonacoModule> {
   const unique = [...new Set(languages.filter(Boolean))];
+  // Tokenizers affect syntax colouring, never whether the diff editor can open.
+  const registerTokenizers = () => {
+    void Promise.all(unique.map(loadLanguageTokenizer)).catch(() => {
+      // A failed tokenizer leaves Monaco fallback tokenization in place.
+    });
+  };
   if (monacoPromise) {
-    return monacoPromise.then((monaco) => Promise.all(unique.map(loadLanguageTokenizer)).then(() => monaco));
+    registerTokenizers();
+    return monacoPromise;
   }
   const request: Promise<MonacoModule> = (async () => {
     ensureMonacoWorkerEnvironment();
-    // The same single entry the Edit panel loads (`lib/editor/monaco-entry.ts`), and
-    // for the same reason: this file used to carry its own copy of the loader, and the
-    // pair was the page's second route into Monaco — two chunk groups, two
-    // instantiation registries, and the editor built with the one the contributions
-    // never registered into. `edcore.main` carries the diff editor's own contribution
-    // with the rest, and the pair of tokenizers starts beside the entry.
-    const entry = import("@/lib/editor/monaco-entry");
-    const tokenizers = Promise.all(unique.map(loadLanguageTokenizer));
-    const monaco: MonacoModule = await entry;
-    await tokenizers;
+    // Start tokenizer chunks beside the core entry, but do not await them.
+    registerTokenizers();
+    const monaco: MonacoModule = await import("@/lib/editor/monaco-entry");
     if (!themesConfigured) {
       themesConfigured = true;
       installCancellationGate();
@@ -142,13 +142,20 @@ function loadMonacoForDiff(languages: readonly string[]): Promise<MonacoModule> 
     }
     return monaco;
   })();
-  // A failed load is not the page's permanent answer: the next ask tries again,
-  // the same rule the Edit panel's loader signs up to.
+  // A failed core load is not the page permanent answer: the next ask retries.
   request.catch(() => {
     if (monacoPromise === request) monacoPromise = null;
   });
   monacoPromise = request;
   return request;
+}
+
+/** Warm Monaco when the diff request begins, in parallel with fetching file data. */
+export function preloadMonacoDiffForPaths(paths: readonly string[]): void {
+  const languages = paths.map((filePath) => languageForPath(filePath));
+  void loadMonacoForDiff(languages).catch(() => {
+    // The mounted widget retries and surfaces initialization failures.
+  });
 }
 
 /**
