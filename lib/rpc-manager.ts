@@ -1998,10 +1998,10 @@ export class AgentSessionWrapper {
       this.activeToolEvents.set(toolCallId, event);
       if (event.type === "tool_execution_start") {
         const args = event.args as { command?: unknown } | undefined;
-        if (typeof args?.command === "string" && args.command.trim()) {
-          const toolName = typeof event.toolName === "string" ? event.toolName : "";
+        const toolName = typeof event.toolName === "string" ? event.toolName : "";
+        if (SHELL_TOOL_NAMES.has(toolName) && typeof args?.command === "string" && args.command.trim()) {
           this.autoCompactionForegroundStarts.set(toolCallId, { command: args.command, name: toolName, anchorToolCallId: toolCallId });
-          if (SHELL_TOOL_NAMES.has(toolName)) this.longRunningCollector().recordForegroundStart(toolCallId, args.command, toolName, Date.now());
+          this.longRunningCollector().recordForegroundStart(toolCallId, args.command, toolName, Date.now());
           this.syncAutomaticIdleCompactionMonitor();
         }
       }
@@ -2365,6 +2365,8 @@ export class AgentSessionWrapper {
     if (!summary.summary.trim()) return abandoned("empty_summary");
     const finalTaskCheck = await taskStillRunning();
     if (!finalTaskCheck.ok) return abandoned(finalTaskCheck.reason);
+    signal.throwIfAborted();
+    if (!this.isAlive()) return abandoned("session_destroyed");
 
     const entryId = session.sessionManager.appendCompaction(
       summary.summary,
