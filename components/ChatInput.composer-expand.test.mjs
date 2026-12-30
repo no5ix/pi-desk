@@ -604,7 +604,9 @@ test("a reload reconciles an already-accepted prompt instead of restoring it as 
     "the pending identity is part of the durable draft shape");
   assert.match(draftStore, /pendingSubmissionHasAttachments\?: boolean;/,
     "attachment-bearing pending sends wait for their IndexedDB bytes to be restored before rewriting the draft");
-  assert.match(chatInput, /const draftAttachmentRestoreGenerationRef = useRef\(0\);/,\n    "the IndexedDB restore generation guard is declared before effects and callbacks use it");\n  assert.match(chatInput, /pendingSubmissionAttachmentsReadyRef\.current = ![^;]*pendingSubmissionHasAttachments/,
+  assert.match(chatInput, /const draftAttachmentRestoreGenerationRef = useRef\(0\);/,
+    "the IndexedDB restore generation guard is declared before effects and callbacks use it");
+  assert.match(chatInput, /pendingSubmissionAttachmentsReadyRef\.current = ![^;]*pendingSubmissionHasAttachments/,
     "the composer initializes attachment readiness from the persisted pending-send record before the normal draft effect runs");
   assert.match(chatInput, /if \(pendingDraft\?\.pendingSubmissionHasAttachments && !pendingSubmissionAttachmentsReadyRef\.current\) return;/,
     "draft persistence waits until the original attachment set has been rehydrated");
