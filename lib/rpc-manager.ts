@@ -2056,7 +2056,9 @@ export class AgentSessionWrapper {
   ): void {
     if (!this.isAlive()) return;
     // Emit only transitions, not one identical diagnostic every 1.5 seconds.
-    const key = `${stage}:${reason}`;
+    const foregroundIds = Array.isArray(details.foregroundTaskIds) ? details.foregroundTaskIds.join(",") : "";
+    const backgroundIds = Array.isArray(details.backgroundTaskIds) ? details.backgroundTaskIds.join(",") : "";
+    const key = `${stage}:${reason}:${foregroundIds}:${backgroundIds}`;
     if (key === this.lastAutoCompactionDiagnosticKey) return;
     this.lastAutoCompactionDiagnosticKey = key;
     this.emit({
@@ -2100,6 +2102,7 @@ export class AgentSessionWrapper {
       matchingForegroundTasks: foregroundEntries.length,
       matchingBackgroundTasks: backgroundEntries.length,
       isStreaming: this.inner.isStreaming,
+      hasStreamingMessage: Boolean(this.inner.agent.state?.streamingMessage),
     });
     const diagnosticDetails = {
       contextPercent,
@@ -2107,6 +2110,8 @@ export class AgentSessionWrapper {
       projectId: project.id,
       matchingForegroundTaskCount: foregroundEntries.length,
       matchingBackgroundTaskCount: backgroundEntries.length,
+      foregroundTaskIds: foregroundEntries.map(([id]) => id),
+      backgroundTaskIds: backgroundEntries.map(([id]) => id),
     };
     this.reportAutoCompactionDiagnostic("eligibility", decision.reason, diagnosticDetails);
     if (!decision.eligible) return;
@@ -2222,6 +2227,7 @@ export class AgentSessionWrapper {
         const verdict = validateAutoCompactionContinuation({
           alive: this.isAlive(),
           isStreaming: this.inner.isStreaming,
+          hasStreamingMessage: Boolean(session.agent.state?.streamingMessage),
           selectedForegroundTaskIds: [...options.foregroundExecutionIds],
           activeForegroundTaskIds,
           selectedBackgroundTaskIds: [],
@@ -2276,6 +2282,7 @@ export class AgentSessionWrapper {
       const verdict = validateAutoCompactionContinuation({
         alive: this.isAlive(),
         isStreaming: this.inner.isStreaming,
+        hasStreamingMessage: Boolean(session.agent.state?.streamingMessage),
         selectedForegroundTaskIds: [],
         activeForegroundTaskIds: new Set(),
         selectedBackgroundTaskIds: [...options.backgroundTaskIds],
