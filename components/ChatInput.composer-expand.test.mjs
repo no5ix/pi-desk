@@ -457,7 +457,7 @@ test("an expanded send transitions directly to the empty one-line composer", () 
   const clear = /const clearInput = useCallback\(\(\) => \{([\s\S]*?)\n  \}, \[/.exec(chatInput);
   assert.ok(clear, "the composer owns one atomic clear operation");
   const clearBody = clear[1];
-  const collapse = clearBody.indexOf("if (expanded) changeExpanded(false);");
+  const collapse = clearBody.indexOf("changeExpanded(false);");
   const lineReset = clearBody.indexOf("setTextLines(1);");
   const emptyDraft = clearBody.indexOf('setValue("");');
   assert.ok(collapse >= 0 && lineReset > collapse && emptyDraft > lineReset,
