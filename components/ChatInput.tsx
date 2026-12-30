@@ -1167,10 +1167,6 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
   // layout never feeds back on it, and a resize (a window drag, a keyboard, a panel)
   // re-wraps the same text, so the box is observed too.
   const [textLines, setTextLines] = useState(1);
-  // A send from the tall editor folds the whole card in one shape change. While the
-  // submission is resolving references, keep the line-count observer from immediately
-  // rebuilding the stacked shape around the still-preserved draft.
-  const submissionFoldRef = useRef(false);
   const stacked = !compact && (expanded || textLines > 1);
   // The device's threshold: a finger's card (a phone, a tablet, a phone in landscape) is
   // narrow, so the corner waits for the line past two there and for the line past one
@@ -1296,10 +1292,6 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
   // text's own box in the one-row shape, recorded, and re-used only where that box is wider than
   // the row ever gives (see `textRowWidthRef`).
   const measureTextLines = useCallback(() => {
-    if (submissionFoldRef.current) {
-      setTextLines((current) => current === 1 ? current : 1);
-      return;
-    }
     const ta = textareaRef.current;
     if (!ta) {
       setTextLines(1);
@@ -1787,7 +1779,6 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
     // words keep the editor the reader wrote them in. The line count moves in the same batch:
     // the card leaves the expanded shape and the stacked shape at once, one fold, not a fold
     // into the stacked card followed by a second fold.
-    submissionFoldRef.current = false;
     if (expanded) changeExpanded(false);
     setTextLines(1);
     valueRef.current = "";
@@ -2021,7 +2012,6 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
   useEffect(() => () => {
     submissionGenerationRef.current += 1;
     submissionPendingRef.current = false;
-    submissionFoldRef.current = false;
   }, [draftKey]);
 
   // Reference expansion can await network IO. One shared gate covers Send and
@@ -2040,30 +2030,24 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
     const files = attachedFilesRef.current;
     const targets = new Map(sessionMentionTargetsRef.current);
     try {
-      // Fold the tall editor as soon as an accepted Send/queue submission starts.
-      // Reference expansion below can wait on network IO; it must not hold the
-      // composer in its expanded layout. Keep the draft and attachments intact
-      // until resolution and the submission callback have accepted the prompt.
-      const foldBeforeSubmit = clearBeforeSubmit && expanded;
-      if (foldBeforeSubmit) {
-        submissionFoldRef.current = true;
-        setTextLines(1);
-        changeExpanded(false);
-        // resolveSessionReferences() is async even when there are no references. Its
-        // continuation can immediately call onSend(), which updates ChatWindow and may
-        // synchronously render the entire transcript. Yield through a real paint before
-        // allowing that work to begin, otherwise the local state change is invisible until
-        // the expensive parent render finishes.
-        await waitForComposerFoldPaint();
-      }
+      // Resolve references while the original draft remains intact. Once resolution
+      // succeeds, clearInput() resets the text, line count, and expanded state together:
+      // the composer moves directly from its tall shape to the empty one-line shape.
       const resolved = await resolveSessionReferences(msg, targets);
       if (generation !== submissionGenerationRef.current
         || draftKeyRef.current !== draftKey
         || clearVersion !== attachmentClearVersionRef.current) return false;
       const unchanged = () => valueRef.current === text && attachedImagesRef.current === images
         && attachedFilesRef.current === files;
-      // Queue handlers can synchronously restore a rejected submission.
-      if (clearBeforeSubmit && unchanged()) clearInput();
+      // Queue handlers can synchronously restore a rejected submission. For a normal
+      // send, clear the draft only after reference resolution succeeds, but before the
+      // transcript callback can trigger an expensive conversation render. The empty
+      // one-line composer and its collapse therefore enter React as one state change.
+      const shouldPaintClearedComposer = clearBeforeSubmit && unchanged() && expanded;
+      if (clearBeforeSubmit && unchanged()) {
+        clearInput();
+        if (shouldPaintClearedComposer) await waitForComposerFoldPaint();
+      }
       // Send Later is a durable async operation. Keep its draft visible and locked until the
       // scheduler confirms success; clearing before this promise settles made the chat look
       // like a fresh session while the session/task requests were still in flight.
@@ -2081,15 +2065,9 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
     } finally {
       if (generation === submissionGenerationRef.current) {
         submissionPendingRef.current = false;
-        if (submissionFoldRef.current) {
-          // Resolution failed or the submission was abandoned: the draft is still here,
-          // so restore its real line count after releasing the temporary single-row fold.
-          submissionFoldRef.current = false;
-          measureTextLines();
-        }
       }
     }
-  }, [draftKey, clearInput, expanded, measureTextLines, changeExpanded, sessionMentionTargetsRef]);
+  }, [draftKey, clearInput, expanded, sessionMentionTargetsRef]);
 
   // An empty dock card's Send is a `Continue` prompt: with nothing in the box the arrow picks
   // the conversation's last reply back up, so the reader never hunts for a filler message to type.
