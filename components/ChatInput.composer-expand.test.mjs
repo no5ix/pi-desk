@@ -510,3 +510,13 @@ test("submission uses one outer-card fold without a competing textarea resize", 
   assert.ok(layout.indexOf('card.classList.add("is-measuring")') < layout.indexOf("growComposerTextarea(ta, { animate: false })"), "the textarea is set to its final height with child transitions disabled");
   assert.ok(layout.includes('card.addEventListener("transitioncancel", settle)'), "an interrupted fold also releases its transaction state");
 });
+
+
+test("composer folds do not run a second damped spacer animation", () => {
+  const direct = chatWindow.indexOf('composer.querySelector(".chat-composer[data-folding]")');
+  const adopt = chatWindow.indexOf("follow.adopt(plan.target);", direct);
+  const paintSpacer = chatWindow.indexOf("spacer.style.height = `${plan.target}px`;", direct);
+  const damped = chatWindow.indexOf("if (follow.measure(plan.target)) paint();", direct);
+  assert.ok(direct >= 0 && adopt > direct && paintSpacer > adopt && damped > paintSpacer,
+    "while the card owns a height transition, the transcript spacer mirrors that measured height instead of starting a second damped animation");
+});
