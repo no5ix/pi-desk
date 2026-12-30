@@ -91,3 +91,9 @@ test("Monaco core readiness is independent of tokenizer readiness", () => {
   assert.doesNotMatch(loader, /await tokenizers|await Promise\.all\(unique\.map\(loadLanguageTokenizer\)\)/);
   assert.match(source, /export function preloadMonacoDiffForPaths\(paths: readonly string\[\]\)/);
 });
+
+test("both editor surfaces use Monaco's direct shared entry, without a local HMR barrel", async () => {
+  const codeEditor = await read("./CodeEditor.tsx");
+  assert.match(codeEditor, /import\("@\/lib\/editor\/monaco-entry"\)/);
+  assert.match(source, /import\("@\/lib\/editor\/monaco-entry"\)/);
+});
