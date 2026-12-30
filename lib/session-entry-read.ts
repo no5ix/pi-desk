@@ -49,11 +49,23 @@ export async function readSessionEntryContentById(
     { timeoutMs: 30_000 },
   ).catch(() => null);
   // A live wrapper can be behind a second process that appended to the JSONL. A missing
-  // in-memory entry is not authoritative in that case: use the same disk fallback as the
-  // ordinary entry reader rather than turning a valid deferred-content request into a 404.
+  // in-memory entry is not authoritative in that case: fall back to the file. Do not call
+  // readSessionEntryById here: it repeats the same live-entry RPC and then asks session.exists,
+  // turning one deferred-image read into as many as three runtime round trips.
   if (fromRuntime?.found) return fromRuntime;
 
-  const read = await readSessionEntryById(sessionId, entryId);
-  if (!read) return null;
-  return projectSessionEntryContent(read.entry, blockIndex, projection);
+  let filePath = await resolveSessionPath(sessionId);
+  if (!filePath) {
+    // A not-yet-flushed live session may not be discoverable from the session-directory scan.
+    // Ask for its path only after the runtime's entry projection has already missed.
+    const held = await requestRuntime<{ sessionFile: string | null }>(
+      "session.exists",
+      { sessionId },
+      { timeoutMs: 3_000 },
+    ).catch(() => null);
+    filePath = held?.sessionFile ?? null;
+  }
+  if (!filePath) return null;
+  const entry = await readSessionEntry(filePath, entryId);
+  return projectSessionEntryContent(entry, blockIndex, projection);
 }
