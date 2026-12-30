@@ -260,7 +260,7 @@ test("the card has two shapes: one row for one line, the prompt above the contro
   const cardHeight = cssRule(css, "\.chat-composer");
   assert.match(cardHeight, /box-shadow var\(--dur-base\) var\(--ease-native\),(?:\s|\/\*[\s\S]*?\*\/)*height var\(--dur-fold\) var\(--ease-fold\),/,
     "the card animates its height on the fold's own duration and easing: a whole band of card appearing in --dur-base is what read as a jump (a comment between the two declarations is the stylesheet's, not a missing transition)");
-  const cardObserver = /useEffect\(\(\) => \{\s*const card = composerRef\.current;[\s\S]*?new ResizeObserver\(\(\[entry\]\) => \{[\s\S]*?observer\.observe\(card\);[\s\S]*?return \(\) => observer\.disconnect\(\);[\s\S]*?\}, \[\]\);/.exec(chatInput);
+  const cardObserver = /useEffect\(\(\) => \{\s*const card = composerRef\.current;[\s\S]*?new ResizeObserver\(\(\[entry\]\) => \{[\s\S]*?observer\.observe\(card, \{ box: "border-box" \}\);[\s\S]*?return \(\) => observer\.disconnect\(\);[\s\S]*?\}, \[\]\);/.exec(chatInput);
   assert.ok(cardObserver, "the card observer tracks the width needed for line-count invalidation");
   assert.ok(cardObserver[0].includes("entry.contentRect.width"), "the observer uses its delivered width instead of reading layout again");
   assert.ok(cardObserver[0].includes("entry.borderBoxSize"), "the observer retains the last painted border-box height without a synchronous layout read");
