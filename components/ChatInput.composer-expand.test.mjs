@@ -24,6 +24,7 @@ import { readFileSync } from "node:fs";
 // that the expanded card is the stacked shape the resting card grows into.
 
 const chatInput = readFileSync(new URL("./ChatInput.tsx", import.meta.url), "utf8");
+const sessionHook = readFileSync(new URL("../hooks/useAgentSession.ts", import.meta.url), "utf8");
 const chatWindow = readFileSync(new URL("./ChatWindow.tsx", import.meta.url), "utf8");
 const icon = readFileSync(new URL("./ComposerExpandIcon.tsx", import.meta.url), "utf8");
 const heightSource = readFileSync(new URL("../lib/composer-textarea-height.ts", import.meta.url), "utf8");
@@ -301,7 +302,7 @@ test("the card has two shapes: one row for one line, the prompt above the contro
   assert.ok(shapeBody.includes('card.removeEventListener("transitioncancel", settle);'),
     "the transition cancellation listener is always detached");
   const submitStart = chatInput.indexOf("const submitResolvedMessage = useCallback");
-  const submitEnd = chatInput.indexOf("  }, [draftKey, clearInput, sessionMentionTargetsRef, waitForSubmissionFold]);", submitStart);
+  const submitEnd = chatInput.indexOf("  }, [draftKey, clearInput, sessionMentionTargetsRef, waitForSubmissionFold, playPromptEntrance]);", submitStart);
   const submitBody = chatInput.slice(submitStart, submitEnd);
   assert.ok(submitBody.indexOf("await waitForSubmissionFold();") < submitBody.indexOf("submissionResult = submit(")
     && submitBody.indexOf("submissionResult = submit(") < submitBody.indexOf('editor.classList.add("is-prompt-entering")'),
@@ -476,7 +477,7 @@ test("a prompt is synchronously persisted before the composer fold can be interr
   assert.match(chatInput, /flushDraftImmediately,/,
     "the composer can force the durable draft store to disk");
   const submitStart = chatInput.indexOf("const submitResolvedMessage = useCallback");
-  const submitEnd = chatInput.indexOf("  }, [draftKey, clearInput, sessionMentionTargetsRef, waitForSubmissionFold]);", submitStart);
+  const submitEnd = chatInput.indexOf("  }, [draftKey, clearInput, sessionMentionTargetsRef, waitForSubmissionFold, playPromptEntrance]);", submitStart);
   const submit = chatInput.slice(submitStart, submitEnd);
   const snapshot = submit.indexOf("pendingSubmissionDraftRef.current = {");
   const persist = submit.indexOf("setDraft(draftKey, pendingSubmissionDraftRef.current);", snapshot);
@@ -492,27 +493,32 @@ test("a prompt is synchronously persisted before the composer fold can be interr
     "both the composer key and any parked New Session draft are flushed");
 });
 
-test("a submission remains a durable draft until the send callback starts", () => {
+test("a submission remains durable through both animations and the send acknowledgement", () => {
   const clearStart = chatInput.indexOf("const clearInput = useCallback((preservePendingSubmission = false)");
   const clearEnd = chatInput.indexOf("  }, [clearAttachedFiles", clearStart);
   assert.ok(clearStart >= 0 && clearEnd > clearStart, "clearInput supports a pending-send preservation mode");
   const clear = chatInput.slice(clearStart, clearEnd);
   assert.match(clear, /if \(!preservePendingSubmission && draftKey\) clearSentDraft\(draftKey\);/,
-    "the visual clear does not retire the durable draft during the fold");
+    "the visual clear does not retire the durable draft during either animation");
   assert.match(clear, /if \(!preservePendingSubmission && draftKey\) clearDeviceCopy\(draftKey\);/,
-    "the device copy also remains recoverable until submission starts");
+    "the device copy also remains recoverable until the server acknowledges the send");
 
   const submitStart = chatInput.indexOf("const submitResolvedMessage = useCallback");
-  const submitEnd = chatInput.indexOf("  }, [draftKey, clearInput, sessionMentionTargetsRef, waitForSubmissionFold]);", submitStart);
+  const submitEnd = chatInput.indexOf("  }, [draftKey, clearInput, sessionMentionTargetsRef, waitForSubmissionFold, playPromptEntrance]);", submitStart);
   const submit = chatInput.slice(submitStart, submitEnd);
   const snapshot = submit.indexOf("pendingSubmissionDraftRef.current = {");
   const fold = submit.indexOf("await waitForSubmissionFold();", snapshot);
-  const retire = submit.indexOf("pendingSubmissionDraftRef.current = null;", fold);
-  const callback = submit.indexOf("submissionResult = submit(", retire);
-  assert.ok(snapshot >= 0 && fold > snapshot && retire > fold && callback > retire,
-    "the draft snapshot survives the fold and is retired only immediately before the actual send callback");
-  assert.match(chatInput, /const draft = pendingSubmissionDraftRef\.current \?\? \{/,
+  const entrance = submit.indexOf("await playPromptEntrance();", fold);
+  const callback = submit.indexOf("submissionResult = submit(", entrance);
+  const acknowledgement = submit.indexOf("const accepted = await (submissionResult", callback);
+  const retire = submit.indexOf("pendingSubmissionDraftRef.current = null;", acknowledgement);
+  assert.ok(snapshot >= 0 && fold > snapshot && entrance > fold && callback > entrance
+    && acknowledgement > callback && retire > acknowledgement,
+    "the draft remains durable until the fold, entrance animation, and send acknowledgement have all completed");
+  assert.match(chatInput, /const draft = pendingSubmissionDraftRef.current \?\? \{/,
     "the normal draft persistence effect writes the pending snapshot while the visible composer is empty");
+  assert.match(chatInput, /if \(accepted === false\) \{\s*if \(clearBeforeSubmit\) pendingSubmissionDraftRef.current = null;/,
+    "a refused send releases the pending snapshot without deleting the stored retryable draft");
 });
 
 test("an expanded send transitions directly to the empty one-line composer", () => {
@@ -525,22 +531,44 @@ test("an expanded send transitions directly to the empty one-line composer", () 
   assert.ok(collapse >= 0 && lineReset > collapse && emptyDraft > lineReset,
     "expanded state, line count, and empty text are reset together in clearInput");
 
-  const submit = /const submitResolvedMessage = useCallback\(async \(([\s\S]*?)\n  \}, \[draftKey, clearInput, sessionMentionTargetsRef, waitForSubmissionFold\]\);/.exec(chatInput);
+  const submit = /const submitResolvedMessage = useCallback\(async \(([\s\S]*?)\n  \}, \[draftKey, clearInput, sessionMentionTargetsRef, waitForSubmissionFold, playPromptEntrance\]\);/.exec(chatInput);
   assert.ok(submit, "the shared submission path is present");
   const body = submit[1];
   const resolve = body.indexOf("await resolveSessionReferences(msg, targets)");
   const clearBeforeSubmit = body.indexOf("if (clearBeforeSubmit && unchanged()) {");
   const waitForFold = body.indexOf("await waitForSubmissionFold();", clearBeforeSubmit);
-  const send = body.indexOf("startTransition(() =>", waitForFold);
+  const entrance = body.indexOf("await playPromptEntrance();", waitForFold);
+  const send = body.indexOf("startTransition(() =>", entrance);
   assert.ok(resolve >= 0 && clearBeforeSubmit > resolve,
     "the original draft remains intact until reference resolution succeeds");
-  assert.ok(waitForFold > clearBeforeSubmit && send > waitForFold,
-    "the composer clears and completes its fold before submission starts");
+  assert.ok(waitForFold > clearBeforeSubmit && entrance > waitForFold && send > entrance,
+    "the composer completes its fold and prompt-row entrance before submission starts");
   assert.ok(body.includes("waitForSubmissionFold"), "submission coordinates with the real card transition rather than a guessed delay");
   assert.doesNotMatch(body.slice(0, resolve), /changeExpanded\(false\)|setTextLines\(1\)/,
     "submission must not fold the still-populated draft in a separate visual step");
 });
 
+
+test("the prompt entrance animation finishes before the send callback can start waiting for the model", () => {
+  assert.match(chatInput, /const playPromptEntrance = useCallback\(async \(\) => \{/,
+    "the composer owns an awaitable prompt entrance animation");
+  assert.match(chatInput, /editor\.getAnimations\(\)/,
+    "the animation wait observes the browser's actual animation rather than a guessed delay");
+  const start = chatInput.indexOf("const submitResolvedMessage = useCallback");
+  const end = chatInput.indexOf("  }, [draftKey, clearInput, sessionMentionTargetsRef, waitForSubmissionFold, playPromptEntrance]);", start);
+  const body = chatInput.slice(start, end);
+  assert.ok(body.indexOf("await waitForSubmissionFold();") < body.indexOf("await playPromptEntrance();")
+    && body.indexOf("await playPromptEntrance();") < body.indexOf("submissionResult = submit("),
+    "the order is fold, entrance animation, then prompt submission and waiting state");
+  assert.match(chatInput, /onSend: \(message: string, images\?: AttachedImage\[\]\) => void \| boolean \| Promise<void \| boolean>/,
+    "the composer awaits the send handler's acceptance result");
+  assert.match(sessionHook, /await sendAgentCommand\(session\.id, \{[\s\S]*?type: "prompt"/,
+    "the send handler awaits the server's prompt command acknowledgement");
+  assert.match(sessionHook, /if \(acceptedByServer\) \{[\s\S]*?return true;/,
+    "an ambiguous transport response is accepted only after runtime state/history confirms it");
+  assert.match(sessionHook, /restoreSubmission\(message, images, composerDraftKey\);[\s\S]*?return false;/,
+    "a prompt not confirmed by the server is restored for retry");
+});
 
 test("submission uses one outer-card fold without a competing textarea resize", () => {
   const start = chatInput.indexOf("const clearInput = useCallback");
