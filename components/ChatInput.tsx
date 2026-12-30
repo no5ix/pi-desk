@@ -1111,7 +1111,24 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
   // Submission has one visible animation owner: the outer composer card.
   const submissionFoldRef = useRef(false);
   const submissionFoldGenerationRef = useRef(0);
+  const submissionFoldPromiseRef = useRef<Promise<void> | null>(null);
+  const submissionFoldResolveRef = useRef<(() => void) | null>(null);
   const skipNextExpandedTextareaEffectRef = useRef(false);
+  const waitForSubmissionFold = useCallback((): Promise<void> => {
+    if (!submissionFoldRef.current) return Promise.resolve();
+    if (!submissionFoldPromiseRef.current) {
+      submissionFoldPromiseRef.current = new Promise<void>((resolve) => {
+        submissionFoldResolveRef.current = resolve;
+      });
+    }
+    return submissionFoldPromiseRef.current;
+  }, []);
+  const finishSubmissionFold = useCallback(() => {
+    const resolve = submissionFoldResolveRef.current;
+    submissionFoldResolveRef.current = null;
+    submissionFoldPromiseRef.current = null;
+    resolve?.();
+  }, []);
   // The phone's keyboard lifts the composer by shrinking the app, and WebKit paints
   // the caret where the field stood before the travel: this puts it back.
   useComposerCaret(textareaRef);
@@ -1275,6 +1292,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
       cardHeightRef.current = to;
       if (submissionFold && submissionFoldGenerationRef.current === submissionFoldGeneration) {
         submissionFoldRef.current = false;
+        finishSubmissionFold();
       }
       return;
     }
@@ -1290,22 +1308,9 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
       delete card.dataset.folding;
       // A cancelled transition is not a completed fold. In particular, it must never
       // trigger the prompt entrance while the card is still moving or being superseded.
-      if (submissionFold && completed) {
-        const editor = card.querySelector<HTMLElement>(".chat-composer-editor");
-        if (editor) {
-          editor.classList.remove("is-prompt-entering");
-          const clearEntrance = (animation: AnimationEvent) => {
-            if (animation.target !== editor || animation.animationName !== "composer-prompt-fade-up") return;
-            editor.classList.remove("is-prompt-entering");
-            editor.removeEventListener("animationend", clearEntrance);
-          };
-          editor.addEventListener("animationend", clearEntrance);
-          void editor.offsetWidth;
-          editor.classList.add("is-prompt-entering");
-        }
-      }
       if (submissionFold && submissionFoldGenerationRef.current === submissionFoldGeneration) {
         submissionFoldRef.current = false;
+        finishSubmissionFold();
       }
     };
     // `data-folding` is the duration of the animation: while the box is smaller than its
@@ -1328,6 +1333,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
       card.removeEventListener("transitioncancel", settle);
       if (submissionFold && submissionFoldGenerationRef.current === submissionFoldGeneration) {
         submissionFoldRef.current = false;
+        finishSubmissionFold();
       }
       // Preserve the in-flight visual height until the next layout effect takes ownership.
       // Clearing it here made a rapid expand/collapse briefly jump to the natural height.
@@ -1337,7 +1343,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
       card.style.overflow = "";
       delete card.dataset.folding;
     };
-  }, [stacked, expanded]);
+  }, [stacked, expanded, finishSubmissionFold]);
   // Two numbers look like the width the count is taken at and neither is it. The stylesheet's
   // `--composer-text-row-width` is the card less two discs and two gaps, while the row's real
   // cluster is the `+`, the model / reasoning / preset chips, the side chat and Send — some 200px
@@ -2110,20 +2116,34 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
         || clearVersion !== attachmentClearVersionRef.current) return false;
       const unchanged = () => valueRef.current === text && attachedImagesRef.current === images
         && attachedFilesRef.current === files;
-      // Queue handlers can synchronously restore a rejected submission. For a normal
-      // send, clear the draft only after reference resolution succeeds, but before the
-      // transcript callback can trigger an expensive conversation render. The empty
-      // one-line composer and its collapse therefore enter React as one state change.
-      if (clearBeforeSubmit && unchanged()) clearInput();
+      // Capture the resolved payload, clear the visible draft, and let the composer finish
+      // its collapse before invoking the send callback. This keeps transcript/loading work
+      // out of the collapse's animation frames.
+      if (clearBeforeSubmit && unchanged()) {
+        clearInput();
+        await waitForSubmissionFold();
+      }
       // Send Later is a durable async operation. Keep its draft visible and locked until the
       // scheduler confirms success; clearing before this promise settles made the chat look
       // like a fresh session while the session/task requests were still in flight.
-      // Keep the composer interaction urgent while the optimistic transcript update
-      // is interruptible. The callback runs synchronously up to its first await, so its
-      // initial React state updates inherit this transition without delaying the network request.
+      // The prompt entrance begins only after the send callback has been invoked.
       let submissionResult: void | boolean | Promise<void | boolean> = undefined;
       startTransition(() => {
         submissionResult = submit(composeMessageWithAttachedFiles(resolved, files), images.length ? images : undefined);
+        if (clearBeforeSubmit) {
+          const editor = composerRef.current?.querySelector<HTMLElement>(".chat-composer-editor");
+          if (editor) {
+            editor.classList.remove("is-prompt-entering");
+            const clearEntrance = (animation: AnimationEvent) => {
+              if (animation.target !== editor || animation.animationName !== "composer-prompt-fade-up") return;
+              editor.classList.remove("is-prompt-entering");
+              editor.removeEventListener("animationend", clearEntrance);
+            };
+            editor.addEventListener("animationend", clearEntrance);
+            void editor.offsetWidth;
+            editor.classList.add("is-prompt-entering");
+          }
+        }
       });
       const accepted = await (submissionResult as void | boolean | Promise<void | boolean>);
       if (accepted === false) return false;
@@ -2134,7 +2154,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
         submissionPendingRef.current = false;
       }
     }
-  }, [draftKey, clearInput, sessionMentionTargetsRef]);
+  }, [draftKey, clearInput, sessionMentionTargetsRef, waitForSubmissionFold]);
 
   // An empty dock card's Send is a `Continue` prompt: with nothing in the box the arrow picks
   // the conversation's last reply back up, so the reader never hunts for a filler message to type.
