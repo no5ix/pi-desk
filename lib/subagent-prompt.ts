@@ -22,8 +22,8 @@ export function buildSubagentPromptPlan(options: {
   const chatOnly = options.tools.length === 0 && !options.loadSkills && !options.loadExtensions;
   const exactPrompt = chatOnly || options.promptMode === "replace";
   const appendSystemPrompt = [options.profileSystemPrompt, CODE_NAVIGATION_SYSTEM_PROMPT, SANDBOX_FIRST_EXECUTION_GUIDANCE];
-  // Exact-prompt children bypass the loader append, so global navigation guidance is
-  // included in the exact prompt itself. Inherited context still travels with the task (#2005).
+  // Exact-prompt children bypass the loader append, so global navigation and
+  // execution guidance is included in the exact prompt itself. Inherited context still travels with the task (#2005).
   if (options.inheritedParentContext && !exactPrompt) {
     appendSystemPrompt.push(options.inheritedParentContext);
   }
