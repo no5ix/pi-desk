@@ -1812,6 +1812,8 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
   // removed an attachment never takes a late restore's snapshot: that snapshot is the picture the
   // user just threw away, and a reload must not hand it back.
   const attachmentsTouchedRef = useRef<Set<string>>(new Set());
+  // Invalidates an in-flight IndexedDB attachment restore after a send is accepted.
+  const draftAttachmentRestoreGenerationRef = useRef(0);
   const markAttachmentsTouched = useCallback(() => {
     const key = draftKeyRef.current;
     if (key) attachmentsTouchedRef.current.add(key);
