@@ -167,7 +167,7 @@ export async function readChatTextAttachments(
     count += 1;
     totalBytes += file.size;
     accepted.push({
-      id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+      id: createAttachmentId(),
       name: file.name,
       size: file.size,
       text: text.replace(/^﻿/, ""),
