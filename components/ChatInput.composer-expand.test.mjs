@@ -266,7 +266,7 @@ test("the card has two shapes: one row for one line, the prompt above the contro
   assert.ok(!cardObserver[0].includes("entry.borderBoxSize"), "height is not sampled asynchronously during the card's animation frames");
   assert.ok(cardObserver[0].includes("entry.contentRect.width"), "the observer only invalidates the line-count width");
   assert.ok(!/offsetHeight|offsetWidth/.test(cardObserver[0]), "height-only fold frames do not trigger redundant synchronous box reads");
-  const shape = /useLayoutEffect\(\(\) => \{[\s\S]*?\}, \[stacked, expanded\]\);/.exec(chatInput);
+  const shape = /useLayoutEffect\(\(\) => \{[\s\S]*?\}, \[stacked, expanded, finishSubmissionFold\]\);/.exec(chatInput);
   assert.ok(shape, "an effect keyed to the card's shape AND the corner's open: the tall editor is the same move, taken further");
   const shapeBody = shape[0];
   assert.ok(shapeBody.includes("const capturedStart = pendingShapeStartHeightRef.current;")
@@ -482,7 +482,7 @@ test("an expanded send transitions directly to the empty one-line composer", () 
   assert.ok(collapse >= 0 && lineReset > collapse && emptyDraft > lineReset,
     "expanded state, line count, and empty text are reset together in clearInput");
 
-  const submit = /const submitResolvedMessage = useCallback\(async \(([\s\S]*?)\n  \}, \[draftKey, clearInput, sessionMentionTargetsRef\]\);/.exec(chatInput);
+  const submit = /const submitResolvedMessage = useCallback\(async \(([\s\S]*?)\n  \}, \[draftKey, clearInput, sessionMentionTargetsRef, waitForSubmissionFold\]\);/.exec(chatInput);
   assert.ok(submit, "the shared submission path is present");
   const body = submit[1];
   const resolve = body.indexOf("await resolveSessionReferences(msg, targets)");
