@@ -841,7 +841,9 @@
   gap: 0;
   border: 0;
   border-radius: var(--radius-sm);
-  background: var(--composer-bg);
+  /* The wash the branch page's create-worktree form inputs already wear, so the
+     search box and the form read as the same kind of field on the panel. */
+  background: #EDEDED;
 }
 html.dark .sidebar-project-context-menu-filter {
   background: #2B2B2D;

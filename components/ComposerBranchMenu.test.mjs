@@ -115,7 +115,7 @@ test("the filter box is a glyph and a borderless field, in the fork's theme file
   for (const declaration of [
     "border: 0;",
     "border-radius: var(--radius-sm);",
-    "background: var(--composer-bg);",
+    "background: #EDEDED;",
     "flex: 0 1 80%;",
   ]) {
     assert.ok(box.includes(declaration), `the filter box keeps ${declaration}`);
