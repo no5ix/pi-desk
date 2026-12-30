@@ -357,7 +357,7 @@ export function createFileWatchStream(
       }
 
       const reconcileIntervalMs = options.reconcileIntervalMs ?? DEFAULT_RECONCILE_INTERVAL_MS;
-      if (Number.isFinite(reconcileIntervalMs) && reconcileIntervalMs > 0) {
+      if (reconcileEntries.length > 0 && Number.isFinite(reconcileIntervalMs) && reconcileIntervalMs > 0) {
         reconcileTimer = setInterval(() => {
           if (closed) return;
           for (const reconcile of reconcileEntries) reconcile();
