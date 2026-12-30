@@ -149,7 +149,7 @@ test("a prompt that shrinks back to the device's threshold folds the card again"
   const body = fold[0];
   assert.ok(/wasCornerRef\.current = true;/.test(body) && /textLines > cornerMinLines/.test(body),
     "the card remembers that the corner had arrived: the rule only closes a card the corner opened, on the same (device's) threshold that opened it");
-  assert.ok(/if \(wasCornerRef\.current && expanded && onExpandedChange\) onExpandedChange\(false\);/.test(body),
+  assert.ok(/if \(wasCornerRef\.current && expanded\) changeExpanded\(false\);/.test(body), "a corner-opened editor closes when its prompt falls back to the threshold");
     "and a prompt that falls back to the threshold folds the editor, so opening the editor on an empty box (to write a long prompt in) is kept");
   assert.ok(/wasCornerRef\.current = false;/.test(body), "and the memory is cleared, so one fold per gesture");
   assert.ok(!/textLines > \d/.test(chatInput.replace(/const stacked = !compact && \(expanded \|\| textLines > 1\);/, "")),
