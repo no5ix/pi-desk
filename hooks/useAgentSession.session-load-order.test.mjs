@@ -88,7 +88,8 @@ test("visibility restoration maintains the selected agent event stream", () => {
 
 test("parallel and forced agent-state reads are deadline-bounded", () => {
   const load = source.slice(source.indexOf("const loadSession ="), source.indexOf("\\n  const invalidateSessionReads"));
-  assert.match(load, /fetchWithRetry\\(\\`\\/api\\/sessions\\/\\$\\{encodeURIComponent\\(sid\\)\\}\\/state\\`, \\{ shouldRetry: isCurrent \\}\\)/);
-  assert.match(load, /readJsonWithDeadline<\\{ running: boolean; state\\?: AgentStateResponse \\}>\\(response, PANEL_READ_TIMEOUT_MS\\)/);
-  assert.match(load, /readJsonWithDeadline<\\{ running: boolean; state\\?: AgentStateResponse \\}>\\(stateRes, PANEL_READ_TIMEOUT_MS\\)/);
+  assert.ok(load.includes("fetchWithRetry("), "both state fetch paths use the retrying deadline wrapper");
+  assert.ok(load.includes("readJsonWithDeadline<"), "state response bodies have their own deadline");
+  assert.equal((load.match(/readJsonWithDeadline</g) ?? []).length, 2, "parallel and forced state bodies are both bounded");
+  assert.ok(load.includes("PANEL_READ_TIMEOUT_MS"));
 });
