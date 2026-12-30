@@ -2058,7 +2058,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
       startTransition(() => {
         submissionResult = submit(composeMessageWithAttachedFiles(resolved, files), images.length ? images : undefined);
       });
-      const accepted = await submissionResult;
+      const accepted = await (submissionResult as void | boolean | Promise<void | boolean>);
       if (accepted === false) return false;
       if (!clearBeforeSubmit && unchanged()) clearInput();
       return true;
