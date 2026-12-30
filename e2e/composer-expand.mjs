@@ -72,10 +72,11 @@ const themeCss = await readFile("app/native-theme.css", "utf8");
 // Submission resolves references first, then clears the draft as one coordinated visual transaction.
 // Keep animation ownership and cancellation cleanup pinned against the production component.
 const clearStart = chatInput.indexOf("const clearInput = useCallback");
-const clearEnd = chatInput.indexOf("  }, [clearAttachedFiles, clearImages, draftKey, expanded, stacked", clearStart);
+const clearEnd = chatInput.indexOf("  }, [clearAttachedFiles, clearImages, draftKey, changeExpanded", clearStart);
 assert.ok(clearStart >= 0 && clearEnd > clearStart, "ChatInput owns the shared clear operation");
 const clearFlow = chatInput.slice(clearStart, clearEnd);
 assert.ok(clearFlow.includes("submissionFoldRef.current = true;"), "clearing a tall or stacked composer marks one submission fold");
+assert.ok(clearFlow.includes("const currentShape = cardShapeRef.current;") && clearFlow.includes("if (currentShape.stacked)") && clearFlow.includes("if (currentShape.expanded)"), "an async submission uses the latest committed composer shape, even if the reader changed it while references resolved");
 assert.ok(!clearFlow.includes("growComposerTextarea(textareaRef.current)"), "clearInput never measures the old textarea contents before React commits the empty value");
 const layoutStart = chatInput.indexOf("const submissionFold = submissionFoldRef.current;");
 const layoutEnd = chatInput.indexOf("  }, [stacked, expanded]);", layoutStart);
@@ -86,7 +87,7 @@ assert.ok(layoutFlow.includes('card.addEventListener("transitionend", settle)') 
 assert.ok(chatInput.includes("if (skipNextExpandedTextareaEffectRef.current)"), "the passive textarea effect cannot start a second submission animation");
 assert.ok(layoutFlow.includes("const from = card.getBoundingClientRect().height;"), "a new shape starts at the current rendered height, not the previous target");
 assert.ok(layoutFlow.includes("const interruptedHeight = card.getBoundingClientRect().height;") && layoutFlow.includes("card.style.height = `${interruptedHeight}px`;"), "an interrupted fold preserves its visual height for the next layout effect");
-assert.ok(chatInput.includes("const shouldPaintClearedComposer = clearBeforeSubmit && unchanged() && stacked;"), "both stacked and expanded submissions get a paint before transcript work");
+assert.ok(chatInput.includes("const shouldPaintClearedComposer = clearBeforeSubmit && unchanged() && cardShapeRef.current.stacked;"), "both stacked and expanded submissions get a paint before transcript work using the latest shape");
 const cardObserver = /useEffect\(\(\) => \{[\s\S]*?new ResizeObserver\(\(\[entry\]\) => \{[\s\S]*?observer\.observe\(card\);[\s\S]*?\}, \[\]\);/.exec(chatInput);
 assert.ok(cardObserver && cardObserver[0].includes("entry.contentRect.width"), "the card observer uses its delivered content-box width");
 assert.ok(cardObserver && !/offsetHeight|offsetWidth/.test(cardObserver[0]), "the card observer performs no per-frame height or width reads");
