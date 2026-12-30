@@ -1,0 +1,139 @@
+#!/usr/bin/env node
+/**
+ * Controlled Markdown Preview benchmark.
+ * Separates normalization/frontmatter, the Markdown parser, the remaining
+ * ReactMarkdown pipeline/React serialization, and browser layout preparation.
+ *
+ * Usage:
+ *   node --experimental-strip-types scripts/markdown-preview-bench.mjs
+ *   node --experimental-strip-types scripts/markdown-preview-bench.mjs --blocks=250,1000,2500
+ *   node --experimental-strip-types scripts/markdown-preview-bench.mjs --json=test-results/markdown-preview-bench.json
+ */
+import { mkdir, writeFile } from "node:fs/promises";
+import { dirname } from "node:path";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { chromium } from "playwright";
+import { createJiti } from "jiti";
+
+const argv = process.argv.slice(2);
+const flag = (name, fallback) => {
+  const value = argv.find((arg) => arg.startsWith("--" + name + "="));
+  return value ? value.slice(name.length + 3) : fallback;
+};
+const blockCounts = flag("blocks", "250,1000,2500")
+  .split(",").map((value) => Number(value.trim()))
+  .filter((value) => Number.isSafeInteger(value) && value > 0);
+if (!blockCounts.length) throw new Error("--blocks must contain positive integers");
+
+const jiti = createJiti(import.meta.url, { jsx: { runtime: "automatic" }, tsconfigPaths: true });
+const [{ default: ReactMarkdown }, markdown, frontmatterModule] = await Promise.all([
+  jiti.import("react-markdown"),
+  jiti.import("../lib/markdown.ts"),
+  jiti.import("../lib/frontmatter.ts"),
+]);
+const { markdownPreviewRemarkPlugins, markdownPreviewRehypePlugins, normalizeDisplayMath } = markdown;
+const { parseFrontmatter } = frontmatterModule;
+
+function fixture(blocks) {
+  const sections = [];
+  for (let i = 0; i < blocks; i += 1) {
+    sections.push("## Section " + (i + 1) + ": Architecture and behavior\n\n"
+      + "A representative paragraph with **bold text**, *emphasis*, an inline `code symbol`, "
+      + "a [reference link][guide], and a CJK sentence: 这是用于检查中文标点与链接边界的内容.\n\n"
+      + "- First item with a nested detail\n- Second item with a number " + (i + 1) + "\n  - Nested item with ~~strikethrough~~\n\n"
+      + "| Property | Value | Notes |\n| --- | ---: | --- |\n| Index | " + (i + 1) + " | Stable fixture row |\n| Status | Ready | GFM table layout |\n\n"
+      + "> [!NOTE]\n> This is a GitHub-style alert with a short explanation.\n\n"
+      + "```typescript\nexport function section" + (i + 1) + "() {\n  return { index: " + (i + 1) + ", enabled: true };\n}\n```\n\n"
+      + "Inline math $x + y = z$ and display math:\n\n$$\nf(x) = x^2 + " + (i + 1) + "\n$$\n\n"
+      + "A footnote reference[^note].");
+  }
+  return "---\ntitle: Markdown Preview benchmark\ntags: [performance, regression]\n---\n\n"
+    + "[guide]: https://example.com/docs \"Reference link\"\n"
+    + "[^note]: Shared footnote definition used by all repeated sections.\n\n"
+    + sections.join("\n\n") + "\n";
+}
+
+function timerPlugin(onParsed) {
+  return function remarkParseTimer() {
+    return function recordParsedTree() {
+      onParsed(performance.now());
+    };
+  };
+}
+
+async function measureBrowserLayout(browser, html) {
+  const page = await browser.newPage({ viewport: { width: 1180, height: 820 } });
+  try {
+    await page.setContent("<!doctype html><html><head><style>"
+      + "body{margin:0;font:14px/1.55 system-ui,sans-serif}.markdown-body{padding:24px 32px}"
+      + "pre{overflow:auto}table{border-collapse:collapse;width:100%}td,th{padding:4px 8px;border:1px solid #ccc}"
+      + "</style></head><body>" + html + "</body></html>", { waitUntil: "load" });
+    return await page.evaluate(() => {
+      const start = performance.now();
+      const elements = [...document.querySelectorAll("*")];
+      let checksum = 0;
+      for (const element of elements) {
+        const rect = element.getBoundingClientRect();
+        checksum += rect.width + rect.height;
+      }
+      return {
+        layoutMs: Number((performance.now() - start).toFixed(2)),
+        domElements: elements.length,
+        scrollHeight: document.documentElement.scrollHeight,
+        geometryChecksum: Math.round(checksum),
+      };
+    });
+  } finally {
+    await page.close();
+  }
+}
+
+const browser = await chromium.launch({ headless: true });
+const results = [];
+try {
+  for (const blocks of blockCounts) {
+    const source = fixture(blocks);
+    const normalizeStart = performance.now();
+    const normalized = normalizeDisplayMath(source);
+    const parsedFrontmatter = parseFrontmatter(normalized);
+    const normalizeMs = performance.now() - normalizeStart;
+
+    let parseCompletedAt = null;
+    const renderStart = performance.now();
+    const html = renderToStaticMarkup(
+      React.createElement("div", { className: "markdown-body markdown-file-preview" },
+        parsedFrontmatter.data ? React.createElement("pre", null, JSON.stringify(parsedFrontmatter.data)) : null,
+        React.createElement(ReactMarkdown, {
+          remarkPlugins: [timerPlugin((time) => { parseCompletedAt ??= time; }), ...markdownPreviewRemarkPlugins],
+          rehypePlugins: markdownPreviewRehypePlugins,
+        }, parsedFrontmatter.rest),
+      ),
+    );
+    const renderEnd = performance.now();
+    const parseMs = parseCompletedAt === null ? null : parseCompletedAt - renderStart;
+    const pipelineMs = parseCompletedAt === null ? null : renderEnd - parseCompletedAt;
+    const browserLayout = await measureBrowserLayout(browser, html);
+    const result = {
+      blocks,
+      sourceBytes: Buffer.byteLength(source),
+      normalizeAndFrontmatterMs: Number(normalizeMs.toFixed(2)),
+      markdownParseMs: parseMs === null ? null : Number(parseMs.toFixed(2)),
+      remarkRehypeReactAndSerializeMs: pipelineMs === null ? null : Number(pipelineMs.toFixed(2)),
+      serverRenderTotalMs: Number((renderEnd - renderStart).toFixed(2)),
+      htmlBytes: Buffer.byteLength(html),
+      ...browserLayout,
+    };
+    results.push(result);
+    console.log(JSON.stringify(result));
+  }
+} finally {
+  await browser.close();
+}
+
+const output = flag("json", "");
+if (output) {
+  await mkdir(dirname(output), { recursive: true });
+  await writeFile(output, JSON.stringify({ generatedAt: new Date().toISOString(), node: process.version, results }, null, 2) + "\n");
+  console.log("Wrote " + output);
+}
