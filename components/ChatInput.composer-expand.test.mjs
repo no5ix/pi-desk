@@ -272,7 +272,7 @@ test("the card has two shapes: one row for one line, the prompt above the contro
   assert.ok(/cardHeightRef\.current = to;/.test(shapeBody),
     "and the animation's end is written back, so a quick reverse starts where the box finished");
   assert.ok(/growComposerTextarea\(ta, \{ animate: false \}\);/.test(shapeBody),
-    "the text is put at its final height first, so the card's target is measured over the height the text is about to keep (the textarea's own transition animates a px -> px write)");
+    "the text is put at its final height first, so the card target is measured over the height the text is about to keep");
   assert.ok(/card\.style\.height = "auto";\s*\n\s*const to = card\.offsetHeight;/.test(shapeBody),
     "the target is the content's height, read with the box open");
   assert.ok(/card\.style\.height = `\$\{from\}px`;\s*\n\s*void card\.offsetHeight;\s*\n\s*if \(prefersReducedMotion\(\) \|\| from === to\)/.test(shapeBody),
