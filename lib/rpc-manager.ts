@@ -2152,7 +2152,7 @@ export class AgentSessionWrapper {
     const foregroundEntries = activeForegroundEntries.filter(([id, task]) =>
       Boolean(task.anchorToolCallId) && !retryingForegroundEntries.some(([retryId]) => retryId === id),
     );
-    const activeMatchingForegroundTaskCount = activeForegroundEntries.filter(([, task]) => Boolean(task.anchorToolCallId)).length;
+    const activeMatchingForegroundTaskCount = matchingForegroundEntries.filter(([, task]) => Boolean(task.anchorToolCallId)).length;
     const unanchoredForegroundTaskCount = activeForegroundEntries.filter(([, task]) => !task.anchorToolCallId).length;
     const matchingBackgroundEntries = [...this.autoCompactionBackgroundTasks.entries()].filter(([, task]) =>
       matchesTask(task.command, task.name),
