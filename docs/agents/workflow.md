@@ -58,17 +58,6 @@ The `background-task` profile is intentionally constrained: it uses the parent m
 
 Delegate bounded work with clear inputs, outputs, acceptance criteria, and file ownership. Avoid multiple agents editing the same files concurrently. The parent remains responsible for integrating results, running verification, reviewing the diff, and reporting completion.
 
-## Code navigation with CodeGraph
-
-The agent environment ships the CodeGraph CLI (`codegraph`, on PATH) and the `codegraph_*` tools (the `@vndv/pi-codegraph` plugin, the plugin list in `README.md`). **Every agent builds the index for the checkout it works in and looks code up through that index** — this is part of step 1 of the implementation sequence ("inspect current behavior and relevant tests before editing"):
-
-1. **Build the index before the first code search.** Ask `codegraph status` (tool) or `codegraph status` for the checkout: no `.codegraph/` directory means run `codegraph init` there, which creates it and builds the initial index. The directory is gitignored — never commit it. After a branch switch, a merge, or bulk edits, refresh with `codegraph sync` (incremental) or `codegraph index` (full rebuild) before trusting results. An unindexed checkout is a build step, not a reason to fall back to grep.
-2. **Look code up through the index** before grep/read:
-   - Architecture and "how does this area work": `codegraph_explore` — source for several related symbols, grouped by file.
-   - "Where is X": `codegraph_search` by symbol name, then `codegraph_node` for one known symbol with its callers and callees trail.
-   - Call flow and change radius: `codegraph_callers` (who calls this) and `codegraph_callees` (what it calls); `codegraph_impact` for the radius a change reaches. Read the impact before editing a shared symbol, and use the named call sites to pick the focused tests the change must cover.
-   - Project layout: `codegraph_files`. Index health: `codegraph_status`.
-3. `grep`/`read` are the last tool, for literal text (log strings, config keys, doc prose, generated code) and non-code files, and for the literal constants and generated names symbol search can miss — with a fresh index, not as the default navigation. CodeGraph ranking includes file recency, not semantic relevance, and it describes the code, not its behavior: read the source it names before relying on it, and keep tests and direct runtime checks as the verification. A CodeGraph answer is never proof of runtime behavior.
 
 ## Pi SDK and extension compatibility
 
