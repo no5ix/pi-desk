@@ -1624,6 +1624,8 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
       pendingSubmissionDraftRef.current = null;
       pendingSubmissionInFlightRef.current = false;
       pendingSubmissionAttachmentsReadyRef.current = true;
+      // A late IndexedDB restore must not repopulate attachments after this accepted send.
+      attachmentsTouchedRef.current.add(targetDraftKey);
       clearInput();
       return true;
     },
