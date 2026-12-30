@@ -1252,7 +1252,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
     // here would see the already-committed destination and make an ordinary shape change jump.
     const capturedStart = pendingShapeStartHeightRef.current;
     pendingShapeStartHeightRef.current = null;
-    const from = capturedStart ?? cardHeightRef.current ?? card.getBoundingClientRect().height;
+    const from = capturedStart ?? (cardHeightRef.current || card.getBoundingClientRect().height);
     const submissionFold = submissionFoldRef.current;
     const submissionFoldGeneration = submissionFoldGenerationRef.current;
     // During submission, disable descendant transitions before applying the final textarea
