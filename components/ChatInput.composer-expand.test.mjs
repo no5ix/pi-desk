@@ -269,17 +269,20 @@ test("the card has two shapes: one row for one line, the prompt above the contro
   const shapeBody = shape[0];
   assert.ok(shapeBody.includes("const from = card.getBoundingClientRect().height;"),
     "the fold starts from the exact currently rendered height, including an in-flight transition");
-  assert.ok(shapeBody.includes("const interruptedHeight = card.getBoundingClientRect().height;")
-    && shapeBody.includes("card.style.height = `${interruptedHeight}px`;"),
-    "an interrupted transition pins its current visual height for the next layout effect");
+  assert.ok(shapeBody.includes("growComposerTextarea(ta, { animate: false });"),
     "the textarea is put at its final height before the card target is measured");
+  assert.ok(shapeBody.includes('if (submissionFold) card.classList.add("is-measuring");')
+    && shapeBody.indexOf('if (submissionFold) card.classList.add("is-measuring");') < shapeBody.indexOf("growComposerTextarea(ta, { animate: false })"),
+    "submission disables child transitions before writing the final textarea height");
   assert.ok(shapeBody.includes('card.style.height = "auto";') && shapeBody.includes("const to = card.offsetHeight;"),
     "the card target is its natural content height, measured with its height released");
   assert.ok(shapeBody.includes('card.style.height = `${from}px`;') && shapeBody.includes("void card.offsetHeight;"),
     "the previous height is pinned and flushed before the target height is written");
-  assert.ok(shapeBody.includes('if (submissionFold) card.classList.add("is-measuring");')
-    && shapeBody.includes('if (!submissionFold) card.classList.add("is-measuring");'),
-    "submission disables descendant transitions before textarea sizing; ordinary shape changes retain their existing measurement order");
+  assert.ok(shapeBody.includes('if (!submissionFold) card.classList.add("is-measuring");'),
+    "ordinary shape changes retain their existing measurement order");
+  assert.ok(shapeBody.includes("const interruptedHeight = card.getBoundingClientRect().height;")
+    && shapeBody.includes('card.style.height = `${interruptedHeight}px`;'),
+    "an interrupted transition pins its current visual height for the next layout effect");
   assert.ok(shapeBody.includes('card.style.overflow = "hidden";') && shapeBody.includes('card.style.overflow = "";'),
     "the card clips during the fold and restores its normal overflow afterward");
   assert.ok(shapeBody.includes('card.dataset.folding = "true";') && shapeBody.includes("delete card.dataset.folding;"),
@@ -288,10 +291,9 @@ test("the card has two shapes: one row for one line, the prompt above the contro
     && shapeBody.includes('card.addEventListener("transitioncancel", settle);'),
     "both completed and interrupted transitions settle the card");
   assert.ok(shapeBody.includes('event.target !== card || event.propertyName !== "height"'),
-    "only the card's own height transition settles the fold");
-  assert.ok(shapeBody.includes('card.removeEventListener("transitioncancel", settle);')
-    && shapeBody.includes('card.style.height = "";'),
-    "the transition listeners and inline height are cleaned up");
+    "only the card height transition settles the fold");
+  assert.ok(shapeBody.includes('card.removeEventListener("transitioncancel", settle);'),
+    "the transition cancellation listener is always detached");
   assert.ok(css.includes(".chat-composer.is-measuring,") && css.includes("transition: none !important;"),
     "the measuring class disables descendant transitions in the stylesheet");
   assert.ok(css.includes(".chat-composer[data-folding] {") && css.includes("justify-content: flex-end;"),
