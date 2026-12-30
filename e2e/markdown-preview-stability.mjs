@@ -210,6 +210,11 @@ assert.equal(
   1,
   "reopening restores the selected Preview mode and its Markdown content",
 );
+const reopenedScrollTop = await page.locator(".file-viewer-content").evaluate((node) => node.scrollTop);
+assert.ok(
+  Math.abs(reopenedScrollTop - tagged.scrollTop) <= 1,
+  `closing the panel preserved the reader's scroll position (${tagged.scrollTop} → ${reopenedScrollTop})`,
+);
 
 // The renderers are module-level and the scope is memoised, which is what keeps
 // the types stable; a map rebuilt in the render is the regression.
