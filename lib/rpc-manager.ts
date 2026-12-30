@@ -1889,7 +1889,7 @@ export class AgentSessionWrapper {
       // Task starts need an immediate check; the 1.5-second monitor handles later
       // context changes. Avoid synchronous config/file work on every streamed token,
       // tool progress update, and unrelated SDK event.
-      if (event.type === "tool_execution_start") this.checkAutomaticIdleCompaction();
+      if (event.type === "tool_execution_start") this.runAutomaticIdleCompactionCheck("task_start_event");
       // Cancel the compaction the guard predicted, before the page is told it started.
       if (event.type === "compaction_start") this.cancelPredictedPostRunCompaction(event);
       if (IDLE_RESET_EVENT_TYPES.has(event.type)) this.resetIdleTimer();
@@ -2103,16 +2103,21 @@ export class AgentSessionWrapper {
     if (this.autoCompactionTimer || !this.isAlive()) return;
     this.autoCompactionTimer = setInterval(() => {
       if (!this.isAlive()) return;
-      try {
-        this.checkAutomaticIdleCompaction();
-      } catch (error) {
-        this.reportAutoCompactionDiagnostic("failed", "monitor_error", {
-          error: error instanceof Error ? error.message : String(error),
-        });
-        console.warn(`[pi-web] automatic compaction monitor failed for ${this.sessionId}:`, error instanceof Error ? error.message : error);
-      }
+      this.runAutomaticIdleCompactionCheck("periodic_monitor");
     }, 1_500);
     this.autoCompactionTimer.unref?.();
+  }
+
+  private runAutomaticIdleCompactionCheck(source: string): void {
+    try {
+      this.checkAutomaticIdleCompaction();
+    } catch (error) {
+      this.reportAutoCompactionDiagnostic("failed", "eligibility_check_error", {
+        source,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      console.warn(`[pi-web] automatic compaction eligibility check failed for ${this.sessionId}:`, error instanceof Error ? error.message : error);
+    }
   }
 
   private reportAutoCompactionDiagnostic(
@@ -2643,7 +2648,7 @@ export class AgentSessionWrapper {
         if (!running.has(id)) this.autoCompactionBackgroundAttemptedAt.delete(id);
       }
       this.syncAutomaticIdleCompactionMonitor();
-      this.checkAutomaticIdleCompaction();
+      this.runAutomaticIdleCompactionCheck("background_registry_refresh");
     } catch (error) {
       if (getBackgroundTasksBridge(this.sessionId) === bridge) this.clearAutoCompactionBackgroundSnapshot();
       this.reportAutoCompactionDiagnostic("failed", "background_registry_refresh_failed", {
