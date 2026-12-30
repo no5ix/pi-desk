@@ -18,6 +18,8 @@ let retryTimer: ReturnType<typeof setTimeout> | null = null;
 let paused = false;
 const MEMBERSHIP_DEBOUNCE_MS = 100;
 const CLOSED_RETRY_MS = 3_000;
+const CONNECTING_STALE_MS = 30_000;
+let lastErrorAt = 0;
 
 function activeIds(): string[] { return [...subscribers.keys()].filter((id) => !finished.has(id)); }
 function notifyOpen(): void {
@@ -44,7 +46,8 @@ function openSource(): void {
   params.set("cursors", btoa(JSON.stringify(cursors)));
   const stream = new EventSource(`/api/terminal/events?${params.toString()}`);
   source = stream;
-  stream.onopen = () => { if (source === stream) notifyOpen(); };
+  lastErrorAt = 0;
+  stream.onopen = () => { if (source === stream) { lastErrorAt = 0; notifyOpen(); } };
   stream.onmessage = (message) => {
     if (source !== stream) return;
     let envelope: TerminalEnvelope;
@@ -60,6 +63,7 @@ function openSource(): void {
   };
   stream.onerror = () => {
     if (source !== stream) return;
+    lastErrorAt = Date.now();
     const closed = stream.readyState === EventSource.CLOSED;
     notifyError(closed);
     if (!closed) return; // EventSource owns ordinary CONNECTING retries.
@@ -119,7 +123,9 @@ export function resumeTerminalEventStream(force = false): void {
     openSource();
     return;
   }
-  if (!source || source.readyState === EventSource.CLOSED) {
+  const staleConnecting = source?.readyState === EventSource.CONNECTING
+    && lastErrorAt > 0 && Date.now() - lastErrorAt >= CONNECTING_STALE_MS;
+  if (!source || source.readyState === EventSource.CLOSED || staleConnecting) {
     if (retryTimer) clearTimeout(retryTimer);
     retryTimer = null;
     closeSource();
