@@ -2367,7 +2367,8 @@ export class AgentSessionWrapper {
         if (getBackgroundTasksBridge(this.sessionId) !== bridge) {
           return { ok: false, reason: "background_registry_unavailable" };
         }
-        const result = await bridge.client.list(cursor ? { cursor, limit: 50 } : { limit: 50 });
+        const result = await bridge.client.list(cursor ? { cursor, limit: 50 } : { limit: 50 }).catch(() => null);
+        if (!result) return { ok: false, reason: "background_registry_unavailable" };
         const bridgeState = bridge.client.getState();
         if (getBackgroundTasksBridge(this.sessionId) !== bridge || !bridgeState.ready) {
           return { ok: false, reason: "background_registry_unavailable" };
