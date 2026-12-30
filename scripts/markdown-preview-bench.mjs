@@ -75,21 +75,45 @@ async function measureBrowserLayout(browser, html, themeCss) {
     return await page.evaluate(async () => {
       const scroller = document.querySelector(".preview-scroll");
       const root = document.querySelector(".markdown-file-preview");
-      const positions = [0, 0.5, 1];
-      const samples = [];
-      for (const fraction of positions) {
-        scroller.scrollTop = Math.max(0, (scroller.scrollHeight - scroller.clientHeight) * fraction);
-        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-        const start = performance.now();
-        const rect = root.getBoundingClientRect();
-        const scrollHeight = root.scrollHeight;
-        samples.push({ fraction, layoutMs: Number((performance.now() - start).toFixed(2)), scrollHeight, top: rect.top });
-      }
+      const measureMode = async (optimized) => {
+        root.classList.toggle("markdown-file-preview--large", optimized);
+        // Flush the class change before measuring either mode. Both runs use the
+        // exact same DOM, viewport, CSS and scroll positions.
+        void root.getBoundingClientRect();
+        const samples = [];
+        for (const fraction of [0, 0.5, 1]) {
+          scroller.scrollTop = Math.max(0, (scroller.scrollHeight - scroller.clientHeight) * fraction);
+          await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+          const start = performance.now();
+          let visibleBlockChecksum = 0;
+          const viewport = scroller.getBoundingClientRect();
+          for (const block of root.children) {
+            const rect = block.getBoundingClientRect();
+            if (rect.bottom >= viewport.top - 100 && rect.top <= viewport.bottom + 100) {
+              visibleBlockChecksum += rect.width + rect.height;
+            }
+          }
+          const scrollHeight = root.scrollHeight;
+          samples.push({
+            fraction,
+            layoutMs: Number((performance.now() - start).toFixed(2)),
+            scrollHeight,
+            visibleBlockChecksum: Math.round(visibleBlockChecksum),
+          });
+        }
+        return {
+          samples,
+          maxLayoutMs: Math.max(...samples.map((sample) => sample.layoutMs)),
+          medianLayoutMs: [...samples.map((sample) => sample.layoutMs)].sort((a, b) => a - b)[1],
+          scrollHeight: root.scrollHeight,
+        };
+      };
+      const baseline = await measureMode(false);
+      const optimized = await measureMode(true);
       return {
-        layoutSamples: samples,
-        maxLayoutMs: Math.max(...samples.map((sample) => sample.layoutMs)),
+        baseline,
+        optimized,
         domElements: document.querySelectorAll("*").length,
-        scrollHeight: root.scrollHeight,
       };
     });
   } finally {
