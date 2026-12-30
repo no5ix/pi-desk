@@ -150,6 +150,37 @@ test("ensureNewSession sends a recorded Stop the moment the id is minted", async
 });
 
 
+test("a failed new-session creation clears the pending Stop before a later retry", async () => {
+  const env = {
+    sessionIdRef: { current: null },
+    promptClientRequestIdRef: { current: "run-failed-mint" },
+    isNew: true,
+    newSessionCwd: "/tmp/project",
+    ensuringNewSessionRef: { current: null },
+    pendingStopBeforeIdRef: { current: true },
+    newSessionModelOverrideRef: { current: null },
+    newSessionDefaultModel: null,
+    thinkingLevelOverrideRef: { current: null },
+    sessionToolsPinnedRef: { current: false },
+    chatWorkspace: false,
+    toolPreset: "default",
+    getToolNamesForPreset: () => undefined,
+    readNewSessionSupervisor: () => true,
+    setPendingModel: () => {},
+    setHistorySessionId: () => {},
+    setNewSessionDefaultModel: () => {},
+    setLiveThinkingLevel: () => {},
+    setDefaultThinkingLevel: () => {},
+    asConcreteThinkingLevel: (value) => value,
+    requestSessionStop: async () => assert.fail("a failed mint cannot send Stop"),
+    fetch: async () => { throw new TypeError("session creation failed"); },
+  };
+  const { run } = callback("ensureNewSession", env);
+  await assert.rejects(run(), /session creation failed/);
+  assert.equal(env.pendingStopBeforeIdRef.current, false);
+  assert.equal(env.ensuringNewSessionRef.current, null);
+});
+
 test("Stop cancels pre-dispatch session and event-stream preparation", async () => {
   const controller = new AbortController();
   const { env, run } = callback("handleAbort", {
