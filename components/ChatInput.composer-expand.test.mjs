@@ -306,9 +306,15 @@ test("the card has two shapes: one row for one line, the prompt above the contro
   const submitStart = chatInput.indexOf("const submitResolvedMessage = useCallback");
   const submitEnd = chatInput.indexOf("  }, [draftKey, clearInput, sessionMentionTargetsRef, waitForSubmissionFold, playPromptEntrance]);", submitStart);
   const submitBody = chatInput.slice(submitStart, submitEnd);
-  assert.ok(submitBody.indexOf("await waitForSubmissionFold();") < submitBody.indexOf("submissionResult = submit(")
-    && submitBody.indexOf("submissionResult = submit(") < submitBody.indexOf('editor.classList.add("is-prompt-entering")'),
-    "the prompt is sent only after the fold, and its fade-up starts after the send callback is invoked");
+  assert.ok(submitBody.indexOf("await waitForSubmissionFold();") < submitBody.indexOf("await playPromptEntrance();")
+    && submitBody.indexOf("await playPromptEntrance();") < submitBody.indexOf("submissionResult = submit("),
+    "the prompt's fold and fade-up both finish before the send callback is invoked");
+  const entranceStart = chatInput.indexOf("const playPromptEntrance = useCallback");
+  const entranceEnd = chatInput.indexOf("  }, []);", entranceStart);
+  const entranceBody = chatInput.slice(entranceStart, entranceEnd);
+  assert.ok(entranceBody.indexOf('editor.classList.add("is-prompt-entering")') < entranceBody.indexOf("editor.getAnimations()")
+    && entranceBody.indexOf("editor.getAnimations()") < entranceBody.indexOf('editor.classList.remove("is-prompt-entering")'),
+    "the entrance class is applied, awaited, and removed in that order");
   assert.ok(chatInput.includes("const captureShapeStartHeight = useCallback(() => {")
     && chatInput.includes("if (next !== expanded) captureShapeStartHeight();")
     && chatInput.includes("if (nextStacked !== shape.stacked) captureShapeStartHeight();"),
@@ -519,8 +525,8 @@ test("a submission remains durable through both animations and the send acknowle
   assert.ok(snapshot >= 0 && fold > snapshot && entrance > fold && callback > entrance
     && acknowledgement > callback && acceptedBranch > acknowledgement && retire > acceptedBranch && clearSent > retire,
     "the draft remains durable until the fold, entrance animation, and successful send acknowledgement have all completed");
-  assert.match(chatInput, /const draft = pendingSubmissionDraftRef.current \?\? \{/,
-    "the normal draft persistence effect writes the pending snapshot while the visible composer is empty");
+  assert.match(chatInput, /const activePendingDraft = pendingSubmissionDraftRef\.current;[\s\S]*?const draft = activePendingDraft && \(pendingSubmissionInFlightRef\.current \|\| value === activePendingDraft\.value\)\s*\? activePendingDraft\s*:\s*\{/,
+    "the normal draft persistence effect keeps the in-flight snapshot while the visible composer is empty, then falls back to the editable draft");
   assert.match(chatInput, /if \(accepted === false\) \{\s*if \(clearBeforeSubmit\) pendingSubmissionDraftRef.current = null;/,
     "a refused send releases the pending snapshot without deleting the stored retryable draft");
 });
@@ -585,8 +591,8 @@ test("a reload reconciles an already-accepted prompt instead of restoring it as 
     "the pending identity is part of the durable draft shape");
   assert.match(draftStore, /pendingSubmissionHasAttachments\?: boolean;/,
     "attachment-bearing pending sends wait for their IndexedDB bytes to be restored before rewriting the draft");
-  assert.match(chatInput, /pendingSubmissionAttachmentsReadyRef\.current = !initialPendingDraft\?\.pendingSubmissionHasAttachments/,
-    "the composer does not overwrite an attachment-bearing outbox record before its bytes load");
+  assert.match(chatInput, /pendingSubmissionAttachmentsReadyRef\.current = ![^;]*pendingSubmissionHasAttachments/,
+    "the composer initializes attachment readiness from the persisted pending-send record before the normal draft effect runs");
   assert.match(chatInput, /if \(pendingDraft\?\.pendingSubmissionHasAttachments && !pendingSubmissionAttachmentsReadyRef\.current\) return;/,
     "draft persistence waits until the original attachment set has been rehydrated");
   assert.match(chatInput, /attachmentsTouchedRef\.current\.has\(targetDraftKey\)/,
