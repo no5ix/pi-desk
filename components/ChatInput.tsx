@@ -1911,7 +1911,8 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
     if (!draftKey || draftKeyRef.current !== draftKey) return;
     const pendingDraft = pendingSubmissionDraftRef.current;
     if (pendingDraft?.pendingSubmissionHasAttachments && !pendingSubmissionAttachmentsReadyRef.current) return;
-    if (pendingDraft && !pendingSubmissionInFlightRef.current && value !== pendingDraft.value) {
+    if (pendingDraft && !pendingSubmissionInFlightRef.current
+      && (value !== pendingDraft.value || attachmentsTouchedRef.current.has(draftKey))) {
       pendingSubmissionDraftRef.current = null;
     }
     const activePendingDraft = pendingSubmissionDraftRef.current;
