@@ -32,6 +32,7 @@ export async function GET(req: Request): Promise<Response> {
   const headerCursor = req.headers.get("last-event-id");
   const cursors = decodeCursors(headerCursor || url.searchParams.get("cursors"));
   let closeStream: (closeController: boolean) => void = () => {};
+  let flushPending: () => void = () => {};
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
       const encoder = new TextEncoder();
@@ -55,7 +56,7 @@ export async function GET(req: Request): Promise<Response> {
         if (closeController) { try { controller.close(); } catch { /* already closed */ } }
       };
       const abort = () => cleanup(true);
-      const flushPending = () => {
+      flushPending = () => {
         while (!closed && pending.length > 0 && (controller.desiredSize ?? 0) > 0) {
           const chunk = pending.shift()!;
           pendingBytes -= chunk.byteLength;
