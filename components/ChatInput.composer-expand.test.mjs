@@ -456,7 +456,7 @@ test("a send from the tall editor folds it in the batch that clears the box (no 
   // line count moves in the same batch so the card folds from the tall editor to the
   // one-row card in ONE animation instead of a fold into the stacked shape and a
   // second fold to the row.
-  const clear = /const clearInput = useCallback\(\(\) => \{[\s\S]*?\n  \}, \[[^\]]*\]\);/.exec(chatInput);
+  const clear = /const clearInput = useCallback\(\(preservePendingSubmission = false\) => \{[\s\S]*?\n  \}, \[[^\]]*\]\);/.exec(chatInput);
   assert.ok(clear, "the composer clears the accepted prompt in one callback");
   const body = clear[0];
   assert.match(body, /const currentShape = cardShapeRef\.current;[\s\S]*?if \(currentShape\.stacked\) \{\s*captureShapeStartHeight\(\);\s*submissionFoldRef\.current = true;\s*submissionFoldGenerationRef\.current \+= 1;\s*\}/,
@@ -470,6 +470,26 @@ test("a send from the tall editor folds it in the batch that clears the box (no 
   assert.ok(foldAt >= 0 && wordsGoneAt >= 0 && foldAt < wordsGoneAt,
     "the fold is asked before the words go — one batch, one commit, the animation starts with the send");
   assert.match(body, /draftKey, changeExpanded, setHashQuery/, "the callback reads the latest shape from its ref instead of capturing render state");
+});
+
+test("a prompt is synchronously persisted before the composer fold can be interrupted by reload", () => {
+  assert.match(chatInput, /flushDraftImmediately,/,
+    "the composer can force the durable draft store to disk");
+  const submitStart = chatInput.indexOf("const submitResolvedMessage = useCallback");
+  const submitEnd = chatInput.indexOf("  }, [draftKey, clearInput, sessionMentionTargetsRef, waitForSubmissionFold]);", submitStart);
+  const submit = chatInput.slice(submitStart, submitEnd);
+  const snapshot = submit.indexOf("pendingSubmissionDraftRef.current = {");
+  const persist = submit.indexOf("setDraft(draftKey, pendingSubmissionDraftRef.current);", snapshot);
+  const flush = submit.indexOf("flushDraftImmediately(draftKey);", persist);
+  const clear = submit.indexOf("clearInput(true);", flush);
+  const fold = submit.indexOf("await waitForSubmissionFold();", clear);
+  assert.ok(snapshot >= 0 && persist > snapshot && flush > persist && clear > flush && fold > clear,
+    "the exact submitted draft is synchronously written before the visible composer clears and starts folding");
+  const store = readFileSync(new URL("../lib/draft-store.ts", import.meta.url), "utf8");
+  assert.match(store, /export function flushDraftImmediately\(key: string\): void/,
+    "the flush is an explicit synchronous operation, not the debounced timer");
+  assert.match(store, /new Set\(\[key, mirrorKeyFor\(key\), parkedKeyForFreshComposerKey\(key\)\]\)/,
+    "both the composer key and any parked New Session draft are flushed");
 });
 
 test("a submission remains a durable draft until the send callback starts", () => {
@@ -496,7 +516,7 @@ test("a submission remains a durable draft until the send callback starts", () =
 });
 
 test("an expanded send transitions directly to the empty one-line composer", () => {
-  const clear = /const clearInput = useCallback\(\(\) => \{([\s\S]*?)\n  \}, \[/.exec(chatInput);
+  const clear = /const clearInput = useCallback\(\(preservePendingSubmission = false\) => \{([\s\S]*?)\n  \}, \[/.exec(chatInput);
   assert.ok(clear, "the composer owns one atomic clear operation");
   const clearBody = clear[1];
   const collapse = clearBody.indexOf("changeExpanded(false);");
