@@ -472,6 +472,26 @@ function scheduleStoredDraft(key: string): void {
   if (storeTimer === null) storeTimer = setTimeout(flushStoredDrafts, STORE_INTERVAL_MS);
 }
 
+/**
+ * Flush one composer draft and its registered durable mirror immediately. A submission has a
+ * short visual fold before the send callback runs; a reload during that fold must recover the
+ * accepted prompt even when the normal debounced draft write has not fired yet.
+ */
+export function flushDraftImmediately(key: string): void {
+  const storage = getBrowserStorage();
+  if (!storage) return;
+  const keys = new Set([key, mirrorKeyFor(key), parkedKeyForFreshComposerKey(key)]);
+  for (const target of keys) {
+    if (!target || !isStoredDraftKey(target)) continue;
+    pendingStores.delete(target);
+    writeStoredDraft(storage, target);
+  }
+  if (pendingStores.size === 0 && storeTimer !== null) {
+    clearTimeout(storeTimer);
+    storeTimer = null;
+  }
+}
+
 /** Written at once: a reload right after a send must not bring the text back. */
 function removeStoredDraft(key: string): void {
   pendingStores.delete(key);
