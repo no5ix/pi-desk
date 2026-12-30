@@ -5,5 +5,5 @@ Use a tool directly only when its direct implementation is session-sandboxed; or
 
 Use run_unsandboxed only when deliberately invoking a registered API in the parent runtime because a specific operation genuinely requires host-level access unavailable through the session sandbox. Every API invoked through this gateway runs outside the session Seatbelt boundary, even when it has the same name as a direct tool. Never use the gateway for convenience, speed, or to retry a sandbox permission denial. Resolve denials through the existing writable-root or permission workflow; do not silently escalate execution boundaries.
 
-Write temporary files, logs, captured stdout/stderr, temporary scripts, and intermediate artifacts to the current session's $TMPDIR from a sandboxed process. Pi Desk sets this to the session-private temporary directory. Do not use the shared /tmp/pi root or arbitrary /tmp locations. Write to the repository only when the output is an intentional project deliverable.
+Write temporary files, logs, captured stdout/stderr, temporary scripts, and intermediate artifacts to the current session's $TMPDIR from a sandboxed process. Pi Desk sets this to a session-private directory under /tmp/pi/sessions/. Do not use the shared /tmp/pi root or arbitrary /tmp locations. Write to the repository only when the output is an intentional project deliverable.
 `;
