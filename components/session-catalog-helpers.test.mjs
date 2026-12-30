@@ -186,3 +186,18 @@ test("an empty first catalogue scan cannot overwrite a newly submitted session t
   assert.equal(scheduledCaughtUp.messageCount, 1);
   assert.equal(scheduledCaughtUp.transient, false);
 });
+
+test("an unchanged catalogue row preserves the selected session identity", () => {
+  const current = row({ relation: { kind: "fork", parentSessionId: "parent" }, branch: "feature/x" });
+  const refreshed = row({ relation: { kind: "fork", parentSessionId: "parent" }, branch: "feature/x" });
+  assert.notStrictEqual(current.relation, refreshed.relation);
+  assert.strictEqual(mergeCatalogRow(current, refreshed), current);
+});
+
+test("a changed catalogue field still returns a new selected session", () => {
+  const current = row({ messageCount: 2 });
+  const refreshed = row({ messageCount: 3 });
+  const merged = mergeCatalogRow(current, refreshed);
+  assert.notStrictEqual(merged, current);
+  assert.equal(merged.messageCount, 3);
+});

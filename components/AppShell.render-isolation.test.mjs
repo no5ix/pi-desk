@@ -63,3 +63,9 @@ test("every ChatWindow and sidebar prop keeps a stable identity between shell re
     /const sidebarHeaderControls = useMemo\(\(\) => \([\s\S]*?\), \[openSettingsAtLastSection, handleSidebarToggle, translate\]\);/,
   );
 });
+
+test("sidebar toggles remain local state changes", () => {
+  const toggle = appShell.match(/const handleSidebarToggle = useCallback\(\(\) => \{[\s\S]*?\n  \}, \[isMobile\]\);/);
+  assert.ok(toggle, "sidebar toggle handler is present");
+  assert.doesNotMatch(toggle[0], /fetch\(|loadSession\(|loadSessions\(|setSelectedSession\(/);
+});

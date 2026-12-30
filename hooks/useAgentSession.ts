@@ -1570,6 +1570,17 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       }
       const params = new URLSearchParams({ deferThinking: "1", deferMedia: "1", tree: "summary", wholeTurns: "1" });
       if (options?.force) params.set("force", "1");
+      // A normal state read is independent of the transcript snapshot, so start it
+      // alongside the larger session request. Forced reads remain sequential: the
+      // session route may rebuild a stale runtime wrapper, and state must observe it.
+      const stateRequest = includeState && !options?.force
+        ? fetch(`/api/sessions/${encodeURIComponent(sid)}/state`)
+          .then(async (response) => {
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            return await response.json() as { running: boolean; state?: AgentStateResponse };
+          })
+          .then((value) => ({ value }), (error: unknown) => ({ error }))
+        : null;
       // A hung first attempt must not leave "loading session" on screen
       // forever: abandon it, retry once with a longer deadline. The server
       // finishes its cold-start work regardless, so the retry usually lands
@@ -1935,9 +1946,17 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       if (!includeState) return null;
 
       try {
-        const stateRes = await fetch(`/api/sessions/${encodeURIComponent(sid)}/state`);
-        if (!stateRes.ok) throw new Error(`HTTP ${stateRes.status}`);
-        const agentState = await stateRes.json() as { running: boolean; state?: AgentStateResponse };
+        let agentState: { running: boolean; state?: AgentStateResponse };
+        if (stateRequest) {
+          const result = await stateRequest;
+          if ("error" in result) throw result.error;
+          agentState = result.value;
+        } else {
+          // Forced reads wait until the session route has finished any wrapper rebuild.
+          const stateRes = await fetch(`/api/sessions/${encodeURIComponent(sid)}/state`);
+          if (!stateRes.ok) throw new Error(`HTTP ${stateRes.status}`);
+          agentState = await stateRes.json() as { running: boolean; state?: AgentStateResponse };
+        }
         if (!isCurrent()) return null;
 
         const liveState = agentState.state;
@@ -2672,7 +2691,13 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
 
     const interval = setInterval(() => void renewLease(), SESSION_LEASE_RENEW_INTERVAL_MS);
     const onVisible = () => {
-      if (document.visibilityState === "visible") void renewLease();
+      if (document.visibilityState === "visible") {
+        void renewLease();
+        // Mobile browsers can drop a stream without a pagehide/pageshow cycle.
+        // maintain() is idempotent for a healthy connection, so this repairs only
+        // a missing or stale connection rather than replacing a live one.
+        maintainEventsConnected(sid);
+      }
     };
     // A restore from the back/forward cache (the phone's ordinary return to a
     // page left open) comes back with its sockets torn down: the event stream

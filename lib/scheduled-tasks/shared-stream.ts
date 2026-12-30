@@ -103,6 +103,8 @@ export interface SharedStreamHandle {
    * watcher's watched set moved); the lock is never released, so leadership never churns.
    */
   reconnect(url?: string): void;
+  /** Reopen only when the browser has permanently closed this source. */
+  reconnectIfClosed(): void;
   /**
    * Send a message to the other tabs of this browser over the shared channel
    * (the leader forwards stream frames the same way). The no-BroadcastChannel
@@ -119,7 +121,7 @@ export function openSharedEventStream<T>(options: SharedStreamOptions<T>): () =>
 /** The same, with the handle a viewer needs to force a fresh connection. */
 export function openSharedEventStreamHandle<T>(options: SharedStreamOptions<T>): SharedStreamHandle {
   const env = options.env ?? browserEnv();
-  if (!env) return { stop: () => undefined, reconnect: () => undefined, post: () => undefined };
+  if (!env) return { stop: () => undefined, reconnect: () => undefined, reconnectIfClosed: () => undefined, post: () => undefined };
   const retryMs = env.retryMs ?? 3000;
 
   let closed = false;
@@ -175,6 +177,11 @@ export function openSharedEventStreamHandle<T>(options: SharedStreamOptions<T>):
         options.onLeadership?.(false);
       },
       reconnect: (url?: string) => { if (!closed) { closeSource(); openSource(url ?? options.url); } },
+      reconnectIfClosed: () => {
+        if (closed || retryTimer || !source || source.readyState !== (env.closedState ?? 2)) return;
+        closeSource();
+        openSource();
+      },
       post: () => undefined,
     };
   }
@@ -224,6 +231,11 @@ export function openSharedEventStreamHandle<T>(options: SharedStreamOptions<T>):
       if (closed || !releaseLeadership) return;
       closeSource();
       openSource(url ?? options.url);
+    },
+    reconnectIfClosed: () => {
+      if (closed || retryTimer || !releaseLeadership || !source || source.readyState !== (env.closedState ?? 2)) return;
+      closeSource();
+      openSource();
     },
     post: (message: unknown) => {
       if (!closed && channel) channel.postMessage(message);

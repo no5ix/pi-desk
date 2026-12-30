@@ -65,3 +65,23 @@ test("the fast paths that keep the view stable stay intact", () => {
     "the pagination path keeps its own request-id guard, separate from the replacement reads");
   assert.match(source, /if \(d\.wrapperRebuilt\) \{/, "the disk-ahead wrapper rebuild keeps closing and reopening the stream");
 });
+
+test("non-forced transcript and agent-state reads start independently", () => {
+  const load = source.slice(source.indexOf("const loadSession ="), source.indexOf("\n  const invalidateSessionReads"));
+  assert.ok(load.includes("const stateRequest = includeState && !options?.force"));
+  assert.ok(load.indexOf("const stateRequest =") < load.indexOf("const res = await fetchWithRetry"),
+    "the state request starts before the transcript response is awaited");
+  assert.ok(load.includes("if (stateRequest)"));
+  assert.ok(load.includes("if (options?.force) params.set(\"force\", \"1\")"));
+  assert.ok(load.includes("Forced reads wait until the session route has finished any wrapper rebuild."));
+});
+
+test("visibility restoration maintains the selected agent event stream", () => {
+  const marker = "const onVisible = () => {\n      if (document.visibilityState === \"visible\") {";
+  const start = source.indexOf(marker);
+  assert.notEqual(start, -1, "the selected-session lease effect has a visible handler");
+  const end = source.indexOf("document.addEventListener(\"visibilitychange\", onVisible)", start);
+  const handler = source.slice(start, end);
+  assert.ok(handler.includes("void renewLease()"));
+  assert.ok(handler.includes("maintainEventsConnected(sid)"));
+});
