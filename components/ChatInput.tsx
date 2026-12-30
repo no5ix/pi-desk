@@ -9,6 +9,7 @@ import type { TextContent, UserMessage } from "@/lib/types";
 import {
   clearDraft,
   clearSentDraft,
+  flushDraftImmediately,
   getDraft,
   loadStoredDraftAttachments,
   mergeRestoredSubmissionDraft,
@@ -2133,6 +2134,13 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
           files,
           ...(sendLaterAtRef.current !== null ? { sendLaterAt: sendLaterAtRef.current } : {}),
         };
+        // Do not rely on the normal debounced effect: the reader can reload during
+        // the fold before its timer runs. Persist the accepted prompt (and its parked
+        // New Session mirror) synchronously before clearing the visible editor.
+        if (draftKey) {
+          setDraft(draftKey, pendingSubmissionDraftRef.current);
+          flushDraftImmediately(draftKey);
+        }
         clearInput(true);
         await waitForSubmissionFold();
         // A draft-key switch or unmount can interrupt the fold. Do not let the old
