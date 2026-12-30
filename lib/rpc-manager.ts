@@ -45,9 +45,11 @@ import { conversationSupervisorEnabled } from "./session-ui-state-shared";
 import { readSessionUiState } from "./session-ui-state";
 import { backgroundTasksRunningCount, listBackgroundTasksRunning } from "./background-tasks/running-index";
 import { matchesTaskPattern, readAutoCompactionConfig, resolveAutoCompactionProjectId } from "./auto-compaction";
-import { evaluateAutoCompactionEligibility, findEarliestForegroundCompactionAnchorIndex, validateAutoCompactionContinuation } from "./auto-compaction-runtime.ts";
-
-const AUTO_COMPACTION_RETRY_DELAY_MS = 30_000;
+import {
+  evaluateAutoCompactionEligibility,
+  findEarliestForegroundCompactionAnchorIndex,
+  validateAutoCompactionContinuation,
+} from "./auto-compaction-runtime.ts";
 import { LongRunningCommandCollector } from "./long-running-command-collector.ts";
 import { getPiDeskConfigPath, isPiDeskSentinelEnabledSync } from "./pi-desk-config/store.ts";
 import { resolveSessionPluginExtensionPaths } from "./sandbox/plugin-worker-plan.ts";
@@ -197,6 +199,8 @@ import { runWokeByBackgroundTask } from "./background-tasks/completion-gate";
 import { readPermissionSettings, SANDBOX_MODE_STRICT, canonicalPath } from "./sandbox/core.mjs";
 import { getSessionExecutorRegistry, sessionSandboxActive } from "./sandbox/session-executor-registry.mjs";
 import { createUnsandboxedBuiltinApiDefinitions, createRelayBashOperations, createSessionSandboxToolDefinitions } from "./sandbox/session-tools";
+
+const AUTO_COMPACTION_RETRY_DELAY_MS = 30_000;
 
 // ============================================================================
 // Types
