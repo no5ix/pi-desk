@@ -2038,7 +2038,8 @@ export class AgentSessionWrapper {
         // A parent execution ending also closes any child executions it spawned.
         for (const id of this.autoCompactionForegroundStarts.keys()) {
           if (!id.startsWith(nestedPrefix)) continue;
-          this.longRunningCollector().recordForegroundEnd(id, Date.now(), foregroundExitCode(event));
+          // A parent exit code does not describe this descendant shell command.
+          this.longRunningCollector().recordForegroundEnd(id, Date.now());
           this.autoCompactionForegroundStarts.delete(id);
           this.autoCompactionCompactedForegroundIds.delete(id);
           this.autoCompactionForegroundAttemptedAt.delete(id);
@@ -2073,7 +2074,8 @@ export class AgentSessionWrapper {
       }
       for (const id of this.autoCompactionForegroundStarts.keys()) {
         if (id.startsWith(nestedPrefix)) {
-          this.longRunningCollector().recordForegroundEnd(id, Date.now(), foregroundExitCode(event));
+          // A parent exit code does not describe this descendant shell command.
+          this.longRunningCollector().recordForegroundEnd(id, Date.now());
           this.autoCompactionForegroundStarts.delete(id);
           this.autoCompactionCompactedForegroundIds.delete(id);
           this.autoCompactionForegroundAttemptedAt.delete(id);
