@@ -450,7 +450,7 @@ test("a send from the tall editor folds it in the batch that clears the box (no 
   const wordsGoneAt = body.indexOf('setValue("")');
   assert.ok(foldAt >= 0 && wordsGoneAt >= 0 && foldAt < wordsGoneAt,
     "the fold is asked before the words go — one batch, one commit, the animation starts with the send");
-  assert.match(body, /expanded, changeExpanded/, "the callback's deps carry the editor's state it folds");
+  assert.match(body, /expanded, textLines, compact, changeExpanded/, "the callback dependencies carry the local shape it folds");
 });
 
 test("an expanded send transitions directly to the empty one-line composer", () => {
