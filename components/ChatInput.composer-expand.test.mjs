@@ -727,15 +727,19 @@ test("the new-session welcome layout remains through runtime startup until the o
 
 test("prompt entrance never exposes the base style when restarted", () => {
   const entrance = chatInput.slice(chatInput.indexOf("const promptEntranceAnimationRef"), chatInput.indexOf("// The phone's keyboard", chatInput.indexOf("const promptEntranceAnimationRef")));
-  assert.ok(entrance.indexOf("promptEntranceAnimationRef.current?.cancel()") < entrance.indexOf('editor.style.opacity = "0"'),
-    "the previous filled animation is cancelled and the hidden inline style is installed in the same task");
-  assert.match(entrance, /editor\.animate\([\s\S]*?opacity: 0, transform: "translateY\(8px\)"[\s\S]*?opacity: 1, transform: "translateY\(0\)"/);
-  assert.match(entrance, /duration: 360[\s\S]*?fill: "both"/);
-  assert.match(entrance, /await animation\.finished\.catch/);
-  assert.match(entrance, /if \(prefersReducedMotion\(\)\)/,
+  const prepare = entrance.slice(entrance.indexOf("const preparePromptEntrance"), entrance.indexOf("const playPromptEntrance"));
+  const play = entrance.slice(entrance.indexOf("const playPromptEntrance"), entrance.indexOf("const startSubmissionEntrance"));
+  assert.ok(prepare.indexOf("promptEntranceAnimationRef.current?.cancel()") < prepare.indexOf("promptEntrancePreparedRef.current = Boolean(editor)"),
+    "the previous filled animation is retired before the next submission");
+  assert.ok(play.indexOf('editor.style.opacity = "0"') < play.indexOf("editor.animate("),
+    "the invisible first frame is installed in the same task before the replacement animation starts");
+  assert.match(play, /editor\\.animate\\([\\s\\S]*?opacity: 0, transform: "translateY\\(8px\\)"[\\s\\S]*?opacity: 1, transform: "translateY\\(0\\)"/);
+  assert.match(play, /duration: 360[\\s\\S]*?fill: "both"/);
+  assert.match(play, /await animation\\.finished\\.catch/);
+  assert.match(play, /if \\(prefersReducedMotion\\(\\)\\)/,
     "the entrance respects the user's reduced-motion setting");
-  assert.match(entrance, /resetPromptEntrance\(\)/,
-    "the filled animation and its temporary inline styles are removed together after completion");
+  assert.match(play, /resetPromptEntrance\\(\\)/,
+    "the filled animation and temporary inline styles are removed together after completion");
 });
 
 

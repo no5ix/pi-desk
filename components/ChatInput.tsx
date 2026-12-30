@@ -1133,23 +1133,17 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
     editor?.style.removeProperty("transform");
     promptEntrancePreparedRef.current = false;
   }, []);
-  // Hide the editor in the same task that clears the submitted draft. Keeping its layout
-  // intact lets the card fold normally, but no fully-visible frame can leak between the fold
-  // and the entrance animation (including when a previous WAAPI animation has a filled frame).
+  // Retire a previous filled animation before the card folds. Keep the editor visible during
+  // the fold; playPromptEntrance installs its hidden first frame and starts WAAPI in one task
+  // at fold completion, so the browser never paints the fully-visible base style between them.
   const preparePromptEntrance = useCallback(() => {
     const editor = composerRef.current?.querySelector<HTMLElement>(".chat-composer-editor");
     promptEntranceAnimationRef.current?.cancel();
     promptEntranceAnimationRef.current = null;
-    promptEntrancePreparedRef.current = false;
+    editor?.style.removeProperty("opacity");
+    editor?.style.removeProperty("transform");
+    promptEntrancePreparedRef.current = Boolean(editor) && !prefersReducedMotion();
     submissionEntrancePromiseRef.current = null;
-    if (!editor || prefersReducedMotion()) {
-      editor?.style.removeProperty("opacity");
-      editor?.style.removeProperty("transform");
-      return;
-    }
-    editor.style.opacity = "0";
-    editor.style.transform = "translateY(8px)";
-    promptEntrancePreparedRef.current = true;
   }, []);
   const playPromptEntrance = useCallback(async () => {
     const editor = composerRef.current?.querySelector<HTMLElement>(".chat-composer-editor");
@@ -1160,6 +1154,11 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
     }
     if (!promptEntrancePreparedRef.current) preparePromptEntrance();
     if (!promptEntrancePreparedRef.current) return;
+    // The first frame is applied before the animation is registered, in the same JS task.
+    // There is no paint opportunity at the visible base style, and the editor stayed visible
+    // throughout the card's height transition.
+    editor.style.opacity = "0";
+    editor.style.transform = "translateY(8px)";
     let animation: Animation;
     try {
       animation = editor.animate(
