@@ -137,8 +137,8 @@ test("the corner is measured out of the box, released and restored", () => {
     "a real change to the card's width (a window drag, an open panel, a keyboard) marks the recorded row width stale, so the count goes back to the box the text has now");
   assert.ok(/useLayoutEffect\(\(\) => \{[\s\S]*?cardShapeRef\.current = \{ stacked, expanded \};\s*\n\s*measureTextLines\(\);\s*\n\s*\}, \[value, expanded, stacked, composerTier, measureTextLines\]\);/.test(chatInput),
     "the prompt, the tier and the card's own state are what the count depends on, and the count is taken in the LAYOUT phase: a passive effect runs after the paint, so a paste painted the wrapped text clipped in the one-row card for a frame and folded on the next — the composer jumped once");
-  assert.ok(/new ResizeObserver\(\(\) => measureTextLines\(\)\)/.test(chatInput) && /observer\.observe\(ta\)/.test(chatInput),
-    "and the box is observed: a window drag, a keyboard or an open panel re-wraps the same text, and the corner has to follow");
+  assert.ok(/new ResizeObserver\(\(entries\) => \{[\s\S]*?measureTextLines\(\);\s*\n\s*\}\);/.test(chatInput) && /observer\.observe\(ta\)/.test(chatInput),
+    "and the box is observed: a window drag, a keyboard or an open panel re-wraps the same text, and the corner has to follow (the callback is gated on the width — see the send-collapse test)");
 });
 
 test("a prompt that shrinks back to the device's threshold folds the card again", () => {
@@ -402,4 +402,27 @@ test("the long prompt gets no second mark in the card's corner: the side chat st
   assert.match(chatInput, /sideChat=\{isStreaming && onSideChat \? \{/, "the side chat is the `+` menu's row while the run streams");
   const menu = readFileSync(new URL("./ComposerPlusMenu.tsx", import.meta.url), "utf8");
   assert.match(menu, /sideChat/, "and the hub renders that row");
+});
+
+test("the fold's height-only frames do not re-measure the line count (send-collapse jank)", () => {
+  // Expanding the composer and sending animates three boxes at once: the field's height,
+  // the card's 240ms fold, and the transcript spacer's damped curve. The textarea's
+  // ResizeObserver used to answer EVERY frame of those folds — the box's height is what
+  // animates — and each answer ran the line-count measurement: release the box's inline
+  // bounds (eight `!important` writes), read scrollHeight and four computed styles, restore.
+  // That is a forced synchronous layout of the composer and the transcript once per
+  // animation frame, landing in the same window as the send's React commit — the collapse
+  // a reader calls "very laggy". The count is a width phenomenon (it is taken at the
+  // one-row width), so a height-only frame can change nothing and the observer reports
+  // work only when the width moved: a window drag, an open panel, a tier change, a shape
+  // switch all move the width and still re-wrap the count.
+  const observer = /new ResizeObserver\(\(entries\) => \{[\s\S]*?\n    \}\);\n    observer\.observe\(ta\);/.exec(chatInput);
+  assert.ok(observer, "the textarea's observer reads the entries it is given");
+  const body = observer[0];
+  assert.match(body, /contentRect/, "the width comes off the entry — the callback paints no box read of its own");
+  assert.match(body, /if \(width === lastWidth\) return;/, "a height-only frame is dropped before any measurement");
+  assert.match(body, /lastWidth = width;/, "the width is recorded when work is reported");
+  assert.match(body, /measureTextLines\(\);/, "a width change still re-wraps the count");
+  assert.ok(!/new ResizeObserver\(\(\) => measureTextLines\(\)\)/.test(chatInput),
+    "no unconditional measure-per-box-change observer is left in the file");
 });

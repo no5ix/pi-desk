@@ -1294,7 +1294,23 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
   useEffect(() => {
     const ta = textareaRef.current;
     if (!ta || typeof ResizeObserver !== "function") return;
-    const observer = new ResizeObserver(() => measureTextLines());
+    // The count is the prompt wrapped at a WIDTH; the box's HEIGHT animates on its own —
+    // every frame of the card's 240ms fold (the row -> stacked switch, the corner's tall
+    // editor, the collapse a send runs through from the expanded card). Measuring on those
+    // height-only frames is the collapse jank: measureComposerTextLines releases the box's
+    // inline bounds (eight `!important` writes), reads scrollHeight and four computed
+    // styles, then restores — a forced synchronous layout of the composer and the whole
+    // transcript, once per animation frame, on top of the send's React commit and the
+    // spacer curve's own per-frame writes (lib/chat-composer-follow.ts exists to avoid
+    // exactly that read). A height-only frame cannot change a count taken at the row's
+    // width, so the observer reports work only when the width moved.
+    let lastWidth = Number.NaN;
+    const observer = new ResizeObserver((entries) => {
+      const width = entries[entries.length - 1]?.contentRect.width ?? 0;
+      if (width === lastWidth) return;
+      lastWidth = width;
+      measureTextLines();
+    });
     observer.observe(ta);
     return () => observer.disconnect();
   }, [measureTextLines]);
