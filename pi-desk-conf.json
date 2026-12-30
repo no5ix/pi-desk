@@ -188,7 +188,7 @@
       "toolNoProgressMs": 600000,
       "modelNoProgressMs": 600000,
       "waitingForInputMs": 60000,
-      "turnFinishedMs": 60000,
+      "turnFinishedMs": 8000,
       "blockedWaitMs": 60000,
       "backgroundTaskNoProgressMs": 600000,
       "subagentNoReportMs": 1200000
