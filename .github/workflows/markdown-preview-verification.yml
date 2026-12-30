@@ -67,6 +67,10 @@ jobs:
             lib/supervisor-notice.test.mjs \
             lib/supervisor-settings.test.mjs \
             runtime/supervisor-switch.test.mjs
+      - name: Run automatic compaction regression tests
+        run: |
+          node --experimental-strip-types --test \
+            lib/rpc-manager-auto-compaction.test.mjs
       - name: Type-check the complete application
         run: npx tsc --noEmit
       - name: Benchmark representative large Markdown documents
