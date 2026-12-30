@@ -2122,6 +2122,9 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
       if (clearBeforeSubmit && unchanged()) {
         clearInput();
         await waitForSubmissionFold();
+        // A draft-key switch or unmount can interrupt the fold. Do not let the old
+        // composer submit after its ownership has been retired.
+        if (generation !== submissionGenerationRef.current || draftKeyRef.current !== draftKey) return false;
       }
       // Send Later is a durable async operation. Keep its draft visible and locked until the
       // scheduler confirms success; clearing before this promise settles made the chat look
