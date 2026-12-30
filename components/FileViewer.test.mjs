@@ -130,14 +130,13 @@ test("closed panels defer Markdown parsing while preserving the selected preview
   assert.match(source, /const tocHeadings = useMemo\([\s\S]*?previewEnabled \? parseMarkdownHeadings/);
 });
 
-test("large Markdown previews defer off-screen block layout and paint", () => {
-  assert.match(source, /const markdownPreviewIsLarge = previewWords\.length >= 32_000/);
-  assert.match(source, /markdown-file-preview--large/);
+test("large Markdown previews defer code highlighting without distorting document geometry", () => {
+  assert.match(source, /const deferMarkdownCodeHighlight = previewWords\\.length >= 32_000/);
   assert.match(source, /deferCodeHighlight: boolean;/);
-  assert.match(source, /deferHighlight=\{deferCodeHighlight\}/);
-  assert.match(source, /nearViewportRoot=\{fileViewerScrollRoot\}/);
-  assert.match(theme, /\.markdown-file-preview--large > \* \{[\s\S]*?content-visibility: auto;[\s\S]*?contain-intrinsic-size: auto 64px;/);
-  assert.match(theme, /\.markdown-file-preview--large li \{[\s\S]*?content-visibility: auto;/);
+  assert.match(source, /deferHighlight=\\{deferCodeHighlight\\}/);
+  assert.match(source, /nearViewportRoot=\\{fileViewerScrollRoot\\}/);
+  assert.doesNotMatch(theme, /content-visibility:\\s*auto/);
+  assert.doesNotMatch(theme, /contain-intrinsic-size/);
 });
 
 test("markdown preview links carry PDF page fragments", () => {
