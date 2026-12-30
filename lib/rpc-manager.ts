@@ -2330,10 +2330,14 @@ export class AgentSessionWrapper {
       .flatMap((entry) => entry.messages.filter((message) => message.role !== "system"));
     if (messagesToSummarize.length === 0) return abandoned("no_summarizable_messages");
 
-    // Revalidate the exact execution IDs that authorized this attempt. A new task
-    // matching the same project pattern cannot keep a stale summary alive.
+    const signal = options.signal;
     const taskStillRunning = async (): Promise<{ ok: true } | { ok: false; reason: string }> => {
       if (!this.isAlive()) return { ok: false, reason: "session_destroyed" };
+      if (signal.aborted) {
+        return { ok: false, reason: typeof signal.reason === "string" ? signal.reason : "aborted" };
+      }
+      // Revalidate the exact execution IDs that authorized this attempt. A new task
+      // matching the same project pattern cannot keep a stale summary alive.
       const activeForegroundTaskIds = new Set(
         [...options.foregroundExecutionIds].filter((id) => {
           const task = this.autoCompactionForegroundStarts.get(id);
@@ -2370,6 +2374,9 @@ export class AgentSessionWrapper {
           return { ok: false, reason: "background_registry_unavailable" };
         }
         const result = await bridge.client.list(cursor ? { cursor, limit: 50 } : { limit: 50 }).catch(() => null);
+        if (signal.aborted) {
+          return { ok: false, reason: typeof signal.reason === "string" ? signal.reason : "aborted" };
+        }
         if (!result) return { ok: false, reason: "background_registry_unavailable" };
         const bridgeState = bridge.client.getState();
         if (getBackgroundTasksBridge(this.sessionId) !== bridge || !bridgeState.ready) {
@@ -2421,7 +2428,7 @@ export class AgentSessionWrapper {
     const initialTaskCheck = await taskStillRunning();
     if (!initialTaskCheck.ok) return abandoned(initialTaskCheck.reason);
 
-    const signal = options.signal;
+    signal.throwIfAborted();
     const auth = await session.modelRuntime.getAuth(model, { signal });
     signal.throwIfAborted();
     const requestModel = auth?.auth.baseUrl ? { ...model, baseUrl: auth.auth.baseUrl } : model;
