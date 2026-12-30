@@ -75,3 +75,28 @@ export function WorktreeIcon({ size = 12 }: { size?: number }) {
     </svg>
   );
 }
+
+/**
+ * The panel's file list: a bulleted list of files, on the composer-menu glyph
+ * geometry (16px, round caps, 1.75 stroke). The worktree picker's
+ * `File List Worktree` row carries it, so the row names the panel view it
+ * moves with that view's own shape.
+ */
+export function FileListIcon({ size = 12 }: { size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.75"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M8 6h13M8 12h13M8 18h13" />
+      <path d="M3.5 6h.01M3.5 12h.01M3.5 18h.01" />
+    </svg>
+  );
+}

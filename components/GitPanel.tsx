@@ -19,7 +19,7 @@ import type { WorkingTreeFile } from "@/lib/git/types";
 import { MENU_GAP } from "@/lib/menu-placement";
 import { GitBranchIcon, GitCommitIcon, GitIconButton, GitLogIcon, GitRefreshIcon, GitStatusWarningItem, GitSuccessIcon, GitTabs, type Anchored } from "./git/git-ui";
 import { withRunningMark } from "@/lib/git/running-label";
-import { ProjectFolderIcon, WorktreeIcon } from "./GitIcons";
+import { FileListIcon, ProjectFolderIcon, WorktreeIcon } from "./GitIcons";
 
 /**
  * The right panel's Git view: Branchshift's two surfaces, in pi-desk's panel.
@@ -86,6 +86,13 @@ interface Props {
   projects?: { path: string; name: string }[];
   /** A worktree of the same repository, selected from the switcher. */
   onSwitchRepository?: (cwd: string) => void;
+  /**
+   * The folder the panel's file list shows, probe-gated by the shell. The
+   * worktree picker's first row, `File List Worktree`: one press makes the
+   * Git view read this checkout — the mirror of the file list menu's
+   * `Git View Worktree Folder` row (components/FileListProjectMenu.tsx).
+   */
+  fileListCwd?: string | null;
   /**
    * A file the tree's menu asked the history of: the log switches to that file,
    * with its chip. The panel reports the request consumed (`onGitFileRequestDone`)
@@ -212,7 +219,7 @@ const LOCATE_REF_MARK_MS = 3000;
  */
 const COMMIT_AUTO_REFRESH_MS = 8000;
 
-export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepository, onBusyChange, projects, fileHistoryPath, onGitFileRequestDone, gitLogRequest, active = true, workerRunning = false, onAiMerge, onAiRebase, onChangesCountChange, onRepositoryChanged, initialTab, onTabChange }: Props) {
+export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepository, fileListCwd, onBusyChange, projects, fileHistoryPath, onGitFileRequestDone, gitLogRequest, active = true, workerRunning = false, onAiMerge, onAiRebase, onChangesCountChange, onRepositoryChanged, initialTab, onTabChange }: Props) {
   const { t } = useI18n();
   const [activeCwd, setActiveCwd] = useState(cwd);
   // The phone opens on the branch tree (the list it shows first), and the split opens
@@ -374,6 +381,7 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
   const [submenuProject, setSubmenuProject] = useState<string | null>(null);
   const [submenuRepos, setSubmenuRepos] = useState<Record<string, GitRepoList>>({});
   const [submenuLoading, setSubmenuLoading] = useState(false);
+
 
   /**
    * The server's copy of the project list, read when the switcher opens.
@@ -1026,6 +1034,27 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
                       <GitRefreshIcon />
                     </GitIconButton>
                   </div>
+                  {/* The picker's first row, in every state (loading, empty, list):
+                      one press makes the Git view read the checkout the panel's file
+                      list shows — the mirror of the file list menu's `Git View
+                      Worktree Folder` row, and the press runs through the same
+                      switch every worktree row below it uses. The check says the two
+                      views already read the same checkout. */}
+                  {fileListCwd ? (
+                    <button type="button" role="menuitemradio" aria-checked={fileListCwd === activeCwd}
+                      className={`git-repo-row${fileListCwd === activeCwd ? " is-selected" : ""}`}
+                      title={fileListCwd}
+                      onClick={() => {
+                        setReposOpen(false);
+                        setSubmenuProject(null);
+                        setActiveCwd(fileListCwd);
+                        onSwitchRepository?.(fileListCwd);
+                      }}>
+                      <span className="composer-plus-row-icon" aria-hidden="true"><FileListIcon size={16} /></span>
+                      <span className="git-repo-row-name">{t("git.fileListWorktree")}</span>
+                      <span className="git-repo-row-parent">{fileListCwd}</span>
+                    </button>
+                  ) : null}
                   {submenuLoading && !submenuList ? <div className="git-repo-row git-repo-empty">{t("git.repoLoading")}</div> : null}
                   {(submenuList?.repos ?? []).map((repo) => (
                     <button key={repo.id} type="button" role="menuitemradio" aria-checked={repo.id === activeCwd}

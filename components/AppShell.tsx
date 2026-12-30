@@ -6715,6 +6715,7 @@ function extensionLanguage(filePath: string, current: string | null | undefined)
                 workerRunning={gitPanelWorkerRunning}
                 projects={appProjectList.length ? appProjectList : undefined}
                 onSwitchRepository={handleGitPanelSwitchRepository}
+                fileListCwd={panelFolder}
                 onOpenFile={handleGitPanelOpenFile}
                 onOpenFileGitDiff={handleGitPanelOpenFileDiff}
                 fileHistoryPath={gitFileRequest?.kind === "history" ? gitFileRequest.path : null}
