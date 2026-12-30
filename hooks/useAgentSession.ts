@@ -1574,10 +1574,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // alongside the larger session request. Forced reads remain sequential: the
       // session route may rebuild a stale runtime wrapper, and state must observe it.
       const stateRequest = includeState && !options?.force
-        ? fetch(`/api/sessions/${encodeURIComponent(sid)}/state`)
+        ? fetchWithRetry(`/api/sessions/${encodeURIComponent(sid)}/state`, { shouldRetry: isCurrent })
           .then(async (response) => {
             if (!response.ok) throw new Error(`HTTP ${response.status}`);
-            return await response.json() as { running: boolean; state?: AgentStateResponse };
+            return await readJsonWithDeadline<{ running: boolean; state?: AgentStateResponse }>(response, PANEL_READ_TIMEOUT_MS);
           })
           .then((value) => ({ value }), (error: unknown) => ({ error }))
         : null;
@@ -1953,9 +1953,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           agentState = result.value;
         } else {
           // Forced reads wait until the session route has finished any wrapper rebuild.
-          const stateRes = await fetch(`/api/sessions/${encodeURIComponent(sid)}/state`);
+          const stateRes = await fetchWithRetry(`/api/sessions/${encodeURIComponent(sid)}/state`, { shouldRetry: isCurrent });
           if (!stateRes.ok) throw new Error(`HTTP ${stateRes.status}`);
-          agentState = await stateRes.json() as { running: boolean; state?: AgentStateResponse };
+          agentState = await readJsonWithDeadline<{ running: boolean; state?: AgentStateResponse }>(stateRes, PANEL_READ_TIMEOUT_MS);
         }
         if (!isCurrent()) return null;
 
