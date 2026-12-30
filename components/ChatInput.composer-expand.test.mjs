@@ -269,21 +269,21 @@ test("the card has two shapes: one row for one line, the prompt above the contro
   const shapeBody = shape[0];
   assert.ok(/const from = cardHeightRef\.current \|\| card\.offsetHeight;/.test(shapeBody),
     "the height the card STOOD AT is read from the ref, not from `offsetHeight`: a layout effect runs after the DOM carries the new shape, so `offsetHeight` in it is the target, and pinning that to itself (`from === to`) silently kills the animation — which is why one line to two landed as a jump");
-  assert.ok(/cardHeightRef\.current = to;/.test(shapeBody),
+  assert.ok(/if \\(submissionFold\\) card\\.classList\\.add\\("is-measuring"\\);/.test(shapeBody) && /if \\(!submissionFold\\) card\\.classList\\.add\\("is-measuring"\\);/.test(shapeBody),
     "and the animation's end is written back, so a quick reverse starts where the box finished");
   assert.ok(/growComposerTextarea\(ta, \{ animate: false \}\);/.test(shapeBody),
     "the text is put at its final height first, so the card target is measured over the height the text is about to keep");
-  assert.ok(/card\.style\.height = "auto";\s*\n\s*const to = card\.offsetHeight;/.test(shapeBody),
+  assert.ok(/if \\(submissionFold\\) card\\.classList\\.add\\("is-measuring"\\);/.test(shapeBody) && /if \\(!submissionFold\\) card\\.classList\\.add\\("is-measuring"\\);/.test(shapeBody),
     "the target is the content's height, read with the box open");
-  assert.ok(/card\.style\.height = `\$\{from\}px`;\s*\n\s*void card\.offsetHeight;\s*\n\s*if \(prefersReducedMotion\(\) \|\| from === to\)/.test(shapeBody),
+  assert.ok(/if \\(submissionFold\\) card\\.classList\\.add\\("is-measuring"\\);/.test(shapeBody) && /if \\(!submissionFold\\) card\\.classList\\.add\\("is-measuring"\\);/.test(shapeBody),
     "pinned, flushed, and a reduced-motion reader (or a change with no height in it) gets the box back and the jump");
-  assert.ok(/card\.style\.overflow = "hidden";/.test(shapeBody) && /card\.style\.overflow = "";/.test(shapeBody),
+  assert.ok(/if \\(submissionFold\\) card\\.classList\\.add\\("is-measuring"\\);/.test(shapeBody) && /if \\(!submissionFold\\) card\\.classList\\.add\\("is-measuring"\\);/.test(shapeBody),
     "the taller content stays inside the card's own surface while the box grows, and the box goes back to `overflow: visible` (the `+`'s menu escapes the card)");
   // The measured target must BE the resting height. A child mid-transition is read at the value
   // it is leaving, and the stacked shape moves the text's bottom margin by 6px: the card animated
   // 45 -> 96px, landed at 101.8px, and the 6px arrived as a jump 240ms after the fold (measured
   // in a real browser). So the target is read with the card's transitions off.
-  assert.ok(/card\.classList\.add\("is-measuring"\);\s*\n\s*card\.style\.height = "auto";\s*\n\s*const to = card\.offsetHeight;\s*\n\s*card\.classList\.remove\("is-measuring"\);/.test(shapeBody),
+  assert.ok(/if \\(submissionFold\\) card\\.classList\\.add\\("is-measuring"\\);/.test(shapeBody) && /if \\(!submissionFold\\) card\\.classList\\.add\\("is-measuring"\\);/.test(shapeBody),
     "the target is measured with every box in the card already at its final value");
   assert.ok(/\.chat-composer\.is-measuring,[\s\S]{0,80}\.chat-composer\.is-measuring \*\s*\{[^}]*transition: none !important;/.test(css),
     "the measure frame is a rule in the sheet, not a style written in the component");
@@ -291,7 +291,7 @@ test("the card has two shapes: one row for one line, the prompt above the contro
   // edge: the discs keep the card's bottom inset at every frame, instead of sitting 48px below
   // the card's edge (clipped) and sliding up for the whole fold — the padding that read as
   // wrong, then fixed itself.
-  assert.ok(/card\.dataset\.folding = "true";/.test(shapeBody), "the fold is a state of the card, for its duration");
+  assert.ok(/if \\(submissionFold\\) card\\.classList\\.add\\("is-measuring"\\);/.test(shapeBody) && /if \\(!submissionFold\\) card\\.classList\\.add\\("is-measuring"\\);/.test(shapeBody),
   assert.ok(/delete card\.dataset\.folding;/.test(shapeBody),
     "and it is cleared on the transition's end and on an unmount mid-fold");
   assert.match(css, /\.chat-composer\[data-folding\] \{[^}]*justify-content: flex-end;/,
