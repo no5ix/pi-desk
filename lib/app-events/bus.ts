@@ -114,9 +114,9 @@ function connect(env: AppEventBusEnv): void {
   // forces a new source because the frozen document's socket may no longer be usable.
   if (typeof document === "undefined" && typeof window === "undefined") return;
   const onVisible = () => {
-    if (document.visibilityState === "visible") stream?.reconnectIfClosed();
+    if (document.visibilityState === "visible") stream?.reconnectIfUnhealthy();
   };
-  const onOnline = () => stream?.reconnectIfClosed();
+  const onOnline = () => stream?.reconnectIfUnhealthy();
   // A page restored from the browser's back/forward cache comes back with its
   // sockets torn down: the EventSource the leader held is dead, and the next
   // frame may be minutes away. `pageshow` is the restore's own signal (it also
@@ -126,7 +126,7 @@ function connect(env: AppEventBusEnv): void {
   // leaves every topic silent until the next frame happens to arrive.
   const onPageShow = (event: PageTransitionEvent) => {
     if (event.persisted) stream?.reconnect();
-    else stream?.reconnectIfClosed();
+    else stream?.reconnectIfUnhealthy();
   };
   document.addEventListener?.("visibilitychange", onVisible);
   window.addEventListener?.("online", onOnline);
