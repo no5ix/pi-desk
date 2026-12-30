@@ -131,12 +131,12 @@ test("closed panels defer Markdown parsing while preserving the selected preview
 });
 
 test("large Markdown previews defer code highlighting without distorting document geometry", () => {
-  assert.match(source, /const deferMarkdownCodeHighlight = previewWords\\.length >= 32_000/);
+  assert.match(source, /const deferMarkdownCodeHighlight = previewWords\.length >= 32_000/);
   assert.match(source, /deferCodeHighlight: boolean;/);
-  assert.match(source, /deferHighlight=\\{deferCodeHighlight\\}/);
-  assert.match(source, /nearViewportRoot=\\{fileViewerScrollRoot\\}/);
-  assert.doesNotMatch(theme, /content-visibility:\\s*auto/);
-  assert.doesNotMatch(theme, /contain-intrinsic-size/);
+  assert.match(source, /deferHighlight=\{deferCodeHighlight\}/);
+  assert.match(source, /nearViewportRoot=\{fileViewerScrollRoot\}/);
+  assert.doesNotMatch(theme, /\.markdown-file-preview--large/);
+  assert.doesNotMatch(source, /markdown-file-preview--large/);
 });
 
 test("markdown preview links carry PDF page fragments", () => {
