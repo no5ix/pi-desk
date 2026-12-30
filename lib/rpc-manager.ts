@@ -2569,6 +2569,7 @@ export class AgentSessionWrapper {
           return;
         }
         if (result.sessionId !== this.sessionId || (bridgeState.activationId && result.activationId !== bridgeState.activationId)) {
+          this.clearAutoCompactionBackgroundSnapshot();
           this.reportAutoCompactionDiagnostic("abandoned", "background_snapshot_identity_mismatch", {
             expectedSessionId: this.sessionId,
             actualSessionId: result.sessionId,
