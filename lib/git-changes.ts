@@ -563,19 +563,16 @@ export async function getGitFileDiff(cwd: string, filePath: string, ref?: string
     // change — painted under one file's name.
     if (!record) return { supported: false };
     const parentPath = record.oldPath ?? relative;
-    const patch = await runCommitPatch(
-      repositoryRoot,
-      sha,
-      parentCount,
-      record.status === "renamed" && record.oldPath ? [record.oldPath, record.newPath] : [relative],
-    );
+    const patchPaths = record.status === "renamed" && record.oldPath
+      ? [record.oldPath, record.newPath]
+      : [relative];
 
     if (record.status === "deleted") {
-      // The file is gone from the commit, and usually from the working tree, and
-      // it is still displayable: the parent's blob is the whole left side, and the
-      // right side is empty. Reading the commit's own blob for it (the shape this
-      // replaced did) answers "no side", and the pane lost the deletion.
-      const original = await readSideBlob(repositoryRoot, `${sha}^:${parentPath}`, []);
+      // The patch and parent blob are independent Git reads.
+      const [patch, original] = await Promise.all([
+        runCommitPatch(repositoryRoot, sha, parentCount, patchPaths),
+        readSideBlob(repositoryRoot, `${sha}^:${parentPath}`, []),
+      ]);
       if (original !== null) {
         return { supported: true, status: "deleted", ...(patch ? { patch } : {}), original, modified: "" };
       }
@@ -584,25 +581,25 @@ export async function getGitFileDiff(cwd: string, filePath: string, ref?: string
         : { supported: false };
     }
 
-    const modified = await readSideBlob(repositoryRoot, `${sha}:${record.newPath}`, []);
+    const modifiedSpec = `${sha}:${record.newPath}`;
+    const originalSpec = `${sha}^:${parentPath}`;
+    const [patch, modified, original] = await Promise.all([
+      runCommitPatch(repositoryRoot, sha, parentCount, patchPaths),
+      readSideBlob(repositoryRoot, modifiedSpec, []),
+      record.status === "added" ? Promise.resolve("") : readSideBlob(repositoryRoot, originalSpec, []),
+    ]);
     if (modified === null) {
       // A side that cannot be carried — over the size cap, or binary. The patch is
-      // the answer then, and a binary change has no text patch either, so the
-      // answer says there is nothing to show rather than painting bytes as text.
+      // the answer then, and a binary change has no text patch either.
       return patch
         ? { supported: true, status: record.status, patch }
         : { supported: false };
     }
-    const original = record.status === "added"
-      // A file the commit added has no earlier side: the empty string is the
-      // honest answer, and it is what paints the file as wholly added.
-      ? ""
-      : (await readSideBlob(repositoryRoot, `${sha}^:${parentPath}`, [])) ?? "";
+    const originalText = original ?? "";
     return patch
-      ? { supported: true, status: record.status, patch, original, modified }
-      // A pure rename has no hunks: `similarity index 100%` is git's whole patch,
-      // and the pair — the old path's text beside the new path's — is the diff.
-      : { supported: true, status: record.status, original, modified };
+      ? { supported: true, status: record.status, patch, original: originalText, modified }
+      // A pure rename has no hunks: the two sides still provide the whole comparison.
+      : { supported: true, status: record.status, original: originalText, modified };
   }
   // Git names the repository by its real path, while the file and the cwd may be named
   // through a link: compare real paths. A file whose real path leaves the repository
