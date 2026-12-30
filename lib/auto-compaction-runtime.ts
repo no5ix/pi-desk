@@ -21,6 +21,7 @@ export interface AutoCompactionEligibilityInput {
   contextThreshold: number;
   hasTaskPatterns: boolean;
   matchingForegroundTasks: number;
+  activeMatchingForegroundTasks: number;
   unanchoredForegroundTasks: number;
   retryBackoffTasks: number;
   alreadyCompactedTasks: number;
@@ -49,7 +50,7 @@ export function evaluateAutoCompactionEligibility(
   }
   if (input.contextPercent < input.contextThreshold) return { eligible: false, reason: "below_threshold" };
   if (!input.hasTaskPatterns) return { eligible: false, reason: "no_task_patterns" };
-  if (input.isStreaming && (input.hasStreamingMessage || input.matchingForegroundTasks === 0)) {
+  if (input.isStreaming && (input.hasStreamingMessage || input.activeMatchingForegroundTasks === 0)) {
     return { eligible: false, reason: "model_generating" };
   }
   if (input.matchingForegroundTasks > 0) return { eligible: true, reason: "eligible_foreground" };
