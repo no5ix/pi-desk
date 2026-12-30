@@ -1016,7 +1016,7 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
           {reposOpen && repoMenuPortalReady && typeof document !== "undefined" ? createPortal(
             <div
               ref={repoMenuRef}
-              className="native-popover app-menu git-repo-menu"
+              className={`native-popover app-menu git-repo-menu${submenuProject ? " git-repo-menu-worktrees" : ""}`}
               role="menu"
               aria-label={t("git.repoSwitcher")}
               style={repoMenuAt ? { top: repoMenuAt.top, left: repoMenuAt.left } : undefined}
@@ -1078,7 +1078,6 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
                       }}>
                       <span className="composer-plus-row-icon" aria-hidden="true"><FileListIcon size={16} /></span>
                       <span className="git-repo-row-name">{t("git.fileListWorktree")}</span>
-                      <span className="git-repo-row-parent">{fileListCwd}</span>
                     </button>
                   ) : null}
                   {projectRows.map((project) => (

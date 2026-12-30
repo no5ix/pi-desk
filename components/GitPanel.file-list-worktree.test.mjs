@@ -5,21 +5,22 @@ import test from "node:test";
 const panel = await readFile(new URL("./GitPanel.tsx", import.meta.url), "utf8");
 const shell = await readFile(new URL("./AppShell.tsx", import.meta.url), "utf8");
 const icons = await readFile(new URL("./GitIcons.tsx", import.meta.url), "utf8");
+const css = await readFile(new URL("../app/native-theme.css", import.meta.url), "utf8");
 const i18n = await readFile(new URL("../lib/i18n/locale-plugins.ts", import.meta.url), "utf8");
 
 /**
  * The repository switcher's root page carries `File List Worktree` as its
  * first menu item, above every project row (by request).
  *
- * The Git view's repository switcher opens on the app's projects — Projects,
- * a refresh, `pi-desk`, … The very first menu item under that header is
- * `File List Worktree`: one press makes the Git view read the checkout the
- * panel's file list shows. It is the mirror of the file list menu's
- * `Git View Worktree Folder` row (ba09a9f79,
- * `components/FileListProjectMenu.git-view-worktree.test.mjs`), and it wears
- * the panel file list's own glyph, the folder's path, and the check when the
- * two views already read the same checkout. It is a press, not a setting, and
- * it lives on the root page — the project submenu is left as it was.
+ * One press makes the Git view read the checkout the panel's file list shows
+ * — the mirror of the file list menu's `Git View Worktree Folder` row
+ * (ba09a9f79). The row wears the panel file list's own glyph and the check
+ * when the two views already read the same checkout, and it shows no folder
+ * path: the root menu's width fits the longest project name, not a worktree
+ * path (the path is the row's tooltip). On the worktree page the menu sizes
+ * to the longest row name and its whole branch name — no branch is cut off.
+ * The row is a press, not a setting, and it lives on the root page — the
+ * submenu keeps its rows alone.
  */
 
 test("the switcher's first menu item is the File List Worktree pick", () => {
@@ -34,8 +35,9 @@ test("the switcher's first menu item is the File List Worktree pick", () => {
   assert.match(row, /role="menuitemradio"/, "the row is a radio menu item, as the mirror row is");
   assert.match(row, /aria-checked=\{fileListCwd === activeCwd\}/, "the row carries the check when the Git view already reads that checkout");
   assert.match(row, /<FileListIcon size=\{16\}/, "the row wears the panel file list's own glyph");
-  assert.match(row, /title=\{fileListCwd\}/, "the row carries the folder's path, as the mirror row does");
-  assert.match(row, /<span className="git-repo-row-parent">\{fileListCwd\}<\/span>/, "the path rides the row's trailing slot");
+  assert.match(row, /title=\{fileListCwd\}/, "the folder is the row's tooltip");
+  assert.ok(!row.includes("git-repo-row-parent"),
+    "the row shows no folder path: the root menu's width fits the longest project name, not a worktree path");
   assert.match(row, /setActiveCwd\(fileListCwd\);\s*onSwitchRepository\?\.\(fileListCwd\);/,
     "the press switches the Git view through the same path every worktree row uses");
 
@@ -51,6 +53,15 @@ test("the project submenu keeps only the worktree rows", () => {
   assert.ok(submenuStart > 0 && rootPage > submenuStart, "submenu branch, then the root page");
   assert.ok(!panel.slice(submenuStart, rootPage).includes("git.fileListWorktree"),
     "the row is not in the submenu — it is the root page's first item, as asked");
+});
+
+test("the width contract: the root fits the project names, the worktree page fits the branches", () => {
+  assert.ok(panel.includes('native-popover app-menu git-repo-menu${submenuProject ? " git-repo-menu-worktrees" : ""}'),
+    "the menu names its worktree page, so the branch-fit rule applies there alone");
+  assert.match(css, /\.app-menu\.git-repo-menu\.git-repo-menu-worktrees \.git-repo-row-branch \{\n  max-width: none;\n}/,
+    "the worktree page lifts the 45% trailing cap: the menu sizes to the longest row name and its whole branch name");
+  assert.match(css, /\.git-repo-row-branch,\n\.git-repo-row-parent \{[\s\S]*?max-width: 45%;/,
+    "the shared 45% cap stays for the root page and the other menus that share the row contract");
 });
 
 test("the shell hands the switcher the file list's own gated folder", () => {

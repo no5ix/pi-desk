@@ -22659,6 +22659,13 @@ html[data-keyboard-open] .chat-composer.is-expanded .chat-composer-editor > .cha
 .git-repo-row-branch > svg {
   flex: 0 0 auto;
 }
+/* The worktree page's branch names are the point of that page: on it the
+   menu sizes to every row's name and branch whole, so no branch is cut off.
+   The root page keeps the shared 45% trailing cap. */
+.app-menu.git-repo-menu.git-repo-menu-worktrees .git-repo-row-branch {
+  max-width: none;
+}
+
 .git-repo-row-parent {
   direction: rtl;
 }
