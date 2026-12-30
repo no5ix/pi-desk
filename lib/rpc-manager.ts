@@ -738,6 +738,7 @@ export class AgentSessionWrapper {
   private autoCompactionBackgroundTasks = new Map<string, { command: string; name: string; startTime: number }>();
   private autoCompactionBackgroundRefreshPromise: Promise<void> | null = null;
   private autoCompactionBackgroundRefreshQueued = false;
+  private autoCompactionBackgroundActivationId: string | null = null;
   private readonly autoCompactionCompactedForegroundIds = new Set<string>();
   private autoCompactionForegroundAttemptedAt = new Map<string, number>();
   private autoCompactionBackgroundAttemptedAt = new Map<string, number>();
@@ -2539,6 +2540,7 @@ export class AgentSessionWrapper {
 
   private clearAutoCompactionBackgroundSnapshot(): void {
     this.autoCompactionBackgroundTasks.clear();
+    this.autoCompactionBackgroundActivationId = null;
     this.autoCompactionCompactedBackgroundIds.clear();
     this.autoCompactionBackgroundAttemptedAt.clear();
     this.syncAutomaticIdleCompactionMonitor();
@@ -2609,6 +2611,11 @@ export class AgentSessionWrapper {
         return;
       }
 
+      if (this.autoCompactionBackgroundActivationId !== activationId) {
+        this.autoCompactionBackgroundActivationId = activationId;
+        this.autoCompactionCompactedBackgroundIds.clear();
+        this.autoCompactionBackgroundAttemptedAt.clear();
+      }
       const running = new Map<string, { command: string; name: string; startTime: number }>();
       for (const view of tasks) {
         if (view.kind !== "shell" || view.task.isAgent === true) continue;
@@ -4743,6 +4750,7 @@ export class AgentSessionWrapper {
     this.autoCompactionBackgroundTasks.clear();
     this.autoCompactionBackgroundRefreshQueued = false;
     this.autoCompactionBackgroundRefreshPromise = null;
+    this.autoCompactionBackgroundActivationId = null;
     this.autoCompactionCompactedForegroundIds.clear();
     this.autoCompactionCompactedBackgroundIds.clear();
     this.autoCompactionForegroundAttemptedAt.clear();
