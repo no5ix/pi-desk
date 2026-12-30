@@ -28,7 +28,7 @@ permissions:
 
 concurrency:
   group: markdown-preview-verification-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   markdown-preview:
