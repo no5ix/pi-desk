@@ -3391,9 +3391,14 @@ function SessionItem({
 
   const startRename = useCallback(() => {
     if (session.transient) return;
-    setRenameValue(session.name ?? "");
+    // Seed the input with the title the row shows. A session with no stored name
+    // displays the first message (or its id) as the title; seeding from
+    // `session.name` alone opened the rename box empty. commitRename treats a
+    // value equal to `title` as a no-op, so an untouched rename of a fallback
+    // title never persists it as a real name.
+    setRenameValue(title);
     setRenaming(true);
-  }, [session.name, session.transient]);
+  }, [title, session.transient]);
 
   const beginDeleteConfirmation = useCallback(() => {
     if (session.transient) return;

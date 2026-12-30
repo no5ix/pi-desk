@@ -166,6 +166,16 @@ test("does not persist an unchanged fallback title ending in whitespace", () => 
   );
 });
 
+test("seeds the rename input with the title the row displays", () => {
+  // A session with no stored name shows the first message (or its id) as the
+  // title; seeding from `session.name` alone opened the rename box empty.
+  assert.match(
+    sessionItemSource,
+    /const startRename = useCallback\(\(\) => \{[\s\S]*?setRenameValue\(title\);[\s\S]*?setRenaming\(true\);/,
+  );
+  assert.doesNotMatch(sessionItemSource, /setRenameValue\(session\.name \?\? ""\)/);
+});
+
 test("offers the downstream context-menu hook only on a normal session row", () => {
   assert.match(sessionItemSource, /const handleContextMenu[\s\S]*?dispatchSessionRowContextMenu\(\{/);
   assert.match(
