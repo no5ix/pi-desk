@@ -267,43 +267,39 @@ test("the card has two shapes: one row for one line, the prompt above the contro
   const shape = /useLayoutEffect\(\(\) => \{[\s\S]*?\}, \[stacked, expanded\]\);/.exec(chatInput);
   assert.ok(shape, "an effect keyed to the card's shape AND the corner's open: the tall editor is the same move, taken further");
   const shapeBody = shape[0];
-  assert.ok(/const from = cardHeightRef\.current \|\| card\.offsetHeight;/.test(shapeBody),
-    "the height the card STOOD AT is read from the ref, not from `offsetHeight`: a layout effect runs after the DOM carries the new shape, so `offsetHeight` in it is the target, and pinning that to itself (`from === to`) silently kills the animation — which is why one line to two landed as a jump");
-  assert.ok(/if \(submissionFold\) card\.classList\.add\("is-measuring"\);/.test(shapeBody) && /if \(!submissionFold\) card\.classList\.add\("is-measuring"\);/.test(shapeBody),
-    "and the animation's end is written back, so a quick reverse starts where the box finished");
-  assert.ok(/growComposerTextarea\(ta, \{ animate: false \}\);/.test(shapeBody),
-    "the text is put at its final height first, so the card target is measured over the height the text is about to keep");
-  assert.ok(/if \(submissionFold\) card\.classList\.add\("is-measuring"\);/.test(shapeBody) && /if \(!submissionFold\) card\.classList\.add\("is-measuring"\);/.test(shapeBody),
-    "the target is the content's height, read with the box open");
-  assert.ok(/if \(submissionFold\) card\.classList\.add\("is-measuring"\);/.test(shapeBody) && /if \(!submissionFold\) card\.classList\.add\("is-measuring"\);/.test(shapeBody),
-    "pinned, flushed, and a reduced-motion reader (or a change with no height in it) gets the box back and the jump");
-  assert.ok(/if \(submissionFold\) card\.classList\.add\("is-measuring"\);/.test(shapeBody) && /if \(!submissionFold\) card\.classList\.add\("is-measuring"\);/.test(shapeBody),
-    "the taller content stays inside the card's own surface while the box grows, and the box goes back to `overflow: visible` (the `+`'s menu escapes the card)");
-  // The measured target must BE the resting height. A child mid-transition is read at the value
-  // it is leaving, and the stacked shape moves the text's bottom margin by 6px: the card animated
-  // 45 -> 96px, landed at 101.8px, and the 6px arrived as a jump 240ms after the fold (measured
-  // in a real browser). So the target is read with the card's transitions off.
-  assert.ok(/if \(submissionFold\) card\.classList\.add\("is-measuring"\);/.test(shapeBody) && /if \(!submissionFold\) card\.classList\.add\("is-measuring"\);/.test(shapeBody),
-    "the target is measured with every box in the card already at its final value");
-  assert.ok(/\.chat-composer\.is-measuring,[\s\S]{0,80}\.chat-composer\.is-measuring \*\s*\{[^}]*transition: none !important;/.test(css),
-    "the measure frame is a rule in the sheet, not a style written in the component");
-  // And while the box is smaller than its content, the content is pinned to the card's BOTTOM
-  // edge: the discs keep the card's bottom inset at every frame, instead of sitting 48px below
-  // the card's edge (clipped) and sliding up for the whole fold — the padding that read as
-  // wrong, then fixed itself.
-  assert.ok(/if \(submissionFold\) card\.classList\.add\("is-measuring"\);/.test(shapeBody) && /if \(!submissionFold\) card\.classList\.add\("is-measuring"\);/.test(shapeBody),
-  assert.ok(/delete card\.dataset\.folding;/.test(shapeBody),
-    "and it is cleared on the transition's end and on an unmount mid-fold");
-  assert.match(css, /\.chat-composer\[data-folding\] \{[^}]*justify-content: flex-end;/,
-    "the content is pinned to the bottom edge while the box grows");
-  assert.match(css, /\.chat-composer\[data-folding\] > \.chat-composer-editor \{[^}]*flex: 0 0 auto;/,
-    "the editor keeps its natural height, so the card clips rather than squashing the field");
-  assert.match(css, /\.chat-composer-editor\[data-inline\] > \.chat-input-textarea \{[\s\S]*?transition:\s*\n\s*height var\(--dur-base\) var\(--ease-native\),\s*\n\s*padding-right var\(--dur-fold\) var\(--ease-native\);/,
-    "the text's margins are NOT transitioned: the card's measured fold is the animation, and a margin mid-flight is what made the measurement lie");
-  assert.ok(/event\.target !== card \|\| event\.propertyName !== "height"/.test(shapeBody),
-    "the box is handed back on the card's own height transition, not on a child's");
-  assert.ok(/return \(\) => \{[\s\S]*?card\.style\.height = "";/.test(shapeBody),
-    "and unmounted mid-transition, no inline height is left behind");
+  assert.ok(shapeBody.includes("const from = cardHeightRef.current || card.offsetHeight;"),
+    "the previous card height comes from the observer-backed ref");
+  assert.ok(shapeBody.includes("cardHeightRef.current = to;"),
+    "the measured target is kept so a quick reverse starts from the last target");
+  assert.ok(shapeBody.includes("growComposerTextarea(ta, { animate: false });"),
+    "the textarea is put at its final height before the card target is measured");
+  assert.ok(shapeBody.includes('card.style.height = "auto";') && shapeBody.includes("const to = card.offsetHeight;"),
+    "the card target is its natural content height, measured with its height released");
+  assert.ok(shapeBody.includes('card.style.height = `${from}px`;') && shapeBody.includes("void card.offsetHeight;"),
+    "the previous height is pinned and flushed before the target height is written");
+  assert.ok(shapeBody.includes('if (submissionFold) card.classList.add("is-measuring");')
+    && shapeBody.includes('if (!submissionFold) card.classList.add("is-measuring");'),
+    "submission disables descendant transitions before textarea sizing; ordinary shape changes retain their existing measurement order");
+  assert.ok(shapeBody.includes('card.style.overflow = "hidden";') && shapeBody.includes('card.style.overflow = "";'),
+    "the card clips during the fold and restores its normal overflow afterward");
+  assert.ok(shapeBody.includes('card.dataset.folding = "true";') && shapeBody.includes("delete card.dataset.folding;"),
+    "the bottom-alignment state lasts only for the card transition");
+  assert.ok(shapeBody.includes('card.addEventListener("transitionend", settle);')
+    && shapeBody.includes('card.addEventListener("transitioncancel", settle);'),
+    "both completed and interrupted transitions settle the card");
+  assert.ok(shapeBody.includes('event.target !== card || event.propertyName !== "height"'),
+    "only the card's own height transition settles the fold");
+  assert.ok(shapeBody.includes('card.removeEventListener("transitioncancel", settle);')
+    && shapeBody.includes('card.style.height = "";'),
+    "the transition listeners and inline height are cleaned up");
+  assert.ok(/\\.chat-composer\\.is-measuring,[\\s\\S]{0,80}\\.chat-composer\\.is-measuring \\*\\s*\\{[^}]*transition: none !important;/.test(css),
+    "the measuring class disables descendant transitions in the stylesheet");
+  assert.match(css, /\\.chat-composer\\[data-folding\\] \\{[^}]*justify-content: flex-end;/,
+    "the content is pinned to the bottom edge while the card folds");
+  assert.match(css, /\\.chat-composer\\[data-folding\\] > \\.chat-composer-editor \\{[^}]*flex: 0 0 auto;/,
+    "the editor keeps its natural height so the card clips rather than squashing it");
+  assert.match(css, /\\.chat-composer-editor\\[data-inline\\] > \\.chat-input-textarea \\{[\\s\\S]*?transition:\\s*\\n\\s*height var\\(--dur-base\\) var\\(--ease-native\\),\\s*\\n\\s*padding-right var\\(--dur-fold\\) var\\(--ease-native\\);/,
+    "the text keeps its existing height and corner-gutter transitions for non-submission changes");
   const tall = cssRule(css, ".chat-composer.is-expanded .chat-composer-editor > .chat-input-textarea");
   assert.ok(tall, "the editor's height is a rule, not the composer's inline box");
   assert.match(tall, /height: auto !important;/, "it out-inlines the box the composer grew to the text");
