@@ -1739,6 +1739,20 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
   }, [markAttachmentsTouched]);
 
   const clearInput = useCallback(() => {
+    // The prompt is leaving the box, and the tall editor is part of the box: it folds in
+    // this same batch. The line-count chain that used to own the fold (the empty measure
+    // -> setTextLines -> the corner rule's onExpandedChange) lands only after two more
+    // ChatWindow commits, and in a conversation that has just taken a large prompt every
+    // one of those commits renders the transcript — so a send from the expanded card sat
+    // tall for hundreds of milliseconds and then folded on a beat of its own, which is
+    // the collapse the reader calls laggy. Every path that empties an accepted prompt
+    // comes through here (send, builtin, queue, Send Later, side chat), and a refused
+    // send never clears, so its words keep the editor the reader wrote them in. The
+    // corner rule stays for prompts typed back under the threshold. The line count moves
+    // in the same batch: the card leaves the expanded shape and the stacked shape at
+    // once, one fold, not a fold into the stacked card followed by a second fold.
+    if (expanded) onExpandedChange?.(false);
+    setTextLines(1);
     valueRef.current = "";
     setValue("");
     setAtQuery(null);
@@ -1756,7 +1770,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
     clearImages();
     clearAttachedFiles();
     growComposerTextarea(textareaRef.current);
-  }, [clearAttachedFiles, clearImages, draftKey, setHashQuery]);
+  }, [clearAttachedFiles, clearImages, draftKey, expanded, onExpandedChange, setHashQuery]);
 
   useEffect(() => {
     if (!draftKey || draftKeyRef.current !== draftKey) return;

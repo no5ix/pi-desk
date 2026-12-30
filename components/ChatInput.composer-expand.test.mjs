@@ -426,3 +426,29 @@ test("the fold's height-only frames do not re-measure the line count (send-colla
   assert.ok(!/new ResizeObserver\(\(\) => measureTextLines\(\)\)/.test(chatInput),
     "no unconditional measure-per-box-change observer is left in the file");
 });
+
+test("a send from the tall editor folds it in the batch that clears the box (no expanded stall)", () => {
+  // The reported shape: expand the composer, send — the card sat tall for about half a
+  // second and then folded suddenly, which is what the reader calls a very laggy
+  // collapse. The fold was gated behind the line-count chain: the empty prompt measured
+  // in one commit, the count moved in the next, the corner rule asked the host in a
+  // third, and in a conversation that has just rendered a large prompt every ChatWindow
+  // commit costs hundreds of milliseconds. The fold is asked at the box-clearing moment
+  // instead: `clearInput` is the one place every accepted send (direct, builtin, queue,
+  // Send Later, side chat) empties the composer, a refused send never clears, and the
+  // line count moves in the same batch so the card folds from the tall editor to the
+  // one-row card in ONE animation instead of a fold into the stacked shape and a
+  // second fold to the row.
+  const clear = /const clearInput = useCallback\(\(\) => \{[\s\S]*?\n  \}, \[[^\]]*\]\);/.exec(chatInput);
+  assert.ok(clear, "the composer clears the accepted prompt in one callback");
+  const body = clear[0];
+  assert.match(body, /if \(expanded\) onExpandedChange\?\.\(false\);/,
+    "the tall editor folds in the batch that empties the box — not two ChatWindow commits later");
+  assert.match(body, /setTextLines\(1\);/,
+    "the line count moves in the same batch, so the card takes one fold, not two");
+  const foldAt = body.indexOf("onExpandedChange?.(false)");
+  const wordsGoneAt = body.indexOf('setValue("")');
+  assert.ok(foldAt >= 0 && wordsGoneAt >= 0 && foldAt < wordsGoneAt,
+    "the fold is asked before the words go — one batch, one commit, the animation starts with the send");
+  assert.match(body, /expanded, onExpandedChange/, "the callback's deps carry the editor's state it folds");
+});
