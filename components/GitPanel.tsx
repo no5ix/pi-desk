@@ -1034,27 +1034,6 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
                       <GitRefreshIcon />
                     </GitIconButton>
                   </div>
-                  {/* The picker's first row, in every state (loading, empty, list):
-                      one press makes the Git view read the checkout the panel's file
-                      list shows — the mirror of the file list menu's `Git View
-                      Worktree Folder` row, and the press runs through the same
-                      switch every worktree row below it uses. The check says the two
-                      views already read the same checkout. */}
-                  {fileListCwd ? (
-                    <button type="button" role="menuitemradio" aria-checked={fileListCwd === activeCwd}
-                      className={`git-repo-row${fileListCwd === activeCwd ? " is-selected" : ""}`}
-                      title={fileListCwd}
-                      onClick={() => {
-                        setReposOpen(false);
-                        setSubmenuProject(null);
-                        setActiveCwd(fileListCwd);
-                        onSwitchRepository?.(fileListCwd);
-                      }}>
-                      <span className="composer-plus-row-icon" aria-hidden="true"><FileListIcon size={16} /></span>
-                      <span className="git-repo-row-name">{t("git.fileListWorktree")}</span>
-                      <span className="git-repo-row-parent">{fileListCwd}</span>
-                    </button>
-                  ) : null}
                   {submenuLoading && !submenuList ? <div className="git-repo-row git-repo-empty">{t("git.repoLoading")}</div> : null}
                   {(submenuList?.repos ?? []).map((repo) => (
                     <button key={repo.id} type="button" role="menuitemradio" aria-checked={repo.id === activeCwd}
@@ -1082,6 +1061,26 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
                       <GitRefreshIcon />
                     </GitIconButton>
                   </div>
+                  {/* The switcher's root page, first menu item above every project row:
+                      one press makes the Git view read the checkout the panel's file
+                      list shows — the mirror of the file list menu's `Git View
+                      Worktree Folder` row. The press runs through the same switch the
+                      worktree rows use. The check says the two views already read the
+                      same checkout. */}
+                  {fileListCwd ? (
+                    <button type="button" role="menuitemradio" aria-checked={fileListCwd === activeCwd}
+                      className={`git-repo-row${fileListCwd === activeCwd ? " is-selected" : ""}`}
+                      title={fileListCwd}
+                      onClick={() => {
+                        setReposOpen(false);
+                        setActiveCwd(fileListCwd);
+                        onSwitchRepository?.(fileListCwd);
+                      }}>
+                      <span className="composer-plus-row-icon" aria-hidden="true"><FileListIcon size={16} /></span>
+                      <span className="git-repo-row-name">{t("git.fileListWorktree")}</span>
+                      <span className="git-repo-row-parent">{fileListCwd}</span>
+                    </button>
+                  ) : null}
                   {projectRows.map((project) => (
                     <button key={project.path} type="button" role="menuitem" aria-haspopup="menu"
                       aria-current={project.path === selectedProjectPath ? "true" : undefined}
