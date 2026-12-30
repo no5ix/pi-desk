@@ -282,6 +282,8 @@ createRoot(host).render(
 const fenceHost = document.createElement("div");
 fenceHost.id = "fences";
 fenceHost.className = "markdown-body";
+// This detached visual sample must not intercept the panel harness controls on narrow viewports.
+fenceHost.style.pointerEvents = "none";
 root.appendChild(fenceHost);
 createRoot(fenceHost).render(
   <I18nProvider>
