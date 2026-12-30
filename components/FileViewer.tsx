@@ -102,21 +102,24 @@ interface MarkdownPreviewScope {
   markdownDirectory: string;
   sourceSessionId?: string | null;
   onOpenFile?: (path: string, page?: number) => void;
+  deferCodeHighlight: boolean;
 }
 
-const MARKDOWN_PREVIEW_ROOT: MarkdownPreviewScope = { cwd: null, markdownDirectory: "" };
+const MARKDOWN_PREVIEW_ROOT: MarkdownPreviewScope = { cwd: null, markdownDirectory: "", deferCodeHighlight: false };
+const fileViewerScrollRoot = (element: Element): Element | null => element.closest(".file-viewer-content");
 const MarkdownPreviewScopeContext = createContext<MarkdownPreviewScope>(MARKDOWN_PREVIEW_ROOT);
 
 function MarkdownPreviewCode(props: { className?: string; children?: ReactNode }) {
   const { className, children, ...rest } = props;
+  const { deferCodeHighlight } = useContext(MarkdownPreviewScopeContext);
   const lang = className?.replace("language-", "").toLowerCase() ?? "";
   const raw = String(children);
   const isBlock = className?.includes("language-") || raw.includes("\n");
   if (isBlock) {
     if (lang === "mermaid") {
-      return <MermaidBlock code={raw.replace(/\n$/, "")} defaultPreview />;
+      return <MermaidBlock code={raw.replace(/\n$/, "")} defaultPreview nearViewportRoot={fileViewerScrollRoot} />;
     }
-    return <CodeBlock code={raw.replace(/\n$/, "")} lang={lang} deferHighlight />;
+    return <CodeBlock code={raw.replace(/\n$/, "")} lang={lang} deferHighlight={deferCodeHighlight} />;
   }
   return <code className={className} {...rest}>{children}</code>;
 }
@@ -3073,7 +3076,7 @@ function TextFileViewer({
     () => (shouldRenderMarkdownPreview ? parseFrontmatter(previewWords) : null),
     [shouldRenderMarkdownPreview, previewWords],
   );
-  const markdownPreviewIsLarge = previewWords.length >= 32_000;
+  const deferMarkdownCodeHighlight = previewWords.length >= 32_000;
 
   useEffect(() => {
     // A refusal is not "this file has no change": the diff mode stays, and the
@@ -3491,8 +3494,8 @@ function TextFileViewer({
   // new *component type* replaces it, which is what makes an image reload and a
   // reader's scroll jump. It is a hook, so it sits above the early returns.
   const markdownPreviewScope = useMemo<MarkdownPreviewScope>(
-    () => ({ cwd: cwd ?? null, markdownDirectory: getFileDirectory(filePath), sourceSessionId, onOpenFile }),
-    [cwd, filePath, sourceSessionId, onOpenFile],
+    () => ({ cwd: cwd ?? null, markdownDirectory: getFileDirectory(filePath), sourceSessionId, onOpenFile, deferCodeHighlight: deferMarkdownCodeHighlight }),
+    [cwd, filePath, sourceSessionId, onOpenFile, deferMarkdownCodeHighlight],
   );
   // Preserve the parsed ReactMarkdown tree across unrelated viewer updates such as
   // TOC folding, save status and scroll-state reports.
@@ -3501,7 +3504,7 @@ function TextFileViewer({
     return (
       <MarkdownPreviewScopeContext.Provider value={markdownPreviewScope}>
         <div
-          className={`markdown-body markdown-file-preview${markdownPreviewIsLarge ? " markdown-file-preview--large" : ""}`}
+          className="markdown-body markdown-file-preview"
           style={{ padding: "24px 32px" }}
         >
           {frontmatter?.data && <FrontmatterCard data={frontmatter.data} />}
@@ -3519,7 +3522,6 @@ function TextFileViewer({
   }, [
     shouldRenderMarkdownPreview,
     markdownPreviewScope,
-    markdownPreviewIsLarge,
     frontmatter,
     markdownPreview,
   ]);
