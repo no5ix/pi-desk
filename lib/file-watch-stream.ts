@@ -230,10 +230,23 @@ export function createFileWatchStream(
     start(controller) {
       const writer = createSseWriter(controller, { label: "file-watch", onClose: () => release() });
       queuedBytes = writer.queuedBytes;
+      let connectedSent = false;
+      const deferredFrames: FileWatchFrame[] = [];
       const send = (frame: FileWatchFrame) => {
+        // Consumers must establish the server's baseline before receiving any
+        // change/error frame. Native callbacks can run while later entries are
+        // still being registered, so hold those frames until connected is sent.
+        if (!connectedSent && frame.type !== "connected") {
+          deferredFrames.push(frame);
+          return;
+        }
         // Not droppable: the frame is the only notice that the file moved; a lost
         // one leaves a viewer showing a stale buffer until the next change.
         writer.sendJson(frame);
+        if (frame.type === "connected") {
+          connectedSent = true;
+          for (const deferred of deferredFrames.splice(0)) writer.sendJson(deferred);
+        }
       };
 
       /**
@@ -248,16 +261,11 @@ export function createFileWatchStream(
         const watchedDirectory = path.dirname(entry.filePath);
         const key = watchKey(entry);
         let last: FileSignature = ABSENT;
-        let initialized = false;
         const fire = () => {
-          // Registration precedes the baseline read. Defer event processing until every
-          // baseline has been captured and the connected frame is on the wire, so a
-          // write in that interval cannot be mistaken for the initial state or arrive
-          // before the client has established its reconnect baseline.
-          if (!initialized) {
-            // The post-connected reconciliation below checks the current signature.
-            return;
-          }
+          // Do not process native events until every entry's baseline has been sent
+          // in the connected frame. The post-connected reconciliation below compares
+          // current signatures, recovering events that arrive during setup.
+          if (!connectedSent) return;
           const current = signatureOf(entry.filePath);
           if (!current.exists) {
             if (!last.exists) return;
@@ -321,7 +329,6 @@ export function createFileWatchStream(
 
         last = signatureOf(entry.filePath);
         seen.set(key, last);
-        initialized = true;
       }
       // After the watchers exist, as the per-file stream does: the client snapshots
       // between the two steps, and a change in that gap must not be dropped. The
