@@ -709,8 +709,13 @@ test("new-session submission keeps the welcome layout until the optimistic promp
 test("prompt entrance keeps its final frame and has a perceptible duration without an end snap", () => {
   assert.match(chatInput, /editor\.classList\.add\("is-prompt-entering"\);[\s\S]*?await Promise\.all\(animations\.map\(\(animation\) => animation\.finished\.catch\(\(\) => undefined\)\)\);/);
   const entrance = chatInput.slice(chatInput.indexOf("const playPromptEntrance"), chatInput.indexOf("// The phone's keyboard", chatInput.indexOf("const playPromptEntrance")));
-  assert.doesNotMatch(entrance, /classList\.remove\("is-prompt-entering"\)/,
-    "removing the class after finish would reset transform and cause the observed upward jump");
+  const restart = entrance.indexOf('editor.classList.remove("is-prompt-entering")');
+  const start = entrance.indexOf('editor.classList.add("is-prompt-entering")');
+  const finish = entrance.indexOf("await Promise.all");
+  assert.ok(restart >= 0 && start > restart && finish > start,
+    "the class is removed only to restart the next entrance, before its new animation begins");
+  assert.doesNotMatch(entrance.slice(finish), /classList\.remove\("is-prompt-entering"\)/,
+    "the finished class remains applied so transform does not snap back to the underlying style");
   assert.match(css, /animation: composer-prompt-fade-up 320ms var\(--ease-native\) both;/);
   assert.match(css, /from \{ opacity: 0; transform: translateY\(7px\); \}/);
 });
