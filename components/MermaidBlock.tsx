@@ -360,6 +360,8 @@ interface CodeBlockProps {
   lang: string;
   headerAction?: ReactNode;
   isStreaming?: boolean;
+  /** Defer expensive tokenization until this code fence approaches its scroll viewport. */
+  deferHighlight?: boolean;
 }
 
 /**
@@ -370,10 +372,12 @@ interface CodeBlockProps {
  * message is still streaming, the block renders as plain monospace text —
  * highlighting a growing block re-tokenizes all of it on every chunk.
  */
-export const CodeBlock = memo(function CodeBlock({ code, lang, headerAction, isStreaming }: CodeBlockProps) {
+export const CodeBlock = memo(function CodeBlock({ code, lang, headerAction, isStreaming, deferHighlight = false }: CodeBlockProps) {
   const { t } = useI18n();
   const [copied, setCopied] = useState(false);
   const copiedTimerRef = useRef<number | null>(null);
+  const blockRef = useRef<HTMLDivElement | null>(null);
+  const [nearViewport, setNearViewport] = useState(!deferHighlight);
   // Long lines wrap by default, as pi's TUI shows them (C10, upstream #1369).
   const [wrap, setWrap] = useState(true);
   const [expanded, setExpanded] = useState(false);
@@ -385,6 +389,25 @@ export const CodeBlock = memo(function CodeBlock({ code, lang, headerAction, isS
   // A markdown fence reads as Markdown: the same roles the file panel gives a .md
   // source, so one thing does not have two readings in the app.
   const fenceTheme = /^markdown?$/.test((lang ?? "").toLowerCase()) ? markdownCodeTheme : calmCodeTheme;
+
+  useEffect(() => {
+    if (!deferHighlight) return;
+    const node = blockRef.current;
+    if (!node) return;
+    if (typeof IntersectionObserver === "undefined") {
+      setNearViewport(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries.find((candidate) => candidate.target === node);
+        if (entry) setNearViewport(entry.isIntersecting);
+      },
+      { root: node.closest(".file-viewer-content"), rootMargin: "800px 0px" },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [deferHighlight]);
 
   // The header's controls are icons (2026-12), so a copy's news is the glyph: the sheet
   // answers with a check for exactly a second, and a timer a re-render or an unmount leaves
@@ -405,7 +428,7 @@ export const CodeBlock = memo(function CodeBlock({ code, lang, headerAction, isS
   };
 
   return (
-    <div className="markdown-code-block">
+    <div className="markdown-code-block" ref={blockRef}>
       <div className="markdown-code-header">
         <span className="markdown-code-lang">{lang || "text"}</span>
         <div className="markdown-code-actions">
@@ -431,7 +454,7 @@ export const CodeBlock = memo(function CodeBlock({ code, lang, headerAction, isS
         </div>
       </div>
       <div className={`markdown-code-body${folded ? " is-folded" : ""}${wrap ? " is-wrapped" : ""}`}>
-      {isStreaming ? (
+      {isStreaming || (deferHighlight && !nearViewport) ? (
         <pre
           style={{
             margin: 0,
