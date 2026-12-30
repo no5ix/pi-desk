@@ -179,12 +179,24 @@ function isSameFile(left: string, right: string): boolean {
   return normalize(left) === normalize(right);
 }
 
-export function createFileWatchStream(entries: FileWatchEntry[], request: Request): Response {
+export interface FileWatchStreamOptions {
+  /** Periodic signature reconciliation recovers filesystem notifications lost by the OS. */
+  reconcileIntervalMs?: number;
+}
+
+const DEFAULT_RECONCILE_INTERVAL_MS = 2_000;
+
+export function createFileWatchStream(
+  entries: FileWatchEntry[],
+  request: Request,
+  options: FileWatchStreamOptions = {},
+): Response {
   const releases: Array<() => void> = [];
   // Handlers of one stream must not collide in the shared registry with the same
   // file watched by another stream: the key carries this stream's identity.
   const streamId = Math.random().toString(36).slice(2);
   let closed = false;
+  let reconcileTimer: ReturnType<typeof setInterval> | null = null;
 
   const closeWatchers = () => {
     for (const releaseHandler of releases.splice(0)) {
@@ -207,6 +219,8 @@ export function createFileWatchStream(entries: FileWatchEntry[], request: Reques
   const release = () => {
     if (closed) return;
     closed = true;
+    if (reconcileTimer) clearInterval(reconcileTimer);
+    reconcileTimer = null;
     closeWatchers();
     releaseWatch();
     releasePage();
@@ -228,17 +242,28 @@ export function createFileWatchStream(entries: FileWatchEntry[], request: Reques
        * last saw against exactly the baseline the watcher will report changes from.
        */
       const seen = new Map<string, FileSignature>();
+      const reconcileEntries: Array<() => void> = [];
 
       for (const entry of entries) {
         const watchedDirectory = path.dirname(entry.filePath);
-        let last = signatureOf(entry.filePath);
-        seen.set(watchKey(entry), last);
+        const key = watchKey(entry);
+        let last: FileSignature = ABSENT;
+        let initialized = false;
+        let pending = false;
         const fire = () => {
+          // Registration precedes the baseline read. Queue notifications until every
+          // baseline has been captured and the connected frame is on the wire, so a
+          // write in that interval cannot be mistaken for the initial state or arrive
+          // before the client has established its reconnect baseline.
+          if (!initialized) {
+            pending = true;
+            return;
+          }
           const current = signatureOf(entry.filePath);
           if (!current.exists) {
             if (!last.exists) return;
             last = ABSENT;
-            seen.set(watchKey(entry), ABSENT);
+            seen.set(key, ABSENT);
             send({ type: "removed", filePath: entry.filePath, sessionId: entry.sessionId });
             return;
           }
@@ -254,11 +279,7 @@ export function createFileWatchStream(entries: FileWatchEntry[], request: Reques
             return;
           }
           last = current;
-          seen.set(watchKey(entry), current);
-          // The frame names the version on disk. `self` preserves the process-level
-          // hint for older clients; `selfWriteId` lets a current viewer correlate the
-          // event to its exact request, without mistaking another window's write for its
-          // own.
+          seen.set(key, current);
           const version = fileVersion(current.mtimeMs, current.size);
           const selfWriteId = selfWriteIdFor(entry.filePath, version);
           send({
@@ -275,28 +296,34 @@ export function createFileWatchStream(entries: FileWatchEntry[], request: Reques
             ino: current.ino,
           });
         };
+        reconcileEntries.push(fire);
+
         try {
-          releases.push(acquireDirectoryWatch(watchedDirectory, `${streamId}\u0000${watchKey(entry)}`, {
+          // Install the directory watcher before reading the baseline. The previous
+          // order (stat, then fs.watch) left a real lost-event window between them.
+          releases.push(acquireDirectoryWatch(watchedDirectory, `${streamId}\\u0000${key}`, {
             filePath: entry.filePath,
             fire,
             fail: () => {
-              // The watcher died (a dead directory, a backend failure). The client has
-              // no way to know which file this watcher belonged to, so the stream ends
-              // and the client's EventSource reconnects.
-              release();
+              // The periodic reconciliation below remains active even if the native
+              // watcher fails, so ending the whole stream is unnecessary.
               try {
-                controller.close();
+                send({ type: "error", message: `Filesystem watcher failed for ${path.basename(entry.filePath)}; periodic reconciliation remains active.` });
               } catch {
-                // Already closed.
+                // The stream is already closing.
               }
             },
           }));
         } catch (error) {
+          // A native watcher can fail for a path that remains readable. Keep it in
+          // the reconciliation set rather than leaving the editor permanently stale.
           send({ type: "error", message: `Failed to watch ${path.basename(entry.filePath)}: ${String(error)}` });
-          continue;
         }
-      }
 
+        last = signatureOf(entry.filePath);
+        seen.set(key, last);
+        initialized = true;
+      }
       // After the watchers exist, as the per-file stream does: the client snapshots
       // between the two steps, and a change in that gap must not be dropped. The
       // signatures ride along so a client can tell a reconnect from a modification.
@@ -316,6 +343,26 @@ export function createFileWatchStream(entries: FileWatchEntry[], request: Reques
           };
         }),
       });
+
+      // Flush any notification that arrived while the initial signatures were
+      // being captured. The connected frame must be first so clients can compare
+      // changes against the same baseline the watcher uses.
+      for (const reconcile of reconcileEntries) {
+        // A queued native event and the baseline read are reconciled by the same
+        // signature comparison used for normal events.
+        reconcile();
+      }
+
+      const reconcileIntervalMs = options.reconcileIntervalMs ?? DEFAULT_RECONCILE_INTERVAL_MS;
+      if (Number.isFinite(reconcileIntervalMs) && reconcileIntervalMs > 0) {
+        reconcileTimer = setInterval(() => {
+          if (closed) return;
+          for (const reconcile of reconcileEntries) reconcile();
+        }, reconcileIntervalMs);
+        // The active SSE request owns the stream lifetime; this timer must not keep
+        // a shutting-down server process alive on its own.
+        if (typeof reconcileTimer === "object" && "unref" in reconcileTimer) reconcileTimer.unref();
+      }
 
       if (request.signal.aborted) {
         release();
