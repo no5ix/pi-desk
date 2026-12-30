@@ -263,14 +263,15 @@ test("the card has two shapes: one row for one line, the prompt above the contro
   const cardObserver = /useEffect\(\(\) => \{\s*const card = composerRef\.current;[\s\S]*?new ResizeObserver\(\(\[entry\]\) => \{[\s\S]*?observer\.observe\(card, \{ box: "border-box" \}\);[\s\S]*?return \(\) => observer\.disconnect\(\);[\s\S]*?\}, \[\]\);/.exec(chatInput);
   assert.ok(cardObserver, "the card observer tracks the width needed for line-count invalidation");
   assert.ok(cardObserver[0].includes("entry.contentRect.width"), "the observer uses its delivered width instead of reading layout again");
-  assert.ok(cardObserver[0].includes("entry.borderBoxSize"), "the observer retains the last painted border-box height without a synchronous layout read");
-  assert.ok(cardObserver[0].includes('observer.observe(card, { box: "border-box" })'), "the height snapshot includes the card's padding and border");
+  assert.ok(!cardObserver[0].includes("entry.borderBoxSize"), "height is not sampled asynchronously during the card's animation frames");
+  assert.ok(cardObserver[0].includes("entry.contentRect.width"), "the observer only invalidates the line-count width");
   assert.ok(!/offsetHeight|offsetWidth/.test(cardObserver[0]), "height-only fold frames do not trigger redundant synchronous box reads");
   const shape = /useLayoutEffect\(\(\) => \{[\s\S]*?\}, \[stacked, expanded\]\);/.exec(chatInput);
   assert.ok(shape, "an effect keyed to the card's shape AND the corner's open: the tall editor is the same move, taken further");
   const shapeBody = shape[0];
-  assert.ok(shapeBody.includes("const from = cardHeightRef.current || card.getBoundingClientRect().height;"),
-    "the fold starts from the last painted height rather than the already-committed destination");
+  assert.ok(shapeBody.includes("const capturedStart = pendingShapeStartHeightRef.current;")
+    && shapeBody.includes("const from = capturedStart ?? (cardHeightRef.current || card.getBoundingClientRect().height);"),
+    "the fold consumes the exact card height captured before React changes its shape");
   assert.ok(shapeBody.includes("growComposerTextarea(ta, { animate: false });"),
     "the textarea is put at its final height before the card target is measured");
   assert.ok(shapeBody.includes('if (submissionFold) card.classList.add("is-measuring");')
@@ -291,13 +292,20 @@ test("the card has two shapes: one row for one line, the prompt above the contro
     "the bottom-alignment state lasts only for the card transition");
   assert.ok(shapeBody.includes('card.addEventListener("transitionend", settle);')
     && shapeBody.includes('card.addEventListener("transitioncancel", settle);'),
-    "both completed and interrupted transitions settle the card");
+    "both completed and interrupted transitions release their listeners");
+  assert.ok(shapeBody.includes('const completed = event.type === "transitionend";')
+    && shapeBody.includes("if (submissionFold && completed)"),
+    "only a genuinely completed fold may start the prompt entrance");
   assert.ok(shapeBody.includes('event.target !== card || event.propertyName !== "height"'),
     "only the card height transition settles the fold");
   assert.ok(shapeBody.includes('card.removeEventListener("transitioncancel", settle);'),
     "the transition cancellation listener is always detached");
   assert.ok(shapeBody.includes('editor.classList.add("is-prompt-entering")'),
-    "the prompt row fades up only after the submission fold settles");
+    "the prompt row fades up only after the submission fold completes");
+  assert.ok(chatInput.includes("const captureShapeStartHeight = useCallback(() => {")
+    && chatInput.includes("if (next !== expanded) captureShapeStartHeight();")
+    && chatInput.includes("if (nextStacked !== shape.stacked) captureShapeStartHeight();"),
+    "both manual expansion and text-driven stacking capture the real start geometry before state changes");
   assert.ok(css.includes(".chat-composer.is-measuring,") && css.includes("transition: none !important;"),
     "the measuring class disables descendant transitions in the stylesheet");
   assert.ok(css.includes(".chat-composer[data-folding] {") && css.includes("justify-content: flex-end;"),
