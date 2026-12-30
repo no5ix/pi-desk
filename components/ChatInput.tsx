@@ -91,6 +91,23 @@ import { useOverlayScrollbarScroll } from "@/hooks/useOverlayScrollbar";
 import { armComposerCaret, isTouchPointer, repaintComposerCaret } from "@/lib/composer-caret";
 
 
+/**
+ * Let the browser paint a local composer fold before submission work can trigger an expensive
+ * conversation render. Two animation frames are intentional: the first frame commits and
+ * paints the fold; continuing from the second frame keeps the following submit callback from
+ * monopolizing the main thread before that first paint. A hidden tab must not stall sending.
+ */
+function waitForComposerFoldPaint(): Promise<void> {
+  if (typeof window === "undefined" || document.visibilityState === "hidden") {
+    return new Promise((resolve) => setTimeout(resolve, 0));
+  }
+  return new Promise((resolve) => {
+    window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => resolve());
+    });
+  });
+}
+
 /** One attached image. The type lives with the shared attachment surface
  *  (components/ComposerAttachments.tsx) so every box that takes a prompt — the composer
  *  card, the editing row's card, the Scheduled prompt box — speaks the same shape. */
@@ -2025,10 +2042,17 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
     // Reference expansion below can wait on network IO; it must not hold the
     // composer in its expanded layout. Keep the draft and attachments intact
     // until resolution and the submission callback have accepted the prompt.
-    if (clearBeforeSubmit && expanded) {
+    const foldBeforeSubmit = clearBeforeSubmit && expanded;
+    if (foldBeforeSubmit) {
       submissionFoldRef.current = true;
       setTextLines(1);
       changeExpanded(false);
+      // resolveSessionReferences() is async even when there are no references. Its
+      // continuation can immediately call onSend(), which updates ChatWindow and may
+      // synchronously render the entire transcript. Yield through a real paint before
+      // allowing that work to begin, otherwise the local state change is invisible until
+      // the expensive parent render finishes.
+      await waitForComposerFoldPaint();
     }
     try {
       const resolved = await resolveSessionReferences(msg, targets);
