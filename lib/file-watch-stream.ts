@@ -231,11 +231,12 @@ export function createFileWatchStream(
       const writer = createSseWriter(controller, { label: "file-watch", onClose: () => release() });
       queuedBytes = writer.queuedBytes;
       let connectedSent = false;
-      const send = (frame: FileWatchFrame) => {
+      const send = (frame: FileWatchFrame): boolean => {
         // Not droppable: the frame is the only notice that the file moved; a lost
         // one leaves a viewer showing a stale buffer until the next change.
-        writer.sendJson(frame);
-        if (frame.type === "connected") connectedSent = true;
+        const sent = writer.sendJson(frame);
+        if (frame.type === "connected" && sent) connectedSent = true;
+        return sent;
       };
 
       /**
@@ -313,7 +314,7 @@ export function createFileWatchStream(
       // After the watchers exist, as the per-file stream does: the client snapshots
       // between the two steps, and a change in that gap must not be dropped. The
       // signatures ride along so a client can tell a reconnect from a modification.
-      send({
+      const connected = send({
         type: "connected",
         paths: entries.map((entry) => entry.filePath),
         files: entries.map((entry) => {
@@ -329,6 +330,10 @@ export function createFileWatchStream(
           };
         }),
       });
+      // The writer closes the stream synchronously when it cannot accept a frame.
+      // Do not create a reconciliation timer after that close: release() has already
+      // run and cannot clear a timer that has not been created yet.
+      if (!connected || closed) return;
 
       // Reconcile once after the connected frame. This catches a write between
       // baseline capture and delivery even if the native notification arrived early.
