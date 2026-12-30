@@ -221,8 +221,9 @@ test("a diagram renders for the band around the reader, and the band is what sto
   const { readFile } = await import("node:fs/promises");
   const source = await readFile(new URL("./MermaidBlock.tsx", import.meta.url), "utf8");
 
+  assert.match(source, /nearViewportRoot\?: \(element: Element\) => Element \| null;/, "callers can provide their own nested scroll root");
   assert.match(source, /const diagramWanted = previewVisible && \(near \|\| zoomOpen\);/);
-  assert.match(source, /const \{ ref: blockRef, near \} = useNearViewport\(\{ root: chatScrollRoot \}\);/,
+  assert.match(source, /const \{ ref: blockRef, near \} = useNearViewport\(\{ root: nearViewportRoot \?\? chatScrollRoot \}\);/,
     "the band is measured against the transcript's own scroller: a scroller clips, and a window-rooted band is the viewport wearing a margin (measured: 2 cards of a 15-card transcript)");
   assert.match(source, /\}, \[code, currentKey, isDark, diagramWanted\]\);/, "the render effect is gated by the band");
   assert.doesNotMatch(source, /\}, \[code, currentKey, isDark, previewVisible\]\);/,
