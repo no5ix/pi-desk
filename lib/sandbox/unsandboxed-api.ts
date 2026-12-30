@@ -20,6 +20,21 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 
 const TOOL_NAME = "run_unsandboxed";
+const EXECUTION_POLICY_SECTION = "pi_desk_execution_policy";
+
+function withSandboxFirstExecutionSection(sections: Record<string, string>): Record<string, string> {
+  const entries = Object.entries(sections).filter(([name]) => name !== EXECUTION_POLICY_SECTION);
+  const projectIndex = entries.findIndex(([name, value]) =>
+    name === "project_context" || name === "project_instructions"
+    || value.includes("<project_instructions"),
+  );
+  entries.splice(
+    projectIndex < 0 ? entries.length : projectIndex,
+    0,
+    [EXECUTION_POLICY_SECTION, SANDBOX_FIRST_EXECUTION_GUIDANCE],
+  );
+  return Object.fromEntries(entries);
+}
 const MAX_BATCH_SIZE = 16;
 const SESSION_EXECUTION_TOOL_NAMES = new Set([
   "read", "write", "edit", "grep", "find", "ls", "bash",
@@ -557,26 +572,41 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
       // exposing them as separate agent tools. The gateway remains the only
       // agent-facing entry point for these APIs.
       attachUnsandboxedApiRegistryBridge(pi, state);
-      // Inject the execution policy into the provider-facing system prompt after
-      // system-message patches have been assembled. Keep it immediately before
-      // project instructions so repository guidance cannot obscure the boundary.
+      // Add the policy through Pi's structured prompt API. Section values are
+      // raw content: Pi supplies the XML wrapper when rendering the system prompt.
+      // This runs once per agent run instead of rebuilding system messages on every
+      // provider call, preserving transcript prompt patches and the cache prefix.
+      (pi as unknown as DynamicPi).on?.("before_agent_start", (event) => {
+        const promptOptions = (event as unknown as {
+          systemPromptOptions?: {
+            sections?: Record<string, string>;
+            forceSystemPrompt?: string;
+          };
+        }).systemPromptOptions;
+        if (!promptOptions) return;
+        if (typeof promptOptions.forceSystemPrompt === "string") {
+          if (!promptOptions.forceSystemPrompt.includes(SANDBOX_FIRST_EXECUTION_GUIDANCE)) {
+            promptOptions.forceSystemPrompt = `${promptOptions.forceSystemPrompt}\n\n${SANDBOX_FIRST_EXECUTION_GUIDANCE}`;
+          }
+          return;
+        }
+        promptOptions.sections = withSandboxFirstExecutionSection(promptOptions.sections ?? {});
+      });
+
+      // A forced exact prompt or a later extension may bypass/replace structured
+      // sections. Keep a per-request fallback, but leave the original message list
+      // untouched whenever the policy is already present.
       (pi as unknown as DynamicPi).on?.("context_with_system", (event) => {
         const systemMessage = getCurrentSystemMessage(event.messages);
-        if (!systemMessage?.sections) return;
-        const sections = systemMessage.sections as Record<string, string>;
-        const policySection = `<pi_desk_execution_policy>\n${SANDBOX_FIRST_EXECUTION_GUIDANCE}\n</pi_desk_execution_policy>`;
-        if (sections.pi_desk_execution_policy === policySection) return;
-        const entries = Object.entries(sections).filter(([name]) => name !== "pi_desk_execution_policy");
-        const projectIndex = entries.findIndex(([name, value]) =>
-          name === "project_context" || name === "project_instructions"
-          || (typeof value === "string" && value.includes("<project_instructions")),
-        );
-        entries.splice(projectIndex < 0 ? entries.length : projectIndex, 0, ["pi_desk_execution_policy", policySection]);
-        for (const key of Object.keys(sections)) delete sections[key];
-        for (const [key, value] of entries) sections[key] = value;
+        if (systemMessage?.sections?.pi_desk_execution_policy === SANDBOX_FIRST_EXECUTION_GUIDANCE
+          || systemMessage?.content.includes(SANDBOX_FIRST_EXECUTION_GUIDANCE)) return;
+        const nextSystemMessage = {
+          ...(systemMessage ?? { role: "system" as const, content: "", timestamp: 0 }),
+          sections: withSandboxFirstExecutionSection(systemMessage?.sections ?? {}),
+        };
         return {
           messages: [
-            systemMessage,
+            nextSystemMessage,
             ...event.messages.filter((message) => message.role !== "system"),
           ],
         };
@@ -593,7 +623,7 @@ export function createUnsandboxedApiExtension(state: UnsandboxedApiState): Inlin
           "Use discover=true first to inspect available API names, descriptions, input schemas, and usage guidance.",
           "Use calls to invoke one or more APIs by their exact registered names. APIs may include gateway-only tools such as bg_run; do not call those names as standalone tools.",
           "This is an explicit execution-boundary crossing: tools called here, including background-task tools, run outside the session Seatbelt sandbox. It does not invoke session-worker proxies, arbitrary JavaScript, imports, or unregistered functions.",
-          "Prefer direct session-sandboxed tools for ordinary project work, including inside Code Mode. Use this gateway only for a specific operation that genuinely requires host-level access unavailable through the session sandbox. Never use it for convenience or to retry a sandbox permission denial; use the existing permission workflow instead. For temporary logs and intermediate output, prefer the session's private $TMPDIR through sandboxed execution.",
+          "Call a tool directly when its direct implementation is session-sandboxed. Every API invoked through this gateway runs outside the session Seatbelt boundary, including an API with the same name as a direct tool. Use the gateway only for a deliberate operation that genuinely requires host-level access unavailable through the session sandbox; never use it for convenience or to retry a sandbox permission denial.",
         ].join(" "),
         parameters: Type.Object({
           discover: Type.Optional(Type.Boolean({
