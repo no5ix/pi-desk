@@ -237,10 +237,6 @@ pinned by `lib/background-tasks/integration.test.mjs`.
 
 ---
 
-## Code navigation: build the CodeGraph index, then search through it
-
-Before the first code search in a checkout, `codegraph status`; with no `.codegraph/` directory run `codegraph init` there (gitignored, never committed; `codegraph sync` refreshes after a branch switch, merge, or bulk edits). Then answer architecture, call flow, where-is-symbol, and impact questions through the index with the `codegraph_*` tools (the `@vndv/pi-codegraph` plugin) **before** grep/read: `codegraph_explore` for broad "how does this area work", `codegraph_search` for a symbol name, `codegraph_node` for one symbol with its callers/callees trail, `codegraph_callers` / `codegraph_callees` for call flow, `codegraph_impact` for the radius a change reaches, `codegraph_files` for layout, `codegraph_status` for index health. Keep `grep`/`read` for literal text and non-code files only. CodeGraph describes the code, not its behavior — reading the source it names, then tests, stays the verification. Full rules: [workflow.md](docs/agents/workflow.md) (Code navigation with CodeGraph).
-
 ---
 
 ## File Map
