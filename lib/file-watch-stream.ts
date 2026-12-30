@@ -1,7 +1,7 @@
 import fs from "fs";
 import path from "path";
 import { registerFileWatch } from "./file-watch-registry";
-import { fileVersion } from "./file-version-stamp";
+import { fileVersion, mtimeIso } from "./file-version-stamp";
 import { isSelfWrite, selfWriteIdFor } from "./file-self-writes";
 import { pageStreamLabel, registerPageStream } from "./page-stream-registry";
 import { createSseWriter, sseQueuingStrategy } from "./sse-backpressure";
@@ -282,7 +282,7 @@ export function createFileWatchStream(
             type: "change",
             filePath: entry.filePath,
             sessionId: entry.sessionId,
-            mtime: new Date(current.mtimeMs).toISOString(),
+            mtime: mtimeIso(current.mtimeMs),
             size: current.size,
             version,
             self: isSelfWrite(entry.filePath, version),
