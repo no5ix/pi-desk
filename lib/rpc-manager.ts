@@ -4,7 +4,8 @@ import { providerHeadersToRecord } from "@earendil-works/pi-ai/utils/headers";
 import { isLocalProviderModel } from "./local-provider-model.ts";
 import { KeybindingsManager as TuiKeybindingsManager, TUI_KEYBINDINGS } from "@earendil-works/pi-tui";
 import { randomUUID } from "crypto";
-import { existsSync, statSync, unlinkSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, statSync, unlinkSync, writeFileSync } from "fs";
+import { dirname } from "path";
 import { isDeepStrictEqual } from "util";
 import { validateAgentImages } from "./image-attachments";
 import { userImageDisplayText, userMessageImageCount } from "./user-image-display";
@@ -6934,6 +6935,13 @@ export async function reserveRpcSession(
     .map((entry) => JSON.stringify(entry))
     .join("\n") + "\n";
   try {
+    // SessionManager.create() only computes the session file path: Pi creates the directory at
+    // the first flush, and a flush only happens once the transcript has a user/assistant message
+    // (_persist -> _hasConversation). The reservation has no conversation, so its direct write
+    // below is the first touch of the directory: for a cwd that never had a session (a fresh
+    // worktree) the directory is missing and the write dies with ENOENT. The "sometimes" of the
+    // report: on a cwd that has had any session, Pi created the directory long ago.
+    mkdirSync(dirname(sessionFile), { recursive: true });
     writeFileSync(sessionFile, content, { encoding: "utf8", flag: "wx", mode: 0o600 });
   } catch (error) {
     if ((error as { code?: string } | null)?.code !== "EEXIST") throw error;

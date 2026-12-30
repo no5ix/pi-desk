@@ -34,6 +34,9 @@ function post(body) {
 function runtimeHandler(calls, sessionId) {
   return async (method, params) => {
     calls.push({ method, params });
+    if (method === "session.reserve") {
+      return { sessionId, sessionFile: join(agentDir, "sessions", "reserved.jsonl"), cwd: params.cwd };
+    }
     if (method === "session.start") {
       return { sessionId, sessionFile: null, cwd: params.cwd };
     }
@@ -57,8 +60,10 @@ test("ensure_session mints an id without warming MCP or waiting for state", asyn
   const body = await response.json();
   assert.equal(body.sessionId, "session-ensure");
   assert.equal(body.model, null);
-  const start = calls.find((call) => call.method === "session.start");
-  assert.equal(start?.params.options.warmMcp, false);
+  assert.ok(calls.some((call) => call.method === "session.reserve"),
+    "ensure_session reserves the durable session file");
+  assert.equal(calls.some((call) => call.method === "session.start"), false,
+    "an id-only request must not start a full AgentSession");
   assert.equal(calls.some((call) => call.method === "session.command"), false,
     "an id-only request must not wait for extension-bound state");
 });
