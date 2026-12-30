@@ -6,12 +6,22 @@ export const runtime = "nodejs";
 const MAX_TERMINALS_PER_STREAM = 64;
 type CursorMap = Record<string, number>;
 
-function decodeCursors(value: string | null): CursorMap {
+function decodeCursors(value: string | null, ids: readonly string[]): CursorMap {
   if (!value) return {};
   try {
     const parsed = JSON.parse(Buffer.from(value, "base64url").toString("utf8")) as unknown;
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
     const result: CursorMap = {};
+    if (Array.isArray(parsed)) {
+      // Terminal IDs are already sent separately, so new connections carry only offsets.
+      // Null preserves the distinction between an unknown cursor and a real offset of zero.
+      for (let index = 0; index < Math.min(parsed.length, ids.length); index += 1) {
+        const offset = parsed[index];
+        if (typeof offset === "number" && Number.isSafeInteger(offset) && offset >= 0) result[ids[index]] = offset;
+      }
+      return result;
+    }
+    // Existing EventSource connections send the original object format in Last-Event-ID.
+    if (!parsed || typeof parsed !== "object") return {};
     for (const [id, offset] of Object.entries(parsed)) {
       if (typeof offset === "number" && Number.isSafeInteger(offset) && offset >= 0) result[id] = offset;
     }
@@ -24,13 +34,15 @@ export async function GET(req: Request): Promise<Response> {
   const url = new URL(req.url);
   let requested: unknown;
   try { requested = JSON.parse(url.searchParams.get("ids") ?? "[]"); } catch { requested = null; }
-  if (!Array.isArray(requested) || requested.length === 0 || requested.length > MAX_TERMINALS_PER_STREAM) {
+  if (!Array.isArray(requested) || requested.length === 0) {
     return new Response("Invalid terminal subscription set", { status: 400 });
   }
   const ids = [...new Set(requested.filter((id): id is string => typeof id === "string" && id.length > 0 && id.length <= 128))];
-  if (ids.length === 0) return new Response("No valid terminal IDs", { status: 400 });
+  if (ids.length === 0 || ids.length > MAX_TERMINALS_PER_STREAM) {
+    return new Response("Invalid terminal subscription set", { status: 400 });
+  }
   const headerCursor = req.headers.get("last-event-id");
-  const cursors = decodeCursors(headerCursor || url.searchParams.get("cursors"));
+  const cursors = decodeCursors(headerCursor || url.searchParams.get("cursors"), ids);
   let closeStream: (closeController: boolean) => void = () => {};
   let flushPending: () => void = () => {};
   const stream = new ReadableStream<Uint8Array>({
