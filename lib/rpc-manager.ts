@@ -2362,8 +2362,12 @@ export class AgentSessionWrapper {
           return { ok: false, reason: "background_registry_unavailable" };
         }
         const result = await bridge.client.list(cursor ? { cursor, limit: 50 } : { limit: 50 });
-        if (getBackgroundTasksBridge(this.sessionId) !== bridge) {
+        const bridgeState = bridge.client.getState();
+        if (getBackgroundTasksBridge(this.sessionId) !== bridge || !bridgeState.ready) {
           return { ok: false, reason: "background_registry_unavailable" };
+        }
+        if (result.sessionId !== this.sessionId || (bridgeState.activationId && result.activationId !== bridgeState.activationId)) {
+          return { ok: false, reason: "background_snapshot_incomplete" };
         }
         if (activationId === null) {
           activationId = result.activationId;
