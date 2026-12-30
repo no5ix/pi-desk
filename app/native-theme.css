@@ -9248,6 +9248,24 @@ html.dark {
   cursor: default;
 }
 
+/* The Stop press is acknowledged at once: the disc beats on the app's running pulse from
+   the click until the run's own settle event clears it. The press reached the run; the
+   run is unwinding, and the page says so. */
+.composer-send-button[data-stopping="true"] {
+  animation: composer-stop-pulse 1.2s var(--ease-native) infinite;
+}
+
+@keyframes composer-stop-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.6; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .composer-send-button[data-stopping="true"] {
+    animation: none;
+  }
+}
+
 @media (max-width: 640px) {
   .composer-send-button {
     width: 36px;

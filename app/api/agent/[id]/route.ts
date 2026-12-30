@@ -39,6 +39,27 @@ export async function POST(
         data: { sessionId: changed.sessionId, recreated: changed.recreated },
       });
     }
+    // Stop is not gated by a session's birth. A new session spends seconds being created
+    // (extensions binding, MCP warm-up) while its first prompt is admitted the moment the
+    // session exists; awaiting startRpcSession here made a Stop clicked in that window answer
+    // only after the birth - the report "click Stop within three seconds of the first prompt
+    // and nothing happens". The runtime applies the Stop the moment the session answers: pi
+    // aborts a run requested before it exists (AgentSession.abort keeps the request-abort flag
+    // through the run's birth), and the composer already shows the stopping state, so this
+    // request answers with the accepted news and the real Stop goes out in the background.
+    if (body.type === "abort" && !existing?.isAlive()) {
+      const stopPath = await resolveSessionPath(id);
+      if (!stopPath) {
+        return NextResponse.json({ error: "Session not found" }, { status: 404 });
+      }
+      void startRpcSession(id, stopPath, undefined, {})
+        .then(({ session }) => session.send({ ...body }))
+        .catch((error: unknown) => {
+          console.error(`[pi-web] the queued Stop for session ${id} failed:`, errorMessage(error));
+        });
+      return NextResponse.json({ success: true, data: { stopping: true } });
+    }
+
     if (existing?.isAlive()) {
       const result = await existing.send(body);
       promptAccepted = body.type === "prompt";

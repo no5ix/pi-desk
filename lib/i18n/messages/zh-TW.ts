@@ -1064,6 +1064,7 @@ export const zhTWLocale: LocalePlugin = {
     "chat.compact": "壓縮",
     "chat.dismissCompactError": "關閉壓縮錯誤",
     "chat.stopAgent": "停止 Agent",
+    "chat.stoppingAgent": "正在停止…",
     "chat.stop": "停止",
     "chat.disableSound": "關閉完成提示音",
     "chat.enableSound": "開啟完成提示音",

@@ -112,6 +112,10 @@ interface Props {
    *  belong to the box whose `+` opened the picker — not to the dock by default. */
   onAttachFiles?: (files: File[], source: "dock" | "inline") => void;
   onAbort: () => void;
+  /** Stop has been taken and the conversation is unwinding: the disc reads Stopping, the
+   *  press acknowledged at once, and a repeat press adds nothing - the Stop is already on
+   *  its way to the run. (hooks/useAgentSession.ts clears it at the run's settle event.) */
+  isStopping?: boolean;
   /** A subagent run of this conversation is live while the main session is idle (a
    *  background run, a queued one). The disc is Stop, not the send arrow: the run is
    *  the one thing here the user can act on, and an idle arrow asked for a prompt. */
@@ -862,7 +866,7 @@ export function ModelScopeWarningBanner({
 }
 
 const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
-  onSend, onSendLater, sendLaterLocale, onAttachFiles, onAbort, subagentsRunning, onAbortSubagents, backgroundTasksRunning = 0, onAbortBackgroundTasks, evaluatorRunning = false, onSteer, onSideChat, onFollowUp, isStreaming, model, modelNames, modelList, modelError, workspaceUnavailable, onRecheckWorkspace, modelScopeWarnings, onDismissModelScopeWarnings, onOpenModelsConfig, onModelChange, modelSwitching,
+  onSend, onSendLater, sendLaterLocale, onAttachFiles, onAbort, isStopping = false, subagentsRunning, onAbortSubagents, backgroundTasksRunning = 0, onAbortBackgroundTasks, evaluatorRunning = false, onSteer, onSideChat, onFollowUp, isStreaming, model, modelNames, modelList, modelError, workspaceUnavailable, onRecheckWorkspace, modelScopeWarnings, onDismissModelScopeWarnings, onOpenModelsConfig, onModelChange, modelSwitching,
   defaultModel, onSetDefaultModel,
   onCompact, onAbortCompaction, isCompacting, compactError, compactNotice, compactResult, summarizationRetry, toolPreset, onToolPresetChange,
   thinkingLevel, isAutoThinkingSelection = false, onThinkingLevelChange, availableThinkingLevels, thinkingLevelMap,
@@ -2128,10 +2132,15 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
   const sendLaterPress = !showStop && sendLaterTakesPress;
   // What the Stop is stopping, in its own words: a turn, a subagent run, or the conversation's
   // background tasks. The disc is one button; the name says which work it acts on.
-  const stopLabel = backgroundTasksRunning > 0 && !isStreaming && !subagentsRunning
-    ? t("backgroundTasks.stopRunning", { count: backgroundTasksRunning })
-    : t("chat.stopAgent");
+  const stopLabel = isStopping
+    ? t("chat.stoppingAgent")
+    : backgroundTasksRunning > 0 && !isStreaming && !subagentsRunning
+      ? t("backgroundTasks.stopRunning", { count: backgroundTasksRunning })
+      : t("chat.stopAgent");
   const stopRuns = () => {
+    // The Stop is taken: the disc already reads Stopping, and a second press would only
+    // pile another request behind the page's event streams.
+    if (isStopping) return;
     // A running turn owns the disc and its Stop cascades to the children it waits on
     // (lib/subagent-runtime.ts aborts the wait with the parent). Only an idle session
     // needs the per-run route.
@@ -3797,6 +3806,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
             type="button"
             className={compact ? "native-primary-button" : "native-primary-button composer-send-button"}
             data-action={showStop ? "stop" : sendLaterPress ? "send" : isStreaming ? "queue" : "send"}
+            data-stopping={showStop && isStopping ? "true" : undefined}
             onClick={showStop ? stopRuns : sendLaterPress ? handleSend : isStreaming ? () => void sendQueued(onFollowUp ? "followup" : "steer") : handleSend}
             // An armed moment that has passed has nothing to schedule into. The press is taken, not
             // swallowed by a disabled control: `handleSend` refuses it in words above the card, and

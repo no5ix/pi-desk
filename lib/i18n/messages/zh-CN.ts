@@ -1064,6 +1064,7 @@ export const zhCNLocale: LocalePlugin = {
     "chat.compact": "压缩",
     "chat.dismissCompactError": "关闭压缩错误",
     "chat.stopAgent": "停止 Agent",
+    "chat.stoppingAgent": "正在停止…",
     "chat.stop": "停止",
     "chat.disableSound": "关闭完成提示音",
     "chat.enableSound": "开启完成提示音",

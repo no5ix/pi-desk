@@ -1071,6 +1071,7 @@ export const enLocale: LocalePlugin = {
     "chat.compact": "Compact",
     "chat.dismissCompactError": "Dismiss compaction error",
     "chat.stopAgent": "Stop agent",
+    "chat.stoppingAgent": "Stopping\u2026",
     "chat.stop": "Stop",
     "chat.disableSound": "Disable completion sound",
     "chat.enableSound": "Enable completion sound",

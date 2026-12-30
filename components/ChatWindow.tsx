@@ -498,7 +498,7 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
 
   const {
     loading, error, messages, activeToolResults, entryIds, historyCursor, hasEarlierMessages, historyAfterCursor, hasLaterMessages, loadNewerMessages, streamingStore,
-    agentRunning, bashRunning, pendingBash, modelNames, modelList, modelError, modelScopeWarnings, modelThinkingLevels, modelThinkingLevelMaps, toolPreset, thinkingLevel,
+    agentRunning, stopping, bashRunning, pendingBash, modelNames, modelList, modelError, modelScopeWarnings, modelThinkingLevels, modelThinkingLevelMaps, toolPreset, thinkingLevel,
     retryInfo, contextUsage, forkingEntryId, summarizationRetry, automation, handleSetAutomation,
     isCompacting, compactError, compactNotice, compactResult, displayModel: displayModelValue, modelSwitching, sessionStats,
     slashCommands, slashCommandsLoading, queuedMessages,
@@ -2412,6 +2412,9 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
     onFollowUp: agentRunning ? handleFollowUp : undefined,
     onPromptWithStreamingBehavior: agentRunning ? handlePromptWithStreamingBehavior : undefined,
     isStreaming: sessionBusy,
+    // Stop was pressed and the run is unwinding: the disc says Stopping, and a
+    // repeat press is ignored. See hooks/useAgentSession.ts handleAbort.
+    isStopping: stopping,
     model: displayModelValue,
     isAutoModelSelection: isAutoModelSelection,
     modelNames: modelNames,

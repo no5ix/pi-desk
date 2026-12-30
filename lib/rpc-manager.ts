@@ -3707,12 +3707,26 @@ export class AgentSessionWrapper {
         // they go back to the composer instead, as the TUI's abort restores
         // queued messages to the editor.
         const recalled = this.recallParkedPrompts();
-        try {
-          await this.withFinalIdleReset(() => this.inner.abort());
-          return recalled.steering.length || recalled.followUp.length ? recalled : null;
-        } finally {
-          if (!this.isRunning()) this.forceShutdownOnIdle = false;
-        }
+        // inner.abort() signals the run synchronously and then awaits full idle: the model
+        // request unwinding, tool results, the extension handlers at the run end, the settle
+        // boundary. Awaiting that inside this command made the Stop POST answer seconds late -
+        // the report stop takes about five seconds, and sometimes nothing happens: on the
+        // browser six-connection pool one late answer also starves the page behind the open
+        // event streams. The readers stop-immediately is the signal, not the unwind: apply it
+        // now, answer now, and let the run end arrive over the events stream exactly as it
+        // always has. The idle-reset and the forced-shutdown arm complete in the background.
+
+        void this.withFinalIdleReset(() => this.inner.abort())
+          .catch((error: unknown) => {
+            console.error(
+              "[pi-web] the run did not settle cleanly after Stop:",
+              error instanceof Error ? error.message : error,
+            );
+          })
+          .finally(() => {
+            if (!this.isRunning()) this.forceShutdownOnIdle = false;
+          });
+        return recalled.steering.length || recalled.followUp.length ? recalled : null;
       }
 
       case "get_state": {

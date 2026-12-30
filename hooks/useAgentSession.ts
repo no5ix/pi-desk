@@ -742,6 +742,11 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   // dispatching during this hook's render would update that sibling while it is rendering.
   const pendingStreamingResetRef = useRef(false);
   const [agentRunning, setAgentRunning] = useState(false);
+  // The Stop press is acknowledged the moment it happens: the disc reads Stopping from the
+  // click on, and a repeat press adds nothing (the Stop is on its way). It clears when the
+  // run's own settle event lands - Stop is a fact about the run, not about the POST - and
+  // on a session switch, and when the stop request itself failed and the run is live.
+  const [stopping, setStopping] = useState(false);
   const [bashRunning, setBashRunning] = useState(false);
   const [pendingBash, setPendingBash] = useState<PendingBash | null>(null);
   const { automation, setAutomation, syncAutomation } = useSessionAutomation();
@@ -915,6 +920,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const handleNavigateRef = useRef<((entryId: string) => Promise<boolean>) | undefined>(undefined);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const ensuringNewSessionRef = useRef<Promise<string | null> | null>(null);
+  const stoppingRef = useRef(false);
+  // A Stop clicked on a new session before its id was minted: the in-flight
+  // ensureNewSession mints the id and sends that Stop the moment it exists.
+  const pendingStopBeforeIdRef = useRef(false);
   // The command list as last loaded, and the get_commands request under way, if
   // any. A bare /mcp reads them to tell whose /mcp it is (handleBuiltinSlashCommand).
   // The generation moves on with every request and every clear, and only a request
@@ -1363,6 +1372,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     historyWindowDirectionRef.current = "newer";
     pendingStreamingResetRef.current = true;
     setAgentRunning(false);
+    stoppingRef.current = false;
+    setStopping(false);
     setBashRunning(false);
     setPendingBash(null);
     setIsCompacting(false);
@@ -2352,6 +2363,60 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     }, provisionalDraftKey);
   }, [chatWorkspace, isNew, newSessionCwd, newSessionDraftKey, onSessionCreated, opts.chatInputRef]);
 
+  const addNotice = useCallback((notice: { id?: string; message: string; type?: NoticeType; durationMs?: number }) => {
+    const message = notice.message.trim();
+    if (!message) return;
+    dispatchNotice({
+      type: "add",
+      notice: {
+        id: notice.id ?? createNoticeId(),
+        message,
+        type: notice.type ?? "info",
+        ...(notice.durationMs !== undefined ? { durationMs: notice.durationMs } : {}),
+      },
+    });
+  }, []);
+  addNoticeRef.current = addNotice;
+
+  // Send the Stop for a running session. The UI is already in the stopping state (the
+  // click set it); the run's settle events clear it. A refused Stop clears it at once and
+  // says so, because the run is live and the reader must know the button did not take.
+  const requestSessionStop = useCallback(async (sid: string): Promise<void> => {
+    try {
+      // Stop is the one command whose answer depends on a run that may be stuck: a run in
+      // `waiting_model` with the stall abort disabled unwinds when the provider answers, which
+      // can be minutes or never. Asked without a deadline, the request sits in the browser's
+      // small connection pool until the page goes away, where the browser cancels it and WebKit
+      // rejects with `Canceled` - the dev overlay's `Runtime Canceled`, and one of the six
+      // connections held for the whole stall. The deadline gives the connection back and says
+      // what is true: the app asked, and the run has not answered.
+      const response = await fetchWithDeadline(
+        `/api/agent/${encodeURIComponent(sid)}`,
+        STOP_REQUEST_TIMEOUT_MS,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ type: "abort" }),
+          // The page's open event streams own the browser's six connections per origin; the
+          // Stop is the one request that must not sit behind them. Engines that know fetch
+          // priority order this first; the rest ignore the field.
+          priority: "high",
+        } as RequestInit,
+        { message: t("chat.stopStalled") },
+      );
+      const body = (await response.json().catch(() => ({}) as unknown)) as { error?: string };
+      if (!response.ok || body.error) throw new Error(body.error ?? `HTTP ${response.status}`);
+    } catch (e) {
+      console.error("Failed to abort:", e);
+      stoppingRef.current = false;
+      setStopping(false);
+      addNotice({
+        type: "warning",
+        message: isRequestTimeout(e) ? t("chat.stopStalled") : t("chat.stopFailed"),
+      });
+    }
+  }, [addNotice, t]);
+
   const ensureNewSession = useCallback(async () => {
     if (sessionIdRef.current) return sessionIdRef.current;
     if (!isNew || !newSessionCwd) return sessionIdRef.current;
@@ -2407,6 +2472,12 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       };
       const realId = result.sessionId;
       sessionIdRef.current = realId;
+      // A Stop clicked while this id was being minted: the run this page is about to
+      // start is already on its way to being stopped.
+      if (pendingStopBeforeIdRef.current) {
+        pendingStopBeforeIdRef.current = false;
+        void requestSessionStop(realId);
+      }
       // The rows this tab appended live in the file the server just named: from here
       // their thinking cards have an address to ask.
       setHistorySessionId(realId);
@@ -2432,7 +2503,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     } finally {
       ensuringNewSessionRef.current = null;
     }
-  }, [chatWorkspace, isNew, newSessionCwd, newSessionDefaultModel, setDefaultThinkingLevel, toolPreset]);
+  }, [chatWorkspace, isNew, newSessionCwd, newSessionDefaultModel, requestSessionStop, setDefaultThinkingLevel, toolPreset]);
 
   // Opening the System or Tools panel may initialize an otherwise dormant
   // session. This is deliberately a non-prompt command: it creates no message
@@ -2665,21 +2736,6 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     }
   }, []);
 
-  const addNotice = useCallback((notice: { id?: string; message: string; type?: NoticeType; durationMs?: number }) => {
-    const message = notice.message.trim();
-    if (!message) return;
-    dispatchNotice({
-      type: "add",
-      notice: {
-        id: notice.id ?? createNoticeId(),
-        message,
-        type: notice.type ?? "info",
-        ...(notice.durationMs !== undefined ? { durationMs: notice.durationMs } : {}),
-      },
-    });
-  }, []);
-  addNoticeRef.current = addNotice;
-
   const handleEditContent = useCallback((message: UserMessage, entryId: string) => {
     if (!session?.id) return;
     // The prompt's row opens its own composer, so the conversation's composer is never touched
@@ -2772,6 +2828,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     const wasRunning = agentRunningRef.current;
     agentRunningRef.current = false;
     setAgentRunning(false);
+    // The run is over: the Stop it answers has been honoured, so the disc's Stopping is
+    // released here - the run's end, not the stop request's response, is the confirmation.
+    stoppingRef.current = false;
+    setStopping(false);
     setAgentPhase(null);
     setRetryInfo(null);
     setActiveToolResults(new Map());
@@ -4113,44 +4173,43 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   executeBashRef.current = executeBash;
 
   const handleAbort = useCallback(async () => {
-    const sid = sessionIdRef.current;
-    if (!sid) return;
+    if (stoppingRef.current) return;
+    // The same fallback a send uses: a new session's reserve puts its id in sessionIdRef
+    // long before the first prompt's POST answers, and the session prop covers a page that
+    // opened an existing conversation. Requiring the ref alone is what made a Stop clicked
+    // in the first seconds of a new session do nothing at all.
+    const sid = sessionIdRef.current ?? session?.id ?? null;
+    // The press is acknowledged now: the disc reads Stopping from this press on. The run's
+    // own settle event clears it, not this POST - the server applies the Stop signal
+    // synchronously and answers immediately, and the run unwinds over the events stream.
+    stoppingRef.current = true;
+    setStopping(true);
     if (bashRunningRef.current) {
-      try {
-        await sendAgentCommand(sid, { type: "abort_bash" });
-      } catch (e) {
-        console.error("Failed to abort bash:", e);
+      if (sid) {
+        try {
+          await sendAgentCommand(sid, { type: "abort_bash" });
+        } catch (e) {
+          console.error("Failed to abort bash:", e);
+        }
+      }
+      stoppingRef.current = false;
+      setStopping(false);
+      return;
+    }
+    if (!sid) {
+      // A new session whose id has not been minted yet: the in-flight ensureNewSession will
+      // mint it. Record the Stop and send it the moment the id exists - the first seconds of
+      // a new conversation have a stop now, and it lands the moment the id does.
+      if (isNew && (ensuringNewSessionRef.current || newSessionCwd)) {
+        pendingStopBeforeIdRef.current = true;
+      } else {
+        stoppingRef.current = false;
+        setStopping(false);
       }
       return;
     }
-    try {
-      // Stop is the one command whose answer depends on a run that may be stuck: a run in
-      // `waiting_model` with the stall abort disabled unwinds when the provider answers, which
-      // can be minutes or never. Asked without a deadline, the request sits in the browser's
-      // small connection pool until the page goes away, where the browser cancels it and WebKit
-      // rejects with `Canceled` — the dev overlay's `Runtime Canceled`, and one of the six
-      // connections held for the whole stall. The deadline gives the connection back and says
-      // what is true: the app asked, and the run has not answered.
-      const response = await fetchWithDeadline(
-        `/api/agent/${encodeURIComponent(sid)}`,
-        STOP_REQUEST_TIMEOUT_MS,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ type: "abort" }),
-        },
-        { message: t("chat.stopStalled") },
-      );
-      const body = (await response.json().catch(() => ({}) as unknown)) as { error?: string };
-      if (!response.ok || body.error) throw new Error(body.error ?? `HTTP ${response.status}`);
-    } catch (e) {
-      console.error("Failed to abort:", e);
-      addNotice({
-        type: "warning",
-        message: isRequestTimeout(e) ? t("chat.stopStalled") : t("chat.stopFailed"),
-      });
-    }
-  }, [addNotice, t]);
+    await requestSessionStop(sid);
+  }, [isNew, newSessionCwd, requestSessionStop, session]);
 
   const { handleAbortRetry, handleSetAutomation } = useSessionAutomationActions<AgentStateResponse>({
     sessionIdRef, setAutomation, addNotice, resync: syncLiveModel,
@@ -5332,7 +5391,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   return {
     // State
     data, loading, error, activeLeafId, messages, activeToolResults, entryIds, historySessionId, historyCursor, hasEarlierMessages, historyAfterCursor, hasLaterMessages, loadNewerMessages, streamingStore,
-    agentRunning, modelNames, modelList, modelError, modelScopeWarnings: visibleModelScopeWarnings, modelThinkingLevels, modelThinkingLevelMaps, newSessionModel, toolPreset, thinkingLevel,
+    agentRunning, stopping, modelNames, modelList, modelError, modelScopeWarnings: visibleModelScopeWarnings, modelThinkingLevels, modelThinkingLevelMaps, newSessionModel, toolPreset, thinkingLevel,
     retryInfo, contextUsage, systemPrompt, forkingEntryId, retryLoad, dismissModelScopeWarnings,
     taskPlanSeed,
     isCompacting, compactError, compactNotice, compactResult, currentModel, displayModel, modelSwitching, sessionStats,
