@@ -87,6 +87,9 @@ assert.ok(chatInput.includes("if (skipNextExpandedTextareaEffectRef.current)"), 
 assert.ok(layoutFlow.includes("const from = card.getBoundingClientRect().height;"), "a new shape starts at the current rendered height, not the previous target");
 assert.ok(layoutFlow.includes("const interruptedHeight = card.getBoundingClientRect().height;") && layoutFlow.includes("card.style.height = `${interruptedHeight}px`;"), "an interrupted fold preserves its visual height for the next layout effect");
 assert.ok(chatInput.includes("const shouldPaintClearedComposer = clearBeforeSubmit && unchanged() && stacked;"), "both stacked and expanded submissions get a paint before transcript work");
+const cardObserver = /useEffect\(\(\) => \{[\s\S]*?new ResizeObserver\(\(\[entry\]\) => \{[\s\S]*?observer\.observe\(card\);[\s\S]*?\}, \[\]\);/.exec(chatInput);
+assert.ok(cardObserver && cardObserver[0].includes("entry.contentRect.width"), "the card observer uses its delivered content-box width");
+assert.ok(cardObserver && !/offsetHeight|offsetWidth/.test(cardObserver[0]), "the card observer performs no per-frame height or width reads");
 
 for (const needle of [
   'className={`chat-composer',
