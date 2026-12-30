@@ -27,7 +27,7 @@ let counter = 0;
 export async function startRuntimeHost(options = {}) {
   const { RuntimeHost } = await jiti.import("./host.ts");
   const { setRuntimeRequestHandlerForTests } = await jiti.import("../lib/runtime-client.ts");
-  const { SESSION_IDLE_TIMEOUT_MS, IDLE_SESSION_CAP_BYTES } = await jiti.import("../lib/rpc-manager.ts");
+  const { SESSION_IDLE_TIMEOUT_MS, IDLE_SESSION_CAP_BYTES, listRpcSessionWrappers } = await jiti.import("../lib/rpc-manager.ts");
 
   const ownsAgentDir = options.agentDir === undefined;
   const agentDir = options.agentDir ?? mkdtempSync(join(tmpdir(), "pi-runtime-host-agent-"));
@@ -68,6 +68,13 @@ export async function startRuntimeHost(options = {}) {
       // RPC seam installed through extension shutdown so cleanup cannot attach to a real runtime.
       try {
         await host.shutdown("test");
+        // A wrapper whose extension binding never settled can outlive the host's graceful
+        // shutdown deadline. Force the remaining wrappers through their bounded destroy path
+        // so their liveness timers, MCP hosts, and per-session executors cannot leak into the
+        // next test in this worker.
+        for (const wrapper of listRpcSessionWrappers()) {
+          try { wrapper.destroy(); } catch { /* continue tearing down the remaining wrappers */ }
+        }
       } finally {
         setRuntimeRequestHandlerForTests(null);
         if (ownsAgentDir) rmSync(agentDir, { recursive: true, force: true });
