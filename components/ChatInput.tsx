@@ -1625,7 +1625,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
       pendingSubmissionInFlightRef.current = false;
       pendingSubmissionAttachmentsReadyRef.current = true;
       // A late IndexedDB restore must not repopulate attachments after this accepted send.
-      attachmentsTouchedRef.current.add(targetDraftKey);
+      draftAttachmentRestoreGenerationRef.current += 1;
       clearInput();
       return true;
     },
@@ -1946,10 +1946,12 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
   useEffect(() => {
     if (!draftKey) return;
     const startedIn = draftKey;
+    const restoreGeneration = draftAttachmentRestoreGenerationRef.current;
     let alive = true;
     void loadStoredDraftAttachments(startedIn)
       .then((draft) => {
-        if (!alive || draftKeyRef.current !== startedIn) return;
+        if (!alive || restoreGeneration !== draftAttachmentRestoreGenerationRef.current
+          || draftKeyRef.current !== startedIn) return;
         pendingSubmissionAttachmentsReadyRef.current = true;
         setDraftAttachmentRestoreVersion((version) => version + 1);
         if (pendingSubmissionDraftRef.current?.pendingSubmissionFingerprint && draft) {
