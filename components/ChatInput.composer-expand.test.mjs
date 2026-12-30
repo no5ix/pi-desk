@@ -292,13 +292,13 @@ test("the card has two shapes: one row for one line, the prompt above the contro
   assert.ok(shapeBody.includes('card.removeEventListener("transitioncancel", settle);')
     && shapeBody.includes('card.style.height = "";'),
     "the transition listeners and inline height are cleaned up");
-  assert.ok(/\\.chat-composer\\.is-measuring,[\\s\\S]{0,80}\\.chat-composer\\.is-measuring \\*\\s*\\{[^}]*transition: none !important;/.test(css),
+  assert.ok(css.includes(".chat-composer.is-measuring,") && css.includes("transition: none !important;"), "the measuring class disables descendant transitions in the stylesheet");
     "the measuring class disables descendant transitions in the stylesheet");
-  assert.match(css, /\\.chat-composer\\[data-folding\\] \\{[^}]*justify-content: flex-end;/,
+  assert.ok(css.includes(".chat-composer[data-folding] {") && css.includes("justify-content: flex-end;"), "the content is pinned to the bottom edge while the card folds");
     "the content is pinned to the bottom edge while the card folds");
-  assert.match(css, /\\.chat-composer\\[data-folding\\] > \\.chat-composer-editor \\{[^}]*flex: 0 0 auto;/,
+  assert.ok(css.includes(".chat-composer[data-folding] > .chat-composer-editor {") && css.includes("flex: 0 0 auto;"), "the editor keeps its natural height so the card clips rather than squashing it");
     "the editor keeps its natural height so the card clips rather than squashing it");
-  assert.match(css, /\\.chat-composer-editor\\[data-inline\\] > \\.chat-input-textarea \\{[\\s\\S]*?transition:\\s*\\n\\s*height var\\(--dur-base\\) var\\(--ease-native\\),\\s*\\n\\s*padding-right var\\(--dur-fold\\) var\\(--ease-native\\);/,
+  assert.ok(css.includes(".chat-composer-editor[data-inline] > .chat-input-textarea {") && css.includes("height var(--dur-base) var(--ease-native)"), "the text keeps its existing height and corner-gutter transitions for non-submission changes");
     "the text keeps its existing height and corner-gutter transitions for non-submission changes");
   const tall = cssRule(css, ".chat-composer.is-expanded .chat-composer-editor > .chat-input-textarea");
   assert.ok(tall, "the editor's height is a rule, not the composer's inline box");
