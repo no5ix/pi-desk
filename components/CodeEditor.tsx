@@ -351,7 +351,7 @@ const languageRegistrations = new Map<string, Promise<void>>();
  * calls.
  */
 async function registerAppGrammarForLanguage(grammar: AppGrammar): Promise<void> {
-  const monaco = await import("@/lib/editor/monaco-entry");
+  const monaco = await import("monaco-editor/esm/vs/editor/edcore.main");
   const languages = monaco.languages;
   registerAppGrammar(
     {
@@ -421,17 +421,15 @@ function loadMonaco(language: string): Promise<MonacoModule> {
     // page global, and the text services — folding, the word inspector, the diff
     // algorithm — run in the worker the installed answer hands Monaco.
     ensureMonacoWorkerEnvironment();
-    // The page's one Monaco entry (`lib/editor/monaco-entry.ts`): the API and every
-    // editor contribution out of a single module graph, so the services the
-    // contributions register with `registerSingleton` land in the same instantiation
-    // registry the editor is built with. Loading the two halves as two independent
-    // entries is what produced the split graph behind
-    // `[createInstance] … depends on UNKNOWN service …`: two registries, registrations
-    // in one and the editor reading the other.
+    // The editor API and all contributions come from Monaco's single edcore entry.
+    // Keep this literal package import shared with MonacoDiffView: splitting
+    // editor.api and editor.all into separate entry points creates two service
+    // registries, while a local re-export module adds an unnecessary HMR boundary
+    // that Turbopack can invalidate during an in-flight dynamic import.
     //
     // The tokenizer is the one half that stays lazy, and it starts beside the entry so
     // the first paint pays one round trip, not two.
-    const entry = import("@/lib/editor/monaco-entry");
+    const entry = import("monaco-editor/esm/vs/editor/edcore.main");
     const tokenizer = loadLanguageTokenizer(language);
     const monaco: MonacoModule = await entry;
     await tokenizer;
