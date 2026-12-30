@@ -2286,7 +2286,8 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
           const refusedDraft = pendingSubmissionDraftRef.current;
           pendingSubmissionDraftRef.current = null;
           pendingSubmissionInFlightRef.current = false;
-          if (refusedDraft && draftKeyRef.current === draftKey) {
+          const retryDraftKey = draftKeyRef.current;
+          if (refusedDraft && retryDraftKey) {
             // The editor was cleared for the fold, but the server refused the prompt.
             // Return the exact snapshot to the visible composer and persist it as an
             // ordinary retryable draft (without the pending fingerprint, which would
@@ -2304,10 +2305,8 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
             setValue(retryDraft.value);
             setAttachedImages(retryImages);
             setAttachedFiles(attachedFilesRef.current);
-            if (draftKey) {
-              setDraft(draftKey, retryDraft);
-              flushDraftImmediately(draftKey);
-            }
+            setDraft(retryDraftKey, retryDraft);
+            flushDraftImmediately(retryDraftKey);
             requestAnimationFrame(() => {
               const textarea = textareaRef.current;
               if (!textarea) return;
