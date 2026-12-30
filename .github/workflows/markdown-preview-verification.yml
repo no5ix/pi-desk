@@ -1,0 +1,67 @@
+name: Markdown Preview verification
+
+on:
+  push:
+    branches:
+      - test-merge/test-merge-pi-desk-main
+    paths:
+      - ".github/workflows/markdown-preview-verification.yml"
+      - "components/FileViewer.tsx"
+      - "components/FileViewer.test.mjs"
+      - "components/AppShell.tsx"
+      - "components/AppShell.file-viewer-state.test.mjs"
+      - "components/MermaidBlock.tsx"
+      - "components/MermaidBlock.test.mjs"
+      - "components/MarkdownPreviewCompatibility.test.mjs"
+      - "e2e/ayu-theme.fixture.jsx"
+      - "e2e/markdown-preview-stability.mjs"
+      - "lib/markdown.ts"
+      - "lib/frontmatter.ts"
+      - "app/native-theme.css"
+      - "scripts/markdown-preview-bench.mjs"
+      - "package.json"
+      - "package-lock.json"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: markdown-preview-verification-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  markdown-preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22.19.0
+          cache: npm
+      - run: npm ci
+      - name: Install Chromium for the layout benchmark
+        run: npx playwright install --with-deps chromium
+      - name: Run focused Markdown Preview regression tests
+        run: |
+          node --experimental-strip-types --test \
+            components/FileViewer.test.mjs \
+            components/AppShell.file-viewer-state.test.mjs \
+            components/MermaidBlock.test.mjs \
+            components/MarkdownPreviewCompatibility.test.mjs
+      - name: Type-check the complete application
+        run: npx tsc --noEmit
+      - name: Benchmark representative large Markdown documents
+        run: |
+          npm run bench:markdown-preview -- \
+            --files=docs/agents/fork-ui.md,docs/agents/sessions.md,AGENTS.md \
+            --json=test-results/markdown-preview-benchmark.json
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: markdown-preview-benchmark
+          path: test-results/markdown-preview-benchmark.json
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: Exercise real FileViewer close and reopen behavior
+        run: node e2e/markdown-preview-stability.mjs
