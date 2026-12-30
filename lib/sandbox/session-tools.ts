@@ -38,7 +38,6 @@ import { COMMAND_CEILING_MS, COMMAND_TIMEOUT_MS } from "../command-timeout.ts";
 import { analyzeBashCommand } from "./sentinel-command-analysis.mjs";
 import { authorizeSentinelCommand, requestSentinelAuthorization } from "./sentinel-command-authorization.mjs";
 import { canonicalPath, isPathInside, SENSITIVE_READ_DENY, writePermissionReason } from "./core.mjs";
-import { SANDBOX_FIRST_EXECUTION_GUIDANCE } from "./execution-guidance.ts";
 
 export const SESSION_SANDBOX_TOOL_NAMES = ["read", "write", "edit", "grep", "find", "ls", "bash"] as const;
 export type SessionSandboxToolName = (typeof SESSION_SANDBOX_TOOL_NAMES)[number];
@@ -328,7 +327,6 @@ export function createSessionSandboxToolDefinitions(deps: SessionSandboxToolDeps
   const relay = (base: ToolDefinition, toolName: Exclude<SessionSandboxToolName, "bash">) => {
     definitions.push({
       ...base,
-      description: base.description,
       execute: relayToolCall(deps, toolName) as ToolDefinition["execute"],
     });
   };
