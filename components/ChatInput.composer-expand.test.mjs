@@ -463,7 +463,7 @@ test("an expanded send transitions directly to the empty one-line composer", () 
   assert.ok(collapse >= 0 && lineReset > collapse && emptyDraft > lineReset,
     "expanded state, line count, and empty text are reset together in clearInput");
 
-  const submit = /const submitResolvedMessage = useCallback\(async \(([\s\S]*?)\n  \}, \[draftKey, clearInput, expanded, sessionMentionTargetsRef\]\);/.exec(chatInput);
+  const submit = /const submitResolvedMessage = useCallback\\(async \\(([\\s\\S]*?)\\n  \\}, \\[draftKey, clearInput, sessionMentionTargetsRef\\]\\);/.exec(chatInput);
   assert.ok(submit, "the shared submission path is present");
   const body = submit[1];
   const resolve = body.indexOf("await resolveSessionReferences(msg, targets)");
@@ -481,7 +481,7 @@ test("an expanded send transitions directly to the empty one-line composer", () 
 
 test("submission uses one outer-card fold without a competing textarea resize", () => {
   const start = chatInput.indexOf("const clearInput = useCallback");
-  const end = chatInput.indexOf("  }, [clearAttachedFiles, clearImages, draftKey, expanded, stacked", start);
+  const end = chatInput.indexOf("  }, [clearAttachedFiles, clearImages, draftKey, changeExpanded", start);
   assert.ok(start >= 0 && end > start, "the shared clear operation is present");
   const clear = chatInput.slice(start, end);
   assert.ok(clear.includes("submissionFoldRef.current = true;"), "a tall or stacked submission marks one coordinated fold");
