@@ -500,6 +500,7 @@ export interface ChatInputHandle {
     targetDraftKey?: string,
     sendLaterAt?: number | null,
   ) => void;
+  clearPendingSubmission: (expectedValue: string, targetDraftKey: string) => boolean;
 }
 
 export interface AttachedImage {
