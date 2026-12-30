@@ -3822,11 +3822,11 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     source: "dock" | "edit" = "dock",
   ) => {
     const trimmedMessage = message.trim();
-    if (!trimmedMessage && !images?.length) return;
+    if (!trimmedMessage && !images?.length) return false;
     const sendDraftKey = source === "edit" ? editDraftKey : composerDraftKey;
     if (agentRunningRef.current || bashRunningRef.current || branchSummaryHolds(branchSummarySessionIdRef.current, sessionIdRef.current)) {
       restoreSubmission(message, images, sendDraftKey);
-      return;
+      return false;
     }
     const editTarget = source === "edit" ? editEntryId : null;
     if (editTarget) {
@@ -3837,7 +3837,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       if (!(await handleNavigateRef.current?.(entryId))) {
         setEdit(entryId);
         restoreSubmission(message, images, sendDraftKey);
-        return;
+        return false;
       }
     }
     // The composer serializes text attachments into the message before onSend.
@@ -3853,15 +3853,15 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       const bashCmd = (isExcluded ? trimmedMessage.slice(2) : trimmedMessage.slice(1)).trim();
       if (!bashCmd) {
         restoreSubmission(message, images, composerDraftKey);
-        return;
+        return false;
       }
       if (chatWorkspace) {
         addNotice({ type: "error", message: t("chat.chatOnlyNoShell") });
         restoreSubmission(message, images, composerDraftKey);
-        return;
+        return false;
       }
       await executeBashRef.current?.(bashCmd, isExcluded);
-      return;
+      return true;
     }
 
     const promptRunId = promptRunIdRef.current + 1;
@@ -3954,6 +3954,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       if (isSlashCommandPrompt && sentSessionId) {
         void waitForPromptSettlement(sentSessionId, promptRunId);
       }
+      return true;
     } catch (e) {
       // The event connection is shared by the selected conversation. Opening a
       // different session can intentionally replace this send's pending SSE
@@ -3962,7 +3963,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // The new session owns the UI now, so leave its optimistic state untouched.
       if (promptPreparationAbortRef.current === promptPreparationAbort) promptPreparationAbortRef.current = null;
       promptPreparationAbort.signal.removeEventListener("abort", onPromptPreparationAbort);
-      if (sentSessionId && sessionIdRef.current !== sentSessionId) return;
+      if (sentSessionId && sessionIdRef.current !== sentSessionId) return false;
       const definitivelyRejected = !promptRequestStarted || isPromptRejectedError(e);
       const cancelledByStop = stoppingRef.current && definitivelyRejected;
       if (!cancelledByStop) console.error("Failed to send message:", e);
@@ -3976,8 +3977,29 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // have accepted the prompt before the response was lost. Keep SSE alive
       // until server state confirms the run is idle.
       if (!definitivelyRejected && sentSessionId) {
-        void waitForPromptSettlement(sentSessionId, promptRunId);
-        return;
+        // A lost HTTP response is ambiguous: the runtime may already have accepted the
+        // prompt. Reconcile against authoritative runtime state/history before deciding
+        // whether to retire the durable composer draft or return it for a retry.
+        let acceptedByServer = false;
+        try {
+          const statusResponse = await fetch(`/api/agent/${encodeURIComponent(sentSessionId)}`);
+          if (statusResponse.ok) {
+            const status = await statusResponse.json() as { running?: boolean; state?: AgentStateResponse };
+            acceptedByServer = Boolean(status.running && (status.state?.isStreaming || status.state?.isPromptRunning));
+            if (!acceptedByServer) {
+              await loadSession(sentSessionId, false, true, { force: true });
+              acceptedByServer = optimisticPendingMessageRef.current === null;
+            }
+          }
+        } catch {
+          // No authoritative answer: preserve the prompt and let the composer return it.
+        }
+        if (acceptedByServer) {
+          void waitForPromptSettlement(sentSessionId, promptRunId);
+          return true;
+        }
+        // The runtime did not confirm acceptance. Fall through to the ordinary rejection
+        // recovery below, which removes the optimistic row and restores the original prompt.
       }
       rpcPromptPendingRef.current = false;
       setMessages((prev) => {
@@ -3999,13 +4021,14 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // its SSE connection until server state says the wrapper is idle.
       if (sentSessionId) {
         void reconcileAgentState(sentSessionId);
-        return;
+        return false;
       }
       agentRunningRef.current = false;
       closeEvents();
       setAgentRunning(false);
       setAgentPhase(null);
       dispatch({ type: "end" });
+      return false;
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- stable store dispatch (see the snapshot site)
   }, [isNew, newSessionCwd, newSessionModel, session, ensureNewSession, ensureEventsConnected, promoteNewSession, waitForPromptSettlement, addNotice, beginRunTiming, cancelEventStreamGrace, chatWorkspace, closeEvents, composerDraftKey, editDraftKey, reconcileAgentState, restoreSubmission, editEntryId, setEdit, branchSummarySessionIdRef, t, queueLiveEntryId, dropQueuedLiveEntryId, setMessages]);
