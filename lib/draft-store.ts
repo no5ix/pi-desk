@@ -757,8 +757,29 @@ export function rekeyDraft(
   if (previousKey === nextKey) return currentDraft ? cloneDraft(currentDraft) : getDraft(nextKey);
 
   const storedPrevious = getDraft(previousKey);
+  const currentAndStoredPendingMatch = Boolean(
+    currentDraft?.pendingSubmissionFingerprint
+    && storedPrevious?.pendingSubmissionFingerprint === currentDraft.pendingSubmissionFingerprint
+  );
   const previous = currentDraft && !isEmptyDraft(currentDraft)
-    ? cloneDraft(currentDraft)
+    ? currentAndStoredPendingMatch && storedPrevious
+      ? {
+          ...cloneDraft(storedPrevious),
+          ...cloneDraft(currentDraft),
+          // The current snapshot can intentionally have empty text after the composer clears.
+          // Its matching fingerprint proves it is the same submission, so retain the durable
+          // submitted text while taking the latest attachment state from the current snapshot.
+          value: currentDraft.value || storedPrevious.value,
+          images: currentDraft.images.length > 0
+            ? currentDraft.images.map((image) => ({ ...image }))
+            : storedPrevious.images.map((image) => ({ ...image })),
+          ...((currentDraft.files?.length ?? 0) > 0
+            ? { files: currentDraft.files.map((file) => ({ ...file })) }
+            : storedPrevious.files?.length
+              ? { files: storedPrevious.files.map((file) => ({ ...file })) }
+              : { files: undefined }),
+        }
+      : cloneDraft(currentDraft)
     : (storedPrevious ?? (currentDraft ? cloneDraft(currentDraft) : null));
   const next = getDraft(nextKey);
   // Moving a draft never throws its attachments away: the bytes live under the durable key that
