@@ -159,6 +159,7 @@ const browserBundleResult = await build({
   platform: "browser",
   format: "iife",
   target: "es2020",
+  define: { "process.env.NODE_ENV": '"production"' },
   alias: { "@": resolve(process.cwd()) },
   stdin: {
     sourcefile: "markdown-preview-bench.client.jsx",
