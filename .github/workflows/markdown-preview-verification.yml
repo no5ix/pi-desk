@@ -41,7 +41,7 @@ jobs:
           node-version: 22.19.0
           cache: npm
       - run: npm ci
-      - name: Install Chromium for benchmark and FileViewer browser regression
+      - name: Install Chromium and WebKit for desktop and mobile browser regressions
         run: npx playwright install --with-deps chromium webkit
       - name: Run focused Markdown Preview regression tests
         run: |
@@ -50,6 +50,25 @@ jobs:
             components/AppShell.file-viewer-state.test.mjs \
             components/MermaidBlock.test.mjs \
             components/MarkdownPreviewCompatibility.test.mjs
+      - name: Run supervisor and evaluator regression tests
+        run: |
+          node --experimental-strip-types --test \
+            components/AppShell.supervisor.test.mjs \
+            components/SupervisorSettingsSection.test.mjs \
+            hooks/useConversationSupervisor.test.mjs \
+            lib/agent-supervisor-long-running.test.mjs \
+            lib/agent-supervisor.test.mjs \
+            lib/new-session-supervisor.test.mjs \
+            lib/supervisor-evaluation.test.mjs \
+            lib/supervisor-evaluator-model.test.mjs \
+            lib/supervisor-evaluator-parent-derivation.test.mjs \
+            lib/supervisor-evaluator-record.test.mjs \
+            lib/supervisor-evaluator-run.test.mjs \
+            lib/supervisor-evaluator-store.test.mjs \
+            lib/supervisor-notice.test.mjs \
+            lib/supervisor-settings.test.mjs \
+            lib/supervisor-test-mode.test.mjs \
+            runtime/supervisor-switch.test.mjs
       - name: Type-check the complete application
         run: npx tsc --noEmit
       - name: Benchmark representative large Markdown documents
