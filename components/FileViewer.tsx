@@ -219,6 +219,8 @@ interface Props {
   revealToken?: number;
   initialState?: FileViewerState;
   onStateChange?: (state: FileViewerState) => void;
+  /** Keep expensive preview work suspended while the containing panel is closed. */
+  previewEnabled?: boolean;
   watchEnabled?: boolean;
   /**
    * Unsaved edits, reported to the tab that owns this viewer: the tab shows a
@@ -1262,6 +1264,7 @@ export function FileViewer({
   revealLine,
   revealToken,
   onStateChange,
+  previewEnabled = true,
   watchEnabled = true,
   onDirtyChange,
   initialDraft,
@@ -1291,6 +1294,7 @@ export function FileViewer({
         onDraftChange={onDraftChange}
         onDirtyChange={onDirtyChange}
         onStateChange={onStateChange}
+        previewEnabled={previewEnabled}
         documentKey={documentKey}
         languageOverride={languageOverride}
         onLanguageChange={onLanguageChange}
@@ -1317,7 +1321,7 @@ export function FileViewer({
   if (isDocumentPreviewPath(filePath)) {
     return <DocumentViewer filePath={filePath} cwd={cwd} sourceSessionId={sourceSessionId} initialPage={initialPage} watchEnabled={watchEnabled} />;
   }
-  return <TextFileViewer filePath={filePath} cwd={cwd} sourceSessionId={sourceSessionId} diffSessionId={diffSessionId} diffCommitSha={diffCommitSha} compareWith={compareWith} onOpenFile={onOpenFile} onMentionLines={onMentionLines} onAtMention={onAtMention} gitRefreshKey={gitRefreshKey} initialDisplayMode={initialDisplayMode} initialState={initialState} revealLine={revealLine} revealToken={revealToken} onStateChange={onStateChange} watchEnabled={watchEnabled} onDirtyChange={onDirtyChange} initialDraft={initialDraft} onDraftChange={onDraftChange} documentKey={documentKey} saveLabelKey={saveLabelKey} languageOverride={languageOverride} onLanguageChange={onLanguageChange} indentOverride={indentOverride} onIndentChange={onIndentChange} />;
+  return <TextFileViewer filePath={filePath} cwd={cwd} sourceSessionId={sourceSessionId} diffSessionId={diffSessionId} diffCommitSha={diffCommitSha} compareWith={compareWith} onOpenFile={onOpenFile} onMentionLines={onMentionLines} onAtMention={onAtMention} gitRefreshKey={gitRefreshKey} initialDisplayMode={initialDisplayMode} initialState={initialState} revealLine={revealLine} revealToken={revealToken} onStateChange={onStateChange} watchEnabled={watchEnabled} onDirtyChange={onDirtyChange} initialDraft={initialDraft} onDraftChange={onDraftChange} documentKey={documentKey} saveLabelKey={saveLabelKey} languageOverride={languageOverride} onLanguageChange={onLanguageChange} indentOverride={indentOverride} onIndentChange={onIndentChange} previewEnabled={previewEnabled} />;
 }
 
 function TextFileViewer({
@@ -1336,6 +1340,7 @@ function TextFileViewer({
   onStateChange,
   revealLine,
   revealToken,
+  previewEnabled = true,
   watchEnabled = true,
   onDirtyChange,
   initialDraft,
@@ -2888,7 +2893,11 @@ function TextFileViewer({
     if (strip) observer.observe(strip);
     return () => observer.disconnect();
   }, [measureTocFloor, reclampTocWidth]);
-  const tocHeadings = useMemo(() => parseMarkdownHeadings(draft ?? viewerContent), [draft, viewerContent]);
+  // Preserve outline state while avoiding a full-document scan for a hidden panel.
+  const tocHeadings = useMemo(
+    () => (previewEnabled ? parseMarkdownHeadings(draft ?? viewerContent) : []),
+    [previewEnabled, draft, viewerContent],
+  );
   /**
    * The outline's own folding. A heading's line is its key, and a line in the set
    * hides the headings nested under it. The set is empty by default: a document's
@@ -2979,23 +2988,6 @@ function TextFileViewer({
   // A CSV/TSV table renders from its first chunk too (DelimitedTable marks it incomplete).
   const hasPreview = isDelimitedTable || (!data?.truncated && (isHtml || isMarkdown));
   /**
-   * The words the preview renders, and the Markdown they parse. A file's preview
-   * renders the read; a buffer with no path has no read — its document is the
-   * draft the editor holds — so its preview renders the words being written, and
-   * re-renders as they are typed. The gate is `isMarkdown`, the same answer the
-   * view list and the render branch read: a pathless buffer's language is always
-   * the reader's pick, where the read answers plaintext.
-   */
-  const previewWords = untitled ? (draft ?? "") : (data?.content ?? "");
-  const markdownPreview = useMemo(
-    () => (isMarkdown ? normalizeDisplayMath(previewWords) : ""),
-    [isMarkdown, previewWords],
-  );
-  const frontmatter = useMemo(
-    () => (isMarkdown ? parseFrontmatter(previewWords) : null),
-    [isMarkdown, previewWords],
-  );
-  /**
    * What the editor can hold, read **here** because the mode below is decided from
    * it: the desktop app opens a file in `Edit`, and a file the editor cannot hold
    * (bytes, a deleted file) must not open in a tab with no editor. Above the
@@ -3067,6 +3059,21 @@ function TextFileViewer({
           : displayMode === "source" && !SOURCE_VIEW_ENABLED
             ? fallbackDisplayMode
             : displayMode;
+
+  // Keep the viewer mounted to preserve editor and tab state, but suspend all
+  // expensive preview preparation while its containing panel is closed.
+  const previewWords = untitled ? (draft ?? "") : (data?.content ?? "");
+  const shouldRenderMarkdownPreview =
+    previewEnabled && effectiveDisplayMode === "preview" && isMarkdown && hasPreview;
+  const markdownPreview = useMemo(
+    () => (shouldRenderMarkdownPreview ? normalizeDisplayMath(previewWords) : ""),
+    [shouldRenderMarkdownPreview, previewWords],
+  );
+  const frontmatter = useMemo(
+    () => (shouldRenderMarkdownPreview ? parseFrontmatter(previewWords) : null),
+    [shouldRenderMarkdownPreview, previewWords],
+  );
+  const markdownPreviewIsLarge = previewWords.length >= 32_000;
 
   useEffect(() => {
     // A refusal is not "this file has no change": the diff mode stays, and the
@@ -3487,6 +3494,35 @@ function TextFileViewer({
     () => ({ cwd: cwd ?? null, markdownDirectory: getFileDirectory(filePath), sourceSessionId, onOpenFile }),
     [cwd, filePath, sourceSessionId, onOpenFile],
   );
+  // Preserve the parsed ReactMarkdown tree across unrelated viewer updates such as
+  // TOC folding, save status and scroll-state reports.
+  const markdownPreviewContent = useMemo(() => {
+    if (!shouldRenderMarkdownPreview) return null;
+    return (
+      <MarkdownPreviewScopeContext.Provider value={markdownPreviewScope}>
+        <div
+          className={`markdown-body markdown-file-preview${markdownPreviewIsLarge ? " markdown-file-preview--large" : ""}`}
+          style={{ padding: "24px 32px" }}
+        >
+          {frontmatter?.data && <FrontmatterCard data={frontmatter.data} />}
+          <ReactMarkdown
+            remarkPlugins={markdownPreviewRemarkPlugins}
+            rehypePlugins={markdownPreviewRehypePlugins}
+            urlTransform={markdownPreviewScope.onOpenFile ? markdownUrlTransform : undefined}
+            components={MARKDOWN_PREVIEW_COMPONENTS}
+          >
+            {markdownPreview}
+          </ReactMarkdown>
+        </div>
+      </MarkdownPreviewScopeContext.Provider>
+    );
+  }, [
+    shouldRenderMarkdownPreview,
+    markdownPreviewScope,
+    markdownPreviewIsLarge,
+    frontmatter,
+    markdownPreview,
+  ]);
 
   // The editor's own state, and the shell's command channel, are read here — above
   // the loading, error and empty returns below. A hook under a `return` is a hook the
@@ -4034,7 +4070,9 @@ function TextFileViewer({
         }}
         style={{ flex: 1, overflow: "auto", background: "var(--bg)" }}
       >
-        {effectiveDisplayMode === "edit" ? (
+        {effectiveDisplayMode === "preview" && !previewEnabled ? (
+          <div className="file-viewer-preview-deferred" data-preview-deferred="true" aria-hidden="true" />
+        ) : effectiveDisplayMode === "edit" ? (
           <div className="file-editor-host">
             {/* The Markdown commands live in the file header's menu
                 (`components/MarkdownMenuButton.tsx`), and this surface carries no
@@ -4174,22 +4212,7 @@ function TextFileViewer({
             />
           )
         ) : isMarkdown && effectiveDisplayMode === "preview" ? (
-          <MarkdownPreviewScopeContext.Provider value={markdownPreviewScope}>
-            <div
-              className="markdown-body markdown-file-preview"
-              style={{ padding: "24px 32px" }}
-            >
-              {frontmatter?.data && <FrontmatterCard data={frontmatter.data} />}
-              <ReactMarkdown
-                remarkPlugins={markdownPreviewRemarkPlugins}
-                rehypePlugins={markdownPreviewRehypePlugins}
-                urlTransform={onOpenFile ? markdownUrlTransform : undefined}
-                components={MARKDOWN_PREVIEW_COMPONENTS}
-              >
-                {markdownPreview}
-              </ReactMarkdown>
-            </div>
-          </MarkdownPreviewScopeContext.Provider>
+          markdownPreviewContent
         ) : isDelimitedTable && effectiveDisplayMode === "preview" ? (
           <DelimitedTable
             content={viewerContent}
