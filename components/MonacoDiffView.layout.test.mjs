@@ -93,7 +93,7 @@ test("Monaco core readiness is independent of tokenizer readiness", () => {
 });
 
 test("both editor surfaces use Monaco's direct shared entry, without a local HMR barrel", async () => {
-  const codeEditor = await read("./CodeEditor.tsx");
+  const codeEditor = await readFile(new URL("./CodeEditor.tsx", import.meta.url), "utf8");
   const directEntry = 'import("monaco-editor/esm/vs/editor/edcore.main")';
   assert.ok(codeEditor.includes(directEntry));
   assert.ok(source.includes(directEntry));
