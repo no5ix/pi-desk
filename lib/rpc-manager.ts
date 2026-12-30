@@ -2232,6 +2232,7 @@ export class AgentSessionWrapper {
     if (!decision.eligible) return;
 
     const controller = new AbortController();
+    const backgroundActivationId = this.autoCompactionBackgroundActivationId;
     this.autoCompactionAbortController = controller;
     this.autoCompactionInProgress = true;
     const attemptedAt = Date.now();
@@ -2245,7 +2246,7 @@ export class AgentSessionWrapper {
       foregroundExecutionIds: new Set(foregroundEntries.map(([id]) => id)),
       foregroundToolCallIds: new Set(foregroundEntries.map(([, task]) => task.anchorToolCallId)),
       backgroundTaskIds: new Set(backgroundEntries.map(([id]) => id)),
-      backgroundActivationId: this.autoCompactionBackgroundActivationId,
+      backgroundActivationId,
       matchesTask,
       signal: controller.signal,
     }).then((result) => {
@@ -2256,8 +2257,10 @@ export class AgentSessionWrapper {
       for (const [id] of foregroundEntries) {
         if (this.autoCompactionForegroundStarts.has(id)) this.autoCompactionCompactedForegroundIds.add(id);
       }
-      for (const [id] of backgroundEntries) {
-        if (this.autoCompactionBackgroundTasks.has(id)) this.autoCompactionCompactedBackgroundIds.add(id);
+      if (this.autoCompactionBackgroundActivationId === backgroundActivationId) {
+        for (const [id] of backgroundEntries) {
+          if (this.autoCompactionBackgroundTasks.has(id)) this.autoCompactionCompactedBackgroundIds.add(id);
+        }
       }
       this.reportAutoCompactionDiagnostic("completed", "compacted", diagnosticDetails);
     }).catch((error: unknown) => {
