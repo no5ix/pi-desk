@@ -201,6 +201,9 @@ import { getSessionExecutorRegistry, sessionSandboxActive } from "./sandbox/sess
 import { createUnsandboxedBuiltinApiDefinitions, createRelayBashOperations, createSessionSandboxToolDefinitions } from "./sandbox/session-tools";
 
 const AUTO_COMPACTION_RETRY_DELAY_MS = 30_000;
+// A large but finite safety bound: 1,000 pages at 50 tasks/page covers 50,000 tasks.
+// The cursor-cycle check below catches broken pagination without truncating ordinary registries.
+const AUTO_COMPACTION_BACKGROUND_MAX_PAGES = 1_000;
 
 // ============================================================================
 // Types
@@ -2181,7 +2184,10 @@ export class AgentSessionWrapper {
     const foregroundEntries = activeForegroundEntries.filter(([id, task]) =>
       Boolean(task.anchorToolCallId) && !retryingForegroundIds.has(id),
     );
-    const activeMatchingForegroundTaskCount = matchingForegroundEntries.filter(([, task]) => Boolean(task.anchorToolCallId)).length;
+    // Only a foreground task selected for this attempt may justify compaction during an agent run.
+    // Completed and retry-backed-off tasks are still present in the execution map, but they
+    // cannot authorize a background-only compaction while the model is generating.
+    const activeMatchingForegroundTaskCount = foregroundEntries.length;
     // Even a non-matching foreground shell call must remain on the kept side of the
     // boundary if a background task is what authorizes compaction.
     const unanchoredForegroundTaskCount = allForegroundEntries.filter(([, task]) => !task.anchorToolCallId).length;
@@ -2382,7 +2388,8 @@ export class AgentSessionWrapper {
       let revision: number | null = null;
       const activeBackgroundTaskIds = new Set<string>();
       let complete = false;
-      for (let page = 0; page < 5; page += 1) {
+      const seenCursors = new Set<string>();
+      for (let page = 0; page < AUTO_COMPACTION_BACKGROUND_MAX_PAGES; page += 1) {
         if (!this.isAlive()) return { ok: false, reason: "session_destroyed" };
         if (getBackgroundTasksBridge(this.sessionId) !== bridge) {
           return { ok: false, reason: "background_registry_unavailable" };
@@ -2419,11 +2426,16 @@ export class AgentSessionWrapper {
             activeBackgroundTaskIds.add(view.task.id);
           }
         }
-        cursor = result.nextCursor ?? undefined;
-        if (!cursor) {
+        const nextCursor = result.nextCursor ?? undefined;
+        if (!nextCursor) {
           complete = true;
           break;
         }
+        if (seenCursors.has(nextCursor)) {
+          return { ok: false, reason: "background_snapshot_incomplete" };
+        }
+        seenCursors.add(nextCursor);
+        cursor = nextCursor;
       }
       const verdict = validateAutoCompactionContinuation({
         alive: this.isAlive(),
@@ -2592,7 +2604,8 @@ export class AgentSessionWrapper {
       let activationId: string | null = null;
       let revision: number | null = null;
       let complete = false;
-      for (let page = 0; page < 5; page += 1) {
+      const seenCursors = new Set<string>();
+      for (let page = 0; page < AUTO_COMPACTION_BACKGROUND_MAX_PAGES; page += 1) {
         const result = await bridge.client.list(cursor ? { cursor, limit: 50 } : { limit: 50 });
         // A session may be destroyed, its bridge replaced, or its extension reactivated
         // while the paginated read is in flight. Never publish that obsolete snapshot.
@@ -2625,11 +2638,22 @@ export class AgentSessionWrapper {
           return;
         }
         tasks.push(...result.tasks);
-        cursor = result.nextCursor ?? undefined;
-        if (!cursor) {
+        const nextCursor = result.nextCursor ?? undefined;
+        if (!nextCursor) {
           complete = true;
           break;
         }
+        if (seenCursors.has(nextCursor)) {
+          this.reportAutoCompactionDiagnostic("abandoned", "background_snapshot_incomplete", {
+            activationId,
+            revision,
+            pagesRead: page + 1,
+            reason: "repeated_cursor",
+          });
+          return;
+        }
+        seenCursors.add(nextCursor);
+        cursor = nextCursor;
       }
 
       // A truncated page walk is not an authoritative empty/partial registry. Preserve
@@ -2638,7 +2662,7 @@ export class AgentSessionWrapper {
         this.reportAutoCompactionDiagnostic("abandoned", "background_snapshot_incomplete", {
           activationId,
           revision,
-          pagesRead: 5,
+          pagesRead: AUTO_COMPACTION_BACKGROUND_MAX_PAGES,
         });
         return;
       }
