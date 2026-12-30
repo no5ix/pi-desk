@@ -148,6 +148,32 @@ async function readStatusEntries(
   return parseGitPorcelainV1(output);
 }
 
+/**
+ * Resolve one file's working-tree status without enumerating every changed and
+ * untracked file in the repository. A diff tab needs one row, not the Git panel's
+ * complete tree. Literal pathspec handling keeps filenames containing glob or
+ * pathspec syntax from widening the query.
+ */
+async function readStatusEntryForPath(
+  repositoryRoot: string,
+  relativePath: string,
+  gitConfig: readonly string[] = [],
+): Promise<GitPorcelainEntry | undefined> {
+  const output = await runGit(repositoryRoot, [
+    ...gitConfig,
+    "--literal-pathspecs",
+    "status",
+    "--porcelain=v1",
+    "-z",
+    "--untracked-files=all",
+    "--",
+    relativePath,
+  ]);
+  return parseGitPorcelainV1(output).find((entry) =>
+    entry.path === relativePath || entry.originalPath === relativePath
+  );
+}
+
 async function readTrackedLineStats(
   repositoryRoot: string,
   cwd: string,
@@ -592,8 +618,7 @@ export async function getGitFileDiff(cwd: string, filePath: string, ref?: string
 
   const resolvedFilePath = path.resolve(filePath);
   const relativePath = toGitPath(path.relative(realRoot, realFilePath));
-  const entries = await readStatusEntries(repositoryRoot, gitConfig);
-  const entry = entries.find((candidate) => candidate.path === relativePath);
+  const entry = await readStatusEntryForPath(repositoryRoot, relativePath, gitConfig);
   if (!entry) return { supported: false };
 
   const { status } = classifyGitStatus(entry);
