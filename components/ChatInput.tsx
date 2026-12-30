@@ -1144,14 +1144,13 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
   // a grow queued before the corner was pressed measured the OLD shape, and landing in the
   // next frame would replace the pair this animation runs between with a stale number.
   useEffect(() => {
-    const ta = textareaRef.current;
-    if (!ta) return;
-    // clearInput has already sized the empty textarea in the layout phase. Do not
-    // start a competing textarea-height transition for the same submission fold.
+    // Consume the one-shot even if the textarea was temporarily absent during a ref change.
     if (skipNextExpandedTextareaEffectRef.current) {
       skipNextExpandedTextareaEffectRef.current = false;
       return;
     }
+    const ta = textareaRef.current;
+    if (!ta) return;
     if (expanded) {
       ta.style.height = "auto";
       return;
@@ -1215,16 +1214,16 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
   const cardShapeRef = useRef({ stacked: false, expanded: false });
   const cardWidthRef = useRef(0);
   const rowWidthStaleRef = useRef(false);
-  const cardHeightRef = useRef(0);
   useEffect(() => {
     const card = composerRef.current;
     if (!card) return;
-    cardHeightRef.current = card.offsetHeight;
-    cardWidthRef.current = card.offsetWidth;
+    cardWidthRef.current = card.getBoundingClientRect().width;
     if (typeof ResizeObserver !== "function") return;
-    const observer = new ResizeObserver(() => {
-      cardHeightRef.current = card.offsetHeight;
-      const width = card.offsetWidth;
+    const observer = new ResizeObserver(([entry]) => {
+      if (!entry) return;
+      // The card's width is the only input this observer owns. Its height animates on every
+      // fold frame, so reading offsetHeight here did redundant layout work on the hot path.
+      const width = entry.contentRect.width;
       if (width !== cardWidthRef.current) {
         cardWidthRef.current = width;
         // A window drag, an open panel, a keyboard: the same text re-wraps in the new card. The
@@ -1240,7 +1239,9 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
     const card = composerRef.current;
     const ta = textareaRef.current;
     if (!card) return;
-    const from = cardHeightRef.current || card.offsetHeight;
+    // Read the rendered height, not a ResizeObserver snapshot or the previous target: a
+    // quick reversal must start at the in-flight visual height, not jump to the old endpoint.
+    const from = card.getBoundingClientRect().height;
     const submissionFold = submissionFoldRef.current;
     const submissionFoldGeneration = submissionFoldGenerationRef.current;
     // During submission, disable descendant transitions before applying the final textarea
@@ -1267,7 +1268,6 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
     void card.offsetHeight;
     if (prefersReducedMotion() || from === to) {
       card.style.height = "";
-      cardHeightRef.current = to;
       if (submissionFold && submissionFoldGenerationRef.current === submissionFoldGeneration) {
         submissionFoldRef.current = false;
       }
@@ -1299,15 +1299,16 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
     card.style.height = `${to}px`;
     // The observer's next callback lags a frame; the animation's own end is the number a
     // quick reverse (a fold straight after the open) has to start from.
-    cardHeightRef.current = to;
     return () => {
       card.removeEventListener("transitionend", settle);
       card.removeEventListener("transitioncancel", settle);
       if (submissionFold && submissionFoldGenerationRef.current === submissionFoldGeneration) {
         submissionFoldRef.current = false;
       }
-      // Unmounted mid-transition: hand the box back, so no inline height is left behind.
-      card.style.height = "";
+      // Preserve the in-flight visual height until the next layout effect takes ownership.
+      // Clearing it here made a rapid expand/collapse briefly jump to the natural height.
+      const interruptedHeight = card.getBoundingClientRect().height;
+      card.style.height = `${interruptedHeight}px`;
       card.style.overflow = "";
       delete card.dataset.folding;
     };
@@ -2079,7 +2080,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
       // send, clear the draft only after reference resolution succeeds, but before the
       // transcript callback can trigger an expensive conversation render. The empty
       // one-line composer and its collapse therefore enter React as one state change.
-      const shouldPaintClearedComposer = clearBeforeSubmit && unchanged() && expanded;
+      const shouldPaintClearedComposer = clearBeforeSubmit && unchanged() && stacked;
       if (clearBeforeSubmit && unchanged()) {
         clearInput();
         if (shouldPaintClearedComposer) await waitForComposerFoldPaint();
@@ -2103,7 +2104,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
         submissionPendingRef.current = false;
       }
     }
-  }, [draftKey, clearInput, expanded, sessionMentionTargetsRef]);
+  }, [draftKey, clearInput, stacked, sessionMentionTargetsRef]);
 
   // An empty dock card's Send is a `Continue` prompt: with nothing in the box the arrow picks
   // the conversation's last reply back up, so the reader never hunts for a filler message to type.
