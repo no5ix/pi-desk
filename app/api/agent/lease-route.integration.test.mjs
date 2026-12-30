@@ -24,7 +24,9 @@ test("a lease renewal resets the idle countdown and reports what is under way, w
   const previousTimeout = process.env.PI_WEB_IDLE_TIMEOUT_MS;
   process.env.PI_CODING_AGENT_DIR = dir;
   delete process.env.PI_WEB_IDLE_TIMEOUT_MS;
+  let runtime;
   t.after(async () => {
+    await runtime?.stop();
     if (previousDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
     else process.env.PI_CODING_AGENT_DIR = previousDir;
     if (previousTimeout === undefined) delete process.env.PI_WEB_IDLE_TIMEOUT_MS;
@@ -35,7 +37,7 @@ test("a lease renewal resets the idle countdown and reports what is under way, w
   await mkdir(cwd);
   await writeFile(join(dir, "settings.json"), "{}");
 
-  const runtime = await withRuntimeHost(t, { agentDir: dir });
+  runtime = await withRuntimeHost(t, { agentDir: dir });
   const { startRpcSession } = await jiti.import("../../../lib/runtime-client.ts");
   const { getRpcSession, SESSION_IDLE_TIMEOUT_MS } = await jiti.import("../../../lib/rpc-manager.ts");
   const { hasActiveSessionLivenessProvider, listRegisteredSessionLivenessProviders } = await jiti.import("../../../lib/session-liveness.ts");
@@ -47,7 +49,7 @@ test("a lease renewal resets the idle countdown and reports what is under way, w
   assert.ok(session, "the host started a wrapper for the session");
   // The idle timer is ref'd; a failed assertion must not leave it holding the
   // process open for ten minutes.
-  t.after(async () => { await session.shutdown().catch(() => undefined); });
+  // The runtime host harness owns session teardown.
 
   // Only the wrapper's own clock moves from here on; its armed timers are real and long.
   let now = Date.now();
