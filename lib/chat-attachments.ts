@@ -20,6 +20,14 @@ export interface ChatTextAttachment {
   text: string;
 }
 
+let attachmentIdCounter = 0;
+
+/** Generate composer-local IDs without requiring crypto.randomUUID (secure-context only). */
+function createAttachmentId(): string {
+  attachmentIdCounter += 1;
+  return `${Date.now().toString(36)}-${attachmentIdCounter.toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
 const TEXT_EXTENSIONS = new Set([
   "txt", "md", "markdown", "mdx", "rst", "log", "csv", "tsv", "json", "jsonl", "ndjson",
   "yaml", "yml", "toml", "ini", "cfg", "conf", "env", "xml", "html", "htm", "svg", "css",
@@ -130,7 +138,7 @@ export async function readChatTextAttachments(
       count += 1;
       totalBytes += bytes;
       accepted.push({
-        id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+        id: createAttachmentId(),
         name: file.name,
         size: bytes,
         text: extracted,
@@ -190,7 +198,7 @@ export function createPastedTextAttachment(
     return { rejection: { name, reason: "total-too-large", limit: CHAT_ATTACHMENT_MAX_TOTAL_BYTES } };
   }
   if (text.includes("\0")) return { rejection: { name, reason: "not-text" } };
-  return { file: { id: crypto.randomUUID(), name, size, text } };
+  return { file: { id: createAttachmentId(), name, size, text } };
 }
 
 const OPEN_TAG = /<attached_file name="([^"]*)">\n/;
