@@ -2304,7 +2304,6 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
             setValue(retryDraft.value);
             setAttachedImages(retryImages);
             setAttachedFiles(attachedFilesRef.current);
-            if (retryDraft.sendLaterAt !== undefined) armSendLaterAt(retryDraft.sendLaterAt);
             if (draftKey) {
               setDraft(draftKey, retryDraft);
               flushDraftImmediately(draftKey);
@@ -2333,7 +2332,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
         submissionPendingRef.current = false;
       }
     }
-  }, [draftKey, clearInput, sessionMentionTargetsRef, waitForSubmissionFold, playPromptEntrance, armSendLaterAt]);
+  }, [draftKey, clearInput, sessionMentionTargetsRef, waitForSubmissionFold, playPromptEntrance]);
 
   // An empty dock card's Send is a `Continue` prompt: with nothing in the box the arrow picks
   // the conversation's last reply back up, so the reader never hunts for a filler message to type.
