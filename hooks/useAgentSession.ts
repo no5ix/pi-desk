@@ -4031,7 +4031,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       return false;
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- stable store dispatch (see the snapshot site)
-  }, [isNew, newSessionCwd, newSessionModel, session, ensureNewSession, ensureEventsConnected, promoteNewSession, waitForPromptSettlement, addNotice, beginRunTiming, cancelEventStreamGrace, chatWorkspace, closeEvents, composerDraftKey, editDraftKey, reconcileAgentState, restoreSubmission, editEntryId, setEdit, branchSummarySessionIdRef, t, queueLiveEntryId, dropQueuedLiveEntryId, setMessages]);
+  }, [isNew, newSessionCwd, newSessionModel, session, ensureNewSession, ensureEventsConnected, promoteNewSession, waitForPromptSettlement, loadSession, addNotice, beginRunTiming, cancelEventStreamGrace, chatWorkspace, closeEvents, composerDraftKey, editDraftKey, reconcileAgentState, restoreSubmission, editEntryId, setEdit, branchSummarySessionIdRef, t, queueLiveEntryId, dropQueuedLiveEntryId, setMessages]);
 
   /**
    * Send Later: the prompt is scheduled, not sent. It becomes a `Scheduled task` of the
