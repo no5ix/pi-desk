@@ -111,6 +111,7 @@ const MarkdownPreviewScopeContext = createContext<MarkdownPreviewScope>(MARKDOWN
 
 function MarkdownPreviewCode(props: { className?: string; children?: ReactNode }) {
   const { className, children, ...rest } = props;
+  delete (rest as { node?: unknown }).node;
   const { deferCodeHighlight } = useContext(MarkdownPreviewScopeContext);
   const lang = className?.replace("language-", "").toLowerCase() ?? "";
   const raw = String(children);
@@ -3504,9 +3505,10 @@ function TextFileViewer({
     (path: string, page?: number) => onOpenFileRef.current?.(path, page),
     [],
   );
+  const hasOpenFileHandler = typeof onOpenFile === "function";
   const markdownPreviewScope = useMemo<MarkdownPreviewScope>(
-    () => ({ cwd: cwd ?? null, markdownDirectory: getFileDirectory(filePath), sourceSessionId, onOpenFile: stableOnOpenFile, deferCodeHighlight: deferMarkdownCodeHighlight }),
-    [cwd, filePath, sourceSessionId, stableOnOpenFile, deferMarkdownCodeHighlight],
+    () => ({ cwd: cwd ?? null, markdownDirectory: getFileDirectory(filePath), sourceSessionId, onOpenFile: hasOpenFileHandler ? stableOnOpenFile : undefined, deferCodeHighlight: deferMarkdownCodeHighlight }),
+    [cwd, filePath, sourceSessionId, stableOnOpenFile, hasOpenFileHandler, deferMarkdownCodeHighlight],
   );
   // Preserve the parsed ReactMarkdown tree across unrelated viewer updates such as
   // TOC folding, save status and scroll-state reports.
