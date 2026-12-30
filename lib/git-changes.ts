@@ -598,10 +598,12 @@ export async function getGitFileDiff(cwd: string, filePath: string, ref?: string
 
   const { status } = classifyGitStatus(entry);
   if (status === "deleted") {
-    const patch = await createTrackedFilePatch(repositoryRoot, relativePath, entry.originalPath, gitConfig);
+    // The patch and original side are independent once status identifies the path.
+    const [patch, oldSide] = await Promise.all([
+      createTrackedFilePatch(repositoryRoot, relativePath, entry.originalPath, gitConfig),
+      readWorkingOriginalSide(repositoryRoot, relativePath, entry.originalPath ?? null, status, gitConfig),
+    ]);
     if (!patch?.includes("\n@@ ")) return { supported: false };
-    // A deletion's Monaco sides: the copy HEAD has, and nothing as it is now.
-    const oldSide = await readWorkingOriginalSide(repositoryRoot, relativePath, entry.originalPath ?? null, status, gitConfig);
     return oldSide === null
       ? { supported: true, status, patch }
       : { supported: true, status, patch, original: oldSide, modified: "" };
@@ -634,42 +636,30 @@ export async function getGitFileDiff(cwd: string, filePath: string, ref?: string
     return { supported: true, status, patch, original: "", modified: newContent };
   }
 
-  // The patch is the small file's story: the patch renderer's DOM rows are what
-  // a large file could never finish painting, so over the preview's cap the
-  // answer carries the sides and no patch, and the panel hands them to Monaco.
-  const patchFor = stat.size <= TEXT_PREVIEW_MAX_BYTES
-    ? (await createTrackedFilePatch(repositoryRoot, relativePath, entry.originalPath, gitConfig)) ?? ""
-    : "";
+  // The patch and original side are independent reads. Fetch both together;
+  // large files still skip patch generation and use the Monaco text-side pair.
+  const oldPath = entry.originalPath && entry.originalPath !== relativePath ? entry.originalPath : null;
+  const [patchFor, original] = await Promise.all([
+    stat.size <= TEXT_PREVIEW_MAX_BYTES
+      ? createTrackedFilePatch(repositoryRoot, relativePath, entry.originalPath, gitConfig)
+      : Promise.resolve(null),
+    readWorkingOriginalSide(repositoryRoot, relativePath, oldPath, status, gitConfig),
+  ]);
   if (patchFor && !patchFor.includes("\n@@ ")) return { supported: false };
   if (!patchFor && status !== "added" && stat.size > TEXT_PREVIEW_MAX_BYTES) {
-    // The sides-only answer: git produced no patch (a large change, or none the
-    // patch view could carry) and the file is over the cap, so the pair is the
-    // whole answer. A file git says changed always has hunks for Monaco to find.
-    const oldPath = entry.originalPath && entry.originalPath !== relativePath ? entry.originalPath : null;
-    const original = await readWorkingOriginalSide(repositoryRoot, relativePath, oldPath, status, gitConfig);
     return original === null
       ? { supported: false }
       : { supported: true, status, original, modified: newContent };
   }
 
-  let patch = patchFor;
+  let patch = patchFor ?? "";
   if (!patch) {
-    const trackedPatch = await createTrackedFilePatch(repositoryRoot, relativePath, entry.originalPath, gitConfig);
-    if (trackedPatch === null) {
-      if (status !== "added") return { supported: false };
-      patch = createAddedFilePatch(relativePath, newContent);
-    } else {
-      patch = trackedPatch;
-    }
+    if (status !== "added") return { supported: false };
+    patch = createAddedFilePatch(relativePath, newContent);
   }
-
   if (!patch.includes("\n@@ ")) return { supported: false };
-  // The tracked file's earlier side, from HEAD (a rename's is the old path's). A
-  // side that cannot be read leaves the pair out of the answer, and the panel
-  // paints the patch as it always did.
-  const oldPath = entry.originalPath && entry.originalPath !== relativePath ? entry.originalPath : null;
-  const original = await readWorkingOriginalSide(repositoryRoot, relativePath, oldPath, status, gitConfig);
   return original === null
     ? { supported: true, status, patch }
     : { supported: true, status, patch, original, modified: newContent };
+
 }
