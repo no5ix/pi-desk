@@ -47,6 +47,8 @@ const APPLE_OPTION_IS_META = /^(?:Mac|iPhone|iPad|iPod)/.test(
 export function TerminalPanel({ tab, active, onRestart, onClosed, onCloseError }: Props) {
   const { t } = useI18n();
   const { id, cwd, restored } = tab;
+  const activeRef = useRef(active);
+  activeRef.current = active;
   const containerRef = useRef<HTMLDivElement>(null);
   const terminalRef = useRef<Terminal | null>(null);
   const startRef = useRef<Promise<void>>(Promise.resolve());
@@ -291,7 +293,7 @@ export function TerminalPanel({ tab, active, onRestart, onClosed, onCloseError }
           // A phone gets no focus here: focusing the field on connect leaves it the active
           // element, and every later tap is a focus that does not move — no keyboard, the
           // reported bug. The tap raises the keyboard itself, and the command line is always there.
-          if (container.offsetWidth && container.offsetHeight && !isTouchFocusDevice()) terminal.focus();
+          if (activeRef.current && container.offsetWidth && container.offsetHeight && !isTouchFocusDevice()) terminal.focus();
         },
         onError: (closed) => {
           if (disposed || exited) return;

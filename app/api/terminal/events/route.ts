@@ -27,9 +27,8 @@ export async function GET(req: Request): Promise<Response> {
   if (!Array.isArray(requested) || requested.length === 0 || requested.length > MAX_TERMINALS_PER_STREAM) {
     return new Response("Invalid terminal subscription set", { status: 400 });
   }
-  const ids = [...new Set(requested.filter((id): id is string => typeof id === "string" && id.length > 0 && id.length <= 128))]
-    .filter((id) => hasTerminal(id));
-  if (ids.length === 0) return new Response("No terminals found", { status: 404 });
+  const ids = [...new Set(requested.filter((id): id is string => typeof id === "string" && id.length > 0 && id.length <= 128))];
+  if (ids.length === 0) return new Response("No valid terminal IDs", { status: 400 });
   const headerCursor = req.headers.get("last-event-id");
   const cursors = decodeCursors(headerCursor || url.searchParams.get("cursors"));
   let closeStream: (closeController: boolean) => void = () => {};
@@ -67,8 +66,18 @@ export async function GET(req: Request): Promise<Response> {
       closeStream = cleanup;
       controller.enqueue(encoder.encode(":\n\n"));
       for (const id of ids) {
+        // A shell can expire while the browser is offline. Report that terminal as
+        // closed on this stream instead of returning 404 and disconnecting every
+        // other terminal that shares the page connection.
+        if (!hasTerminal(id)) {
+          send(id, { type: "closed" });
+          continue;
+        }
         const subscription = subscribeTerminal(id, (event) => send(id, event), cursors[id]);
-        if (!subscription) continue;
+        if (!subscription) {
+          send(id, { type: "closed" });
+          continue;
+        }
         subscriptions.set(id, subscription.unsubscribe);
         send(id, subscription.output);
         if (subscription.exited) send(id, { type: "exit", exitCode: subscription.exitCode ?? 0 });
