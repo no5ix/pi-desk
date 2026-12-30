@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useRef, useState, useCallback, useEffect, useLayoutEffect, useMemo, useImperativeHandle, forwardRef, memo, KeyboardEvent } from "react";
+import React, { useRef, useState, useCallback, useEffect, useLayoutEffect, useMemo, useImperativeHandle, forwardRef, memo, KeyboardEvent, startTransition } from "react";
 import type { BuiltinSlashCommandResult, CompactResultInfo, QueuedMessages, SlashCommandInfo } from "@/hooks/useAgentSession";
 import type { SkillsResponse } from "@/lib/api-types";
 import type { ModelScopeWarning } from "@/lib/model-scope-warnings";
@@ -2067,7 +2067,14 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
       // Send Later is a durable async operation. Keep its draft visible and locked until the
       // scheduler confirms success; clearing before this promise settles made the chat look
       // like a fresh session while the session/task requests were still in flight.
-      const accepted = await submit(composeMessageWithAttachedFiles(resolved, files), images.length ? images : undefined);
+      // Keep the composer interaction urgent while the optimistic transcript update
+      // is interruptible. The callback runs synchronously up to its first await, so its
+      // initial React state updates inherit this transition without delaying the network request.
+      let submissionResult: void | boolean | Promise<void | boolean> = undefined;
+      startTransition(() => {
+        submissionResult = submit(composeMessageWithAttachedFiles(resolved, files), images.length ? images : undefined);
+      });
+      const accepted = await submissionResult;
       if (accepted === false) return false;
       if (!clearBeforeSubmit && unchanged()) clearInput();
       return true;
