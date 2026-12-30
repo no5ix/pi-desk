@@ -224,7 +224,7 @@ test("a diagram renders for the band around the reader, and the band is what sto
   assert.match(source, /nearViewportRoot\?: \(element: Element\) => Element \| null;/, "callers can provide their own nested scroll root");
   assert.match(source, /const diagramWanted = previewVisible && \(near \|\| zoomOpen\);/);
   assert.match(source, /const \{ ref: blockRef, near \} = useNearViewport\(\{ root: nearViewportRoot \?\? chatScrollRoot \}\);/,
-    "the band is measured against the transcript's own scroller: a scroller clips, and a window-rooted band is the viewport wearing a margin (measured: 2 cards of a 15-card transcript)");
+    "the band uses the caller-provided scroll container when the diagram lives outside chat");
   assert.match(source, /\}, \[code, currentKey, isDark, diagramWanted\]\);/, "the render effect is gated by the band");
   assert.doesNotMatch(source, /\}, \[code, currentKey, isDark, previewVisible\]\);/,
     "driven by the toggle alone, every diagram of a transcript renders the moment the transcript opens, and stays");
