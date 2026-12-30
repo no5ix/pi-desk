@@ -2454,8 +2454,8 @@ function TextFileViewer({
    * Its own fetcher, because its own reasons: the working tree's fetcher is keyed
    * on the panel's folder and on the finished-run signal, and a pair of files on
    * disk has no working tree — the shape that shared one callback refetched the
-   * whole pair (two files read, one `git diff --no-index` run, up to 4 MB
-   * transferred) every time the panel changed folder or an agent run ended.
+   * whole pair (two files read and up to 4 MB transferred) every time the panel
+   * changed folder or an agent run ended.
    */
   const fetchCompareDiff = useCallback(async (targetPath: string, pairWith: string) => {
     preloadMonacoDiffForPaths([targetPath, pairWith]);
