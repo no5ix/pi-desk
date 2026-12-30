@@ -43,18 +43,6 @@ export interface BrowserSaveTarget {
   handle: FileSystemFileHandle;
 }
 
-/** True where the OS save panel is reachable from the page. */
-export function supportsNativeSaveDialog(): boolean {
-  return typeof window !== "undefined"
-    && typeof (window as WindowWithSavePicker).showSaveFilePicker === "function";
-}
-
-/** The user cancelled (a dismissed panel is an `AbortError`), not an error. */
-export function isPickerCancel(error: unknown): boolean {
-  return error instanceof DOMException
-    && (error.name === "AbortError" || error.name === "NotAllowedError");
-}
-
 /**
  * Open the OS save panel. Resolves with the chosen file, or null when the user
  * dismissed it — a cancelled panel leaves the document alone.

@@ -28,12 +28,6 @@ export function pageId(): string {
   return id;
 }
 
-/** This page's id without creating it: null before its first event stream. */
-export function peekPageId(): string | null {
-  const id = (globalThis as Record<PropertyKey, unknown>)[PAGE_ID_KEY];
-  return typeof id === "string" ? id : null;
-}
-
 interface EventSourceLike {
   readonly readyState: number;
   addEventListener?(type: "open" | "error", listener: () => void): void;

@@ -3423,12 +3423,16 @@ uninitialized `const`). The toggle also raises a phone's keyboard through
   and that wrap beside the buffer's text, so a reload reopens the document the reader
   left. `Cmd/S` goes to the shell, which owns the tabs. Desktop: the OS
   **save** panel, then the native write, then the temp tab becomes the file tab.
-  Web (`lib/browser-save.ts`): a handle the panel already gave this tab writes
-  with no dialog; `showSaveFilePicker` is the OS panel where the browser has one
-  (Chromium) and the tab takes the chosen name; where there is no picker
-  (Safari, Firefox) it is a download and the notice says so. A cancel keeps the
-  buffer dirty, on every platform. The browser never reports the chosen folder,
-  so the tab's label is the file name, never a path.
+  Web (`lib/browser-save.ts`): a handle this page already holds for the tab
+  writes with no dialog and the tab takes the chosen name; where it holds none,
+  the app's own folder window answers the save (the shell's `setSaveTargetPick`
+  path — the shell's comment is explicit: "No Finder, no Explorer, no
+  `showSaveFilePicker` sheet", and an answer that is a path on the server's
+  computer is the only kind the editor can open back). A cancel keeps the
+  buffer dirty, on every platform. A handle-written tab's label is the file
+  name, never a path (a `FileSystemFileHandle` names its file, never its
+  folder). `pickNativeSaveTarget`/`rememberWebSaveHandle` in `lib/browser-save.ts`
+  keep the picker contract the handle path speaks; the shell no longer calls them.
 - **The file list's toolbar button is `Open Project/Folder`**, not the
   generated-folders eye: `Open Folder`, the projects the app knows under a
   caption, the separator, and the tree's own generated-folders switch. The

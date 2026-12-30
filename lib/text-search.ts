@@ -135,11 +135,6 @@ export function compileQuery(options: SearchOptions): CompiledQuery | QueryError
   }
 }
 
-/** True when the query compiles. The panel calls this to dim the replace field. */
-export function isQueryUsable(options: SearchOptions): boolean {
-  return compileQuery(options).ok;
-}
-
 /* ─── the glob dialect ─────────────────────────────────────────────────── */
 
 /**

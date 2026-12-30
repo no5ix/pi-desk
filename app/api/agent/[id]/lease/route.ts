@@ -35,9 +35,10 @@ function readPageMemory(id: string, body: unknown): DebugPageMemory | null {
 
 // POST /api/agent/[id]/lease - A page renews the session it has selected, whether or not it
 // holds the event stream: the session's idle countdown starts over (renewIdleTimer()), so it
-// is reaped one idle timeout after the last page let go. The reply says what is under way:
-// a hidden page lets go of an idle stream and opens it again when this reports activity
-// (#1283). Never starts a wrapper.
+// is reaped one idle timeout after the last page let go. The reply's activity flags (running,
+// awaitingInput, subagentsActive) are observability: the page drains them without judging the
+// stream (#1283's hidden-page release, which read them, is gone; the stream's own liveness is
+// the heartbeat / stale detector in lib/agent-event-connection.ts). Never starts a wrapper.
 export async function POST(
   req: Request,
   { params }: { params: Promise<{ id: string }> },

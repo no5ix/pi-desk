@@ -31,7 +31,6 @@ function value(path = getPiDeskConfigPath()): SubagentSettings {
   const current = stored(path);
   return { builtInEnabled: current.builtInEnabled === true, disabledBuiltIns: readDisabledBuiltIns(current.disabledBuiltIns), maxConcurrent: readMaxConcurrent(current.maxConcurrent) };
 }
-export function getSubagentSettingsPath(): string { return getPiDeskConfigPath(); }
 export function readSubagentSettings(settingsPath = getPiDeskConfigPath()): SubagentSettings { return value(settingsPath); }
 export function disabledBuiltInSubagents(settingsPath = getPiDeskConfigPath()): ReadonlySet<string> {
   try { return new Set(value(settingsPath).disabledBuiltIns.map((name) => name.toLowerCase())); } catch { return new Set(); }

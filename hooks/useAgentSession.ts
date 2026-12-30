@@ -2585,16 +2585,13 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           }),
         });
         if (!response.ok || disposed) return;
-        const result = await response.json() as { renewed?: number };
-        if (
-          !disposed
-          && result.renewed === 0
-          && sessionIdRef.current === sid
-          && sessionPropIdRef.current === sid
-        ) {
-          closeEvents();
-          maintainEventsConnected(sid);
-        }
+        // Drain the reply without judging it. The route answers the session's
+        // liveness flags (a run, an unanswered dialog, a subagent left to
+        // finish) and the one-countdown design (#1445) stopped sending a lease
+        // count: the stream's own liveness is watched by the heartbeat /
+        // stale detector in `lib/agent-event-connection.ts`, not by the
+        // renewal. The old `renewed === 0` reconnect branch was inert against
+        // this route and is gone.
       } catch {
         // Retry on the next interval; the SSE connection remains the primary path.
       } finally {

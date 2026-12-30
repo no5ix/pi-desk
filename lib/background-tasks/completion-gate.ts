@@ -128,9 +128,3 @@ export function clearBackgroundTaskCompletions(sessionId: string): void {
   current.counts.delete(sessionId);
 }
 
-/** The gate as the app sees it: which conversations carry a completion note, and how old it is. */
-export function backgroundTaskCompletionSnapshot(now = Date.now()): Record<string, number> {
-  const out: Record<string, number> = {};
-  for (const [sessionId, at] of store().settledAt) out[sessionId] = now - at;
-  return out;
-}

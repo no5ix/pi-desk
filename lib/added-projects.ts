@@ -35,11 +35,6 @@ export function projectKey(cwd: string): string {
   return single;
 }
 
-/** True when two paths name the same folder. */
-export function isSameProject(a: string, b: string): boolean {
-  return projectKey(a) === projectKey(b) && projectKey(a) !== "";
-}
-
 /**
  * Add `cwd` to the front (the newest first), dropping any earlier entry for the
  * same folder, and keeping the list capped. Idempotent: adding a folder that is

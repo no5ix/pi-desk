@@ -201,11 +201,3 @@ export function estimateEntryBytes(value: unknown, options: ByteMeasureOptions =
   return estimateValueBytes(value, options) + ESTIMATE_ENVELOPE_BYTES;
 }
 
-/** UTF-8 bytes of a string's *serialized* JSON form, head-scaled for long strings. */
-export function estimateJsonStringBytes(text: string): number {
-  if (text.length === 0) return 2;
-  const window = Math.min(text.length, BYTE_MEASURE_STRING_WINDOW);
-  const base = utf8LengthRange(text, 0, window);
-  const quotesAndEscapes = window + 2;
-  return scaleWindow(base + quotesAndEscapes, window, text.length);
-}

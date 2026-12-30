@@ -109,11 +109,6 @@ export class RuntimeClientError extends Error {
   }
 }
 
-export function isRuntimeUnavailableError(error: unknown): boolean {
-  return error instanceof RuntimeClientError
-    && (error.code === "runtime_unavailable" || error.code === "runtime_disconnecting" || error.code === "runtime_shutting_down");
-}
-
 // ---------------------------------------------------------------------------
 // The mirror
 // ---------------------------------------------------------------------------
@@ -1648,22 +1643,6 @@ export async function liveSessionHasEntry(sessionId: string, entryId: string): P
   } catch {
     return false;
   }
-}
-
-export async function readLiveSession(sessionId: string, options: { evictIfDiskAhead?: boolean } = {}): Promise<{
-  evicted: boolean;
-  source: string;
-  sessionId: string;
-  sessionFile: string | null;
-  cwd: string;
-  leafId: string | null;
-  sessionName: string | null;
-  header: Record<string, unknown> | null;
-  entries: unknown[];
-}> {
-  return requestRuntime("session.liveRead", { sessionId, ...(options.evictIfDiskAhead ? { evictIfDiskAhead: true } : {}) }, {
-    timeoutMs: 60_000,
-  });
 }
 
 export async function evictSessionWrapperIfDiskAhead(sessionId: string): Promise<boolean> {

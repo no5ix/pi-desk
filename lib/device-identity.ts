@@ -198,7 +198,3 @@ export function getDeviceIdentity(): DeviceIdentity {
   };
 }
 
-/** Test seam: forget this browser's device id and tokens. */
-export function resetDeviceIdentity(): void {
-  identity = null;
-}

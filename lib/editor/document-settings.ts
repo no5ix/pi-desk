@@ -51,11 +51,6 @@ export function indentModelOptions(setting: IndentSetting): { tabSize: number; i
   };
 }
 
-/** A model's options, back into the setting the menu shows. */
-export function indentFromModelOptions(options: { tabSize: number; insertSpaces: boolean }): IndentSetting {
-  return { kind: options.insertSpaces ? "spaces" : "tabs", size: Math.max(1, Math.trunc(options.tabSize) || 1) };
-}
-
 /** Whether two settings are the same setting (a menu row's check mark). */
 export function sameIndent(a: IndentSetting | null | undefined, b: IndentSetting | null | undefined): boolean {
   if (!a || !b) return a === b;

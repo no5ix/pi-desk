@@ -30,7 +30,6 @@ import {
   type ServerResponse,
 } from "node:http";
 import type { Socket } from "node:net";
-import { setTimeout as sleep } from "node:timers/promises";
 
 import {
   RUNTIME_MAX_REQUEST_BYTES,
@@ -840,27 +839,6 @@ function toTransportError(error: unknown): RuntimeTransportError {
     );
   }
   return new RuntimeTransportError(error instanceof Error ? error.message : String(error));
-}
-
-/** A connect attempt that gives up after `deadlineMs`, so a stopped runtime never wedges a page. */
-export async function probeRuntimeTarget(target: RuntimeEndpointTarget, deadlineMs = 3_000): Promise<unknown | null> {
-  const transport = new RuntimeTransport(target);
-  const started = Date.now();
-  try {
-    for (;;) {
-      try {
-        return await transport.health(Math.max(250, deadlineMs - (Date.now() - started)));
-      } catch (error) {
-        if (Date.now() - started >= deadlineMs) {
-          if (error instanceof RuntimeTransportError && error.code === "protocol_mismatch") throw error;
-          return null;
-        }
-        await sleep(120);
-      }
-    }
-  } finally {
-    transport.close();
-  }
 }
 
 export const RUNTIME_REQUEST_ID_PREFIX = "req";

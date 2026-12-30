@@ -147,13 +147,6 @@ export function focusTab(layout: EditorLayout, groupId: string, tabId: string): 
   };
 }
 
-/** A tab whose group is unknown (the panel picked it from the strip): focus its group. */
-export function focusTabAnywhere(layout: EditorLayout, tabId: string): EditorLayout {
-  const group = groupOfTab(layout, tabId);
-  if (!group) return layout;
-  return focusTab(layout, group.id, tabId);
-}
-
 /**
  * "Show this tab", from anyone: the panel's tab strip, a card in the chat that
  * opens a file, a search result, a session's side chat.

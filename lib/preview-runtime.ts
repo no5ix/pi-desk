@@ -65,8 +65,3 @@ export function usePreviewRuntime(enabled: boolean): PreviewRuntimeState {
   return state;
 }
 
-/** Test hook. */
-export function resetPreviewRuntime(): void {
-  pending = null;
-  loaded = null;
-}

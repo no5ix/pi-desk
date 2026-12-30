@@ -133,11 +133,6 @@ export function useProjectFold(collapsed: Set<string>, safetyMs = SIDEBAR_FOLD_S
   return { closing, opening, settle };
 }
 
-/** A fold the user is opening now, rather than a list that mounted already open. */
-export function isOpeningFold(opening: Set<string>, root: string): boolean {
-  return opening.has(root);
-}
-
 /**
  * The transition listener a fold installed. Rapid clicking starts a new transition from
  * the height reached mid-flight, and the listener of the transition being replaced must

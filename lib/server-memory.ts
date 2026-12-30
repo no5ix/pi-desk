@@ -78,7 +78,6 @@ export interface DebugMemoryReport {
   gcAvailable: boolean;
   /** Set only by `?memory=1&gc=1`: whether a collection ran for this report. */
   gcRequested?: boolean;
-  lastGcAt: number | null;
   /** The high-water RSS since the process started. */
   peakRss: number;
   samples: number;
@@ -358,11 +357,9 @@ export function collectGarbage(): boolean {
   return true;
 }
 
-const serverStartedAt = Date.now();
 let lastReport: DebugMemoryReport | null = null;
 let peakRss = 0;
 let samples = 0;
-let lastGcAt: number | null = null;
 let lastValve: DebugPressureState | null = null;
 /** The shortest gap between two valve runs — releasing is main-thread work. */
 const VALVE_INTERVAL_MS = 60_000;
@@ -398,7 +395,6 @@ export function sampleServerMemory(now: number = Date.now()): DebugMemoryReport 
     budgetMb,
     overBudget: budgetMb > 0 && managedBytes > budgetMb * MB,
     gcAvailable: typeof (globalThis as { gc?: unknown }).gc === "function",
-    lastGcAt,
     peakRss,
     samples,
     buckets: collectBuckets(),
@@ -413,10 +409,6 @@ export function sampleServerMemory(now: number = Date.now()): DebugMemoryReport 
 export function getServerMemoryReport(maxAgeMs = 5_000, now: number = Date.now()): DebugMemoryReport {
   if (!lastReport || now - lastReport.at > maxAgeMs) return sampleServerMemory(now);
   return lastReport;
-}
-
-export function getServerStartedAt(): number {
-  return serverStartedAt;
 }
 
 const SAMPLER_INTERVAL_MS = 30_000;
@@ -494,10 +486,6 @@ export function stopServerMemorySampler(): void {
 /** The ring emptied — a restart's history is gone, and a test starts from nothing. */
 export function clearMemoryHistory(): void {
   memoryHistory.length = 0;
-}
-
-export function noteGarbageCollection(at: number = Date.now()): void {
-  lastGcAt = at;
 }
 
 // --- the pressure valve ----------------------------------------------------

@@ -231,16 +231,6 @@ export function upwardMenuMaxHeightCss(
   return `min(${panelCap}, ${Math.max(0, Math.floor(space))}px)`;
 }
 /**
- * The `maxHeight` for a panel that grows down: the same rule as `upwardMenuMaxHeightCss`
- * (the measured room is a limit, never a floor), named for the side so callers read plainly.
- */
-export function downwardMenuMaxHeightCss(
-  space: number | null,
-  panelCap = "min(60vh, 420px)",
-): string {
-  return upwardMenuMaxHeightCss(space, panelCap);
-}
-/**
  * The bottom edge a composer menu can paint at: the visual viewport (the keyboard shrinks
  * it) and the inner bottom of every ancestor that clips vertically — the chat column, and
  * for the composer in a prompt's row the scroll viewport of the transcript, which is the

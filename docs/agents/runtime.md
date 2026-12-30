@@ -583,7 +583,7 @@ Not bounded, and stated here so nobody has to rediscover them:
   whose process ignores the shutdown can outlive a runtime stop, and nothing in the repo sends it a
   signal. It is visible as `resources.mcpProcesses` staying above zero after sessions are gone.
 - **The endpoint and supervisor records are edited read-modify-write without a lock.**
-  `lockPathFor()` exists and has no caller; concurrent launchers for different checkouts interleave
+  Concurrent launchers for different checkouts interleave
   in `supervisor.json`, whose fields are reporting only (every liveness decision re-reads the
   endpoint record and probes the socket). The runtime's boot-time duplicate check is a probe-then-
   spawn race that the socket bind and the post-publish name-check resolve.
@@ -794,8 +794,8 @@ Three behaviours the migration made explicit, because the tests were the place t
 - **A session that cannot answer one question is answered "no", not as an error.** `status`,
   `health`, `session.exists` and the session-info poll ask each session's state separately
   (`sessionStateFlag` in `lib/rpc-manager.ts`, `alive`/`flag` in `runtime/host.ts`), and
-  `getRpcSessionInfos()` reports the sessions it could not describe (`getLastSessionInfoSkips()`)
-  instead of throwing. These polls back the runtime's status, the running feed, the memory valve and
+  `getRpcSessionInfos()` omits a session whose object throws and answers the rest
+  (the skip list had no reader, so its accessor is removed). These polls back the runtime's status, the running feed, the memory valve and
   the debug panel at once: one session whose SDK object throws - a version skew, a broken extension,
   a session mid-teardown - must not blackhole all of them.
 - **The memory buckets name the process their numbers come from**: `sessions.live (runtime)` and

@@ -564,20 +564,6 @@ export function hasStoredDraftContent(key: string): boolean {
 }
 
 /**
- * Whether a key's attachments are on disk. The bytes live in IndexedDB and arrive a step after the
- * text, so a draft that is only a screenshot answers here and never in `hasStoredDraftContent`.
- *
- * This only reads: it never takes ownership of the record, so a probe cannot be the page entitled to
- * delete the bytes it never showed (see dropDurableRecord).
- */
-export async function hasStoredDraftAttachments(key: string): Promise<boolean> {
-  const durable = durableAttachmentsKeyForRead(key);
-  if (!durable) return false;
-  const stored = await loadDraftAttachments(durable);
-  return Boolean(stored && (stored.images.length > 0 || stored.files.length > 0));
-}
-
-/**
  * A draft write's options. Only a page moving a draft between two of its own keys asks for this:
  * a parked draft's bytes live under the durable key the composer inherits, and the page doing the
  * move has not read them (that read is async), so its text-only draft must not answer for them.

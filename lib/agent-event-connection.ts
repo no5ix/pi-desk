@@ -461,24 +461,3 @@ export interface SessionLeaseReply {
  */
 export const SESSION_LEASE_TIMEOUT_MS = 5_000;
 
-/**
- * Whether the server reports anything under way in the session: a run, a queued prompt, a `!`
- * command, a compaction, an extension dialog waiting for an answer, or a subagent left to finish
- * (its end starts a turn there). A hidden page keeps or reopens the session's stream while it does.
- */
-export function sessionLeaseShowsActivity(reply: SessionLeaseReply | "unanswered" | null | undefined): boolean {
-  if (!reply || reply === "unanswered") return false;
-  return Boolean(reply.running || reply.awaitingInput || reply.subagentsActive);
-}
-
-/**
- * Whether a page hidden past its grace may close the selected session's stream (#1283): only when
- * the lease reply shows nothing under way. `"unanswered"` (no reply within SESSION_LEASE_TIMEOUT_MS,
- * or no network) releases: the pool is starved, which is what the release is for, or the stream
- * is down anyway. `null` (the server answered with an error) keeps the stream until the next check.
- */
-export function canReleaseHiddenEventStream(reply: SessionLeaseReply | "unanswered" | null | undefined): boolean {
-  if (reply === "unanswered") return true;
-  if (!reply) return false;
-  return !sessionLeaseShowsActivity(reply);
-}

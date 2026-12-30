@@ -281,13 +281,3 @@ export async function writeProjectFile(
   };
 }
 
-/** The metadata an editor needs to notice a change it did not make. */
-export async function readFileFingerprint(absolutePath: string) {
-  try {
-    const stat = await fs.stat(absolutePath);
-    if (!stat.isFile()) return null;
-    return { mtimeMs: stat.mtimeMs, size: stat.size, etag: fileEtag(stat.mtimeMs, stat.size) };
-  } catch {
-    return null;
-  }
-}

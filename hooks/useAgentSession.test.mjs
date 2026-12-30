@@ -641,7 +641,11 @@ test("keeps the selected session warm while idle and renews its lease", () => {
   assert.match(source, /signal: AbortSignal\.timeout\(SESSION_LEASE_TIMEOUT_MS\)/);
   assert.match(source, /window\.addEventListener\("pageshow", onPageShow\)/);
   assert.match(source, /const onPageShow = \(\) => \{[\s\S]*?void renewLease\(\);[\s\S]*?maintainEventsConnected\(sid\)/);
-  assert.match(source, /result\.renewed === 0[\s\S]*?closeEvents\(\)[\s\S]*?maintainEventsConnected\(sid\)/);
+  // The server stopped sending `renewed` with the one-countdown design (#1445),
+  // so the old "no lease -> dead stream -> reconnect" branch was inert; the
+  // stream's liveness is the heartbeat / stale detector's job. Pinned gone so a
+  // merge cannot restore the signal the route no longer answers.
+  assert.doesNotMatch(source, /result\.renewed === 0/);
   assert.match(source, /if \(sessionPropIdRef\.current === sid\) \{[\s\S]*?cancelEventStreamGrace\(\);[\s\S]*?return;/);
   assert.match(source, /maintainEventsConnected\(sid\)/);
   assert.doesNotMatch(source, /void connectEvents\(/);

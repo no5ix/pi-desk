@@ -27,7 +27,6 @@ import {
   getRuntimeSchedulerStatus,
   runtimeSchedulerRunNow,
   runtimeSchedulerTakeover,
-  runtimeSchedulerTick,
   subscribeGlobalEvents,
   subscribeRuntimeStatus,
 } from "../runtime-client";
@@ -273,21 +272,3 @@ export async function takeoverScheduledTaskScheduler(): Promise<boolean> {
   return getScheduler().takeover();
 }
 
-/** One scheduling pass, now. Used by a page that just created a task and wants its first slot. */
-export async function tickScheduledTasksNow(): Promise<SchedulerBridgeSnapshot> {
-  const snapshot = schedulerOwnerSnapshot();
-  if (snapshot.ownerKind === "runtime") {
-    try {
-      await runtimeSchedulerTick();
-      await probeRuntime();
-      return schedulerOwnerSnapshot();
-    } catch (error) {
-      if (error instanceof RuntimeClientError && (error.code === "runtime_unavailable" || error.code === "runtime_disconnecting")) {
-        await getScheduler().tick();
-      }
-    }
-  } else {
-    await getScheduler().tick();
-  }
-  return schedulerOwnerSnapshot();
-}

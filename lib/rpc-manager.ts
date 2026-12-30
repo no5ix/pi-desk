@@ -5836,32 +5836,22 @@ export function withSubagentDisplayStatus(sessions: SessionInfo[]): SessionInfo[
  * the first JSONL flush until an assistant message exists, so an accepted new
  * prompt must temporarily be described from its in-memory SessionManager.
  */
-/** Sessions the last `getRpcSessionInfos()` could not describe, with why. A poll that cannot read
- * one session says so rather than answering nothing: the list the sidebar shows, the runtime's
+/** A poll must not go down over one session: the list the sidebar shows, the runtime's
  * `status`, and the running feed all come from this loop, and one session whose SDK object throws
  * (a version skew, a broken extension, a session mid-teardown, a fixture that models less than the
- * interface) must not take all three down. */
-let lastSessionInfoSkips: { sessionId: string; reason: string }[] = [];
-
-export function getLastSessionInfoSkips(): { sessionId: string; reason: string }[] {
-  return lastSessionInfoSkips;
-}
-
+ * interface) must not take all three down. Such a session is omitted and the loop continues;
+ * nothing reports which ones (the accessor for the skip list had no reader and is removed), so a
+ * session row that vanishes mid-run is read from the runtime log. */
 export function getRpcSessionInfos(options: { includeTransient?: boolean } = {}): SessionInfo[] {
   const sessions: SessionInfo[] = [];
-  const skips: { sessionId: string; reason: string }[] = [];
   for (const session of getRegistry().values()) {
     try {
       const info = describeSessionInfo(session, options);
       if (info) sessions.push(info);
-    } catch (error) {
-      skips.push({
-        sessionId: session.sessionId,
-        reason: error instanceof Error ? error.message : String(error),
-      });
+    } catch {
+      // Omit this one session; the rest of the list is served.
     }
   }
-  lastSessionInfoSkips = skips;
   return sessions;
 }
 

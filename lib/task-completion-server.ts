@@ -1166,12 +1166,3 @@ export async function announceAttention(
   return { sent, key };
 }
 
-/** The title/body a finished run produces for one locale, for callers that show it themselves. */
-export function runEndMessage(
-  sessionId: string,
-  sessionName: string | null,
-  outcome: AnnounceRunOutcome,
-  locale: string,
-): { title: string; body: string; url: string; tag: string } {
-  return sessionPushPayload(sessionId, sessionName ?? undefined, runEndEvent(outcome), locale);
-}

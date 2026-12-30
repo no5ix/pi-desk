@@ -146,15 +146,6 @@ export class GitService {
     return this.executor.text(args, { maxBuffer, ...options });
   }
 
-  async checkGitAvailable(): Promise<boolean> {
-    try {
-      await this.execGit(["rev-parse", "--is-inside-work-tree"]);
-      return true;
-    } catch {
-      return false;
-    }
-  }
-
   private async validateRef(ref: string): Promise<void> {
     if (ref === "HEAD") {
       return;
@@ -538,28 +529,6 @@ export class GitService {
     }
   }
 
-  async getFileContentBuffer(ref: string, filePath: string): Promise<Buffer> {
-    if (!ref) {
-      return Buffer.alloc(0);
-    }
-    try {
-      return await this.executor.buffer(["show", `${ref}:${filePath}`], {
-        maxBuffer: MAX_BUFFER,
-      });
-    } catch {
-      return Buffer.alloc(0);
-    }
-  }
-
-  readFileContent(ref: string, filePath: string): Promise<Buffer> {
-    if (!ref) {
-      throw new Error("A revision is required to read file content");
-    }
-    return this.executor.buffer(["show", `${ref}:${filePath}`], {
-      maxBuffer: MAX_BUFFER,
-    });
-  }
-
   async getCommitFiles(hash: string): Promise<DiffFile[]> {
     return this.workingTreeService.getCommitFiles(hash);
   }
@@ -699,22 +668,6 @@ export class GitService {
       if (url) return { name, url };
     }
     return null;
-  }
-
-  async findFileRange(
-    hashes: string[],
-    filePath: string,
-  ): Promise<{ oldest: string; newest: string } | null> {
-    // From hashes (newest first), find commits that touch this file
-    const touching: string[] = [];
-    for (const h of hashes) {
-      const files = await this.getCommitFiles(h);
-      if (files.some((f) => f.newPath === filePath || f.oldPath === filePath)) {
-        touching.push(h);
-      }
-    }
-    if (touching.length === 0) return null;
-    return { newest: touching[0], oldest: touching[touching.length - 1] };
   }
 
   async getStatus(): Promise<FileStatus[]> {

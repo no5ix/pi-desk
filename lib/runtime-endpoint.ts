@@ -109,17 +109,8 @@ function sanitizeKey(value: string): string {
   return value.replace(/[^A-Za-z0-9._-]/g, "-").slice(0, 48) || "runtime";
 }
 
-export function runtimeLogFile(env: NodeJS.ProcessEnv = process.env): string {
-  const { stateDir } = runtimePaths(env);
-  return join(stateDir, "runtime.log");
-}
-
 export function endpointPathFor(key: string, env: NodeJS.ProcessEnv = process.env): string {
   return join(runtimePaths(env).stateDir, `endpoint-${sanitizeKey(key)}.json`);
-}
-
-export function lockPathFor(key: string, env: NodeJS.ProcessEnv = process.env): string {
-  return join(runtimePaths(env).stateDir, `start-${sanitizeKey(key)}.lock`);
 }
 
 /**

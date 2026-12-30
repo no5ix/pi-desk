@@ -168,10 +168,6 @@ export function configureComposerOutboxStore(agentDir: string, log?: (line: stri
   log?.(`composer outbox store: ${state.records.size} session(s) restored from ${file}`);
 }
 
-export function isComposerOutboxStoreEnabled(): boolean {
-  return store().file !== null;
-}
-
 function saveSoon(state: StoreState): void {
   if (state.timer) return;
   state.timer = setTimeout(() => {
