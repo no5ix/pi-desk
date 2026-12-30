@@ -18,6 +18,7 @@ import {
   rekeyDraft as rekeyStoredDraft,
   setDraft,
   type ChatDraft,
+  type ChatDraftFile,
   type ChatDraftImage,
 } from "@/lib/draft-store";
 import { clearDeviceCopy, pushDeviceCopy, watchDeviceCopies } from "@/lib/composer-copies";
@@ -27,6 +28,7 @@ import {
   getVisibleTopBoundary,
 } from "@/lib/composer-panel-placement";
 import type { ComposerDeviceCopy } from "@/lib/composer-copy-store";
+import { userMessageFingerprint } from "@/lib/prompt-recovery";
 import type { ComposerHistoryEntry } from "@/lib/composer-history";
 import {
   MAX_ATTACHED_IMAGES,
@@ -296,6 +298,13 @@ export interface ChatInputHandle {
     targetDraftKey?: string,
     sendLaterAt?: number | null,
   ) => void;
+  /** Clear a pending send only when the restored composer still matches the accepted payload. */
+  clearPendingSubmission: (
+    expectedValue: string,
+    expectedImages: ChatDraftImage[],
+    expectedFiles: ChatDraftFile[],
+    targetDraftKey: string,
+  ) => boolean;
   /**
    * A scheduled prompt the reader is taking back to rewrite: its words, pictures and attached
    * files return to this box (the composer's own restore path, attachments included) and the moment
@@ -1613,6 +1622,18 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
       setAtQuery(null);
       setHistoryMenuOpen(false);
     },
+    clearPendingSubmission(expectedValue, expectedImages, expectedFiles, targetDraftKey) {
+      if (targetDraftKey !== draftKeyRef.current || valueRef.current !== expectedValue) return false;
+      const currentImages = attachedImagesRef.current.map(imageToDraftImage);
+      const currentFiles = attachedFilesRef.current;
+      // Empty attachment refs can mean the async IndexedDB restore has not landed yet.
+      // A non-empty, different set means the reader has already changed this composition.
+      if (currentImages.length && JSON.stringify(currentImages) !== JSON.stringify(expectedImages)) return false;
+      if (currentFiles.length && JSON.stringify(currentFiles) !== JSON.stringify(expectedFiles)) return false;
+      pendingSubmissionDraftRef.current = null;
+      clearInput();
+      return true;
+    },
     restoreSubmission(
       text: string,
       images?: ChatDraftImage[],
@@ -2143,10 +2164,21 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
         // Preserve the exact composition (including images/files and Send Later state)
         // under its durable draft key while the visible editor folds to empty. The
         // persistence effect continues writing this snapshot until the server acknowledges it.
+        const submittedMessage = composeMessageWithAttachedFiles(resolved, files);
+        const submittedContent = images.length
+          ? [
+              ...(submittedMessage.trim() ? [{ type: "text" as const, text: submittedMessage }] : []),
+              ...images.map((image) => ({
+                type: "image" as const,
+                source: { type: "base64" as const, media_type: image.mimeType, data: image.data },
+              })),
+            ]
+          : submittedMessage;
         pendingSubmissionDraftRef.current = {
           value: text,
           images: images.map((image) => imageToDraftImage(image)),
           files,
+          pendingSubmissionFingerprint: userMessageFingerprint({ role: "user", content: submittedContent }),
           ...(sendLaterAtRef.current !== null ? { sendLaterAt: sendLaterAtRef.current } : {}),
         };
         // Do not rely on the normal debounced effect: the reader can reload during
