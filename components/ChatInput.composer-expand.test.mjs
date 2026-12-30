@@ -263,12 +263,14 @@ test("the card has two shapes: one row for one line, the prompt above the contro
   const cardObserver = /useEffect\(\(\) => \{\s*const card = composerRef\.current;[\s\S]*?new ResizeObserver\(\(\[entry\]\) => \{[\s\S]*?observer\.observe\(card\);[\s\S]*?return \(\) => observer\.disconnect\(\);[\s\S]*?\}, \[\]\);/.exec(chatInput);
   assert.ok(cardObserver, "the card observer tracks the width needed for line-count invalidation");
   assert.ok(cardObserver[0].includes("entry.contentRect.width"), "the observer uses its delivered width instead of reading layout again");
+  assert.ok(cardObserver[0].includes("entry.borderBoxSize"), "the observer retains the last painted border-box height without a synchronous layout read");
+  assert.ok(cardObserver[0].includes('observer.observe(card, { box: "border-box" })'), "the height snapshot includes the card's padding and border");
   assert.ok(!/offsetHeight|offsetWidth/.test(cardObserver[0]), "height-only fold frames do not trigger redundant synchronous box reads");
   const shape = /useLayoutEffect\(\(\) => \{[\s\S]*?\}, \[stacked, expanded\]\);/.exec(chatInput);
   assert.ok(shape, "an effect keyed to the card's shape AND the corner's open: the tall editor is the same move, taken further");
   const shapeBody = shape[0];
-  assert.ok(shapeBody.includes("const from = card.getBoundingClientRect().height;"),
-    "the fold starts from the exact currently rendered height, including an in-flight transition");
+  assert.ok(shapeBody.includes("const from = cardHeightRef.current || card.getBoundingClientRect().height;"),
+    "the fold starts from the last painted height rather than the already-committed destination");
   assert.ok(shapeBody.includes("growComposerTextarea(ta, { animate: false });"),
     "the textarea is put at its final height before the card target is measured");
   assert.ok(shapeBody.includes('if (submissionFold) card.classList.add("is-measuring");')
@@ -294,12 +296,16 @@ test("the card has two shapes: one row for one line, the prompt above the contro
     "only the card height transition settles the fold");
   assert.ok(shapeBody.includes('card.removeEventListener("transitioncancel", settle);'),
     "the transition cancellation listener is always detached");
+  assert.ok(shapeBody.includes('editor.classList.add("is-prompt-entering")'),
+    "the prompt row fades up only after the submission fold settles");
   assert.ok(css.includes(".chat-composer.is-measuring,") && css.includes("transition: none !important;"),
     "the measuring class disables descendant transitions in the stylesheet");
   assert.ok(css.includes(".chat-composer[data-folding] {") && css.includes("justify-content: flex-end;"),
     "the content is pinned to the bottom edge while the card folds");
   assert.ok(css.includes(".chat-composer[data-folding] > .chat-composer-editor {") && css.includes("flex: 0 0 auto;"),
     "the editor keeps its natural height so the card clips rather than squashing it");
+  assert.ok(css.includes(".chat-composer-editor.is-prompt-entering") && css.includes("@keyframes composer-prompt-fade-up"),
+    "the prompt row has a separate fade-up entrance after submission's fold");
   assert.ok(css.includes(".chat-composer-editor[data-inline] > .chat-input-textarea {") && css.includes("height var(--dur-base) var(--ease-native)"),
     "the text keeps its existing height and corner-gutter transitions for non-submission changes");
   const tall = cssRule(css, ".chat-composer.is-expanded .chat-composer-editor > .chat-input-textarea");
@@ -469,12 +475,11 @@ test("an expanded send transitions directly to the empty one-line composer", () 
   const body = submit[1];
   const resolve = body.indexOf("await resolveSessionReferences(msg, targets)");
   const clearBeforeSubmit = body.indexOf("if (clearBeforeSubmit && unchanged()) {");
-  const paint = body.indexOf("await waitForComposerFoldPaint()", clearBeforeSubmit);
   const send = body.indexOf("startTransition(() =>", clearBeforeSubmit);
   assert.ok(resolve >= 0 && clearBeforeSubmit > resolve,
     "the original draft remains intact until reference resolution succeeds");
-  assert.ok(paint > clearBeforeSubmit && send > paint,
-    "the single cleared one-line state gets a paint before transcript submission");
+  assert.ok(send > clearBeforeSubmit && !body.includes("waitForComposerFoldPaint"),
+    "the prompt is submitted immediately after local clearing, without waiting for the animation");
   assert.doesNotMatch(body.slice(0, resolve), /changeExpanded\(false\)|setTextLines\(1\)/,
     "submission must not fold the still-populated draft in a separate visual step");
 });
@@ -488,7 +493,7 @@ test("submission uses one outer-card fold without a competing textarea resize", 
   assert.ok(clear.includes("submissionFoldRef.current = true;"), "a tall or stacked submission marks one coordinated fold");
   assert.ok(!clear.includes("growComposerTextarea(textareaRef.current)"), "clearInput does not measure the old textarea contents before the empty value commits");
   assert.ok(chatInput.includes("if (skipNextExpandedTextareaEffectRef.current)"), "the passive expanded-state resize is skipped for submission");
-  assert.ok(chatInput.includes("const shouldPaintClearedComposer = clearBeforeSubmit && unchanged() && cardShapeRef.current.stacked;"), "stacked and expanded submissions both yield a paint before transcript work");
+  assert.ok(!chatInput.includes("waitForComposerFoldPaint"), "submission never blocks on a composer animation frame");
 
   const layoutStart = chatInput.indexOf("const submissionFold = submissionFoldRef.current;");
   const layoutEnd = chatInput.indexOf("  }, [stacked, expanded]);", layoutStart);
