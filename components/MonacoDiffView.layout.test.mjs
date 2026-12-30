@@ -97,6 +97,6 @@ test("both editor surfaces use Monaco's direct shared entry, without a local HMR
   const directEntry = 'import("monaco-editor/esm/vs/editor/edcore.main")';
   assert.ok(codeEditor.includes(directEntry));
   assert.ok(source.includes(directEntry));
-  assert.doesNotMatch(codeEditor, /@\\/lib\\/editor\\/monaco-entry/);
-  assert.doesNotMatch(source, /@\\/lib\\/editor\\/monaco-entry/);
+  assert.ok(!codeEditor.includes("@/lib/editor/monaco-entry"));
+  assert.ok(!source.includes("@/lib/editor/monaco-entry"));
 });
