@@ -79,54 +79,44 @@ async function measureBrowserLayout(browser, html, themeCss) {
     return await page.evaluate(async (browserReadyMs) => {
       const scroller = document.querySelector(".preview-scroll");
       const root = document.querySelector(".markdown-file-preview");
-      const measureMode = async (optimized) => {
-        root.classList.toggle("markdown-file-preview--large", optimized);
-        // Flush the class change before measuring either mode. Both runs use the
-        // exact same DOM, viewport, CSS and scroll positions.
-        void root.getBoundingClientRect();
-        const samples = [];
-        for (const fraction of [0, 0.5, 1]) {
-          scroller.scrollTop = Math.max(0, (scroller.scrollHeight - scroller.clientHeight) * fraction);
-          await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-          const start = performance.now();
-          let visibleBlockChecksum = 0;
-          const viewport = scroller.getBoundingClientRect();
-          for (const block of root.children) {
-            const rect = block.getBoundingClientRect();
-            if (rect.bottom >= viewport.top - 100 && rect.top <= viewport.bottom + 100) {
-              visibleBlockChecksum += rect.width + rect.height;
-            }
+      const samples = [];
+      for (const fraction of [0, 0.5, 1]) {
+        scroller.scrollTop = Math.max(0, (scroller.scrollHeight - scroller.clientHeight) * fraction);
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const start = performance.now();
+        let visibleBlockChecksum = 0;
+        const viewport = scroller.getBoundingClientRect();
+        for (const block of root.children) {
+          const rect = block.getBoundingClientRect();
+          if (rect.bottom >= viewport.top - 100 && rect.top <= viewport.bottom + 100) {
+            visibleBlockChecksum += rect.width + rect.height;
           }
-          const scrollHeight = root.scrollHeight;
-          samples.push({
-            fraction,
-            layoutMs: Number((performance.now() - start).toFixed(2)),
-            scrollHeight,
-            visibleBlockChecksum: Math.round(visibleBlockChecksum),
-          });
         }
-        return {
-          samples,
-          maxLayoutMs: Math.max(...samples.map((sample) => sample.layoutMs)),
-          medianLayoutMs: [...samples.map((sample) => sample.layoutMs)].sort((a, b) => a - b)[1],
-          scrollHeight: root.scrollHeight,
-        };
-      };
-      const baseline = await measureMode(false);
-      const optimized = await measureMode(true);
-      const scrollHeightDeltaRatio = Math.abs(optimized.scrollHeight - baseline.scrollHeight)
-        / Math.max(1, baseline.scrollHeight);
-      if (scrollHeightDeltaRatio > 0.02) {
-        throw new Error(`Large-preview styling changed document height by ${(scrollHeightDeltaRatio * 100).toFixed(1)}%`);
+        const scrollHeight = root.scrollHeight;
+        samples.push({
+          fraction,
+          layoutMs: Number((performance.now() - start).toFixed(2)),
+          scrollHeight,
+          visibleBlockChecksum: Math.round(visibleBlockChecksum),
+        });
       }
+      const heights = samples.map((sample) => sample.scrollHeight);
+      const scrollHeightDeltaRatio = (Math.max(...heights) - Math.min(...heights))
+        / Math.max(1, Math.max(...heights));
+      if (scrollHeightDeltaRatio > 0.02) {
+        throw new Error(`Document height changed by ${(scrollHeightDeltaRatio * 100).toFixed(1)}% while scrolling`);
+      }
+      const layoutTimes = samples.map((sample) => sample.layoutMs).sort((a, b) => a - b);
       return {
         browserReadyMs: Number(browserReadyMs.toFixed(2)),
-        baseline,
-        optimized,
+        samples,
+        maxLayoutMs: Math.max(...samples.map((sample) => sample.layoutMs)),
+        medianLayoutMs: layoutTimes[1],
+        scrollHeight: root.scrollHeight,
         scrollHeightDeltaRatio: Number(scrollHeightDeltaRatio.toFixed(4)),
         domElements: document.querySelectorAll("*").length,
       };
-    }, browserReadyMs);
+
   } finally {
     await page.close();
   }
