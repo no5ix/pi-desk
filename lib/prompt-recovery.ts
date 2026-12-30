@@ -45,3 +45,25 @@ export function userMessageKey(message: Partial<AgentMessage>): string {
     images: content.map(imageSignature).filter(Boolean),
   });
 }
+
+/** Stable compact identity for matching an accepted prompt to a durable pending-send record. */
+export function userMessageFingerprint(message: Partial<AgentMessage>): string {
+  const content = (message as { content?: unknown }).content;
+  const parts = [extractMessageText(message)];
+  if (Array.isArray(content)) {
+    for (const block of content) {
+      const signature = imageSignature(block);
+      if (signature) parts.push(signature);
+    }
+  }
+  let hash = 14695981039346656037n;
+  for (const part of parts) {
+    for (let index = 0; index < part.length; index++) {
+      hash ^= BigInt(part.charCodeAt(index));
+      hash = BigInt.asUintN(64, hash * 1099511628211n);
+    }
+    hash ^= 0xffn;
+    hash = BigInt.asUintN(64, hash * 1099511628211n);
+  }
+  return hash.toString(16).padStart(16, "0");
+}
