@@ -6,6 +6,7 @@ export type AutoCompactionEligibilityReason =
   | "below_threshold"
   | "no_task_patterns"
   | "model_generating"
+  | "transcript_anchor_missing"
   | "no_matching_task"
   | "eligible_foreground"
   | "eligible_background";
@@ -18,6 +19,7 @@ export interface AutoCompactionEligibilityInput {
   contextThreshold: number;
   hasTaskPatterns: boolean;
   matchingForegroundTasks: number;
+  unanchoredForegroundTasks: number;
   matchingBackgroundTasks: number;
   isStreaming: boolean;
   hasStreamingMessage: boolean;
@@ -45,6 +47,9 @@ export function evaluateAutoCompactionEligibility(
   if (!input.hasTaskPatterns) return { eligible: false, reason: "no_task_patterns" };
   if (input.isStreaming && (input.hasStreamingMessage || input.matchingForegroundTasks === 0)) {
     return { eligible: false, reason: "model_generating" };
+  }
+  if (input.unanchoredForegroundTasks > 0 && input.matchingForegroundTasks === 0 && input.matchingBackgroundTasks === 0) {
+    return { eligible: false, reason: "transcript_anchor_missing" };
   }
   if (input.matchingForegroundTasks > 0) return { eligible: true, reason: "eligible_foreground" };
   if (input.matchingBackgroundTasks > 0) return { eligible: true, reason: "eligible_background" };
