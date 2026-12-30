@@ -65,7 +65,7 @@ export async function readSessionEntryContentById(
     ).catch(() => null);
     filePath = held?.sessionFile ?? null;
   }
-  if (!filePath) return null;
+  if (!filePath) return fromRuntime ? projectSessionEntryContent(undefined, blockIndex, projection) : null;
   const entry = await readSessionEntry(filePath, entryId);
   return projectSessionEntryContent(entry, blockIndex, projection);
 }
