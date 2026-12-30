@@ -49,6 +49,7 @@ export interface ChatDraft {
   sendLaterAt?: number | null;
   /** Marks a prompt whose Send was clicked but whose server acknowledgement is not yet durable locally. */
   pendingSubmissionFingerprint?: string;
+  pendingSubmissionHasAttachments?: boolean;
 }
 
 /** A moment is a finite ms timestamp or nothing at all; a junk stored value is never an armed pill. */
@@ -375,7 +376,7 @@ function readStoredDraft(key: string): ChatDraft | null {
     if (!raw) return null;
     const parsed: unknown = JSON.parse(raw);
     const record = parsed && typeof parsed === "object"
-      ? (parsed as { text?: unknown; sendLaterAt?: unknown; pendingSubmissionFingerprint?: unknown })
+      ? (parsed as { text?: unknown; sendLaterAt?: unknown; pendingSubmissionFingerprint?: unknown; pendingSubmissionHasAttachments?: unknown })
       : null;
     const text = record?.text ?? null;
     const pendingSubmissionFingerprint = typeof record?.pendingSubmissionFingerprint === "string"
@@ -388,6 +389,7 @@ function readStoredDraft(key: string): ChatDraft | null {
       images: [],
       ...(sendLaterAt !== null ? { sendLaterAt } : {}),
       ...(pendingSubmissionFingerprint ? { pendingSubmissionFingerprint } : {}),
+      ...(record?.pendingSubmissionHasAttachments === true ? { pendingSubmissionHasAttachments: true } : {}),
     };
     drafts.set(key, draft);
     return draft;
@@ -441,6 +443,7 @@ function writeStoredDraft(storage: DraftStorage, key: string): void {
       at: Date.now(),
       ...(sendLaterAt !== null ? { sendLaterAt } : {}),
       ...(pendingSubmissionFingerprint ? { pendingSubmissionFingerprint } : {}),
+      ...(draft?.pendingSubmissionHasAttachments ? { pendingSubmissionHasAttachments: true } : {}),
     }));
     if (added) evictOldStoredDrafts(storage);
   } catch {
@@ -557,6 +560,7 @@ function cloneDraft(draft: ChatDraft): ChatDraft {
     ...(draft.files ? { files: draft.files.map((file) => ({ ...file })) } : {}),
     ...(sendLaterAt !== null ? { sendLaterAt } : {}),
     ...(draft.pendingSubmissionFingerprint ? { pendingSubmissionFingerprint: draft.pendingSubmissionFingerprint } : {}),
+    ...(draft.pendingSubmissionHasAttachments ? { pendingSubmissionHasAttachments: true } : {}),
   };
 }
 
@@ -685,7 +689,8 @@ function clearDraftWithMirror(key: string, mode: ClearOptions = {}): void {
 function draftChangedSinceStored(previous: ChatDraft | null | undefined, draft: ChatDraft): boolean {
   return previous?.value !== draft.value
     || normalizeSendLaterAt(previous?.sendLaterAt) !== normalizeSendLaterAt(draft.sendLaterAt)
-    || previous?.pendingSubmissionFingerprint !== draft.pendingSubmissionFingerprint;
+    || previous?.pendingSubmissionFingerprint !== draft.pendingSubmissionFingerprint
+    || previous?.pendingSubmissionHasAttachments !== draft.pendingSubmissionHasAttachments;
 }
 
 export function mergeRestoredSubmissionText(submitted: string, current: string): string {
