@@ -5671,10 +5671,12 @@ html:not(.dark) .session-item.is-selected .session-item-time {
  * context ring's is 19px, the project's can be 24px. A row of unlabeled glyphs next to 19px
  * targets is exactly the surface where "I clicked the branch and a menu popped out" happens:
  * the finger lands on the neighbour. So a finger's tier gives every chip in the row a real
- * target — 28px tall, and the ring's 11px glyph centred in a 28px box — which grows the hit
- * box, never the ink the row shows. The row's labels stay plain words: the caret a chip carries
- * is the composer's, where the name is a switch; a header label that opens a readout gets no
- * arrow, because an arrow is a promise of a menu.
+ * target — the project and branch chips 24px tall (2026-08, by request: "on the mobile devices,
+ * on the conversation header, the project button and the branch button's height should be
+ * slightly smaller"), the ring's 11px glyph centred in a 28px box, the evaluator chip flush at
+ * 28px — which grows the hit box, never the ink the row shows. The row's labels stay plain
+ * words: the caret a chip carries is the composer's, where the name is a switch; a header label
+ * that opens a readout gets no arrow, because an arrow is a promise of a menu.
  *
  * Nothing here changes *which* control is where, at any width: it is the thumb's tier of the
  * same three chips.
@@ -5689,7 +5691,7 @@ html:not(.dark) .session-item.is-selected .session-item-time {
 
   .app-topbar-project-hit,
   .app-topbar-branch-hit {
-    min-height: 28px;
+    min-height: 24px;
     padding: 2px 7px;
   }
 
@@ -9654,22 +9656,23 @@ html.dark {
    title and all the information under the session title should be moved slightly down —
    the distance from the header's top border to the title row must equal the distance from
    the bottom border to the session information"). The bar centres the title block by its
-   **box**, and on a thumb the block's box is not its ink: the project/branch row is 28px
-   tall (the thumb tier's chip plates) around a 13.2px text line, so 7.4px of invisible
-   plate hangs under the visible row. Measured in the 48px band: the title's line begins
-   4.3px below the top border while the info row's text ends 8.7px above the bottom one —
-   the ink reads top-heavy, and the row the reader asked about is the title.
-   The block's centre of ink is 2.2px above the band's centre, so the ink must move 2.2px
-   down. The column centres its box, and `padding-top` is shared by that centring, so it
-   moves the ink by **half** its change: the base 3px + 4.4px = 7.4px lands both gaps on
-   6.5px (title line top 6.5; info text bottom 6.5). The box (49.8px) is then taller than
-   the band by 1.8px — 0.9px at each edge — and the only thing crossing the band's bottom
-   border is the transparent bottom of the chips' 28px hit plates (visible only as a hover
-   plate's rounded edge meeting the border); the title's line box lands 6.5px inside, so
-   no ink is clipped and the one-line header keeps its own centred rule. */
+   **box**, and on a thumb the block's box is not its ink: the project/branch row is 24px
+   tall (the thumb tier's chip plates, slimmed from 28px in 2026-08 by request: "the project
+   button and the branch button's height should be slightly smaller") around a 13.2px text
+   line, so 5.4px of invisible plate hangs under the visible row. Measured in the 48px band
+   at the 3px base padding: the title's line begins 6.3px below the top border while the
+   info row's text ends 8.7px above the bottom one — the ink reads top-heavy, and the row
+   the reader asked about is the title.
+   The ink must move down by half the difference. The column centres its box, and
+   `padding-top` is shared by that centring, so it moves the ink by **half** its change:
+   the base 3px + 2.4px = 5.4px lands both gaps on 7.5px (title line top 7.5; info text
+   bottom 7.5 — the shorter block leaves the band one pixel more air at each edge than the
+   28px plates did). The box (43.8px) now fits the 48px band, so nothing — not even the
+   transparent bottom of a chip's hit plate — crosses the band's bottom border, and the
+   one-line header keeps its own centred rule. */
 @media (pointer: coarse) {
   .app-topbar[data-compact="true"] .app-topbar-title:has(.app-topbar-subtitle-row) {
-    padding-top: 7.4px;
+    padding-top: 5.4px;
   }
 }
 

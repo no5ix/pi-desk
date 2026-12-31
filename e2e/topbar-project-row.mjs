@@ -90,9 +90,10 @@ const MEASURE = () => {
     } : null,
     branchText: label(".app-topbar-branch-hit > span"),
     // One line = the labels share a line. The row **centres** its items, so their box *tops*
-    // differ by the items' own heights (the project's icon row 28px, the clock's text 14px, the
-    // counts' chip 21px: measured tops 18 / 25 / 21 at 390px, in Chromium and WebKit alike, on
-    // a tree that stacks nothing). Comparing tops put a 4px tolerance on a 14px difference that
+    // differ by the items' own heights (the project's icon row 24px on a thumb — the thumb
+    // tier's chip plate —, the clock's text 14px, the counts' chip 21px: the measured tops
+    // differ by several px in Chromium and WebKit alike, on a tree that stacks nothing).
+    // Comparing tops put a 4px tolerance on a 14px difference that
     // nothing in the app controls; the centres are the claim.
     onOneLine: Math.abs((project.top + project.bottom) / 2 - (clock.top + clock.bottom) / 2) < 4
       && Math.abs((clock.top + clock.bottom) / 2 - (counts.top + counts.bottom) / 2) < 4,
