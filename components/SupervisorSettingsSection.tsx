@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { AppSelect } from "./AppSelect";
-import { ConfigButton, ConfigSwitch } from "./SettingsUi";
+import { ConfigButton, ConfigSaveButton, ConfigSwitch } from "./SettingsUi";
 
 /** The supervisor's Test Mode, as the settings route answers it. Mirrors lib/supervisor-settings.ts. */
 type TestMode = "off" | "standin" | "judge";
@@ -65,6 +65,9 @@ export function SupervisorSettingsSection() {
   const [maxAttempts, setMaxAttempts] = useState<number | null>(null);
   const [attemptsDraft, setAttemptsDraft] = useState(String(DEFAULT_ATTEMPTS));
   const [attemptsError, setAttemptsError] = useState<string | null>(null);
+  // The Save plate's success flash, the Models footer's design: the button turns green
+  // with a check for two seconds, while the status line keeps the fuller sentence.
+  const [savedOk, setSavedOk] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -183,6 +186,7 @@ export function SupervisorSettingsSection() {
     setNote(null);
     setTestError(null);
     setAttemptsError(null);
+    setSavedOk(false);
     try {
       if (dirty) {
         const body = Object.fromEntries(KEYS.map((key) => [key, Number(draft[key]) * 1000]));
@@ -225,6 +229,8 @@ export function SupervisorSettingsSection() {
         setTestTimeoutDraft(String(Math.round(next.testTimeoutMs / 1000)));
         setNote("Saved. The supervisor picks the Test Mode changes up on its next check.");
       }
+      setSavedOk(true);
+      setTimeout(() => setSavedOk(false), 2000);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
@@ -383,9 +389,7 @@ export function SupervisorSettingsSection() {
         </div>
         <span className={error ? "supervisor-settings-status settings-general-error" : "supervisor-settings-status settings-option-hint"} role="status" aria-live="polite">{status}</span>
         <div className="settings-action-group">
-          <ConfigButton className="settings-option-action" variant="primary" disabled={!loaded || busy || (!dirty && !testDirty)} onClick={() => void save()}>
-            {busy ? "Saving…" : "Save"}
-          </ConfigButton>
+          <ConfigSaveButton className="settings-option-action" disabled={!loaded || busy || (!dirty && !testDirty)} saving={busy} saved={savedOk} onClick={() => void save()} />
           {dirty && (
             <ConfigButton className="settings-option-action" variant="secondary" disabled={busy} onClick={discard}>
               Discard

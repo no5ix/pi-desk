@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { AppSelect } from "./AppSelect";
+import { ConfigSaveButton } from "./SettingsUi";
 import { readJsonOrThrow } from "@/lib/fetch-json";
 
 interface PermissionSettings {
@@ -37,6 +38,7 @@ export function PermissionsSettings() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  const [savedOk, setSavedOk] = useState(false);
   const [runtimeRestarted, setRuntimeRestarted] = useState(false);
 
   useEffect(() => {
@@ -61,6 +63,7 @@ export function PermissionsSettings() {
   const save = async () => {
     setSaving(true);
     setSaved(false);
+    setSavedOk(false);
     setRuntimeRestarted(false);
     setError(null);
     try {
@@ -84,6 +87,8 @@ export function PermissionsSettings() {
       setDenyReadText(value.denyRead.join("\n"));
       setRuntimeRestarted(value.runtimeRestarted === true);
       setSaved(true);
+      setSavedOk(true);
+      setTimeout(() => setSavedOk(false), 2000);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
@@ -158,9 +163,7 @@ export function PermissionsSettings() {
       {error && <p role="alert" className="settings-permissions-error">{error}</p>}
       {saved && <p role="status" className="settings-permissions-description">{runtimeRestarted ? "Permissions saved. The Pi runtime was restarted with the strict session launcher; active sessions were interrupted." : "Permissions saved. Conversations started after the save use them."}</p>}
       <div className="settings-permissions-actions">
-        <button type="button" className="settings-permissions-save" onClick={() => void save()} disabled={loading || saving}>
-          {saving ? "Saving…" : "Save permissions"}
-        </button>
+        <ConfigSaveButton label="Save permissions" disabled={loading} saving={saving} saved={savedOk} onClick={() => void save()} />
       </div>
     </div>
   );

@@ -10,7 +10,7 @@ import {
   sendNtfyNotification,
   type NtfySettingsClient,
 } from "@/lib/ntfy-notification";
-import { ConfigButton, ConfigSwitch } from "./SettingsUi";
+import { ConfigButton, ConfigSaveButton, ConfigSwitch } from "./SettingsUi";
 
 /**
  * Settings › General › ntfy notification.
@@ -40,6 +40,8 @@ export function NtfyNotificationSection() {
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // The Save plate's success flash: green, a check, "Saved" for two seconds — the Models footer's design.
+  const [savedOk, setSavedOk] = useState(false);
 
   const apply = useCallback((data: NtfySettingsClient) => {
     setSettings(data);
@@ -62,6 +64,7 @@ export function NtfyNotificationSection() {
     setBusy(true);
     setError(null);
     setNote(null);
+    setSavedOk(false);
     const saved = await saveNtfySettings(patch);
     setBusy(false);
     if ("error" in saved) {
@@ -70,6 +73,8 @@ export function NtfyNotificationSection() {
     }
     apply(saved);
     setNote(t("ntfyNotify.saved"));
+    setSavedOk(true);
+    setTimeout(() => setSavedOk(false), 2000);
   }, [apply, t]);
 
   const saveFields = useCallback(() => {
@@ -164,14 +169,14 @@ export function NtfyNotificationSection() {
         <div className="ntfy-notification-actions">
           {/* The same pair the Network proxy row uses: the write is the primary button, the
               probe is the bordered secondary one. */}
-          <ConfigButton
+          <ConfigSaveButton
             className="settings-option-action"
-            variant="primary"
-            disabled={!editable || busy || !serverUrl.trim()}
+            disabled={!editable || !serverUrl.trim()}
+            saving={busy}
+            saved={savedOk}
             onClick={saveFields}
-          >
-            {t("ntfyNotify.save")}
-          </ConfigButton>
+            label={t("ntfyNotify.save")}
+          />
           {canTest && (
             <ConfigButton
               className="settings-option-action"

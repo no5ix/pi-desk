@@ -57,6 +57,7 @@ import {
   ConfigFooter,
   ConfigListAction,
   ConfigPanelShell,
+  ConfigSaveButton,
   ConfigSectionTitle,
   ConfigSidebar,
   ConfigSidebarItem,
@@ -1927,26 +1928,13 @@ function ApiKeyDetail({ provider, onRefresh, enabledModels, contextSettings }: {
           spellCheck={false}
           mono
         />
-        <button
+        <ConfigSaveButton
+          size="small"
           onClick={handleSave}
-          disabled={saving || !canSave || savedOk}
-          style={{
-            padding: "6px 12px",
-            background: savedOk ? "var(--success)" : canSave ? "var(--accent)" : "var(--bg-panel)",
-            border: "none", borderRadius: "var(--radius-sm)",
-            color: savedOk ? "#fff" : canSave ? "var(--accent-contrast)" : "var(--text-dim)",
-            cursor: (saving || !canSave || savedOk) ? "not-allowed" : "pointer",
-            fontSize: "var(--fs-caption)", fontWeight: "var(--fw-semibold)", flexShrink: 0,
-            display: "flex", alignItems: "center", gap: 5,
-          }}
-        >
-          {savedOk && (
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <polyline points="20 6 9 17 4 12" />
-            </svg>
-          )}
-           {savedOk ? t("i18n.saved") : saving ? t("i18n.saving") : t("i18n.save")}
-        </button>
+          disabled={!canSave}
+          saving={saving}
+          saved={savedOk}
+        />
       </div>
 
       {error && <p style={{ margin: 0, fontSize: "var(--fs-caption)", color: "var(--danger)" }}>{error}</p>}
@@ -2722,20 +2710,12 @@ export function ModelsConfig({ onClose, embedded = false, cwd = null, onOpenMcp 
           </span>
         )}>
           {!embedded && <ConfigButton onClick={onClose}>{t("i18n.cancel")}</ConfigButton>}
-          <ConfigButton
-            variant="primary"
+          <ConfigSaveButton
             onClick={handleSave}
-            disabled={saving || savedOk || loadError !== null}
-            className={savedOk ? "is-success" : undefined}
-          >
-            {savedOk && (
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
-                className="config-button-success-icon">
-                <polyline points="20 6 9 17 4 12" />
-              </svg>
-            )}
-             <span>{savedOk ? t("i18n.saved") : saving ? t("i18n.saving") : t("i18n.save")}</span>
-          </ConfigButton>
+            disabled={loadError !== null}
+            saving={saving}
+            saved={savedOk}
+          />
         </ConfigFooter>
     </ConfigPanelShell>
     {pickerOpen && (

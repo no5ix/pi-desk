@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useI18n } from "@/hooks/useI18n";
 import type { EffectiveNetworkProxy, NetworkProxySettings } from "@/lib/network-proxy";
 import type { ProxyTestResult } from "@/lib/network-proxy-test";
-import { ConfigButton, ConfigSwitch } from "./SettingsUi";
+import { ConfigButton, ConfigSaveButton, ConfigSwitch } from "./SettingsUi";
 import { errorMessage } from "@/lib/errors";
 
 interface NetworkProxyResponse {
@@ -29,6 +29,7 @@ export function NetworkProxySection() {
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  const [savedOk, setSavedOk] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<ProxyTestResult | { error: string } | null>(null);
 
@@ -51,6 +52,7 @@ export function NetworkProxySection() {
     setSaving(true);
     setSaveError(null);
     setSaved(false);
+    setSavedOk(false);
     try {
       const response = await fetch("/api/network-proxy", {
         method: "PUT",
@@ -65,6 +67,8 @@ export function NetworkProxySection() {
       setUrlDraft(result.settings.url);
       setNoProxyDraft(result.settings.noProxy);
       setSaved(true);
+      setSavedOk(true);
+      setTimeout(() => setSavedOk(false), 2000);
     } catch (error) {
       setSaveError(errorMessage(error));
     } finally {
@@ -180,13 +184,13 @@ export function NetworkProxySection() {
           >
             {testing ? t("networkProxy.testing") : t("networkProxy.test")}
           </ConfigButton>
-          <ConfigButton
-            variant="primary"
+          <ConfigSaveButton
+            saving={saving}
+            saved={savedOk}
             disabled={!editable || !dirty}
             onClick={() => void save(enabled)}
-          >
-            {saving ? t("networkProxy.saving") : t("networkProxy.save")}
-          </ConfigButton>
+            label={t("networkProxy.save")}
+          />
         </div>
         {testText && (
           <p role="status" className={testOk ? "settings-option-hint network-proxy-test-ok" : "settings-general-error"}>

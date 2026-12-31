@@ -2,6 +2,7 @@
 
 import { createContext, Fragment, useContext, useEffect, useId, useLayoutEffect, useRef } from "react";
 import type { ButtonHTMLAttributes, ClipboardEvent, CSSProperties, HTMLAttributes, ReactNode, Ref } from "react";
+import { useI18n } from "@/hooks/useI18n";
 
 type ConfigButtonVariant = "primary" | "secondary" | "danger" | "ghost";
 type ConfigButtonSize = "small" | "default";
@@ -801,6 +802,56 @@ export function ConfigButton({
     >
       {children}
     </button>
+  );
+}
+
+/**
+ * The settings Save plate: the Models tab's button, everywhere a section writes
+ * settings. The idle look is the primary button; a successful write turns it
+ * green, draws a check and says "Saved" (the 2s flash the Models footer started
+ * and the Sub-agents editor copied). The section owns `saving`/`saved`: the
+ * write knows its own outcome, and the button is disabled through both — a Save
+ * that can be pressed twice is a write queued twice.
+ */
+export function ConfigSaveButton({
+  saving = false,
+  saved = false,
+  disabled = false,
+  onClick,
+  label,
+  size = "default",
+  type = "button",
+  className,
+}: {
+  saving?: boolean;
+  saved?: boolean;
+  disabled?: boolean;
+  onClick?: () => void;
+  /** The idle word ("Save", "Save permissions"); Saved/Saving stay the shared words. */
+  label?: string;
+  size?: ConfigButtonSize;
+  /** "submit" where the Save sits inside a form (Enter in the field is the same write). */
+  type?: "button" | "submit";
+  className?: string;
+}) {
+  const { t } = useI18n();
+  return (
+    <ConfigButton
+      type={type}
+      variant="primary"
+      size={size}
+      onClick={onClick}
+      disabled={disabled || saving || saved}
+      className={[className, saved ? "is-success" : null].filter(Boolean).join(" ") || undefined}
+    >
+      {saved && (
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
+          className="config-button-success-icon">
+          <polyline points="20 6 9 17 4 12" />
+        </svg>
+      )}
+      <span>{saved ? t("i18n.saved") : saving ? t("i18n.saving") : label ?? t("i18n.save")}</span>
+    </ConfigButton>
   );
 }
 

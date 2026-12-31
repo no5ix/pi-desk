@@ -53,6 +53,7 @@ import {
   ConfigFooterStatus,
   ConfigNotice,
   ConfigPanelShell,
+  ConfigSaveButton,
   ConfigScopeSwitch,
   ConfigScopeTag,
   ConfigSidebar,
@@ -2152,11 +2153,20 @@ function McpCodemodeInlineBudgetRow({
   const own = save.target === "inlineBudget";
   const saving = own && save.saving;
   const wasSavingRef = useRef(saving);
+  const [savedOk, setSavedOk] = useState(false);
   useEffect(() => {
     const wasSaving = wasSavingRef.current;
     wasSavingRef.current = saving;
-    if (wasSaving && !saving) focusIfLost(document, inputRef.current);
-  }, [saving]);
+    if (wasSaving && !saving) {
+      focusIfLost(document, inputRef.current);
+      // The shared Save→Saved flash: the write that just answered says so on its own plate.
+      if (own && save.error === null) {
+        setSavedOk(true);
+        const timer = setTimeout(() => setSavedOk(false), 2000);
+        return () => clearTimeout(timer);
+      }
+    }
+  }, [saving, own, save.error]);
   const notices = mcpCodemodeInlineBudgetNotices(budget);
   return (
     <ConfigDetailGridRow label={t("mcp.codemode.inlineBudget")} tone="plain">
@@ -2183,10 +2193,7 @@ function McpCodemodeInlineBudgetRow({
             onChange={(event) => setDraft(event.target.value)}
           />
           <span className="mcp-config-line">{t("mcp.codemode.inlineBudget.unit")}</span>
-          <ConfigButton type="submit" size="small" disabled={!changes || waiting}>
-            {t("mcp.codemode.inlineBudget.save")}
-          </ConfigButton>
-          {saving && <span role="status" className="mcp-config-line is-dim">{t("i18n.saving")}</span>}
+          <ConfigSaveButton type="submit" size="small" disabled={!changes || waiting} saving={saving} saved={savedOk} label={t("mcp.codemode.inlineBudget.save")} />
         </form>
         {!parsed.ok && (
           <span className="mcp-config-line is-error">{t("mcp.codemode.inlineBudget.invalidDraft", { max: String(budget.max) })}</span>

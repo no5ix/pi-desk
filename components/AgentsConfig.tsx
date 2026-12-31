@@ -27,6 +27,7 @@ import {
   ConfigFooter,
   ConfigListAction,
   ConfigPanelShell,
+  ConfigSaveButton,
   ConfigSaveTarget,
   ConfigScopeTag,
   ConfigSidebar,
@@ -669,19 +670,13 @@ export function AgentsConfig({
       </ConfigSplitView>
       <ConfigFooter status={(settingsError || error) && <span role="alert" style={{ color: "var(--danger)" }}>{settingsError || error}</span>}>
         {editing && (
-          <ConfigButton
-            variant="primary"
+          <ConfigSaveButton
             onClick={() => void save()}
-            disabled={saving || savedOk || toggling || !draft.name.trim()}
-            className={savedOk ? "is-success" : undefined}
-          >
-            {savedOk && (
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="config-button-success-icon">
-                <polyline points="20 6 9 17 4 12" />
-              </svg>
-            )}
-            <span>{savedOk ? t("i18n.saved") : saving ? t("agents.saving") : t("agents.save")}</span>
-          </ConfigButton>
+            disabled={toggling || !draft.name.trim()}
+            saving={saving}
+            saved={savedOk}
+            label={t("agents.save")}
+          />
         )}
       </ConfigFooter>
     </ConfigPanelShell>

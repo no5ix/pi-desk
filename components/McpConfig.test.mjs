@@ -660,14 +660,15 @@ test("the Code mode pane's budget field saves a whole number, or empty for pi's 
   assert.match(input(codemodeView(info({ ...budget, value: 1000 }))), /value="1000"/);
 
   // While a budget save is on its way, the field keeps focus (read-only, not disabled), Save waits, and the
-  // choice waits too; the Saving… line is the budget's, not the choice's.
+  // choice waits too; the Saving… state is the budget's own Save plate, not the choice's line.
   const saving = codemodeView(info({ ...budget, value: 1000 }), { view: { codemodeSave: { saving: true, error: null, target: "inlineBudget" } } });
   assert.match(input(saving), /readOnly=""/);
   assert.doesNotMatch(input(saving), /disabled/);
   assert.match(save(saving), /disabled=""/);
-  assert.match(field(saving), /<span role="status" class="mcp-config-line is-dim">Saving…<\/span>/);
+  assert.match(field(saving), /<span>Saving…<\/span>/);
   assert.deepEqual(codemodeOptions(saving).map(({ disabled }) => disabled), [true, true]);
-  assert.equal(decode(saving).match(/role="status"/g).length, 1);
+  // The state rides the Save plate, so the row raises no separate live status.
+  assert.doesNotMatch(decode(saving), /role="status"/);
   // A server change on its way makes the field wait as well.
   assert.match(input(codemodeView(info(budget), { view: { busy: "switch:global\0docs" } })), /readOnly=""/);
 
@@ -704,8 +705,9 @@ test("the container saves the budget like the choice, then reads back what is st
   assert.match(save, /\n    void refresh\(\);\n {2}$/);
   // Only a change is saved, and only while nothing else writes.
   assert.match(source, /if \(parsed\.ok && changes && !waiting\) onSave\(parsed\.value\);/);
-  // Save is disabled while it runs; focus comes back to the field from the page.
-  assert.match(source, /if \(wasSaving && !saving\) focusIfLost\(document, inputRef\.current\);/);
+  // Save is disabled while it runs; focus comes back to the field from the page, and the
+  // plate that just answered a successful write flashes Saved.
+  assert.match(source, /if \(wasSaving && !saving\) \{[\s\S]*?focusIfLost\(document, inputRef\.current\);[\s\S]*?setSavedOk\(true\);/);
 });
 
 /** The Built-in tools switch's buttons, by label, with whether each is pressed and disabled. */

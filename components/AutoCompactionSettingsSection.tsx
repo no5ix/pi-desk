@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { AppSelect } from "./AppSelect";
-import { ConfigButton } from "./SettingsUi";
+import { ConfigButton, ConfigSaveButton } from "./SettingsUi";
 
 type Pattern = { value: string };
 type ProjectOption = { id: string; label: string };
@@ -40,6 +40,7 @@ export function AutoCompactionSettingsSection({ cwd }: { cwd: string | null }) {
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [savedOk, setSavedOk] = useState(false);
 
   const load = useCallback(() => {
     fetch(`/api/auto-compaction?cwd=${encodeURIComponent(cwd ?? "")}`, { cache: "no-store" })
@@ -99,6 +100,7 @@ export function AutoCompactionSettingsSection({ cwd }: { cwd: string | null }) {
     setBusy(true);
     setError(null);
     setNote(null);
+    setSavedOk(false);
     try {
       let data: Settings | null = null;
       if (thresholdsDirty) {
@@ -120,6 +122,8 @@ export function AutoCompactionSettingsSection({ cwd }: { cwd: string | null }) {
         });
       }
       setNote("Saved. Idle sessions pick the settings up on their next check.");
+      setSavedOk(true);
+      setTimeout(() => setSavedOk(false), 2000);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
@@ -160,7 +164,7 @@ export function AutoCompactionSettingsSection({ cwd }: { cwd: string | null }) {
         <div className="settings-chat-pattern-row"><input className="settings-chats-control" aria-label="New task pattern" placeholder="e.g. npm run build" value={newPattern} disabled={!selectedProject || busy} onChange={(e)=>setNewPattern(e.target.value)} /><button type="button" disabled={!selectedProject || !newPattern.trim() || busy} onClick={()=>{setPatterns([...patterns,{value:newPattern.trim()}]);setNewPattern("");}}>Add</button></div>
       </div>
       <div className="settings-auto-compaction-actions">
-        <ConfigButton className="settings-option-action" variant="primary" disabled={!settings || busy || !dirty} onClick={() => void save()}>{busy ? "Saving…" : "Save"}</ConfigButton>
+        <ConfigSaveButton className="settings-option-action" disabled={!settings || !dirty} saving={busy} saved={savedOk} onClick={() => void save()} />
         {dirty && <ConfigButton className="settings-option-action" variant="secondary" disabled={busy} onClick={discard}>Discard</ConfigButton>}
       </div>
     </div>
