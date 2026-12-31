@@ -287,6 +287,12 @@ export interface ChatInputHandle {
   /** Chats only: read text files into chips that travel inside the next message. */
   addTextFiles: (files: File[]) => Promise<ChatAttachmentRejection[]>;
   focus: () => void;
+  /**
+   * The composer's prompt box (`.chat-composer-editor`) as it stands on screen. The sent
+   * prompt's entrance starts from this exact box: the transcript's user row animates from
+   * where the prompt was written (lib/prompt-entrance.ts).
+   */
+  getComposerPromptElement: () => HTMLElement | null;
   rekeyDraft: (previousKey: string, nextKey: string) => void;
   /**
    * A submission that came back (a queue refusal, a schedule the server refused): its words, pictures
@@ -1116,91 +1122,36 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
     : {};
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  // Submission has one visible animation owner: the outer composer card.
+  // Submission has one visible animation owner: the outer composer card. The fold is a
+  // single WAAPI height animation from the exact box captured at the click to the measured
+  // one-line height, so the expanded card never paints an intermediate shape (the CSS height
+  // transition started from the last settled height: a tall expanded card hard-jumped ~400px
+  // at the click and only the short last part animated — that jump was the submission flash).
+  // The card folds directly into its empty one-line state: no second phase inside the composer.
+  // The prompt's entrance into the conversation belongs to the conversation
+  // (lib/prompt-entrance.ts), and the send dispatch waits for that animation to finish.
   const submissionFoldRef = useRef(false);
   const submissionFoldGenerationRef = useRef(0);
   const submissionFoldPromiseRef = useRef<Promise<void> | null>(null);
   const submissionFoldResolveRef = useRef<(() => void) | null>(null);
+  const submissionFoldAnimationRef = useRef<Animation | null>(null);
+  const submissionStartHeightRef = useRef<number | null>(null);
   const skipNextExpandedTextareaEffectRef = useRef(false);
-  const promptEntranceAnimationRef = useRef<Animation | null>(null);
-  const promptEntrancePreparedRef = useRef(false);
-  const submissionEntrancePromiseRef = useRef<Promise<void> | null>(null);
-  const resetPromptEntrance = useCallback(() => {
-    promptEntranceAnimationRef.current?.cancel();
-    promptEntranceAnimationRef.current = null;
-    const editor = composerRef.current?.querySelector<HTMLElement>(".chat-composer-editor");
-    editor?.style.removeProperty("opacity");
-    editor?.style.removeProperty("transform");
-    promptEntrancePreparedRef.current = false;
-  }, []);
-  // Retire a previous filled animation before the card folds. Keep the editor visible during
-  // the fold; playPromptEntrance installs its hidden first frame and starts WAAPI in one task
-  // at fold completion, so the browser never paints the fully-visible base style between them.
-  const preparePromptEntrance = useCallback(() => {
-    const editor = composerRef.current?.querySelector<HTMLElement>(".chat-composer-editor");
-    promptEntranceAnimationRef.current?.cancel();
-    promptEntranceAnimationRef.current = null;
-    editor?.style.removeProperty("opacity");
-    editor?.style.removeProperty("transform");
-    promptEntrancePreparedRef.current = Boolean(editor) && !prefersReducedMotion();
-    submissionEntrancePromiseRef.current = null;
-  }, []);
-  const playPromptEntrance = useCallback(async () => {
-    const editor = composerRef.current?.querySelector<HTMLElement>(".chat-composer-editor");
-    if (!editor) return;
-    if (prefersReducedMotion()) {
-      resetPromptEntrance();
-      return;
-    }
-    if (!promptEntrancePreparedRef.current) preparePromptEntrance();
-    if (!promptEntrancePreparedRef.current) return;
-    // The first frame is applied before the animation is registered, in the same JS task.
-    // There is no paint opportunity at the visible base style, and the editor stayed visible
-    // throughout the card's height transition.
-    editor.style.opacity = "0";
-    editor.style.transform = "translateY(8px)";
-    let animation: Animation;
-    try {
-      animation = editor.animate(
-        [
-          { opacity: 0, transform: "translateY(8px)" },
-          { opacity: 1, transform: "translateY(0)" },
-        ],
-        { duration: 360, easing: "cubic-bezier(0.32, 0.72, 0, 1)", fill: "both" },
-      );
-    } catch {
-      resetPromptEntrance();
-      return;
-    }
-    promptEntranceAnimationRef.current = animation;
-    await animation.finished.catch(() => undefined);
-    if (promptEntranceAnimationRef.current === animation) resetPromptEntrance();
-  }, [preparePromptEntrance, resetPromptEntrance]);
-  // Start the entrance from the fold's own completion callback. The promise is shared so a
-  // cleanup/transition race cannot start two entrances or leave the sender waiting on a
-  // second phase after the card has already settled.
-  const startSubmissionEntrance = useCallback(() => {
-    if (!submissionEntrancePromiseRef.current) {
-      submissionEntrancePromiseRef.current = playPromptEntrance();
-    }
-    return submissionEntrancePromiseRef.current;
-  }, [playPromptEntrance]);
   const waitForSubmissionFold = useCallback((): Promise<void> => {
-    if (!submissionFoldRef.current) return startSubmissionEntrance();
+    if (!submissionFoldRef.current) return Promise.resolve();
     if (!submissionFoldPromiseRef.current) {
       submissionFoldPromiseRef.current = new Promise<void>((resolve) => {
         submissionFoldResolveRef.current = resolve;
       });
     }
     return submissionFoldPromiseRef.current;
-  }, [startSubmissionEntrance]);
+  }, []);
   const finishSubmissionFold = useCallback(() => {
     const resolve = submissionFoldResolveRef.current;
     submissionFoldResolveRef.current = null;
     submissionFoldPromiseRef.current = null;
-    const entrance = startSubmissionEntrance();
-    if (resolve) void entrance.then(resolve, resolve);
-  }, [startSubmissionEntrance]);
+    if (resolve) resolve();
+  }, []);
   // The phone's keyboard lifts the composer by shrinking the app, and WebKit paints
   // the caret where the field stood before the travel: this puts it back.
   useComposerCaret(textareaRef);
@@ -1334,7 +1285,6 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
     // committed destination and make an ordinary shape change jump.
     const capturedStart = pendingShapeStartHeightRef.current;
     pendingShapeStartHeightRef.current = null;
-    const from = capturedStart ?? (cardHeightRef.current || card.getBoundingClientRect().height);
     const submissionFold = submissionFoldRef.current;
     const submissionFoldGeneration = submissionFoldGenerationRef.current;
     // During submission, disable descendant transitions before applying the final textarea
@@ -1357,15 +1307,72 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
     card.style.height = "auto";
     const to = card.offsetHeight;
     card.classList.remove("is-measuring");
+    if (submissionFold) {
+      // Submission folds on the Web Animations API: from the exact box captured at the
+      // click (before React committed the cleared, unfolded card) to the measured one-line
+      // height, in one continuous animation. The CSS height transition is not used for the
+      // submission: its `from` was the last settled height, so a tall expanded card painted
+      // the stacked shape the next frame — one hard ~400px jump, then the short animated
+      // rest. That jump was the visible flash of the send.
+      const from = submissionStartHeightRef.current
+        ?? capturedStart
+        ?? (cardHeightRef.current || card.getBoundingClientRect().height);
+      submissionStartHeightRef.current = null;
+      card.style.height = "";
+      cardHeightRef.current = to;
+      const settleSubmission = () => {
+        card.style.height = "";
+        card.style.overflow = "";
+        delete card.dataset.folding;
+        if (submissionFoldRef.current
+          && submissionFoldGenerationRef.current === submissionFoldGeneration) {
+          submissionFoldRef.current = false;
+          finishSubmissionFold();
+        }
+      };
+      if (prefersReducedMotion() || from === to) {
+        settleSubmission();
+        return;
+      }
+      // `data-folding` is the animation's duration: while the box is smaller than its
+      // content, the content is pinned to the card's BOTTOM edge, so the `+` and Send keep
+      // the card's own bottom inset at every frame and the card opens upward around the text.
+      card.style.overflow = "hidden";
+      card.dataset.folding = "true";
+      let animation: Animation;
+      try {
+        animation = card.animate(
+          [{ height: `${from}px` }, { height: `${to}px` }],
+          { duration: 240, easing: "cubic-bezier(0.32, 0.72, 0, 1)", fill: "both" },
+        );
+      } catch {
+        settleSubmission();
+        return;
+      }
+      submissionFoldAnimationRef.current = animation;
+      const finished = (anim: Animation) => {
+        if (submissionFoldAnimationRef.current === anim) submissionFoldAnimationRef.current = null;
+        anim.cancel();
+        settleSubmission();
+      };
+      void animation.finished.then(() => finished(animation)).catch(() => finished(animation));
+      // The dispatch that awaits the fold is never stranded: when this effect's deps move
+      // mid-fold, the cleanup lands the card on the frame it stands on and finishes the
+      // fold, so the send proceeds to the prompt's entrance on a settled box.
+      return () => {
+        if (submissionFoldAnimationRef.current !== animation) return;
+        submissionFoldAnimationRef.current = null;
+        animation.cancel();
+        cardHeightRef.current = card.getBoundingClientRect().height;
+        settleSubmission();
+      };
+    }
+    const from = capturedStart ?? (cardHeightRef.current || card.getBoundingClientRect().height);
     card.style.height = `${from}px`;
     void card.offsetHeight;
     if (prefersReducedMotion() || from === to) {
       card.style.height = "";
       cardHeightRef.current = to;
-      if (submissionFold && submissionFoldGenerationRef.current === submissionFoldGeneration) {
-        submissionFoldRef.current = false;
-        finishSubmissionFold();
-      }
       return;
     }
     let foldFallbackTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1381,14 +1388,6 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
       card.style.overflow = "";
       cardHeightRef.current = settledHeight;
       delete card.dataset.folding;
-      // A cancelled transition or a browser that omits transitionend must not strand the
-      // submission between the fold and entrance phases. The fallback is derived from the
-      // card's actual computed transition timing, not a fixed multi-second wait.
-      if (submissionFold && submissionFoldRef.current
-        && submissionFoldGenerationRef.current === submissionFoldGeneration) {
-        submissionFoldRef.current = false;
-        finishSubmissionFold();
-      }
     };
     // `data-folding` is the duration of the animation: while the box is smaller than its
     // content, the content is pinned to the card's BOTTOM edge, so the `+` and Send keep the
@@ -1678,7 +1677,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
           };
       const moved = rekeyStoredDraft(previousKey, nextKey, currentDraft) ?? { value: "", images: [] };
       const unchanged = moved.value === currentDraft.value
-        && (moved.files?.length ?? 0) === currentDraft.files.length
+        && (moved.files?.length ?? 0) === (currentDraft.files?.length ?? 0)
         && moved.images.length === currentDraft.images.length
         && moved.images.every((image, index) => (
           image.data === currentDraft.images[index]?.data
@@ -1857,6 +1856,10 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
     focus() {
       textareaRef.current?.focus();
     },
+    getComposerPromptElement() {
+      const ta = textareaRef.current;
+      return ta?.closest('.chat-composer-editor') ?? null;
+    },
     restoreScheduledPrompt(text: string, images?: ChatDraftImage[], at?: number | null) {
       handle.restoreSubmission(text, images, undefined, at);
       // The moment returns with the words: the box that holds the prompt is the box whose Send
@@ -1970,6 +1973,10 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
     // shape committed by the latest layout effect instead of the callback's captured render.
     const currentShape = cardShapeRef.current;
     if (currentShape.stacked) {
+      // Capture the box the reader is looking at — the live rect, not the last settled
+      // height: an expanded card's settled height is the stacked shape's, and using it as
+      // the fold's start painted the stacked card the frame after the click (the flash).
+      submissionStartHeightRef.current = composerRef.current?.getBoundingClientRect().height ?? null;
       captureShapeStartHeight();
       submissionFoldRef.current = true;
       submissionFoldGenerationRef.current += 1;
@@ -2022,7 +2029,11 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
     // attachments only — the armed moment belongs to the machine that armed it, and
     // a row on another device has no pill to show it on (lib/composer-copies.ts
     // `sendPush` is where that field is dropped).
-    pushDeviceCopy(draftKey, draft);
+    pushDeviceCopy(draftKey, {
+      value: draft.value,
+      images: draft.images,
+      files: draft.files ?? [],
+    });
   }, [attachedFiles, attachedImages, draftKey, value, sendLaterAt, draftAttachmentRestoreVersion]);
 
   // A reload brings the prompt back from localStorage. The attachments are bytes, so they come
@@ -2331,12 +2342,12 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
           flushDraftImmediately(draftKey);
         }
         onSubmissionPendingChange?.(true);
-        preparePromptEntrance();
         clearInput(true);
+        // The card folds in one animation directly into its empty one-line state; the send
+        // callback is invoked at the fold's end. The prompt itself enters the conversation as
+        // the row the send callback puts on screen, and the row's entrance animation is what
+        // gates the dispatch to the session (hooks/useAgentSession.ts, lib/prompt-entrance.ts).
         await waitForSubmissionFold();
-        // waitForSubmissionFold resolves only after the fold and its immediately-following
-        // entrance animation have both completed. The send callback remains at the true
-        // dispatch boundary, after the visual transition is finished.
         if (generation !== submissionGenerationRef.current || draftKeyRef.current !== draftKey) {
           pendingSubmissionDraftRef.current = null;
           pendingSubmissionInFlightRef.current = false;
@@ -2397,13 +2408,12 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
       if (!clearBeforeSubmit && unchanged()) clearInput();
       return true;
     } finally {
-      if (clearBeforeSubmit) resetPromptEntrance();
       if (generation === submissionGenerationRef.current) {
         submissionPendingRef.current = false;
       }
       if (clearBeforeSubmit) onSubmissionPendingChange?.(false);
     }
-  }, [draftKey, clearInput, sessionMentionTargetsRef, preparePromptEntrance, waitForSubmissionFold, resetPromptEntrance, onSubmissionPendingChange]);
+  }, [draftKey, clearInput, sessionMentionTargetsRef, waitForSubmissionFold, onSubmissionPendingChange]);
 
   // An empty dock card's Send is a `Continue` prompt: with nothing in the box the arrow picks
   // the conversation's last reply back up, so the reader never hunts for a filler message to type.

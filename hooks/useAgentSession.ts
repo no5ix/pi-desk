@@ -3832,6 +3832,39 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   }, [addNotice, appendClaimedUserMessage, assignEntryIdAtIndex, beginRunTiming, cancelEventStreamGrace, endRunTiming, handleExtensionUiRequest, handleForkAgentEvent, loadSession, notifyPromptStage, onAgentEnd, reconcileAgentState, reportCompactFailure, scheduleEventStreamClose, scrollToBottom, setCompactNotice, settleUiStage, syncLiveModel, t, queueLiveEntryId, replaceTrailingEntryId, setMessages]);
   handleAgentEventRef.current = handleAgentEvent;
 
+  // The prompt's entrance into the conversation: the row is inserted at the fold's end,
+  // and this gate is what holds the prompt RPC until the row has visibly travelled from
+  // the composer into the transcript (components/ChatWindow.tsx plays the animation on the
+  // row element and answers the gate when it finishes, is reduced-motion, or has no row to
+  // animate). The gate resolves — it never rejects: the send's own stop race decides what a
+  // cancelled entrance means, so a stopped prompt never strands the gate, and an answered
+  // gate is exactly one animation completion.
+  const [promptEntranceTarget, setPromptEntranceTarget] = useState<{ key: string; generation: number } | null>(null);
+  const promptEntranceGateRef = useRef<{ generation: number; resolve: () => void } | null>(null);
+  const promptEntranceGenerationRef = useRef(0);
+  const armPromptEntrance = useCallback((rowKey: string): Promise<void> => {
+    const generation = (promptEntranceGenerationRef.current += 1);
+    let resolveGate!: () => void;
+    const gate = new Promise<void>((resolve) => { resolveGate = resolve; });
+    promptEntranceGateRef.current = { generation, resolve: resolveGate };
+    setPromptEntranceTarget({ key: rowKey, generation });
+    return gate;
+  }, []);
+  const completePromptEntrance = useCallback((generation: number) => {
+    const gate = promptEntranceGateRef.current;
+    if (gate && gate.generation === generation) {
+      promptEntranceGateRef.current = null;
+      setPromptEntranceTarget(null);
+      gate.resolve();
+    }
+  }, []);
+  const clearPromptEntrance = useCallback(() => {
+    const gate = promptEntranceGateRef.current;
+    promptEntranceGateRef.current = null;
+    setPromptEntranceTarget(null);
+    if (gate) gate.resolve();
+  }, []);
+
   const handleSend = useCallback(async (
     message: string,
     images?: AttachedImage[],
@@ -3903,12 +3936,13 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         : message,
       timestamp: Date.now(),
     };
-    const beginOptimisticPrompt = () => {
-      // Do not show "Waiting for model" while the session is still being created or the
-      // event stream is connecting. The prompt row and run state begin at the actual
-      // dispatch boundary, after the composer has completed both animations.
-      beginRunTiming();
-      rpcPromptPendingRef.current = true;
+    const insertOptimisticPromptRow = () => {
+      // The row lands in the conversation at the fold's end — before the session is created
+      // and before the event stream connects. It is the real pending submission (the exact
+      // prompt, the exact target conversation) and the element the entrance animation moves;
+      // the new-session welcome yields to this row, not to a placeholder, and the transition
+      // never waits on the runtime's session birth. The run's timing, phase and RPC stay at
+      // the dispatch boundary: they begin once the entrance animation has finished.
       optimisticPendingMessageRef.current = userMsg;
       optimisticUserMessageKeyRef.current = userMessageKey(userMsg);
       promptRunIdRef.current = promptRunId;
@@ -3920,10 +3954,17 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         // names the entry the delivered message became.
         queueLiveEntryId("");
         setAgentRunning(true);
-        setAgentPhase(isSlashCommandPrompt ? { kind: "running_command" } : { kind: "waiting_model" });
         dispatch({ type: "start" });
         setPromptAnchorActive(true);
       });
+    };
+    const beginDispatchRun = () => {
+      // A run becomes a run — timing, "Waiting for model", the RPC-pending marker — only as
+      // the prompt RPC starts, after the entrance animation completed. No phase is shown
+      // while the session is created or the event stream is connecting.
+      beginRunTiming();
+      rpcPromptPendingRef.current = true;
+      setAgentPhase(isSlashCommandPrompt ? { kind: "running_command" } : { kind: "waiting_model" });
     };
 
     const piImages = images?.map((img) => ({ type: "image" as const, data: img.data, mimeType: img.mimeType }));
@@ -3934,8 +3975,18 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     try {
       if (isNew && newSessionCwd) {
         const selectedModel = newSessionModel;
-        const existingSid = sessionIdRef.current ?? await awaitPromptPreparation(Promise.resolve(ensuringNewSessionRef.current));
-        const sid = existingSid ?? await awaitPromptPreparation(ensureNewSession());
+        const existingSid = sessionIdRef.current;
+        // The row and its entrance come first. Session creation runs in parallel with the
+        // animation — creation reserves the conversation; it is transport setup, not the
+        // dispatch. The prompt RPC below is the dispatch, and it starts only after the
+        // entrance animation has answered the gate.
+        insertOptimisticPromptRow();
+        optimisticStarted = true;
+        const entranceDone = source === "edit" ? Promise.resolve() : armPromptEntrance(userMessageKey(userMsg));
+        const [sid] = await Promise.all([
+          awaitPromptPreparation(existingSid ? Promise.resolve(existingSid) : ensureNewSession()),
+          awaitPromptPreparation(entranceDone),
+        ]);
 
         if (!sid) throw new Error("Unable to create a session for the prompt");
         sentSessionId = sid;
@@ -3951,8 +4002,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         await awaitPromptPreparation(ensureEventsConnected(sid));
         if (promptPreparationAbortRef.current === promptPreparationAbort) promptPreparationAbortRef.current = null;
         promptPreparationAbort.signal.removeEventListener("abort", onPromptPreparationAbort);
-        beginOptimisticPrompt();
-        optimisticStarted = true;
+        beginDispatchRun();
         promptRequestStarted = true;
         await sendAgentCommand(sid, {
           type: "prompt",
@@ -3962,11 +4012,16 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         });
       } else if (session) {
         sentSessionId = session.id;
-        await awaitPromptPreparation(ensureEventsConnected(session.id));
+        insertOptimisticPromptRow();
+        optimisticStarted = true;
+        const entranceDone = source === "edit" ? Promise.resolve() : armPromptEntrance(userMessageKey(userMsg));
+        // The event stream connects while the entrance plays; the prompt RPC waits for both.
+        const eventsReady = ensureEventsConnected(session.id);
+        await awaitPromptPreparation(entranceDone);
+        await awaitPromptPreparation(eventsReady);
         if (promptPreparationAbortRef.current === promptPreparationAbort) promptPreparationAbortRef.current = null;
         promptPreparationAbort.signal.removeEventListener("abort", onPromptPreparationAbort);
-        beginOptimisticPrompt();
-        optimisticStarted = true;
+        beginDispatchRun();
         promptRequestStarted = true;
         await sendAgentCommand(session.id, {
           type: "prompt",
@@ -3982,6 +4037,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       }
       return true;
     } catch (e) {
+      // A rejected preparation (stop, refusal, failure) ends the entrance at once: the row's
+      // animation stops, the gate answers, and the catch below takes the prompt back.
+      clearPromptEntrance();
       // The event connection is shared by the selected conversation. Opening a
       // different session can intentionally replace this send's pending SSE
       // handshake; that old operation must not surface its replacement as a
@@ -5540,6 +5598,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     // Actions
     branchSummaryPending, handleAbortBranchSummary, routedModel,
     handleSend, handleSendLater, handleAbort, handleAbortRetry, startSideChat, handleFork, handleBranchInNewChat, handleNavigate, handleModelChange,
+    promptEntranceTarget, completePromptEntrance, clearPromptEntrance,
     handleCompact, handleSteer, handleFollowUp, handlePromptWithStreamingBehavior, handleAbortCompaction, handleQueuedMessageAction,
     handleRecallQueue,
     handleBuiltinSlashCommand,

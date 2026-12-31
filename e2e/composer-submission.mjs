@@ -1,0 +1,314 @@
+import { createServer } from "node:http";
+import { mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { chromium } from "playwright";
+
+/**
+ * Composer submission transition — browser evidence harness.
+ *
+ * Submits a multiline prompt from an EXPANDED composer on the new-session page (and, with
+ * SCENARIO=existing, in an existing session), records every animation frame of the transition
+ * (composer box, welcome, prompt row, live WAAPI animations, scroll position), the network
+ * order, and a CDP screencast, then prints a milestone timeline.
+ *
+ * Env:
+ *   SCENARIO=new|existing|reload-fold|reload-entrance   (default new)
+ *   NEW_SESSION_DELAY_MS   delay injected on POST /api/agent/new (default 0)
+ *   MODEL_THINK_MS         mock model first-token delay (default 250)
+ *   PROMPT_MARK            the marker text inside the prompt (default E2E-SUBMIT-42)
+ *   FRAMES_DIR             where to write screencast frames (default test-results/e2e-submission-frames)
+ *   REPORT_JSON            report file (default test-results/e2e-submission-report.json)
+ */
+
+const BASE_URL = process.env.E2E_BASE_URL ?? "http://127.0.0.1:30141";
+const SCENARIO = process.env.SCENARIO ?? "new";
+const NEW_SESSION_DELAY_MS = Number(process.env.NEW_SESSION_DELAY_MS ?? "0");
+const MODEL_THINK_MS = Number(process.env.MODEL_THINK_MS ?? "250");
+const PROMPT_MARK = process.env.PROMPT_MARK ?? "E2E-SUBMIT-42";
+const AGENT_DIR = process.env.PI_CODING_AGENT_DIR;
+const FRAMES_DIR = process.env.FRAMES_DIR ?? join("test-results", "e2e-submission-frames");
+const REPORT_JSON = process.env.REPORT_JSON ?? join("test-results", "e2e-submission-report.json");
+
+const PROMPT = `Alpha line ${PROMPT_MARK}
+Bravo second line
+Charlie third line with a longer body so the composer expands
+Delta fourth line
+Echo fifth line`;
+
+const server = createServer((req, res) => {
+  let body = "";
+  req.on("data", (c) => { body += c; });
+  req.on("end", () => {
+    if (req.url === "/v1/models") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({
+        object: "list",
+        data: [{ id: "gpt-4o-mini", object: "model", owned_by: "e2e" }],
+      }));
+      return;
+    }
+    if (req.url === "/v1/chat/completions") {
+      const prompt = (() => { try { return JSON.parse(body).messages.at(-1).content; } catch { return "echo"; } })();
+      res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
+      const send = (d) => res.write(`data: ${JSON.stringify(d)}\n\n`);
+      send({ id: "1", object: "chat.completion.chunk", choices: [{ index: 0, delta: { role: "assistant" } }] });
+      const words = `model reply for ${String(prompt).slice(0, 40)}`.split(" ");
+      setTimeout(() => {
+        words.forEach((word, i) => send({ id: "1", object: "chat.completion.chunk", choices: [{ index: 0, delta: { content: `${i ? " " : ""}${word}` } }] }));
+        send({ id: "1", object: "chat.completion.chunk", choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } });
+        res.end();
+      }, MODEL_THINK_MS);
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+});
+await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+const mockPort = server.address().port;
+
+// Register the mock as a provider in the isolated agent dir's models.json, so the composer's
+// model picker offers E2E/gpt-4o-mini and the runtime answers from the local echo server.
+if (AGENT_DIR) {
+  mkdirSync(AGENT_DIR, { recursive: true });
+  writeFileSync(join(AGENT_DIR, "models.json"), JSON.stringify({
+    providers: {
+      E2E: {
+        api: "openai-completions",
+        baseUrl: `http://127.0.0.1:${mockPort}/v1`,
+        apiKey: "{env:E2E_OPENAI_KEY}",
+        models: [{ id: "gpt-4o-mini", name: "E2E Echo", contextWindow: 4096, maxTokens: 512 }],
+      },
+    },
+  }));
+  writeFileSync(join(AGENT_DIR, "settings.json"), JSON.stringify({
+    defaultProvider: "E2E",
+    defaultModel: "gpt-4o-mini",
+  }));
+}
+
+// A small, quiet existing session so SCENARIO=existing opens instantly.
+const FIXTURE_ID = "e2e-composer-submission-session";
+const FIXTURE_CWD = join(AGENT_DIR ?? tmpdir(), "submission-project");
+if (AGENT_DIR) {
+  const encoded = FIXTURE_CWD.replace(/[^A-Za-z0-9]/g, "-");
+  const dir = join(AGENT_DIR, "sessions", encoded);
+  mkdirSync(dir, { recursive: true });
+  mkdirSync(FIXTURE_CWD, { recursive: true });
+  const at = (offset) => new Date(Date.now() - offset).toISOString();
+  writeFileSync(join(dir, `${at(60000).replace(/[:.]/g, "-")}_${FIXTURE_ID}.jsonl`), [
+    { type: "session", version: 3, id: FIXTURE_ID, timestamp: at(60000), cwd: FIXTURE_CWD },
+    { type: "model_change", id: "m1", parentId: null, provider: "openai", modelId: "gpt-4o-mini", timestamp: at(59000) },
+    { type: "message", id: "u1", parentId: "m1", message: { role: "user", content: "E2E quiet fixture prompt", timestamp: at(58000) } },
+    { type: "message", id: "a1", parentId: "u1", message: { role: "assistant", content: [{ type: "text", text: "E2E quiet fixture reply" }], timestamp: at(57000), usage: { prompt: 1, completion: 1 } } },
+  ].map((e) => JSON.stringify(e)).join("\n") + "\n");
+}
+
+rmSync(FRAMES_DIR, { recursive: true, force: true });
+mkdirSync(FRAMES_DIR, { recursive: true });
+
+const browser = await chromium.launch({ headless: true });
+const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+
+// Simulate a slow runtime session creation (the real birth takes seconds on a local-model
+// machine: extensions binding + MCP warm-up) by delaying the reserve POST.
+const netEvents = [];
+let clickAt = 0;
+if (NEW_SESSION_DELAY_MS > 0) {
+  await context.route("**/api/agent/new", async (route) => {
+    const req = route.request();
+    if (req.method() !== "POST") { await route.continue(); return; }
+    netEvents.push({ t: Date.now() - clickAt, ev: "new:intercepted" });
+    await new Promise((r) => setTimeout(r, NEW_SESSION_DELAY_MS));
+    netEvents.push({ t: Date.now() - clickAt, ev: "new:continued" });
+    await route.continue();
+  });
+}
+
+const page = await context.newPage();
+const consoleLines = [];
+page.on("console", (msg) => { if (["error", "warning"].includes(msg.type())) consoleLines.push(`${msg.type()}: ${msg.text().slice(0, 300)}`); });
+page.on("pageerror", (err) => consoleLines.push(`pageerror: ${String(err).slice(0, 300)}`));
+page.on("request", (req) => {
+  const url = req.url();
+  if (!url.includes("/api/")) return;
+  const path = url.replace(BASE_URL, "").split("?")[0];
+  if (/(agent\/new|agent\/[^/]+$|events|api\/sessions$)/.test(path) && ["POST", "GET"].includes(req.method())) {
+    netEvents.push({ t: clickAt ? Date.now() - clickAt : -1, ev: `${req.method()} ${path}` });
+  }
+});
+
+await page.goto(`${BASE_URL}${SCENARIO === "existing" ? `/?session=${FIXTURE_ID}` : ""}`, { waitUntil: "domcontentloaded" });
+// The update reminder is unrelated to the measured transition and overlays the dock.
+await page.addStyleTag({ content: ".native-update-reminder{display:none !important}" });
+
+async function selectMockModel() {
+  const modelButton = page.locator("button").filter({ has: page.locator('span[aria-hidden="true"]') }).and(page.locator("text", "Model")).first();
+  await modelButton.waitFor({ state: "visible", timeout: 20_000 });
+  await modelButton.click();
+  const row = page.locator("div,button").filter({ has: page.locator('span[title="E2E/gpt-4o-mini"]') }).filter({ hasNot: page.locator("div,button") }).last();
+  await row.waitFor({ state: "visible", timeout: 15_000 });
+  await row.click();
+}
+
+async function composerOpen() {
+  await page.locator(".chat-composer").waitFor({ state: "visible", timeout: 15_000 });
+  await page.locator(".chat-input-textarea").waitFor({ state: "visible", timeout: 15_000 });
+}
+
+// The isolated settings.json names the echo provider as the default, so the composer
+// starts ready; no picker interaction is part of the measured transition.
+await composerOpen();
+await page.fill(".chat-input-textarea", PROMPT);
+await page.locator(".chat-composer-expand").click();
+await page.waitForTimeout(350);
+
+const cdp = await context.newCDPSession(page);
+const frames = [];
+let frameSeq = 0;
+cdp.on("Page.screencastframe", (frame) => {
+  const t = Date.now() - clickAt;
+  frames.push({ seq: frameSeq, t });
+  const file = join(FRAMES_DIR, `frame-${String(frameSeq).padStart(4, "0")}-t${String(t).padStart(6, "0")}.jpg`);
+  writeFileSync(file, Buffer.from(frame.data, "base64"));
+  frameSeq += 1;
+});
+
+await cdp.send("Page.startScreencast", { format: "jpeg", quality: 55, maxWidth: 1100, everyNthFrame: 1 }).catch(() => {});
+
+await page.evaluate(({ mark }) => {
+  window.__samples = [];
+  window.__click = 0;
+  const origAnimate = Element.prototype.animate;
+  window.__animLog = [];
+  Element.prototype.animate = function (keyframes, options) {
+    const cls = typeof this.className === "string" ? this.className : String(this.className ?? "");
+    window.__animLog.push({
+      t: Math.round(performance.now() - (window.__click || 0)),
+      cls: cls.slice(0, 44),
+      kf: JSON.stringify(keyframes).slice(0, 220),
+      opts: JSON.stringify(options ?? null).slice(0, 120),
+    });
+    return origAnimate.call(this, keyframes, options);
+  };
+  const sample = () => {
+    const now = performance.now();
+    const card = document.querySelector(".chat-composer");
+    const ta = document.querySelector(".chat-input-textarea");
+    const welcome = document.querySelector(".new-session-welcome");
+    const scroll = document.querySelector(".chat-scroll-container");
+    const rows = [...document.querySelectorAll(".message-user")].filter((el) => el.textContent.includes(mark));
+    const row = rows[0] ?? null;
+    const rec = {
+      t: Math.round(now - (window.__click || now)),
+      cardH: card ? Math.round(card.getBoundingClientRect().height) : null,
+      fold: card?.dataset.folding ?? "0",
+      taLen: ta ? ta.value.length : null,
+      taOp: ta ? Number(getComputedStyle(ta).opacity).toFixed(2) : null,
+      taTr: ta ? (getComputedStyle(ta).transform ?? "none") : null,
+      wel: welcome ? 1 : 0,
+      row: row ? 1 : 0,
+      rowTr: row ? getComputedStyle(row).transform : null,
+      rowOp: row ? Number(getComputedStyle(row).opacity).toFixed(2) : null,
+      anims: document.getAnimations().map((a) => `${(a.animationName ?? a.constructor?.name ?? "?").slice(0, 18)}:${a.playState}`).slice(0, 6).join(","),
+      scrollH: scroll ? Math.round(scroll.scrollHeight) : null,
+      scrollTop: scroll ? Math.round(scroll.scrollTop) : null,
+    };
+    window.__samples.push(rec);
+    window.__raf = requestAnimationFrame(sample);
+  };
+  window.__raf = requestAnimationFrame(sample);
+}, { mark: PROMPT_MARK });
+
+// The composer's expanded card must be the visual origin; capture its box at click.
+const originBox = await page.locator(".chat-composer").boundingBox();
+
+clickAt = Date.now();
+await page.evaluate(() => { window.__click = performance.now(); });
+await page.locator(".composer-send-button").click();
+
+// Paint-truth burst: the CDP screencast emits nothing in headless, so capture real
+// composited frames right after the click. This is what distinguishes a true flash
+// (a tall intermediate card PAINTED) from mid-microtask rect reads in the sampler.
+for (let shot = 0; shot < 24; shot += 1) {
+  const t = Math.round(Date.now() - clickAt);
+  await page.screenshot({ path: join(FRAMES_DIR, `shot-${String(shot).padStart(2, "0")}-t${String(t).padStart(5, "0")}.png`), type: "png", fullPage: false }).catch(() => {});
+}
+
+// Watch for the model echo (the run completed) — then let the sampler run 1.2s more.
+const deadline = Date.now() + 45_000;
+let assistantDone = false;
+while (Date.now() < deadline) {
+  assistantDone = await page.locator("text=model reply for").first().isVisible().catch(() => false);
+  if (assistantDone) break;
+  await page.waitForTimeout(200);
+}
+await page.waitForTimeout(1200);
+
+const samples = await page.evaluate(() => {
+  cancelAnimationFrame(window.__raf);
+  const out = window.__samples;
+  window.__samples = [];
+  return out;
+});
+await cdp.send("Page.stopScreencast").catch(() => {});
+
+// ---- milestone summary ----
+const milestone = (pred) => {
+  const s = samples.find(pred);
+  return s ? s.t : null;
+};
+const first = (key, value) => milestone((s) => s[key] === value);
+const lastOf = (key, value) => {
+  const idx = samples.map((s, i) => (s[key] === value ? i : -1)).filter((i) => i >= 0).pop();
+  return idx === undefined ? null : samples[idx].t;
+};
+const jumps = [];
+for (let i = 1; i < samples.length; i += 1) {
+  const prev = samples[i - 1];
+  const cur = samples[i];
+  const dCard = (cur.cardH ?? 0) - (prev.cardH ?? 0);
+  const dScrollTop = (cur.scrollTop ?? 0) - (prev.scrollTop ?? 0);
+  const dScrollH = (cur.scrollH ?? 0) - (prev.scrollH ?? 0);
+  if (Math.abs(dCard) > 30) jumps.push({ t: cur.t, what: `cardH ${prev.cardH}->${cur.cardH}`, wel: cur.wel, row: cur.row });
+  if (cur.wel !== prev.wel) jumps.push({ t: cur.t, what: `welcome ${prev.wel}->${cur.wel}`, card: cur.cardH, row: cur.row });
+  if (cur.row !== prev.row) jumps.push({ t: cur.t, what: `row ${prev.row}->${cur.row}`, card: cur.cardH, wel: cur.wel });
+  if (Math.abs(dScrollTop) > 40) jumps.push({ t: cur.t, what: `scrollTop ${prev.scrollTop}->${cur.scrollTop}`, wel: cur.wel, row: cur.row, dH: dScrollH });
+}
+const doublePrompt = samples.filter((s) => (s.taLen ?? 0) > 0 && s.row === 1).map((s) => s.t);
+const rowAnimFrames = samples.filter((s) => s.row === 1 && s.rowTr && s.rowTr !== "none");
+
+const finalAnimLog = await page.evaluate(() => window.__animLog ?? []);
+
+const summary = {
+  scenario: SCENARIO,
+  newSessionDelayMs: NEW_SESSION_DELAY_MS,
+  originBox,
+  milestones: {
+    t_fold_start: first("fold", "true"),
+    t_fold_end: lastOf("fold", "true"),
+    t_text_cleared: first("taLen", 0),
+    t_welcome_gone: first("wel", 0),
+    t_row_present: first("row", 1),
+    t_row_anim_start: rowAnimFrames.length ? rowAnimFrames[0].t : null,
+    t_row_anim_end: rowAnimFrames.length ? rowAnimFrames[rowAnimFrames.length - 1].t : null,
+    t_assistant: assistantDone ? Date.now() - clickAt : null,
+  },
+  network: netEvents,
+  animLog: (finalAnimLog ?? []).slice(0, 40),
+  doublePromptFrames: doublePrompt,
+  jumps,
+  samplesCount: samples.length,
+  samples,
+  consoleLines: consoleLines.slice(-40),
+  frames: frames.length,
+};
+mkdirSync("test-results", { recursive: true });
+writeFileSync(REPORT_JSON, JSON.stringify(summary, null, 2));
+
+const brief = { ...summary, samples: undefined };
+console.log(JSON.stringify(brief, null, 2));
+
+await browser.close();
+server.close();

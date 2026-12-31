@@ -482,6 +482,13 @@ interface Props {
   onOpenFileDiff?: (filePath: string, sessionId?: string) => void;
   onOpenSession?: (sessionId: string) => void;
   entryId?: string;
+  /**
+   * The user row's stable DOM key: the same prompt fingerprint the send computed
+   * (lib/prompt-recovery). The prompt's entrance animation finds the row the send inserted
+   * by this key (components/ChatWindow.tsx), and the delivered copy that replaces the row
+   * in place carries the same one.
+   */
+  dataKey?: string;
   searchBlock?: AssistantContentBlock;
   /**
    * The footer's "Branch in new chat" on a finished reply: pi's `fork_branch` at
@@ -620,7 +627,7 @@ function haveSameRunningToolCalls(prev?: ReadonlySet<string>, next?: ReadonlySet
   return true;
 }
 
-export const MessageView = memo(function MessageView({ message, isStreaming, runningToolCallIds, runActive, isLastRow, toolResults, cwd, onOpenFile, onOpenFileDiff, onOpenSession, entryId, searchBlock, onBranchInNewChat, forking, onEditContent, editDuringRun, onCancelEdit, isEditing, onEditSlot, showTimestamp, prevTimestamp, sessionId, writtenFiles, onCompact, isCompacting, compactError, onOpenModelSettings, turnDurationMs, expandLatestThinking, onContentToggle }: Props) {
+export const MessageView = memo(function MessageView({ message, isStreaming, runningToolCallIds, runActive, isLastRow, toolResults, cwd, onOpenFile, onOpenFileDiff, onOpenSession, entryId, dataKey, searchBlock, onBranchInNewChat, forking, onEditContent, editDuringRun, onCancelEdit, isEditing, onEditSlot, showTimestamp, prevTimestamp, sessionId, writtenFiles, onCompact, isCompacting, compactError, onOpenModelSettings, turnDurationMs, expandLatestThinking, onContentToggle }: Props) {
   // The row's own entry id rides with the control, so the viewport knows which row is
   // about to grow. The prop from ChatWindow stays a stable reference, which the memo
   // comparator below relies on.
@@ -629,7 +636,7 @@ export const MessageView = memo(function MessageView({ message, isStreaming, run
     [onContentToggle, entryId],
   );
   if (message.role === "user") {
-    return <UserMessageView message={message as UserMessage} cwd={cwd} onOpenFile={onOpenFile} entryId={entryId} onEditContent={onEditContent} editDuringRun={editDuringRun} onCancelEdit={onCancelEdit} isEditing={isEditing} onEditSlot={onEditSlot} onContentToggle={notifyContentToggle} />;
+    return <UserMessageView message={message as UserMessage} cwd={cwd} onOpenFile={onOpenFile} entryId={entryId} dataKey={dataKey} onEditContent={onEditContent} editDuringRun={editDuringRun} onCancelEdit={onCancelEdit} isEditing={isEditing} onEditSlot={onEditSlot} onContentToggle={notifyContentToggle} />;
   }
   if (message.role === "assistant") {
     return <AssistantMessageView message={message as AssistantMessage} isStreaming={isStreaming} runningToolCallIds={runningToolCallIds} runActive={runActive} isLastRow={isLastRow} toolResults={toolResults} cwd={cwd} onOpenFile={onOpenFile} onOpenFileDiff={onOpenFileDiff} onOpenSession={onOpenSession} showTimestamp={showTimestamp} prevTimestamp={prevTimestamp} sessionId={sessionId} entryId={entryId} searchBlock={searchBlock} onBranchInNewChat={onBranchInNewChat} forking={forking} writtenFiles={writtenFiles} onCompact={onCompact} isCompacting={isCompacting} compactError={compactError} onOpenModelSettings={onOpenModelSettings} turnDurationMs={turnDurationMs} expandLatestThinking={expandLatestThinking} />;
@@ -703,10 +710,11 @@ export const MessageView = memo(function MessageView({ message, isStreaming, run
     && prev.onContentToggle === next.onContentToggle;
 });
 
-function UserMessageView({ message, cwd, onOpenFile, entryId, onEditContent, editDuringRun, onCancelEdit, isEditing, onEditSlot, onContentToggle }: {
+function UserMessageView({ message, cwd, onOpenFile, entryId, dataKey, onEditContent, editDuringRun, onCancelEdit, isEditing, onEditSlot, onContentToggle }: {
   message: UserMessage;
   cwd?: string;
   onOpenFile?: (filePath: string, page?: number) => void;
+  dataKey?: string;
   entryId?: string;
   onEditContent?: (message: UserMessage, entryId: string) => void;
   /** This row offers its rewrite during a run, so the tip says when the rewrite lands. */
@@ -819,6 +827,7 @@ function UserMessageView({ message, cwd, onOpenFile, entryId, onEditContent, edi
   return (
     <div
       className={`message-user${editingRow ? " is-editing" : ""}`}
+      data-message-key={dataKey}
       style={{ marginBottom: 16, display: "flex", flexDirection: "column", alignItems: "flex-end" }}
     >
       {editingRow && (

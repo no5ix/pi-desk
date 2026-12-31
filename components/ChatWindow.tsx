@@ -6,6 +6,9 @@ import type { UnavailableWorkspaceNotice } from "@/lib/workspace-availability";
 import type { AgentMessage, AssistantContentBlock, AssistantMessage, BashExecutionMessage, BlockingExtensionUiRequest, ExtensionStatusItem, ExtensionUiRequest, LeafChangeOptions, SessionInfo, SessionTreeNode, SessionWorkspaceKind, ToolResultMessage } from "@/lib/types";
 import { normalizeCustomPanelLines } from "@/lib/ansi";
 import { fillContentGaps } from "@/lib/assistant-content";
+import { playPromptEntrance } from "@/lib/prompt-entrance";
+import { prefersReducedMotion } from "@/lib/composer-textarea-height";
+import { userMessageKey } from "@/lib/prompt-recovery";
 import { asBracketedPaste, toTerminalKeyData } from "@/lib/terminal-input";
 import { isHiddenRelation, SIDE_BOUNDARY_MESSAGE_TYPE } from "@/lib/session-family";
 import { EXTENSION_DIALOG_BASE_WIDTH, fitExtensionDialogWidth } from "@/lib/extension-dialog-fit";
@@ -521,6 +524,7 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
     lastUserMsgRef, promptAnchorActive,
     branchSummaryPending, handleAbortBranchSummary, routedModel,
     handleSend, handleSendLater, handleAbort, handleAbortRetry, startSideChat, handleBranchInNewChat, handleEditContent, cancelEdit, handleModelChange,
+    promptEntranceTarget, completePromptEntrance,
     handleCompact, handleSteer, handleFollowUp, handlePromptWithStreamingBehavior, handleAbortCompaction, handleQueuedMessageAction,
     retryLoad,
     dismissModelScopeWarnings,
@@ -1888,8 +1892,43 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
   // Keep the welcome layout latched while a new-session prompt is being prepared and
   // dispatched. Session creation can mark the runtime busy or loading before the optimistic
   // user row lands; neither state should replace the composer with an empty transcript page.
-  const isEmptyNew = (newSessionSubmissionPending || (isNew && !sessionBusy && !loading && !error))
+  // The row — not the session's birth — ends the welcome page: hooks/useAgentSession.ts
+  // inserts it at the composer fold's end, while the session is still being reserved. The
+  // armed entrance keeps the transcript mounted across the frame where the row lands.
+  const isEmptyNew = (newSessionSubmissionPending || promptEntranceTarget !== null
+    || (isNew && !sessionBusy && !loading && !error))
     && messages.length === 0 && !isStreaming;
+
+  // The prompt's entrance: the sent prompt travels from the composer into the conversation
+  // as ONE element — the real user row the send inserted — not a clone and not an extra
+  // overlay. The row is measured at its settled transcript position and animated from the
+  // composer's prompt box (a FLIP move over the row's real position, so the transcript
+  // layout never shifts). When the animation finishes, the gate in useAgentSession opens
+  // and the prompt RPC dispatches. Reduced motion, a missing row, and a cancelled
+  // submission answer the gate immediately — the send is never stranded by its animation.
+  useEffect(() => {
+    const target = promptEntranceTarget;
+    if (!target) return;
+    if (prefersReducedMotion()) {
+      completePromptEntrance(target.generation);
+      return;
+    }
+    let row: HTMLElement | null = null;
+    for (const el of scrollContainerRef.current?.querySelectorAll<HTMLElement>("[data-message-key]") ?? []) {
+      if (el.dataset.messageKey === target.key) { row = el; break; }
+    }
+    if (!row) {
+      completePromptEntrance(target.generation);
+      return;
+    }
+    const composerPrompt = chatInputRef?.current?.getComposerPromptElement() ?? null;
+    const rowRect = row.getBoundingClientRect();
+    const composerRect = composerPrompt?.getBoundingClientRect() ?? rowRect;
+    const rect = (r: DOMRect) => ({ top: r.top, left: r.left, width: r.width, height: r.height });
+    const handle = playPromptEntrance(row, rect(rowRect), rect(composerRect));
+    void handle.done.then(() => completePromptEntrance(target.generation));
+    return () => handle.cancel();
+  }, [promptEntranceTarget, completePromptEntrance, chatInputRef, scrollContainerRef]);
   // The conversation's scrollport is an overlay scrollbar like the file list's: no bar at
   // rest, the thumb only while the box moves, and it fades on the same beat — one hook
   // (`hooks/useOverlayScrollbar.ts`) and one paint rule for the file tree, the sidebar's
@@ -2855,6 +2894,7 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
                     onOpenFileDiff={onOpenFileDiff}
                     onOpenSession={onOpenSession}
                     entryId={entryIds[idx]}
+                    dataKey={msg.role === "user" ? userMessageKey(msg) : undefined}
                     // A tool call with no result is not a finished one: this is what says so.
                     // The row used to conclude "cancelled" from `!isStreaming && !result`, so a
                     // command the runtime is still running painted a finished card over a live
