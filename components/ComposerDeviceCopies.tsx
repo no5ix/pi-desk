@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useRef, useState } from "react";
 import { useI18n } from "@/hooks/useI18n";
 import type { ComposerBrowser, ComposerDeviceCopy, ComposerDeviceKind } from "@/lib/composer-copy-store";
 import { browserDisplayName, deviceCopyNames } from "@/lib/device-identity";
@@ -20,6 +21,14 @@ import { browserDisplayName, deviceCopyNames } from "@/lib/device-identity";
 // device edits or deletes another's. The row is one action: it prepends the copy,
 // attachments included, into this composer, and the row stays, so the same copy
 // can be picked up again.
+//
+// The box opens and closes on the composer's fold (it is wrapped in
+// components/ComposerPrepareRow.tsx by ChatInput): a copy arriving on a device,
+// arriving on one more device, and the last copy leaving must fold the band's
+// height, never shove the transcript by it in one frame. For the closing half the
+// last copies keep painting, so the fold carries rows and not an empty box, and a
+// row joining an open box fades in on the outbox row's own curve, as a queued
+// prompt joining the tray does.
 
 /**
  * Strokes on a 24 grid, one `<path>` per stroke, in the app's outline style
@@ -100,43 +109,87 @@ export function BrowserCopyGlyph({ browser, size = GLYPH_SIZE }: { browser?: Com
   return <CopyGlyph strokes={strokes} size={size} />;
 }
 
-export function ComposerDeviceCopies({ copies, onUse }: {
+export function ComposerDeviceCopies({ copies: incoming, onUse }: {
   copies: ComposerDeviceCopy[];
   onUse: (copy: ComposerDeviceCopy) => void;
 }) {
   const { t } = useI18n();
-  if (!copies.length) return null;
+  // The prepare row keeps this component mounted for the closing fold's length after the
+  // last copy left. The last copies keep painting for that stretch, so the box closes
+  // carrying its rows — a row that vanished on the close's first frame is the pop the
+  // fold exists to prevent.
+  const lastCopiesRef = useRef<ComposerDeviceCopy[]>(incoming);
+  if (incoming.length > 0) lastCopiesRef.current = incoming;
+  const copies = incoming.length > 0 ? incoming : lastCopiesRef.current;
+  // Rows that arrive with the box opening need no entrance of their own: the box's
+  // fold is their appearance. A row joining an open box fades in on the outbox row's
+  // own curve, so the rows are asked to join only once this box has been open.
+  const [boxHasOpened, setBoxHasOpened] = useState(false);
+  useEffect(() => {
+    if (copies.length > 0 && !boxHasOpened) setBoxHasOpened(true);
+  }, [copies, boxHasOpened]);
+  if (copies.length === 0) return null;
   const names = deviceCopyNames(copies);
   return (
     <div className="composer-outbox composer-device-copies" role="list" aria-label={t("chat.deviceCopies")}>
       {copies.map((copy, index) => {
+        // A copy keeps a name for its tooltip and accessible name: two Macs become
+        // "mac-content-copy" and "mac-2-content-copy", and the name does not move
+        // when a device is added.
         const name = names[index] ?? `${copy.label}-content-copy`;
-        // A brand name is a brand name in every locale, so this needs no key.
-        const browser = browserDisplayName(copy.browser);
-        const text = copy.value.trim() || t("chat.queuedImages", { count: copy.images.length });
-        const notes: string[] = [];
-        if (copy.files.length > 0) notes.push(t("chat.deviceCopyFiles", { count: copy.files.length }));
-        const dropped = copy.droppedImages + copy.droppedFiles;
-        if (dropped > 0) notes.push(t("chat.deviceCopyDropped", { count: dropped }));
         return (
-          <div className="composer-outbox-row composer-copy-row" role="listitem" key={`${copy.deviceId}:${copy.updatedAt}`}>
-            <span className="composer-outbox-mark">
-              <DeviceCopyGlyph kind={copy.kind} />
-              <BrowserCopyGlyph browser={copy.browser} />
-            </span>
-            <button
-              className="composer-outbox-preview composer-copy-use"
-              type="button"
-              title={`${name} · ${browser} · ${copy.value || text}`}
-              aria-label={`${t("chat.deviceCopyUse")}: ${name} · ${browser}`}
-              onClick={() => onUse(copy)}
-            >
-              <span className="composer-copy-text">{text}</span>
-              {notes.length > 0 && <span className="composer-outbox-image-count"> · {notes.join(" · ")}</span>}
-            </button>
-          </div>
+          <CopyRow
+            key={copy.deviceId}
+            copy={copy}
+            name={name}
+            bandSettled={boxHasOpened}
+            onUse={onUse}
+          />
         );
       })}
+    </div>
+  );
+}
+
+/**
+ * One device's copy. The row is keyed by the device, not by its text, so a copy
+ * updating (the other device keeps typing) repaints this node in place: the joining
+ * fade belongs to the row's first mount, and a keystroke from the other machine
+ * must not replay it.
+ */
+function CopyRow({ copy, name, bandSettled, onUse }: {
+  copy: ComposerDeviceCopy;
+  name: string;
+  bandSettled: boolean;
+  onUse: (copy: ComposerDeviceCopy) => void;
+}) {
+  const { t } = useI18n();
+  // Taken at the row's mount and kept for its life, as the queued tray's rows do:
+  // `is-joining` is the row's entrance, not a style to keep painting.
+  const [joining] = useState(bandSettled);
+  // A brand name is a brand name in every locale, so this needs no key.
+  const browser = browserDisplayName(copy.browser);
+  const text = copy.value.trim() || t("chat.queuedImages", { count: copy.images.length });
+  const notes: string[] = [];
+  if (copy.files.length > 0) notes.push(t("chat.deviceCopyFiles", { count: copy.files.length }));
+  const dropped = copy.droppedImages + copy.droppedFiles;
+  if (dropped > 0) notes.push(t("chat.deviceCopyDropped", { count: dropped }));
+  return (
+    <div className={`composer-outbox-row composer-copy-row${joining ? " is-joining" : ""}`} role="listitem">
+      <span className="composer-outbox-mark">
+        <DeviceCopyGlyph kind={copy.kind} />
+        <BrowserCopyGlyph browser={copy.browser} />
+      </span>
+      <button
+        className="composer-outbox-preview composer-copy-use"
+        type="button"
+        title={`${name} · ${browser} · ${copy.value || text}`}
+        aria-label={`${t("chat.deviceCopyUse")}: ${name} · ${browser}`}
+        onClick={() => onUse(copy)}
+      >
+        <span className="composer-copy-text">{text}</span>
+        {notes.length > 0 && <span className="composer-outbox-image-count"> · {notes.join(" · ")}</span>}
+      </button>
     </div>
   );
 }

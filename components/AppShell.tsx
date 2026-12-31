@@ -5421,7 +5421,7 @@ function extensionLanguage(filePath: string, current: string | null | undefined)
           background: "rgba(0,0,0,0.4)",
           opacity: sidebarOpen ? 1 : 0,
           pointerEvents: sidebarOpen ? "auto" : "none",
-          transition: "opacity 0.25s var(--ease-native)",
+          transition: "opacity var(--dur-fold) var(--ease-fold)",
         }}
       />
 

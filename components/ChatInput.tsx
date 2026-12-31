@@ -3982,7 +3982,16 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
               />
             )}
           </ComposerPrepareRow>
-          <ComposerDeviceCopies copies={deviceCopies} onUse={applyDeviceCopy} />
+          <ComposerPrepareRow open={deviceCopies.length > 0} className="composer-device-copies-prepare">
+            {/* The other devices' copies dock above the card. They open and close on the
+                previews' curve for the same reason as the queued tray below: the box lives in
+                the band the composer floats over the transcript's tail, so a copy arriving on
+                a device, arriving on one more device, and the last copy leaving must fold the
+                space it takes, never shove the conversation by it in one frame. The children
+                stay mounted: ComposerDeviceCopies paints its last copies for the closing
+                fold, so the box closes carrying rows and not an empty box. */}
+            <ComposerDeviceCopies copies={deviceCopies} onUse={applyDeviceCopy} />
+          </ComposerPrepareRow>
           <ComposerPrepareRow open={(queuedMessages?.pending?.length ?? 0) > 0} className="composer-outbox-prepare">
             {/* The queued prompts dock above the card. They open and close on the previews' curve
                 for the same reason: the tray lives in the band the composer floats over the

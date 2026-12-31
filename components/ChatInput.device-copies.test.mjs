@@ -45,7 +45,7 @@ test("the composer writes only its own device's copy", () => {
   assert.match(mirror[0], /setDraft\(draftKey, draft\);\s*\/\/[\s\S]*?pushDeviceCopy\(draftKey, \{/,
     "the local draft and this device's copy are written together");
   assert.doesNotMatch(mirror[0], /syncedSignature|composerSyncStamp/, "no echo guard: this device owns the record it writes");
-  assert.match(chatInput, /if \(draftKey\) clearDeviceCopy\(draftKey\);/, "sending clears this device's copy");
+  assert.match(chatInput, /if \(!preservePendingSubmission && draftKey\) clearDeviceCopy\(draftKey\);/, "sending clears this device's copy");
   assert.doesNotMatch(chatInput, /deleteDeviceCopy\(/, "the composer never deletes a copy by device id — only its own, by being itself");
 });
 
@@ -72,6 +72,6 @@ test("the copy rows dock above the composer, over the outbox", () => {
   // ORDER — copies first, then the outbox — not the prop list.
   assert.ok(copiesAt > 0 && outboxAt > copiesAt, "the rows stack in one dock, copies first");
   const css = readFileSync(new URL("../app/native-theme.css", import.meta.url), "utf8");
-  assert.match(css, /\.composer-device-copies \+ \.composer-outbox-prepare \{/, "two docks in a row join into one panel");
+  assert.match(css, /\.composer-device-copies-prepare \+ \.composer-outbox-prepare \{/, "two docks in a row join into one panel");
   assert.match(css, /\.composer-copy-text \{ min-width: 0; overflow: hidden; text-overflow: ellipsis;/, "a long copy is ellipsised, as a queued row's text is");
 });

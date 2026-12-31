@@ -12012,7 +12012,10 @@ body .monaco-editor .bracket-match {
   .sidebar-container {
     position: relative;
     overflow: hidden;
-    transition: width var(--dur-base) var(--ease-native), min-width var(--dur-base) var(--ease-native);
+    /* The same curve as the project fold the reader clicks in this very sidebar
+       (`.sidebar-project-tree-children`, `--dur-fold` / `--ease-fold`): collapsing the
+       panel is that fold seen from the side, so the two gestures feel like one motion. */
+    transition: width var(--dur-fold) var(--ease-fold), min-width var(--dur-fold) var(--ease-fold);
   }
   .sidebar-container.sidebar-open {
     width: var(--sidebar-width, 284px);
@@ -12029,6 +12032,14 @@ body .monaco-editor .bracket-match {
     min-width: var(--sidebar-width, 284px);
   }
 }
+@media (prefers-reduced-motion: reduce) {
+  /* The fold's own reduced-motion rule (`.sidebar-project-tree-children`): the panel
+     takes its closed/open state at once. */
+  .sidebar-container,
+  .right-panel-container {
+    transition: none;
+  }
+}
 
 
 /* Right panel: animate width (split layout) and slide (compact overlay), with
@@ -12036,7 +12047,7 @@ body .monaco-editor .bracket-match {
 @media (min-width: 641px) {
   .right-panel-container {
     overflow: hidden;
-    transition: width var(--dur-base) var(--ease-native), min-width var(--dur-base) var(--ease-native), transform var(--dur-base) var(--ease-native);
+    transition: width var(--dur-fold) var(--ease-fold), min-width var(--dur-fold) var(--ease-fold), transform var(--dur-fold) var(--ease-fold);
     flex-shrink: 0;
   }
   .right-panel-container.right-panel-open {
@@ -12119,7 +12130,9 @@ body .monaco-editor .bracket-match {
        header, so it sits above the bar; the backdrop takes 205 so the bar dims behind
        the drawer exactly as the chat does. */
     z-index: 210 !important;
-    transition: transform 0.25s var(--ease-native), box-shadow 0.25s var(--ease-native);
+    /* The drawer rides the project fold's curve (`--dur-fold` / `--ease-fold`), the same
+       motion as unfolding a project's sessions. */
+    transition: transform var(--dur-fold) var(--ease-fold), box-shadow var(--dur-fold) var(--ease-fold);
   }
   .sidebar-container.sidebar-open {
     transform: translateX(0);
@@ -12142,7 +12155,7 @@ body .monaco-editor .bracket-match {
     height: var(--app-viewport-height, 100dvh) !important;
     z-index: 250;
     overflow: hidden;
-    transition: transform 0.25s var(--ease-native), visibility 0s linear 0s;
+    transition: transform var(--dur-fold) var(--ease-fold), visibility 0s linear 0s;
     flex-shrink: 0;
   }
   .right-panel-container.right-panel-open {
@@ -12160,7 +12173,7 @@ body .monaco-editor .bracket-match {
     transform: translateX(100%);
     visibility: hidden;
     pointer-events: none;
-    transition: transform 0.25s var(--ease-native), visibility 0s linear 0.25s;
+    transition: transform var(--dur-fold) var(--ease-fold), visibility 0s linear var(--dur-fold);
   }
 
   .context-panel-mode-strip {
@@ -16900,19 +16913,24 @@ html.native-desktop :is(
 
 /* The other devices' composer copies, docked above this composer (`lib/composer-copies.ts`).
    Same surface as the outbox, one action per row: a copy belongs to the device that
-   typed it, so there is no edit and no delete — the row adds its content here. */
+   typed it, so there is no edit and no delete — the row adds its content here.
+   The box opens and closes on the previews' fold (components/ComposerPrepareRow.tsx),
+   the queued tray's own shape: a copy arriving on a device, arriving on one more device,
+   and the last copy leaving fold the band's height, so the transcript's tail never gets
+   shoved by the pill in one frame. */
 /* One column with the queued prompts: the tray's inset lives on its prepare row
-   (`.composer-outbox-prepare`), and the copies box has no prepare row of its own, so the
-   same inset is repeated here — 18px on the pointer's tier, 10px on the phone's (below).
+   (`.composer-outbox-prepare`), and the copies box now rides one of its own, so the
+   same inset sits there — 18px on the pointer's tier, 10px on the phone's (below).
    Left flush (`margin: 0` from `.composer-outbox`), a synced copy spanned the whole wrap and
    read wider than the queued prompt directly under it, on every width and worst on a phone. */
-.composer-device-copies {
+.composer-device-copies-prepare {
   margin-inline: 18px;
+  min-width: 0;
 }
-.composer-device-copies + .composer-outbox-prepare {
+.composer-device-copies-prepare + .composer-outbox-prepare {
   margin-top: -12px;
 }
-.composer-device-copies + .composer-outbox-prepare .composer-outbox {
+.composer-device-copies-prepare + .composer-outbox-prepare .composer-outbox {
   border-top: 0;
   border-radius: 0;
   padding-top: 0;
@@ -16940,8 +16958,8 @@ html.native-desktop :is(
   .composer-device-copies .composer-outbox-mark { display: flex; }
   .composer-copy-use { gap: 4px; }
   /* The phone's queued tray inset is 10px, not 18px (`max-width: 480px` above); the copies
-     box follows the same number so the two boxes are one width under a finger. */
-  .composer-device-copies { margin-inline: 10px; }
+     box's prepare row follows the same number so the two boxes are one width under a finger. */
+  .composer-device-copies-prepare { margin-inline: 10px; }
 }
 
 .native-primary-button.composer-send-button:hover:not(:disabled) {
