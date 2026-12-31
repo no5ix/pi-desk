@@ -200,7 +200,7 @@ export function SupervisorSettingsSection() {
         const next = data as Values;
         setValues(next);
         setDraft(draftOf(next));
-        setNote("Saved. Active sessions pick the thresholds up on their next watchdog check.");
+        setNote("Active sessions apply it at their next check.");
       }
       if (maxAttemptsValue !== null) {
         const response = await fetch("/api/supervisor/limits", {
