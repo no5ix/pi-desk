@@ -15333,6 +15333,19 @@ html.native-desktop :is(
 .send-later-pending-pill {
   cursor: pointer;
 }
+/* The row for a Send Later prompt whose create has not answered: the moment is said
+ * as the real card says it, and the dot breathes for the request in flight. */
+.send-later-pending-creating-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex-shrink: 0;
+  animation: agent-run-pulse 1.6s var(--ease-native) infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .send-later-pending-creating-dot { animation: none; }
+}
 .send-later-pending-bubble {
   display: flex;
   flex-direction: column;
@@ -16776,8 +16789,12 @@ html.native-desktop :is(
    * card up), so the frame the closing ghost unmounts used to hand the card a 12px step: the
    * band grew 12 in one frame and the steering panel stacked above it jumped 12px (measured:
    * -12px at 320ms). The transition rides that flip on the band's own curve, and the panel
-   * opens only after the fold settles (components/ChatInput.tsx `COMPOSER_TRAY_FOLD_MS`). */
-  transition: margin-bottom var(--dur-prepare-row) var(--ease-fold);
+   * opens only after the fold settles (components/ChatInput.tsx `COMPOSER_TRAY_FOLD_MS`).
+   * The same rule carries the top join below (the copies box): both prepare rows are mounted
+   * for their whole closed life, so both -12px are state-gated and ride this curve. */
+  transition:
+    margin-bottom var(--dur-prepare-row) var(--ease-fold),
+    margin-top var(--dur-prepare-row) var(--ease-fold);
 }
 .composer-outbox-prepare.is-open,
 .composer-outbox-prepare.is-closing {
@@ -16930,7 +16947,15 @@ html.native-desktop :is(
   margin-inline: 18px;
   min-width: 0;
 }
-.composer-device-copies-prepare + .composer-outbox-prepare {
+/* The seam of the copies box and the queued tray, as with the card below, belongs to the
+   open state. Both prepare rows stay mounted at 0fr while closed (components/
+   ComposerPrepareRow.tsx), so the unguarded join pulled a CLOSED tray 12px up and carried
+   the composer card with it: the task-progress card, the Send Later dock and the live
+   "Edited files" card sat under the composer's top edge on every device (measured: the
+   card's top 12px above the input shell at rest, -24px mid-fold). Two boxes that are not
+   there have no seam to meet. */
+.composer-device-copies-prepare + .composer-outbox-prepare.is-open,
+.composer-device-copies-prepare + .composer-outbox-prepare.is-closing {
   margin-top: -12px;
 }
 .composer-device-copies-prepare + .composer-outbox-prepare .composer-outbox {

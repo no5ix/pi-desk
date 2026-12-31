@@ -674,7 +674,12 @@ exactly the gestures that made the previews snap. Two rules came out of the wrap
 merges the tray's square edge into the card's top lives on the **row**, not the tray, and only while
 the row is open — the tray is inside the clipped item, where a negative margin would floor the
 closing track, and an empty row that kept the margin would pull the card up 12px for nothing. (The
-dock-joining selector is therefore `.composer-device-copies + .composer-outbox-prepare`.) And a tray
+dock-joining selector is therefore `.composer-device-copies + .composer-outbox-prepare`, gated by the
+same `is-open` / `is-closing` states as the card-side dock — both prepare rows stay mounted at `0fr`
+while closed, and an unguarded top `-12px` pulled a closed tray, and the composer card with it, 12px
+up the band: the Task Progress card, the Send Later dock and the live "Edited files" card sat under
+the composer's top edge (measured: the card's top 12px above the input shell at rest, -24px mid-fold);
+`margin-top` rides the row's fold curve beside `margin-bottom`.) And a tray
 that **stays** open animates its own rows: each row is wrapped in `.composer-outbox-row-clip` (200ms,
 `--ease-fold`), so deleting one of three queued prompts folds that row and leaves the tray, while a
 row joining an open tray fades in (`composer-outbox-row-in`, as does a steering row) — **only** a row
