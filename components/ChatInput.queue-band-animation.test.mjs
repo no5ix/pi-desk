@@ -54,7 +54,7 @@ test("the Send now hand-off folds the tray before the panel opens, and the dock 
     "a tray open at the steering commit (pi's queue_update lands first, the snapshot ~40ms later) defers the panel: opening over a tray that is about to fold is the rise-then-sink");
   assert.match(chatInput, /open=\{queueBandOpen\} className="composer-queue-prepare"/,
     "the panel's band opens on the serialized flag, not the raw list length");
-  assert.match(css, /\.composer-outbox-prepare \{[\s\S]*?transition: margin-bottom var\(--dur-prepare-row\) var\(--ease-fold\);/,
+  assert.match(css, /\.composer-outbox-prepare \{[\s\S]*?transition:[\s\S]*?margin-bottom var\(--dur-prepare-row\) var\(--ease-fold\)/,
     "the -12px dock flips on the band's curve, never as a one-frame 12px step of the panel above");
   assert.match(css, /\.composer-outbox-prepare \{ transition: none; \}/, "reduce takes the transition too");
 });
