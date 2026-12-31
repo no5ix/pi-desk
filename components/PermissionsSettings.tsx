@@ -161,9 +161,9 @@ export function PermissionsSettings() {
       </section>
 
       {error && <p role="alert" className="settings-permissions-error">{error}</p>}
-      {saved && <p role="status" className="settings-permissions-description">{runtimeRestarted ? "Permissions saved. The Pi runtime was restarted with the strict session launcher; active sessions were interrupted." : "Permissions saved. Conversations started after the save use them."}</p>}
       <div className="settings-permissions-actions">
-        <ConfigSaveButton label="Save permissions" disabled={loading} saving={saving} saved={savedOk} onClick={() => void save()} />
+        {saved && <p role="status" className="settings-permissions-description">{runtimeRestarted ? "Permissions saved. The Pi runtime was restarted with the strict session launcher; active sessions were interrupted." : "Permissions saved. Conversations started after the save use them."}</p>}
+        <ConfigSaveButton disabled={loading} saving={saving} saved={savedOk} onClick={() => void save()} />
       </div>
     </div>
   );

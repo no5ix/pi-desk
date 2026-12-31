@@ -1314,8 +1314,14 @@ html.dark .sidebar-project-context-menu-form input {
 }
 .settings-permissions-actions {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
+  gap: 12px;
   margin-top: 18px;
+}
+.settings-permissions-actions .settings-permissions-description {
+  flex: 1;
+  margin-top: 0;
 }
 .settings-permissions-error { color: var(--danger); }
 
