@@ -62,7 +62,7 @@
   },
   "autoCompaction": {
     "enabled": true,
-    "contextThreshold": 60,
+    "contextThreshold": 68,
     "projects": {
       "remote:https://github.com/no5ix/sadoyo": {
         "label": "https://github.com/no5ix/sadoyo",
@@ -124,7 +124,8 @@
           }
         ]
       }
-    }
+    },
+    "longRunningCommandThresholdMs": 300000
   },
   "projects": {
     "remote:https://github.com/no5ix/auto-toc": {
@@ -220,10 +221,19 @@
       "toolNoProgressMs": 600000,
       "modelNoProgressMs": 600000,
       "waitingForInputMs": 60000,
-      "turnFinishedMs": 60000,
+      "turnFinishedMs": 6000,
       "blockedWaitMs": 60000,
       "backgroundTaskNoProgressMs": 600000,
       "subagentNoReportMs": 1200000
+    },
+    "limits": {
+      "maxAttempts": 38
+    },
+    "test": {
+      "mode": "off",
+      "intervention": "stop",
+      "overrideRefusals": false,
+      "testTimeoutMs": 5000
     }
   },
   "notifications": {
@@ -248,7 +258,9 @@
     }
   },
   "subagents": {
-    "disabledBuiltIns": [],
+    "disabledBuiltIns": [
+      "background-task"
+    ],
     "builtInEnabled": true,
     "maxConcurrent": 8
   },
