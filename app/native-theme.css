@@ -3672,6 +3672,19 @@ html.dark .sidebar-view-switcher-thumb {
   margin-top: 4px;
 }
 
+/* The Chats header sticks to the tree bottom (user request): when the
+   Projects section grows past the visible tree, the Chats row stays
+   readable and clickable at the edge and its rows below are reached by
+   scrolling. Opaque on the sidebar surface, so project rows slide under
+   it. Scoped to the tree direct child: the archived-projects header
+   shares the class and must stay in flow inside the projects body. */
+.sidebar-project-tree > .sidebar-chats-header {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  background: var(--canvas-background);
+}
+
 /* The section title doubles as the fold toggle, like a project row. */
 .sidebar-chats-title {
   display: flex;
