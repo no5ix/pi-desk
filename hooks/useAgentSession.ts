@@ -82,6 +82,7 @@ import {
   oldestRetainedEntryId,
   newestRetainedEntryId,
   VISIBLE_PAGE_SIZE,
+  FIRST_PAINT_TAIL_TURNS,
 } from "@/lib/chat-lazy-load";
 import { findChatScrollAnchor, type ChatScrollPosition } from "@/lib/chat-scroll-position";
 import { useI18n } from "@/hooks/useI18n";
@@ -1556,7 +1557,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const loadSession = useCallback(async (sid: string, showLoading = false, includeState = false, options?: { force?: boolean; rebranch?: boolean }) => {
+  const loadSession = useCallback(async (sid: string, showLoading = false, includeState = false, options?: { force?: boolean; rebranch?: boolean; tail?: number }) => {
     // Single-flight: concurrent reads for the same session (mount + SSE settle +
     // reconcile) share one request unless the caller forces a fresh read.
     const flightKey = options?.force ? `force:${sid}` : sid;
@@ -1585,6 +1586,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       }
       const params = new URLSearchParams({ deferThinking: "1", deferMedia: "1", tree: "summary", wholeTurns: "1" });
       if (options?.force) params.set("force", "1");
+      // The first-paint window (FIRST_PAINT_TAIL_TURNS): the small whole-turn tail
+      // the open effect asks the seed read for, so a cold open paints on ~40 KB
+      // while the authoritative forced read carries the full 50-row window.
+      if (options?.tail) params.set("tail", String(options.tail));
       // A normal state read is independent of the transcript snapshot, so start it
       // alongside the larger session request. Forced reads remain sequential: the
       // session route may rebuild a stale runtime wrapper, and state must observe it.
@@ -5339,7 +5344,23 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         setError(null);
         setLoading(false);
       }
-      const openLoad = loadSession(session.id, !cached && !promoted, true, { force: true });
+      // A cold open (no snapshot to restore) painted only when the full forced read
+      // landed: the standard 50-row window is 289 rows / 502 KB on a measured
+      // tool-heavy session, and its transfer, parse and render are the 5-10 second
+      // "Loading session..." on a phone. Seed the screen with the small whole-turn
+      // window (26 rows / 41 KB measured) and let the forced read that follows
+      // replace it - the same two-stage shape the snapshot fast path uses, with the
+      // forced read staying authoritative and continuing to own the run-state
+      // resume. A seed that fails hands the loading flag back to the forced read,
+      // exactly as a cold open without a seed behaves.
+      const coldOpen = !cached && !promoted;
+      const seedLoad = coldOpen
+        ? loadSession(session.id, true, false, { tail: FIRST_PAINT_TAIL_TURNS })
+        : null;
+      const openLoad = (seedLoad
+        ? seedLoad.then(() => false, () => true)
+        : Promise.resolve(coldOpen)
+      ).then((showLoading) => loadSession(session.id, showLoading, true, { force: true }));
       sessionOpenLoadRef.current = openLoad;
       openLoad.then((loadedAgentState) => {
         const agentState = loadedAgentState as { running: boolean; state?: AgentStateResponse } | null;

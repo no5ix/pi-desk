@@ -237,10 +237,12 @@ test("only the session-mount load and the navigate rebranch read force a disk pr
     source.indexOf("// Load session on mount"),
     source.indexOf("sessionHookMountedRef.current = false"),
   );
-  assert.match(loadSessionSource, /options\?: \{ force\?: boolean; rebranch\?: boolean \}/);
+  assert.match(loadSessionSource, /options\?: \{ force\?: boolean; rebranch\?: boolean; tail\?: number \}/,
+    "the open options are force, rebranch and the first-paint tail; nothing else joins the force set");
   assert.match(loadSessionSource, /if \(options\?\.force\) params\.set\("force", "1"\)/);
   assert.match(loadSessionSource, /d\.wrapperRebuilt[\s\S]*?eventConnectionRef\.current\?\.close\(\)[\s\S]*?maintain\(sid\)/);
-  assert.match(mountSource, /loadSession\(session\.id, !cached && !promoted, true, \{ force: true \}\)/);
+  assert.match(mountSource, /loadSession\(session\.id, showLoading, true, \{ force: true \}\)/,
+    "the open ends in the one forced read; the cold-open first-paint seed (tail=FIRST_PAINT_TAIL_TURNS) never forces a disk probe");
   assert.match(source, /await loadSession\(sid, false, false, \{ force: true, rebranch: true \}\)/,
     "the navigate re-read forces so it cannot join an in-flight read of the old leaf, and rebranches so the keeps designed for a lagging read never preserve the abandoned branch");
   assert.equal([...source.matchAll(/\{ force: true\b/g)].length, 3,

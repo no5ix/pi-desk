@@ -1,4 +1,19 @@
 export const VISIBLE_PAGE_SIZE = 50;
+
+/**
+ * The whole-turn tail the first-paint read of a cold-opened session asks for.
+ *
+ * A cold open used to paint only when the standard 50-row read finished.
+ * `wholeTurns` grows a 50-row tail to whole turns, and on a tool-heavy session
+ * that window measured 289 rows / 502 KB (measured over an 18.1 MB session;
+ * tail=12 answers 26 rows / 41 KB). A phone pays that window in transfer over
+ * the network, in JSON parse + normalize, and in rendering ~290 message rows -
+ * the 5 to 10 seconds of "Loading session...". The open effect asks the first
+ * read for this small tail, paints, and the authoritative forced read follows
+ * with the full window - the same two-stage shape as the snapshot fast path.
+ */
+export const FIRST_PAINT_TAIL_TURNS = 12;
+
 export const CHAT_SCROLL_TAIL_TOLERANCE = 8;
 export const CHAT_SCROLL_REATTACH_TOLERANCE = 96;
 

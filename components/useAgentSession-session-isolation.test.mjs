@@ -161,9 +161,12 @@ test("the stable ChatWindow reloads whenever its session identity changes", asyn
   const source = (await readFile(sourceUrl, "utf8")).replace(/\r\n/g, "\n");
   const effect = functionSlice(source, "// Load session on mount and whenever", "useEffect(() => {\n    onSystemPromptChange");
   assert.match(effect, /sessionIdRef\.current = session\.id/);
-  // Merged form: showLoading is `!cached` so a restored snapshot skips the
-  // spinner; the forced read is still the freshness check (includeState=true).
-  assert.match(effect, /loadSession\(session\.id, !cached && !promoted, true, \{ force: true \}\)/);
+  // Merged form: a cold open seeds the screen with the first-paint tail and only
+  // then runs the forced read, so the spinner belongs to the seed (and re-arms if
+  // it fails); a restored snapshot skips both spinners. The forced read is still
+  // the freshness check (includeState=true) and the only force caller of the open.
+  assert.match(effect, /const coldOpen = !cached && !promoted;/);
+  assert.match(effect, /\)\.then\(\(showLoading\) => loadSession\(session\.id, showLoading, true, \{ force: true \}\)\);/);
   assert.match(effect, /\}, \[sessionIdentity\]\)/);
 });
 

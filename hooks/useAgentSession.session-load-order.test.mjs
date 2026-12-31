@@ -59,8 +59,10 @@ test("the fast paths that keep the view stable stay intact", () => {
   assert.match(source, /const cached = stored && stored\.messages\.length > 0 \? stored : null;/,
     "an empty cached window is never restored: it is the blank conversation area, and the forced read below is what fills the screen");
   assert.match(source, /&& cached\.messages\.length > 0/, "a cached window of zero rows is never \"unchanged\", so the fresh read repairs it");
-  assert.match(source, /const openLoad = loadSession\(session\.id, !cached && !promoted, true, \{ force: true \}\);/,
-    "opening a session is the authoritative forced read (and ?force=1 evicts a wrapper the disk passed)");
+  assert.match(source, /const seedLoad = coldOpen\n\s*\? loadSession\(session\.id, true, false, \{ tail: FIRST_PAINT_TAIL_TURNS \}\)\n\s*: null;/,
+    "a cold open seeds the screen with the first-paint tail: the 50-row whole-turn window measured 289 rows / 502 KB (the 5-10 second \"Loading session...\" on a phone), the seed's tail=12 answers 26 rows / 41 KB");
+  assert.match(source, /\)\.then\(\(showLoading\) => loadSession\(session\.id, showLoading, true, \{ force: true \}\)\);/,
+    "opening a session ends in the authoritative forced read (and ?force=1 evicts a wrapper the disk passed); the seed never forces");
   assert.match(source, /const requestId = isPage \? \+\+contextPageIdRef\.current : \+\+contextLoadIdRef\.current;/,
     "the pagination path keeps its own request-id guard, separate from the replacement reads");
   assert.match(source, /if \(d\.wrapperRebuilt\) \{/, "the disk-ahead wrapper rebuild keeps closing and reopening the stream");
