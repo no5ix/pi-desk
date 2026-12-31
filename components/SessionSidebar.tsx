@@ -2985,6 +2985,33 @@ const ProjectGroupSection = memo(function ProjectGroupSection({
     );
 });
 
+// Coarse pointers have no hover: the "…" action menu must be permanently
+// visible there, otherwise rename/delete are unreachable on touch. Read through
+// useSyncExternalStore so the hydration render matches the server (no
+// `(hover: none)` on the server → false, the time shows), while a row MOUNTED
+// on the client reads the real answer on its first render: a row that learned
+// this in a mount effect painted the time for one frame first, so expanding a
+// worker on a phone flashed "11h" on every child row before the "…" replaced
+// it. The store also tracks the query, so plugging a mouse in updates the rows.
+function subscribeTouchPointerMode(listener: () => void): () => void {
+  const query = typeof window === "undefined" ? null : window.matchMedia?.("(hover: none)");
+  if (!query) return () => {};
+  query.addEventListener("change", listener);
+  return () => query.removeEventListener("change", listener);
+}
+
+function readTouchPointerMode(): boolean {
+  return window.matchMedia?.("(hover: none)").matches ?? false;
+}
+
+function serverTouchPointerMode(): boolean {
+  return false;
+}
+
+/** The empty collapsed set a row with no children (or an expanded family) hands
+ *  to `useProjectFold` — stable identity, so the fold sees no transition. */
+const EMPTY_FOLD_SET: Set<string> = new Set();
+
 const SessionFamilyItem = memo(function SessionFamilyItem({
   node,
   depth = 0,
@@ -3083,6 +3110,18 @@ const SessionFamilyItem = memo(function SessionFamilyItem({
   const expandedRows = useSyncExternalStore(subscribeExpandedSubagentRows, readExpandedSubagentRows, serverExpandedSubagentRows);
   const hasChildren = node.children.length > 0;
   const collapsed = hasChildren && !expandedRows.has(node.session.id);
+  // The family fold animates exactly like the project fold (lib/sidebar-fold-motion.ts):
+  // the children box's measured height is transitioned, so the sessions below it slide
+  // with the content, and a closing fold keeps its rows mounted for exactly the
+  // animation. One fold hook per row box is fine here — SessionFamilyItem is a
+  // component, so its hook count is stable — unlike the project loop, which renders
+  // inline in one component and shares a single useProjectFold over all roots.
+  const familyCollapsedIds = useMemo(
+    () => (collapsed ? new Set([node.session.id]) : EMPTY_FOLD_SET),
+    [collapsed, node.session.id],
+  );
+  const familyFold = useProjectFold(familyCollapsedIds);
+  const familyClosing = familyFold.closing.has(node.session.id);
   // The sum of everything folded below, of every kind, nested runs included: the number beside
   // the family's mark, so a folded row says what it holds.
   const childCount = hasChildren ? countTreeDescendants(node) : 0;
@@ -3151,8 +3190,24 @@ const SessionFamilyItem = memo(function SessionFamilyItem({
           subtitle={subtitle}
         />
       </div>
-      {hasChildren && !collapsed && (
-        <div>
+      {hasChildren && (!collapsed || familyClosing) && (
+        <div
+          className="sidebar-family-children"
+          data-fold={collapsed ? "closing" : "opening"}
+          // Same measured-height fold as a project's session list: the height is set in
+          // pixels by lib/sidebar-fold-motion.ts, the rows unmount when a closing fold
+          // reaches zero, and an opening fold animates only when it is a user action
+          // (a row that mounts already open — page load, a selection revealed inside —
+          // must not play).
+          ref={(element) => {
+            if (!element) return;
+            applySidebarFold(element, {
+              closed: collapsed,
+              animateOpen: familyFold.opening.has(node.session.id),
+              onSettled: () => familyFold.settle(node.session.id),
+            });
+          }}
+        >
           {node.children.map((child) => (
             <SessionFamilyItem
               key={child.session.id}
@@ -3371,9 +3426,10 @@ function SessionItem({
   // row (`session.sendLater`) already leads with the clock, so it never asks for its own mark.
   const sendLaterMark = useSendLaterMarkFor(session.sendLater ? undefined : session.id);
   const [hovered, setHovered] = useState(false);
-  // Coarse pointers have no hover: the "…" action menu must be permanently
-  // visible there, otherwise rename/delete are unreachable on touch.
-  const [touchMode, setTouchMode] = useState(false);
+  // Coarse pointers have no hover: the "…" action menu is permanently visible
+  // there (see subscribeTouchPointerMode above — read from the store, not from a
+  // mount effect, so a row that mounts on a phone never paints its time first).
+  const touchMode = useSyncExternalStore(subscribeTouchPointerMode, readTouchPointerMode, serverTouchPointerMode);
   // Downstream hook (extensions/desktop) may claim the row's context menu;
   // when it handles the event the built-in menu never opens.
   const [renaming, setRenaming] = useState(false);
@@ -3404,10 +3460,6 @@ function SessionItem({
       return () => cancelAnimationFrame(id);
     }
   }, [renaming]);
-
-  useEffect(() => {
-    setTouchMode(window.matchMedia?.("(hover: none)").matches ?? false);
-  }, []);
 
   // A stored first message may be an SDK-expanded <skill> block; collapse it
   // back to the compact /skill:name args command the user typed before using

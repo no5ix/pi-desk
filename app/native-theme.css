@@ -4252,6 +4252,31 @@ button.sidebar-project-tree-chip:focus-visible {
   .sidebar-project-tree-children[data-fold] { transition: none; }
 }
 
+/* A worker row's family fold (components/SessionSidebar.tsx, SessionFamilyItem):
+   the sessions nested under a worker — subagent runs, side chats, the
+   supervisor's evaluator — open and close with the same measured-height fold as
+   a project's session list above (lib/sidebar-fold-motion.ts). Without this the
+   children box was a bare div and the rows appeared and vanished at once, while
+   the project beside them slid. */
+.sidebar-family-children {
+  display: flex;
+  flex-direction: column;
+}
+.sidebar-family-children[data-fold="opening"],
+.sidebar-family-children[data-fold="closing"] {
+  overflow: hidden;
+  transition:
+    height var(--dur-fold) var(--ease-fold),
+    padding-bottom var(--dur-fold) var(--ease-fold),
+    opacity var(--dur-fold) var(--ease-fold);
+}
+.sidebar-family-children[data-fold="closing"] {
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .sidebar-family-children[data-fold] { transition: none; }
+}
+
 
 .sidebar-project-tree-show-more {
   display: flex;
