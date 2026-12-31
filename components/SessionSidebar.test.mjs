@@ -96,7 +96,8 @@ test("archived projects sit in a folded Archive group and need a restore before 
   // the closing panel still names the project whose rows it acted on.
   assert.match(source, /onRestore=\{\(\) => restoreProject\(shownProjectMenu\.root\)\}/);
   // The group sits after the project list and unfolds for a search.
-  assert.match(source, /activeProjects\.map\(\(group\) => renderProjectGroup\(group\)\)\)\}\s*\{!projectsSectionFolded && archivedProjects\.length > 0 && \(\s*<ArchivedProjectsSection/);
+  assert.match(source, /activeProjects\.map\(\(group\) => renderProjectGroup\(group\)\)\}\s*\{archivedProjects\.length > 0 && \(\s*<ArchivedProjectsSection/,
+    "the archived section sits inside the section's one fold box, after the project list");
   assert.match(source, /const archiveShown = archiveExpanded \|\| Boolean\(trimmedSessionQuery\)/);
   // Unfolding an archived project must not select it (that opens a composer there).
   assert.match(source, /if \(archivedProject\) \{\s*setExpandedArchivedProjects\(\(prev\) => toggleId\(prev, root\)\);\s*return;\s*\}/);
@@ -244,7 +245,7 @@ test("Chats show five families at a time even when there are no projects", () =>
   // Projects render first; Chats remain available below them when
   // activeProjects is empty.
   const projectsHeader = source.indexOf("sidebar-project-tree-header${projectViewMenuOpen");
-  const projectsEmpty = source.indexOf("{!projectsSectionFolded && (activeProjects.length === 0");
+  const projectsEmpty = source.indexOf('"sidebar-projects-section-body"');
   const chatsHeader = source.indexOf("sidebar-project-tree-header sidebar-chats-header");
   assert.ok(projectsHeader >= 0 && projectsEmpty > projectsHeader && chatsHeader > projectsEmpty,
     "Projects and their empty state render before Chats");
@@ -252,10 +253,11 @@ test("Chats show five families at a time even when there are no projects", () =>
 
 test("Chats fold like a project and unfold back to the first five", () => {
   // Folding drops the extra pages so the next unfold starts at five again.
-  assert.match(source, /const setChatsFolded = \(folded: boolean\) => \{\s*writeChatsCollapsed\(folded\);\s*if \(folded\) setChatSessionPages\(0\);/);
+  assert.match(source, /const setChatsFolded = \(folded: boolean\) => \{\s*sectionGestureRef\.current = true;\s*writeChatsCollapsed\(folded\);\s*if \(folded\) setChatSessionPages\(0\);/);
   // A search lists every match regardless of the fold.
   assert.match(source, /const chatsFolded = !trimmedSessionQuery && chatsCollapsed/);
-  assert.match(source, /\{!chatsFolded && \(\s*<div className="sidebar-project-tree-children sidebar-chats-list">/);
+  assert.match(source, /\{chatsBodyMounted && \(\s*<div\s+className="sidebar-project-tree-children sidebar-chats-list"\s+data-fold=\{chatsFolded \? "closing" : "opening"\}/,
+    "the Chats body folds with the sidebar's measured-height engine, and unmounts once it has closed");
   // The fold and the page count survive a reload.
   assert.match(source, /APP_PREF_KEYS\.collapsedChats/);
   assert.match(source, /APP_PREF_KEYS\.chatSessionPages/);
@@ -269,9 +271,10 @@ test("Projects section hydrates safely, folds archive, and still works when stor
   assert.match(source, /const serverProjectsSectionCollapsed = \(\) => false/);
   assert.match(source, /const projectsSectionFolded = !trimmedSessionQuery && projectsSectionCollapsed/);
   assert.match(source, /aria-expanded=\{!projectsSectionFolded\}/);
-  assert.match(source, /writeProjectsSectionCollapsed\(!projectsSectionCollapsed\)/);
+  assert.match(source, /setProjectsSectionFolded\(!projectsSectionCollapsed\)/);
   assert.match(source, /sidebar-project-tree-count">\(\{activeProjects\.length\}\)/);
-  assert.match(source, /!projectsSectionFolded && archivedProjects\.length > 0 &&/);
+  assert.match(source, /const projectsBodyMounted = !projectsSectionFolded\s*\|\| \(sectionGestureRef\.current && projectsSectionFold\.closing\.has\("projects"\)\);/,
+    "the section's rows stay mounted while the box shrinks, and a restored fold (no gesture) unmounts at once");
   assert.match(source, /onToggle=\{\(\) => setArchiveExpanded\(!archiveExpanded\)\}/);
 });
 

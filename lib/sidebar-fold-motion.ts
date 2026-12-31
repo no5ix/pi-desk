@@ -214,3 +214,44 @@ export function applySidebarFold(
   element.addEventListener("transitionend", finish);
   activeFolds.set(element, { detach });
 }
+
+/**
+ * A list that **grows**: "Show N more" adds rows to an already-open box. The
+ * box keeps the height it had, then transitions to the height it reaches, so
+ * the rows below slide down with the arriving rows instead of jumping. The
+ * height is set in pixels like the fold's, so the browser has a numeric start
+ * and end. It needs a live height transition on the element — the CSS carries
+ * one for every `[data-fold]` box, which is every list with a show-more row
+ * inside it (app/native-theme.css).
+ */
+export function animateSidebarExpansion(element: HTMLElement, fromHeight: number): void {
+  if (prefersReducedMotion()) return;
+  // A fold transition owns this element's height right now (applySidebarFold
+  // set it in pixels and listens for its end): the growth stays out of its
+  // way and the rows land at full height.
+  if (element.style.height || activeFolds.has(element)) return;
+  const target = element.scrollHeight;
+  if (target <= fromHeight) return;
+  element.style.height = `${fromHeight}px`;
+  // The start height must be laid out before the end height is set, or the
+  // browser transitions from the end state and nothing moves.
+  void element.offsetHeight;
+  requestAnimationFrame(() => {
+    element.style.height = `${target}px`;
+  });
+  const detach = () => element.removeEventListener("transitionend", finish);
+  function finish(event: TransitionEvent) {
+    if (event.target !== element || event.propertyName !== "height") return;
+    detach();
+    // Back to the layout's own height, so rows added later are not trapped.
+    element.style.height = "";
+  }
+  element.addEventListener("transitionend", finish);
+  // A transition the browser skipped fires no event: release the locked
+  // height, and the list grows freely from here on (the fold's net, from
+  // the same constant).
+  setTimeout(() => {
+    detach();
+    if (element.style.height === `${target}px`) element.style.height = "";
+  }, SIDEBAR_FOLD_SETTLE_MS);
+}

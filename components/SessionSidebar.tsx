@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, memo, useEffect, useMemo, useState, useCallback, useRef, useSyncExternalStore, type ReactNode } from "react";
+import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useState, useCallback, useRef, useSyncExternalStore, type ReactNode } from "react";
 import type { SessionInfo, SessionWorkspaceKind } from "@/lib/types";
 import { listSessionFamilies, sideChatTitle, type SessionFamily } from "@/lib/session-family";
 import { filterSessionsByQuery, normalizeSessionQuery } from "@/lib/session-title-search";
@@ -60,7 +60,7 @@ import { SessionSearch } from "./SessionSearch";
 import { checkUnlistedRunningSessions } from "./session-catalog-helpers";
 import { SidebarUnreadChip } from "./SidebarUnreadChip";
 import { ProjectViewMenu, type ProjectViewMode } from "./ProjectViewMenu";
-import { applySidebarFold, useProjectFold } from "@/lib/sidebar-fold-motion";
+import { animateSidebarExpansion, applySidebarFold, useProjectFold } from "@/lib/sidebar-fold-motion";
 import { ChatsSectionMenu } from "./ChatsSectionMenu";
 import {
   orderChatFamilies,
@@ -336,6 +336,13 @@ function writeProjectsSectionCollapsed(collapsed: boolean): void {
   else removePref(APP_PREF_KEYS.collapsedProjectsSection);
   projectsSectionListeners.forEach((cb) => cb());
 }
+
+// useProjectFold is keyed by a set of roots; each section owns one sentinel
+// key so the two section folds answer in one render pass like the project
+// groups do (lib/sidebar-fold-motion.ts).
+const NO_SECTION_FOLDED: Set<string> = new Set<string>();
+const PROJECTS_SECTION_FOLDED: Set<string> = new Set<string>(["projects"]);
+const CHATS_SECTION_FOLDED: Set<string> = new Set<string>(["chats"]);
 
 function readIdSetPref(key: Parameters<typeof getPrefJson>[0]): Set<string> {
   const stored = getPrefJson<unknown>(key);
@@ -1304,8 +1311,23 @@ function SessionSidebarBase({ selectedSessionId, optimisticSession, onSelectSess
     // project's primary checkout. A folder the catalog does not know — a
     // worktree with no sessions — stays: it is a real checkout, not evidence.
     const attributeProjectFromSessions = (folder: string): string | null => {
-      const root = projectRootFor(folder);
-      return root && root !== folder ? root : null;
+      // Attribution is evidence only where something can SEE the folder: a
+      // session at that cwd (answering its project root — the project's own
+      // primary folder INCLUDED) or the loaded worktree list. A remembered
+      // checkout naming a KNOWN folder of another project — a primary root
+      // is the shape the retired lagging identity write left behind, the
+      // report "pi-desk's + opens sadoyo" — is a contaminated entry, and the
+      // "+" lands on the clicked project's own checkout. A folder nothing
+      // knows (a worktree with no sessions) is a real checkout, not
+      // evidence, so the record stands (mirrors AppShell's
+      // attributeProjectFromCatalog; projectRootFor's `?? cwd` fallback is
+      // not evidence and must not be read as attribution).
+      const session = allSessions.find((s) => s.cwd === folder);
+      if (session) return session.projectRoot ?? session.cwd;
+      if (worktreeState?.isTopLevel && worktreeState.worktrees.some((w) => w.path === folder)) {
+        return worktreeState.projectRoot;
+      }
+      return null;
     };
     const cwd = workspaceKind === "project"
       ? (resolveRememberedCheckout(baseCwd, attributeProjectFromSessions) ?? baseCwd)
@@ -1734,6 +1756,35 @@ function SessionSidebarBase({ selectedSessionId, optimisticSession, onSelectSess
   const chatsFolded = !trimmedSessionQuery && chatsCollapsed;
   // Search reveals both active and archived matches without overwriting folds.
   const projectsSectionFolded = !trimmedSessionQuery && projectsSectionCollapsed;
+  // The Projects and Chats section folds ride the sidebar's own engine
+  // (lib/sidebar-fold-motion.ts), the measured-height transition a project
+  // group uses: folding a section slides the rows below it continuously, and
+  // the section's rows stay mounted while the box shrinks to zero. A restore
+  // is never a fold: the server snapshot renders both sections open and the
+  // stored preference lands right after hydration, so only a header click
+  // arms the transition (the gesture ref).
+  const sectionGestureRef = useRef(false);
+  const projectsSectionFold = useProjectFold(projectsSectionFolded ? PROJECTS_SECTION_FOLDED : NO_SECTION_FOLDED);
+  const chatsSectionFold = useProjectFold(chatsFolded ? CHATS_SECTION_FOLDED : NO_SECTION_FOLDED);
+  const projectsBodyMounted = !projectsSectionFolded
+    || (sectionGestureRef.current && projectsSectionFold.closing.has("projects"));
+  const chatsBodyMounted = !chatsFolded
+    || (sectionGestureRef.current && chatsSectionFold.closing.has("chats"));
+  const chatsListRef = useRef<HTMLDivElement | null>(null);
+  const chatsGrowFromRef = useRef<number | null>(null);
+  // "Show N more" and "Show archived" add rows to the chats list: the box
+  // grows from the height it had to the height it reaches, so the rows below
+  // slide in with the arriving rows instead of appearing at full height.
+  useLayoutEffect(() => {
+    const from = chatsGrowFromRef.current;
+    if (from === null) return;
+    chatsGrowFromRef.current = null;
+    if (chatsListRef.current) animateSidebarExpansion(chatsListRef.current, from);
+  });
+  const setProjectsSectionFolded = (folded: boolean) => {
+    sectionGestureRef.current = true;
+    writeProjectsSectionCollapsed(folded);
+  };
   // Every pinned, unread and running chat stays in the preview window; the usual five rows of
   // recency fill in below them.
   const alwaysVisibleChatFamilies = chatFamilies.filter((family) => (
@@ -1772,6 +1823,7 @@ function SessionSidebarBase({ selectedSessionId, optimisticSession, onSelectSess
     }
   }
   const setChatsFolded = (folded: boolean) => {
+    sectionGestureRef.current = true;
     writeChatsCollapsed(folded);
     if (folded) setChatSessionPages(0);
   };
@@ -2198,7 +2250,7 @@ function SessionSidebarBase({ selectedSessionId, optimisticSession, onSelectSess
             data-sidebar-tree-row
             aria-expanded={!projectsSectionFolded}
             title={t(projectsSectionFolded ? "sidebar.expandProjectsSection" : "sidebar.collapseProjectsSection")}
-            onClick={() => writeProjectsSectionCollapsed(!projectsSectionCollapsed)}
+            onClick={() => setProjectsSectionFolded(!projectsSectionCollapsed)}
           >
             <span className="sidebar-project-tree-title">{t("sidebar.projects")}</span>
             {/* Count active project groups, not sessions or archived projects. */}
@@ -2254,7 +2306,24 @@ function SessionSidebarBase({ selectedSessionId, optimisticSession, onSelectSess
             </button>
           </div>
         </div>
-        {!projectsSectionFolded && (activeProjects.length === 0 && !(trimmedSessionQuery && archivedProjects.length > 0) ? (
+        {projectsBodyMounted && (
+          <div
+            className="sidebar-projects-section-body"
+            data-fold={projectsSectionFolded ? "closing" : "opening"}
+            // The section rides the sidebar's own fold engine
+            // (lib/sidebar-fold-motion.ts): the Chats header below slides up
+            // continuously as the projects shrink, and the rows unmount when
+            // the box reaches zero height, not on a timer.
+            ref={(element) => {
+              if (!element) return;
+              applySidebarFold(element, {
+                closed: projectsSectionFolded,
+                animateOpen: sectionGestureRef.current && projectsSectionFold.opening.has("projects"),
+                onSettled: () => projectsSectionFold.settle("projects"),
+              });
+            }}
+          >
+          {activeProjects.length === 0 && !(trimmedSessionQuery && archivedProjects.length > 0) ? (
           <div className="sidebar-project-tree-empty">
             {loading
               ? t("sidebar.loading")
@@ -2296,10 +2365,10 @@ function SessionSidebarBase({ selectedSessionId, optimisticSession, onSelectSess
                   </div>
                 )}
           </div>
-        ) : projectViewMode === "timeline"
-          ? renderTimeline()
-          : activeProjects.map((group) => renderProjectGroup(group)))}
-        {!projectsSectionFolded && archivedProjects.length > 0 && (
+          ) : projectViewMode === "timeline"
+            ? renderTimeline()
+            : activeProjects.map((group) => renderProjectGroup(group))}
+          {archivedProjects.length > 0 && (
           <ArchivedProjectsSection
             count={archivedProjects.length}
             expanded={archiveShown}
@@ -2311,6 +2380,8 @@ function SessionSidebarBase({ selectedSessionId, optimisticSession, onSelectSess
           >
             {archivedProjects.map((group) => renderProjectGroup(group, true))}
           </ArchivedProjectsSection>
+          )}
+          </div>
         )}
 
         <div className={`sidebar-project-tree-header sidebar-chats-header${chatsMenuOpen ? " is-menu-open" : ""}`}>
@@ -2391,8 +2462,23 @@ function SessionSidebarBase({ selectedSessionId, optimisticSession, onSelectSess
             </button>
           </div>
         </div>
-        {!chatsFolded && (
-        <div className="sidebar-project-tree-children sidebar-chats-list">
+        {chatsBodyMounted && (
+        <div
+          className="sidebar-project-tree-children sidebar-chats-list"
+          data-fold={chatsFolded ? "closing" : "opening"}
+          // The section rides the same measured-height fold as a project
+          // group (lib/sidebar-fold-motion.ts); it keeps the children-box
+          // class so the CSS height transition applies.
+          ref={(element) => {
+            chatsListRef.current = element;
+            if (!element) return;
+            applySidebarFold(element, {
+              closed: chatsFolded,
+              animateOpen: sectionGestureRef.current && chatsSectionFold.opening.has("chats"),
+              onSettled: () => chatsSectionFold.settle("chats"),
+            });
+          }}
+        >
           {visibleChatFamilies.map((family) => (
             <Fragment key={family.root.id}>{renderChatFamily(family)}</Fragment>
           ))}
@@ -2405,7 +2491,10 @@ function SessionSidebarBase({ selectedSessionId, optimisticSession, onSelectSess
             <button
               type="button"
               className="sidebar-project-tree-show-more"
-              onClick={() => setChatSessionPages((pages) => pages + 1)}
+              onClick={() => {
+                chatsGrowFromRef.current = chatsListRef.current?.offsetHeight ?? null;
+                setChatSessionPages((pages) => pages + 1);
+              }}
             >
               {t("sidebar.showMoreSessions", {
                 count: Math.min(MAX_VISIBLE_CHAT_SESSIONS, hiddenChatFamilyCount),
@@ -2417,7 +2506,10 @@ function SessionSidebarBase({ selectedSessionId, optimisticSession, onSelectSess
               type="button"
               className="sidebar-project-tree-show-more sidebar-chats-archived-toggle"
               aria-expanded={showArchivedChats}
-              onClick={() => setShowArchivedChats((open) => !open)}
+              onClick={() => {
+                chatsGrowFromRef.current = chatsListRef.current?.offsetHeight ?? null;
+                setShowArchivedChats((open) => !open);
+              }}
             >
               {t(showArchivedChats ? "sidebar.hideArchivedChats" : "sidebar.showArchivedChats", {
                 count: archivedChatFamilies.length,
@@ -2694,6 +2786,18 @@ const ProjectGroupSection = memo(function ProjectGroupSection({
   // useMemo'd so the 955-session group is not rebuilt when a neighbour folds,
   // and reopening the same project reuses the tree it built. isCollapsed and
   // the fold phase arrive as props; that derivation stays in the parent.
+  const childrenBoxRef = useRef<HTMLDivElement | null>(null);
+  const growFromRef = useRef<number | null>(null);
+  // "Show N more" and "Show archived" add rows to the group's list: the box
+  // grows from the height it had to the height it reaches (the fold's
+  // measured-height curve), so the new rows and everything below slide into
+  // place with them instead of appearing at full height at once.
+  useLayoutEffect(() => {
+    const from = growFromRef.current;
+    if (from === null) return;
+    growFromRef.current = null;
+    if (childrenBoxRef.current) animateSidebarExpansion(childrenBoxRef.current, from);
+  });
   const fullGroupTree = useMemo(() => buildSessionTree(group.sessions), [group.sessions]);
   const archivedGroupTree = useMemo(
     () => (trimmedSessionQuery
@@ -2896,6 +3000,7 @@ const ProjectGroupSection = memo(function ProjectGroupSection({
             // a height transition is what moves the projects below continuously, and the
             // closing rows unmount when the height reaches zero, not on a timer.
             ref={(element) => {
+              childrenBoxRef.current = element;
               if (!element) return;
               applySidebarFold(element, {
                 closed: isCollapsed,
@@ -2932,7 +3037,10 @@ const ProjectGroupSection = memo(function ProjectGroupSection({
               <button
                 type="button"
                 className="sidebar-project-tree-show-more"
-                onClick={() => onRequestMoreSessions(group.projectRoot)}
+                onClick={() => {
+                  growFromRef.current = childrenBoxRef.current?.offsetHeight ?? null;
+                  onRequestMoreSessions(group.projectRoot);
+                }}
               >
                 {t("sidebar.showMoreSessions", {
                   count: Math.min(MAX_VISIBLE_PROJECT_SESSIONS, hiddenSessionCount),
@@ -2944,7 +3052,10 @@ const ProjectGroupSection = memo(function ProjectGroupSection({
                 type="button"
                 className="sidebar-project-tree-show-more sidebar-chats-archived-toggle"
                 aria-expanded={showingArchived}
-                onClick={() => onToggleShowingArchived(group.projectRoot)}
+                onClick={() => {
+                  growFromRef.current = childrenBoxRef.current?.offsetHeight ?? null;
+                  onToggleShowingArchived(group.projectRoot);
+                }}
               >
                 {t(showingArchived ? "sidebar.hideArchivedChats" : "sidebar.showArchivedChats", {
                   count: archivedGroupTree.length,

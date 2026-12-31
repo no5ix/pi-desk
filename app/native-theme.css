@@ -468,6 +468,13 @@
  .sidebar-project-tree-children {
   min-width: 0;
 }
+/* The Projects section's fold box (components/SessionSidebar.tsx): one wrapper
+   around the project rows and the archived section, so the measured-height
+   fold has one element to move. The rows' own styles are class-based, so the
+   extra level paints nothing. */
+.sidebar-projects-section-body {
+  min-width: 0;
+}
 .sidebar-project-context-menu {
   position: fixed;
   z-index: var(--z-modal);
@@ -4237,19 +4244,23 @@ button.sidebar-project-tree-chip:focus-visible {
    jump when the content is removed. The engine has a numeric start and end here, so no
    `interpolate-size` support is needed. */
 .sidebar-project-tree-children[data-fold="opening"],
-.sidebar-project-tree-children[data-fold="closing"] {
+.sidebar-project-tree-children[data-fold="closing"],
+.sidebar-projects-section-body[data-fold="opening"],
+.sidebar-projects-section-body[data-fold="closing"] {
   overflow: hidden;
   transition:
     height var(--dur-fold) var(--ease-fold),
     padding-bottom var(--dur-fold) var(--ease-fold),
     opacity var(--dur-fold) var(--ease-fold);
 }
-.sidebar-project-tree-children[data-fold="closing"] {
+.sidebar-project-tree-children[data-fold="closing"],
+.sidebar-projects-section-body[data-fold="closing"] {
   pointer-events: none;
 }
 @media (prefers-reduced-motion: reduce) {
   /* The module jumps to the end state and unmounts the closing rows at once. */
-  .sidebar-project-tree-children[data-fold] { transition: none; }
+  .sidebar-project-tree-children[data-fold],
+  .sidebar-projects-section-body[data-fold] { transition: none; }
 }
 
 /* A worker row's family fold (components/SessionSidebar.tsx, SessionFamilyItem):

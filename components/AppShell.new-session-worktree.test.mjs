@@ -48,8 +48,8 @@ test("the sidebar's + opens AND reports the remembered checkout", () => {
   );
   assert.ok(handler.length > 0, "the sidebar's new-session handler is findable");
   assert.match(handler, /const cwd = workspaceKind === "project"\s*\? \(resolveRememberedCheckout\(baseCwd, attributeProjectFromSessions\) \?\? baseCwd\)\s*: baseCwd;/);
-  assert.match(handler, /const attributeProjectFromSessions = \(folder: string\): string \| null => \{\s*const root = projectRootFor\(folder\);\s*return root && root !== folder \? root : null;/,
-    "a remembered checkout the catalog attributes to ANOTHER project is a contaminated entry and opens the clicked project's primary checkout");
+  assert.match(handler, /const attributeProjectFromSessions = \(folder: string\): string \| null => \{[\s\S]*?const session = allSessions\.find\(\(s\) => s\.cwd === folder\);\s*if \(session\) return session\.projectRoot \?\? session\.cwd;[\s\S]*?worktreeState\?\.isTopLevel && worktreeState\.worktrees\.some\(\(w\) => w\.path === folder\)\)\s*\{\s*return worktreeState\.projectRoot;\s*\}\s*return null;/,
+    "a remembered checkout that names a KNOWN folder of ANOTHER project — the project's own primary root included, the shape behind the report pi-desk's + opens sadoyo — is a contaminated entry and opens the clicked project's primary checkout; a folder the catalog does not know is a real checkout, not evidence");
   assert.ok(handler.includes("if (cwd !== selectedCwd) setSelectedCwd(cwd);"),
     "the sidebar selects the folder the composer opens on — not the primary root");
   assert.ok(handler.includes("onNewSession?.(tempId, cwd, workspaceKind);"),
