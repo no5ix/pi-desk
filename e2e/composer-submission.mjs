@@ -159,8 +159,13 @@ page.on("request", (req) => {
   const url = req.url();
   if (!url.includes("/api/")) return;
   const path = url.replace(BASE_URL, "").split("?")[0];
-  if (/(agent\/new|agent\/[^/]+$|events|api\/sessions$)/.test(path) && ["POST", "GET"].includes(req.method())) {
+  if (/(agent\/new|agent\/[^/]+$|events|api\/sessions$|scheduled-tasks)/.test(path) && ["POST", "GET"].includes(req.method())) {
     netEvents.push({ t: clickAt ? Date.now() - clickAt : -1, ev: `${req.method()} ${path}` });
+  }
+});
+page.on("response", (res) => {
+  if (res.status() >= 400 && res.url().includes("/api/")) {
+    netEvents.push({ t: clickAt ? Date.now() - clickAt : -1, ev: `HTTP ${res.status()} ${res.url().replace(BASE_URL, "").split("?")[0]}` });
   }
 });
 
@@ -248,6 +253,14 @@ await page.evaluate(({ mark }) => {
       taTr: ta ? (getComputedStyle(ta).transform ?? "none") : null,
       wel: welcome ? 1 : 0,
       imgs: document.querySelectorAll(".composer-attachment-thumb").length,
+      slc: document.querySelectorAll(".send-later-pending-creating").length,
+      dockOpt: document.querySelectorAll("[data-send-later-optimistic]").length,
+      dk: document.querySelector(".chat-send-later-dock") ? 1 : 0,
+      dkTr: (() => { const r = document.querySelector("[data-send-later-optimistic]"); return r ? (getComputedStyle(r).transform ?? "none") : null; })(),
+      e2eOpt: document.querySelector(".chat-send-later-dock")?.getAttribute("data-e2e-opt") ?? "nodock",
+      e2ePend: document.querySelector(".chat-send-later-dock")?.getAttribute("data-e2e-pend") ?? "nodock",
+      dockCount: document.querySelectorAll(".chat-send-later-dock-row").length,
+      slr: document.querySelectorAll(".chat-send-later-dock .send-later-pending:not(.send-later-pending-creating)").length,
       phS: (scroll?.innerText ?? "").includes("Sending prompt...") ? 1 : 0,
       phW: (scroll?.innerText ?? "").includes("Waiting for model...") ? 1 : 0,
       row: row ? 1 : 0,
@@ -265,8 +278,42 @@ await page.evaluate(({ mark }) => {
 }, { mark: PROMPT_MARK });
 
 // The composer's expanded card must be the visual origin; capture its box at click.
+if (SCENARIO === "send-later") {
+  // Arm a real moment through the composer's `+` (the 15-minutes preset) so the press
+  // schedules instead of sending. The task fires long after the driver tears down.
+  await page.locator(".composer-plus-button").click();
+  await page.locator('.composer-plus-pages[data-page="root"] .composer-plus-row').filter({ hasText: "Send Later" }).first().focus();
+  await page.keyboard.press("Enter");
+  await page.locator('.composer-plus-page.is-sub .composer-plus-row').first().waitFor({ state: "attached", timeout: 5_000 });
+  await page.locator('.composer-plus-page.is-sub .composer-plus-row').first().focus();
+  await page.keyboard.press("Enter");
+  // The armed state is the composer card's own data attribute: the tray's pill sits in a
+  // zero-height row while folded, so `visible` here would be a clipped box's rumor.
+  await page.locator(".chat-composer[data-send-later=\"true\"]").waitFor({ state: "attached", timeout: 5_000 }).catch(async () => {
+    console.log(JSON.stringify(await page.evaluate(() => ({
+      page: document.querySelector(".composer-plus-pages")?.dataset?.page ?? null,
+      active: document.activeElement?.className ?? String(document.activeElement?.tagName),
+      activeText: document.activeElement?.textContent?.slice(0, 40) ?? "",
+      pill: Boolean(document.querySelector(".composer-send-later-pill")),
+      menuOpen: Boolean(document.querySelector(".composer-plus-menu")),
+      presets: [...document.querySelectorAll('.composer-plus-pages[data-page="send-later"] .composer-plus-row')].map((b) => b.textContent?.slice(0, 30)),
+    }))));
+    throw new Error("send-later: the moment did not arm");
+  });
+}
+
 const originBox = await page.locator(".chat-composer").boundingBox();
 
+if (SCENARIO === "send-later") {
+  console.log("PRE-CLICK", JSON.stringify(await page.evaluate(() => ({
+    ds: document.querySelector(".chat-composer")?.dataset?.sendLater ?? null,
+    pill: document.querySelector(".composer-send-later-pill-time")?.textContent ?? null,
+    ta: document.querySelector(".chat-input-textarea")?.value.slice(0, 20) ?? null,
+    btnAction: document.querySelector(".composer-send-button")?.dataset?.action ?? null,
+    btnTitle: document.querySelector(".composer-send-button")?.title ?? null,
+    expanded: document.querySelector(".chat-composer")?.dataset?.expanded ?? null,
+  }))));
+}
 clickAt = Date.now();
 await page.evaluate(() => { window.__click = performance.now(); });
 await page.locator(".composer-send-button").click();
@@ -307,7 +354,13 @@ if (SCENARIO === "follow") {
 const deadline = Date.now() + 45_000;
 let assistantDone = false;
 while (Date.now() < deadline) {
-  assistantDone = await page.locator("text=model reply for").first().isVisible().catch(() => false);
+  if (SCENARIO === "send-later") {
+    // The "run" for a Send Later press is the real waiting card taking the optimistic
+    // row's slot - that is the delivery to confirm.
+    assistantDone = await page.locator(".chat-send-later-dock .send-later-pending:not(.send-later-pending-creating)").first().isVisible().catch(() => false);
+  } else {
+    assistantDone = await page.locator("text=model reply for").first().isVisible().catch(() => false);
+  }
   if (assistantDone) break;
   await page.waitForTimeout(200);
 }
@@ -345,18 +398,20 @@ for (let i = 1; i < samples.length; i += 1) {
 }
 const doublePrompt = samples.filter((s) => (s.taLen ?? 0) > 0 && s.row === 1).map((s) => s.t);
 const rowAnimFrames = samples.filter((s) => s.row === 1 && s.rowTr && s.rowTr !== "none");
+const dkAnimFrames = samples.filter((s) => s.dk === 1 && s.dkTr && s.dkTr !== "none");
 
 const finalAnimLog = await page.evaluate(() => window.__animLog ?? []);
 
 // The New Session page opened after the run must be empty: the sent prompt and its
 // pictures live in the conversation now, not in the parked new-session draft.
 let newPageCheck = null;
-if (SCENARIO === "attach" && assistantDone) {
+if ((SCENARIO === "attach" || SCENARIO === "send-later") && assistantDone) {
   await page.goto(`${BASE_URL}/`, { waitUntil: "domcontentloaded" });
   await page.waitForTimeout(1500);
   newPageCheck = await page.evaluate(() => ({
     textLen: (document.querySelector(".chat-input-textarea")?.value ?? "MISSING").length,
     thumbs: document.querySelectorAll(".composer-attachment-thumb").length,
+    dock: document.querySelectorAll(".chat-send-later-dock .send-later-pending:not(.send-later-pending-creating)").length,
   }));
 }
 
@@ -374,6 +429,13 @@ const summary = {
     imgs_final: samples.length ? samples[samples.length - 1].imgs : null,
     t_phase_sending: first("phS", 1),
     t_phase_waiting: first("phW", 1),
+    t_dock_open: first("dk", 1),
+    t_dock_anim_start: dkAnimFrames.length ? dkAnimFrames[0].t : null,
+    t_dock_anim_end: dkAnimFrames.length ? dkAnimFrames[dkAnimFrames.length - 1].t : null,
+    t_slc_present: first("slc", 1),
+    slc_phases_seen: samples.some((s) => s.phS === 1) ? 1 : 0,
+    t_slr_present: first("slr", 1),
+    slc_final: samples.length ? samples[samples.length - 1].slc : null,
     t_row_anim_start: rowAnimFrames.length ? rowAnimFrames[0].t : null,
     t_row_anim_end: rowAnimFrames.length ? rowAnimFrames[rowAnimFrames.length - 1].t : null,
     t_assistant: assistantDone ? Date.now() - clickAt : null,

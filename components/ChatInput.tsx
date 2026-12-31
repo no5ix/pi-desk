@@ -2494,9 +2494,13 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
       // draft-key transition parks the old draft before the scheduler accepts the task.
       // Remember its owner so acceptance can retire that parked copy as well.
       const submittedDraftKey = draftKeyRef.current;
+      // `true`: the press is taken, so the words leave the box and the card folds now -
+      // the same clear-and-fold as a normal send. The prompt travels to the send-later
+      // dock in front of the reader; handleSendLater restores words, pictures and the
+      // moment if the schedule is refused.
       const accepted = await submitResolvedMessage(prompt, attachedImages, (text, images) => (
         onSendLater?.(text, images, at)
-      ));
+      ), true);
       // The moment belongs to this draft until the scheduler accepts it. On refusal the
       // callback restores both prompt and moment; do not clear the pill after that restoration.
       if (accepted) {

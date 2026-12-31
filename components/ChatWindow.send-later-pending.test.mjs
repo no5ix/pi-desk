@@ -42,7 +42,7 @@ test("the waiting Send Later card is a band row docked above the composer", () =
   assert.ok(bandAt < dockAt, "the waiting prompts dock above the composer card");
 
   // It opens and closes on the tray's own curve, like the outbox row.
-  const prepareAt = source.lastIndexOf("ComposerPrepareRow open={pendingSendLater.length > 0}", bandAt);
+  const prepareAt = source.lastIndexOf("ComposerPrepareRow open={pendingSendLater.length > 0 || sendLaterOptimistic !== null}", bandAt);
   assert.notEqual(prepareAt, -1,
     "the band row must fold with ComposerPrepareRow, not land in one frame");
   const liveFilesAt = source.indexOf('<div className="chat-live-files">');

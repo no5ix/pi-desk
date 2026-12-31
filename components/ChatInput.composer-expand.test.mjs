@@ -741,7 +741,7 @@ test("composer folds do not run a second damped spacer animation", () => {
 
 test("the new-session welcome layout holds through the fold and leaves when the optimistic prompt row lands", () => {
   assert.match(chatWindow, /const \[newSessionSubmissionPending, setNewSessionSubmissionPending\] = useState\(false\);/);
-  assert.match(chatWindow, /const isEmptyNew = \(newSessionSubmissionPending \|\| promptEntranceTarget !== null\s*\|\| \(isNew && !sessionBusy && !loading && !error\)\)[\s\S]*?messages\.length === 0/,
+  assert.match(chatWindow, /const isEmptyNew = \(newSessionSubmissionPending \|\| promptEntranceTarget !== null\s*\|\| \(isNew && !sessionBusy && !loading && !error\)\)\s*&& messages\.length === 0 && !isStreaming\s*&& sendLaterOptimistic === null && pendingSendLater\.length === 0/,
     "the pending-submission and armed-entrance latches override runtime busy/loading gates; the optimistic row (messages.length) is what ends the welcome");
   assert.match(chatWindow, /onSubmissionPendingChange=\{handleSubmissionPendingChange\}/,
     "the dock composer owns the pending visual transaction");
@@ -767,8 +767,8 @@ test("the prompt entrance moves the real row, never exposes the base style, and 
     "the element that animates is the real transcript row, measured from the composer's own prompt box");
   assert.match(chatWindow, /handle\.done\.then\(\(\) => completePromptEntrance\(target\.generation\)\)/,
     "the prompt RPC is gated on the animation's own completion, answered once per generation");
-  assert.match(chatWindow, /return \(\) => handle\.cancel\(\);/,
-    "an unmount, a session switch, or a cancelled submission ends the movement and answers the gate — the send is never stranded");
+  assert.match(chatWindow, /return \(\) => \{\s*cancelled = true;\s*if \(raf\) cancelAnimationFrame\(raf\);\s*handle\?\.cancel\(\);\s*\};/,
+    "an unmount, a session switch, or a cancelled submission ends the movement and the dock row's bounded size-wait, answering the gate — the send is never stranded");
   assert.match(sessionHook, /const \[promptEntranceTarget, setPromptEntranceTarget\] = useState</,
     "the armed entrance is state, so the transcript can paint it and answer it exactly once");
   assert.match(sessionHook, /clearPromptEntrance\(\);\n      \/\/ The event connection is shared/,
@@ -784,4 +784,20 @@ test("a missed animation event cannot strand prompt submission", () => {
     "the fold resolves on the animation's own finish, and a cancelled animation resolves the same way — no event is trusted alone");
   assert.match(fold, /return \(\) => \{[\s\S]*?animation\.cancel\(\);[\s\S]*?settleSubmission\(\);/,
     "a dep change mid-fold settles the card on the frame it stands on and releases the dispatch — a missed event strands nothing");
+});
+
+test("an armed Send Later press clears the box and folds the card, like a normal send", () => {
+  const branch = chatInput.slice(
+    chatInput.indexOf('if (sendLaterArmed && sendLaterAt !== null'),
+    chatInput.indexOf("const builtinAllowed"),
+  );
+  assert.match(
+    branch,
+    /const accepted = await submitResolvedMessage\(prompt, attachedImages, \(text, images\) => \(\s*onSendLater\?\.\(text, images, at\)\s*\), true\);/,
+    "the accepted press hands the draft to the submission handler: clear and fold at once, words never frozen in the box during the schedule",
+  );
+  assert.match(branch, /if \(accepted\) \{[\s\S]*?setSendLaterAt\(null\);/,
+    "the moment belongs to the draft until the scheduler accepts it");
+  assert.match(branch, /if \(accepted\) \{[\s\S]*?clearSentDraft\(submittedDraftKey\);[\s\S]*?clearDeviceCopy\(submittedDraftKey\);/,
+    "the promoted session key and the parked new-session key are both retired on acceptance");
 });

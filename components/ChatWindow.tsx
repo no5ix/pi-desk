@@ -21,7 +21,7 @@ import { extractTurnWrittenFiles, SESSION_WRITTEN_FILES_PANEL_ENABLED, type Writ
 import { TurnWrittenFiles } from "./TurnWrittenFiles";
 import { buildQuotedSelection } from "@/lib/quoted-selection";
 import { MessageView } from "./MessageView";
-import { SendLaterPendingCard } from "./ComposerSendLater";
+import { SendLaterCreatingCard, SendLaterPendingCard } from "./ComposerSendLater";
 import { refreshScheduledTasks, useScheduledTasks } from "@/hooks/useScheduledTasks";
 import { pendingSendLaterTasks, sendLaterDeliveredTaskIds, sendLaterMomentMs } from "@/lib/send-later";
 import type { ScheduledTaskView } from "@/lib/scheduled-tasks/types";
@@ -524,7 +524,7 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
     lastUserMsgRef, promptAnchorActive,
     branchSummaryPending, handleAbortBranchSummary, routedModel,
     handleSend, handleSendLater, handleAbort, handleAbortRetry, startSideChat, handleBranchInNewChat, handleEditContent, cancelEdit, handleModelChange,
-    promptEntranceTarget, completePromptEntrance,
+    promptEntranceTarget, completePromptEntrance, sendLaterOptimistic,
     handleCompact, handleSteer, handleFollowUp, handlePromptWithStreamingBehavior, handleAbortCompaction, handleQueuedMessageAction,
     retryLoad,
     dismissModelScopeWarnings,
@@ -572,8 +572,9 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
       session?.id ?? null,
       sendLaterDeliveredTaskIds(runDeliveries, session?.id),
       messages,
+      isNew ? newSessionCwd : null,
     ),
-    [scheduledTasks, session?.id, runDeliveries, messages],
+    [scheduledTasks, session?.id, runDeliveries, messages, isNew, newSessionCwd],
   );
 
   /**
@@ -1895,9 +1896,14 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
   // The row — not the session's birth — ends the welcome page: hooks/useAgentSession.ts
   // inserts it at the composer fold's end, while the session is still being reserved. The
   // armed entrance keeps the transcript mounted across the frame where the row lands.
+  // A prompt scheduled from this page outranks the greeting: the waiting card is the
+  // page's content - the prompt is visibly on its way, and after the create the task is
+  // what the reader left the composer to look at. The welcome returns only when this
+  // page holds no schedule.
   const isEmptyNew = (newSessionSubmissionPending || promptEntranceTarget !== null
     || (isNew && !sessionBusy && !loading && !error))
-    && messages.length === 0 && !isStreaming;
+    && messages.length === 0 && !isStreaming
+    && sendLaterOptimistic === null && pendingSendLater.length === 0;
 
   // The prompt's entrance: the sent prompt travels from the composer into the conversation
   // as ONE element — the real user row the send inserted — not a clone and not an extra
@@ -1917,17 +1923,48 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
     for (const el of scrollContainerRef.current?.querySelectorAll<HTMLElement>("[data-message-key]") ?? []) {
       if (el.dataset.messageKey === target.key) { row = el; break; }
     }
-    if (!row) {
+    const composerPrompt = chatInputRef?.current?.getComposerPromptElement() ?? null;
+    const rect = (r: DOMRect) => ({ top: r.top, left: r.left, width: r.width, height: r.height });
+    // A transcript row mounts at its settled size and plays on the spot. The optimistic
+    // send-later row is mounted by the tray's opening curve: it is absent on the effect's
+    // frame and zero-area on its first painted frames, so the entrance looks for it and
+    // gives it its moment to open - each step measured fresh, the whole thing bounded, and
+    // a row that never arrives answers the gate (the create is never stranded by the
+    // animation; a row that arrives too small plays from its real box, never a stale one).
+    const isDockRow = target.key.startsWith("send-later-");
+    if (!row && !isDockRow) {
       completePromptEntrance(target.generation);
       return;
     }
-    const composerPrompt = chatInputRef?.current?.getComposerPromptElement() ?? null;
-    const rowRect = row.getBoundingClientRect();
-    const composerRect = composerPrompt?.getBoundingClientRect() ?? rowRect;
-    const rect = (r: DOMRect) => ({ top: r.top, left: r.left, width: r.width, height: r.height });
-    const handle = playPromptEntrance(row, rect(rowRect), rect(composerRect));
-    void handle.done.then(() => completePromptEntrance(target.generation));
-    return () => handle.cancel();
+    const openedHeight = isDockRow ? 40 : 2;
+    const startedAt = performance.now();
+    let handle: { done: Promise<unknown>; cancel: () => void } | null = null;
+    let raf = 0;
+    let cancelled = false;
+    const step = () => {
+      if (cancelled) return;
+      if (!row) {
+        row = document.querySelector<HTMLElement>(`[data-send-later-optimistic="${target.key}"]`);
+      }
+      const rowRect = row?.getBoundingClientRect() ?? null;
+      if (!row || !rowRect || rowRect.width < 2 || rowRect.height < openedHeight) {
+        if (performance.now() - startedAt > 600) {
+          completePromptEntrance(target.generation);
+          return;
+        }
+        raf = requestAnimationFrame(step);
+        return;
+      }
+      const composerRect = composerPrompt?.getBoundingClientRect() ?? rowRect;
+      handle = playPromptEntrance(row, rect(rowRect), rect(composerRect));
+      void handle.done.then(() => completePromptEntrance(target.generation));
+    };
+    step();
+    return () => {
+      cancelled = true;
+      if (raf) cancelAnimationFrame(raf);
+      handle?.cancel();
+    };
   }, [promptEntranceTarget, completePromptEntrance, chatInputRef, scrollContainerRef]);
   // The conversation's scrollport is an overlay scrollbar like the file list's: no bar at
   // rest, the thumb only while the box moves, and it fades on the same beat — one hook
@@ -3474,8 +3511,22 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
             stays put until the task is processed: delivered into this conversation, cancelled
             here, or cancelled on the Scheduled page. The fold is the composer tray's own curve
             (components/ComposerPrepareRow.tsx), the same one the outbox row opens on. */}
-        <ComposerPrepareRow open={pendingSendLater.length > 0} className="chat-send-later-prepare">
-          <div className="chat-send-later-dock">
+        <ComposerPrepareRow open={pendingSendLater.length > 0 || sendLaterOptimistic !== null} className="chat-send-later-prepare">
+          <div className="chat-send-later-dock" data-e2e-opt={sendLaterOptimistic ? sendLaterOptimistic.key.slice(-4) : "null"} data-e2e-pend={String(pendingSendLater.length)}>
+            {sendLaterOptimistic && (
+              <div
+                key={sendLaterOptimistic.key}
+                className="chat-send-later-dock-row"
+                data-send-later-optimistic={sendLaterOptimistic.key}
+              >
+                <SendLaterCreatingCard
+                  prompt={sendLaterOptimistic.prompt}
+                  images={sendLaterOptimistic.images}
+                  atMs={sendLaterOptimistic.atMs}
+                  locale={locale}
+                />
+              </div>
+            )}
             {pendingSendLater.map((task) => (
               <div key={task.id} className="chat-send-later-dock-row">
                 <SendLaterPendingCard task={task} locale={locale} onEdit={editScheduledPrompt} />

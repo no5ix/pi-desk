@@ -3870,6 +3870,15 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     if (gate) gate.resolve();
   }, []);
 
+  // A Send Later prompt from the moment of the click (the composer has cleared and folded)
+  // until the scheduler's create answers. The send-later dock renders this prompt's waiting
+  // row in the slot the real card occupies, so acceptance replaces the row in place: the
+  // prompt is visibly travelling from the box to the schedule the whole way, never hidden
+  // behind a session birth.
+  const [sendLaterOptimistic, setSendLaterOptimistic] = useState<
+    { key: string; prompt: string; images: AttachedImage[]; atMs: number } | null
+  >(null);
+
   const handleSend = useCallback(async (
     message: string,
     images?: AttachedImage[],
@@ -4205,15 +4214,23 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       }
     }
 
+    // The ordinary send's beats, dock for a destination: the words have left the composer
+    // (ChatInput clears and folds on the accepted press), an optimistic waiting row joins
+    // the send-later dock at the fold's end — the very slot the real card occupies, so the
+    // acceptance replaces the row in place — and the prompt animates from the composer into
+    // that row. The create POST waits for the animation to land, never for a runtime.
+    // A brand-new conversation is NOT minted here: the task names the folder and the runner
+    // opens the conversation when the moment arrives. Creating it at schedule time would put
+    // a ~5s session birth in front of the schedule and navigate the page mid-send — and the
+    // promoted page's pending-prompt machinery then sends the prompt for real, which is the
+    // bug class this shape closes.
+    const optimisticKey = `send-later-${crypto.randomUUID()}`;
+    const entranceDone = source === "edit" ? Promise.resolve() : armPromptEntrance(optimisticKey);
+    setSendLaterOptimistic({ key: optimisticKey, prompt: trimmed, images: images ?? [], atMs });
+    const targetSessionId = session?.id ?? null;
+
     try {
-      // A prompt can only be scheduled into a conversation that exists, so a brand new one
-      // is created first — the same call a normal send makes, without the prompt.
-      let targetSessionId = session?.id ?? null;
-      if (!targetSessionId && isNew && newSessionCwd) {
-        const sid = await ensureNewSession();
-        if (!sid) throw new Error("Unable to create a session for the prompt");
-        targetSessionId = sid;
-      }
+      await entranceDone;
       // A targeted Send Later run keeps the conversation's own tools; its task preset is
       // descriptive metadata, not the tool allow-list used by the run. Do not put the user's
       // Send Later gesture behind get_tools: a just-created session may still be binding
@@ -4247,6 +4264,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // The shared app-events stream and a background list refresh then reconcile the rest of
       // the store; they must not hold up the gesture that just created the task.
       upsertScheduledTask(createdTask.task);
+      // The real card has taken the optimistic row's slot in the dock.
+      setSendLaterOptimistic(null);
       void refreshScheduledTasks();
       if (toolPreset === CONFIGURED_TOOL_PRESET && targetSessionId) {
         // The task already exists and its waiting card is visible. Resolve the configured
@@ -4307,6 +4326,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       return true;
     } catch (error) {
       console.error("Failed to schedule the prompt:", error);
+      // The dock row folds away and the gate opens: the prompt is on its way back to the
+      // box, not stranded in a half-created schedule.
+      setSendLaterOptimistic(null);
+      clearPromptEntrance();
       addNotice({ type: "error", message: errorMessage(error) });
       if (editTarget) {
         // The branch moved and no task exists to fill it: put the conversation back on the
@@ -4318,7 +4341,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       restoreSubmission(message, images, sendDraftKey, atMs);
       return false;
     }
-  }, [addNotice, branchSummarySessionIdRef, composerDraftKey, displayModel, displayThinkingLevel, editDraftKey, editEntryId, ensureNewSession, isNew, loadTools, newSessionCwd, promoteNewSession, restoreSubmission, session, setEdit, t, toolPreset]);
+  }, [addNotice, armPromptEntrance, branchSummarySessionIdRef, clearPromptEntrance, composerDraftKey, displayModel, displayThinkingLevel, editDraftKey, editEntryId, isNew, loadTools, newSessionCwd, promoteNewSession, restoreSubmission, session, setEdit, t, toolPreset]);
 
   const executeBash = useCallback(async (command: string, excludeFromContext: boolean) => {
     if (agentRunningRef.current || bashRunningRef.current) return;
@@ -5610,7 +5633,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     // Actions
     branchSummaryPending, handleAbortBranchSummary, routedModel,
     handleSend, handleSendLater, handleAbort, handleAbortRetry, startSideChat, handleFork, handleBranchInNewChat, handleNavigate, handleModelChange,
-    promptEntranceTarget, completePromptEntrance, clearPromptEntrance,
+    promptEntranceTarget, completePromptEntrance, clearPromptEntrance, sendLaterOptimistic,
     handleCompact, handleSteer, handleFollowUp, handlePromptWithStreamingBehavior, handleAbortCompaction, handleQueuedMessageAction,
     handleRecallQueue,
     handleBuiltinSlashCommand,

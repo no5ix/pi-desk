@@ -1207,3 +1207,27 @@ test("Send Later publishes the waiting task without waiting for configured tools
   assert.match(sendLaterSource, /scheduledApi\.update\(createdTask\.task\.id,\s*\{[\s\S]*?toolPreset: resolvedPreset/);
   assert.match(sendLaterSource, /acknowledgeUnattendedWrites: true/);
 });
+
+test("Send Later takes the ordinary send's beats: fold, optimistic dock row, entrance-gated create", () => {
+  const sendLaterSource = source.slice(
+    source.indexOf("  const handleSendLater = useCallback"),
+    source.indexOf("  const executeBash = useCallback"),
+  );
+  const optimisticIndex = sendLaterSource.indexOf("setSendLaterOptimistic({");
+  const gateIndex = sendLaterSource.indexOf("await entranceDone;");
+  const createIndex = sendLaterSource.indexOf("const createdTask = await createSendLaterTask");
+  const retireIndex = sendLaterSource.indexOf("setSendLaterOptimistic(null);\n      void refreshScheduledTasks()");
+
+  assert.ok(optimisticIndex >= 0, "the dock row is armed for the prompt the moment the press is taken");
+  assert.ok(optimisticIndex < gateIndex && gateIndex < createIndex,
+    "the create waits for the prompt to land in its dock row, and for nothing else");
+  assert.doesNotMatch(sendLaterSource, /ensureNewSession\(\)/,
+    "no conversation is minted at schedule time: the task names the folder and the runner opens the conversation at the moment — a mid-schedule navigation let the promoted page re-send the prompt for real");
+  assert.ok(retireIndex > createIndex, "the real card replaces the optimistic row in place");
+  assert.match(sendLaterSource, /armPromptEntrance\(optimisticKey\)/,
+    "the prompt animates from the composer into the dock row");
+  assert.match(sendLaterSource, /source === "edit" \? Promise\.resolve\(\) : armPromptEntrance/,
+    "a schedule from the prompt's own row skips the flight, as a normal edit send does");
+  assert.match(sendLaterSource, /} catch \(error\) \{[\s\S]*?setSendLaterOptimistic\(null\);\s*clearPromptEntrance\(\);/,
+    "a refusal folds the row away and opens the gate, so the words return to the box");
+});

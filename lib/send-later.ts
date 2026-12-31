@@ -9,7 +9,7 @@
  * carries a prompt into a session at that moment.
  */
 
-import { MAX_DURATION_MINUTES, MAX_NAME_LENGTH } from "./scheduled-tasks/types";
+import { MAX_DURATION_MINUTES, MAX_NAME_LENGTH } from "./scheduled-tasks/types.ts";
 import type { ScheduledTaskView } from "./scheduled-tasks/types";
 import type { TaskInput } from "./scheduled-tasks/client";
 import type { Base64ImageAttachment } from "./image-attachments";
@@ -565,12 +565,20 @@ export function pendingSendLaterTasks(
   sessionId: string | null | undefined,
   deliveredTaskIds?: ReadonlySet<string>,
   transcriptMessages?: readonly unknown[],
+  newSessionCwd?: string | null,
 ): ScheduledTaskView[] {
-  if (!sessionId) return [];
+  // A conversation's own card is the task that names it. On a New Session page there is no
+  // conversation yet: the task names the folder, and the runner mints the conversation when
+  // the moment arrives - the waiting card belongs to the page that scheduled it until then.
+  if (!sessionId && !newSessionCwd) return [];
   return tasks
     .filter((task) =>
-      task.targetSessionId === sessionId
-      && !sendLaterPromptArrived(task, sessionId)
+      (task.targetSessionId
+        ? task.targetSessionId === sessionId
+        : Boolean(newSessionCwd) && task.cwd === newSessionCwd)
+      // "the prompt already arrived" is a question about a conversation; the folder-targeted
+      // task has none yet - the runner mints it at the moment.
+      && (!sessionId || !sendLaterPromptArrived(task, sessionId))
       && !(deliveredTaskIds?.has(task.id) ?? false)
       && !sendLaterPromptInTranscript(task, transcriptMessages)
       && isSendLaterTask(task))

@@ -734,3 +734,52 @@ export function SendLaterPendingCard({
     </div>
   );
 }
+
+/**
+ * The waiting row for a Send Later prompt that is on its way to the scheduler: the
+ * composer has cleared and folded, the prompt is animating into THIS row, and the create
+ * response replaces the row with the real `SendLaterPendingCard` in the same slot. No
+ * actions: there is no task to send now, edit, cancel, or reschedule yet - the pill is a
+ * readout, and the dot is the breath of a create that has not come back.
+ */
+export function SendLaterCreatingCard({ prompt, images, atMs, locale }: {
+  prompt: string;
+  images: { data: string; mimeType: string }[];
+  atMs: number;
+  locale?: string;
+}) {
+  const { t } = useI18n();
+  const label = formatSendLaterTime(atMs, locale);
+  return (
+    <div
+      className="send-later-pending send-later-pending-creating"
+      role="group"
+      aria-label={t("chat.sendLaterPendingLabel", { time: label })}
+    >
+      <div className="composer-send-later-row send-later-pending-row">
+        <span className="composer-send-later-pill send-later-pending-pill" title={label}>
+          <ClockIcon size={12} strokeWidth={1.9} />
+          <span className="composer-send-later-pill-time">{label}</span>
+          <span className="composer-send-later-pill-relative">{formatSendLaterRelative(atMs)}</span>
+          <span className="send-later-pending-creating-dot" aria-hidden="true" />
+        </span>
+      </div>
+      <div className="send-later-pending-bubble">
+        {images.length > 0 ? (
+          <div className="send-later-pending-images">
+            {images.map((image, index) => (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                key={index}
+                className="send-later-pending-image"
+                src={`data:${image.mimeType};base64,${image.data}`}
+                alt=""
+              />
+            ))}
+          </div>
+        ) : null}
+        {prompt ? <span className="send-later-pending-text">{prompt}</span> : null}
+      </div>
+    </div>
+  );
+}
