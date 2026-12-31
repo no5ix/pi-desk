@@ -237,7 +237,7 @@ test("Chats sit beside Projects and never enter project grouping", () => {
 
 test("Chats show five families at a time even when there are no projects", () => {
   assert.match(source, /const MAX_VISIBLE_CHAT_SESSIONS = 5/);
-  assert.match(source, /: chatFamilies\.slice\(0, Math\.max\(MAX_VISIBLE_CHAT_SESSIONS \* \(chatSessionPages \+ 1\), alwaysVisibleChatFamilies\)\)/);
+  assert.match(source, /: chatFamilies\.slice\(0, Math\.max\(MAX_VISIBLE_CHAT_SESSIONS, alwaysVisibleChatFamilies\)\s*\+\s*MAX_VISIBLE_CHAT_SESSIONS \* chatSessionPages\)/);
   assert.match(source, /setChatSessionPages\(\(pages\) => pages \+ 1\)/);
   assert.match(source, /!loading && !error && chatFamilies\.length === 0/);
   assert.match(source, /sidebar-chats-empty/);
@@ -316,9 +316,9 @@ test("chats can be pinned and archived, ordered by recency with no date groups",
   assert.match(source, /trimmedSessionQuery\s*\? orderedChatFamilies\s*: orderedChatFamilies\.filter\(\(family\) => !archivedChats\.has\(family\.root\.id\)\)/);
   // Rows already show their own relative time, so the list has no Today / This week headings.
   assert.doesNotMatch(source, /sidebar-chats-group-label|chatsToday|CHAT_GROUP_LABEL_KEYS/);
-  // The +5 paging still runs over the whole order, and the window never drops a
-  // pinned, unread or running chat.
-  assert.match(source, /: chatFamilies\.slice\(0, Math\.max\(MAX_VISIBLE_CHAT_SESSIONS \* \(chatSessionPages \+ 1\), alwaysVisibleChatFamilies\)\)/);
+  // The +5 paging stacks on top of the rows the window always shows (pin, unread,
+  // running, Send Later), so every click reveals five more rows.
+  assert.match(source, /: chatFamilies\.slice\(0, Math\.max\(MAX_VISIBLE_CHAT_SESSIONS, alwaysVisibleChatFamilies\)\s*\+\s*MAX_VISIBLE_CHAT_SESSIONS \* chatSessionPages\)/);
   assert.match(
     source,
     /const alwaysVisibleChatFamilies = chatFamilies\.filter\(\(family\) => \(\s*previewRowIsAlwaysVisible\(family, chatPreviewPredicates\)\s*\)\)\.length;/,
@@ -453,10 +453,10 @@ test("projects start folded and the reader's unfolds persist across reloads", ()
 test("show more reveals five sessions at a time and a project toggle resets it", () => {
   assert.match(source, /getPrefJson<unknown>\(APP_PREF_KEYS\.expandedProjects\)/);
   assert.match(source, /setPrefJson\(APP_PREF_KEYS\.expandedProjects, projectSessionPages\)/);
-  // The page grows by five, and never shrinks below the pinned + running rows.
+  // The page grows by five on top of the pinned + running base, so every click moves the window.
   assert.match(
     source,
-    /const visibleSessionLimit = Math\.max\(MAX_VISIBLE_PROJECT_SESSIONS \* \(extraPages \+ 1\), alwaysVisibleRoots\);/,
+    /const visibleSessionLimit = Math\.max\(MAX_VISIBLE_PROJECT_SESSIONS, alwaysVisibleRoots\)\s*\+\s*MAX_VISIBLE_PROJECT_SESSIONS \* extraPages;/,
   );
   assert.match(
     source,
@@ -487,7 +487,7 @@ test("an open project leads with its pins, then every unread result, then every 
   );
   assert.match(
     source,
-    /const visibleSessionLimit = Math\.max\(MAX_VISIBLE_PROJECT_SESSIONS \* \(extraPages \+ 1\), alwaysVisibleRoots\);/,
+    /const visibleSessionLimit = Math\.max\(MAX_VISIBLE_PROJECT_SESSIONS, alwaysVisibleRoots\)\s*\+\s*MAX_VISIBLE_PROJECT_SESSIONS \* extraPages;/,
   );
   // A running family is the family's live work, and an unread one is a result waiting to be
   // read: the row's own session, or any run nested under it (a subagent is only reachable
@@ -563,7 +563,7 @@ test("a project's sessions are pinned through the server's state, not this brows
   );
   assert.match(
     source,
-    /const visibleSessionLimit = Math\.max\(MAX_VISIBLE_PROJECT_SESSIONS \* \(extraPages \+ 1\), alwaysVisibleRoots\);/,
+    /const visibleSessionLimit = Math\.max\(MAX_VISIBLE_PROJECT_SESSIONS, alwaysVisibleRoots\)\s*\+\s*MAX_VISIBLE_PROJECT_SESSIONS \* extraPages;/,
   );
   // A pin made in another window arrives: the running frames carry the state's
   // revision, and the sidebar hands it to the hook.
@@ -750,4 +750,16 @@ test("the New session row has a disabled render gate without losing its implemen
   const handler = source.indexOf("onClick={() => handleNewSession()}", gate);
   assert.ok(gate >= 0 && row > gate && handler > row,
     "the existing New session handler stays behind the temporary gate");
+});
+
+test("every Show 5 more click adds a page on top of the always-visible rows", () => {
+  // A project with more pinned/unread/running/Send Later rows than the five-row base left
+  // "Show 5 more" inert: the window Math.max(MAX * (pages + 1), alwaysVisible) answered
+  // max(10, 10) = 10 for the first click — the same rows, nothing — and only the second
+  // click (max(15, 10) = 15) grew it (the auto-toc report). The page multiplier stacks on
+  // top of the always-visible base, so every click reveals MAX more rows in both lists.
+  assert.match(source, /const visibleSessionLimit = Math\.max\(MAX_VISIBLE_PROJECT_SESSIONS, alwaysVisibleRoots\)\s*\+\s*MAX_VISIBLE_PROJECT_SESSIONS \* extraPages;/);
+  assert.match(source, /Math\.max\(MAX_VISIBLE_CHAT_SESSIONS, alwaysVisibleChatFamilies\)\s*\+\s*MAX_VISIBLE_CHAT_SESSIONS \* chatSessionPages/);
+  assert.doesNotMatch(source, /MAX_VISIBLE_PROJECT_SESSIONS \* \(extraPages \+ 1\)/);
+  assert.doesNotMatch(source, /MAX_VISIBLE_CHAT_SESSIONS \* \(chatSessionPages \+ 1\)/);
 });

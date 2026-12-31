@@ -1741,7 +1741,8 @@ function SessionSidebarBase({ selectedSessionId, optimisticSession, onSelectSess
   )).length;
   let visibleChatFamilies = trimmedSessionQuery
     ? chatFamilies
-    : chatFamilies.slice(0, Math.max(MAX_VISIBLE_CHAT_SESSIONS * (chatSessionPages + 1), alwaysVisibleChatFamilies));
+    : chatFamilies.slice(0, Math.max(MAX_VISIBLE_CHAT_SESSIONS, alwaysVisibleChatFamilies)
+      + MAX_VISIBLE_CHAT_SESSIONS * chatSessionPages);
   if (!trimmedSessionQuery && selectedSessionId) {
     const selectedFamily = chatFamilies.find((family) => (
       family.root.id === selectedSessionId
@@ -2738,14 +2739,19 @@ const ProjectGroupSection = memo(function ProjectGroupSection({
     const showingArchived = showingArchivedRoots.has(group.projectRoot);
     // The preview window never buries what the user cares about: every pinned row, every unread
     // result and every running family stays visible, and the usual five rows of recency fill in
-    // below them.
+    // below them. "Below them" is additive: the page multiplier must stack ON TOP of the
+    // always-visible rows, never compete with them under one Math.max. The multiplied shape left
+    // "Show 5 more" inert on a project whose always-visible rows already filled the window —
+    // auto-toc's ten pinned/unread/running rows made the first click redraw the same window
+    // (Math.max(10, 10) = 10) and only the second click (Math.max(15, 10) = 15) grew it.
     const alwaysVisibleRoots = useMemo(
       () => unarchivedGroupTree
         .filter((node) => previewRowIsAlwaysVisible(node, previewPredicates))
         .length,
       [unarchivedGroupTree, previewPredicates],
     );
-    const visibleSessionLimit = Math.max(MAX_VISIBLE_PROJECT_SESSIONS * (extraPages + 1), alwaysVisibleRoots);
+    const visibleSessionLimit = Math.max(MAX_VISIBLE_PROJECT_SESSIONS, alwaysVisibleRoots)
+      + MAX_VISIBLE_PROJECT_SESSIONS * extraPages;
     // Keep the selected session reachable even when it is older than the
     // collapsed preview window.
     const visibleGroupTree = useMemo(() => {
