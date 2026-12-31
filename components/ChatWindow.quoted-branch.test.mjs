@@ -31,9 +31,13 @@ test("offers compact quoting controls and sends questions to a side chat", async
 
 test("keeps the selection toolbar above the session sidebar", async () => {
   const chatSource = await readFile(new URL("./ChatWindow.tsx", import.meta.url), "utf8");
+  const cssSource = await readFile(new URL("../app/native-theme.css", import.meta.url), "utf8");
   const shellSource = await readFile(new URL("./AppShell.tsx", import.meta.url), "utf8");
 
-  const toolbar = chatSource.match(/role=\{quoteInputOpen \? "dialog" : "toolbar"\}[\s\S]*?zIndex:\s*(\d+)/);
+  // The strip's surface styles (its z-index, and the 5px radius it shares with the
+  // Quote button) live in `.chat-selection-toolbar`; the component carries the class.
+  assert.match(chatSource, /role=\{quoteInputOpen \? "dialog" : "toolbar"\}[\s\S]*?className="chat-selection-toolbar"/);
+  const toolbar = cssSource.match(/\.chat-selection-toolbar\s*\{[^}]*z-index:\s*(\d+)/);
   const sidebar = shellSource.match(/id="session-sidebar"[\s\S]*?zIndex:\s*(\d+)/);
 
   assert.ok(toolbar, "expected quote toolbar z-index");

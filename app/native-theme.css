@@ -17921,6 +17921,30 @@ html[data-standalone-safe-area]:not([data-keyboard-open]) .terminal-composer {
   background: var(--border);
 }
 
+/* The selection strip (Quote / Ask in side chat). The strip is 3px of padding around
+   the 35px buttons, so its radius is the Quote button's own — the 5px of
+   `.file-viewer-icon-button` in app/globals.css. The old `--radius-sm` (6px) made the
+   strip look squarer than the plates inside it. Static surface styles live here; the
+   component passes only the measured top/left. */
+.chat-selection-toolbar {
+  z-index: 260;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  max-width: calc(100vw - 16px);
+  max-height: calc(var(--app-viewport-height, 100dvh) - 16px);
+  overflow-y: auto;
+  padding: 3px;
+  border: var(--hairline) solid var(--border);
+  border-radius: 5px;
+  background: var(--bg);
+  box-shadow: var(--shadow-popover);
+}
+.chat-selection-toolbar[data-input-open="true"] {
+  width: min(420px, calc(100vw - 16px));
+  padding: 12px;
+}
+
 
 /* ==========================================================================
    Polish pass (2026-11): new-session welcome, quieter message metadata,

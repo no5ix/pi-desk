@@ -3276,23 +3276,12 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
           ref={quotePopoverRef}
           role={quoteInputOpen ? "dialog" : "toolbar"}
           aria-label={t(quoteInputOpen ? "chat.newQuoteChat" : "chat.askSelection")}
+          className="chat-selection-toolbar"
+          data-input-open={quoteInputOpen}
           style={{
             position: "fixed",
             top: quotedSelection.top,
             left: quotedSelection.left,
-            zIndex: 260,
-            display: "flex",
-            flexWrap: "wrap",
-            gap: 3,
-            width: quoteInputOpen ? "min(420px, calc(100vw - 16px))" : undefined,
-            maxWidth: "calc(100vw - 16px)",
-            maxHeight: "calc(var(--app-viewport-height, 100dvh) - 16px)",
-            overflowY: "auto",
-            padding: quoteInputOpen ? 12 : 3,
-            border: "var(--hairline) solid var(--border)",
-            borderRadius: "var(--radius-sm)",
-            background: "var(--bg)",
-            boxShadow: "var(--shadow-popover)",
           }}
         >
           {quoteInputOpen ? (
