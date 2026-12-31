@@ -471,8 +471,18 @@
 /* The Projects section's fold box (components/SessionSidebar.tsx): one wrapper
    around the project rows and the archived section, so the measured-height
    fold has one element to move. The rows' own styles are class-based, so the
-   extra level paints nothing. */
+   extra level paints nothing.
+   Flex column on purpose, like the group's children box above: a flex box is a
+   block formatting context, so every child margin stays INSIDE it and the
+   height the engine locks for the transition (scrollHeight) is exactly the
+   height the box has at rest. A plain block lets the last child's margin
+   collapse through the bottom edge, the release at the transition's end shrinks
+   the box by that margin, and the Chats row under it snaps over it in one
+   frame — the measured repro: one direction reversal per expand (the flash the
+   video shows), zero with this rule. */
 .sidebar-projects-section-body {
+  display: flex;
+  flex-direction: column;
   min-width: 0;
 }
 .sidebar-project-context-menu {
