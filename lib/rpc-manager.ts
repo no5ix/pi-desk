@@ -1770,6 +1770,17 @@ export class AgentSessionWrapper {
 
   start(): void {
     this.startedAt = Date.now();
+    // Warm the cwd probe every prompt's admission gate reads (`cwdIsGone` → `resolveProject`):
+    // a cold cache makes the first prompt of a session await a `git` subprocess on the way in
+    // (~30ms measured). Fire-and-forget — the cache keeps its stale-while-revalidate contract,
+    // and a session that never takes a prompt costs one background git. Reading `this.cwd` is
+    // guarded: a bare test inner carries no `sessionManager`, and this probe is an optimization -
+    // its absence is no reason to fail a start.
+    try {
+      void cwdIsGone(this.cwd).catch(() => undefined);
+    } catch {
+      /* the first prompt's gate probes the cwd itself */
+    }
     // One timer per wrapper, for the life of the wrapper: it checks the clock only while
     // the session runs, so arming it on every boundary (prompt admission, agent_start,
     // a steer that joins a run, a subagent report) cannot miss one. `unref`ed, so a

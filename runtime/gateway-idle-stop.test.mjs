@@ -246,6 +246,10 @@ test("an open event stream buys no immunity: the activity ceiling stops an owned
     assert.equal(armed.idle.state, "armed", "the activity ceiling is what is armed");
 
     await gw.expect(/STUB_NEXT_SIGTERM/, "the launcher stopped by the activity ceiling, stream and all");
+    // The stub logs SIGTERM the moment it takes the signal; the port frees when the process is
+    // gone. The gateway's own line about the stop is the settlement point (the first test
+    // waits for the same one) - on a loaded machine the exit lands after the log.
+    await gw.expect(/stopped the Next\.js server/, "the gateway saw the launcher exit");
     assert.equal(await gw.portOpen(), false, "the server is gone while the page is still connected");
     // The client's side of a stream whose server died is closed with it: a browser's EventSource
     // reconnects on that end, and the request count goes with it.
