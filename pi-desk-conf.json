@@ -81,6 +81,9 @@
           },
           {
             "value": "generate_sources.py"
+          },
+          {
+            "value": "PI_LIVE_CARD_TESTS"
           }
         ]
       },
@@ -89,6 +92,35 @@
         "taskPatterns": [
           {
             "value": "sleep"
+          }
+        ]
+      },
+      "remote:https://github.com/no5ix/pi-desk": {
+        "label": "no5ix/pi-desk",
+        "taskPatterns": [
+          {
+            "value": "e2e/run.mjs"
+          },
+          {
+            "value": "test:e2e"
+          },
+          {
+            "value": "PI_WEB_DESKTOP_BUILD"
+          },
+          {
+            "value": "next build"
+          },
+          {
+            "value": "drift"
+          },
+          {
+            "value": "runtime:status"
+          },
+          {
+            "value": "runtime:stop"
+          },
+          {
+            "value": "--experimental-strip-types"
           }
         ]
       }
@@ -219,5 +251,9 @@
     "disabledBuiltIns": [],
     "builtInEnabled": true,
     "maxConcurrent": 8
+  },
+  "localNotification": {
+    "enabled": true,
+    "locale": "en"
   }
 }
