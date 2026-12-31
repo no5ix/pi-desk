@@ -87,11 +87,20 @@ try {
 
     await checkComposerGeometry(page);
     const dock = await page.locator('.composer-device-copies').evaluate(el => {
-      const box = el.getBoundingClientRect(), card = el.nextElementSibling.getBoundingClientRect();
+      // The tray docks on its row (ComposerPrepareRow) and the card lives further down the
+      // band, two rows away since the prepare wrappers arrived: measure the card itself -
+      // `.chat-composer` is the card of the shared geometry helper, and the rows' -12px
+      // merge is what puts the dock's square edge 10-14px over the card's top.
+      const box = el.getBoundingClientRect(), card = document.querySelector('.chat-composer').getBoundingClientRect();
       return { left: box.left, right: box.right, bottom: box.bottom, cardTop: card.top, viewport: innerWidth };
     });
     assert.ok(dock.left >= 0 && dock.right <= dock.viewport, JSON.stringify(dock));
-    assert.ok(dock.bottom - dock.cardTop >= 10 && dock.bottom - dock.cardTop <= 14, 'the copies dock to the composer card, as the outbox does');
+    // The current seam (app/native-theme.css, the prepare-row work): every -12px join in the
+    // band is state-gated on the pair of rows, and the copies box has no -12px of its own -
+    // its tray bottom is open (`border-bottom: 0`) and meets the card's top edge flush.
+    // The pre-wrapper expectation (a 12px overlap onto the sibling card) is history; the
+    // seam is zero, and the box stays inside the viewport.
+    assert.ok(Math.abs(dock.bottom - dock.cardTop) < 1.5, 'the copies box meets the composer card flush, open edge to card top: ' + JSON.stringify(dock));
     const mark = await rows.first().locator('.composer-outbox-mark').boundingBox();
     assert.ok(mark.width >= 28, `the pair of marks is drawn, even at ${width}px where the outbox hides its queue mark`);
 
