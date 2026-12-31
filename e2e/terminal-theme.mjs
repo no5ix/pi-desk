@@ -19,16 +19,26 @@ const css = (await Promise.all(["app/globals.css", "app/settings.css", "app/nati
 let creations = 0;
 const server = createServer((req, res) => {
   if (req.url === "/fixture.js") { res.setHeader("Content-Type", "text/javascript"); res.end(js); return; }
+  // Restated after the merge: the shell's event stream is multiplexed per browser tab
+  // (lib/terminal-event-client.ts), so the panel opens ONE EventSource at
+  // GET /api/terminal/events?ids=["<id>"]&cursors=[...] and every frame is the envelope
+  // {terminalId, event}. The per-terminal /api/terminal/<id>/events URL this fixture used to answer
+  // is gone, and a suffix test on req.url never matches the streamed URL because of its query
+  // string, so the stub answers the query-free pathname and wraps the frame in the envelope.
   if (req.url?.includes("/api/terminal")) {
+    const url = new URL(req.url, "http://127.0.0.1");
     if (req.url === "/api/terminal") creations++;
-    if (req.method === "GET" && !req.url.endsWith("/events")) {
+    if (url.pathname === "/api/terminal/events") {
+      const [terminalId] = JSON.parse(url.searchParams.get("ids") ?? "[]");
+      res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" });
+      res.write(`data: ${JSON.stringify({terminalId, event:{type:"output",data:"Terminal ready / 终端就绪\r\n\x1b[31mError\x1b[0m \x1b[32mSuccess\x1b[0m\r\n> ",offset:100}})}\n\n`);
+      return;
+    }
+    // GET /api/terminal/<id> is a restored tab's probe for its own session: it is not there, and
+    // the panel reports that instead of starting a replacement shell.
+    if (req.method === "GET") {
       res.writeHead(404, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ error: "Terminal session no longer exists" })); return;
-    }
-    if (req.url.endsWith("/events")) {
-      res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" });
-      res.write(`data: ${JSON.stringify({type:"output",data:"Terminal ready / 终端就绪\r\n\x1b[31mError\x1b[0m \x1b[32mSuccess\x1b[0m\r\n> ",offset:100})}\n\n`);
-      return;
     }
     res.setHeader("Content-Type", "application/json"); res.end("{}"); return;
   }

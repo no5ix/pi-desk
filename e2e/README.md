@@ -9,6 +9,17 @@ npx playwright install chromium
 npm run test:e2e
 ```
 
+A shell whose `HOME` is a per-session directory (a sandboxed runner) keeps the
+Playwright cache under that `HOME`, so a harness dies at `chromium.launch` with
+`Executable doesn't exist at …/ms-playwright/…` while the bundle it builds is
+fine. The browsers are a shared install: name the cache that holds them and the
+same script runs. Nothing in a harness reads `HOME` — each builds its fixture,
+stubs its own routes, and starts its own server.
+
+```sh
+PLAYWRIGHT_BROWSERS_PATH=/path/to/ms-playwright node e2e/<script>.mjs
+```
+
 The script starts and stops its own Turbopack dev server on an available
 loopback port. Run it in a checkout without an active dev server; Next.js
 shares `.next/dev/lock` within a checkout. All fixtures are created before

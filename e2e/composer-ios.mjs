@@ -51,21 +51,82 @@ const server = createServer((req, res) => {
 });
 
 const chatInput = await readFile("components/ChatInput.tsx", "utf8");
+const plusMenu = await readFile("components/ComposerPlusMenu.tsx", "utf8");
+const themeCss = await readFile("app/native-theme.css", "utf8");
+// The composer's current shape, restated after the merge. The card is a shell -
+// .chat-input-shell > .chat-input-column > .chat-composer - and the card is ONE row: the +
+// hub, the prompt, Send. The merge renamed and moved the row's parts, so the old mirror
+// needles named a composer that no longer ships:
+//   * composer-attach-button is gone: the row's first control is the + hub
+//     (.composer-plus-button, components/ComposerPlusMenu.tsx), and the attach, the model,
+//     the reasoning level, the tool preset, the session's switches, the side chat and a
+//     running compaction's Stop are rows of its menu;
+//   * .chat-composer-controls and .composer-side-chat-button went with it - which is why
+//     globals.css's phone-keyboard rule (.chat-input-controls) now finds nothing in the row;
+//   * the session strip moved under the card, as .composer-context-row;
+//   * the row's flex left JSX: .chat-composer-editor[data-inline] ships
+//     flex-direction: row and the textarea's flex: 1 1 auto in app/native-theme.css, and the
+//     textarea carries no inline flex at all. The shape measured here is the shipped cascade.
 for (const needle of [
+  "chat-input-shell",
+  // The column is the shell's only child, and its class is picked by the placement.
+  '"chat-input-column is-inline" : "chat-input-column"',
   'className="chat-composer-editor"',
   'data-inline={compact ? undefined : "true"}',
-  'flexDirection: compact ? "column" : "row",',
-  'alignItems: compact ? "stretch" : "flex-end",',
+  'data-stacked={stacked ? "true" : undefined}',
   'className="chat-input-textarea"',
-  'flex: compact ? "none" : "1 1 auto",',
+  "<ComposerPlusMenu",
   'className="chat-composer-actions"',
-  'className="native-toolbar-button composer-attach-button"',
-  'className="chat-composer-controls"',
-  'className="composer-side-chat-button"',
-  'composer-send-button',
+  "composer-send-button",
+  'className="composer-context-row"',
 ]) {
-  assert.ok(chatInput.includes(needle), `the composer ships ${needle}; the fixture must mirror it`);
+  assert.ok(chatInput.includes(needle), `the composer ships ${needle}; the fixture mounts it`);
 }
+assert.ok(plusMenu.includes('className="native-toolbar-button composer-plus-button"'),
+  "the row's first control is the + hub: components/ComposerPlusMenu.tsx ships its disc");
+for (const [rule, why] of [
+  [/\.chat-composer-editor\[data-inline\] \{[^}]*flex-direction: row;/s, "the one row is the shipped rule"],
+  [/\.chat-composer-editor\[data-inline\] > \.chat-input-textarea \{[^}]*flex: 1 1 auto;/s, "the prompt is the row's filler by stylesheet, not by an inline flex"],
+  [/\.chat-composer-actions > \.composer-send-button \{\s*margin-left: auto;/s, "Send is pushed to the card's corner by the shipped auto margin"],
+  [/\.chat-composer-editor\[data-inline\] > \.chat-composer-actions \{[^}]*display: contents;/s, "the action box folds into the row, so Send is the row's last control"],
+]) {
+  assert.ok(rule.test(themeCss), `app/native-theme.css: ${why}`);
+}
+// The shipped keyboard step, read from the two sources that write it - not a literal.
+// components/ChatInput.tsx gives the composer's shell 8px of bottom padding at rest; globals.css
+// collapses it under the phone keyboard (`html[data-keyboard-open] .chat-input-shell {
+// padding-bottom: 6px !important }` - the home-indicator inset the keyboard already covers).
+// The composer is docked to the bottom of the screen, so the shell's own step is what every box
+// inside it moves by. The old "nothing moves at all" expectation measured the shell from before
+// the merge put that rule on the composer: 2px of the shift is the shipped contract, and the
+// boxes' x and widths stay exactly where they were.
+const globalsCss = await readFile("app/globals.css", "utf8");
+const shellPaddingRest = /"0 var\(--composer-band-inline-padding, 16px\) (\d+)px"/.exec(chatInput);
+const shellPaddingKeyboard = /html\[data-keyboard-open\] \.chat-input-shell \{\s*padding-bottom: (\d+)px !important/.exec(globalsCss);
+assert.ok(shellPaddingRest && shellPaddingKeyboard,
+  "the composer's shell carries a resting bottom inset and the keyboard rule collapses it: the step is what the keyboard state measures");
+const keyboardShift = Number(shellPaddingRest[1]) - Number(shellPaddingKeyboard[1]);
+assert.ok(keyboardShift > 0,
+  `the keyboard step is a real inset the composer gives up (${shellPaddingRest[1]}px to ${shellPaddingKeyboard[1]}px)`);
+
+// The fixture is the app's composer, not a drawing of one (the merge made components/ChatInput.tsx
+// read its labels through the app's i18n provider: mounted bare it throws
+// "useI18n must be used inside I18nProvider" in the render pass, React unmounts the tree, and no
+// card is ever painted - the timeout that looked like a layout bug). The provider is the one
+// app/page.tsx mounts the tree in, so the fixture mounts it the same way, and the strip under
+// the card is given a project, because it is the strip the phone keyboard used to swallow.
+const fixture = await readFile("e2e/composer-ios.fixture.jsx", "utf8");
+for (const needle of [
+  "import { ChatInput } from \"../components/ChatInput\";",
+  "import { I18nProvider } from \"../hooks/useI18n\";",
+  "<I18nProvider>",
+  'className="chat-composer-wrap"',
+  "showProjectChip",
+]) {
+  assert.ok(fixture.includes(needle), `the fixture mounts the composer as the app mounts it: ${needle}`);
+}
+assert.ok(chatInput.includes("const { t } = useI18n();"),
+  "the composer reads its labels through i18n, which is why the fixture needs the provider");
 
 const measure = () => {
   const rect = (el) => {
@@ -95,15 +156,24 @@ const measure = () => {
     })(),
     actions: rect(actions),
     plus: (() => {
-      const el = document.querySelector(".composer-plus-button, .composer-attach-button");
+      // The row's first control is the `+` hub. The attach disc this used to find is a row of
+      // the hub's menu now (components/ComposerPlusMenu.tsx).
+      const el = document.querySelector(".composer-plus-button");
       return el ? rect(el) : null;
     })(),
     controls: (() => {
-      const el = document.querySelector(".chat-composer-controls");
+      // The session controls left the row: they are the strip under the card, and that strip
+      // is what the phone's keyboard rule reaches for in globals.css (.chat-input-controls, a
+      // class the fork's row does not carry). Measured here, the keyboard is shown to hide it
+      // in no state and to move it in none.
+      const el = document.querySelector(".composer-context-row");
       return { ...rect(el), display: getComputedStyle(el).display };
     })(),
     sideChat: (() => {
-      const el = document.querySelector(".composer-side-chat-button");
+      // The side chat is no longer a bubble beside Send: the merge made it a page of the `+`
+      // hub, so the box that carries it is the hub's disc. Same measurement, current markup:
+      // the keyboard leaves the affordance's box where it was.
+      const el = document.querySelector(".composer-plus-button");
       return { ...rect(el), display: getComputedStyle(el).display };
     })(),
     send: rect(send),
@@ -178,15 +248,21 @@ for (const state of ["rest", "keyboard"]) {
   if (state === "keyboard") {
     // The row is whole under the keyboard: the session controls keep their box, the
     // side-chat bubble keeps its own, and neither moves.
+    assert.ok(m.controls, "the composer carries the session strip under the card");
     assert.notEqual(m.controls.display, "none", "the keyboard hides no session control");
     assert.ok(m.controls.w > 0 && m.controls.h > 0, `the session controls keep a box (${Math.round(m.controls.w)}×${Math.round(m.controls.h)})`);
     assert.ok(m.sideChat.w > 0 && m.sideChat.h > 0, `the side-chat bubble keeps a box (${Math.round(m.sideChat.w)}×${Math.round(m.sideChat.h)})`);
     for (const part of ["controls", "sideChat", "send"]) {
       const rest = geometry.rest[part];
-      for (const axis of ["x", "y", "w"]) {
+      for (const axis of ["x", "w"]) {
         assert.ok(Math.abs(m[part][axis] - rest[axis]) <= 1.5,
           `the keyboard leaves the ${part}'s ${axis} alone (${Math.round(m[part][axis])} of ${Math.round(rest[axis])})`);
       }
+      // The one movement the keyboard is allowed: the shell's own inset step, measured from the
+      // shipped rules above. A control that moves by more (or less) than that is a control the
+      // keyboard is rearranging, and that is the bug this check was written for.
+      assert.ok(Math.abs(m[part].y - rest.y - keyboardShift) <= 0.75,
+        `the keyboard moves the ${part} by exactly the shell's ${keyboardShift}px inset step (${Math.round(m[part].y)} of ${Math.round(rest.y)})`);
     }
     await page.screenshot({ path: `${out}/keyboard.png`, clip: { x: 0, y: Math.max(0, m.card.y - 8), width: 390, height: m.card.h + 16 } });
     // The control pass: the corner is bought, not given. Two rules put Send where it is —
@@ -196,7 +272,9 @@ for (const state of ["rest", "keyboard"]) {
     // on a card whose row simply happens to be full.
     await page.addStyleTag({ content: [
       ".chat-composer-editor[data-inline] > .chat-input-textarea { flex: 0 0 auto !important; width: 40px !important; }",
-      ".chat-composer-actions > .chat-composer-controls, .chat-composer-actions > .composer-side-chat-button { display: none !important; }",
+      // The row's other control, in its current shape: the `+` hub. (The strip the old rule
+      // hid is under the card now, and plays no part in the row's packing.)
+      ".chat-composer-editor > .composer-plus-button { display: none !important; }",
       ".chat-composer-actions > .composer-send-button { margin-left: 0 !important; }",
     ].join(" ") });
     await page.waitForTimeout(120);

@@ -43,7 +43,10 @@ import {
  */
 
 const ROOT = "/Users/dev/pi-desk";
-const MOBILE_MENU_MAX_WIDTH_PX = 420;
+// The panel's content cap, under the name components/ComposerBranchMenu.tsx gives it
+// (PANEL_MAX_CONTENT_WIDTH_PX; it was MOBILE_MENU_MAX_WIDTH_PX before the panel's width
+// rule grew the column it is measured against).
+const PANEL_MAX_CONTENT_WIDTH_PX = 420;
 const PIN = new URL(window.location.href).searchParams.get("pin") !== "0";
 
 const loadedMenu = {
@@ -81,7 +84,7 @@ function App() {
     const box = visibleViewportBox();
     const topLimit = getTopbarBoundary(button);
     const bounds = portalledMenuBounds(button) ?? { left: box.left, right: box.left + box.width };
-    const width = Math.min(MOBILE_MENU_MAX_WIDTH_PX, Math.max(0, box.width - 2 * MENU_MARGIN));
+    const width = Math.min(PANEL_MAX_CONTENT_WIDTH_PX, Math.max(0, box.width - 2 * MENU_MARGIN));
     const side = "above";
     const pinToTop = PIN;
     const expected = Math.min(menuExpectedHeight(box.height), Math.max(0, rect.top - MENU_GAP - topLimit));

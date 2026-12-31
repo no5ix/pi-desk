@@ -16,7 +16,10 @@ import { chromium } from "playwright";
  *
  * This harness therefore measures, in a real browser, on the panel's own fixture
  * (e2e/git-panel.fixture.jsx, whose `fetchAll` answers after 1.2 s so the row is
- * read **mid-flight**):
+ * read **mid-flight**). Only a fetch the harness presses is slow: the panel now
+ * fetches the repository it is **shown** by itself (components/GitPanel.tsx's
+ * `fetchForRepoRef` effect), so the fixture answers that opening fetch at once and
+ * the panel is idle — no running row — when its branch rows land.:
  *
  *  - the running row's words end with the ellipsis, **once** — `gitPanel.fetchRunning`
  *    is "Fetching the remotes…" in all three locales, and a second tail is a typo;

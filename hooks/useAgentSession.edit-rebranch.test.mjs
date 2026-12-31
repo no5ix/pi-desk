@@ -118,6 +118,8 @@ function harness(answer, live) {
     loadingOwnerRef: { current: null },
     eventConnectionRef: { current: null },
     addNoticeRef: { current: () => {} },
+    composerDraftKey: null,
+    opts: { chatInputRef: { current: null } },
     chatWorkspace: false,
     CONFIGURED_TOOL_PRESET: 'default',
     getPresetFromToolNames: () => 'default',

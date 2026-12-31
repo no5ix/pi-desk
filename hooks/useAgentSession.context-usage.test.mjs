@@ -55,6 +55,8 @@ function harness({ response, stats, pending } = {}) {
     syncExtensionWidgetState() {},
     setQueuedMessages() {},
     normalizeQueuedMessages: (value) => value,
+    updateQueuedMessages(fn) { fn([]); },
+    mergeQueuedMessages: (a, b) => (b === undefined ? a : b),
     seedStreamingSnapshot() {},
     setSystemPrompt() {},
     setExtensionStatuses() {},

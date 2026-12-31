@@ -45,6 +45,25 @@ const js = await readFile(`${out}/fixture.js`);
 const css = (await Promise.all(["app/globals.css", "app/settings.css", "app/native-theme.css"]
   .map((path) => readFile(path, "utf8")))).map((text) => text.replace(/^@import[^;]*;/gm, "")).join("\n");
 
+// The disc's and the glyph's shipped sizes, read from the sources that write them: the pointer
+// tier's disc is `--composer-send-size: calc(36px * 0.8)` = 28.8px (app/native-theme.css) and the
+// finger's is 44px; the head is `<AgentRunningIcon size={17} strokeWidth={2.1} />`
+// (components/ChatInput.tsx). The ring the disc keeps around the glyph is therefore 5.9px on a
+// side on the pointer tier and 13.5px under a finger - the floor the fit check uses, derived
+// here so a stylesheet that moves the disc or the glyph moves the floor with it.
+const themeCss = await readFile("app/native-theme.css", "utf8");
+const chatInputSource = await readFile("components/ChatInput.tsx", "utf8");
+const discPointerTier = /--composer-send-size: calc\(36px \* ([\d.]+)\)/.exec(themeCss);
+const discFingerTier = /--composer-send-size: (\d+)px/.exec(themeCss);
+const headGlyphSize = /<AgentRunningIcon size=\{(\d+)\}/.exec(chatInputSource);
+assert.ok(discPointerTier && discFingerTier && headGlyphSize,
+  "the disc ships its two tiers and the head ships one size, so the ring is derived from the sheet");
+const shippedRing = Math.min(
+  (36 * Number(discPointerTier[1]) - Number(headGlyphSize[1])) / 2,
+  (Number(discFingerTier[1]) - Number(headGlyphSize[1])) / 2,
+);
+const RING_FLOOR = shippedRing - 0.5;
+
 const server = createServer((req, res) => {
   if (req.url === "/fixture.js") {
     res.setHeader("Content-Type", "text/javascript");
@@ -193,8 +212,16 @@ try {
     // It fits.
     const clearanceX = (runs.disc.width - runs.glyph.width) / 2;
     const clearanceY = (runs.disc.height - runs.glyph.height) / 2;
-    assert.ok(clearanceX >= 6 && clearanceY >= 6,
-      `${shape.name}: the glyph keeps ${clearanceX.toFixed(1)}×${clearanceY.toFixed(1)}px of disc around it (disc ${runs.disc.width}×${runs.disc.height}, glyph ${runs.glyph.width}×${runs.glyph.height})`);
+    // The ring the sheet ships today: the pointer tier's disc is `--composer-send-size:
+    // calc(36px * 0.8)` = 28.8px and the finger's is 44px (app/native-theme.css), and the head is
+    // `<AgentRunningIcon size={17} … />` (components/ChatInput.tsx), so the disc keeps
+    // (28.8 - 17) / 2 = 5.9px around the glyph on a desktop and 13.5px under a finger. The 6.0
+    // floor was the ring of the disc the composer row carried before the merge moved the row to
+    // the 0.8x tier; the claim is unchanged - the glyph keeps a generous ring, never crammed to
+    // the disc's edge - and the floor is derived from the shipped numbers, less half a pixel of
+    // rendering slack.
+    assert.ok(clearanceX >= RING_FLOOR && clearanceY >= RING_FLOOR,
+      `${shape.name}: the glyph keeps ${clearanceX.toFixed(1)}×${clearanceY.toFixed(1)}px of disc around it, the ring the sheet ships (${shippedRing.toFixed(1)}px; disc ${runs.disc.width}×${runs.disc.height}, glyph ${runs.glyph.width}×${runs.glyph.height})`);
     assert.ok(Math.abs(runs.glyph.centre - runs.disc.centre) <= 1.5,
       `${shape.name}: the head sits centred in the disc (${(runs.glyph.centre - runs.disc.centre).toFixed(2)}px off)`);
 

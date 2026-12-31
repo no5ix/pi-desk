@@ -42,7 +42,7 @@ test("the composer writes only its own device's copy", () => {
   assert.match(chatInput, /import \{ clearDeviceCopy, pushDeviceCopy, watchDeviceCopies \} from "@\/lib\/composer-copies";/);
   const mirror = chatInput.match(/const draft = [\s\S]*?\n  \}, \[attachedFiles, attachedImages, draftKey, value, sendLaterAt, draftAttachmentRestoreVersion\]\);/);
   assert.ok(mirror, "typing is mirrored on every change");
-  assert.match(mirror[0], /setDraft\(draftKey, draft\);\s*\/\/[\s\S]*?pushDeviceCopy\(draftKey, draft\);/,
+  assert.match(mirror[0], /setDraft\(draftKey, draft\);\s*\/\/[\s\S]*?pushDeviceCopy\(draftKey, \{/,
     "the local draft and this device's copy are written together");
   assert.doesNotMatch(mirror[0], /syncedSignature|composerSyncStamp/, "no echo guard: this device owns the record it writes");
   assert.match(chatInput, /if \(draftKey\) clearDeviceCopy\(draftKey\);/, "sending clears this device's copy");

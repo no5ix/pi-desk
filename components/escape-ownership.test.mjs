@@ -90,7 +90,7 @@ test("Stop asks for the abort with a deadline", () => {
   // the browser for the whole stall, then cancelled at the page's death — the `Canceled` above.
   assert.match(
     session,
-    /await fetchWithDeadline\(\s*`\/api\/agent\/\$\{encodeURIComponent\(sid\)\}`,\s*STOP_REQUEST_TIMEOUT_MS,[\s\S]{0,240}body: JSON\.stringify\(\{ type: "abort" \}\)/,
+    /await fetchWithDeadline\(\s*`\/api\/agent\/\$\{encodeURIComponent\(sid\)\}`,\s*STOP_REQUEST_TIMEOUT_MS,[\s\S]{0,240}body: JSON\.stringify\(\{ type: "abort", \.\.\.\(clientRunId \? \{ clientRunId \} : \{\}\) \}\)/,
     "Stop goes through the deadline, not a bare fetch",
   );
   assert.match(session, /isRequestTimeout\(e\) \? t\("chat\.stopStalled"\) : t\("chat\.stopFailed"\)/, "and the reader is told which of the two happened");

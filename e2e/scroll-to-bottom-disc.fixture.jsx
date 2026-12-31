@@ -48,6 +48,13 @@ function Fixture() {
         {/* The disc over the conversation: prose, and one band of solid ink so the
             transparency has something unambiguous to read. */}
         <div data-host="ink" style={{ position: "relative", padding: "12px 0" }}>
+          {/* The ink the disc must read through. The disc is centred in this host, so what it
+            composites against is whatever sits behind its own 32px box - and the disc box lands
+            on the prose, whose strokes are sparse: the sample (a patch of the disc's fill) read
+            the page between the glyphs, which is why over-ink and over-page came out identical.
+            The band is solid `--text` across the host, under the disc, and the disc is above it
+            (zIndex 20), so the sampling site is the disc over ink, as the check claims. */}
+          <div data-sample-backdrop style={{ position: "absolute", inset: 0, background: "var(--text)" }} />
           <Disc />
           {LINES.map((line, i) => (
             <p key={i} style={{ margin: "0 0 14px", fontFamily: "var(--font-mono)", fontSize: 15, lineHeight: 1.7, color: "var(--text)" }}>{line}</p>

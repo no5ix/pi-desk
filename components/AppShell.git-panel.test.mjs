@@ -161,7 +161,7 @@ test("one diff renderer, one patch parser, and git read through the panel's one 
   // The file panel's Diff tab is Monaco's diff editor — virtualized, so a large
   // file's diff loads instead of painting thousands of DOM rows — and the patch
   // renderer stays as the fallback for the answers that only carry a patch.
-  assert.match(fileViewer, /import \{ MonacoDiffView \} from ".\/MonacoDiffView"/, "the file panel imports the Monaco diff");
+  assert.match(fileViewer, /import \{[^}]*MonacoDiffView[^}]*\} from ".\/MonacoDiffView"/, "the file panel imports the Monaco diff");
   assert.match(fileViewer, /<MonacoDiffView[\s\S]*?original=\{diffPane\.original\}/, "the file panel hands the diff's two sides to Monaco");
   assert.match(fileViewer, /<DiffView patch=\{activeDiff\?\.patch \?\? ""\} \/>/, "the patch renderer stays the fallback");
   const monacoDiff = read("./MonacoDiffView.tsx");

@@ -124,9 +124,9 @@ test("high and medium overlaps require review; low-only does not", () => {
   assert.equal(medium.reviewRequired, true);
   assert.equal(medium.highestRisk, "medium");
 
-  // BranchNavigator crossed into medium with the merged branch-locking work,
-  // so the low example is a file still under the threshold.
-  const low = classifyIncomingChanges(["lib/directory-browser.ts"], manifest);
+  // Directory-browser crossed into medium with its folder-window work (measured 95
+  // structural lines), so the low example is a file still under the threshold.
+  const low = classifyIncomingChanges(["lib/skill-lock.ts"], manifest);
   assert.equal(low.reviewRequired, false);
   assert.equal(low.highestRisk, "low");
 });

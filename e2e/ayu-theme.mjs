@@ -139,6 +139,13 @@ const COMMENT = "rgba(172, 182, 191, 0.55)";
 const PAGE = "rgb(11, 14, 20)";
 const GUIDE = "rgba(108, 115, 128, 0.2)";
 const LIGHT_PAGE = "rgb(255, 255, 255)";
+/* The file panel's own paper. The file-viewer scope remaps `--bg` to the editor's page
+ * (app/native-theme.css:11236, 11466-11477), so a tab's content card, its code fence
+ * (`--code-surface: var(--editor-bg)`) and the editor host all paint `--editor-bg`: #1e1e1e in
+ * the dark block (2428) and #f4f4f7 in the light one (2032). `PAGE`/`LIGHT_PAGE` stay the chat
+ * page's ink, which is a different token and still measures there. */
+const PANEL = "rgb(30, 30, 30)";
+const LIGHT_PANEL = "rgb(244, 244, 247)";
 /* The comparison pane is Monaco's diff editor, so its washes are the theme's
  * own diff tokens: the generated Ayu Monokai palette's inserted and removed
  * line backgrounds (`diffEditor.insertedLineBackground` / `removedLineBackground`
@@ -243,7 +250,7 @@ const GUTTER = "rgba(108, 115, 128, 0.6)";
 await visit("notes.md", "preview", "dark", `${PREVIEW} h1`);
 await page.screenshot({ path: `${shots}/markdown-preview-dark.png`, fullPage: true });
 
-await check("preview page", ".file-viewer-content", { backgroundColor: PAGE });
+await check("preview page", ".file-viewer-content", { backgroundColor: PANEL });
 for (const level of [1, 2, 3, 4, 5, 6]) {
   await check(`preview h${level}`, `${PREVIEW} h${level}`, { color: FUNCTION });
 }
@@ -263,7 +270,7 @@ await check("preview table cell", `${PREVIEW} td`, { color: FG });
 await check("preview rule", `${PREVIEW} hr`, { backgroundColor: RULE });
 await check("preview task checked", `${PREVIEW} input[type="checkbox"]:checked`, { backgroundColor: STRING });
 await checkWord("preview raw html", PREVIEW, "HTML", { color: FG });
-await check("preview fence surface", FENCE, { backgroundColor: PAGE });
+await check("preview fence surface", FENCE, { backgroundColor: PANEL });
 // The fenced TypeScript inside the Markdown is the palette's code roles, on the
 // editor's page — the same ink the `.ts` file gets in the source view.
 await checkWord("preview fence keyword", FENCE, "const", { color: KEYWORD });
@@ -282,6 +289,21 @@ await checkWord("preview fence json boolean", PREVIEW, "true", { color: CONSTANT
 // palette's own code surface, and the same roles the read view paints.
 const CHAT_FENCE = "#fences .markdown-code-block:nth-child(1)";
 const CHAT_TS_FENCE = "#fences .markdown-code-block:nth-child(2)";
+/* Restated after the merge: the file panel's read view is switched off in production
+ * (lib/file-viewer-state.ts `SOURCE_VIEW_ENABLED = false`, and the asked mode falls back at
+ * components/FileViewer.tsx `effectiveDisplayMode`), so `?mode=source` never lands a tab in
+ * `.file-source-view` and the Prism palette it painted has no DOM left to measure. These are the
+ * fixture's fences — the app's Prism surface today (`components/MermaidBlock.tsx` `CodeBlock`,
+ * reading through the same `markdownCodeTheme`/`calmCodeTheme` sheets) — built from the same texts
+ * the file fixtures carry, so every word and colour below is the one the source-view check asked
+ * for, on the surface the app ships. Order: 1 short Markdown fence, 2 theme.ts, 3 notes.md,
+ * 4 theme.json, 5 theme.css, 6 page.html, 7 the long file. */
+const MD_DOC = "#fences .markdown-code-block:nth-child(3)";
+const TS_DOC = "#fences .markdown-code-block:nth-child(2)";
+const JSON_DOC = "#fences .markdown-code-block:nth-child(4)";
+const CSS_DOC = "#fences .markdown-code-block:nth-child(5)";
+const HTML_DOC = "#fences .markdown-code-block:nth-child(6)";
+const LONG_DOC = "#fences .markdown-code-block:nth-child(7)";
 await check("chat fence surface", `${CHAT_FENCE} pre`, { backgroundColor: "rgb(25, 25, 26)" });
 // Prism aliases a Markdown heading to `bold`/`important`, so in a fence a heading
 // lands in the palette's warm family (heading amber, keyword orange); the source
@@ -300,89 +322,89 @@ await checkWord("chat fence ts operator", CHAT_TS_FENCE, "=", { color: OPERATOR 
 await checkWord("chat fence md marker", CHAT_FENCE, "#", { color: PUNCTUATION });
 await checkWord("chat fence line numbers", CHAT_FENCE, "1", { color: GUTTER });
 
-// ---------------------------------------------------------------- Markdown, source
-await visit("notes.md", "source", "dark", `${SOURCE} .file-source-line`);
-await page.screenshot({ path: `${shots}/markdown-source-dark.png`, fullPage: true });
+// ------------------------------------------------- Markdown read as Markdown (Prism)
+// The panel page ink, measured in the view the app offers for a .md file (the source view is
+// switched off, so the panel lands in Preview; the content box is the same element).
+await visit("notes.md", "preview", "dark", `${PREVIEW} h1`);
+await page.screenshot({ path: `${shots}/markdown-panel-dark.png`, fullPage: true });
+await check("md page", ".file-viewer-content", { backgroundColor: PANEL });
+await page.screenshot({ path: `${shots}/markdown-md-fence-dark.png`, fullPage: true });
+await checkWord("md heading", MD_DOC, "Ayu Monokai", { color: FUNCTION, fontWeight: "700" });
+await checkWord("md heading rule", MD_DOC, "Second level", { color: FUNCTION });
+await checkWord("md bold", MD_DOC, "bold", { color: FUNCTION, fontWeight: "700" });
+await checkWord("md italic", MD_DOC, "italic", { color: FG, fontStyle: "italic" });
+await checkWord("md strike", MD_DOC, "struck", { textDecorationLine: /line-through/ });
+await checkWord("md link label", MD_DOC, "guide", { color: TYPE });
+await checkWord("md inline code", MD_DOC, "`inline_code`", { color: STRING });
+await checkWord("md list marker", MD_DOC, "-", { color: FUNCTION });
+await checkWord("md quote marker", MD_DOC, ">", { color: FUNCTION });
+// A fenced block inside Markdown is highlighted as its own language in that sheet too: the
+// palette's code roles, in the Markdown grammar's own reading.
+await checkWord("md code block", MD_DOC, "LIMIT", { color: CONSTANT });
+await checkWord("md fence string", MD_DOC, '"./parser"', { color: STRING });
+// The gutter: the fence's own line numbers (the source view's `.linenumber` has no DOM left).
+await checkWord("md line numbers", MD_DOC, "1", { color: GUTTER });
 
-await check("source md page", ".file-viewer-content", { backgroundColor: PAGE });
-await checkWord("source md heading", SOURCE, "Ayu Monokai", { color: FUNCTION, fontWeight: "700" });
-await checkWord("source md heading rule", SOURCE, "Second level", { color: FUNCTION });
-await checkWord("source md bold", SOURCE, "bold", { color: FUNCTION, fontWeight: "700" });
-await checkWord("source md italic", SOURCE, "italic", { color: FG, fontStyle: "italic" });
-await checkWord("source md strike", SOURCE, "struck", { textDecorationLine: /line-through/ });
-await checkWord("source md link label", SOURCE, "guide", { color: TYPE });
-await checkWord("source md inline code", SOURCE, "`inline_code`", { color: STRING });
-await checkWord("source md list marker", SOURCE, "-", { color: FUNCTION });
-await checkWord("source md quote marker", SOURCE, ">", { color: FUNCTION });
-// A fenced block inside Markdown is highlighted as its own language in the
-// source view too: the palette's code roles, in the sheet Markdown reads with.
-await checkWord("source md code block", SOURCE, "LIMIT", { color: CONSTANT });
-await checkWord("source md fence string", SOURCE, '"./parser"', { color: STRING });
-await check("source md line numbers", `${SOURCE} .linenumber`, { color: GUTTER });
+// ------------------------------------------------- The code languages (Prism sheet)
+// Each language is the file fixture's own text, painted by the app's `calmCodeTheme` fence.
+await page.screenshot({ path: `${shots}/typescript-fence-dark.png`, fullPage: true });
+await checkWord("ts comment", TS_DOC, "// A comment in the comment tone.", { color: COMMENT });
+await checkWord("ts keyword", TS_DOC, "import", { color: KEYWORD });
+await checkWord("ts string", TS_DOC, '"node:fs/promises"', { color: STRING });
+await checkWord("ts number", TS_DOC, "42", { color: CONSTANT });
+await checkWord("ts type", TS_DOC, "Palette", { color: TYPE });
+await checkWord("ts function", TS_DOC, "load", { color: FUNCTION });
 
-// ---------------------------------------------------------------- Source languages
-await visit("theme.ts", "source", "dark", `${SOURCE} .token`);
-await page.screenshot({ path: `${shots}/typescript-source-dark.png`, fullPage: true });
-await checkWord("ts comment", SOURCE, "// A comment in the comment tone.", { color: COMMENT });
-await checkWord("ts keyword", SOURCE, "import", { color: KEYWORD });
-await checkWord("ts string", SOURCE, '"node:fs/promises"', { color: STRING });
-await checkWord("ts number", SOURCE, "42", { color: CONSTANT });
-await checkWord("ts type", SOURCE, "Palette", { color: TYPE });
-await checkWord("ts function", SOURCE, "load", { color: FUNCTION });
+await checkWord("json key", JSON_DOC, '"name"', { color: PROPERTY });
+await checkWord("json string", JSON_DOC, '"ayu"', { color: STRING });
+await checkWord("json number", JSON_DOC, "7", { color: CONSTANT });
+await checkWord("json boolean", JSON_DOC, "true", { color: CONSTANT });
 
-await visit("theme.json", "source", "dark", `${SOURCE} .token`);
-await page.screenshot({ path: `${shots}/json-source-dark.png`, fullPage: true });
-await checkWord("json key", SOURCE, '"name"', { color: PROPERTY });
-await checkWord("json string", SOURCE, '"ayu"', { color: STRING });
-await checkWord("json number", SOURCE, "7", { color: CONSTANT });
-await checkWord("json boolean", SOURCE, "true", { color: CONSTANT });
+await checkWord("css comment", CSS_DOC, "/* The comment tone. */", { color: COMMENT });
+await checkWord("css at-rule", CSS_DOC, "@media", { color: KEYWORD });
+await checkWord("css selector", CSS_DOC, ".panel", { color: PROPERTY });
+await checkWord("css property", CSS_DOC, "padding", { color: PROPERTY });
+await checkWord("css function", CSS_DOC, "rgb", { color: FUNCTION });
 
-await visit("theme.css", "source", "dark", `${SOURCE} .token`);
-await page.screenshot({ path: `${shots}/css-source-dark.png`, fullPage: true });
-await checkWord("css comment", SOURCE, "/* The comment tone. */", { color: COMMENT });
-await checkWord("css at-rule", SOURCE, "@media", { color: KEYWORD });
-await checkWord("css selector", SOURCE, ".panel", { color: PROPERTY });
-await checkWord("css property", SOURCE, "padding", { color: PROPERTY });
-await checkWord("css function", SOURCE, "rgb", { color: FUNCTION });
+await checkWord("html comment", HTML_DOC, "<!-- The comment tone. -->", { color: COMMENT });
+await checkWord("html tag", HTML_DOC, "section", { color: PROPERTY });
+await checkWord("html attribute", HTML_DOC, "class", { color: FUNCTION });
+await checkWord("html value", HTML_DOC, "panel", { color: STRING });
 
-await visit("page.html", "source", "dark", `${SOURCE} .token`);
-await page.screenshot({ path: `${shots}/html-source-dark.png`, fullPage: true });
-await checkWord("html comment", SOURCE, "<!-- The comment tone. -->", { color: COMMENT });
-await checkWord("html tag", SOURCE, "section", { color: PROPERTY });
-await checkWord("html attribute", SOURCE, "class", { color: FUNCTION });
-await checkWord("html value", SOURCE, "panel", { color: STRING });
-
-/* ---------------------------------------------------------------- A Source view
- * past its colouring window.
+/* ---------------------------------------------------------------- A long code sample
+ * past the fold.
  *
- * The cap is a measurement (the elements Prism's renderer builds cost 418 ms at
- * 6000 lines, before the DOM); the cliff was the bug. The pane used to colour
- * *nothing* above 1000 lines, so a 5946-line userscript opened in one flat ink
- * and the reader concluded the app has no highlighting. Now the window colours
- * the top, the plain rows carry the rest, numbered from the line the colour
- * stopped at, and a strip says where that is.
+ * Restated after the merge. The window this section measured — a coloured top, the strip naming the
+ * line colour stops at, and the plain numbered rows under it — belongs to the read view, and the
+ * read view is switched off (lib/file-viewer-state.ts `SOURCE_VIEW_ENABLED = false`), so it has no
+ * DOM left to measure. The app's current rule for a long code sample is the fence's fold
+ * (components/MermaidBlock.tsx `CODE_FOLD_LINES = 30`): over the threshold a block folds, says so
+ * with its own control naming the line count, and the sheet colours the whole sample — no window,
+ * so the "the app has no highlighting" cliff stays pinned on the surface the app ships. The
+ * fixture's 4200-line file is the same sample the panel used to be handed.
  */
-await visit("long.ts", "source", "dark", ".file-source-highlight-note");
-await page.screenshot({ path: `${shots}/source-long-dark.png` });
-const longSource = await page.evaluate(() => ({
-  note: document.querySelector(".file-source-highlight-note")?.textContent ?? "",
-  tokens: document.querySelectorAll(".file-source-view:not(.is-lightweight) .token").length,
-  plain: document.querySelectorAll(".file-source-view.is-lightweight .file-source-line").length,
-  firstPlain: document.querySelector(".file-source-view.is-lightweight .file-source-line")?.getAttribute("data-line-number") ?? "",
-}));
-if (longSource.tokens === 0) note("long source: the window paints no coloured token");
-if (!longSource.note.includes("4000")) note(`long source: the strip says "${longSource.note}"; expected the line colour stops at`);
-if (longSource.plain === 0) note("long source: nothing below the window is drawn — the file is cut off, not left plain");
-if (longSource.firstPlain !== "4001") note(`long source: the plain rows start at line ${longSource.firstPlain || "?"}; expected 4001`);
-await checkWord("long source keyword", ".file-source-view:not(.is-lightweight)", "export", { color: KEYWORD });
-await checkWord("long source string", ".file-source-view:not(.is-lightweight)", '"value 0"', { color: STRING });
-await check("long source plain row", ".file-source-view.is-lightweight .file-source-line-content", { color: FG });
+await page.screenshot({ path: `${shots}/fence-long-dark.png` });
+const longFence = await page.evaluate((region) => {
+  const block = document.querySelector(region);
+  const fold = block?.querySelector(".markdown-code-fold");
+  return {
+    tokens: block?.querySelectorAll(".token").length ?? 0,
+    folded: block?.querySelector(".markdown-code-body")?.classList.contains("is-folded") ?? false,
+    expanded: fold?.getAttribute("aria-expanded") ?? null,
+    foldText: fold?.textContent ?? "",
+  };
+}, LONG_DOC);
+if (longFence.tokens < 4000) note(`long fence: ${longFence.tokens} coloured tokens; the sheet is expected to reach through the sample, not stop at a window`);
+if (!longFence.folded || longFence.expanded !== "false") note(`long fence: over the fold the body is folded with an expand control (is-folded ${longFence.folded}, aria-expanded "${longFence.expanded}")`);
+if (!/4[,.]?200/.test(longFence.foldText)) note(`long fence: the control says "${longFence.foldText}"; expected the folded line count 4200`);
+await checkWord("long fence keyword", LONG_DOC, "export", { color: KEYWORD });
+await checkWord("long fence string", LONG_DOC, '"value 0"', { color: STRING });
 
 // ---------------------------------------------------------------- Monaco
 await visit("theme.ts", "edit", "dark", ".monaco-editor .view-lines .view-line");
 await page.waitForTimeout(1500);
 await page.screenshot({ path: `${shots}/monaco-edit-dark.png`, fullPage: true });
-await check("monaco page", ".file-editor-host", { backgroundColor: PAGE });
+await check("monaco page", ".file-editor-host", { backgroundColor: PANEL });
 // The gutter, in the palette's muted ink, with the caret's line one step
 // brighter — the palette's gutter, not Monaco's default gray.
 await check("monaco gutter (caret line)", ".monaco-editor .line-numbers.active-line-number", { color: "rgba(108, 115, 128, 0.9)" });
@@ -498,16 +520,17 @@ await check("compare unified inserted wash", ".monaco-diff-editor .line-insert",
 // ---------------------------------------------------------------- Light theme
 await visit("notes.md", "preview", "light", `${PREVIEW} h1`);
 await page.screenshot({ path: `${shots}/markdown-preview-light.png`, fullPage: true });
-await check("light preview page", ".file-viewer-content", { backgroundColor: LIGHT_PAGE });
+await check("light preview page", ".file-viewer-content", { backgroundColor: LIGHT_PANEL });
 await check("light preview heading", `${PREVIEW} h1`, { color: LIGHT_HEADING });
 await check("light preview bold", `${PREVIEW} strong`, { color: LIGHT_KEYWORD });
 await check("light preview inline code", `${PREVIEW} code`, { color: LIGHT_STRING });
 await check("light preview link", `${PREVIEW} a`, { color: "rgb(31, 126, 173)" });
 
-await visit("theme.ts", "source", "light", `${SOURCE} .token`);
-await page.screenshot({ path: `${shots}/typescript-source-light.png`, fullPage: true });
-await checkWord("light ts keyword", SOURCE, "import", { color: LIGHT_KEYWORD });
-await checkWord("light ts string", SOURCE, '"node:fs/promises"', { color: LIGHT_STRING });
+// The Prism sheets are built from the theme's own tokens, so the same fence paints the light
+// palette on the light page the previous visit left: the two light source-view checks, kept.
+await page.screenshot({ path: `${shots}/typescript-fence-light.png`, fullPage: true });
+await checkWord("light ts keyword", TS_DOC, "import", { color: LIGHT_KEYWORD });
+await checkWord("light ts string", TS_DOC, '"node:fs/promises"', { color: LIGHT_STRING });
 
 // The `Edit` panel on the same paper. Monaco is painted from a generated theme, not
 // from `var(--…)`, so it is the one surface that can keep a dark card on a light
@@ -526,7 +549,7 @@ const LIGHT_GUTTER = "rgba(110, 110, 110, 0.75)"; // --editor-line-number
 await visit("theme.ts", "edit", "light", ".monaco-editor .view-lines .view-line");
 await page.waitForTimeout(1500);
 await page.screenshot({ path: `${shots}/monaco-edit-light.png`, fullPage: true });
-await check("light monaco page", ".file-editor-host", { backgroundColor: LIGHT_PAGE });
+await check("light monaco page", ".file-editor-host", { backgroundColor: LIGHT_PANEL });
 await check("light monaco gutter", ".monaco-editor .line-numbers:not(.active-line-number)", { color: LIGHT_GUTTER });
 const paintedTypeScriptLight = await monacoInk();
 for (const want of [LIGHT_FG, LIGHT_KEYWORD, LIGHT_STRING, LIGHT_CONSTANT, LIGHT_TYPE, LIGHT_FUNCTION]) {

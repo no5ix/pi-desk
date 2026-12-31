@@ -9,7 +9,7 @@
 // takes, one process shorter.
 //
 // `setRuntimeRequestHandlerForTests` is production-inert: nothing in the app sets it.
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createJiti } from "jiti";
@@ -31,6 +31,16 @@ export async function startRuntimeHost(options = {}) {
 
   const ownsAgentDir = options.agentDir === undefined;
   const agentDir = options.agentDir ?? mkdtempSync(join(tmpdir(), "pi-runtime-host-agent-"));
+  // The harness runs a full RuntimeHost inside the test process, where the trusted child
+  // launcher can never be active (it belongs to a live app runtime), so the per-session OS
+  // sandbox is defaulted off here — the same convention the suites' agent-dir fixtures use —
+  // to keep the tests portable and let them reach their assertions. A test that wants the
+  // sandbox's real behavior writes its own pi-desk-permissions.json (before this start, or
+  // as a fixture that rewrites the file), which overrides this default.
+  const permissionsFile = join(agentDir, "pi-desk-permissions.json");
+  if (!existsSync(permissionsFile)) {
+    writeFileSync(permissionsFile, JSON.stringify({ mode: "off", writableRoots: [], denyRead: [] }) + "\n");
+  }
   const stateDir = join(agentDir, "runtime");
   const logs = [];
   const host = new RuntimeHost({

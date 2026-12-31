@@ -154,8 +154,8 @@ test("a Markdown buffer previews its own words, and offers Preview beside Edit",
   // branch read — the read answers plaintext for a document with no extension, so
   // the reader's language pick is the only answer there is.
   assert.match(block, /const previewWords = untitled \? \(draft \?\? ""\) : \(data\?\.content \?\? ""\);/);
-  assert.match(block, /isMarkdown \? normalizeDisplayMath\(previewWords\) : ""/);
-  assert.match(block, /isMarkdown \? parseFrontmatter\(previewWords\) : null/);
+  assert.match(block, /shouldRenderMarkdownPreview \? normalizeDisplayMath\(previewWords\) : ""/);
+  assert.match(block, /shouldRenderMarkdownPreview \? parseFrontmatter\(previewWords\) : null/);
   // The view list: a buffer with a rendered form offers Preview beside Edit; one
   // without it stays the editor it opens as. No source, no diff — there is no
   // record of either for a document the repository has never seen.

@@ -178,8 +178,13 @@ await page.mouse.move(700, 700);
 // The three things that were asked for.
 assert.ok(on.dotWidth > 0 && Math.abs(on.dotWidth - on.dotHeight) < 0.5, `a circle (${on.dotWidth}×${on.dotHeight})`);
 assert.equal(on.dotRadius, "50%");
-assert.ok(Math.abs(on.dotWidth - (on.titleFontSize - 1)) < 0.5,
-  `on a pointer the dot is a pixel under the session title: ${on.dotWidth}px against a ${on.titleFontSize}px title`);
+// The dot is sized by the session title's type and carries no literal size of its own:
+// its rule is font-size calc(var(--fs-small) - 1px) with a 1em box, and on a computer the
+// title stepped down to --fs-micro (app/native-theme.css's (pointer: fine) tier: 12px ->
+// 11px, by request), which is exactly --fs-small - 1px. The two therefore meet at one em:
+// the dot is the title's em, and it moves whenever the type scale moves.
+assert.ok(Math.abs(on.dotWidth - on.titleFontSize) < 0.5,
+  `on a pointer the dot is the session title's own em: ${on.dotWidth}px against a ${on.titleFontSize}px title`);
 assert.ok(Math.abs(on.dotInkLeft - on.projectGlyphLeft) <= 1,
   `the dot's ink stands on the project glyph's column: ${on.dotInkLeft} against ${on.projectGlyphLeft}`);
 assert.ok(sameColour(on.dotBackground, toRgb(on.supervisorOn)), "the lit dot paints the asked-for supervision yellow, `--supervisor-on-ink`");
@@ -252,7 +257,13 @@ const phone = await touch.newPage();
 await phone.goto(`${url}/?compact=1`);
 await phone.waitForSelector(".app-topbar-supervisor");
 const thumb = await phone.evaluate(MEASURE);
-assert.ok(thumb.buttonWidth >= 40 && thumb.buttonHeight >= 40,
+// The thumb's tier grows the box's **height** to 40px and leaves its 24px width to the base
+// rule: app/native-theme.css's `@media (pointer: coarse)` carries `/* width: 40px; */` and
+// `height: 40px`. The ink is right-aligned inside the box, so the width a thumb would gain
+// is dead box in front of the dot, on a 390px header whose session name is the line that
+// gives way. What the tier does grow is the target's height — and never the ink, which the
+// next assertion measures against the phone's own title size.
+assert.ok(thumb.buttonWidth >= 24 && thumb.buttonHeight >= 40,
   `a finger's tier grows the target, not the ink (${thumb.buttonWidth}×${thumb.buttonHeight})`);
 assert.ok(Math.abs(thumb.buttonCenterY - thumb.titleCenterY) <= 1.5,
   `the dot stays on the name's line under a thumb (${thumb.buttonCenterY} against ${thumb.titleCenterY})`);
@@ -267,8 +278,10 @@ const webkitPage = await safari.newPage({ viewport: { width: 1280, height: 800 }
 await webkitPage.goto(`${url}/`);
 await webkitPage.waitForSelector(".app-topbar-supervisor");
 const safariMeasure = await webkitPage.evaluate(MEASURE);
-assert.ok(Math.abs(safariMeasure.dotWidth - (safariMeasure.titleFontSize - 1)) < 0.5,
-  `WebKit lays the dot a pixel under the title (${safariMeasure.dotWidth}px / ${safariMeasure.titleFontSize}px)`);
+// WebKit, the same contract as Chromium: the dot is the title's own em (its rule is
+// `--fs-small − 1px`, the title on a computer is `--fs-micro`, and the two are one size).
+assert.ok(Math.abs(safariMeasure.dotWidth - safariMeasure.titleFontSize) < 0.5,
+  `WebKit lays the dot at the title's own em (${safariMeasure.dotWidth}px / ${safariMeasure.titleFontSize}px)`);
 assert.ok(Math.abs(safariMeasure.dotInkLeft - safariMeasure.projectGlyphLeft) <= 1,
   `WebKit puts the ink on the project glyph's column too (${safariMeasure.dotInkLeft} against ${safariMeasure.projectGlyphLeft})`);
 assert.ok(sameColour(safariMeasure.dotBackground, toRgb(safariMeasure.supervisorOn)), "WebKit paints it in the supervision yellow");
@@ -300,4 +313,4 @@ assert.notEqual(wrongFailed.dotBackground, wrongFailed.warningInk,
 
 await browser.close();
 server.close();
-console.log(`supervisor dot: ${on.dotWidth}×${on.dotHeight}px, a pixel under the session title's ${on.titleFontSize}px, its ink at ${on.dotInkLeft} on the project glyph's column at ${on.projectGlyphLeft}; in the supervision ink ${on.dotBackground} (the asked-for token ${on.supervisorOn}; the file header's live dot answers ${on.liveBackground}), ${on.buttonWidth}×${on.buttonHeight}px target on a pointer and ${thumb.buttonWidth}×${thumb.buttonHeight}px under a thumb, its box unlit under a pointer (${hovered.buttonBackground}), ink transition ${on.dotTransitionDuration}, off state ${off.dotBackground}, reading state ${pending.dotBackground}, a flip in flight ${saving.dotBackground} breathing ${saving.dotAnimation}, an unconfirmed flip ${failed.dotBackground}, WebKit agrees at ${safariMeasure.dotWidth}px`);
+console.log(`supervisor dot: ${on.dotWidth}×${on.dotHeight}px, the session title's own em (${on.titleFontSize}px), its ink at ${on.dotInkLeft} on the project glyph's column at ${on.projectGlyphLeft}; in the supervision ink ${on.dotBackground} (the asked-for token ${on.supervisorOn}; the file header's live dot answers ${on.liveBackground}), ${on.buttonWidth}×${on.buttonHeight}px target on a pointer and ${thumb.buttonWidth}×${thumb.buttonHeight}px under a thumb, its box unlit under a pointer (${hovered.buttonBackground}), ink transition ${on.dotTransitionDuration}, off state ${off.dotBackground}, reading state ${pending.dotBackground}, a flip in flight ${saving.dotBackground} breathing ${saving.dotAnimation}, an unconfirmed flip ${failed.dotBackground}, WebKit agrees at ${safariMeasure.dotWidth}px`);

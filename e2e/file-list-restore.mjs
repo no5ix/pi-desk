@@ -70,7 +70,10 @@ page.on("console", (message) => {
 
 const ROOT = "/repo/app";
 const rows = () => page.locator(".file-tree-row");
-const rowByTitle = (title) => page.locator(`.file-tree-row[title="${title}"]`).first();
+// Restated after the merge: the row identifies its file with `data-file-path` (components/FileExplorer.tsx
+// sets it on the row), and the `title` moved to the name's own span — the row element has no title
+// attribute, so a [title=...] selector matches nothing. Same rows, same paths, current attribute.
+const rowByPath = (path) => page.locator(`.file-tree-row[data-file-path="${path}"]`).first();
 const listingsFor = () => page.evaluate(() => window.__listings.slice());
 const cacheStats = () => page.evaluate(() => window.__cache());
 const askedForRoot = async () => (await listingsFor()).filter((path) => path === ROOT).length;
@@ -85,9 +88,9 @@ try {
   const firstRowText = (await rows().first().textContent())?.trim();
   assert.match(firstRowText ?? "", /^app/, "and it is the first row: the list's top");
   assert.equal(await rootRow.getAttribute("aria-expanded"), "true", "the project's folder opens as the list opens");
-  await rowByTitle(`${ROOT}/notes.md`).waitFor();
-  await rowByTitle(`${ROOT}/src`).waitFor();
-  assert.ok(await rowByTitle(`${ROOT}/notes.md`).isVisible(), "the folder's contents are under the row");
+  await rowByPath(`${ROOT}/notes.md`).waitFor();
+  await rowByPath(`${ROOT}/src`).waitFor();
+  assert.ok(await rowByPath(`${ROOT}/notes.md`).isVisible(), "the folder's contents are under the row");
 
   // ── 2. the ignored folder: its name, dimmed, the reason in the name's own tip ──
   // The circle-slash that used to sit at the row's right edge said a third time what
@@ -103,7 +106,8 @@ try {
       return { opacity: style.opacity, color: style.color, title: span.getAttribute("title") };
     };
     return { ignored: read(name), normal: read("src") };
-  }, target.name);
+  // The ignored folder's name: the fixture lists ${ROOT}/build with hidden: "ignored".
+  }, "build");
   assert.ok(ink.ignored, "the ignored folder has a row");
   assert.ok(ink.normal, "and the list has a row Git does not ignore");
   assert.ok(Number(ink.ignored.opacity) < 1, `the row is dimmed, and its opacity is ${ink.ignored.opacity}`);
@@ -111,7 +115,7 @@ try {
   assert.match(ink.ignored.title ?? "", /Ignored by Git/, "and the reason is in the name's tooltip");
 
   // ── 3. the right-click, on a row ───────────────────────────────────────────
-  await rowByTitle(`${ROOT}/notes.md`).click({ button: "right" });
+  await rowByPath(`${ROOT}/notes.md`).click({ button: "right" });
   // The row's menu is the app's menu surface (`native-popover app-menu`), drawn by
   // the tree's own menu (`components/FileTreeMenu.tsx`).
   const menu = page.locator(".file-tree-menu").last();
@@ -144,10 +148,10 @@ try {
   await rootRow.click();
   await page.waitForTimeout(300);
   assert.equal(await rootRow.getAttribute("aria-expanded"), "false", "the row closes");
-  assert.ok(!(await rowByTitle(`${ROOT}/notes.md`).isVisible()), "and its contents leave with it");
+  assert.ok(!(await rowByPath(`${ROOT}/notes.md`).isVisible()), "and its contents leave with it");
   await rootRow.click();
   await page.waitForTimeout(300);
-  await rowByTitle(`${ROOT}/notes.md`).waitFor();
+  await rowByPath(`${ROOT}/notes.md`).waitFor();
   const askedAfterToggle = await askedForRoot();
   assert.ok(askedAfterToggle <= 2,
     `opening the project's row did not list the root a second time (asked ${askedAfterToggle} times)`);
@@ -162,7 +166,7 @@ try {
     window.__reset();
   });
   await page.evaluate(() => window.__remount(true));
-  await rowByTitle(`${ROOT}/notes.md`).waitFor({ timeout: 2000 });
+  await rowByPath(`${ROOT}/notes.md`).waitFor({ timeout: 2000 });
   const askedOnRestore = await askedForRoot();
   assert.ok(askedOnRestore >= 1, "the restored tree asked for its folder, and the rows arrived");
   // The mount's read, then the convergence that follows the git status landing (the
@@ -183,7 +187,7 @@ try {
   await page.waitForTimeout(400);
   const askedOnShow = await askedForRoot();
   assert.equal(askedOnShow, 0, "showing the list asks for nothing: the rows are the answer");
-  await rowByTitle(`${ROOT}/notes.md`).waitFor();
+  await rowByPath(`${ROOT}/notes.md`).waitFor();
 
   // ── 7. a real remount, with the cache warm ─────────────────────────────────
   // A remount is a new tree, and a new tree reads its folder once (then converges
@@ -191,7 +195,7 @@ try {
   // ceiling; the failure this pins is the empty tree a cancelled read left.
   await page.evaluate(() => window.__reset());
   await page.evaluate(() => window.__remount(true));
-  await rowByTitle(`${ROOT}/notes.md`).waitFor({ timeout: 2000 });
+  await rowByPath(`${ROOT}/notes.md`).waitFor({ timeout: 2000 });
   const askedOnRemount = await askedForRoot();
   assert.ok(askedOnRemount >= 1 && askedOnRemount <= 2, `a remount asks once, and converges at most twice (${askedOnRemount})`);
   const stats = await cacheStats();

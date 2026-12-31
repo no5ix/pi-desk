@@ -105,7 +105,9 @@ function Panel({ generation, active }) {
       cwd={ROOT}
       onOpenFile={() => {}}
       onAtMention={() => {}}
-      showHidden={false}
+      // Restated after the merge: `showHidden` is not a prop of components/FileExplorer.tsx any
+      // more — the tree's excluded mark rides on the listing entry (`hidden: "ignored"`), which the
+      // fetch stub below answers, so the harness asks for nothing.
       // The explorer swaps between the change list and the folders: with changes
       // expanded it shows the changes. The list under test is the folder tree, so
       // the changes ride collapsed, as the shell keeps them.
@@ -116,7 +118,13 @@ function Panel({ generation, active }) {
       fileSearchOpen={false}
       onFileSearchOpenChange={() => {}}
       searchRequest={null}
-      onCompareAction={() => {}}
+      // Restated after the merge: the row's comparison is the shell's workflow, so Props asks for
+      // two presses — "Select for Compare" (`onCompareSelect`) and "Compare with X"
+      // (`onCompareWith`). The single `onCompareAction` this fixture used to hand over is not a
+      // prop any more; with the two presses absent the row's compare rows render disabled
+      // (components/FileExplorer.tsx `buildRowMenu`), which is not the contract a live tree runs on.
+      onCompareSelect={() => {}}
+      onCompareWith={() => {}}
       compareSource={null}
       onCompareSourceChange={() => {}}
     />

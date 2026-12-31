@@ -204,10 +204,11 @@ test("a replace with nothing to write changes nothing, and a big request is refu
 
 test("the listing hides what a workspace does not need searched", async () => {
   const directory = fixture({ "a.txt": "needle\n", "dist/bundle.js": "needle in the build\n", "node_modules/p/i.js": "needle in a dependency\n" });
-  // Not a git repository: the walk stands in for .gitignore with the file tree's
-  // own name list, so a search reads the project, not its build.
+  // Not a git repository: Git decides what is hidden (13bc2b0b2), so outside a
+  // repository the walk lists the tree it was handed — only the always-hidden
+  // names (.git, .DS_Store) stay out. Hiding generated folders is .gitignore's job.
   const plain = await call(directory, { query: "needle" });
-  assert.deepEqual(plain.payload.files.map((file) => file.path), ["a.txt"]);
+  assert.deepEqual(plain.payload.files.map((file) => file.path), ["a.txt", "dist/bundle.js", "node_modules/p/i.js"]);
 
   // A repository: git answers, and git's ignore rules are the workspace's rules.
   const repo = fixture({ "a.txt": "needle\n", "dist/bundle.js": "needle in the build\n", ".gitignore": "dist/\n" });

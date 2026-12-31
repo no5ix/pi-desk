@@ -25,7 +25,7 @@ test("a read applies only while its ticket is the newest", () => {
   // background read that started after the navigate (newer ticket, older leaf) must not refuse
   // the navigate's window, so the rebranch read claims a fresh ticket on return and the older
   // answers are the ones refused.
-  const load = source.match(/const loadSession = useCallback\(async \(sid: string[\s\S]*?\n  \}, \[cachedHistoryFlags, chatWorkspace, resetLiveEntryIds, seedStreamingSnapshot, setToolPresetState, syncExtensionWidgetState, syncLiveModel\]\);/);
+  const load = source.match(/const loadSession = useCallback\(async \(sid: string[\s\S]*?\n  \}, \[cachedHistoryFlags, chatWorkspace, composerDraftKey, opts.chatInputRef, resetLiveEntryIds, seedStreamingSnapshot, setToolPresetState, syncExtensionWidgetState, syncLiveModel\]\);/);
   assert.ok(load, "loadSession body found");
   assert.match(load[0], /let applyTicket = loadTicket;/, "each read answers by its own ticket");
   assert.match(load[0], /if \(options\?\.rebranch\n\s*&& sessionIdRef\.current === sid\n\s*&& sessionGenerationRef\.current === sessionGeneration\n\s*&& !sessionLoadSequenceRef\.current\.isLatest\(loadTicket\)\) \{\n\s*applyTicket = sessionLoadSequenceRef\.current\.take\(\);\n\s*\}/,
@@ -37,7 +37,7 @@ test("a read applies only while its ticket is the newest", () => {
   // The list carries the widget sync as of the upstream merge (the open read chains
   // syncExtensionWidgetState onto the agent-state apply): the assertion's rule - the dep
   // list is part of the shape - is unchanged, only the roster moved.
-  const load2 = load ?? source.match(/const loadSession = useCallback\(async \(sid: string[\s\S]*?\n  \}, \[cachedHistoryFlags, chatWorkspace, resetLiveEntryIds, seedStreamingSnapshot, setToolPresetState, syncExtensionWidgetState, syncLiveModel\]\);/);
+  const load2 = load ?? source.match(/const loadSession = useCallback\(async \(sid: string[\s\S]*?\n  \}, \[cachedHistoryFlags, chatWorkspace, composerDraftKey, opts.chatInputRef, resetLiveEntryIds, seedStreamingSnapshot, setToolPresetState, syncExtensionWidgetState, syncLiveModel\]\);/);
   assert.ok(load2, "loadSession body found");
   const applies = load2[0].match(/if \(!isCurrent\(\)\) return null;/g) ?? [];
   assert.equal(applies.length, 2, "the transcript apply and the agent-state apply both respect the guard");

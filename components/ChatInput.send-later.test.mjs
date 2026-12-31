@@ -177,7 +177,7 @@ test("a blank card's Send Later schedules a Continue while a run is live", async
 test("async submission completion is awaited before the composer draft is cleared", () => {
   const source = readFileSync(new URL("./ChatInput.tsx", import.meta.url), "utf8");
   const start = source.indexOf("const submitResolvedMessage = useCallback");
-  const end = source.indexOf("}, [draftKey, clearInput, sessionMentionTargetsRef, waitForSubmissionFold, playPromptEntrance, onSubmissionPendingChange]);", start);
+  const end = source.indexOf("}, [draftKey, clearInput, sessionMentionTargetsRef, waitForSubmissionFold, onSubmissionPendingChange]);", start);
   assert.notEqual(start, -1, "submitResolvedMessage is missing");
   assert.notEqual(end, -1, "submitResolvedMessage boundary is missing");
   const submit = source.slice(start, end);

@@ -21,6 +21,15 @@ const MINUTE = 60_000;
 // the runtime's host in this process and starts the session through the client.
 test("leaving a session shortens its countdown to the release grace, and a return restores it", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "pi-web-agent-release-"));
+  // Integration tests exercise runtime-host release behavior, not the trusted macOS
+  // child-launcher lifecycle. Explicitly disable the per-session OS sandbox in this
+  // isolated agent directory so these tests remain portable and reach their assertions.
+  await writeFile(join(dir, "pi-desk-permissions.json"), JSON.stringify({
+    mode: "off",
+    writableRoots: [],
+    denyRead: [],
+  }) + "\n");
+
   const previousDir = process.env.PI_CODING_AGENT_DIR;
   const previousTimeout = process.env.PI_WEB_IDLE_TIMEOUT_MS;
   process.env.PI_CODING_AGENT_DIR = dir;
@@ -109,6 +118,15 @@ test("leaving a session shortens its countdown to the release grace, and a retur
 
 test("a release with an event stream attached is not a release: another page is watching", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "pi-web-agent-release-watched-"));
+  // Integration tests exercise runtime-host release behavior, not the trusted macOS
+  // child-launcher lifecycle. Explicitly disable the per-session OS sandbox in this
+  // isolated agent directory so these tests remain portable and reach their assertions.
+  await writeFile(join(dir, "pi-desk-permissions.json"), JSON.stringify({
+    mode: "off",
+    writableRoots: [],
+    denyRead: [],
+  }) + "\n");
+
   const previousDir = process.env.PI_CODING_AGENT_DIR;
   process.env.PI_CODING_AGENT_DIR = dir;
   let runtime;

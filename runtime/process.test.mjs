@@ -77,7 +77,9 @@ test("the runtime is a separate process that answers health, info and RPC over i
     // transport and where. A detached runtime has no terminal, so the same line goes to its log
     // file, and that file is how a stopped runtime is read after the fact.
     const ready = logs.join("");
-    assert.match(ready, /\[runtime\] Ready pid=\d+ runtimeId=\S+ protocol=1 transport=(unix|tcp)/, ready);
+    // The protocol version in the line is the constant the whole file speaks; a bump
+    // must not leave this regex pinned to an old version.
+    assert.match(ready, new RegExp("\\[runtime\\] Ready pid=\\d+ runtimeId=\\S+ protocol=" + RUNTIME_PROTOCOL_VERSION + " transport=(unix|tcp)"), ready);
     const logText = (() => { try { return readFileSync(join(agentDir, "runtime.log"), "utf8"); } catch { return ""; } })();
     assert.match(logText, /Ready pid=\d+/, "the log file carries the same line");
 

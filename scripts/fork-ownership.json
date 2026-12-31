@@ -24,9 +24,9 @@
   },
   "driftedUpstreamFiles": {
     "components/MarkdownBody.tsx": {
-      "risk": "medium",
-      "drift": 173,
-      "structuralDrift": 171,
+      "risk": "high",
+      "drift": 315,
+      "structuralDrift": 305,
       "disposition": "accepted",
       "reason": "Uses the fork's headless streaming adapter and coalesced preprocessing while preserving Pi's plugins and widget mapping. Incoming markdown changes must retain the static/safety fallbacks, immediate completion and stream replacement behavior."
     },
@@ -45,17 +45,17 @@
       "disposition": "accepted"
     },
     "components/FileExplorer.tsx": {
-      "risk": "medium",
-      "drift": 82,
+      "risk": "high",
+      "drift": 1651,
       "reason": "Fork interaction changes in an upstream-owned tree: touch/keyboard-reachable row actions, visible action feedback, upload affordances, and the two-step confirmation for linked directories that enclose the project/home. Incoming tree changes require review.",
-      "structuralDrift": 49,
+      "structuralDrift": 1450,
       "disposition": "accepted"
     },
     "components/TabBar.tsx": {
-      "risk": "medium",
-      "drift": 92,
+      "risk": "high",
+      "drift": 388,
       "reason": "Accessibility work plus the terminal-tab affordance: role=\"tab\", aria-selected, roving tabIndex, keyboard activation, and a New terminal button. The terminal action is fork interaction design inside an upstream-owned component, so incoming TabBar changes require review.",
-      "structuralDrift": 55,
+      "structuralDrift": 338,
       "disposition": "accepted"
     },
     "components/ChatWindow.tsx": {
@@ -107,10 +107,10 @@
       "disposition": "accepted"
     },
     "app/layout.tsx": {
-      "risk": "low",
-      "drift": 18,
+      "risk": "medium",
+      "drift": 64,
       "reason": "native-theme.css import, branding title, dark-mode bootstrap script.",
-      "structuralDrift": 18,
+      "structuralDrift": 64,
       "disposition": "accepted"
     },
     "eslint.config.mjs": {
@@ -178,9 +178,9 @@
       "reason": "Routes homedir() through userHome() so Next's file tracer stops folding it into a build-time glob of the whole user profile — the walk that made every Windows build fail. One import plus call swaps; conflicts here would be textual."
     },
     "lib/directory-browser.ts": {
-      "risk": "low",
-      "drift": 25,
-      "structuralDrift": 25,
+      "risk": "medium",
+      "drift": 95,
+      "structuralDrift": 95,
       "disposition": "accepted",
       "reason": "Routes homedir() through userHome() so Next's file tracer stops folding it into a build-time glob of the whole user profile — the walk that made every Windows build fail. One import plus call swaps; conflicts here would be textual."
     },
@@ -199,9 +199,9 @@
       "reason": "Routes homedir() through userHome() so Next's file tracer stops folding it into a build-time glob of the whole user profile — the walk that made every Windows build fail. Also recognizes the hidden Chat workspace and returns its server-owned identity instead of treating it as a project. Incoming changes to path validation require review."
     },
     "lib/web-push.ts": {
-      "risk": "medium",
-      "drift": 236,
-      "structuralDrift": 236,
+      "risk": "high",
+      "drift": 636,
+      "structuralDrift": 636,
       "disposition": "accepted",
       "reason": "Fork adds failed / waiting-for-you pushes (notifySessionEvent, sessionPushPayload), a caller-supplied session name that skips SessionManager.listAll(), and per-device test send / unsubscribe. An upstream rewrite of the notifier must keep all three event kinds, 404/410 pruning, and sendTest rethrowing delivery errors. Subscriptions made through the encrypted relay carry relayDevice and are skipped once that device is revoked (isRelayDevicePaired). Sends use urgency high and PUSH_TTL_SECONDS (5 min): the 4-week TTL upstream ships stores a push for a month while the phone is unreachable, and an iPhone that comes back delivers the whole pile. The payload carries sentAt and the tag comes from lib/notification-tags.ts, the same one the page's banner uses."
     },
@@ -213,9 +213,9 @@
       "reason": "Fork adds the tap-driven enable/disable/test path iOS requires (permission only from a user gesture in a Home Screen web app) and pushRegistration(), which never waits on serviceWorker.ready unbounded: dev builds and the desktop shell register no worker."
     },
     "lib/request-security.ts": {
-      "risk": "low",
-      "drift": 19,
-      "structuralDrift": 19,
+      "risk": "medium",
+      "drift": 62,
+      "structuralDrift": 62,
       "disposition": "accepted",
       "reason": "Admits the Settings › Remote access tailnet name only for an authorized Tailscale user, and its https Origin. A merge that drops the remoteAccess parameter fails closed (the phone loses access); one that admits the host without isRemoteAccessRequestAuthorized would open the server to the whole tailnet."
     },
@@ -227,9 +227,9 @@
       "reason": "A push older than LATE_PUSH_MAX_AGE_MS is a queued delivery: shown silent and collapsed under LATE_PUSH_TAG, so a phone that was offline wakes to one quiet row instead of a stack of stale task notices (the server's TTL is short; the worker cannot import lib/notification-tags.ts, so the numbers are repeated and lib/notification-tags.test.mjs fails when they drift). A notification is always shown: iOS revokes a subscription whose push is handled without one."
     },
     "components/PwaRegistration.tsx": {
-      "risk": "low",
-      "drift": 18,
-      "structuralDrift": 18,
+      "risk": "medium",
+      "drift": 56,
+      "structuralDrift": 56,
       "disposition": "accepted",
       "reason": "Skips service worker registration when framed: on the relay's entry host the phone shell's tunnel worker owns the '/' scope, and registering /sw.js would replace it and cut the connection."
     },
@@ -241,9 +241,9 @@
       "reason": "Binds a subscription to its Tailscale login or relay device, so revoking either stops that phone's notifications."
     },
     "app/api/open-in-explorer/route.ts": {
-      "risk": "low",
-      "drift": 6,
-      "structuralDrift": 6,
+      "risk": "medium",
+      "drift": 43,
+      "structuralDrift": 43,
       "disposition": "accepted",
       "reason": "Asks isLocalRequest() instead of trusting a loopback Host: requests replayed by the relay connector (and Tailscale Host spoofs) carry a loopback Host too."
     }

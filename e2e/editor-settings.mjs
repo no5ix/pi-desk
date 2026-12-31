@@ -149,7 +149,11 @@ const newPageErrors = (errors) => errors.filter((entry) => !PREEXISTING_PAGE_ERR
 const pageErrors = async (page) => [...(await page.evaluate(() => window.piPageErrors ?? [])), ...page.pageErrors];
 const probe = (page) => page.evaluate(() => window.piEditorProbe());
 const kbProbe = (page) => page.evaluate(() => window.piKeybindingProbe());
-const byPath = (list, path) => list.find((entry) => entry.path === path) ?? null;
+// Restated after the merge: an editor is born on its temporary model, whose URI is parsed from
+// the path, and Monaco reports that path with the leading slashes kept (`//repo/src/widget.ts`)
+// while the app's own scope names the file cleanly (`/repo/src/widget.ts`, see the probe's
+// `scope.fileName`). It is the same file, so the driver matches the normalized path.
+const byPath = (list, path) => list.find((entry) => (entry.path ?? "").replace(/^\/+/, "/") === path) ?? null;
 const set = (page, kind, name, id, value) => page.evaluate(
   ([kind, name, id, value]) => window.piEditorSettings.set(kind, name, id, value),
   [kind, name, id, value],

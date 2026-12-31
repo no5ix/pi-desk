@@ -154,7 +154,7 @@ test("the whole set is the fallback, never the opening", () => {
 
 test("the entry and the tokenizer start together, not in a queue", () => {
   const loader = source.slice(source.indexOf("const entry = import"), source.indexOf("if (!configured)"));
-  assert.match(loader, /const entry = import\("@\/lib\/editor\/monaco-entry"\);\s*const tokenizer = loadLanguageTokenizer\(language\);/,
+  assert.match(loader, /const entry = import\("monaco-editor\/esm\/vs\/editor\/edcore\.main"\);\s*const tokenizer = loadLanguageTokenizer\(language\);/,
     "the single Monaco entry and the file tokenizer start in the same tick");
   assert.match(loader, /const monaco: MonacoModule = await entry;\s*await tokenizer;/,
     "both are awaited before the editor is configured");

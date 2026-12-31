@@ -23,6 +23,15 @@ const jiti = createJiti(import.meta.url, {
 // session exactly as it was, and an id the server holds nothing for must stay that way.
 test("the debug route only reads: no wrapper started, no liveness registered, the idle timer untouched", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "pi-web-agent-debug-"));
+  // Integration tests exercise route and session behavior, not the trusted macOS
+  // child-launcher lifecycle. Explicitly disable the per-session OS sandbox in this
+  // isolated agent directory so these tests remain portable and reach their assertions.
+  await writeFile(join(dir, "pi-desk-permissions.json"), JSON.stringify({
+    mode: "off",
+    writableRoots: [],
+    denyRead: [],
+  }) + "\n");
+
   const previousDir = process.env.PI_CODING_AGENT_DIR;
   process.env.PI_CODING_AGENT_DIR = dir;
   let session;
@@ -159,6 +168,15 @@ test("the debug route only reads: no wrapper started, no liveness registered, th
 // to name a store, and the panel's two-second poll must not pay for the walk.
 test("the debug route meters the process only when asked, and names the loaded transcripts", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "pi-web-agent-memory-"));
+  // Integration tests exercise route and session behavior, not the trusted macOS
+  // child-launcher lifecycle. Explicitly disable the per-session OS sandbox in this
+  // isolated agent directory so these tests remain portable and reach their assertions.
+  await writeFile(join(dir, "pi-desk-permissions.json"), JSON.stringify({
+    mode: "off",
+    writableRoots: [],
+    denyRead: [],
+  }) + "\n");
+
   const previousDir = process.env.PI_CODING_AGENT_DIR;
   process.env.PI_CODING_AGENT_DIR = dir;
   let session;
@@ -199,6 +217,15 @@ test("the debug route meters the process only when asked, and names the loaded t
 // request. The renewal is the contract, so a body it cannot read changes nothing.
 test("a lease renewal carries the page's memory numbers without changing what a renewal does", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "pi-web-agent-lease-"));
+  // Integration tests exercise route and session behavior, not the trusted macOS
+  // child-launcher lifecycle. Explicitly disable the per-session OS sandbox in this
+  // isolated agent directory so these tests remain portable and reach their assertions.
+  await writeFile(join(dir, "pi-desk-permissions.json"), JSON.stringify({
+    mode: "off",
+    writableRoots: [],
+    denyRead: [],
+  }) + "\n");
+
   const previousDir = process.env.PI_CODING_AGENT_DIR;
   process.env.PI_CODING_AGENT_DIR = dir;
   let session;

@@ -235,7 +235,9 @@ for (const marker of [
   "const topLimit = getTopbarBoundary(button);",
   "portalledMenuBounds(button)",
   "{ gap: MENU_GAP, topLimit, side, pinToTop }",
-  "Math.min(MOBILE_MENU_MAX_WIDTH_PX, Math.max(0, box.width - 2 * MENU_MARGIN))",
+  // The cap's name, as the chip spells it: the fixture is only a mirror while it calls
+  // the same expression, so the marker follows components/ComposerBranchMenu.tsx.
+  "Math.min(PANEL_MAX_CONTENT_WIDTH_PX, Math.max(0, box.width - 2 * MENU_MARGIN))",
   "setPanelMinWidth(",
 ]) {
   assert.ok(chipSource.includes(marker), `the chip calls ${marker}`);

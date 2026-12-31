@@ -97,6 +97,9 @@ const MEASURE = () => {
     onOneLine: Math.abs((project.top + project.bottom) / 2 - (clock.top + clock.bottom) / 2) < 4
       && Math.abs((clock.top + clock.bottom) / 2 - (counts.top + counts.bottom) / 2) < 4,
     title: rect(".app-topbar-title"),
+    // The project row's own height: the row wraps (`flex-wrap: wrap`), so a column that
+    // cannot fit it grows lines, and the lines are the damage a cap does today.
+    rowHeight: Math.round(document.querySelector(".app-topbar-subtitle-row").getBoundingClientRect().height),
     titleText: label(".app-topbar-title-line > span"),
     actions: rect(".app-topbar-actions"),
     countsRight: counts.right,
@@ -509,7 +512,17 @@ await page.goto(`http://127.0.0.1:${capped.address().port}/`);
 await page.waitForSelector(".app-topbar-branch-hit");
 const cut = await page.evaluate(MEASURE);
 capped.close();
-assert.ok(cut.branchCut > 40, `a 200px column cuts the branch to a stub (${cut.branchCut}px lost)`);
+// B — the 240px cap a 1120px window used to get: `pi-desk  fe…` with most of the bar free (pic3).
+// The row's contract has changed since: it wraps (app/native-theme.css,
+// `.app-topbar-subtitle-row { flex-wrap: wrap; row-gap: 1px }`), so a capped column no longer
+// starves the branch to a four-letter stub in a wide bar. The cap's damage today is the row
+// broken into its three lines — project, branch, the counts — pushed out of the 38px band, and
+// the branch's words cut on the line it gets. The measurement reads both, so the pass cannot
+// be blind: the words lose more than the chip's own floor (its 11px glyph plus 4px of padding
+// twice = 19px, the numbers `--topbar-chip-glyph` and `--topbar-chip-pad-x` carry), and the row
+// outgrows the band the bar gives it.
+assert.ok(cut.branchCut > 19, `a 200px column cuts the branch's words past the chip's floor (${cut.branchCut}px lost)`);
+assert.ok(cut.rowHeight > 38, `and the capped row is a stack, not a line (${cut.rowHeight}px in a 38px band)`);
 
 await browser.close();
 server.close();

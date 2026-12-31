@@ -13,8 +13,14 @@ const css = (await Promise.all(["app/globals.css", "app/settings.css", "app/nati
   .map(source => source.replace(/^@import[^;]*;/gm, "")).join("\n");
 const server = createServer((req, res) => {
   if (req.url.startsWith("/api/")) {
+    // /api/auto-compaction is a new fetch of the merged Settings › General page (its section sits
+    // beside this one in components/SettingsPanel.tsx). Its answer is read in the render pass
+    // (settings.projects[selectedProject]), so an empty {} paints a TypeError and React unmounts the
+    // whole dialog — every selector in this harness then times out. The shape is the route's own
+    // payload, the same one e2e/settings-controls.mjs answers.
     const data = req.url.startsWith("/api/chat-settings") ? { model: null, thinkingLevel: null, instructions: "", allowedTools: [], confirmSave: false, instructionsMaxChars: 8000 }
-      : req.url.startsWith("/api/updates") ? { components: [], updates: [] } : {};
+      : req.url.startsWith("/api/updates") ? { components: [], updates: [] }
+      : req.url.startsWith("/api/auto-compaction") ? { enabled: true, contextThreshold: 80, longRunningCommandThresholdMs: 300000, currentProject: { id: "fixture-project", label: "Fixture project" }, projectOptions: [{ id: "fixture-project", label: "Fixture project" }], projects: { "fixture-project": { label: "Fixture project", taskPatterns: [] } } } : {};
     res.writeHead(200, { "Content-Type": "application/json" }); res.end(JSON.stringify(data)); return;
   }
   res.setHeader("Content-Type", req.url === "/fixture.js" ? "text/javascript" : "text/html; charset=utf-8");

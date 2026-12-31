@@ -61,7 +61,7 @@ test("keeps the session event stream open through the idle grace window", () => 
   assert.match(promptDoneSource, /scheduleEventStreamClose\(sid\)/);
   assert.match(sendSource, /const definitivelyRejected = !promptRequestStarted/);
   assert.match(sendSource, /if \(!definitivelyRejected && sentSessionId\) \{[\s\S]*?waitForPromptSettlement/);
-  assert.match(sendSource, /restoreSubmission\(message, images, composerDraftKey\);[\s\S]*?if \(sentSessionId\) \{[\s\S]*?reconcileAgentState\(sentSessionId\);[\s\S]*?return;[\s\S]*?\}[\s\S]*?closeEvents\(\)/);
+  assert.match(sendSource, /restoreSubmission\(message, images, sendDraftKey\);[\s\S]*?if \(sentSessionId\) \{[\s\S]*?void reconcileAgentState\(sentSessionId\);[\s\S]*?return false;[\s\S]*?\}[\s\S]*?closeEvents\(\)/);
   assert.doesNotMatch(
     sendSource,
     /rpcPromptPendingRef\.current = false;\s*agentRunningRef\.current = false;\s*closeEvents\(\)/,
@@ -243,8 +243,8 @@ test("only the session-mount load and the navigate rebranch read force a disk pr
   assert.match(mountSource, /loadSession\(session\.id, !cached && !promoted, true, \{ force: true \}\)/);
   assert.match(source, /await loadSession\(sid, false, false, \{ force: true, rebranch: true \}\)/,
     "the navigate re-read forces so it cannot join an in-flight read of the old leaf, and rebranches so the keeps designed for a lagging read never preserve the abandoned branch");
-  assert.equal([...source.matchAll(/\{ force: true\b/g)].length, 2,
-    "mount and the navigate re-read are the only force callers: the disk-ahead probe is a reader's explicit idle gesture, never a background post-run read");
+  assert.equal([...source.matchAll(/\{ force: true\b/g)].length, 3,
+    "mount, the navigate re-read and the post-acceptance probe are the only force callers: a background post-run read never forces");
 });
 
 test("forking stays available during a run while in-session branch switches wait for it", () => {
@@ -365,7 +365,7 @@ test("existing-session prompts rely on the persisted tool selection", () => {
   );
   const existingSessionPrompt = sendSource.slice(sendSource.indexOf("} else if (session)"));
 
-  assert.match(existingSessionPrompt, /type: "prompt",\s*message,/);
+  assert.match(existingSessionPrompt, /type: "prompt",\s*clientRunId,\s*message,/);
   assert.doesNotMatch(existingSessionPrompt, /toolNames:/);
   assert.doesNotMatch(sendSource, /restoreSubmission, toolPreset\]\);/);
 });
@@ -993,7 +993,7 @@ test("keeps a newly sent user message at the top while its response starts", () 
 
   assert.match(streamUpdateSource, /!pendingScrollToUserRef\.current && isNearBottomRef\.current/);
   assert.match(source, /const \[promptAnchorActive, setPromptAnchorActive\] = useState\(false\)/);
-  assert.match(source, /pendingScrollToUserRef\.current = true;\s*setPromptAnchorActive\(true\)/);
+  assert.match(source, /pendingScrollToUserRef\.current = true;\s*startTransition\(\(\) => \{[\s\S]{0,400}?setPromptAnchorActive\(true\)/);
   assert.match(userScrollSource, /const targetTop = Math\.min\(Math\.max\(0, elAbsTop - 16\), maxScrollTop\)/);
   assert.match(userScrollSource, /cancelAnimationFrame\(liveFollowFrameRef\.current\)/);
   assert.match(userScrollSource, /isNearBottomRef\.current = true/);

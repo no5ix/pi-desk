@@ -257,7 +257,11 @@ function FileViewerHarness() {
       <button id="toggle-file-panel" type="button" onClick={() => setPanelOpen((open) => !open)}>
         {panelOpen ? "Close file panel" : "Open file panel"}
       </button>
-      <div style={{ display: panelOpen ? "flex" : "none", flex: 1, minHeight: 0 }}>
+      {/* The harness gives the viewer the page's width (a column box stretches it). The diff
+          pane measures its own host and falls back to one column under the app's two-column
+          minimum (components/MonacoDiffView.tsx DIFF_SPLIT_MIN_WIDTH = 300), and a flex row left
+          the viewer at its content width (236px), so the app's split layout was unreachable. */}
+      <div style={{ display: panelOpen ? "flex" : "none", flex: 1, minHeight: 0, flexDirection: "column" }}>
         <FileViewer
           filePath={`/repo/${key}`}
           cwd="/repo"
@@ -283,11 +287,33 @@ const fenceHost = document.createElement("div");
 fenceHost.id = "fences";
 fenceHost.className = "markdown-body";
 // This detached visual sample must not intercept the panel harness controls on narrow viewports.
-fenceHost.style.pointerEvents = "none";
+// The strip is bounded and owns only the bottom of the page: #root is a 100vh flex column, and an
+// unbounded #fences (the long 4200-line sample is a tall block) squeezes #file-panel to zero
+// height — which is the diff pane answering a 0x0 Monaco that never becomes visible. The panel
+// keeps the rest of the viewport and scrolls inside its own box.
+fenceHost.style.cssText = "pointer-events:none;flex:0 0 auto;max-height:34vh;overflow:auto";
 root.appendChild(fenceHost);
+// Restated after the merge: the file panel's read view is switched off in production
+// (lib/file-viewer-state.ts `SOURCE_VIEW_ENABLED = false`), and the asked mode falls back
+// (components/FileViewer.tsx `effectiveDisplayMode`), so no tab lands in `.file-source-view` any more
+// and the Prism palette the source view painted has no DOM left to measure. The app's Prism surface
+// today is the code fence — `components/MermaidBlock.tsx` `CodeBlock`, which reads through the very
+// same sheets (`markdownCodeTheme` for Markdown, `calmCodeTheme` for code). Every text below is the
+// text the file fixture carries, so the harness measures the same words in the same sheet. The order
+// is the harness's regions: 1 short Markdown fence, 2 the theme.ts text, 3 the notes.md document,
+// 4 theme.json, 5 theme.css, 6 page.html, 7 the long file.
 createRoot(fenceHost).render(
   <I18nProvider>
     <CodeBlock code={MARKDOWN_FENCE} lang="md" />
     <CodeBlock code={TYPESCRIPT} lang="ts" />
+    {/* The Markdown sheet is chosen by the language key: components/MermaidBlock.tsx:393
+        reads /^markdown?$/ — "md" is Prism's alias for the grammar, not the sheet's key, so the
+        document rides lang="markdown" and its tokens get markdownCodeTheme, the sheet the source
+        view read with. */}
+    <CodeBlock code={MARKDOWN} lang="markdown" />
+    <CodeBlock code={JSON_TEXT} lang="json" />
+    <CodeBlock code={CSS_TEXT} lang="css" />
+    <CodeBlock code={HTML_TEXT} lang="html" />
+    <CodeBlock code={LONG_TYPESCRIPT} lang="ts" />
   </I18nProvider>,
 );

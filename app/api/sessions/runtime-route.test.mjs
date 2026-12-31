@@ -250,6 +250,21 @@ test("deleting an unpersisted session shuts down its runtime and invalidates cac
 
 test("deleting a session removes all persisted subagent descendants", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "pi-web-delete-reparent-"));
+  // The route reaches the runtime client for live-session shutdown; answer it in
+  // process (the pattern of the test above) and isolate the agent dir, so this
+  // disk-level cascade never discovers the developer's live checkout runtime —
+  // an open event-stream socket to it keeps the test worker alive forever.
+  const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
+  process.env.PI_CODING_AGENT_DIR = dir;
+  setRuntimeRequestHandlerForTests(async (method) => {
+    if (method === "session.shutdown") return { closed: false };
+    throw new Error(`unexpected runtime call ${method}`);
+  });
+  t.after(() => setRuntimeRequestHandlerForTests(null));
+  t.after(() => {
+    if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
+  });
   const grandparentPath = join(dir, "grandparent.jsonl");
   const parentPath = join(dir, "parent.jsonl");
   const childPath = join(dir, "child.jsonl");
@@ -322,6 +337,15 @@ test("deleting a session removes all persisted subagent descendants", async (t) 
 
 test("live detail and state routes work without a persisted JSONL file", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "pi-web-live-route-"));
+  // Integration tests exercise route and session behavior, not the trusted macOS
+  // child-launcher lifecycle. Explicitly disable the per-session OS sandbox in this
+  // isolated agent directory so these tests remain portable and reach their assertions.
+  await writeFile(join(dir, "pi-desk-permissions.json"), JSON.stringify({
+    mode: "off",
+    writableRoots: [],
+    denyRead: [],
+  }) + "\n");
+
   const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
   process.env.PI_CODING_AGENT_DIR = dir;
   let runtime;
@@ -374,6 +398,15 @@ test("live detail and state routes work without a persisted JSONL file", async (
 
 test("session detail sends plain JSON for the server to compress", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "pi-web-live-route-gzip-"));
+  // Integration tests exercise route and session behavior, not the trusted macOS
+  // child-launcher lifecycle. Explicitly disable the per-session OS sandbox in this
+  // isolated agent directory so these tests remain portable and reach their assertions.
+  await writeFile(join(dir, "pi-desk-permissions.json"), JSON.stringify({
+    mode: "off",
+    writableRoots: [],
+    denyRead: [],
+  }) + "\n");
+
   const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
   process.env.PI_CODING_AGENT_DIR = dir;
   let runtime;

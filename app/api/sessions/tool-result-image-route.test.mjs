@@ -11,7 +11,7 @@ const jiti = createJiti(import.meta.url, {
   moduleCache: false,
 });
 const { GET } = await jiti.import("./[id]/entries/[entryId]/tool-result-image/route.ts");
-const { setRuntimeRequestHandlerForTests } = await jiti.import("../../lib/runtime-client.ts");
+const { setRuntimeRequestHandlerForTests } = await jiti.import("../../../lib/runtime-client.ts");
 const { cacheSessionPath, invalidateSessionPathCache } = await jiti.import("../../../lib/session-reader.ts");
 
 // A 1x1 PNG.

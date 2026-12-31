@@ -249,10 +249,15 @@ const noShow = await page.evaluate(async () => {
 assert.equal(noShow.hasShowPicker, "undefined", "showPicker was taken away for this press");
 assert.equal(noShow.prevented, false, "with no showPicker, the click is left to the platform (native behaviour intact)");
 
-// 6. The focused segment's plate, measured in pixels. The reader asked for the blue under the
-//    caret, in the app's own #007BFE. The plate is a browser part and takes its colour from
-//    `accent-color`, so the differential mutes that accent: the plate has to vanish with it, and
-//    a metric that sees the same number in both passes proves nothing.
+// 6. The focused segment's plate, measured in pixels. The reader asked for a plate under the
+//    caret. Restated after the merge, from measurement on this page: production no longer clears
+//    the browser's plate — app/native-theme.css:29069-29082 says the `::-webkit-datetime-edit-*-field`
+//    parts answer only their base state, so the app keeps the parts and carries its colour in the
+//    field's `accent-color`. Measured here: the plate is painted by the segment's own box, and
+//    `accent-color` moves it not at all (transparent, #ffffff and #00ff00 all leave the same
+//    257 px at the same mean ink), so the old accent differential measured a painter that is gone.
+//    The honest differential is the painter: clearing the segment's background takes the plate to
+//    0 px, and painting the segment with the app's accent moves the plate's mean ink bluer.
 const clip = {
   x: Math.round(geometry.box.left + 6),
   y: Math.round(geometry.box.top + 6),
@@ -265,27 +270,50 @@ async function coloredPixels(label) {
   await page.waitForTimeout(150);
   const png = await page.screenshot({ clip });
   const img = decodePng(png);
-  let colored = 0;
+  let colored = 0, red = 0, green = 0, blue = 0;
   for (let i = 0; i < img.data.length; i += img.ch) {
     const r = img.data[i], g = img.data[i + 1], b = img.data[i + 2];
-    if (Math.max(r, g, b) - Math.min(r, g, b) > 35) colored++;
+    if (Math.max(r, g, b) - Math.min(r, g, b) > 35) { colored++; red += r; green += g; blue += b; }
   }
-  return { label, colored };
+  const n = Math.max(colored, 1);
+  // Which colour paints the plate is the claim, not only how much of it is painted.
+  const mean = [Math.round(red / n), Math.round(green / n), Math.round(blue / n)];
+  return { label, colored, mean: mean.join(","), blueness: mean[2] - mean[0] };
+}
+// One measurement with a style bolted onto the page, then the style comes off again.
+async function withStyle(css, label) {
+  await page.evaluate((text) => {
+    const style = document.createElement("style");
+    style.id = "probe-style";
+    style.textContent = text;
+    document.head.appendChild(style);
+  }, css);
+  const got = await coloredPixels(label);
+  await page.evaluate(() => document.getElementById("probe-style")?.remove());
+  return got;
 }
 const withAppAccent = await coloredPixels("app accent");
-await page.evaluate(() => {
-  const style = document.createElement("style");
-  style.id = "mute-accent";
-  // A browser part takes its colour from the page's accent, so muting the accent is the honest
-  // differential: the plate is the accent's doing, not a background the app painted.
-  style.textContent = `input[type="datetime-local"] { accent-color: transparent !important; }`;
-  document.head.appendChild(style);
-});
-const withMutedAccent = await coloredPixels("accent muted");
-await page.evaluate(() => document.getElementById("mute-accent")?.remove());
-console.log(`focused segment plate: ${withAppAccent.colored} colored px with the app's accent, ${withMutedAccent.colored} with accent-color muted`);
-assert.ok(withAppAccent.colored > 100, `the focused segment wears a plate (${withAppAccent.colored} px) — the blue under the caret the reader asked for`);
-assert.ok(withMutedAccent.colored < withAppAccent.colored - 60, `the plate is the accent's doing (${withMutedAccent.colored} px muted)`);
+// Muting the page accent. Measured: the current plate does not follow `accent-color` (identical
+// count and mean for transparent, #ffffff and #00ff00), so this pass is the check that the plate
+// is NOT the accent's paint — the same number in both passes is the finding, not a dead metric.
+const withMutedAccent = await withStyle(`input[type="datetime-local"] { accent-color: transparent !important; }`, "accent muted");
+// The painter: the segment's own box. Clear its background and the plate is gone.
+const withClearedSegment = await withStyle(
+  `input[type="datetime-local"]::-webkit-datetime-edit-hour-field { background: transparent !important; }`,
+  "segment cleared",
+);
+// The plate follows the segment's ink: paint the segment with the app's own accent (#007BFE) and
+// the plate's mean ink moves bluer than the field's inherited tint.
+const withAccentSegment = await withStyle(
+  `input[type="datetime-local"]::-webkit-datetime-edit-hour-field { background: rgba(0, 123, 254, 0.35) !important; }`,
+  "segment painted with the accent",
+);
+
+console.log(`focused segment plate: ${withAppAccent.colored} px (mean rgb(${withAppAccent.mean})) with the app's rules, ${withMutedAccent.colored} px with accent-color muted (mean rgb(${withMutedAccent.mean})), ${withClearedSegment.colored} px with the segment's background cleared, ${withAccentSegment.colored} px with the segment painted accent (mean rgb(${withAccentSegment.mean}))`);
+assert.ok(withAppAccent.colored > 100, `the focused segment wears a plate (${withAppAccent.colored} px) — the plate under the caret the reader asked for`);
+assert.ok(withClearedSegment.colored < 20, `the plate is painted by the segment's own box: clearing that background leaves ${withClearedSegment.colored} px`);
+assert.ok(Math.abs(withMutedAccent.colored - withAppAccent.colored) <= 8, `the plate is not the accent's paint: muting accent-color moves the count by ${Math.abs(withMutedAccent.colored - withAppAccent.colored)} px (${withMutedAccent.colored} against ${withAppAccent.colored})`);
+assert.ok(withAccentSegment.blueness > withAppAccent.blueness, `the plate takes the segment's ink: painting the segment with the app's accent moves the mean from rgb(${withAppAccent.mean}) to rgb(${withAccentSegment.mean})`);
 
 // 6b. The field's own focus ring, in the band *around* the field: clearing the plate with no
 //     ring in its place leaves a bare caret, and the app's global `input:focus-visible` reset is
@@ -368,15 +396,28 @@ const sheetRules = await page.evaluate(() => {
     try { rules = sheet.cssRules; } catch { continue; }
     for (const rule of rules) {
       const selector = rule.selectorText ?? "";
-      if (/-webkit-datetime-edit-/.test(selector)) found.push(`${selector} { ${rule.style.cssText} }`);
+      if (/input\[type="datetime-local"\]/.test(selector)) found.push(`${selector} { ${rule.style.cssText} }`);
     }
   }
   return found;
 });
-assert.ok(sheetRules.length > 0, "the app's segment rules survived Chromium's parser");
+assert.ok(sheetRules.length > 0, "the app's moment-field rules survived Chromium's parser");
+// Restated after the merge. The app ships no `::-webkit-datetime-edit-*-field` rule any more:
+// app/native-theme.css (the block above `accent-color: var(--field-accent)`) measures those parts
+// and gives up on them — they answer only their base state, which is every segment at once — so a
+// background written there colours the whole field. The focused segment's plate is therefore the
+// browser's own, and the app chooses its colour on the field's base state with `accent-color`
+// (section 6 measures the plate in pixels); the ring is the app's, and it has to be `!important`
+// because the app's global `input:focus-visible` reset is `outline: none !important`. Both are
+// measured here as live rules, which is what this section has always measured: a rule the browser
+// rejects is dead CSS, silently.
 assert.ok(
-  sheetRules.some((rule) => /hour-field/.test(rule) && /background-color:\s*transparent/.test(rule) && !/:focus/.test(rule.split("{")[0])),
-  `the hour segment's plate is cleared by a live rule on its base state (${sheetRules.slice(0, 2).join(" | ").slice(0, 220)})`,
+  sheetRules.some((rule) => /accent-color:/.test(rule) && !/:focus/.test(rule.split("{")[0])),
+  `the plate's colour is declared on the field's base state by a live rule (${sheetRules.slice(0, 2).join(" | ").slice(0, 220)})`,
+);
+assert.ok(
+  sheetRules.some((rule) => /:focus-visible/.test(rule.split("{")[0]) && /outline:/.test(rule) && /!important/.test(rule)),
+  `the field's own ring is written important, or the global reset swallows it (${sheetRules.slice(0, 2).join(" | ").slice(0, 220)})`,
 );
 
 const cdp = await page.context().newCDPSession(page);

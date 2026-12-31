@@ -23,6 +23,7 @@ const counts = {extensions:0, skills:0, prompts:0, themes:0};
 const data = {
   '/api/terminal/settings':{shell:'auto',defaultShell:'PowerShell 7',options:[{value:'C:/PowerShell/pwsh.exe',label:'PowerShell 7'}],unavailable:false},
   '/api/chat-settings':{model:null,thinkingLevel:null,instructions:'',allowedTools:[],confirmSave:false,instructionsMaxChars:8000},
+  '/api/auto-compaction':{enabled:true,contextThreshold:80,longRunningCommandThresholdMs:300000,currentProject:{id:'fixture-project',label:'Fixture project'},projectOptions:[{id:'fixture-project',label:'Fixture project'}],projects:{'fixture-project':{label:'Fixture project',taskPatterns:[]}}},
   '/api/updates':{components:[],updates:[]},
   '/api/subagents/profiles':{profiles}, '/api/subagents/settings':{enabled:true,maxConcurrent:4},
   '/api/models':{models:{}, modelList:[], defaultModel:null, thinkingLevels:{}, thinkingLevelMaps:{}, thinkingLevelPins:{}},

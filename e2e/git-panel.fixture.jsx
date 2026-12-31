@@ -219,6 +219,9 @@ const WIDE = (() => {
   return { commits, lanes: laneMap };
 })();
 
+/** The panel's own opening fetch, answered at once (see `fetchAll`). */
+let mountFetchPending = true;
+
 const COMMANDS = {
   getRepos: () => ({
     repos: [
@@ -313,8 +316,21 @@ const COMMANDS = {
    * that the bottom bar named the operation ("Fetch its remote") with nothing
    * moving beside it, and the panel's spin class sat on an empty box, so its
    * animation painted nothing.
+   *
+   * Only a fetch the harness itself presses is slow. The panel now fetches the
+   * repository it is **shown**, unprompted (components/GitPanel.tsx's
+   * `fetchForRepoRef` effect, 2026-12: "the repository changed: fetch the remotes,
+   * then read"), so one fetch is in flight the moment a visible panel mounts. A
+   * fixture that answers every fetch after 1.2 s hands the harness a panel that is
+   * still running git while it measures the idle state. The mount's fetch answers
+   * at once — the panel is idle when its branch rows land — and every fetch the
+   * harness causes is the slow one.
    */
   fetchAll: async () => {
+    if (mountFetchPending) {
+      mountFetchPending = false;
+      return null;
+    }
     await new Promise((resolve) => setTimeout(resolve, 1200));
     return null;
   },

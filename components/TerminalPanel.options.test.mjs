@@ -69,11 +69,11 @@ test("a tap on a phone's terminal opens the keyboard, and the command line needs
     "the finger up: a focus that moves from the page into the field");
   // The panel never parks the caret in the field on a phone: that is the state that swallowed
   // every tap, and the reason a restarted terminal's first tap worked.
-  assert.match(source, /if \(container\.offsetWidth && container\.offsetHeight && !isTouchFocusDevice\(\)\) terminal\.focus\(\);/, "connect focuses on a mouse only");
+  assert.match(source, /if \(activeRef\.current && container\.offsetWidth && container\.offsetHeight && !isTouchFocusDevice\(\)\) terminal\.focus\(\);/, "connect focuses on a mouse, only on the active tab, never on a phone");
   assert.match(source, /if \(active && isTouchFocusDevice\(\)\) setComposerActivation\(\(token\) => token \+ 1\);\s*else if \(active\) terminalRef\.current\?\.focus\(\);/, "on a touch device activation hands the tap to the composer field; elsewhere it focuses the terminal");
   // A read-only field opens no keyboard either, and WebKit gives no guarantee that EventSource's
   // `open` fires, so the first message opens input as well.
-  const stream = source.slice(source.indexOf("events.onmessage"), source.indexOf("events.onopen"));
+  const stream = source.slice(source.indexOf("onEvent:"), source.indexOf("onOpen:"));
   assert.match(stream, /terminal\.options\.disableStdin = false;/);
   // The command line is the path that depends on none of this: a real, visible, always-editable
   // input under the terminal, so the tap focuses a field Safari renders.

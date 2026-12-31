@@ -88,16 +88,51 @@ try {
     }
   });
   const openMore = () => page.locator(".app-topbar-more-trigger").click();
+  // Restated for the merged shell: the "more" menu is mounted by the pop transition
+  // (hooks/usePopTransition.ts), so the row is clicked only once the open menu has painted it -
+  // the same row, the same click, no timing guess.
   const generate = async () => {
     await openMore();
-    await page.locator(".app-topbar-more-menu .app-topbar-more-title").click();
+    const item = page.locator(".app-topbar-more-menu .app-topbar-more-title");
+    await item.waitFor({ state: "visible" });
+    await item.click();
   };
   const notice = page.locator(".app-notice-item");
+  // Restated for the merged notice shelf, the same claim. The sentence is the item's own message
+  // span (components/AppNoticeShelf.tsx, `.app-notice-message`); around it the item carries the
+  // action button's label and the count badge, so a bare text locator resolves to nested elements
+  // (the strict-mode violation this run reported) - and the progress/error/up-to-date sentences are
+  // read exactly as before, from the span that shows them.
+  const noticeSaying = (text) => page.locator(".app-notice-message", { hasText: text });
+  // Restated for the merged sidebar, the same claim: a project's conversation rows live in the
+  // project tree and are rendered only while that project is unfolded (components/
+  // SessionSidebar.tsx - the project row's `.sidebar-project-tree-row-main` click is the fold, and
+  // the fold is a saved preference, so a fresh profile starts folded and the row is not in the
+  // document). Opening the group is the reader's own gesture; the claim - the sidebar's row carries
+  // the title the generation wrote - is checked exactly as before.
+  const openProjectRows = async () => {
+    if (await page.locator(".session-item-title").count() === 0) {
+      const project = page.locator(".sidebar-project-tree-row-main").first();
+      await project.waitFor();
+      await project.click();
+    }
+  };
   await page.goto(`${origin}/?session=${first}`);
   await page.getByText("Synthetic Title target message", { exact: true }).waitFor();
   await generate();
-  await page.getByText("Generating a conversation title…", { exact: true }).waitFor();
-  assert.equal(await page.getByRole("menu").count(), 0, "progress remains visible after menu closes");
+  await noticeSaying("Generating a conversation title…").first().waitFor();
+  // Restated for the merged shell, the same claim. Two things moved: the pop transition
+  // (hooks/usePopTransition.ts, `mounted: open || closing`) keeps a closing menu in the document
+  // for the length of its exit, so the count taken right after the click raced the close; and a
+  // conversation page now mounts other role="menu" surfaces (the composer's project chip, the
+  // sidebar's view menus, AppPopoverMenu), so getByRole("menu") over the page is no longer the
+  // one menu this gesture opened. Scoped to the topbar's "more" menu and awaited through its
+  // exit, the check says what it always meant: that menu is gone and the generation's progress
+  // row is on screen while it runs.
+  await page.locator(".app-topbar-more-menu").waitFor({ state: "detached" });
+  assert.equal(await page.locator(".app-topbar-more-menu").count(), 0,
+    "progress remains visible after the more menu closes");
+  assert.ok(await notice.isVisible(), "the generation's progress row is on screen with the menu closed");
   const geometry = await page.evaluate(() => ({
     toolbarBottom: document.querySelector(".app-topbar").getBoundingClientRect().bottom,
     noticeTop: document.querySelector(".app-notice-item").getBoundingClientRect().top,
@@ -108,7 +143,12 @@ try {
   assert.equal(calls, 1);
   await page.keyboard.press("Escape");
   release();
-  await page.getByText(/The conversation model rejected its API key/).waitFor();
+  // Restated for the merged notice shelf, the same claim. The sentence is the shelf item's own
+  // message span (components/AppNoticeShelf.tsx, `.app-notice-message`), while the item around it
+  // carries the action button's label and the count badge too - so the bare text locator now
+  // resolves to several nested elements and strict mode refuses it. Scoped to the message span,
+  // the check reads what it always read: the failure sentence is on screen.
+  await noticeSaying(/The conversation model rejected its API key/).first().waitFor();
   // This exceeds both the old menu's five-second error reset and normal toast TTL.
   await page.waitForTimeout(7600);
   assert.equal(await notice.count(), 1);
@@ -124,16 +164,22 @@ try {
   // Leave the error visible this time, then retry: the same notice becomes progress.
   gate = defer();
   await generate(); release();
-  await page.getByText(/The conversation model rejected its API key/).waitFor();
+  // Restated for the merged notice shelf, the same claim. The sentence is the shelf item's own
+  // message span (components/AppNoticeShelf.tsx, `.app-notice-message`), while the item around it
+  // carries the action button's label and the count badge too - so the bare text locator now
+  // resolves to several nested elements and strict mode refuses it. Scoped to the message span,
+  // the check reads what it always read: the failure sentence is on screen.
+  await noticeSaying(/The conversation model rejected its API key/).first().waitFor();
   gate = defer(); responseKind = "Generated fixture title";
   await page.waitForTimeout(5100); // menu error label resets; notice itself must persist
   await generate();
-  await page.getByText("Generating a conversation title…", { exact: true }).waitFor();
+  await noticeSaying("Generating a conversation title…").first().waitFor();
   assert.equal(await notice.count(), 1, "retry replaces the previous error");
   assert.equal(await page.getByRole("button", { name: "Model settings", exact: true }).count(), 0);
   release();
-  await page.getByText("Conversation title updated: Generated fixture title", { exact: true }).waitFor();
+  await noticeSaying("Conversation title updated: Generated fixture title").first().waitFor();
   await page.waitForFunction(() => document.querySelector(".app-topbar-title-line > span")?.textContent === "Generated fixture title");
+  await openProjectRows();
   await page.locator(".session-item-title").getByText("Generated fixture title", { exact: true }).waitFor();
 
   gate = defer(); responseKind = "Background generated title";
@@ -141,20 +187,42 @@ try {
   await page.locator(".session-item").filter({ hasText: "Other conversation" }).click();
   await page.getByText("Synthetic Other conversation message", { exact: true }).waitFor();
   release();
-  await page.getByText("Conversation title updated: Background generated title", { exact: true }).waitFor();
+  await noticeSaying("Conversation title updated: Background generated title").first().waitFor();
   assert.equal(await page.locator(".app-topbar-title-line > span").innerText(), "Other conversation");
   await page.locator(".session-item-title").getByText("Background generated title", { exact: true }).waitFor();
   assert.deepEqual(errors, []);
+  // Restated for the merged preference sync, the same claim. The interface language is an
+  // installation preference: the page imports it from the server at startup (GET
+  // /api/pi-desk-config/preferences - app/api/pi-desk-config/preferences/route.ts carries
+  // `pi-locale` in PERSISTED_KEYS; lib/app-prefs.ts: "durable user preferences have one
+  // server-side home; browser storage is only a cache"), so the init-script write to
+  // localStorage is overwritten by the server's record before the app paints - the English
+  // sentence this check timed out on. The localized context is served its own record through
+  // the app's own read path, which is how a phone that chose Chinese arrives, and it leaves the
+  // installation's config file (the repo-root pi-desk-conf.json) alone.
   const localized = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: "zh-CN", colorScheme: "dark" });
   await localized.addInitScript(() => localStorage.setItem("pi-locale", "zh-CN"));
+  await localized.route("**/api/pi-desk-config/preferences", (route) =>
+    route.fulfill({ json: { preferences: { "pi-locale": "zh-CN" } }, headers: { "cache-control": "no-store" } }));
   const narrowPage = await localized.newPage();
   await narrowPage.route(`**/api/sessions/${first}/auto-name`, route =>
     route.fulfill({ status: 500, json: { error: "401: authentication_error" } }));
   await narrowPage.goto(`${origin}/?session=${first}`);
+  // Restated for the merged preference sync (the note on the context above): the language is
+  // imported into storage by the first load (components/PiDeskPreferencesSync.tsx →
+  // applyPersistedAppPreferences) and read from storage at hydration (hooks/useI18n.tsx,
+  // readInitialLocale), so the localized sentences are on screen on the load that follows - the
+  // two loads every reader gets when the installation's language lands. The claim - the localized
+  // failure sentence and its action fit 390×844 - is checked on that load.
+  await narrowPage.waitForFunction(() => window.localStorage.getItem("pi-locale") === "zh-CN");
+  await narrowPage.reload();
   await narrowPage.getByText("Synthetic Title target message", { exact: true }).waitFor();
   await narrowPage.locator(".app-topbar-more-trigger").click();
   await narrowPage.locator(".app-topbar-more-menu .app-topbar-more-title").click();
-  await narrowPage.getByText(/当前会话的模型认证失败/).waitFor();
+  // Restated for the merged notice shelf, the same claim: the localized sentence is the shelf
+  // item's message span (`.app-notice-message`), scoped so the item around it - which carries the
+  // action label and the count badge too - is not a second strict-mode match.
+  await narrowPage.locator(".app-notice-message", { hasText: /当前会话的模型认证失败/ }).first().waitFor();
   const fits = await narrowPage.locator(".app-notice-item").evaluate(element => {
     const bounds = element.getBoundingClientRect();
     return bounds.left >= 0 && bounds.right <= innerWidth && bounds.bottom <= innerHeight;

@@ -79,16 +79,29 @@ assert.ok(clearFlow.includes("submissionFoldRef.current = true;"), "clearing a t
 assert.ok(clearFlow.includes("const currentShape = cardShapeRef.current;") && clearFlow.includes("if (currentShape.stacked)") && clearFlow.includes("if (currentShape.expanded)"), "an async submission uses the latest committed composer shape, even if the reader changed it while references resolved");
 assert.ok(!clearFlow.includes("growComposerTextarea(textareaRef.current)"), "clearInput never measures the old textarea contents before React commits the empty value");
 const layoutStart = chatInput.indexOf("const submissionFold = submissionFoldRef.current;");
-const layoutEnd = chatInput.indexOf("  }, [stacked, expanded]);", layoutStart);
+// The merged layout effect gained a dependency: the submission fold is a generation the layout
+// effect coordinates, so its closing line names finishSubmissionFold. The anchor is the effect's
+// current shape, not a new expectation.
+const layoutEnd = chatInput.indexOf("  }, [stacked, expanded, finishSubmissionFold]);", layoutStart);
 assert.ok(layoutStart >= 0 && layoutEnd > layoutStart, "the card layout effect coordinates the fold");
 const layoutFlow = chatInput.slice(layoutStart, layoutEnd);
 assert.ok(layoutFlow.indexOf('card.classList.add("is-measuring")') < layoutFlow.indexOf("growComposerTextarea(ta, { animate: false })"), "the textarea reaches its final geometry without starting its own transition");
 assert.ok(layoutFlow.includes('card.addEventListener("transitionend", settle)') && layoutFlow.includes('card.addEventListener("transitioncancel", settle)'), "the card releases the fold on either transition completion or cancellation");
 assert.ok(chatInput.includes("if (skipNextExpandedTextareaEffectRef.current)"), "the passive textarea effect cannot start a second submission animation");
-assert.ok(layoutFlow.includes("const from = card.getBoundingClientRect().height;"), "a new shape starts at the current rendered height, not the previous target");
+// The merge put the geometry captured at the click in front of the rendered height: a new shape
+// starts at the box the press was made on, falling back to the height the card stands on.
+assert.ok(layoutFlow.includes("const from = capturedStart ?? (cardHeightRef.current || card.getBoundingClientRect().height);"), "a new shape starts at the captured box, then the current rendered height, never at the previous target");
 assert.ok(layoutFlow.includes("const interruptedHeight = card.getBoundingClientRect().height;") && layoutFlow.includes("card.style.height = `${interruptedHeight}px`;"), "an interrupted fold preserves its visual height for the next layout effect");
-assert.ok(chatInput.includes("const shouldPaintClearedComposer = clearBeforeSubmit && unchanged() && cardShapeRef.current.stacked;"), "both stacked and expanded submissions get a paint before transcript work using the latest shape");
-const cardObserver = /useEffect\(\(\) => \{[\s\S]*?new ResizeObserver\(\(\[entry\]\) => \{[\s\S]*?observer\.observe\(card\);[\s\S]*?\}, \[\]\);/.exec(chatInput);
+// The submission paint lost its shape gate (cardShapeRef.current.stacked): the merge folds a
+// cleared composer from a painted frame in BOTH shapes, so the current contract is the
+// unconditional clear-when-unchanged branch.
+assert.ok(chatInput.includes("if (clearBeforeSubmit && unchanged()) {"), "a cleared submission gets a paint before transcript work, in either shape (the stacked-only gate is gone)");
+// The card observer now observes with a box option ({ box: "border-box" }), so the anchor
+// matches the call it ships with; the effect it selects is the card's own, deps and all.
+// Anchored to the card's own effect (it opens with the card ref, the merge added a textarea
+// height effect in front of it that reads offsetHeight): the block selected is the observer,
+// not everything between the file's first effect and it.
+const cardObserver = /useEffect\(\(\) => \{\s*const card = composerRef\.current;[\s\S]*?new ResizeObserver\(\(\[entry\]\) => \{[\s\S]*?observer\.observe\(card,[\s\S]*?\}, \[\]\);/.exec(chatInput);
 assert.ok(cardObserver && cardObserver[0].includes("entry.contentRect.width"), "the card observer uses its delivered content-box width");
 assert.ok(cardObserver && !/offsetHeight|offsetWidth/.test(cardObserver[0]), "the card observer performs no per-frame height or width reads");
 
@@ -112,10 +125,30 @@ for (const needle of [
   "const target = Math.min(ta.scrollHeight, 200);",
   "void ta.offsetHeight;",
 ]) {
-  assert.ok(chatInput.includes(needle), `the composer ships ${needle}; the fixture must mirror it`);
+  assert.ok(chatInput.includes(needle), `the composer ships ${needle}; the run measures it`);
 }
 assert.ok(chatWindow.includes('className={isEmptyNew ? "relative shrink-0" : "chat-composer-overlay absolute inset-x-0 z-20"}'),
   "the card floats in the overlay; the fixture must mirror it");
+// The fixture is the app's composer, not a drawing of one. The merge made components/ChatInput.tsx
+// read its labels through the app's i18n provider, so a fixture that mounts the component bare
+// throws "useI18n must be used inside I18nProvider" in the render pass, React unmounts the tree
+// and the card that is measured never paints - the timeout this pinned. The provider is the one
+// the app mounts its tree in (app/page.tsx), so the fixture mounts it the same way; the corner's
+// props are the current interface (canExpand gates the corner, onExpandedChange is the app's
+// memory of the shape), and the box is components/ChatWindow.tsx's own overlay and wrap.
+const fixture = await readFile("e2e/composer-expand.fixture.jsx", "utf8");
+for (const needle of [
+  "import { ChatInput } from \"../components/ChatInput\";",
+  "import { I18nProvider } from \"../hooks/useI18n\";",
+  "<I18nProvider>",
+  "className=\"chat-composer-wrap\"",
+  "canExpand",
+  "onExpandedChange={setExpanded}",
+]) {
+  assert.ok(fixture.includes(needle), `the fixture mounts the composer as the app mounts it: ${needle}`);
+}
+assert.ok(chatInput.includes("const { t } = useI18n();"),
+  "the composer reads its labels through i18n, which is why the fixture needs the provider");
 for (const needle of [
   ".chat-composer > .chat-composer-expand",
   ".chat-composer-editor[data-inline] {",
@@ -151,6 +184,8 @@ const measure = () => {
   const corner = document.querySelector(".chat-composer-expand");
   const send = document.querySelector(".composer-send-button");
   const shell = document.querySelector(".app-shell");
+  // The row's first control, current shape: the "+" hub (components/ComposerPlusMenu.tsx).
+  const plus = document.querySelector(".composer-plus-button");
   const cs = getComputedStyle(ta);
   return {
     expanded: card.classList.contains("is-expanded"),
@@ -163,6 +198,13 @@ const measure = () => {
     taPadLeft: parseFloat(cs.paddingLeft),
     taPadRight: parseFloat(cs.paddingRight),
     editorDirection: getComputedStyle(document.querySelector(".chat-composer-editor")).flexDirection,
+    // The shape the merged stylesheet writes: one row that wraps, the text ordered first and
+    // basis 100%. Measured next to editorDirection so a stylesheet that moves the shape back to
+    // a flex-direction change is caught too.
+    editorWrap: getComputedStyle(document.querySelector(".chat-composer-editor")).flexWrap,
+    taOrder: cs.order,
+    taBasis: cs.flexBasis,
+    plus: rect(plus),
     send: rect(send),
     shell: rect(shell),
     innerHeight: window.innerHeight,
@@ -202,7 +244,11 @@ async function shape({ name, engine, viewport, coarse }) {
   // it: the line past one on a pointer, the line past two on a finger (a phone's card is a
   // third of the width, so the second line of an ordinary sentence is not a prompt that has
   // asked for the tall editor).
-  await page.keyboard.press("Enter");
+  // A line break in the CURRENT composer: on a phone tier Enter inserts (the mobile keyboard's
+  // own behavior, components/ChatInput.tsx handleKeyDown), on a pointer tier plain Enter is the
+  // send shortcut and Shift+Enter is the line break. Pressing plain Enter on the desktop phase
+  // shipped the prompt and cleared the card, so the corner never came.
+  await page.keyboard.press(coarse ? "Enter" : "Shift+Enter");
   await page.keyboard.insertText("the second line");
   await page.waitForTimeout(400);
   const twoLines = await page.evaluate(measure);
@@ -210,7 +256,7 @@ async function shape({ name, engine, viewport, coarse }) {
   if (coarse) {
     assert.equal(twoLines.corner, null, `${name}: a finger's card keeps the corner off the second line`);
     assert.equal(twoLines.hasExpand, false, `${name}: and reserves no gutter for a corner it does not draw`);
-    await page.keyboard.press("Enter");
+    await page.keyboard.press(coarse ? "Enter" : "Shift+Enter");
     await page.keyboard.insertText("and a third line");
   }
   await page.waitForSelector(".chat-composer-expand");
@@ -259,7 +305,18 @@ async function shape({ name, engine, viewport, coarse }) {
   assert.ok(/Collapse/.test(wide.cornerLabel), `${name}: and is labelled for it (${wide.cornerLabel})`);
   assert.ok(wide.ta.h >= 300, `${name}: the editor is a screen of text, not a 200px box (${Math.round(wide.ta.h)}px)`);
   assert.ok(wide.ta.h > rest.ta.h + 200, `${name}: it took the room the collapsed card did not have`);
-  assert.equal(wide.editorDirection, "column", `${name}: the tall editor is the stacked shape taken further: the text takes the card's top row, the `+` and Send keep the row under it`);
+  // Restated for the merged stylesheet, same measured behavior. The tall editor is the stacked
+  // shape taken further, and the merge spells that shape on ONE row that wraps
+  // (app/native-theme.css: `.chat-composer-editor[data-stacked] { flex-wrap: wrap }`,
+  // `> .chat-input-textarea { order: -1; flex: 0 0 100% }`); the direction stays `row` in every
+  // shape, so a `column` expectation measured the JSX layout the merge replaced. The assertion
+  // below measures what the message always claimed: the text on the card's top row, the "+" and
+  // Send on the row under it.
+  assert.equal(wide.editorWrap, "wrap", `${name}: the tall editor is the stacked shape taken further: the row wraps`);
+  assert.equal(wide.taOrder, "-1", `${name}: and the text is the first item of that wrapped row`);
+  assert.equal(wide.taBasis, "100%", `${name}: the text takes the card's whole width, so the row breaks after it`);
+  assert.ok(wide.plus && wide.plus.top >= wide.ta.bottom - 1,
+    `${name}: the "+" and Send keep the row under the text (${Math.round(wide.plus ? wide.plus.top : -1)} below ${Math.round(wide.ta.bottom)})`);
   assert.ok(wide.card.bottom <= wide.shell.bottom + 1, `${name}: the grown card stays inside the shell (${Math.round(wide.card.bottom)} of ${Math.round(wide.shell.bottom)})`);
   assert.ok(wide.send.bottom <= wide.card.bottom + 1 && wide.send.right <= wide.card.right + 1,
     `${name}: Send keeps the card's bottom-right corner while the card grows`);

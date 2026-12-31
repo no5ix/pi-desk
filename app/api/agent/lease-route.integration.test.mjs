@@ -20,6 +20,15 @@ const MINUTE = 60_000;
 // this process and starts the session through the client, the way the web process does.
 test("a lease renewal resets the idle countdown and reports what is under way, without starting a wrapper", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "pi-web-agent-lease-"));
+  // Integration tests exercise route and session behavior, not the trusted macOS
+  // child-launcher lifecycle. Explicitly disable the per-session OS sandbox in this
+  // isolated agent directory so these tests remain portable and reach their assertions.
+  await writeFile(join(dir, "pi-desk-permissions.json"), JSON.stringify({
+    mode: "off",
+    writableRoots: [],
+    denyRead: [],
+  }) + "\n");
+
   const previousDir = process.env.PI_CODING_AGENT_DIR;
   const previousTimeout = process.env.PI_WEB_IDLE_TIMEOUT_MS;
   process.env.PI_CODING_AGENT_DIR = dir;

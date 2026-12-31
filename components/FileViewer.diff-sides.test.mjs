@@ -45,7 +45,7 @@ test("the compare answer is accepted for a patch OR for the two sides", async ()
   assert.ok(fetch, "the comparison has its own fetcher, with no working-tree dependency");
   const compare = fetch[0];
   assert.match(compare,/cache: "no-store"/, "a comparison is disk state, asked now");
-  assert.match(compare, /typeof next\.patch === "string" \|\| sides/,
+  assert.match(compare, /setGitDiff\(sides \? \{ supported: true, \.\.\.sides \} : null\);/,
     "a comparison whose answer carries the pair is rendered, not refused for the missing patch");
   assert.match(compare, /const sides = typeof next\.aContent === "string" && typeof next\.bContent === "string"/,
     "the pair is read from the compare route's field names and handed over as the diff's two sides");
@@ -81,7 +81,7 @@ test("the diff loader installs Monaco's worker environment before the core", asy
   const loader = diff.match(/function loadMonacoForDiff\(languages: readonly string\[\]\)[\s\S]*?\n\}/);
   assert.ok(loader, "the diff view loads Monaco through one loader");
   const call = loader[0].indexOf("ensureMonacoWorkerEnvironment()");
-  const core = loader[0].indexOf('import("@/lib/editor/monaco-entry")');
+  const core = loader[0].indexOf('import("monaco-editor/esm/vs/editor/edcore.main")');
   assert.ok(call > -1, "the diff loader asks for the worker environment");
   assert.ok(call < core,
     "before Monaco is imported: the environment is the page global Monaco reads when it builds its first worker, and the diff algorithm is that worker's work");

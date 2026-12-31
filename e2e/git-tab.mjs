@@ -186,6 +186,18 @@ if (dirtyTab) {
   check(Math.round(atRest.dot.width) === 7 && Math.round(atRest.dot.height) === 7,
     `the dot keeps its 7px box: ${Math.round(atRest.dot.width)}x${Math.round(atRest.dot.height)}`);
   await page.hover(slotSelector);
+  // The swap is animated. `.file-tab-dirty` answers the pointer through
+  // `transition: opacity var(--dur-fast) var(--ease-native)` (app/native-theme.css, the
+  // trailing slot's rule), so the pair is read once the transition has landed: the
+  // promise is about the state the pointer asks for — the dot out, the `x` inked and
+  // clickable — and a frame half-way is neither state, its opacity is a number between
+  // 0 and 1. The wait is bounded, so a swap that never lands is still the failure.
+  await page.waitForFunction((sel) => {
+    const slot = document.querySelector(sel);
+    const dot = getComputedStyle(slot.querySelector(".file-tab-dirty")).opacity;
+    const close = getComputedStyle(slot.querySelector(".file-tab-close")).opacity;
+    return dot === "0" && close === "1";
+  }, slotSelector, { timeout: 2_000 });
   const onSlot = await page.evaluate(PAINTED, slotSelector);
   check(!onSlot.dot.visible, "the dot steps out under the pointer");
   check(onSlot.close.visible && onSlot.close.clickable, "and the `x` takes its place, ready for the press");

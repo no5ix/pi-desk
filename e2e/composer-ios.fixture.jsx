@@ -1,49 +1,81 @@
 import { createRoot } from "react-dom/client";
+import { ChatInput } from "../components/ChatInput";
+import { I18nProvider } from "../hooks/useI18n";
 
 /**
  * The composer's card and its one row, in a form WebKit (the phone's Safari engine) can lay
  * out, so the row can be measured at 390px with the keyboard open.
  *
- * The structure and the inline styles mirror components/ChatInput.tsx: the card is one row
- * (`data-inline`, `flexDirection: "row"`, `alignItems: "flex-end"`), the `+` is the row's
- * first control, the text area is `flex: "1 1 auto"` with no width of its own, and
- * `.chat-composer-actions` (folded into the same row by `display: contents`) carries the
- * session controls, the side-chat button and Send. The classes are the real ones, so the
- * cascade that decides the geometry is the shipped one. e2e/composer-ios.mjs asserts this
- * mirror against ChatInput's source: a fixture that drifts from the composer it models is a
- * fixture that measures nothing.
+ * The card is the app's own components/ChatInput.tsx, mounted the way the app mounts it: inside
+ * the i18n provider the composer reads its labels through (mount it bare and the composer throws
+ * "useI18n must be used inside I18nProvider" in the render pass, React unmounts the tree, and the
+ * card that is measured never paints). The row this measures is the one the merge ships: the card
+ * is `.chat-input-shell` > `.chat-input-column` > `.chat-composer`, and the card itself is one
+ * row - the `+` hub (components/ComposerPlusMenu.tsx: the attach, the model, the reasoning level,
+ * the tool preset, the side chat), the prompt, Send. The session controls are no longer in the
+ * row: they sit under the card, in `.composer-context-row`, which is what the phone keyboard
+ * rule used to reach for (globals.css hides `.chat-input-controls`, a class the fork's row does
+ * not carry). The classes are the shipped ones because the component is the shipped one;
+ * e2e/composer-ios.mjs asserts this shape against the sources.
  */
-function Composer() {
+
+// The endpoints the mounted composer asks for: the other devices' copies of its draft
+// (lib/composer-copies.ts, on mount) and the skill dormancy behind the slash palette. The
+// fixture answers them, so nothing in the measured page parses an HTML page as JSON.
+const realFetch = window.fetch.bind(window);
+window.fetch = (input, init) => {
+  const url = typeof input === "string" ? input : input.url;
+  if (url.includes("/api/composer-copies")) {
+    return Promise.resolve(new Response(JSON.stringify({ copies: [], token: "fixture-token" }), { status: 200, headers: { "content-type": "application/json" } }));
+  }
+  if (url.includes("/api/skills")) {
+    return Promise.resolve(new Response(JSON.stringify({ skills: [] }), { status: 200, headers: { "content-type": "application/json" } }));
+  }
+  if (url.includes("/api/file-index")) {
+    return Promise.resolve(new Response(JSON.stringify({ files: [] }), { status: 200, headers: { "content-type": "application/json" } }));
+  }
+  return realFetch(input, init);
+};
+
+function Shell() {
   return (
-    <div className="chat-composer" style={{ "--chat-content-font-size": "14px" }}>
-      <div
-        className="chat-composer-editor"
-        data-inline="true"
-        style={{ display: "flex", flexDirection: "row", gap: 0, alignItems: "flex-end", position: "relative" }}
-      >
-        <button type="button" className="native-toolbar-button composer-attach-button" aria-label="Attach files">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" aria-hidden="true">
-            <line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" />
-          </svg>
-        </button>
-        <textarea
-          className="chat-input-textarea"
-          rows={1}
-          placeholder="Message Pi…"
-          style={{ flex: "1 1 auto", minWidth: 0, background: "none", border: "none", outline: "none", resize: "none" }}
-        />
-        <span className="composer-trigger-hint">/ commands · @ files · # sessions</span>
-        <div className="chat-composer-actions">
-          <div className="chat-composer-controls" style={{ flex: "0 1 auto", minWidth: 0, display: "flex", alignItems: "center", gap: 6 }}>
-            <button type="button" aria-label="Reasoning: high" aria-haspopup="listbox" style={{ width: "var(--composer-send-size)", height: "var(--composer-send-size)", padding: 0 }} />
-            <button type="button" aria-label="Change tool preset: default" aria-haspopup="listbox" style={{ width: "var(--composer-send-size)", height: "var(--composer-send-size)", padding: 0 }} />
+    <I18nProvider>
+      <div className="app-shell" style={{ position: "relative", height: "100dvh", display: "flex", flexDirection: "column", overflow: "hidden" }}>
+        <div className="chat-scroll-container" style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: "12px 12px 34px" }}>
+          {Array.from({ length: 10 }, (_, i) => (
+            <p key={i} className="markdown-body" style={{ fontSize: "var(--fs-body)", color: "var(--text)" }}>
+              {"Row " + (i + 1) + ": the conversation the composer is measured above."}
+            </p>
+          ))}
+        </div>
+        {/* components/ChatWindow.tsx's own boxes: the overlay the card floats in, and the wrap
+            that owns its width - and, on a phone, the chips strip that belongs under the card. */}
+        <div className="chat-composer-overlay" style={{ position: "absolute", left: 0, right: 0, bottom: 0, zIndex: 20 }}>
+          <div className="chat-composer-wrap">
+            <ChatInput
+              draftKey="composer-ios-e2e"
+              isStreaming={false}
+              onSend={() => true}
+              onAbort={() => {}}
+              thinkingLevel="high"
+              onThinkingLevelChange={() => {}}
+              toolPreset="configured"
+              onToolPresetChange={() => {}}
+              model={{ provider: "fixture", modelId: "fixture-model" }}
+              modelList={[{ id: "fixture-model", name: "Fixture model", provider: "fixture" }]}
+              // The strip under the card: the project the composer is docked to. It is the row
+              // the phone keyboard used to swallow, so the fixture has to ship it.
+              showProjectChip
+              projectPath="/tmp/fixture-project"
+              projectOptions={["/tmp/fixture-project"]}
+              onProjectChange={() => {}}
+            />
           </div>
-          <button type="button" className="composer-side-chat-button" aria-label="Side chat" />
-          <button type="button" className="native-primary-button composer-send-button" data-action="send" aria-label="Send" />
         </div>
       </div>
-    </div>
+    </I18nProvider>
   );
 }
 
-createRoot(document.getElementById("root")).render(<Composer />);
+createRoot(document.getElementById("root")).render(<Shell />);
+

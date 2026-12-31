@@ -22,7 +22,7 @@ test("every listing goes through the cache, and the raw request lives in one pla
   const explorer = await read("./FileExplorer.tsx");
   assert.match(explorer, /import \{ childDirectoriesOf, directoryCache \} from "@\/lib\/file-listing-cache";/,
     "the tree uses the fork-owned cache, not an upstream file");
-  assert.match(explorer, /const entries = await directoryCache\.list\(dirPath, showHidden, \(\) => fetchRawEntries\(dirPath, showHidden, options\), \{ force \}\);/,
+  assert.match(explorer, /const entries = await directoryCache\.list\(dirPath, false, \(\) => fetchRawEntries\(dirPath, options\), \{ force \}\);/,
     "one request per directory per window, and the fetcher is the raw listing");
   assert.match(explorer, /const res = await fetchWithDeadline\(\s*`\/api\/files\/\$\{encodeFilePathForApi\(dirPath\)\}\?type=list[\s\S]{0,400}PANEL_READ_TIMEOUT_MS/,
     "the tree's one raw listing carries the panel deadline");
@@ -31,15 +31,15 @@ test("every listing goes through the cache, and the raw request lives in one pla
 test("the tree's refresh asks again; a mount paints from the cache and converges", async () => {
   const explorer = await read("./FileExplorer.tsx");
   assert.match(explorer,
-    /const promise = bumped\n\s*\? fetchEntries\(cwd, showHidden, true, \{ deadlineMessage: words\(\) \}\)/,
+    /const promise = bumped\n\s*\? fetchEntries\(cwd, true, \{ deadlineMessage: words\(\) \}\)/,
     "a refresh bump — the reader's, a write's, a git event's — is a forced read: the cache window never hides a refresh");
   assert.match(explorer, /const refreshKeys = `\$\{refreshKey\}\|\$\{treeRefreshKey\}`;/,
     "the bump is what tells a refresh from an opening");
   assert.match(explorer,
-    /: fetchEntries\(cwd, showHidden, false, \{ deadlineMessage: words\(\) \}\)[\s\S]{0,400}if \(cached\) settle\(cached\);/,
+    /: fetchEntries\(cwd, false, \{ deadlineMessage: words\(\) \}\)[\s\S]{0,400}if \(cached\) settle\(cached\);/,
     "an opening takes the listing the cache already has: a project, a session, a panel tab, a hidden-switch flip");
   assert.match(explorer,
-    /\.then\(\(cached\) => \{[\s\S]{0,300}return fetchEntries\(cwd, showHidden, true, \{ deadlineMessage: words\(\) \}\);/,
+    /\.then\(\(cached\) => \{[\s\S]{0,300}return fetchEntries\(cwd, true, \{ deadlineMessage: words\(\) \}\);/,
     "and asks for a fresh photograph in the same tick, so a folder changed while the tree was closed converges — and the forced read retires the answer that was on its way");
   // The request itself outlives the effect's own re-run, and an answer for a signature
   // that has been superseded is dropped: a re-run that cancelled its own fetch and then
@@ -56,7 +56,7 @@ test("a folder's children are prefetched, within a bound", async () => {
   assert.match(explorer, /const PREFETCH_ALL_UNDER = 12;/, "a small one is prefetched whole");
   assert.match(explorer, /children\.length <= PREFETCH_ALL_UNDER \? children : children\.slice\(0, PREFETCH_CHILD_DIRS\)/,
     "a home directory with a hundred folders is not prefetched hundred-wide: the reader opens one");
-  assert.match(explorer, /void directoryCache\.prefetch\(prefetchable, showHidden, \(child\) => fetchRawEntries\(child, showHidden, options\)\);/,
+  assert.match(explorer, /void directoryCache\.prefetch\(prefetchable, false, \(child\) => fetchRawEntries\(child, options\)\);/,
     "the prefetch runs behind the listing, and it fetches raw (the cache joins it, it does not recurse)");
 });
 

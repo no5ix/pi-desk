@@ -136,7 +136,7 @@ test("a folder pick changes the panel once, not twice", () => {
 
   // The tree's half: a folder switch is rows-to-rows, not rows-to-skeleton-to-rows.
   const tree = fileExplorer.slice(fileExplorer.indexOf("const listedSignatureRef"), fileExplorer.indexOf("const gitStatusSignatureRef"));
-  assert.match(tree, /const photographed = cwdChanged \? directoryCache\.peek<FileEntry>\(cwd, showHidden\) : null;/,
+  assert.match(tree, /const photographed = cwdChanged \? directoryCache\.peek<FileEntry>\(cwd, false\) : null;/,
     "a folder the listing cache photographed paints in the same commit as the switch");
   assert.match(tree, /setRoots\(nodesOfEntries\(photographed, cwd\)\);/,
     "the photograph becomes rows through the same mapping the request uses, not a shape of its own");
@@ -152,7 +152,7 @@ test("the file list reads on a request: first show, another project, its own ref
     "shown again with the same request: the folders on screen are the answer");
   assert.match(tree, /const cwdChanged = panelReadFolderChanged\(listedSignatureRef\.current, cwd\);/,
     "another project's folder is a new listing, and the opened folders are the old project's");
-  assert.match(tree, /\}, \[active, cwd, refreshKey, treeRefreshKey, refreshToken, showHidden\]\);/,
+  assert.match(tree, /\}, \[active, cwd, refreshKey, treeRefreshKey, refreshToken\]\);/,
     "the folder, the generated-folders switch and the tree's refresh are the requests");
   // The translated words used to be a dependency. `useI18n` starts on the default
   // locale and moves when the app's language is applied, which is after the first
