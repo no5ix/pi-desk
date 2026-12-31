@@ -23,7 +23,7 @@ const pendingSource = await readFile(new URL("./ComposerSendLater.tsx", import.m
 test("the waiting Send Later card is not a transcript row", () => {
   const streamingAt = source.indexOf("<StreamingReply");
   assert.notEqual(streamingAt, -1, "StreamingReply is gone");
-  const cardAt = source.indexOf("<SendLaterPendingCard task=");
+  const cardAt = source.indexOf("<SendLaterPendingCard");
   assert.notEqual(cardAt, -1, "the waiting card is gone from ChatWindow");
   assert.ok(cardAt > streamingAt,
     "the waiting card must not render before the live turn's rows at the transcript tail");
@@ -79,6 +79,21 @@ test("the send-later dock band is the composer's own centred column", () => {
   assert.ok(!css.includes(".send-later-pending-bubble.is-expanded"), "the old expanded-only scroll state is gone");
   assert.ok(!pendingSource.includes("send-later-pending-expand"), "the long-prompt arrow control is gone");
   assert.ok(!pendingSource.includes("aria-expanded={expanded}"), "the prompt no longer has an expand state");
+});
+
+test("a folder-targeted row's Send now opens this page's conversation, then runs the task in it", () => {
+  // The ↑ on a row the New Session page scheduled by folder: the task has no conversation, so
+  // running it (the old flow) prompted a conversation the reader could not see - the page stayed
+  // empty and the sidebar hid the new row under the Scheduled relation. The page now takes the
+  // ordinary send's road: open the conversation, retarget the task at it, run it.
+  assert.match(source, /onSendNow=\{task\.targetSessionId \? undefined : handleSendLaterSendNow\}/,
+    "only a row with no conversation takes the page's flow; a targeted row keeps the card's own run");
+  assert.match(source, /const sid = await ensureNewSession\(\);/,
+    "the conversation opens through the ordinary send's own reservation");
+  assert.match(source, /await scheduledApi\.update\(task\.id, \{ targetSessionId: sid \}\);\s*const \{ run \} = await scheduledApi\.run\(task\.id\);/,
+    "the task is retargeted at the opened conversation before it runs - the run prompts a conversation that exists and is on screen");
+  assert.match(pendingSource, /if \(onSendNow\) \{[\s\S]*?await onSendNow\(task\);\s*return;/,
+    "the card hands the press to the page and shows the row's own error when the page's flow throws");
 });
 
 function cssRule(haystack, selector) {

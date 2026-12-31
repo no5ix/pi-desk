@@ -1,4 +1,5 @@
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import { isSendLaterTask } from "../send-later.ts";
 import { subscribeScheduledTaskEvents } from "./events";
 import { listAllRuns, listTasks } from "./store";
 import type { ScheduledTaskEvent } from "./types";
@@ -65,7 +66,14 @@ export function getScheduledSessionRuns(
     // the row wore the Scheduled relation, and the subagent's parent no longer existed in the
     // project tree, so the child surfaced alone.
     const task = tasks.get(run.taskId);
-    if (task?.targetSessionId) continue;
+    // The same argument runs one step earlier for a Send Later task with no target: it is a
+    // prompt the reader queued from a page that had no conversation, and the conversation the
+    // moment opens is an ordinary one — its title is the prompt and its row is a normal
+    // project-tree row. Filing it as a run's output deleted the row the reader queued the
+    // prompt into (the report "its session title is automatically removed from the left
+    // sidebar"): the Scheduled relation hides the row, and the page the prompt was sent from
+    // has nothing to show.
+    if (task && (task.targetSessionId || isSendLaterTask(task))) continue;
     bySession.set(run.sessionId, { taskId: run.taskId, runId: run.runId });
   }
   const state: IndexState = {

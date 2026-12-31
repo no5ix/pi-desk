@@ -1,5 +1,6 @@
 import { getToolNamesForPreset } from "../tool-presets";
 import { isBlockingExtensionUiRequest } from "../browser-notifications";
+import { isSendLaterTask } from "../send-later.ts";
 import type { ExtensionUiRequest } from "../types";
 import type { MessageParams, RunErrorCode, RunStatus, RunTrigger, ScheduledTask } from "./types";
 import { errorMessage } from "../errors.ts";
@@ -284,9 +285,15 @@ export async function executeRun(
       };
     }
 
-    if (!targetSessionId) {
+    if (!targetSessionId && !isSendLaterTask(task)) {
       // Only a run that made the session may mark it and name it. A Send Later run joins a
-      // conversation the reader named themselves, so it leaves both alone.
+      // conversation the reader named themselves, so it leaves both alone — and a Send Later
+      // task with no target is that same prompt one step earlier: the conversation the moment
+      // opens is an ordinary conversation, titled by its prompt, with a normal project-tree
+      // row and no run stamp in its transcript. The store's run record keeps the task↔run link
+      // the Tasks page reads; stamping the session itself hid the reader's new conversation
+      // under the task (the report "its session title is automatically removed from the left
+      // sidebar").
       await appendRunEntry(session, SCHEDULED_RUN_ENTRY_TYPE, {
         version: 1,
         taskId: task.id,

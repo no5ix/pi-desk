@@ -23,6 +23,7 @@ import { buildQuotedSelection } from "@/lib/quoted-selection";
 import { MessageView } from "./MessageView";
 import { SendLaterCreatingCard, SendLaterPendingCard } from "./ComposerSendLater";
 import { refreshScheduledTasks, useScheduledTasks } from "@/hooks/useScheduledTasks";
+import { scheduledApi } from "@/lib/scheduled-tasks/client";
 import { pendingSendLaterTasks, sendLaterDeliveredTaskIds, sendLaterMomentMs } from "@/lib/send-later";
 import type { ScheduledTaskView } from "@/lib/scheduled-tasks/types";
 import { MessageBranchAction } from "./message-branch-action";
@@ -524,7 +525,7 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
     lastUserMsgRef, promptAnchorActive,
     branchSummaryPending, handleAbortBranchSummary, routedModel,
     handleSend, handleSendLater, handleAbort, handleAbortRetry, startSideChat, handleBranchInNewChat, handleEditContent, cancelEdit, handleModelChange,
-    promptEntranceTarget, completePromptEntrance, sendLaterOptimistic,
+    promptEntranceTarget, completePromptEntrance, sendLaterOptimistic, ensureNewSession, promoteNewSession,
     handleCompact, handleSteer, handleFollowUp, handlePromptWithStreamingBehavior, handleAbortCompaction, handleQueuedMessageAction,
     retryLoad,
     dismissModelScopeWarnings,
@@ -592,6 +593,28 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
     composer.restoreScheduledPrompt(task.prompt, task.images, sendLaterMomentMs(task));
     return true;
   }, [chatInputRef]);
+
+  // "Send now" on a row scheduled by folder on this page's New Session: the task has no
+  // conversation yet, so the page takes the ordinary send's road - the same session reservation a
+  // normal send makes, then the task is retargeted at that conversation and run. The page travels
+  // with the prompt (the welcome yields, the header names the conversation), the prompt arrives as
+  // an ordinary user row, and the sidebar carries a normal conversation row. Running the task
+  // unseen - the old behaviour - prompted a conversation the reader could not reach: the page
+  // stayed empty and the new row hid under the Scheduled relation.
+  const handleSendLaterSendNow = useCallback(async (task: ScheduledTaskView) => {
+    const sid = await ensureNewSession();
+    if (!sid) throw new Error(t("chat.sendLaterPendingSendNowNoSession"));
+    // The page travels with the prompt: the same promotion a normal send performs at the
+    // row's landing, so the welcome yields, the header names the conversation, and the
+    // events this run produces arrive at a page that is watching them.
+    promoteNewSession(1, task.prompt);
+    await scheduledApi.update(task.id, { targetSessionId: sid });
+    const { run } = await scheduledApi.run(task.id);
+    await refreshScheduledTasks();
+    if (run.status !== "running" && !run.sessionId) {
+      throw new Error(run.error ?? t("chat.sendLaterPendingSendNowNoSession"));
+    }
+  }, [ensureNewSession, promoteNewSession, t]);
 
   // The prompt a scheduled run delivers starts a run **in this conversation**. The scheduled
   // store's own event frames are the fast path for retiring that prompt's waiting card, and this
@@ -3529,7 +3552,12 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
             )}
             {pendingSendLater.map((task) => (
               <div key={task.id} className="chat-send-later-dock-row">
-                <SendLaterPendingCard task={task} locale={locale} onEdit={editScheduledPrompt} />
+                <SendLaterPendingCard
+                  task={task}
+                  locale={locale}
+                  onEdit={editScheduledPrompt}
+                  onSendNow={task.targetSessionId ? undefined : handleSendLaterSendNow}
+                />
               </div>
             ))}
           </div>

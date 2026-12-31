@@ -404,6 +404,7 @@ export function SendLaterPendingCard({
   task,
   locale,
   onEdit,
+  onSendNow,
 }: {
   task: ScheduledTaskView;
   locale?: string;
@@ -413,6 +414,14 @@ export function SendLaterPendingCard({
    * composer and no schedule.
    */
   onEdit?: (task: ScheduledTaskView) => boolean;
+  /**
+   * Owns "↑" for a task the page must open a conversation for first - a Send Later scheduled by
+   * folder on a New Session page. The page runs the ordinary send's machinery (open the
+   * conversation, retarget the task at it, run it), so the prompt arrives as an ordinary message
+   * in a conversation the reader can see, not in an unseen run record. A throw is shown as the
+   * row's own error; the prompt stays scheduled.
+   */
+  onSendNow?: (task: ScheduledTaskView) => Promise<void>;
 }) {
   const { t } = useI18n();
   // Which of the row's three actions is running, each on its own: the row is three independent
@@ -488,6 +497,12 @@ export function SendLaterPendingCard({
     setBusyAction("send", true);
     setError(null);
     try {
+      if (onSendNow) {
+        // The page opens the conversation first (a folder-targeted row has none yet); the run
+        // then prompts that conversation exactly as a targeted row's run does.
+        await onSendNow(task);
+        return;
+      }
       const { run } = await scheduledApi.run(task.id);
       setRunAccepted(run.status === "running");
       await refreshScheduledTasks();

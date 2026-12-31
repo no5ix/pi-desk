@@ -255,6 +255,10 @@ await page.evaluate(({ mark }) => {
       imgs: document.querySelectorAll(".composer-attachment-thumb").length,
       slc: document.querySelectorAll(".send-later-pending-creating").length,
       dockOpt: document.querySelectorAll("[data-send-later-optimistic]").length,
+      ds: document.querySelector(".chat-composer")?.getAttribute("data-send-later") ?? null,
+      mu: [...document.querySelectorAll(".message-user")].some((el) => (el.innerText || "").includes("Alpha line")) ? 1 : 0,
+      sbx: [...document.querySelectorAll(".session-item-title")].some((el) => (el.textContent || "").includes("E2E-SUBMIT-42")) ? 1 : 0,
+      snT: window.__sn && window.__click ? Math.round(window.__sn - window.__click) : null,
       dk: document.querySelector(".chat-send-later-dock") ? 1 : 0,
       dkTr: (() => { const r = document.querySelector("[data-send-later-optimistic]"); return r ? (getComputedStyle(r).transform ?? "none") : null; })(),
       e2eOpt: document.querySelector(".chat-send-later-dock")?.getAttribute("data-e2e-opt") ?? "nodock",
@@ -364,6 +368,46 @@ while (Date.now() < deadline) {
   if (assistantDone) break;
   await page.waitForTimeout(200);
 }
+
+// The ↑ on the real waiting card, pressed from the New Session page that scheduled it: the
+// page must take the ordinary send's road (open the conversation, retarget the task, run) and
+// the prompt must arrive as an ordinary message, with a normal sidebar row that stays.
+let sn = { user: false, reply: false };
+if (SCENARIO === "send-later" && assistantDone) {
+  await page.evaluate(() => { window.__sn = performance.now(); });
+  await page.locator('.chat-send-later-dock button[aria-label="Send it now"]').first().click({ timeout: 5_000 });
+  const dl2 = Date.now() + 30_000;
+  while (Date.now() < dl2) {
+    sn.user = await page.locator(".message-user", { hasText: "Alpha line" }).first().isVisible().catch(() => false);
+    if (sn.user) break;
+    await page.waitForTimeout(200);
+  }
+  console.log("SBX", JSON.stringify(await page.evaluate(() => [...document.querySelectorAll(".session-item-title")].map((el) => (el.textContent || "").slice(0, 40)).slice(0, 8))));
+  if (sn.user) {
+    const dl3 = Date.now() + 20_000;
+    while (Date.now() < dl3) {
+      sn.reply = await page.locator("text=model reply for").first().isVisible().catch(() => false);
+      if (sn.reply) break;
+      await page.waitForTimeout(200);
+    }
+  }
+  await page.waitForTimeout(1500);
+  // The driver's sidebar keeps the project tree collapsed; the conversation row is
+  // under the project header. Open it, then read the row titles.
+  await page.locator("text=submission-project").first().click().catch(() => {});
+  await page.waitForTimeout(700);
+  console.log("SBX3", JSON.stringify(await page.evaluate(() => ({
+    titles: [...document.querySelectorAll(".session-item-title")].map((el) => (el.textContent || "").slice(0, 30)).slice(0, 6),
+  }))));
+  console.log("SBX2", JSON.stringify(await page.evaluate(async () => ({
+    items: document.querySelectorAll(".session-item").length,
+    titles: [...document.querySelectorAll(".session-item-title")].map((el) => (el.textContent || "").slice(0, 30)).slice(0, 6),
+    side: Boolean(document.querySelector(".app-sidebar, .session-sidebar, aside")),
+    text: (document.querySelector(".app-sidebar")?.innerText ?? "NONE").replace(/\n/g, "|").slice(0, 160),
+    api: await fetch("/api/sessions").then((r) => r.json()).then((j) => (j.sessions ?? []).map((s) => ({ id: String(s.id).slice(0, 8), name: s.name, mc: s.messageCount, rel: s.relation && s.relation.kind }))).catch(() => "ERR"),
+  }))));
+}
+
 await page.waitForTimeout(1200);
 
 const samples = await page.evaluate(() => {
@@ -439,6 +483,12 @@ const summary = {
     t_row_anim_start: rowAnimFrames.length ? rowAnimFrames[0].t : null,
     t_row_anim_end: rowAnimFrames.length ? rowAnimFrames[rowAnimFrames.length - 1].t : null,
     t_assistant: assistantDone ? Date.now() - clickAt : null,
+    sn,
+    t_sn_click: (() => { const f = samples.find((s) => s.snT != null); return f ? f.snT : null; })(),
+    t_sn_user: first("mu", 1),
+    t_sn_sidebar: first("sbx", 1),
+    t_sn_card_gone: (() => { const f = samples.find((s) => s.mu === 1 && s.slr === 0); return f ? f.t : null; })(),
+    sn_final: (() => { const l = samples[samples.length - 1]; return l ? { mu: l.mu, sbx: l.sbx, slr: l.slr } : null; })(),
   },
   network: netEvents,
   animLog: (finalAnimLog ?? []).slice(0, 40),

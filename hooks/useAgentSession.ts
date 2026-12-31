@@ -5634,6 +5634,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     branchSummaryPending, handleAbortBranchSummary, routedModel,
     handleSend, handleSendLater, handleAbort, handleAbortRetry, startSideChat, handleFork, handleBranchInNewChat, handleNavigate, handleModelChange,
     promptEntranceTarget, completePromptEntrance, clearPromptEntrance, sendLaterOptimistic,
+    ensureNewSession, promoteNewSession,
     handleCompact, handleSteer, handleFollowUp, handlePromptWithStreamingBehavior, handleAbortCompaction, handleQueuedMessageAction,
     handleRecallQueue,
     handleBuiltinSlashCommand,
