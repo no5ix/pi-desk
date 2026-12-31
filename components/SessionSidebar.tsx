@@ -4115,6 +4115,16 @@ function SessionItem({
                 left: (placedMenuPos ?? shownMenuPos).left,
                 width: MENU_WIDTH, zIndex: 800, padding: 5,
                 display: "flex", flexDirection: "column", gap: 1,
+                // The menu is first placed for the height it is expected to settle at (the
+                // placement hook's cap floor), and its measured height lands one pass later.
+                // A menu painted at the provisional placement — e.g. a row near the bottom of
+                // a phone, where the floor places the panel 270px above its final box — pops
+                // in at the wrong spot and snaps down mid-fade: the row's "…" menu "flashes
+                // once" (measured in WebKit: the first painted frame is already at 0.36
+                // opacity). Held invisible until a placement reports the measured box
+                // (`settled`), the panel paints one rectangle and the pop-in runs in it —
+                // the rule the composer's branch panel already follows (hooks/useMenuPlacement.ts).
+                visibility: placedMenuPos && !placedMenuPos.settled ? "hidden" : undefined,
               }}
             >
               {!session.transient && (

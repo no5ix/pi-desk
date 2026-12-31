@@ -5053,6 +5053,11 @@ function extensionLanguage(filePath: string, current: string | null | undefined)
       : showChat
         ? translate(isChatWorkspaceActive ? "sidebar.newChatTitle" : "appshell.newTask")
         : "";
+  // Clicking the conversation's name opens its "First User Prompt" panel — the same row the
+  // header's More menu carries. The panel reads a transcript, so the title is that control only
+  // for an opened conversation: the new session page (no session yet) and the app's own pages
+  // (Tasks, Scheduled, Artifacts, Resources — no conversation) keep the plain title.
+  const titleOpensFirstPrompt = showChat && !pageOpen && selectedSession !== null;
   // The page's own glyph, in front of its title. The four workspace pages name themselves with
   // one word ("Tasks", "Scheduled", "Artifacts", "Resources") and no project row under it, so the
   // header band is a bare noun; the glyph the reader clicked in the sidebar is what says which page
@@ -5524,8 +5529,27 @@ function extensionLanguage(filePath: string, current: string | null | undefined)
                   newSessionDraftKey={newSessionDraftKey}
                 />
               )}
+              {/* The conversation's name is a control: its click opens the "First User Prompt"
+                  panel, so the header's title answers the way the More menu's row does. It stays
+                  the title's own span — the header's title readers key on `.app-topbar-title-line
+                  > span` — and the plate is the chips' hover ink, paid for by padding + the
+                  matching negative margin so the text paints exactly where it did before. */}
               <span
+                className={titleOpensFirstPrompt ? "app-topbar-title-open" : undefined}
                 title={topBarTitle}
+                role={titleOpensFirstPrompt ? "button" : undefined}
+                tabIndex={titleOpensFirstPrompt ? 0 : undefined}
+                aria-label={titleOpensFirstPrompt ? translate("user.firstPrompt") : undefined}
+                aria-pressed={titleOpensFirstPrompt ? activeTopPanel === "firstPrompt" : undefined}
+                onClick={titleOpensFirstPrompt ? () => toggleTopPanel("firstPrompt") : undefined}
+                onKeyDown={titleOpensFirstPrompt
+                  ? (event) => {
+                      if (event.key === "Enter" || event.key === " ") {
+                        event.preventDefault();
+                        toggleTopPanel("firstPrompt");
+                      }
+                    }
+                  : undefined}
                 onMouseEnter={handleTitleHoverEnter}
                 onMouseLeave={handleTitleHoverLeave}
               >{topBarTitle}</span>

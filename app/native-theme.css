@@ -5333,6 +5333,27 @@ html:not(.dark) .session-item.is-selected .session-item-time {
   text-overflow: ellipsis;
 }
 
+/* The conversation's name is a control: its click opens the "First User Prompt" panel — the
+   same row the header's More menu carries (components/AppShell.tsx). The plate is the header
+   chips' hover ink, paid for by padding and the matching negative margins, so the text paints
+   exactly where the plain title did and the ellipsis keeps working inside it. */
+.app-topbar-title-open {
+  cursor: pointer;
+  padding: 2px 6px;
+  margin: -2px -6px;
+  border-radius: var(--radius-sm);
+  transition: background var(--dur-fast) var(--ease-native);
+}
+
+.app-topbar-title-open:hover {
+  background: var(--bg-hover);
+}
+
+.app-topbar-title-open:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
 /* The glyph in front of a workspace page's title (Tasks, Scheduled, Artifacts, Resources): the
    mark the sidebar's row leads with, so the header names the page with the drawing the reader
    clicked. Muted ink keeps the word the heavier half of the pair, and `flex: 0 0 auto` keeps the

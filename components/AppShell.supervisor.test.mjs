@@ -51,7 +51,10 @@ test("the dot is the header's first thing in front of the session title, for a c
   assert.ok(at > 0, "the header renders the switch");
   const titleAt = appShell.indexOf('<div className="app-topbar-title">');
   const lineAt = appShell.indexOf('<span className="app-topbar-title-line">');
-  const titleTextMatch = /<span\s+title=\{topBarTitle\}/.exec(appShell.slice(lineAt));
+  // The title span is a control when a conversation is open (it opens the "First User Prompt"
+  // panel, components/AppShell.title-first-prompt.test.mjs), so it may carry the control's
+  // className before its own tip. The pin is about ORDER: the dot leads the title's text.
+  const titleTextMatch = /<span\s+(?:className=\{titleOpensFirstPrompt \? "app-topbar-title-open" : undefined\}\s+)?title=\{topBarTitle\}/.exec(appShell.slice(lineAt));
   const titleTextAt = titleTextMatch ? lineAt + titleTextMatch.index : -1;
   assert.ok(lineAt > titleAt, "the title block opens with the title's own row");
   assert.ok(at > lineAt && at < titleTextAt, "the dot leads the name **on the name's own line**, never after it");

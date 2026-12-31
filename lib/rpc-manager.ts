@@ -1889,6 +1889,17 @@ export class AgentSessionWrapper {
         invalidateSessionListCache();
         notifyRunningChange();
       }
+      // "Name sessions automatically" titles the conversation after its FIRST reply, while the
+      // run is still at work: the reader turned the switch on to see the conversation named as
+      // it starts, not when a long run (subagents, background tasks, compactions) finally ends.
+      if (
+        event.type === "message_end"
+        && typeof event.message === "object"
+        && event.message !== null
+        && (event.message as { role?: unknown }).role === "assistant"
+      ) {
+        this.autoTitleAfterFirstReply();
+      }
       this.trackActiveToolEvent(event);
       // Task starts need an immediate check; the 1.5-second monitor handles later
       // context changes. Avoid synchronous config/file work on every streamed token,
@@ -2864,10 +2875,34 @@ export class AgentSessionWrapper {
   }
 
   /**
-   * Settings › General › "Name sessions automatically" (#201): after the first
-   * run that ends well, title a session that has no name yet. Once named it is
-   * never renamed here; "Generate title" in the topbar stays the way to redo it.
-   * A failure is logged and retried after the next run.
+   * Settings › General › "Name sessions automatically" (#201): title a session
+   * that has no name yet right after its first assistant reply lands. The switch
+   * promises a name "after its first reply", so the ask goes out while the run is
+   * still at work — a run that grows into subagents, background tasks and
+   * compactions used to leave the conversation unnamed for its whole life, titled
+   * only when everything ended. Once named it is never renamed here; "Generate
+   * title" in the topbar stays the way to redo it.
+   */
+  private autoTitleAfterFirstReply(): void {
+    if (this.autoTitleSettled || !isAutoTitleEnabled()) return;
+    let named: boolean;
+    try {
+      named = Boolean(this.inner.sessionManager.getSessionName());
+    } catch {
+      return;
+    }
+    if (named) {
+      this.autoTitleSettled = true;
+      return;
+    }
+    this.requestAutoTitle();
+  }
+
+  /**
+   * The run-end fallback of the same setting: a session whose first reply landed
+   * while the switch was off, or whose first naming failed, is titled after a run
+   * that ends well. The first-reply trigger above normally takes the chance —
+   * `autoTitleSettled` says a naming request has been made.
    */
   private autoTitleAfterRun(): void {
     if (this.autoTitleSettled || this.lastRunOutcome.status !== "done" || !isAutoTitleEnabled()) return;
@@ -2880,6 +2915,17 @@ export class AgentSessionWrapper {
     }
     this.autoTitleSettled = true;
     if (named) return;
+    this.requestAutoTitle();
+  }
+
+  /**
+   * Ask the session's own model for a name and write it. Every step is guarded:
+   * the user may have renamed the session, or closed it, while the request ran.
+   * A failure gives the chance back (`autoTitleSettled` off) so the next reply,
+   * or a run's end, retries.
+   */
+  private requestAutoTitle(): void {
+    this.autoTitleSettled = true;
     void generateSessionTitle(this.inner as unknown as AgentSession)
       .then(({ title }) => {
         // The user may have renamed it, or closed it, while the request ran.
