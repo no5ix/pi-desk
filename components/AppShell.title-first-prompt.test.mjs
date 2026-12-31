@@ -32,12 +32,23 @@ test("the title's click opens the First User Prompt panel, only for an opened co
   assert.ok(en.includes('"user.firstPrompt": "User First Prompt"'), "the label exists");
 });
 
-test("the title control has a plate, a pointer and a focus ring, in the fork sheet", () => {
+test("the title control's plate is the project button's plate, in the fork sheet", () => {
+  // The reader's report on the phone: the title's background band had no proper border
+  // radius. A full-width flex band at 2px padding is a strip whose corners read as a cut
+  // rectangle; the project button's plate is a 1px 4px box at the radius token, content-sized.
+  // Measured in the topbar fixture (e2e/topbar-project-row): plate height 15.19px = the chip's
+  // 15.19px, radius 6px = the chip's 6px, and a short name's plate is 71px around 63px of text.
   const rule = css.match(/\.app-topbar-title-open \{[\s\S]*?\}/);
   assert.ok(rule, "the class is in app/native-theme.css (fork styling lives there)");
   assert.match(rule[0], /cursor: pointer;/, "the title says it is clickable");
-  assert.match(rule[0], /padding: 2px 6px;\s*margin: -2px -6px;/,
-    "the plate is padding plus the matching negative margins: the text paints exactly where the plain title did");
+  assert.match(rule[0], /padding: 1px 4px;\s*margin: -1px -4px;/,
+    "the project button's own padding, paid back by the matching negative margins: the text paints exactly where the plain title did");
+  const chipRule = css.match(/\.app-topbar-project-hit,[\s\S]*?\}/);
+  assert.ok(chipRule, "the project button's plate rule is in the sheet");
+  assert.equal(rule[0].match(/border-radius: ([^;]+);/)[1], chipRule[0].match(/border-radius: ([^;]+);/)[1],
+    "the plate's border radius is the project button's radius, the same token");
+  assert.match(css, /\.app-topbar-title-line > \.app-topbar-title-open \{[\s\S]*?flex: 0 1 auto;/,
+    "the plate is content-sized like a chip's: the full-width flex band was the flat strip whose corners read as a cut rectangle; a long name still ellipsizes on min-width: 0");
   const hover = css.match(/\.app-topbar-title-open:hover \{[\s\S]*?\}/);
   assert.ok(hover && /background: var\(--bg-hover\);/.test(hover[0]), "the hover ink is the app's shared plate, no new color");
   const focus = css.match(/\.app-topbar-title-open:focus-visible \{[\s\S]*?\}/);
