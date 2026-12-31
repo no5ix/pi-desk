@@ -332,6 +332,16 @@
   flex: 1;
   overflow-y: auto;
   overflow-x: hidden;
+  /* No scroll anchoring in the tree. A fold box animates its height here
+     (lib/sidebar-fold-motion.ts), and on iOS WebKit's scroll anchoring
+     compensates the scroller while the box grows: the visible rows keep
+     their screen position for the length of the animation — the row under
+     the box reads as STICKY for a moment and then flashes when the
+     compensation releases at the end (the Chats row under an expanding
+     Projects section, from the phone video). The tree is a manual,
+     short-lived scroll; deterministic motion beats the pin. Chromium
+     measures no compensation either way. */
+  overflow-anchor: none;
   padding-bottom: 12px;
 }
  .sidebar-project-tree-header {
@@ -5344,15 +5354,26 @@ html:not(.dark) .session-item.is-selected .session-item-time {
 }
 
 /* The conversation's name is a control: its click opens the "First User Prompt" panel — the
-   same row the header's More menu carries (components/AppShell.tsx). The plate is the header
-   chips' hover ink, paid for by padding and the matching negative margins, so the text paints
-   exactly where the plain title did and the ellipsis keeps working inside it. */
+   same row the header's More menu carries (components/AppShell.tsx). The plate is the project
+   button's: the same padding (1px 4px), the same radius token, the same hover ink, paid for by
+   the matching negative margins so the text paints exactly where the plain title did.
+   Content-sized like the chips: the title's own span is a full-width flex item, and a
+   full-width plate is a flat band whose radius no one reads (measured on the phone: the band
+   reached from the dot to the column's edge and the corners read as a cut rectangle). With
+   `flex: 0 1 auto` and the span's `min-width: 0` the plate hugs the name the way a chip's
+   plate hugs its label, and a long name still ellipsizes. */
 .app-topbar-title-open {
   cursor: pointer;
-  padding: 2px 6px;
-  margin: -2px -6px;
+  padding: 1px 4px;
+  margin: -1px -4px;
   border-radius: var(--radius-sm);
   transition: background var(--dur-fast) var(--ease-native);
+}
+
+.app-topbar-title-line > .app-topbar-title-open {
+  /* Beats `.app-topbar-title-line > span` (the full-width flex rule) by shape: the plate
+     is the label's box, never the column's band. */
+  flex: 0 1 auto;
 }
 
 .app-topbar-title-open:hover {
