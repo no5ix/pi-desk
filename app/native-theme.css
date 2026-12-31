@@ -17049,17 +17049,24 @@ html.native-desktop :is(
   min-width: 0;
 }
 /* The seam of the copies box and the queued tray, as with the card below, belongs to the
-   open state. Both prepare rows stay mounted at 0fr while closed (components/
-   ComposerPrepareRow.tsx), so the unguarded join pulled a CLOSED tray 12px up and carried
-   the composer card with it: the task-progress card, the Send Later dock and the live
-   "Edited files" card sat under the composer's top edge on every device (measured: the
-   card's top 12px above the input shell at rest, -24px mid-fold). Two boxes that are not
-   there have no seam to meet. */
-.composer-device-copies-prepare + .composer-outbox-prepare.is-open,
-.composer-device-copies-prepare + .composer-outbox-prepare.is-closing {
+   open state — on BOTH sides of the seam. Both prepare rows stay mounted at 0fr while closed
+   (components/ComposerPrepareRow.tsx), so the unguarded join pulled a CLOSED tray 12px up and
+   carried the composer card with it: the task-progress card, the Send Later dock and the live
+   "Edited files" card sat under the composer's top edge on every device (measured: the card's
+   top 12px above the input shell at rest, -24px mid-fold). Two boxes that are not there have
+   no seam to meet. The mirrored half is the copies side, and it was the phone's report: with
+   no other device's copy on the phone (the copies row closed at 0fr), the open tray was still
+   pulled 12px up at its top — its square edge, borderless and unrounded, slid under the
+   Task Progress card above it (measured at 390px: task card bottom 631, tray top 629). The
+   tray only docks upward into a copies box that is OPEN; with the row closed, the tray's top
+   border, radius and inset padding are its own, and the row above keeps its margin. */
+.composer-device-copies-prepare.is-open + .composer-outbox-prepare.is-open,
+.composer-device-copies-prepare.is-open + .composer-outbox-prepare.is-closing,
+.composer-device-copies-prepare.is-closing + .composer-outbox-prepare.is-open {
   margin-top: -12px;
 }
-.composer-device-copies-prepare + .composer-outbox-prepare .composer-outbox {
+.composer-device-copies-prepare.is-open + .composer-outbox-prepare .composer-outbox,
+.composer-device-copies-prepare.is-closing + .composer-outbox-prepare .composer-outbox {
   border-top: 0;
   border-radius: 0;
   padding-top: 0;

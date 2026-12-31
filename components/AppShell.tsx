@@ -245,6 +245,7 @@ import { DirectoryPicker } from "./DirectoryPicker";
 import { SaveFileNameDialog } from "./SaveFileNameDialog";
 import { useAnchoredMenu } from "@/hooks/useAnchoredMenu";
 import { countEvaluatorRuns, getSessionFamily, isHiddenRelation, sideChatTitle } from "@/lib/session-family";
+import { clearSendLaterDockPage, markSendLaterDockPage } from "@/lib/send-later";
 import { createSideChat, deleteSideChat } from "@/lib/side-chat-client";
 import { addSideTab, pruneSideTabs, readSideTabs, SIDE_TABS_KEY, writeSideTabs, type SideTab } from "@/lib/side-tabs";
 import { getLastSettingsSection, type SettingsSection } from "@/lib/settings-navigation";
@@ -2210,6 +2211,12 @@ export function AppShell() {
     // otherwise be reloaded immediately when the composer remounts (legacy
     // key scheme kept for drafts written by older builds).
     clearDraft(`new:${cwd}`);
+    // "New session" is the clean page: the folder's scheduled prompts keep their sidebar
+    // row (the clock row titles the send) and the page that scheduled them keeps the
+    // waiting card - a fresh New session of the folder reopens neither (the report "when i
+    // try to open another new session page, it would incorrectly open the previous new
+    // session").
+    clearSendLaterDockPage(cwd);
     const draftKey = `new:${sessionId}:${cwd}`;
     rekeyDraft(parkedNewSessionDraftKey(cwd), draftKey);
     activeNewSessionDraftKeyRef.current = draftKey;
@@ -2543,8 +2550,24 @@ export function AppShell() {
         return;
       }
     }
+    // The send's own row opens the page that hosts the send: the folder's New Session page
+    // carrying the waiting card - the reader's words, the moment, the pictures. The task's
+    // admin page on the Scheduled tab is the last resort, not the first answer (the report
+    // "when i click that new session title on the left sidebar, it ... should open" the
+    // page with the card). Mark the page, then open it fresh.
+    const folderCwd = session.cwd;
+    if (folderCwd) {
+      // Fresh, not resumed: a parked new-session record belongs to the page the reader left,
+      // and a record from a page that has already sent carries that run's session identity —
+      // the fresh page's flush check promotes it, the row's click jumps the page to
+      // `?session=`, and the send's card page never opens. Drop the parked record, then open.
+      clearDraft(parkedNewSessionDraftKey(folderCwd));
+      handleNewSession(`send-later-${sendLater.taskId}`, folderCwd, session.workspaceKind);
+      markSendLaterDockPage(folderCwd, sendLater.taskId);
+      return;
+    }
     handleOpenScheduledTask(sendLater.taskId);
-  }, [handleOpenScheduledTask, handleSelectSession, sessionCatalog]);
+  }, [handleNewSession, handleOpenScheduledTask, handleSelectSession, sessionCatalog]);
   // Stable identity for the memoized sidebar's row.
   const handleOpenSendLaterRowForSidebar = useCallback((session: SessionInfo) => {
     void handleOpenSendLaterRow(session);

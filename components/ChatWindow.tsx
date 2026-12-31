@@ -23,8 +23,7 @@ import { buildQuotedSelection } from "@/lib/quoted-selection";
 import { MessageView } from "./MessageView";
 import { SendLaterCreatingCard, SendLaterPendingCard } from "./ComposerSendLater";
 import { refreshScheduledTasks, useScheduledTasks } from "@/hooks/useScheduledTasks";
-import { scheduledApi } from "@/lib/scheduled-tasks/client";
-import { pendingSendLaterTasks, sendLaterDeliveredTaskIds, sendLaterMomentMs } from "@/lib/send-later";
+import { pendingSendLaterTasks, readSendLaterDockIds, sendLaterDeliveredTaskIds, sendLaterMomentMs } from "@/lib/send-later";
 import type { ScheduledTaskView } from "@/lib/scheduled-tasks/types";
 import { MessageBranchAction } from "./message-branch-action";
 import { useReportDesktopReady } from "./desktop";
@@ -525,7 +524,8 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
     lastUserMsgRef, promptAnchorActive,
     branchSummaryPending, handleAbortBranchSummary, routedModel,
     handleSend, handleSendLater, handleAbort, handleAbortRetry, startSideChat, handleBranchInNewChat, handleEditContent, cancelEdit, handleModelChange,
-    promptEntranceTarget, completePromptEntrance, sendLaterOptimistic, ensureNewSession, promoteNewSession,
+    promptEntranceTarget, completePromptEntrance, sendLaterOptimistic,
+    handleSendNowTask, sendNowInFlight,
     handleCompact, handleSteer, handleFollowUp, handlePromptWithStreamingBehavior, handleAbortCompaction, handleQueuedMessageAction,
     retryLoad,
     dismissModelScopeWarnings,
@@ -567,6 +567,13 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
    * triggered, the images and prompt were duplicated once". It is asked last, and only for the few
    * tasks that survived the store's two tests, so the scan costs an ordinary render nothing.
    */
+  const folderDockIds = useMemo(
+    () => new Set(isNew ? readSendLaterDockIds(newSessionCwd) : []),
+    // The record is per-folder and changes only when this shell opens a page for the
+    // folder (handleNewSession clears it, the sidebar row marks it) - each of those moves
+    // `newSessionCwd` and remounts the page, so the read lands fresh on its own.
+    [isNew, newSessionCwd],
+  );
   const pendingSendLater = useMemo(
     () => pendingSendLaterTasks(
       scheduledTasks,
@@ -574,8 +581,10 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
       sendLaterDeliveredTaskIds(runDeliveries, session?.id),
       messages,
       isNew ? newSessionCwd : null,
+      sendNowInFlight,
+      folderDockIds,
     ),
-    [scheduledTasks, session?.id, runDeliveries, messages, isNew, newSessionCwd],
+    [scheduledTasks, session?.id, runDeliveries, messages, isNew, newSessionCwd, sendNowInFlight, folderDockIds],
   );
 
   /**
@@ -601,20 +610,6 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
   // an ordinary user row, and the sidebar carries a normal conversation row. Running the task
   // unseen - the old behaviour - prompted a conversation the reader could not reach: the page
   // stayed empty and the new row hid under the Scheduled relation.
-  const handleSendLaterSendNow = useCallback(async (task: ScheduledTaskView) => {
-    const sid = await ensureNewSession();
-    if (!sid) throw new Error(t("chat.sendLaterPendingSendNowNoSession"));
-    // The page travels with the prompt: the same promotion a normal send performs at the
-    // row's landing, so the welcome yields, the header names the conversation, and the
-    // events this run produces arrive at a page that is watching them.
-    promoteNewSession(1, task.prompt);
-    await scheduledApi.update(task.id, { targetSessionId: sid });
-    const { run } = await scheduledApi.run(task.id);
-    await refreshScheduledTasks();
-    if (run.status !== "running" && !run.sessionId) {
-      throw new Error(run.error ?? t("chat.sendLaterPendingSendNowNoSession"));
-    }
-  }, [ensureNewSession, promoteNewSession, t]);
 
   // The prompt a scheduled run delivers starts a run **in this conversation**. The scheduled
   // store's own event frames are the fast path for retiring that prompt's waiting card, and this
@@ -3556,7 +3551,7 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
                   task={task}
                   locale={locale}
                   onEdit={editScheduledPrompt}
-                  onSendNow={task.targetSessionId ? undefined : handleSendLaterSendNow}
+                  onSendNow={task.targetSessionId ? undefined : handleSendNowTask}
                 />
               </div>
             ))}

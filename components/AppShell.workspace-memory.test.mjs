@@ -74,6 +74,9 @@ test("New restores the draft after session navigation and workspace auto-restore
       const response = Promise.withResolvers();
       const context = vm.createContext({
         ...draftStore,
+        // A fresh New session of a folder drops that folder's Send Later dock claim
+        // (lib/send-later.ts) - a module helper the handleNewSession slice calls.
+        clearSendLaterDockPage() {},
         crypto: globalThis.crypto,
         queueMicrotask,
         URLSearchParams,

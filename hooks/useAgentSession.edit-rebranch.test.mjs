@@ -113,6 +113,14 @@ function harness(answer, live) {
     // (the hydration keep), and the delivered-copy rule reads the same ref.
     optimisticPendingMessageRef: { current: null },
     userMessageKey,
+    // The Send-now merge reads a delivered user entry's plain text (the page did not mint
+    // the runner's entry id); the sandbox runs the extracted handler, so it needs the reader.
+    userPromptTextOf: (message) => {
+      const c = message?.content;
+      if (typeof c === 'string') return c;
+      if (Array.isArray(c)) return c.filter((b) => b?.type === 'text').map((b) => b.text).join('');
+      return '';
+    },
     modelSwitchPendingRef: { current: false },
     sessionToolsPinnedRef: { current: false },
     loadingOwnerRef: { current: null },

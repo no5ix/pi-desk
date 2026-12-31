@@ -559,13 +559,67 @@ function transcriptRowTimestampMs(message: unknown): number | null {
  * `transcriptMessages` is the last and most direct of the three arrivals: the conversation's own
  * rows (`sendLaterPromptInTranscript`). It is the one that cannot be late, so a prompt that is
  * visibly in this chat never has a second copy of itself in the card below it.
+ *
+ * `sendNowTaskIds` are the tasks this page pressed **Send now** on: the prompt is already on its
+ * way as the conversation's own user row, so the card retires at the click. Until the run's entry
+ * lands, the task still targets this conversation with the prompt "not arrived" — without this
+ * filter the waiting card reappears mid-flight, the report "the send later message would
+ * incorrectly appear again above the chat composer".
  */
+/**
+ * Which New Session pages of a folder host the folder-targeted sends, in THIS browser.
+ *
+ * A folder-targeted Send Later names a folder, not a conversation, and the waiting card
+ * belongs to the page that scheduled it - the page the reader left the prompt on. A fresh
+ * **New session** for the same folder is a clean page: it must not reopen the previous
+ * send (the report "when i try to open another new session page, it would incorrectly open
+ * the previous new session"). And the sidebar's synthetic row - the send's own row - opens
+ * that page on purpose, so it marks the page first ("click that new session title ... it
+ * should open" the page with the waiting card). The record is browser-local by design:
+ * it is which page this browser is showing, not a server fact, and a reload keeps the
+ * card exactly where the reader left it.
+ */
+const DOCK_PAGE_PREFIX = "pi-web:send-later-dock:";
+const DOCK_PAGE_MAX = 20;
+
+export function readSendLaterDockIds(cwd: string | null | undefined): string[] {
+  if (!cwd || typeof window === "undefined") return [];
+  try {
+    const raw = window.localStorage.getItem(DOCK_PAGE_PREFIX + cwd);
+    const list: unknown = raw ? JSON.parse(raw) : [];
+    return Array.isArray(list) ? list.filter((id): id is string => typeof id === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+export function markSendLaterDockPage(cwd: string | null | undefined, taskId: string): void {
+  if (!cwd || typeof window === "undefined") return;
+  const ids = readSendLaterDockIds(cwd).filter((id) => id !== taskId);
+  ids.push(taskId);
+  try {
+    window.localStorage.setItem(DOCK_PAGE_PREFIX + cwd, JSON.stringify(ids.slice(-DOCK_PAGE_MAX)));
+  } catch {
+    // A full localStorage keeps the card on the page that scheduled it in memory; the
+    // sidebar's synthetic row remains the durable way back to the send.
+  }
+}
+
+export function clearSendLaterDockPage(cwd: string | null | undefined): void {
+  if (!cwd || typeof window === "undefined") return;
+  try {
+    window.localStorage.removeItem(DOCK_PAGE_PREFIX + cwd);
+  } catch { /* nothing to clear */ }
+}
+
 export function pendingSendLaterTasks(
   tasks: readonly ScheduledTaskView[],
   sessionId: string | null | undefined,
   deliveredTaskIds?: ReadonlySet<string>,
   transcriptMessages?: readonly unknown[],
   newSessionCwd?: string | null,
+  sendNowTaskIds?: ReadonlySet<string>,
+  folderPageTaskIds?: ReadonlySet<string>,
 ): ScheduledTaskView[] {
   // A conversation's own card is the task that names it. On a New Session page there is no
   // conversation yet: the task names the folder, and the runner mints the conversation when
@@ -575,11 +629,15 @@ export function pendingSendLaterTasks(
     .filter((task) =>
       (task.targetSessionId
         ? task.targetSessionId === sessionId
-        : Boolean(newSessionCwd) && task.cwd === newSessionCwd)
+        // A folder-targeted send is hosted by the New Session page that scheduled it (and by
+        // the page the sidebar's row just opened for it), not by every fresh New session of
+        // the folder: the per-cwd browser record is the page's claim on the send.
+        : Boolean(newSessionCwd) && task.cwd === newSessionCwd && (folderPageTaskIds?.has(task.id) ?? false))
       // "the prompt already arrived" is a question about a conversation; the folder-targeted
       // task has none yet - the runner mints it at the moment.
       && (!sessionId || !sendLaterPromptArrived(task, sessionId))
       && !(deliveredTaskIds?.has(task.id) ?? false)
+      && !(sendNowTaskIds?.has(task.id) ?? false)
       && !sendLaterPromptInTranscript(task, transcriptMessages)
       && isSendLaterTask(task))
     .sort((a, b) => (sendLaterMomentMs(a) ?? 0) - (sendLaterMomentMs(b) ?? 0));

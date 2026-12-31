@@ -101,7 +101,7 @@ import { errorMessage } from "@/lib/errors";
 import { scheduledApi, ScheduledApiError, type TaskInput } from "@/lib/scheduled-tasks/client";
 import { refreshScheduledTasks, upsertScheduledTask } from "./useScheduledTasks";
 import type { ScheduledTaskView } from "@/lib/scheduled-tasks/types";
-import { buildSendLaterTaskInput, sendLaterTimeIsValid, uniqueSendLaterName } from "@/lib/send-later";
+import { buildSendLaterTaskInput, markSendLaterDockPage, sendLaterTimeIsValid, uniqueSendLaterName } from "@/lib/send-later";
 
 export interface SessionData {
   sessionId: string;
@@ -570,6 +570,24 @@ async function createSendLaterTask(input: TaskInput): Promise<{ task: ScheduledT
   }
 }
 
+/**
+ * A user message's plain prompt text: the string content, or the text blocks joined. The
+ * Send-now merge matches an optimistic row against a delivered entry by these words: the
+ * prompt the page put up and the entry the scheduler's run wrote are the same prompt, and
+ * the page has no entry id for its own row until the stream names one.
+ */
+function userPromptTextOf(message: unknown): string {
+  const content = (message as { content?: unknown } | null | undefined)?.content;
+  if (typeof content === "string") return content;
+  if (Array.isArray(content)) {
+    return content
+      .filter((part) => part && typeof part === "object" && (part as { type?: string }).type === "text")
+      .map((part) => String((part as { text?: string }).text ?? ""))
+      .join("\n");
+  }
+  return "";
+}
+
 export function useAgentSession(opts: UseAgentSessionOptions) {
   const {
     session, newSessionCwd, newSessionDraftKey, onAgentEnd, onAttentionNeeded, onSessionCreated, onSessionForked, onSideSession,
@@ -851,6 +869,12 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     return ids;
   }, [agentPhase, serverToolCallIds]);
   const [promptAnchorActive, setPromptAnchorActive] = useState(false);
+  // The stream follow reads this synchronously. While a sent prompt pins its row at the top of
+  // the scrollport, the follow scroll is the thing that moves the prompt the reader just sent:
+  // the composer band grows ("Sending prompt...", "Waiting for model...") on a fitting phone
+  // page, the spacer opens below, and a follow scroll to the new bottom slides every row up.
+  // The band's growth belongs to the band; the pinned row keeps its pixels.
+  const promptAnchorActiveRef = useRef(false);
   const [showScrollToBottom, setShowScrollToBottom] = useState(false);
   const [slashCommands, setSlashCommands] = useState<SlashCommandInfo[]>([]);
   const [slashCommandsLoading, setSlashCommandsLoading] = useState(false);
@@ -1686,16 +1710,22 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // the server may already have written an assistant/tool row while the user row is
       // still absent. Keep the live window until the prompt appears in a server snapshot.
       const pendingPrompt = optimisticPendingMessageRef.current;
+      // Send-now: the run writes the prompt with an entry id this page never held, so the
+      // read's copy matches the page's optimistic row by its words, not by the key.
+      const pendingPromptText = userPromptTextOf(pendingPrompt).trim();
+      const pendingPromptKey = pendingPrompt ? userMessageKey(pendingPrompt) : null;
+      const readNamesPrompt = (message: AgentMessage): boolean =>
+        message.role === "user"
+        && ((pendingPromptKey !== null && userMessageKey(message) === pendingPromptKey)
+          || (pendingPromptText.length > 0 && userPromptTextOf(message).trim() === pendingPromptText));
       const pendingPromptMissingFromRead = Boolean(
         pendingPrompt
-        && !d.context.messages.some((message) => message.role === "user"
-          && userMessageKey(message) === userMessageKey(pendingPrompt)),
+        && !d.context.messages.some(readNamesPrompt),
       );
       if (
         pendingPromptMissingFromRead
         && pendingPrompt
-        && !messagesRef.current.some((message) => message.role === "user"
-          && userMessageKey(message) === userMessageKey(pendingPrompt))
+        && !messagesRef.current.some(readNamesPrompt)
       ) {
         const keptMessages = [...messagesRef.current, pendingPrompt];
         messagesRef.current = keptMessages;
@@ -3451,12 +3481,12 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         }
         // Live-follow the streaming output only when the user is already near
         // the bottom of the message list. If they scrolled up, leave them there.
-        if (!pendingScrollToUserRef.current && isNearBottomRef.current && liveFollowFrameRef.current === null) {
+        if (!pendingScrollToUserRef.current && !promptAnchorActiveRef.current && isNearBottomRef.current && liveFollowFrameRef.current === null) {
           // Defer the scroll so React has time to update the DOM with the new
           // streaming content; otherwise scrollIntoView may target stale layout.
           liveFollowFrameRef.current = requestAnimationFrame(() => {
             liveFollowFrameRef.current = null;
-            if (isNearBottomRef.current) scrollToBottom(followCatchUpRef.current ? "smooth" : "auto");
+            if (isNearBottomRef.current && !promptAnchorActiveRef.current) scrollToBottom(followCatchUpRef.current ? "smooth" : "auto");
           });
         }
         break;
@@ -3521,17 +3551,28 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           // optimistic bubble; later same-text queue deliveries must render.
           const delivered = withMarker(normalizeToolCalls(completed));
           const deliveredKey = userMessageKey(delivered);
-          if (
+          // A Send-now row was put up by this page from the task's words; the delivered entry
+          // carries its own entry id the page never held. The words are the match: same prompt
+          // text, same adjacent row — one bubble, addressed by the delivered entry from here on.
+          const deliveredText = userPromptTextOf(delivered).trim();
+          const pendingIsThisDelivery = Boolean(
             optimisticPendingMessageRef.current
-            && userMessageKey(optimisticPendingMessageRef.current) === deliveredKey
-          ) {
+            && (
+              userMessageKey(optimisticPendingMessageRef.current) === deliveredKey
+              || (deliveredText.length > 0
+                && userPromptTextOf(optimisticPendingMessageRef.current).trim() === deliveredText)
+            ),
+          );
+          if (pendingIsThisDelivery) {
             optimisticPendingMessageRef.current = null;
           }
           const optimisticKey = optimisticUserMessageKeyRef.current;
           optimisticUserMessageKeyRef.current = null;
           const lastRendered = messagesRef.current[messagesRef.current.length - 1];
           const consumesOptimistic = Boolean(
-            optimisticKey && lastRendered?.role === "user" && userMessageKey(lastRendered) === optimisticKey,
+            (optimisticKey && lastRendered?.role === "user" && userMessageKey(lastRendered) === optimisticKey)
+            || (pendingIsThisDelivery && lastRendered?.role === "user"
+              && deliveredText.length > 0 && userPromptTextOf(lastRendered).trim() === deliveredText),
           );
           // A page whose last row is already this delivery has the row from the file (a reload,
           // a reconcile) or from a claim that put it up — appending the frame again would print
@@ -3884,6 +3925,17 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     { key: string; prompt: string; images: AttachedImage[]; atMs: number } | null
   >(null);
 
+  /**
+   * The tasks this page pressed **Send now** on, from the click to the run's start. The card
+   * retires at the click and stays gone while the run is in flight: until the run's entry
+   * lands, the task names this conversation with its prompt "not arrived", and the dock would
+   * otherwise re-serve the card for the seconds it takes to open the conversation and start
+   * the run — the report "the send later message would incorrectly appear again above the
+   * chat composer", and the vanishing-then-returning-then-vanishing flicker.
+   */
+  const sendNowInFlightRef = useRef<Set<string>>(new Set());
+  const [sendNowInFlight, setSendNowInFlight] = useState<ReadonlySet<string>>(sendNowInFlightRef.current);
+
   const handleSend = useCallback(async (
     message: string,
     images?: AttachedImage[],
@@ -3978,6 +4030,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         setAgentPhase(isSlashCommandPrompt ? { kind: "running_command" } : { kind: "sending_prompt" });
         dispatch({ type: "start" });
         setPromptAnchorActive(true);
+        promptAnchorActiveRef.current = true;
       });
     };
     const beginDispatchRun = () => {
@@ -4269,6 +4322,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // The shared app-events stream and a background list refresh then reconcile the rest of
       // the store; they must not hold up the gesture that just created the task.
       upsertScheduledTask(createdTask.task);
+      // A folder-targeted send is hosted by this page: the card lives here, and a fresh
+      // New session of the folder is a clean page (lib/send-later.ts, the dock record).
+      if (!targetSessionId) markSendLaterDockPage(cwdForTask, createdTask.task.id);
       // The real card has taken the optimistic row's slot in the dock.
       setSendLaterOptimistic(null);
       void refreshScheduledTasks();
@@ -4347,6 +4403,99 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       return false;
     }
   }, [addNotice, armPromptEntrance, branchSummarySessionIdRef, clearPromptEntrance, composerDraftKey, displayModel, displayThinkingLevel, editDraftKey, editEntryId, isNew, loadTools, newSessionCwd, promoteNewSession, restoreSubmission, session, setEdit, t, toolPreset]);
+
+  /**
+   * **Send now** on a folder-targeted Send Later card, in the page's own hands. The reader
+   * pressed send: the prompt is being sent, so it takes the ordinary send's beats —
+   * the waiting card retires at the click (in-flight filter, never to return), the prompt
+   * lands as the conversation's own user row at once with "Sending prompt...", the page
+   * travels to the conversation (the same promotion a normal send performs), the task is
+   * retargeted at it, and the run starts with "Waiting for model..." at the dispatch
+   * boundary. The run's delivered entry is merged into this row by its words, so the
+   * prompt prints once and carries the file's own entry id from then on. A failed send
+   * takes the row back and the card returns with the task.
+   */
+  const handleSendNowTask = useCallback(async (task: ScheduledTaskView): Promise<void> => {
+    const promptText = task.prompt;
+    const imageBlocks = (task.images ?? []).length
+      ? [
+        ...(promptText.trim() ? [{ type: "text" as const, text: promptText }] : []),
+        ...(task.images ?? []).map((img) => ({
+          type: "image" as const,
+          source: { type: "base64" as const, media_type: img.mimeType, data: img.data },
+        })),
+      ]
+      : null;
+    const userMsg: AgentMessage = {
+      role: "user",
+      content: imageBlocks ?? promptText,
+      timestamp: Date.now(),
+    };
+    promptRunIdRef.current += 1;
+    optimisticPendingMessageRef.current = userMsg;
+    optimisticUserMessageKeyRef.current = userMessageKey(userMsg);
+    agentRunningRef.current = true;
+    pendingScrollToUserRef.current = true;
+    sendNowInFlightRef.current = new Set([...sendNowInFlightRef.current, task.id]);
+    setSendNowInFlight(sendNowInFlightRef.current);
+    cancelEventStreamGrace();
+    // The row is the click's answer: it lands in the conversation (the New Session page
+    // yields to it) with the prompt's words, before any session is opened.
+    startTransition(() => {
+      setMessages((prev) => [...prev, userMsg]);
+      queueLiveEntryId("");
+      setAgentRunning(true);
+      setAgentPhase({ kind: "sending_prompt" });
+      dispatch({ type: "start" });
+      setPromptAnchorActive(true);
+      promptAnchorActiveRef.current = true;
+    });
+    const settleInFlight = () => {
+      const next = new Set(sendNowInFlightRef.current);
+      next.delete(task.id);
+      sendNowInFlightRef.current = next;
+      setSendNowInFlight(next);
+    };
+    const takeBackRow = () => {
+      optimisticPendingMessageRef.current = null;
+      optimisticUserMessageKeyRef.current = null;
+      agentRunningRef.current = false;
+      const key = userMessageKey(userMsg);
+      setMessages((prev) => prev.filter((m) => !(m.role === "user" && userMessageKey(m) === key)));
+      dropQueuedLiveEntryId();
+      setAgentRunning(false);
+      setAgentPhase(null);
+      dispatch({ type: "end" });
+    };
+    try {
+      const sid = await ensureNewSession();
+      if (!sid) throw new Error(t("chat.sendLaterPendingSendNowNoSession"));
+      // The page travels with the prompt: the same promotion a normal send performs at the
+      // row's landing, so the welcome yields, the header names the conversation, and the
+      // events this run produces arrive at a page that is watching them.
+      promoteNewSession(1, promptText);
+      // The task is no longer a future moment: it names this conversation now, and the run
+      // prompts it — the ordinary send's road, taken by the scheduler's own runner.
+      await scheduledApi.update(task.id, { targetSessionId: sid });
+      // A run becomes a run — timing and "Waiting for model..." — only as the run starts.
+      beginRunTiming();
+      rpcPromptPendingRef.current = true;
+      setAgentPhase({ kind: "waiting_model" });
+      const { run } = await scheduledApi.run(task.id);
+      if (run.status !== "running" && !run.sessionId) {
+        throw new Error(run.error ?? t("chat.sendLaterPendingSendNowNoSession"));
+      }
+      await refreshScheduledTasks();
+      settleInFlight();
+    } catch (error) {
+      settleInFlight();
+      takeBackRow();
+      throw error;
+    }
+  }, [
+    beginRunTiming, cancelEventStreamGrace, dispatch, dropQueuedLiveEntryId, ensureNewSession,
+    promoteNewSession, queueLiveEntryId, setMessages, t,
+  ]);
 
   const executeBash = useCallback(async (command: string, excludeFromContext: boolean) => {
     if (agentRunningRef.current || bashRunningRef.current) return;
@@ -5227,6 +5376,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     pendingScrollToUserRef.current = false;
     isNearBottomRef.current = false;
     setPromptAnchorActive(false);
+    promptAnchorActiveRef.current = false;
     container.scrollTo({
       top: element.getBoundingClientRect().top
         - container.getBoundingClientRect().top
@@ -5485,7 +5635,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   }, [messages.length, loading, handleScrollPositionChange]);
 
   useEffect(() => {
-    if (!agentRunning) setPromptAnchorActive(false);
+    if (!agentRunning) {
+      setPromptAnchorActive(false);
+      promptAnchorActiveRef.current = false;
+    }
   }, [agentRunning]);
 
   useLayoutEffect(() => {
@@ -5655,6 +5808,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     branchSummaryPending, handleAbortBranchSummary, routedModel,
     handleSend, handleSendLater, handleAbort, handleAbortRetry, startSideChat, handleFork, handleBranchInNewChat, handleNavigate, handleModelChange,
     promptEntranceTarget, completePromptEntrance, clearPromptEntrance, sendLaterOptimistic,
+    handleSendNowTask, sendNowInFlight,
     ensureNewSession, promoteNewSession,
     handleCompact, handleSteer, handleFollowUp, handlePromptWithStreamingBehavior, handleAbortCompaction, handleQueuedMessageAction,
     handleRecallQueue,

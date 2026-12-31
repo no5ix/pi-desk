@@ -1,5 +1,6 @@
 import { createServer } from "node:http";
-import { mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { mkdirSync, writeFileSync, rmSync, realpathSync } from "node:fs";
+import { execSync } from "node:child_process";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { chromium } from "playwright";
@@ -121,6 +122,9 @@ if (AGENT_DIR) {
   const dir = join(AGENT_DIR, "sessions", encoded);
   mkdirSync(dir, { recursive: true });
   mkdirSync(FIXTURE_CWD, { recursive: true });
+  // The project bar's /api/worktrees and /api/cwd/status reads answer 403 for a folder
+  // that is not a repository root: the fixture is a project, so it is a repository.
+  try { execSync("git init -q", { cwd: FIXTURE_CWD, stdio: "ignore" }); } catch { /* not fatal: the bar just reports the folder plainly */ }
   const at = (offset) => new Date(Date.now() - offset).toISOString();
   writeFileSync(join(dir, `${at(60000).replace(/[:.]/g, "-")}_${FIXTURE_ID}.jsonl`), [
     { type: "session", version: 3, id: FIXTURE_ID, timestamp: at(60000), cwd: FIXTURE_CWD },
@@ -128,6 +132,16 @@ if (AGENT_DIR) {
     { type: "message", id: "u1", parentId: "m1", message: { role: "user", content: "E2E quiet fixture prompt", timestamp: at(58000) } },
     { type: "message", id: "a1", parentId: "u1", message: { role: "assistant", content: [{ type: "text", text: "E2E quiet fixture reply" }], timestamp: at(57000), usage: { prompt: 1, completion: 1 } } },
   ].map((e) => JSON.stringify(e)).join("\n") + "\n");
+}
+
+// The fixture folder is a project the page opens by URL: the file-access allow-list is the
+// server's gate for /api/worktrees, /api/models and /api/cwd/status, and a fresh isolated
+// agent dir knows the folder only through the seeded session. Grant it (the same record a
+// user's "Allow browsing" writes), so the composer's project bar reads 200s, not 403s.
+if (AGENT_DIR) {
+  mkdirSync(join(AGENT_DIR, "pi-web"), { recursive: true });
+  const granted = realpathSync(FIXTURE_CWD);
+  writeFileSync(join(AGENT_DIR, "pi-web", "allowed-roots.json"), JSON.stringify({ version: 1, roots: [granted] }, null, 2));
 }
 
 rmSync(FRAMES_DIR, { recursive: true, force: true });
@@ -369,6 +383,42 @@ while (Date.now() < deadline) {
   await page.waitForTimeout(200);
 }
 
+// B1/B2 on the send-later page: "New session" of the folder is a clean page (the card
+// belongs to the page that scheduled it - "it would incorrectly open the previous new
+// session"), and the sidebar's synthetic row opens THE CARD'S PAGE - not the Scheduled
+// task detail, not a promoted `?session=` conversation. Then the Send-now step below runs
+// on that opened page.
+let slClean = null;
+let slRow = null;
+if (SCENARIO === "send-later" && assistantDone) {
+  await page.locator("text=submission-project").first().click({ timeout: 3_000 }).catch(() => {});
+  await page.waitForTimeout(600);
+  await page.locator('button[aria-label^="New session in"]').first().click({ timeout: 3_000 }).catch(() => {});
+  await page.waitForTimeout(900);
+  slClean = await page.evaluate(() => ({
+    dock: document.querySelectorAll(".chat-send-later-dock").length,
+    welcome: !!document.querySelector(".new-session-welcome-title"),
+  }));
+  const slRowTitle = page.locator('.session-item-title:has-text("Alpha line")');
+  try {
+    await slRowTitle.first().waitFor({ state: "visible", timeout: 2500 });
+  } catch {
+    // The project group is collapsed - open it, then find the row.
+    await page.locator("text=submission-project").first().click({ timeout: 3_000 }).catch(() => {});
+    await page.waitForTimeout(700);
+  }
+  await slRowTitle.first().click({ timeout: 3_000 }).catch(() => {});
+  await page.waitForTimeout(1000);
+  slRow = await page.evaluate(() => ({
+    dock: document.querySelectorAll(".chat-send-later-dock").length,
+    card: document.querySelectorAll(".chat-send-later-dock .send-later-pending:not(.send-later-pending-creating)").length,
+    url: location.search.slice(0, 60),
+    welcome: !!document.querySelector(".new-session-welcome-title"),
+    ls: Object.keys(localStorage).filter((k) => k.includes("send-later-dock")).length,
+  }));
+  console.log("SLB1B2", JSON.stringify({ slClean, slRow }));
+}
+
 // The ↑ on the real waiting card, pressed from the New Session page that scheduled it: the
 // page must take the ordinary send's road (open the conversation, retarget the task, run) and
 // the prompt must arrive as an ordinary message, with a normal sidebar row that stays.
@@ -488,6 +538,26 @@ const summary = {
     t_sn_user: first("mu", 1),
     t_sn_sidebar: first("sbx", 1),
     t_sn_card_gone: (() => { const f = samples.find((s) => s.mu === 1 && s.slr === 0); return f ? f.t : null; })(),
+    // The expected beats after the press: the card never returns, the prompt row is the
+    // click's answer, and the two running phases show in order.
+    // True reappearance: the card is gone (the click's fold retired it) and a LATER frame shows
+    // it again - the report "the card disappears, comes back for three seconds, disappears".
+    // Frames of the opening fold are not a reappearance.
+    sn_card_reappear: (() => {
+      const c = samples.find((s) => s.snT != null);
+      if (!c) return null;
+      let gone = false;
+      let frames = 0;
+      for (const s of samples) {
+        if (s.t < c.t) continue;
+        if (s.slr > 0 && gone) frames += 1;
+        if (s.slr === 0) gone = true;
+      }
+      return frames;
+    })(),
+    t_sn_phase_sending: (() => { const c = samples.find((s) => s.snT != null); if (!c) return null; const f = samples.find((s) => s.t >= c.t && s.phS === 1); return f ? f.t - c.t : null; })(),
+    t_sn_phase_waiting: (() => { const c = samples.find((s) => s.snT != null); if (!c) return null; const f = samples.find((s) => s.t >= c.t && s.phW === 1); return f ? f.t - c.t : null; })(),
+    sn_row_gap: (() => { const c = samples.find((s) => s.snT != null); return c && first("mu", 1) != null ? first("mu", 1) - c.t : null; })(),
     sn_final: (() => { const l = samples[samples.length - 1]; return l ? { mu: l.mu, sbx: l.sbx, slr: l.slr } : null; })(),
   },
   network: netEvents,
@@ -511,6 +581,8 @@ const summary = {
     return { t: samples[re].t, dist: samples[re].dist, maxJumpPx: maxJump, glideFrames: frames };
   })(),
   newPageCheck,
+  slClean,
+  slRow,
   jumps,
   samplesCount: samples.length,
   samples,

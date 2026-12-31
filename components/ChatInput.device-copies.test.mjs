@@ -72,6 +72,7 @@ test("the copy rows dock above the composer, over the outbox", () => {
   // ORDER — copies first, then the outbox — not the prop list.
   assert.ok(copiesAt > 0 && outboxAt > copiesAt, "the rows stack in one dock, copies first");
   const css = readFileSync(new URL("../app/native-theme.css", import.meta.url), "utf8");
-  assert.match(css, /\.composer-device-copies-prepare \+ \.composer-outbox-prepare\.is-open,/, "two docks in a row join into one panel — gated on the open state, so a closed 0fr tray never pulls the composer card up the band");
+  assert.match(css, /\.composer-device-copies-prepare\.is-open \+ \.composer-outbox-prepare\.is-open,/, "two docks in a row join into one panel — gated on BOTH open states: a closed 0fr tray never pulls the composer card up the band, and a closed 0fr copies row never pulls an open tray up under the Task Progress card (the phone's 390px: task card bottom 631, tray top 629)");
+  assert.doesNotMatch(css, /^\.composer-device-copies-prepare \+ \.composer-outbox-prepare/m, "the seam has no ungated form: the copies side must be open before the tray docks into it");
   assert.match(css, /\.composer-copy-text \{ min-width: 0; overflow: hidden; text-overflow: ellipsis;/, "a long copy is ellipsised, as a queued row's text is");
 });

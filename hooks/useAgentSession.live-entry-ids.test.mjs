@@ -129,6 +129,15 @@ function model() {
     setRunStall() {},
     normalizeToolCalls: (message) => message,
     userMessageKey: (message) => JSON.stringify({ text: textOf(message) }),
+    // A Send-now row is merged with the scheduler's delivered entry by the prompt's
+    // plain text (the page did not mint the runner's entry id); the harness extracts the
+    // merge code, so the text reader has to exist in the sandbox beside `userMessageKey`.
+    userPromptTextOf: (message) => {
+      const c = message && message.content;
+      if (typeof c === "string") return c;
+      if (Array.isArray(c)) return c.filter((b) => b && b.type === "text").map((b) => b.text).join("");
+      return "";
+    },
     dispatch() {},
     setAgentPhase() {},
     // A live row's entry id advances the branch leaf (the handler's live-entry block). The

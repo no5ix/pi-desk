@@ -81,17 +81,18 @@ test("the send-later dock band is the composer's own centred column", () => {
   assert.ok(!pendingSource.includes("aria-expanded={expanded}"), "the prompt no longer has an expand state");
 });
 
-test("a folder-targeted row's Send now opens this page's conversation, then runs the task in it", () => {
+test("a folder-targeted row's Send now hands the press to the page's own send flow", () => {
   // The ↑ on a row the New Session page scheduled by folder: the task has no conversation, so
   // running it (the old flow) prompted a conversation the reader could not see - the page stayed
   // empty and the sidebar hid the new row under the Scheduled relation. The page now takes the
-  // ordinary send's road: open the conversation, retarget the task at it, run it.
-  assert.match(source, /onSendNow=\{task\.targetSessionId \? undefined : handleSendLaterSendNow\}/,
+  // ordinary send's road in its hook: the card retires at the click, the prompt lands as the
+  // conversation's row, the conversation opens, the task is retargeted at it, and the run starts.
+  assert.match(source, /onSendNow=\{task\.targetSessionId \? undefined : handleSendNowTask\}/,
     "only a row with no conversation takes the page's flow; a targeted row keeps the card's own run");
-  assert.match(source, /const sid = await ensureNewSession\(\);/,
-    "the conversation opens through the ordinary send's own reservation");
-  assert.match(source, /await scheduledApi\.update\(task\.id, \{ targetSessionId: sid \}\);\s*const \{ run \} = await scheduledApi\.run\(task\.id\);/,
-    "the task is retargeted at the opened conversation before it runs - the run prompts a conversation that exists and is on screen");
+  assert.match(source, /promptEntranceTarget, completePromptEntrance, sendLaterOptimistic,\s*handleSendNowTask, sendNowInFlight,/,
+    "the press and the dock both answer to the hook's send-now machinery");
+  assert.match(source, /messages,\s*isNew \? newSessionCwd : null,\s*sendNowInFlight,/,
+    "the dock filter gets the in-flight set: a task this page sent now never reappears as a card mid-run");
   assert.match(pendingSource, /if \(onSendNow\) \{[\s\S]*?await onSendNow\(task\);\s*return;/,
     "the card hands the press to the page and shows the row's own error when the page's flow throws");
 });

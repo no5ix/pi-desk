@@ -267,6 +267,14 @@ test('the delivered copy of a claimed prompt replaces the claimed row in place a
     optimisticPendingMessageRef: { current: null },
     normalizeToolCalls: (m) => m,
     userMessageKey,
+    // The Send-now merge reads a delivered user entry's plain text (the page did not mint
+    // the runner's entry id); the sandbox runs the extracted handler, so it needs the reader.
+    userPromptTextOf: (message) => {
+      const c = message?.content;
+      if (typeof c === 'string') return c;
+      if (Array.isArray(c)) return c.filter((b) => b?.type === 'text').map((b) => b.text).join('');
+      return '';
+    },
     isSystemMessageEvent: () => false,
     isSupervisorNotice: () => false,
     dispatch: () => {},
@@ -296,6 +304,14 @@ test('a delivery whose claimed row is gone appends once and queues its slot', ()
     optimisticPendingMessageRef: { current: null },
     normalizeToolCalls: (m) => m,
     userMessageKey,
+    // The Send-now merge reads a delivered user entry's plain text (the page did not mint
+    // the runner's entry id); the sandbox runs the extracted handler, so it needs the reader.
+    userPromptTextOf: (message) => {
+      const c = message?.content;
+      if (typeof c === 'string') return c;
+      if (Array.isArray(c)) return c.filter((b) => b?.type === 'text').map((b) => b.text).join('');
+      return '';
+    },
     isSystemMessageEvent: () => false,
     isSupervisorNotice: () => false,
     dispatch: () => {},

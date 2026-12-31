@@ -56,10 +56,25 @@ test("a Send Later row's click opens the conversation, and the task page only wh
   assert.match(shellSource, /const handleOpenSendLaterRowForSidebar = useCallback\(\(session: SessionInfo\) => \{\n\s*void handleOpenSendLaterRow\(session\);/);
   // The shell asks the server for the conversation when the sidebar has no record of it — a
   // conversation pi never prompted has no file, so the scanner lists nothing — and only a read with
-  // an `info` opens the chat. Anything else lands on the task's page, never on a dead session id.
+  // an `info` opens the chat. A send that names no conversation opens the New Session page that
+  // hosts it (marking the page's dock claim first) — the reader's words, moment and pictures live
+  // on that page (pic1), not on the task's admin screen (pic2). The task's Scheduled page is the
+  // last resort, only for a row whose task names no folder at all — never a dead session id.
   assert.match(
     shellSource,
-    /const handleOpenSendLaterRow = useCallback\(async \(session: SessionInfo\) => \{[\s\S]*?if \(read\?\.info\) \{\s*handleSelectSession\(read\.info, false\);\s*return;\s*\}\s*\}\s*handleOpenScheduledTask\(sendLater\.taskId\);/,
+    /const handleOpenSendLaterRow = useCallback\(async \(session: SessionInfo\) => \{[\s\S]*?if \(read\?\.info\) \{\s*handleSelectSession\(read\.info, false\);\s*return;\s*\}\s*\}[\s\S]*?handleNewSession\(`send-later-\$\{sendLater\.taskId\}`, folderCwd, session\.workspaceKind\);\s*markSendLaterDockPage\(folderCwd, sendLater\.taskId\);\s*return;\s*\}\s*handleOpenScheduledTask\(sendLater\.taskId\);/,
+  );
+  // A fresh New session of a folder is a clean page: the shell clears that folder's dock claim
+  // (lib/send-later.ts) so the previous send's card does not reopen ("it would incorrectly
+  // open the previous new session").
+  assert.match(shellSource, /clearDraft\(`new:\$\{cwd\}`\);[\s\S]{0,600}?clearSendLaterDockPage\(cwd\);/);
+  // The synthetic row's page is fresh too: the parked new-session record is dropped BEFORE
+  // handleNewSession rekeys it, because a record from a page that has already sent carries the
+  // flushed session identity and the fresh page's flush check promotes it - the row's click
+  // would jump the page to `?session=` and the send's card page would never open.
+  assert.match(
+    shellSource,
+    /const folderCwd = session\.cwd;\s*if \(folderCwd\) \{[\s\S]*?clearDraft\(parkedNewSessionDraftKey\(folderCwd\)\);\s*handleNewSession\(`send-later-\$\{sendLater\.taskId\}`, folderCwd, session\.workspaceKind\);\s*markSendLaterDockPage\(folderCwd, sendLater\.taskId\);/,
   );
   // The row of the conversation it opened reads as selected: the synthetic id is not the session id.
   assert.match(

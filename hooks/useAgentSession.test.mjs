@@ -951,7 +951,13 @@ test("keeps live following cancellable when the user scrolls away from the tail"
   assert.match(scrollToBottomSource, /container\.scrollTo\(\{ top: Math\.max\(0, container\.scrollHeight \+ pendingBandDelta\), behavior \}\);\s*previousScrollTopRef\.current = container\.scrollTop;/);
   assert.doesNotMatch(scrollToBottomSource, /scrollIntoView/);
   assert.match(streamUpdateSource, /liveFollowFrameRef\.current === null/);
-  assert.match(streamUpdateSource, /requestAnimationFrame\(\(\) => \{[\s\S]*?liveFollowFrameRef\.current = null;[\s\S]*?if \(isNearBottomRef\.current\) scrollToBottom\(followCatchUpRef\.current \? "smooth" : "auto"\)/);
+  // The stream follow answers to two owners of the scrollport, not one: the reader's tail
+  // (isNearBottom) AND the pinned prompt row (promptAnchorActiveRef, armed at the send). A band
+  // growth ("Waiting for model…") on a fitting phone page leaves the page at the tail by the
+  // stale at-tail reading, and the follow's scroll to the new bottom slides the prompt the
+  // reader just sent off its pixels - the measured 41px jump at the phase line.
+  assert.match(streamUpdateSource, /!pendingScrollToUserRef\.current && !promptAnchorActiveRef\.current && isNearBottomRef\.current && liveFollowFrameRef\.current === null/);
+  assert.match(streamUpdateSource, /requestAnimationFrame\(\(\) => \{[\s\S]*?liveFollowFrameRef\.current = null;[\s\S]*?if \(isNearBottomRef\.current && !promptAnchorActiveRef\.current\) scrollToBottom\(followCatchUpRef\.current \? "smooth" : "auto"\)/);
   // The reader returning to the tail mid-run glides the last stretch ("smooth") and
   // marks the catch-up, so the stream-follow writes glide too; the snap to the exact
   // bottom read as a jump. Reaching the tail strictly ends the glide.
@@ -998,7 +1004,7 @@ test("keeps a newly sent user message at the top while its response starts", () 
     source.indexOf("// Load model list"),
   );
 
-  assert.match(streamUpdateSource, /!pendingScrollToUserRef\.current && isNearBottomRef\.current/);
+  assert.match(streamUpdateSource, /!pendingScrollToUserRef\.current && !promptAnchorActiveRef\.current && isNearBottomRef\.current/);
   assert.match(source, /const \[promptAnchorActive, setPromptAnchorActive\] = useState\(false\)/);
   assert.match(source, /pendingScrollToUserRef\.current = true;\s*startTransition\(\(\) => \{[\s\S]{0,400}?setPromptAnchorActive\(true\)/);
   assert.match(userScrollSource, /const targetTop = Math\.min\(Math\.max\(0, elAbsTop - 16\), maxScrollTop\)/);
@@ -1213,7 +1219,7 @@ test("Send Later publishes the waiting task without waiting for configured tools
 test("Send Later takes the ordinary send's beats: fold, optimistic dock row, entrance-gated create", () => {
   const sendLaterSource = source.slice(
     source.indexOf("  const handleSendLater = useCallback"),
-    source.indexOf("  const executeBash = useCallback"),
+    source.indexOf("  const handleSendNowTask = useCallback"),
   );
   const optimisticIndex = sendLaterSource.indexOf("setSendLaterOptimistic({");
   const gateIndex = sendLaterSource.indexOf("await entranceDone;");
@@ -1232,4 +1238,72 @@ test("Send Later takes the ordinary send's beats: fold, optimistic dock row, ent
     "a schedule from the prompt's own row skips the flight, as a normal edit send does");
   assert.match(sendLaterSource, /} catch \(error\) \{[\s\S]*?setSendLaterOptimistic\(null\);\s*clearPromptEntrance\(\);/,
     "a refusal folds the row away and opens the gate, so the words return to the box");
+});
+
+test("Send now on a folder-targeted task: the row is the click's answer, the run follows it", () => {
+  // Expected beats: click -> card retires (in flight) -> the prompt is the conversation's row
+  // with "Sending prompt..." -> the conversation opens and the page promotes -> the task is
+  // retargeted -> "Waiting for model..." as the run starts. No waiting card in between, and
+  // the delivered entry merges with this row (its words), so the prompt prints once.
+  const sendNowSource = source.slice(
+    source.indexOf("  const handleSendNowTask = useCallback"),
+    source.indexOf("  const executeBash = useCallback"),
+  );
+  const inFlightIndex = sendNowSource.indexOf("setSendNowInFlight(sendNowInFlightRef.current);");
+  const rowIndex = sendNowSource.indexOf("setMessages((prev) => [...prev, userMsg]);");
+  const phaseIndex = sendNowSource.indexOf('{ kind: "sending_prompt" }');
+  const sessionIndex = sendNowSource.indexOf("const sid = await ensureNewSession();");
+  const promoteIndex = sendNowSource.indexOf("promoteNewSession(1, promptText);");
+  const updateIndex = sendNowSource.indexOf("await scheduledApi.update(task.id, { targetSessionId: sid });");
+  const waitingIndex = sendNowSource.indexOf('{ kind: "waiting_model" }');
+  const runIndex = sendNowSource.indexOf("const { run } = await scheduledApi.run(task.id);");
+  assert.ok(inFlightIndex >= 0 && inFlightIndex < sessionIndex,
+    "the card retires at the click: the task is in flight before the conversation is opened");
+  assert.ok(rowIndex >= 0 && rowIndex < sessionIndex && phaseIndex < sessionIndex,
+    "the prompt lands as the conversation's own row with Sending prompt... before any session work");
+  assert.ok(sessionIndex < promoteIndex && promoteIndex < updateIndex && updateIndex < waitingIndex && waitingIndex < runIndex,
+    "open, promote, retarget, then Waiting for model... at the run boundary - the ordinary send's order");
+  assert.match(sendNowSource, /catch \(error\) \{[\s\S]*?settleInFlight\(\);\s*takeBackRow\(\);/,
+    "a failed send takes the row back and the card returns with the task");
+  // The merge rule: the page's row and the run's entry are the same words.
+  assert.match(source, /const deliveredText = userPromptTextOf\(delivered\)\.trim\(\);/,
+    "a delivered user entry matches the optimistic Send-now row by its words");
+  assert.match(source, /pendingIsThisDelivery && lastRendered\?\.role === "user"/,
+    "the match consumes the adjacent row: the prompt prints once and the tail slot takes the entry id");
+});
+
+test("a folder-targeted schedule marks its page as the waiting card's home", () => {
+  // The card belongs to the page that scheduled it (the per-cwd browser record in
+  // lib/send-later.ts); a fresh New session of the folder clears the record and opens clean,
+  // and the sidebar's synthetic row marks a page before opening it.
+  const sendLaterSource = source.slice(
+    source.indexOf("  const handleSendLater = useCallback"),
+    source.indexOf("  const handleSendNowTask = useCallback"),
+  );
+  assert.match(sendLaterSource, /if \(!targetSessionId\) markSendLaterDockPage\(cwdForTask, createdTask\.task\.id\);/,
+    "the schedule publishes the task, then claims this page as the card's home");
+});
+
+test("the stream follow never scrolls the pinned prompt row", () => {
+  // The phone's report: "after displaying Waiting for model…, about 1 second later, the prompt
+  // box moves up slightly". The band grows (the phase line), the spacer opens below, and the
+  // stream follow - reading a stale at-tail state - scrolls the new bottom into view, sliding
+  // every row up under the pinned prompt. While the prompt anchor is active the follow is off:
+  // the pinned row owns the scrollport; the band's growth belongs to the band.
+  assert.match(
+    source,
+    /if \(!pendingScrollToUserRef\.current && !promptAnchorActiveRef\.current && isNearBottomRef\.current && liveFollowFrameRef\.current === null\)/,
+    "the follow's schedule is gated on the anchor, beside the row-ownership gate",
+  );
+  assert.match(
+    source,
+    /if \(isNearBottomRef\.current && !promptAnchorActiveRef\.current\) scrollToBottom\(followCatchUpRef\.current \? "smooth" : "auto"\);/,
+    "the deferred follow re-checks the anchor at the frame, not only at the event",
+  );
+  // The ref tracks the state at every site, synchronously: a stream event between the click and
+  // the state commit must read the truth, not the pre-click value.
+  const armed = source.match(/setPromptAnchorActive\(true\);\s*\n\s*promptAnchorActiveRef\.current = true;/g) ?? [];
+  assert.equal(armed.length, 2, "both send paths arm the ref with the state");
+  const released = source.match(/setPromptAnchorActive\(false\);\s*\n\s*promptAnchorActiveRef\.current = false;/g) ?? [];
+  assert.equal(released.length, 2, "the user scroll and the run end both clear the ref with the state");
 });
