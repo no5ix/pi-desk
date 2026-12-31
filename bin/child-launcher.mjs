@@ -210,8 +210,11 @@ async function launchSessionExecutor(socket, message, connection) {
       gitSocketPath,
       // The scratch HOME the executor is about to receive, for the named stores
       // under it (the base profile's allowances are swallowed by the session
-      // layer's revocation of the shared scratch).
+      // layer's revocation of the shared scratch). The HOME itself is named so the
+      // layer can open only the create-only chain a NESTED store needs (Peekaboo's
+      // Library store), never the HOME root.
       homeExtensionStores: homeExtensionStorePaths(scratchHome),
+      homeExtensionStoreRoot: scratchHome,
     });
     writeFileSync(profilePath, profileText, { encoding: "utf8", mode: 0o400, flag: "wx" });
     checkProfileSyntax(profilePath);

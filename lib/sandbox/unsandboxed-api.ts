@@ -127,6 +127,8 @@ export type UnsandboxedApiRegistry = {
   getGateway(): ToolDefinition | undefined;
   /** Release all registrations when the owning AgentSession shuts down. */
   dispose(): void;
+  /** True once the owning session shut down and this registry is closed. */
+  isDisposed(): boolean;
 };
 
 export function createUnsandboxedApiRegistry(
@@ -300,6 +302,9 @@ export function createUnsandboxedApiRegistry(
     getGateway() {
       return gatewayDefinition;
     },
+    isDisposed() {
+      return disposed;
+    },
     dispose() {
       if (disposed) return;
       disposed = true;
@@ -336,6 +341,11 @@ export function withUnsandboxedApiRegistryBridge(
     hostShortcuts?: Map<string, Map<string, (ctx: ExtensionContext) => unknown>>;
   } = {},
 ): LoadExtensionsResult {
+  // The registry is disposed exactly when its owning session shut down. A resource-loader
+  // override that runs after that (the SDK refreshing a stale wrapper on reopen) is a
+  // formality: the session is closed, no owner may register, and throwing here turns a
+  // benign reload into a crash. The base result stands untouched.
+  if (state.isDisposed()) return base;
   const gatewayOnlyPaths = new Set((options.gatewayOnlyPaths ?? []).map((path) => canonicalExtensionPath(path)));
   const hostOwnedPaths = new Set([...(options.hostOwnedPaths ?? [])].map((path) => canonicalExtensionPath(path)));
   const retainedHostOwners = new Set([...hostOwnedPaths].map((path) => runtimePluginOwnerForPath(path)));

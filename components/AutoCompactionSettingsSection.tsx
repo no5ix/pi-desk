@@ -48,7 +48,10 @@ export function AutoCompactionSettingsSection({ cwd }: { cwd: string | null }) {
         setSettings(data);
         setDraft(draftOf(data));
         setPatternDrafts({});
-        setSelectedProject((current) => current || data.currentProject.id);
+        // The updater runs in the render pass, outside this promise's `.catch`: a response
+        // without the project (a stubbed, degraded, or half-served payload) must set nothing,
+        // not unmount the settings dialog with an in-render TypeError.
+        setSelectedProject((current) => current || data.currentProject?.id || "");
       })
       .catch(() => setError("Could not load automatic compaction settings."));
   }, [cwd]);

@@ -4,12 +4,31 @@ import {
   ModelRuntime,
   SettingsManager,
 } from "@earendil-works/pi-coding-agent";
-import { existsSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { rememberProviderModels } from "./deferred-provider-models";
 import { serializeByKey } from "./key-serializer";
 import { llamaCppExtension } from "./pi-sdk-internals";
+
+/**
+ * pi 1.11: under `noExtensions` the loader takes only explicit extension paths,
+ * and a `builtin:<name>` path resolves the InlineExtension factory registered by
+ * that name. The llama.cpp provider is pi-web's own built-in, so its path is
+ * passed here; the agent settings' `-builtin:llama.cpp` entry drops it — the one
+ * switch Settings honors. Read at services creation: every invalidation rebuilds
+ * these services, so the settings file is the live source.
+ */
+function llamaCppExtensionPaths(agentDir: string): string[] {
+  try {
+    const settings = JSON.parse(readFileSync(join(agentDir, "settings.json"), "utf8")) as { extensions?: unknown };
+    const list = Array.isArray(settings.extensions) ? settings.extensions : [];
+    if (list.includes("-builtin:llama.cpp")) return [];
+  } catch {
+    // No settings file: the built-in is enabled by default.
+  }
+  return ["builtin:llama.cpp"];
+}
 import { getProjectTrustStatus, projectTrustReloadOptions } from "./project-trust";
 import { realPathOrResolved } from "./paths";
 import { resolveSessionPluginExtensionPaths } from "./sandbox/plugin-worker-plan";
@@ -43,7 +62,7 @@ export async function createModelRuntimeWithExtensions(
     modelRuntime: runtime,
     resourceLoaderOptions: {
       noExtensions: true,
-      ...(pluginPlan.unsandboxedPaths.length ? { additionalExtensionPaths: pluginPlan.unsandboxedPaths } : {}),
+      additionalExtensionPaths: [...pluginPlan.unsandboxedPaths, ...llamaCppExtensionPaths(agentDir)],
       extensionFactories: [llamaCppExtension],
       // Only the ModelRuntime is needed here: skip scanning skills, prompts,
       // themes and context files.
@@ -218,7 +237,7 @@ function buildProjectModelRuntime(
         settingsManager,
         resourceLoaderOptions: {
           noExtensions: true,
-          ...(pluginPlan.unsandboxedPaths.length ? { additionalExtensionPaths: pluginPlan.unsandboxedPaths } : {}),
+          additionalExtensionPaths: [...pluginPlan.unsandboxedPaths, ...llamaCppExtensionPaths(agentDir)],
           extensionFactories: [llamaCppExtension],
           noSkills: true,
           noPromptTemplates: true,

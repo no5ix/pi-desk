@@ -355,6 +355,13 @@ async function handleServerRequest(
  * method) re-sent the same oversized body. That loop is how a big image paste became a 503
  * "outage" that repeated the upload. `req.resume()` drains the body being refused, so the close
  * is a FIN and the client's own agent retires the connection after reading the answer.
+ *
+ * The order is load-bearing: headers first, `res.end()` only on the drained request's `"end"`.
+ * Finishing the response while the body is still arriving triggers Node's own Connection: close
+ * teardown, which destroys the socket with unread bytes queued - a RST mid-upload, ~35% of
+ * refusals lost their answer on loopback, and the client's write met EPIPE. The client-side
+ * transport likewise gives a mid-write EPIPE/ECONNRESET one close cycle to deliver a buffered
+ * answer before classifying the refusal an outage.
  */
 function refuseOversizeRequest(req: IncomingMessage, res: ServerResponse, seq: number, message: string): void {
   const json = JSON.stringify({
@@ -370,14 +377,16 @@ function refuseOversizeRequest(req: IncomingMessage, res: ServerResponse, seq: n
     "Cache-Control": "no-store",
     "Connection": "close",
   });
-  res.end(json);
-  // Drain the refused body, and close only once it has fully arrived. Closing on `res.end` while
-  // the client is still mid-body makes the client's next write RST the socket, and that RST
-  // discards the 413 sitting in the client's receive buffer - measured under parallel test load,
-  // the client read `ECONNRESET` and classified the refusal an outage. Drained body, clean FIN.
+  // Finish the response only after the refused body has fully drained. Ending the response
+  // while the request is still arriving hands the socket to Node's own Connection: close
+  // teardown, which destroys it with unread bytes in the queue: a RST lands mid-upload, the
+  // client's write meets EPIPE, and the 413 sitting in the client's receive buffer is
+  // discarded - measured ~35% on loopback, where the refused 1 MB image paste then became a
+  // `runtime_unavailable` outage that replays the mutating call. Drained body, then flush:
+  // Node closes cleanly (FIN) once the flushed answer has been delivered.
   req.resume();
   req.on("end", () => {
-    try { res.destroy(); } catch { /* already gone */ }
+    try { res.end(json); } catch { /* already gone */ }
   });
   // A body that never finishes arriving must not hold the socket open forever.
   setTimeout(() => {
@@ -774,7 +783,22 @@ export class RuntimeTransport {
       timer.unref?.();
       const chunks: Buffer[] = [];
       let bytes = 0;
+      let settled = false;
+      let responseArrived = false;
+      const settleOk = (value: string) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(value);
+      };
+      const settleErr = (error: unknown) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        reject(error);
+      };
       req.on("response", (res) => {
+        responseArrived = true;
         res.on("data", (chunk: Buffer) => {
           bytes += chunk.length;
           if (bytes > RUNTIME_MAX_RESPONSE_BYTES) {
@@ -792,7 +816,6 @@ export class RuntimeTransport {
           chunks.push(chunk);
         });
         res.on("end", () => {
-          clearTimeout(timer);
           const text = Buffer.concat(chunks).toString("utf8");
           if (res.statusCode && res.statusCode >= 400) {
             let message = `the runtime answered ${res.statusCode}`;
@@ -808,14 +831,28 @@ export class RuntimeTransport {
             } catch {
               // The message stays the status line.
             }
-            reject(new RuntimeTransportError(message, code, data));
+            settleErr(new RuntimeTransportError(message, code, data));
             return;
           }
-          resolve(text);
+          settleOk(text);
         });
-        res.on("error", (error) => { clearTimeout(timer); reject(toTransportError(error)); });
+        res.on("error", (error) => { settleErr(toTransportError(error)); });
       });
-      req.on("error", (error) => { clearTimeout(timer); reject(toTransportError(error)); });
+      req.on("error", (error) => {
+        // A write that fails mid-upload is not by itself an outage: the runtime answers an
+        // oversize body with 413 payload_too_large and closes only once the refusal is flushed,
+        // so the answer can already be in this socket's receive buffer when the write meets
+        // EPIPE/ECONNRESET. Classifying the write error immediately discarded that answer -
+        // measured: a refused 1 MB image paste became `runtime_unavailable`, the signal to tear
+        // down the SHARED transport and replay the mutating call. Give the socket one close
+        // cycle to deliver the buffered answer; only then is it an outage.
+        const writeCode = (error as { code?: string })?.code;
+        if (!responseArrived && (writeCode === "EPIPE" || writeCode === "ECONNRESET")) {
+          req.once("close", () => settleErr(toTransportError(error)));
+          return;
+        }
+        settleErr(toTransportError(error));
+      });
     });
   }
 }

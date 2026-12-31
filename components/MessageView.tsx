@@ -707,6 +707,15 @@ export const MessageView = memo(function MessageView({ message, isStreaming, run
     && prev.compactError === next.compactError
     && prev.onOpenModelSettings === next.onOpenModelSettings
     && prev.turnDurationMs === next.turnDurationMs
+    // The thinking rule is carried by this prop: the newest thinking of the newest reply opens,
+    // and every older card closes itself the moment a newer thinking takes its place (the card's
+    // own effect on expandByDefault / latestReply). Left out of this comparator, the two rows the
+    // prop just changed never re-render, so the older card stayed open and the newer one never
+    // opened when the newest reply moved - the wall of open reasoning the rule exists to prevent.
+    && prev.expandLatestThinking === next.expandLatestThinking
+    // The row's transcript key is rendered output (data-message-key, components/MessageView.tsx):
+    // a row that replaced the last row owes the new key, not the previous row's.
+    && prev.dataKey === next.dataKey
     && prev.onContentToggle === next.onContentToggle;
 });
 

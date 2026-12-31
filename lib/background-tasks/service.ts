@@ -19,6 +19,7 @@
  */
 
 import { getRpcSession } from "../rpc-manager";
+import { withTrustedSessionSpawnScope } from "../sandbox/session-spawn-context.ts";
 import {
   compareBackgroundTaskViews,
   mergeBackgroundTaskViews,
@@ -272,7 +273,14 @@ export async function runBackgroundTasksAction(
       }
       const client = await resolveOwner(sessionId);
       if (!client) return { ok: false, code: "UNAVAILABLE", message: "This conversation has no background-task registry." };
-      const result = payload.kind === "stop" ? await client.stop(taskId) : await client.rerun(taskId);
+      const result = payload.kind === "stop"
+        ? await client.stop(taskId)
+        : // A rerun pressed on the panel is a host-initiated spawn. Bind it to the
+          // conversation so the trusted launcher places the child under that session's
+          // own policy (strict: its Seatbelt executor; non-strict: a plain host child).
+          // With no scope, lib/sandbox/launch.mjs refuses every rerun on a host where
+          // the per-session sandbox is live — the card's one button that starts work.
+          await withTrustedSessionSpawnScope(sessionId, () => client.rerun(taskId), "sandboxed");
       return { ok: true, result };
     }
     let taskIds = Array.isArray(payload.taskIds) ? payload.taskIds.filter((id) => typeof id === "string" && id.length > 0) : [];

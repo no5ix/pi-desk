@@ -5,7 +5,15 @@ type TrustedSessionSpawnScope = {
   readonly executionMode: "sandboxed" | "unsandboxed";
 };
 
-const sessionSpawnScope = new AsyncLocalStorage<TrustedSessionSpawnScope>();
+// The store lives on `globalThis`: the trusted tool boundaries (the web/runtime
+// graph) and the spawn guard (the launcher's graph) must read ONE instance. Next
+// hot-reloads and jiti-based test harnesses load this module more than once, and
+// a per-copy AsyncLocalStorage writes the scope into a copy the guard never
+// reads — every host-routed task spawn then reads "no trusted invoking session
+// identity". Same reason the session registry and the supervisor store are global.
+const SPAWN_SCOPE_KEY = "__piDeskSessionSpawnScope";
+const scopeHost = globalThis as unknown as Record<string, AsyncLocalStorage<TrustedSessionSpawnScope> | undefined>;
+const sessionSpawnScope = scopeHost[SPAWN_SCOPE_KEY] ??= new AsyncLocalStorage<TrustedSessionSpawnScope>();
 
 /**
  * Bind host-owned asynchronous work to the Pi session that invoked it.

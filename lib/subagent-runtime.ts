@@ -1063,7 +1063,10 @@ export function createSubagentController(
             withUnsandboxedApiRegistryBridge(
               childExtensionLoaderOptions.extensionsOverride?.(base) ?? base,
               unsandboxedApiState,
-              { gatewayOnlyPaths: pluginExtensionPlan.unsandboxedPaths },
+              // The gateway-only copy exists so the sandboxed plugin worker owns direct
+              // tool calls. With no worker (mode off, launcher inactive) the host copy is
+              // the only copy: its tools must stay registered, as the pi CLI runs them.
+              { gatewayOnlyPaths: pluginWorkerProxy ? pluginExtensionPlan.unsandboxedPaths : [] },
             ),
           ...subagentPromptLoaderOptions({
             appendSystemPrompt,
@@ -1104,7 +1107,7 @@ export function createSubagentController(
       );
       if (codemodeEnabled && !activeTools.includes("codemode")) activeTools.push("codemode");
       if (
-        (pluginExtensionPlan.unsandboxedPaths.length > 0 || hostBuiltinApis.length > 0)
+        ((pluginWorkerProxy && pluginExtensionPlan.unsandboxedPaths.length > 0) || hostBuiltinApis.length > 0)
         && !activeTools.includes("run_unsandboxed")
       ) activeTools.push("run_unsandboxed");
       mcpScope.tools = activeTools;

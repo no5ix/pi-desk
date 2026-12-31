@@ -334,6 +334,9 @@ function resolvedSdkPackageDir(cwd: string): string {
 }
 
 // The CLI's /llama command needs its TUI. Load just its provider for the web.
+// pi 1.11: under `noExtensions` a built-in factory loads only through a
+// `builtin:<name>` extension path — `lib/model-runtime.ts` passes that path and
+// honours the settings' `-builtin:llama.cpp` disable, exactly like the CLI does.
 export const llamaCppExtension: InlineExtension = {
   name: "llama.cpp",
   builtin: true,

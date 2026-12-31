@@ -38,7 +38,7 @@ import {
   type SupervisorHost,
 } from "./agent-supervisor";
 import { getSupervisorTestSettingsSync, getSupervisorTimeoutsForTestSync } from "./supervisor-settings";
-import { evaluatorTitleTestSuffix, standInEvaluation, standInTranscriptRows, testModeLabel } from "./supervisor-test-mode";
+import { evaluatorTitleTestSuffix, standInEvaluation, standInTranscriptRows, testJudgeBriefLines, testModeLabel } from "./supervisor-test-mode";
 import { runSupervisorEvaluationTurn } from "./supervisor-evaluator-run.ts";
 import type { SupervisorEvaluatorSettle } from "./supervisor-evaluator-run.ts";
 import { conversationSupervisorEnabled } from "./session-ui-state-shared";
@@ -198,6 +198,7 @@ import { attachBackgroundTasksBridge, getBackgroundTasksBridge, readBackgroundTa
 import { runWokeByBackgroundTask } from "./background-tasks/completion-gate";
 import { readPermissionSettings, SANDBOX_MODE_STRICT, canonicalPath } from "./sandbox/core.mjs";
 import { getSessionExecutorRegistry, sessionSandboxActive } from "./sandbox/session-executor-registry.mjs";
+import { withTrustedSessionSpawnScope } from "./sandbox/session-spawn-context.ts";
 import { createUnsandboxedBuiltinApiDefinitions, createRelayBashOperations, createSessionSandboxToolDefinitions } from "./sandbox/session-tools";
 
 const AUTO_COMPACTION_RETRY_DELAY_MS = 30_000;
@@ -2784,7 +2785,7 @@ export class AgentSessionWrapper {
       // starts the rebuild, ends with "I'll continue when the notification arrives", and used to
       // owe no check at all, so the supervisor never came out. The announcements stay skipped
       // (the card is this turn's announcer); the supervision fact is not.
-      this.notifyWokenRunSettled(runStartedAt, finishedAt, false);
+      this.notifyWokenRunSettled(runStartedAt, finishedAt, this.runBackgroundWorkStarted);
       this.noteConversationQuiet();
       return;
     }
@@ -3179,7 +3180,11 @@ export class AgentSessionWrapper {
     let disposition: "handled" | "queued" | "started" | undefined;
     let failure: unknown;
     try {
-      await this.inner.prompt(entry.message, {
+      // The run's tool calls execute inside this scope: an in-process plugin tool
+      // (a bg_run without a plugin worker) spawns as this session's child, which is
+      // what lib/sandbox/launch.mjs requires of a trusted tool boundary. The gateway
+      // re-scopes each run_unsandboxed call to the mode that call selected.
+      await withTrustedSessionSpawnScope(this.sessionId, () => this.inner.prompt(entry.message, {
         ...(entry.images?.length ? { images: entry.images } : {}),
         // A parked submission must retain the same literal-text treatment as
         // initial admission; otherwise compaction could re-enable /commands.
@@ -3190,7 +3195,7 @@ export class AgentSessionWrapper {
           disposition = result;
           release();
         },
-      });
+      }));
       const continuation = this.waitForCompactionContinuation();
       if (continuation) await continuation;
     } catch (error) {
@@ -3236,7 +3241,22 @@ export class AgentSessionWrapper {
    */
   async prepareMcpForRun(signal: AbortSignal): Promise<boolean> {
     const mcpHost = this.mcpHost;
-    if (!mcpHost || this.inner.isStreaming) return !signal.aborted;
+    if (!mcpHost || this.inner.isStreaming) {
+      // #883: a subagent run prompts the SDK session directly, past `send()`, so this is where a
+      // run waits for the extensions' session_start hook. A tool an extension registers there is
+      // registered and activated by that hook, and the run declares its tools when it starts -
+      // prompting first leaves the tool out of the child's selection. Only the MCP wait below
+      // awaits the binding, so a child with no MCP servers (no host) awaits it here.
+      if (!mcpHost && !this.inner.isStreaming) {
+        try {
+          await this.waitForExtensionsBound();
+        } catch (error: unknown) {
+          // As with the MCP wait: the run continues, the extension error is reported.
+          console.error("[pi-web] extensions could not be prepared for the run:", error instanceof Error ? error.message : error);
+        }
+      }
+      return !signal.aborted;
+    }
     const controller = new AbortController();
     const stop = () => controller.abort();
     if (signal.aborted) stop();
@@ -4125,7 +4145,10 @@ export class AgentSessionWrapper {
           }
           let prompt: Promise<void>;
           try {
-            prompt = this.inner.prompt(command.message as string, {
+            // Every tool call of this run is attributed to this session (see the
+            // queued-prompt site): bg_run's spawn, and any other launch.mjs consumer,
+            // resolves the session's own execution policy from this boundary.
+            prompt = withTrustedSessionSpawnScope(this.sessionId, () => this.inner.prompt(command.message as string, {
               ...(promptImages?.length ? { images: promptImages } : {}),
               ...(streamingBehavior ? { streamingBehavior } : {}),
               // Files are serialized as text, but the whole submission is model
@@ -4139,7 +4162,7 @@ export class AgentSessionWrapper {
               // Every disposition (handled, queued, started) is an acceptance; a
               // rejected prompt never calls this and rejects `prompt` instead.
               preflightResult: () => acceptPreflight(),
-            });
+            }));
           } catch (error) {
             finishPrompt();
             throw error;
@@ -7396,6 +7419,7 @@ async function runSupervisorEvaluator(
       'CONTINUE: {"decision":"CONTINUE"}. Do not include prompt, instruction, advice, note, reason, or explanation fields.',
       'BLOCKED: {"decision":"BLOCKED","prompt":"One complete paragraph with the worker\'s concrete next instruction.","intervention":"none"}. For a stalled run that must be ended, use "intervention":"stop_run".',
       "The only worker-facing content is the BLOCKED prompt, delivered verbatim. Never include the human-readable explanation in that prompt or in the JSON.",
+      ...testJudgeBriefLines(test.mode, test.testTimeoutMs),
     ].join("\n\n");
 
     if (testLabel) {
@@ -8012,7 +8036,10 @@ export async function startRpcSession(
     
     // Built-in host APIs are attached to this session registry once the
     // session executor and policy are known.
-    const gatewayOnlyPluginPaths = pluginExtensionPlan.unsandboxedPaths;
+    // Gateway-only plugin copies only when the sandboxed plugin worker exists to own
+    // the direct calls; a launcher-less session (mode off) runs its plugin copies as
+    // ordinary host extensions, like the pi CLI does.
+    const gatewayOnlyPluginPaths = pluginWorkerProxy ? pluginExtensionPlan.unsandboxedPaths : [];
 
     const services = await (async () => {
       try {
