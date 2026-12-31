@@ -325,14 +325,16 @@ test("profiles route toggles a built-in through pi-desk-conf.json without writin
   assert.equal(body.profile.filePath, undefined);
   assert.deepEqual(
     JSON.parse(await readFile(testConfigPath, "utf8")).subagents.disabledBuiltIns,
-    ["explore"],
+    ["background-task", "explore"],
+    "the stored list starts from the default-disabled built-ins",
   );
   assert.equal(existsSync(join(testAgentDir, "agents", "explore.md")), false);
 
   response = await GET(new Request(`http://localhost/api/subagents/profiles?cwd=${encodeURIComponent(cwd)}`));
   const builtIns = (await response.json()).profiles.filter((item) => item.scope === "builtin");
   assert.equal(builtIns.find((item) => item.name === "explore").enabled, false);
-  assert.equal(builtIns.filter((item) => item.enabled).length, builtIns.length - 1);
+  assert.equal(builtIns.find((item) => item.name === "background-task").enabled, false, "background-task is off by default");
+  assert.equal(builtIns.filter((item) => item.enabled).length, builtIns.length - 2);
 
   response = await PATCH(jsonRequest("PATCH", { cwd, scope: "builtin", name: "explore", enabled: true }));
   assert.equal(response.status, 200);
@@ -340,7 +342,8 @@ test("profiles route toggles a built-in through pi-desk-conf.json without writin
   assert.equal(body.profile.enabled, true);
   assert.deepEqual(
     JSON.parse(await readFile(testConfigPath, "utf8")).subagents.disabledBuiltIns,
-    [],
+    ["background-task"],
+    "enabling explore keeps the default-disabled built-in off",
   );
 
   response = await PATCH(jsonRequest("PATCH", { cwd, scope: "builtin", name: "not-a-built-in", enabled: false }));

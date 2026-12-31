@@ -7,6 +7,12 @@ export interface SubagentSettings {
 }
 export const DEFAULT_SUBAGENT_MAX_CONCURRENT = 10;
 export const MAX_SUBAGENT_MAX_CONCURRENT = 32;
+/**
+ * A built-in's off state is a name in this list, so a fresh install starts with these
+ * built-ins switched off. The seed applies only while the stored `disabledBuiltIns` key
+ * is absent; once the user toggles any built-in, the written list is the whole truth.
+ */
+export const DEFAULT_DISABLED_BUILT_IN_SUBAGENTS: readonly string[] = ["background-task"];
 
 function readMaxConcurrent(value: unknown): number {
   return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= MAX_SUBAGENT_MAX_CONCURRENT ? value : DEFAULT_SUBAGENT_MAX_CONCURRENT;
@@ -29,7 +35,8 @@ function stored(path = getPiDeskConfigPath()): Record<string, unknown> {
 }
 function value(path = getPiDeskConfigPath()): SubagentSettings {
   const current = stored(path);
-  return { builtInEnabled: current.builtInEnabled === true, disabledBuiltIns: readDisabledBuiltIns(current.disabledBuiltIns), maxConcurrent: readMaxConcurrent(current.maxConcurrent) };
+  const disabledBuiltIns = Array.isArray(current.disabledBuiltIns) ? readDisabledBuiltIns(current.disabledBuiltIns) : [...DEFAULT_DISABLED_BUILT_IN_SUBAGENTS];
+  return { builtInEnabled: current.builtInEnabled === true, disabledBuiltIns, maxConcurrent: readMaxConcurrent(current.maxConcurrent) };
 }
 export function readSubagentSettings(settingsPath = getPiDeskConfigPath()): SubagentSettings { return value(settingsPath); }
 export function disabledBuiltInSubagents(settingsPath = getPiDeskConfigPath()): ReadonlySet<string> {
@@ -46,7 +53,7 @@ export function writeDisabledBuiltInSubagent(name: string, disabled: boolean, se
   const trimmed = name.trim();
   if (!trimmed) throw new Error("Sub-agent name is required");
   updatePiDeskConfigSync((config) => {
-    const current = readDisabledBuiltIns(config.subagents?.disabledBuiltIns);
+    const current = Array.isArray(config.subagents?.disabledBuiltIns) ? readDisabledBuiltIns(config.subagents.disabledBuiltIns) : [...DEFAULT_DISABLED_BUILT_IN_SUBAGENTS];
     const key = trimmed.toLowerCase();
     const exists = current.some((entry) => entry.toLowerCase() === key);
     const next = disabled ? (exists ? current : [...current, trimmed]) : current.filter((entry) => entry.toLowerCase() !== key);
