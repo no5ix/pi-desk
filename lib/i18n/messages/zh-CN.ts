@@ -979,6 +979,7 @@ export const zhCNLocale: LocalePlugin = {
     "chat.sendLater": "稍后发送",
     "chat.sendLaterAt": "发送时间",
     "chat.sendLaterIn15m": "15 分钟后",
+    "chat.sendLaterIn30m": "30 分钟后",
     "chat.sendLaterIn1h": "1 小时后",
     "chat.sendLaterIn3h": "3 小时后",
     "chat.sendLaterTonight": "今晚",

@@ -18,10 +18,10 @@ import type { Base64ImageAttachment } from "./image-attachments";
 export const SEND_LATER_MIN_FUTURE_MS = 15_000;
 
 /** The `+` › Send Later page's quick moments. "custom" is the reader's own picker. */
-export type SendLaterPresetId = "in15m" | "in1h" | "in3h" | "tonight" | "tomorrow" | "custom";
+export type SendLaterPresetId = "in15m" | "in30m" | "in1h" | "in3h" | "tonight" | "tomorrow" | "custom";
 
 export const SEND_LATER_PRESETS: readonly SendLaterPresetId[] = [
-  "in15m", "in1h", "in3h", "tonight", "tomorrow",
+  "in15m", "in30m", "in1h", "in3h", "tonight", "tomorrow",
 ];
 
 /** The moment one preset stands for, in the viewer's own clock. */
@@ -29,6 +29,7 @@ export function sendLaterPresetTime(id: SendLaterPresetId, now: Date = new Date(
   const MINUTE = 60_000;
   switch (id) {
     case "in15m": return now.getTime() + 15 * MINUTE;
+    case "in30m": return now.getTime() + 30 * MINUTE;
     case "in1h": return now.getTime() + 60 * MINUTE;
     case "in3h": return now.getTime() + 180 * MINUTE;
     case "tonight": {

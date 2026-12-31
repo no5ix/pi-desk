@@ -42,6 +42,7 @@ import { ClockIcon } from "./ClockIcon";
 
 const PRESET_KEYS: Record<SendLaterPresetId, string> = {
   in15m: "chat.sendLaterIn15m",
+  in30m: "chat.sendLaterIn30m",
   in1h: "chat.sendLaterIn1h",
   in3h: "chat.sendLaterIn3h",
   tonight: "chat.sendLaterTonight",

@@ -979,6 +979,7 @@ export const enLocale: LocalePlugin = {
     "chat.sendLater": "Send Later",
     "chat.sendLaterAt": "Send at",
     "chat.sendLaterIn15m": "In 15 minutes",
+    "chat.sendLaterIn30m": "In 30 minutes",
     "chat.sendLaterIn1h": "In 1 hour",
     "chat.sendLaterIn3h": "In 3 hours",
     "chat.sendLaterTonight": "Tonight",
