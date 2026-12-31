@@ -536,10 +536,11 @@ test("a submission remains durable through both animations and the send acknowle
   const acknowledgement = submit.indexOf("const accepted = await (submissionResult", callback);
   const acceptedBranch = submit.indexOf("if (clearBeforeSubmit && pendingSubmissionDraftRef.current)", acknowledgement);
   const retire = submit.indexOf("pendingSubmissionDraftRef.current = null;", acceptedBranch);
-  const clearSent = submit.indexOf("clearSentDraft(draftKey)", retire);
+  const ackKeyLine = submit.indexOf("const ackKey = draftKeyRef.current ?? draftKey;", retire);
+  const clearSent = submit.indexOf("clearSentDraft(ackKey);", ackKeyLine);
   assert.ok(snapshot >= 0 && foldAndEntrance > snapshot && callback > foldAndEntrance
     && acknowledgement > callback && acceptedBranch > acknowledgement && retire > acceptedBranch && clearSent > retire,
-    "the draft remains durable until the fold-triggered entrance and successful send acknowledgement have both completed");
+    "the draft remains durable until the fold and the successful send acknowledgement have both completed, and it is retired under the key it lives under NOW — a new-session promotion rekeys the snapshot mid-send, and clearing the click-time key would leave the sent attachments restorable on the new conversation");
   assert.match(chatInput, /const activePendingDraft = pendingSubmissionDraftRef\.current;[\s\S]*?const draft = activePendingDraft && \(pendingSubmissionInFlightRef\.current \|\| value === activePendingDraft\.value\)\s*\? activePendingDraft\s*:\s*\{/,
     "the normal draft persistence effect keeps the in-flight snapshot while the visible composer is empty, then falls back to the editable draft");
   const refusalStart = submit.indexOf("if (accepted === false) {");
@@ -555,7 +556,7 @@ test("a submission remains durable through both animations and the send acknowle
     && refusal.includes("setDraft(retryDraftKey, retryDraft);") && refusal.includes("const retryDraftKey = draftKeyRef.current;")
     && refusal.includes("flushDraftImmediately(retryDraftKey);"),
     "a refused send restores the exact text and attachments to the composer and synchronously persists an ordinary retryable draft");
-  assert.doesNotMatch(refusal, /clearSentDraft\(draftKey\)|clearDeviceCopy\(draftKey\)/,
+  assert.doesNotMatch(refusal, /clearSentDraft\((draftKey|ackKey)\)|clearDeviceCopy\((draftKey|ackKey)\)/,
     "a refused send never retires the retryable draft or its device copy");
 });
 
@@ -677,8 +678,13 @@ test("the row lands at the fold's end, the prompt dispatch waits for the entranc
   const waitPhase = body.indexOf('setAgentPhase(isSlashCommandPrompt ? { kind: "running_command" } : { kind: "waiting_model" });', beginRun);
   assert.ok(insert >= 0 && insertRow > insert && beginRun > insert,
     "the prompt row is inserted on its own — the row is what leaves the welcome page, before the session is created");
-  assert.ok(body.slice(insert, beginRun).indexOf("setAgentPhase") < 0 && body.slice(insert, beginRun).indexOf("beginRunTiming") < 0,
-    "inserting the row shows no run phase and starts no run timing: the run begins at the dispatch, not at the row");
+  const sending = body.indexOf('{ kind: "sending_prompt" }', insert);
+  assert.ok(sending > insert && sending < beginRun,
+    "the row's own notice is 'Sending prompt...' — the reader is never left on a silent transcript while the session is reserved");
+  assert.ok(body.slice(insert, beginRun).indexOf("beginRunTiming") < 0 && body.slice(insert, beginRun).indexOf("waiting_model") < 0,
+    "run timing and 'Waiting for model' belong to the dispatch, not to the row");
+  assert.match(body.slice(beginRun, beginRun + 600), /setAgentPhase\(isSlashCommandPrompt \? \{ kind: "running_command" \} : \{ kind: "waiting_model" \}\);/,
+    "beginDispatchRun replaces the sending notice with the run phase at the RPC boundary");
   const arm = body.indexOf("armPromptEntrance(userMessageKey(userMsg))", insert);
   const newInsert = body.indexOf("insertOptimisticPromptRow();");
   const newRequest = body.indexOf('await sendAgentCommand(sid, {\n          type: "prompt"');

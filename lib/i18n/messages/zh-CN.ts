@@ -840,6 +840,7 @@ export const zhCNLocale: LocalePlugin = {
     "chat.runningNamedTool": "正在运行 {name}...",
     "chat.runningTools": "正在运行 {names}...",
     "chat.runningToolsMore": "正在运行 {names}（另有 {count} 个）...",
+    "chat.sendingPrompt": "正在发送提示词...",
     "chat.waitingModel": "正在等待模型...",
     "chat.runningCommand": "正在运行命令...",
     "chat.stalledModel": "正在等待模型 — 已 {duration} 没有进展",

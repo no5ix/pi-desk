@@ -64,6 +64,7 @@ export function phaseLabel(
     if (names.length <= 3) return t("chat.runningTools", { names: names.join(", ") });
     return t("chat.runningToolsMore", { names: names.slice(0, 2).join(", "), count: names.length - 2 });
   }
+  if (phase?.kind === "sending_prompt") return t("chat.sendingPrompt");
   if (phase?.kind === "waiting_model") return t("chat.waitingModel");
   if (phase?.kind === "running_command") return t("chat.runningCommand");
   return null;

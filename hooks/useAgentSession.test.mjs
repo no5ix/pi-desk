@@ -949,8 +949,13 @@ test("keeps live following cancellable when the user scrolls away from the tail"
   assert.match(scrollToBottomSource, /container\.scrollTo\(\{ top: Math\.max\(0, container\.scrollHeight \+ pendingBandDelta\), behavior \}\);\s*previousScrollTopRef\.current = container\.scrollTop;/);
   assert.doesNotMatch(scrollToBottomSource, /scrollIntoView/);
   assert.match(streamUpdateSource, /liveFollowFrameRef\.current === null/);
-  assert.match(streamUpdateSource, /requestAnimationFrame\(\(\) => \{[\s\S]*?liveFollowFrameRef\.current = null;[\s\S]*?if \(isNearBottomRef\.current\) scrollToBottom\("auto"\)/);
-  assert.match(scrollHandlerSource, /!wasAttached && isAttached && isAgentRunning[\s\S]*?scrollToBottom\("auto"\)/);
+  assert.match(streamUpdateSource, /requestAnimationFrame\(\(\) => \{[\s\S]*?liveFollowFrameRef\.current = null;[\s\S]*?if \(isNearBottomRef\.current\) scrollToBottom\(followCatchUpRef\.current \? "smooth" : "auto"\)/);
+  // The reader returning to the tail mid-run glides the last stretch ("smooth") and
+  // marks the catch-up, so the stream-follow writes glide too; the snap to the exact
+  // bottom read as a jump. Reaching the tail strictly ends the glide.
+  assert.match(scrollHandlerSource, /!wasAttached && isAttached && isAgentRunning[\s\S]*?followCatchUpRef\.current = true;\s*scrollToBottom\("smooth"\)/);
+  assert.match(scrollHandlerSource, /isScrollAtTail\(scrollTop, clientHeight, scrollHeight\)\) followCatchUpRef\.current = false/);
+  assert.match(source, /const followCatchUpRef = useRef\(false\)/);
   assert.match(scrollHandlerSource, /cancelAnimationFrame\(liveFollowFrameRef\.current\)/);
   assert.match(source, /previousScrollTopRef\.current = container\.scrollTop;\s*container\.addEventListener\("scroll", handleScrollPositionChange/);
   assert.doesNotMatch(source, /SCROLL_BOTTOM_THRESHOLD|completionScrollAllowedRef|ignoreProgrammaticScrollUntilRef/);

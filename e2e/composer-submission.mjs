@@ -25,6 +25,10 @@ const BASE_URL = process.env.E2E_BASE_URL ?? "http://127.0.0.1:30141";
 const SCENARIO = process.env.SCENARIO ?? "new";
 const NEW_SESSION_DELAY_MS = Number(process.env.NEW_SESSION_DELAY_MS ?? "0");
 const MODEL_THINK_MS = Number(process.env.MODEL_THINK_MS ?? "250");
+// Pad the echo reply so a follow run has a scrollable transcript.
+const MODEL_REPLY_WORDS = Number(process.env.MODEL_REPLY_WORDS ?? "0");
+// Spread the reply words over this many ms so a follow run has a long live-stream tail.
+const MODEL_STREAM_MS = Number(process.env.MODEL_STREAM_MS ?? "0");
 const PROMPT_MARK = process.env.PROMPT_MARK ?? "E2E-SUBMIT-42";
 const AGENT_DIR = process.env.PI_CODING_AGENT_DIR;
 const FRAMES_DIR = process.env.FRAMES_DIR ?? join("test-results", "e2e-submission-frames");
@@ -53,11 +57,32 @@ const server = createServer((req, res) => {
       res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
       const send = (d) => res.write(`data: ${JSON.stringify(d)}\n\n`);
       send({ id: "1", object: "chat.completion.chunk", choices: [{ index: 0, delta: { role: "assistant" } }] });
-      const words = `model reply for ${String(prompt).slice(0, 40)}`.split(" ");
-      setTimeout(() => {
-        words.forEach((word, i) => send({ id: "1", object: "chat.completion.chunk", choices: [{ index: 0, delta: { content: `${i ? " " : ""}${word}` } }] }));
+      const pad = MODEL_REPLY_WORDS > 0 ? ` ${Array(MODEL_REPLY_WORDS).fill("streaming words").join(" ")}` : "";
+      const words = `model reply for ${String(prompt).slice(0, 40)}${pad}`.split(" ");
+      const finish = () => {
         send({ id: "1", object: "chat.completion.chunk", choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } });
         res.end();
+      };
+      if (MODEL_STREAM_MS > 0) {
+        const tickMs = Math.max(16, Math.round(MODEL_STREAM_MS / 80));
+        const chunk = Math.max(1, Math.ceil(words.length / 80));
+        let wi = 0;
+        setTimeout(() => {
+          const timer = setInterval(() => {
+            for (let k = 0; k < chunk && wi < words.length; k += 1, wi += 1) {
+              send({ id: "1", object: "chat.completion.chunk", choices: [{ index: 0, delta: { content: `${wi ? " " : ""}${words[wi]}` } }] });
+            }
+            if (wi >= words.length) {
+              clearInterval(timer);
+              finish();
+            }
+          }, tickMs);
+        }, MODEL_THINK_MS);
+        return;
+      }
+      setTimeout(() => {
+        words.forEach((word, i) => send({ id: "1", object: "chat.completion.chunk", choices: [{ index: 0, delta: { content: `${i ? " " : ""}${word}` } }] }));
+        finish();
       }, MODEL_THINK_MS);
       return;
     }
@@ -161,6 +186,20 @@ async function composerOpen() {
 // starts ready; no picker interaction is part of the measured transition.
 await composerOpen();
 await page.fill(".chat-input-textarea", PROMPT);
+if (SCENARIO === "attach") {
+  // A 1x1 PNG the reader attaches, then sends: the pictures travel as the prompt's
+  // row. The strip above the composer must be gone by the time the row lands and
+  // must never come back from the draft stores (the promotion used to repaint it).
+  const png = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+    "base64",
+  );
+  const { tmpdir } = await import("node:os");
+  const attachPath = join(tmpdir(), `e2e-attach-${Date.now()}.png`);
+  writeFileSync(attachPath, png);
+  await page.setInputFiles(".composer-attachment-input", attachPath);
+  await page.locator(".composer-attachment-thumb").first().waitFor({ state: "visible", timeout: 5_000 });
+}
 await page.locator(".chat-composer-expand").click();
 await page.waitForTimeout(350);
 
@@ -208,12 +247,16 @@ await page.evaluate(({ mark }) => {
       taOp: ta ? Number(getComputedStyle(ta).opacity).toFixed(2) : null,
       taTr: ta ? (getComputedStyle(ta).transform ?? "none") : null,
       wel: welcome ? 1 : 0,
+      imgs: document.querySelectorAll(".composer-attachment-thumb").length,
+      phS: (scroll?.innerText ?? "").includes("Sending prompt...") ? 1 : 0,
+      phW: (scroll?.innerText ?? "").includes("Waiting for model...") ? 1 : 0,
       row: row ? 1 : 0,
       rowTr: row ? getComputedStyle(row).transform : null,
       rowOp: row ? Number(getComputedStyle(row).opacity).toFixed(2) : null,
       anims: document.getAnimations().map((a) => `${(a.animationName ?? a.constructor?.name ?? "?").slice(0, 18)}:${a.playState}`).slice(0, 6).join(","),
       scrollH: scroll ? Math.round(scroll.scrollHeight) : null,
       scrollTop: scroll ? Math.round(scroll.scrollTop) : null,
+      dist: scroll ? Math.round(scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight) : null,
     };
     window.__samples.push(rec);
     window.__raf = requestAnimationFrame(sample);
@@ -234,6 +277,30 @@ await page.locator(".composer-send-button").click();
 for (let shot = 0; shot < 24; shot += 1) {
   const t = Math.round(Date.now() - clickAt);
   await page.screenshot({ path: join(FRAMES_DIR, `shot-${String(shot).padStart(2, "0")}-t${String(t).padStart(5, "0")}.png`), type: "png", fullPage: false }).catch(() => {});
+}
+
+if (SCENARIO === "follow") {
+  // Mid-run bottom-follow: the reader scrolls up, then wheels down and stops a little
+  // short of the bottom. Crossing the reattach line must GLIDE the last stretch -
+  // the old one-frame snap to the exact bottom read as a jump.
+  // Let the stream build a tall transcript first, then scroll up mid-run.
+  await page.waitForTimeout(2600);
+  await page.mouse.move(600, 420);
+  await page.evaluate(() => {
+    const c = document.querySelector(".chat-scroll-container");
+    c.scrollTop = Math.max(0, c.scrollHeight - c.clientHeight - 420);
+  });
+  await page.waitForTimeout(900);
+  for (let i = 0; i < 120; i += 1) {
+    const d = await page.evaluate(() => {
+      const c = document.querySelector(".chat-scroll-container");
+      return c.scrollHeight - c.scrollTop - c.clientHeight;
+    });
+    if (d < 120) break;
+    await page.mouse.wheel(0, 120);
+    await page.waitForTimeout(30);
+  }
+  await page.waitForTimeout(1200);
 }
 
 // Watch for the model echo (the run completed) — then let the sampler run 1.2s more.
@@ -281,6 +348,18 @@ const rowAnimFrames = samples.filter((s) => s.row === 1 && s.rowTr && s.rowTr !=
 
 const finalAnimLog = await page.evaluate(() => window.__animLog ?? []);
 
+// The New Session page opened after the run must be empty: the sent prompt and its
+// pictures live in the conversation now, not in the parked new-session draft.
+let newPageCheck = null;
+if (SCENARIO === "attach" && assistantDone) {
+  await page.goto(`${BASE_URL}/`, { waitUntil: "domcontentloaded" });
+  await page.waitForTimeout(1500);
+  newPageCheck = await page.evaluate(() => ({
+    textLen: (document.querySelector(".chat-input-textarea")?.value ?? "MISSING").length,
+    thumbs: document.querySelectorAll(".composer-attachment-thumb").length,
+  }));
+}
+
 const summary = {
   scenario: SCENARIO,
   newSessionDelayMs: NEW_SESSION_DELAY_MS,
@@ -291,6 +370,10 @@ const summary = {
     t_text_cleared: first("taLen", 0),
     t_welcome_gone: first("wel", 0),
     t_row_present: first("row", 1),
+    t_imgs_gone: first("imgs", 0),
+    imgs_final: samples.length ? samples[samples.length - 1].imgs : null,
+    t_phase_sending: first("phS", 1),
+    t_phase_waiting: first("phW", 1),
     t_row_anim_start: rowAnimFrames.length ? rowAnimFrames[0].t : null,
     t_row_anim_end: rowAnimFrames.length ? rowAnimFrames[rowAnimFrames.length - 1].t : null,
     t_assistant: assistantDone ? Date.now() - clickAt : null,
@@ -298,6 +381,24 @@ const summary = {
   network: netEvents,
   animLog: (finalAnimLog ?? []).slice(0, 40),
   doublePromptFrames: doublePrompt,
+  followGlide: (() => {
+    // The crossing that matters: the reader's wheel-down reattach after they scrolled
+    // up mid-run (the send-time tail state is not a reattach).
+    const up = samples.findIndex((s) => (s.dist ?? 0) > 350);
+    const re = up >= 0
+      ? samples.findIndex((s, i) => i > up && (s.dist ?? 1e9) < 96 && (samples[i - 1].dist ?? 1e9) >= 96)
+      : -1;
+    if (re < 0) return null;
+    let maxJump = 0;
+    for (let i = Math.max(1, re - 2); i < Math.min(samples.length, re + 50); i += 1) {
+      const d = (samples[i].scrollTop ?? 0) - (samples[i - 1].scrollTop ?? 0);
+      if (d > maxJump) maxJump = d;
+    }
+    let frames = 0;
+    for (let i = re; i < samples.length && (samples[i].dist ?? 0) > 12; i += 1) frames += 1;
+    return { t: samples[re].t, dist: samples[re].dist, maxJumpPx: maxJump, glideFrames: frames };
+  })(),
+  newPageCheck,
   jumps,
   samplesCount: samples.length,
   samples,

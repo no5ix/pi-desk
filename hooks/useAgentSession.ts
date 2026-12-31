@@ -223,6 +223,7 @@ type NoticeAction =
   | { type: "remove"; id: string };
 
 export type AgentPhase =
+  | { kind: "sending_prompt" }
   | { kind: "waiting_model" }
   | { kind: "running_command" }
   | { kind: "running_tools"; tools: { id: string; name: string; progress?: string }[] }
@@ -922,6 +923,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const isNearBottomRef = useRef(true);
   const previousScrollTopRef = useRef(0);
   const liveFollowFrameRef = useRef<number | null>(null);
+  // The reader scrolled back to the tail and is gliding down to it. While the glide
+  // runs, stream-follow writes glide too, so the growing tail is chased smoothly
+  // instead of snapping the remaining distance at the first delta.
+  const followCatchUpRef = useRef(false);
   const executeBashRef = useRef<(command: string, excludeFromContext: boolean) => Promise<void> | undefined>(undefined);
   const handleNavigateRef = useRef<((entryId: string) => Promise<boolean>) | undefined>(undefined);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
@@ -3446,7 +3451,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           // streaming content; otherwise scrollIntoView may target stale layout.
           liveFollowFrameRef.current = requestAnimationFrame(() => {
             liveFollowFrameRef.current = null;
-            if (isNearBottomRef.current) scrollToBottom("auto");
+            if (isNearBottomRef.current) scrollToBottom(followCatchUpRef.current ? "smooth" : "auto");
           });
         }
         break;
@@ -3947,13 +3952,16 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       optimisticUserMessageKeyRef.current = userMessageKey(userMsg);
       promptRunIdRef.current = promptRunId;
       agentRunningRef.current = true;
+      // The row's own notice: the prompt is on its way ("Sending prompt...");
+      // `beginDispatchRun` replaces it with the run phase at the RPC boundary.
+      // The bubble's slot in `entryIds` opens now and is filled when the stream
+      // names the entry the delivered message became.
       pendingScrollToUserRef.current = true;
       startTransition(() => {
         setMessages((prev) => [...prev, userMsg]);
-        // The bubble's slot in `entryIds` opens now and is filled when the stream
-        // names the entry the delivered message became.
         queueLiveEntryId("");
         setAgentRunning(true);
+        setAgentPhase(isSlashCommandPrompt ? { kind: "running_command" } : { kind: "sending_prompt" });
         dispatch({ type: "start" });
         setPromptAnchorActive(true);
       });
@@ -5235,11 +5243,15 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           : CHAT_SCROLL_TAIL_TOLERANCE,
       );
       isNearBottomRef.current = isAttached;
+      if (isScrollAtTail(scrollTop, clientHeight, scrollHeight)) followCatchUpRef.current = false;
       previousScrollTopRef.current = scrollTop;
       const shouldShow = shouldShowScrollToLatest(scrollTop, clientHeight, scrollHeight);
       setShowScrollToBottom((previous) => (previous === shouldShow ? previous : shouldShow));
       if (!wasAttached && isAttached && isAgentRunning) {
-        scrollToBottom("auto");
+        // The reader returned to the tail mid-run: glide the last stretch (up to the
+        // reattach tolerance) instead of teleporting — the snap read as a jump.
+        followCatchUpRef.current = true;
+        scrollToBottom("smooth");
       } else if (!isAttached && liveFollowFrameRef.current !== null) {
         cancelAnimationFrame(liveFollowFrameRef.current);
         liveFollowFrameRef.current = null;

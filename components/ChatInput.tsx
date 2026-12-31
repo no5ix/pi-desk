@@ -1675,6 +1675,12 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
                 }
               : {}),
           };
+      // The attachment rule ("the user's box is the truth") is keyed by draft key;
+      // promotion moves the box, so the mark moves with it.
+      if (attachmentsTouchedRef.current.has(previousKey)) {
+        attachmentsTouchedRef.current.delete(previousKey);
+        attachmentsTouchedRef.current.add(nextKey);
+      }
       const moved = rekeyStoredDraft(previousKey, nextKey, currentDraft) ?? { value: "", images: [] };
       const unchanged = moved.value === currentDraft.value
         && (moved.files?.length ?? 0) === (currentDraft.files?.length ?? 0)
@@ -2059,6 +2065,14 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
             files: draft.files ?? [],
           };
         }
+        // A send in flight owns its attachments: the box emptied on purpose, and the
+        // pictures travel as the prompt's row, not as a draft. Repainting the stored
+        // snapshot here is the sent prompt's images hanging above an empty composer
+        // (measured on the new-session promotion, seconds after Send).
+        if (pendingSubmissionInFlightRef.current
+          && pendingSubmissionDraftRef.current?.pendingSubmissionFingerprint) {
+          return;
+        }
         if (!draft) return;
         // The user has edited this composer's attachments: their box is the truth now.
         if (attachmentsTouchedRef.current.has(startedIn)) return;
@@ -2105,6 +2119,10 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
                 }
               : {}),
           };
+      if (draftKey && attachmentsTouchedRef.current.has(previousDraftKey)) {
+        attachmentsTouchedRef.current.delete(previousDraftKey);
+        attachmentsTouchedRef.current.add(draftKey);
+      }
       if (pendingInFlight && draftKey) rekeyStoredDraft(previousDraftKey, draftKey, previousDraft);
       else setDraft(previousDraftKey, previousDraft);
     }
@@ -2402,8 +2420,20 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
       if (clearBeforeSubmit && pendingSubmissionDraftRef.current) {
         pendingSubmissionDraftRef.current = null;
         pendingSubmissionInFlightRef.current = false;
-        if (draftKey) clearSentDraft(draftKey);
-        if (draftKey) clearDeviceCopy(draftKey);
+        // The sent prompt is retired under BOTH keys. The key captured at click time
+        // is the New Session page's parked copy - clearing only it used to strand the
+        // promoted session's snapshot (the rekey moves it mid-send) as a restorable
+        // draft on the live conversation; clearing only the promoted key strands the
+        // parked copy, so the next New Session page offers back what was just sent.
+        const ackKey = draftKeyRef.current ?? draftKey;
+        if (draftKey) {
+          clearSentDraft(draftKey);
+          clearDeviceCopy(draftKey);
+        }
+        if (ackKey && ackKey !== draftKey) {
+          clearSentDraft(ackKey);
+          clearDeviceCopy(ackKey);
+        }
       }
       if (!clearBeforeSubmit && unchanged()) clearInput();
       return true;
