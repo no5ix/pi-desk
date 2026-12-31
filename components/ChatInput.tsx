@@ -1135,6 +1135,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
   const submissionFoldPromiseRef = useRef<Promise<void> | null>(null);
   const submissionFoldResolveRef = useRef<(() => void) | null>(null);
   const submissionFoldAnimationRef = useRef<Animation | null>(null);
+  const shapeFoldAnimationRef = useRef<Animation | null>(null);
   const submissionStartHeightRef = useRef<number | null>(null);
   const skipNextExpandedTextareaEffectRef = useRef(false);
   const waitForSubmissionFold = useCallback((): Promise<void> => {
@@ -1306,8 +1307,10 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
     if (!submissionFold) card.classList.add("is-measuring");
     card.style.height = "auto";
     const to = card.offsetHeight;
-    card.classList.remove("is-measuring");
     if (submissionFold) {
+      // The submission fold animates the card with a keyframe animation, not a
+      // transition, and its children keep their own: release the measuring class here.
+      card.classList.remove("is-measuring");
       // Submission folds on the Web Animations API: from the exact box captured at the
       // click (before React committed the cleared, unfolded card) to the measured one-line
       // height, in one continuous animation. The CSS height transition is not used for the
@@ -1370,25 +1373,25 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
     const from = capturedStart ?? (cardHeightRef.current || card.getBoundingClientRect().height);
     card.style.height = `${from}px`;
     void card.offsetHeight;
+    // The measurement above released the card at its `auto` height — the destination box —
+    // and the pin just written is the height the card stood at. Under the card's CSS
+    // `transition: height` that pin is itself a height change: it schedules a transition, the
+    // target write retargets it, and the engine fires `transitioncancel` for the replaced
+    // transition on the fold's start frame. The pasted-prompt report was exactly this: the
+    // fold's `transitionend`/`transitioncancel` handler took that cancel as the animation's
+    // end, cleared the hand-written height, and the card jumped to its final box in one frame
+    // (phase one: the prompt tall in the card, flush to its top border), while the padding,
+    // border and text-gutter transitions kept running and finished the move (phase two) — the
+    // two-phase height that reads as lag. A keyframe animation owns the height for the fold's
+    // duration, so there is no transition to cancel and nothing to settle early: the same
+    // mechanism the submission fold and the corner's collapse use ("the CSS height transition
+    // started from the last settled height: a tall expanded card hard-jumped ~400px").
+    card.classList.remove("is-measuring");
     if (prefersReducedMotion() || from === to) {
       card.style.height = "";
       cardHeightRef.current = to;
       return;
     }
-    let foldFallbackTimer: ReturnType<typeof setTimeout> | null = null;
-    const settle = (event?: TransitionEvent) => {
-      if (event && (event.target !== card || event.propertyName !== "height")) return;
-      if (foldFallbackTimer !== null) clearTimeout(foldFallbackTimer);
-      foldFallbackTimer = null;
-      const completed = event?.type === "transitionend";
-      card.removeEventListener("transitionend", settle);
-      card.removeEventListener("transitioncancel", settle);
-      const settledHeight = completed ? to : card.getBoundingClientRect().height;
-      card.style.height = "";
-      card.style.overflow = "";
-      cardHeightRef.current = settledHeight;
-      delete card.dataset.folding;
-    };
     // `data-folding` is the duration of the animation: while the box is smaller than its
     // content, the content is pinned to the card's BOTTOM edge, so the `+` and Send keep the
     // card's own bottom inset at every frame and the card opens upward around the text.
@@ -1398,38 +1401,49 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
     // discs pressed against the card's lower border, then dropping into place.
     card.style.overflow = "hidden";
     card.dataset.folding = "true";
-    card.addEventListener("transitionend", settle);
-    // A reversed or superseded CSS transition emits transitioncancel, not transitionend.
-    card.addEventListener("transitioncancel", settle);
-    card.style.height = `${to}px`;
-    // WebKit can occasionally omit transitionend when the card is reparented or its
-    // transition is interrupted by a layout change. Resolve just after the computed
-    // height transition would have ended so the entrance phase cannot stall for seconds.
-    const timing = getComputedStyle(card);
-    const parseTime = (value: string) => {
-      const amount = Number.parseFloat(value) || 0;
-      return value.trim().endsWith("ms") ? amount : amount * 1000;
+    // The fold's own numbers, mirroring `--dur-fold` / `--ease-fold` (app/native-theme.css).
+    let animation: Animation;
+    try {
+      animation = card.animate(
+        [{ height: `${from}px` }, { height: `${to}px` }],
+        { duration: 240, easing: "cubic-bezier(0.32, 0.72, 0, 1)", fill: "both" },
+      );
+    } catch {
+      card.style.height = "";
+      card.style.overflow = "";
+      delete card.dataset.folding;
+      cardHeightRef.current = to;
+      return;
+    }
+    shapeFoldAnimationRef.current = animation;
+    const settleFold = (anim: Animation) => {
+      if (shapeFoldAnimationRef.current === anim) shapeFoldAnimationRef.current = null;
+      anim.cancel();
+      card.style.height = "";
+      card.style.overflow = "";
+      delete card.dataset.folding;
+      cardHeightRef.current = to;
     };
-    const durations = timing.transitionDuration.split(",").map((value) => parseTime(value));
-    const delays = timing.transitionDelay.split(",").map((value) => parseTime(value));
-    const transitionMs = Math.max(0, ...durations.map((duration, index) =>
-      duration + (delays[index % Math.max(1, delays.length)] ?? 0)));
-    foldFallbackTimer = setTimeout(() => settle(), transitionMs + 80);
-    // The inline height is only the transition destination. A new shape reads the rendered
-    // in-flight height and pins that exact frame before starting its own transition.
+    // A finished animation hands the box back (the inline height is released and the card
+    // stands at `to` by its content). The timer only covers an engine that never resolves
+    // `finished` for an element it has taken over.
+    let foldFallbackTimer: ReturnType<typeof setTimeout> | null = setTimeout(() => {
+      if (shapeFoldAnimationRef.current === animation) settleFold(animation);
+    }, 640);
+    void animation.finished.then(() => settleFold(animation)).catch(() => settleFold(animation));
     return () => {
-      card.removeEventListener("transitionend", settle);
-      card.removeEventListener("transitioncancel", settle);
-      if (foldFallbackTimer !== null) clearTimeout(foldFallbackTimer);
-      foldFallbackTimer = null;
-      if (submissionFold && submissionFoldGenerationRef.current === submissionFoldGeneration) {
-        submissionFoldRef.current = false;
-        finishSubmissionFold();
+      if (foldFallbackTimer !== null) {
+        clearTimeout(foldFallbackTimer);
+        foldFallbackTimer = null;
       }
       // Preserve the in-flight visual height until the next layout effect takes ownership.
       // Clearing it here made a rapid expand/collapse briefly jump to the natural height.
       const interruptedHeight = card.getBoundingClientRect().height;
       cardHeightRef.current = interruptedHeight;
+      if (shapeFoldAnimationRef.current === animation) {
+        shapeFoldAnimationRef.current = null;
+        animation.cancel();
+      }
       card.style.height = `${interruptedHeight}px`;
       card.style.overflow = "";
       delete card.dataset.folding;

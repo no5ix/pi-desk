@@ -299,16 +299,12 @@ test("the card has two shapes: one row for one line, the prompt above the contro
     "the card clips during the fold and restores its normal overflow afterward");
   assert.ok(shapeBody.includes('card.dataset.folding = "true";') && shapeBody.includes("delete card.dataset.folding;"),
     "the bottom-alignment state lasts only for the card transition");
-  assert.ok(shapeBody.includes('card.addEventListener("transitionend", settle);')
-    && shapeBody.includes('card.addEventListener("transitioncancel", settle);'),
-    "both completed and interrupted transitions release their listeners");
-  assert.ok(shapeBody.includes('const completed = event?.type === "transitionend";')
+  assert.ok(shapeBody.includes("void animation.finished.then(() => settleFold(animation))")
+    && shapeBody.includes("animation.cancel();"),
+    "the card releases the fold when the keyframe animation finishes, is superseded, or its fallback timer fires");
+  assert.ok(shapeBody.includes("settleSubmission")
     && shapeBody.includes("finishSubmissionFold();"),
-    "the fold waiter is released only when the height transition settles or is interrupted");
-  assert.ok(shapeBody.includes('event.target !== card || event.propertyName !== "height"'),
-    "only the card height transition settles the fold");
-  assert.ok(shapeBody.includes('card.removeEventListener("transitioncancel", settle);'),
-    "the transition cancellation listener is always detached");
+    "the submission fold releases the fold waiter when its animation settles");
   const submitStart = chatInput.indexOf("const submitResolvedMessage = useCallback");
   const submitEnd = chatInput.indexOf(SUBMIT_DEPS, submitStart);
   const submitBody = chatInput.slice(submitStart, submitEnd);
@@ -725,7 +721,7 @@ test("submission uses one outer-card fold without a competing textarea resize", 
   assert.ok(layoutStart >= 0 && layoutEnd > layoutStart, "the card layout effect coordinates the submission fold");
   const layout = chatInput.slice(layoutStart, layoutEnd);
   assert.ok(layout.indexOf('card.classList.add("is-measuring")') < layout.indexOf("growComposerTextarea(ta, { animate: false })"), "the textarea is set to its final height with child transitions disabled");
-  assert.ok(layout.includes('card.addEventListener("transitioncancel", settle)'), "an interrupted fold also releases its transaction state");
+  assert.ok(layout.includes("void animation.finished.then(() => settleFold(animation))"), "an interrupted fold also releases its transaction state");
 });
 
 

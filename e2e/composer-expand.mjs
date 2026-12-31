@@ -86,7 +86,7 @@ const layoutEnd = chatInput.indexOf("  }, [stacked, expanded, finishSubmissionFo
 assert.ok(layoutStart >= 0 && layoutEnd > layoutStart, "the card layout effect coordinates the fold");
 const layoutFlow = chatInput.slice(layoutStart, layoutEnd);
 assert.ok(layoutFlow.indexOf('card.classList.add("is-measuring")') < layoutFlow.indexOf("growComposerTextarea(ta, { animate: false })"), "the textarea reaches its final geometry without starting its own transition");
-assert.ok(layoutFlow.includes('card.addEventListener("transitionend", settle)') && layoutFlow.includes('card.addEventListener("transitioncancel", settle)'), "the card releases the fold on either transition completion or cancellation");
+assert.ok(layoutFlow.includes("void animation.finished.then(() => settleFold(animation))") && layoutFlow.includes("animation.cancel();"), "the card releases the fold when the keyframe animation finishes, is superseded, or its fallback timer fires");
 assert.ok(chatInput.includes("if (skipNextExpandedTextareaEffectRef.current)"), "the passive textarea effect cannot start a second submission animation");
 // The merge put the geometry captured at the click in front of the rendered height: a new shape
 // starts at the box the press was made on, falling back to the height the card stands on.
