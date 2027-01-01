@@ -327,22 +327,17 @@ async function createTrackedFilePatch(
   }
 }
 
-/** The cap on one side's bytes when the answer carries both sides for Monaco. */
-const DIFF_SIDE_MAX_BYTES = TEXT_PREVIEW_MAX_BYTES * 4;
-
 /**
  * A blob's text, as the diff's side of a file. `spec` is git's own
  * `<rev>:<path>` — a commit's copy, its parent's, or the index's (`:<path>`, a
- * new file's "before" is simply absent). The blob is sized before it is read, so
- * a generated bundle never becomes a response body; a path that is not there
- * answers `null`. A side that cannot be read is `null`, and the answer simply
- * stops carrying the pair, which is the patch view's story.
+ * new file's "before" is simply absent). Text sides have no application-level
+ * size cap: Monaco compares the complete contents, and a path that is not there
+ * answers `null`. A side that cannot be read is `null`.
  */
 async function readSideBlob(repositoryRoot: string, spec: string, gitConfig: readonly string[]): Promise<string | null> {
   try {
-    const size = await runGit(repositoryRoot, [...gitConfig, "cat-file", "-s", spec]);
-    if (Number(size.trim()) > DIFF_SIDE_MAX_BYTES) return null;
-    const text = await runGit(repositoryRoot, [...gitConfig, "show", spec], DIFF_SIDE_MAX_BYTES + 1024);
+    // execFile's default maxBuffer would otherwise impose an unrelated 8 MiB cap.
+    const text = await runGit(repositoryRoot, [...gitConfig, "show", spec], Infinity);
     // A NUL byte is a binary file, and binary bytes painted as text are a pane of
     // mojibake the reader reads as a diff. No side, and no text patch for it
     // either: the answer says there is nothing to show.
@@ -625,18 +620,23 @@ export async function getGitFileDiff(cwd: string, filePath: string, ref?: string
       createTrackedFilePatch(repositoryRoot, relativePath, entry.originalPath, gitConfig),
       readWorkingOriginalSide(repositoryRoot, relativePath, entry.originalPath ?? null, status, gitConfig),
     ]);
-    if (!patch?.includes("\n@@ ")) return { supported: false };
-    return oldSide === null
-      ? { supported: true, status, patch }
-      : { supported: true, status, patch, original: oldSide, modified: "" };
+    const hasTextPatch = Boolean(patch?.includes("\n@@ "));
+    return oldSide !== null
+      ? {
+          supported: true,
+          status,
+          ...(hasTextPatch ? { patch: patch! } : {}),
+          original: oldSide,
+          modified: "",
+        }
+      : hasTextPatch
+        ? { supported: true, status, patch: patch! }
+        : { supported: false };
   }
 
-  // The file as it is now, for the diff's right side. The cap is the side's own
-  // (`DIFF_SIDE_MAX_BYTES`), not the text preview's: a file over the preview's
-  // 256 KB used to answer `{ supported: false }` and never reach a diff at all —
-  // the large file whose Diff tab "never loads" — while Monaco's diff editor is
-  // virtualized and diffs a megabyte in its worker without batting an eye. A
-  // binary (a NUL byte in the first chunk) still has no text diff.
+  // The file as it is now, for the diff's right side. Read the complete text
+  // regardless of size; Monaco's diff editor owns the comparison. A binary
+  // (a NUL byte) still has no text diff.
   let stat: fs.Stats;
   try {
     stat = fs.lstatSync(resolvedFilePath);
@@ -644,7 +644,7 @@ export async function getGitFileDiff(cwd: string, filePath: string, ref?: string
     return { supported: false };
   }
   let newContent: string | null = null;
-  if (stat.isFile() && stat.size <= DIFF_SIDE_MAX_BYTES) {
+  if (stat.isFile()) {
     const currentBuffer = fs.readFileSync(resolvedFilePath);
     if (!hasNullByte(currentBuffer)) newContent = currentBuffer.toString("utf8");
   }
@@ -654,8 +654,16 @@ export async function getGitFileDiff(cwd: string, filePath: string, ref?: string
     // A new file has no earlier side: the empty string is the honest answer, and
     // it is what paints the file as wholly added in the Monaco diff. The patch
     // stays for the surfaces that read a patch as text, at any size.
-    const patch = createAddedFilePatch(relativePath, newContent);
-    return { supported: true, status, patch, original: "", modified: newContent };
+    const patch = stat.size <= TEXT_PREVIEW_MAX_BYTES
+      ? createAddedFilePatch(relativePath, newContent)
+      : undefined;
+    return {
+      supported: true,
+      status,
+      ...(patch ? { patch } : {}),
+      original: "",
+      modified: newContent,
+    };
   }
 
   // The patch and original side are independent reads. Fetch both together;
@@ -667,21 +675,20 @@ export async function getGitFileDiff(cwd: string, filePath: string, ref?: string
       : Promise.resolve(null),
     readWorkingOriginalSide(repositoryRoot, relativePath, oldPath, status, gitConfig),
   ]);
-  if (patchFor && !patchFor.includes("\n@@ ")) return { supported: false };
-  if (!patchFor && stat.size > TEXT_PREVIEW_MAX_BYTES) {
-    return original === null
-      ? { supported: false }
-      : { supported: true, status, original, modified: newContent };
+  const patch = patchFor?.includes("\n@@ ") ? patchFor : undefined;
+  // The complete pair is the primary diff input. A patch is optional and only
+  // retained for consumers that still display Git's textual hunks.
+  if (original !== null) {
+    return {
+      supported: true,
+      status,
+      ...(patch ? { patch } : {}),
+      original,
+      modified: newContent,
+    };
   }
-
-  let patch = patchFor ?? "";
-  if (!patch) {
-    if (status !== "added") return { supported: false };
-    patch = createAddedFilePatch(relativePath, newContent);
-  }
-  if (!patch.includes("\n@@ ")) return { supported: false };
-  return original === null
+  return patch
     ? { supported: true, status, patch }
-    : { supported: true, status, patch, original, modified: newContent };
+    : { supported: false };
 
 }
