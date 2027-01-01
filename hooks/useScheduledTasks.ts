@@ -197,6 +197,17 @@ function syncRunningPoll(): void {
 
 /** Publish a mutation's answer immediately, without waiting for the next list round trip.
  * Invalidate reads that began before the mutation so an older list cannot erase the new row. */
+/** Remove a task from the shared snapshot immediately after the server confirms deletion.
+ * Invalidate every list read already in flight: an older response must not resurrect the card. */
+export function removeScheduledTask(taskId: string): void {
+  if (!taskId) return;
+  loadId += 1;
+  const tasks = state.tasks.filter((task) => task.id !== taskId);
+  if (tasks.length !== state.tasks.length) setState({ tasks });
+}
+
+/** Publish a mutation's answer immediately, without waiting for the next list round trip.
+ * Invalidate reads that began before the mutation so an older list cannot erase the new row. */
 export function upsertScheduledTask(task: ScheduledTaskView): void {
   if (!task || typeof task.id !== "string") return;
   loadId += 1;
