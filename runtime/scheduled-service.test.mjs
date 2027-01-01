@@ -38,7 +38,7 @@ async function until(predicate, what = "the condition", timeoutMs = 5000) {
  * (`PI_RUNTIME_SCHEDULER_ANNOUNCE=0`), because a scheduler that announces in a test sends real
  * pushes to the user's real devices.
  */
-async function setup(t, { env = {}, behavior = () => "ok", pid = 4242, schedule = CRON_0900 } = {}) {
+async function setup(t, { env = {}, behavior = () => "ok", pid = 4242, schedule = CRON_0900, name = "nightly" } = {}) {
   // The service is a process singleton, like the scheduler it owns: each test stops the previous
   // one, so it measures its own store, its own lease and its own runner seam.
   await service.stopRuntimeSchedulerService();
@@ -50,7 +50,7 @@ async function setup(t, { env = {}, behavior = () => "ok", pid = 4242, schedule 
   const deps = makeDeps({ behavior, clock: () => clock.now });
   const task = {
     id: ID(1),
-    name: "nightly",
+    name,
     prompt: "sweep",
     cwd: work,
     schedule,
@@ -151,4 +151,19 @@ test("the runtime is the owner by default; PI_SCHEDULER_OWNER=web leaves the clo
 test("PI_WEB_DISABLE_SCHEDULER switches the clock off in the runtime too", async (t) => {
   const { handle } = await setup(t, { env: { PI_WEB_DISABLE_SCHEDULER: "1" } });
   assert.equal(handle, null);
+});
+
+
+test("the runtime publishes Send Later preparation before admitting the prompt", async (t) => {
+  const { handle, published, deps } = await setup(t, {
+    schedule: YEAR_2030,
+    name: "Send later · Review the commits",
+  });
+  const started = await handle.runNow(ID(1));
+  await started.done;
+  const types = published.map((event) => event.type);
+  assert.ok(types.indexOf("run_preparing") >= 0, "the active chat receives a preparation frame");
+  assert.ok(types.indexOf("run_preparing") < types.indexOf("run_started"),
+    "the optimistic row can animate before the runner admits the prompt");
+  assert.equal(deps.started.length, 1);
 });
