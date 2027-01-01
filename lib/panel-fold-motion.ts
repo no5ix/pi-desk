@@ -64,14 +64,15 @@ export function applyPanelWidthFold(
     if (!keepWidthAtZero) {
       element.style.width = "";
       element.style.minWidth = "";
+      element.style.flexBasis = "";
     } else {
-      // The closing settle fires one frame before React commits `hidden`; in that
-      // frame the plate must show the zero it slid to, not the CSS resting width
-      // (a full release here flashed the full column for one frame, measured in
-      // Chromium). The next opening writes its own start state, and its settle
-      // hands everything back.
+      // The closing settle fires just before React commits `hidden`. Pin every
+      // flex sizing input at zero for that hand-off frame: clearing the fold rule
+      // restores the base flex-basis (the resizer width), which otherwise makes
+      // the still-visible panel flash back to full width.
       element.style.width = "0px";
       element.style.minWidth = "0px";
+      element.style.flexBasis = "0px";
     }
     element.style.opacity = "";
     element.removeAttribute("data-fold");
@@ -92,6 +93,12 @@ export function applyPanelWidthFold(
     options.onSettled();
     return;
   }
+
+  // During a closed resting state flex-basis is pinned at zero to prevent a
+  // one-frame flash while React applies `hidden`. Restore auto sizing before an
+  // opening measurement; the opening CSS rule then supplies the zero-width start.
+  // For a reversal, this also lets the live width remain the transition's start.
+  element.style.flexBasis = "auto";
 
   // The live width, read while a previous transition of this same element may be
   // running: a rapid re-open starts from the width already reached, not from zero;
