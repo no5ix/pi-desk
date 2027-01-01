@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { applyPanelWidthFold } from "@/lib/panel-fold-motion";
 
@@ -18,21 +18,27 @@ const ROWS = 40;
 export function Fixture() {
   const [shown, setShown] = useState(false);
   const [phase, setPhase] = useState("closed");
-  const gestureRef = useRef(false);
+  const panelRef = useRef(null);
   useEffect(() => {
     setPhase((prev) => {
-      if (shown) {
-        if (prev === "open" || prev === "entering") return prev;
-        if (gestureRef.current) {
-          gestureRef.current = false;
-          return "entering";
-        }
-        return "open";
-      }
+      if (shown) return prev === "closed" ? "open" : prev;
       if (prev === "open" || prev === "entering") return "leaving";
       return prev;
     });
   }, [shown]);
+  useLayoutEffect(() => {
+    const element = panelRef.current;
+    if (!element || (phase !== "entering" && phase !== "leaving")) return;
+    const currentPhase = phase;
+    applyPanelWidthFold(element, {
+      closed: currentPhase === "leaving",
+      animateOpen: currentPhase === "entering",
+      onSettled: () => setPhase((current) => {
+        if (current !== currentPhase) return current;
+        return currentPhase === "leaving" ? "closed" : "open";
+      }),
+    });
+  }, [phase]);
   const hidden = phase === "closed";
   return (
     <div className="right-panel-body" data-testid="panel-body">
@@ -41,8 +47,13 @@ export function Fixture() {
         className="file-workbench-icon-button file-tree-toggle"
         aria-pressed={shown}
         onClick={() => {
-          gestureRef.current = true;
-          setShown((open) => !open);
+          if (shown) {
+            setShown(false);
+            setPhase("leaving");
+          } else {
+            setShown(true);
+            setPhase("entering");
+          }
         }}
       >
         files
@@ -58,15 +69,7 @@ export function Fixture() {
         data-fold={phase === "entering" ? "opening" : phase === "leaving" ? "closing" : undefined}
         hidden={hidden}
         style={{ "--file-tree-width": `${WIDTH}px` }}
-        ref={(element) => {
-          if (!element) return;
-          if (phase !== "entering" && phase !== "leaving") return;
-          applyPanelWidthFold(element, {
-            closed: phase === "leaving",
-            animateOpen: phase === "entering",
-            onSettled: () => setPhase(phase === "leaving" ? "closed" : "open"),
-          });
-        }}
+        ref={panelRef}
       >
         <div className="context-panel-files-toolbar">
           <span className="context-panel-files-toolbar-title">Files</span>
