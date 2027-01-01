@@ -371,7 +371,7 @@ export function createSubagentExtension(
       pi.registerTool(defineTool({
         name: "get_subagent_result",
         label: "Get agent result",
-        description: "Retrieve a subagent session's latest result when its completion report is not in the conversation. Take the id create_subagent returned, never this session's own id. This tool checks the current state and never waits; active subagents report completion automatically.",
+        description: "Retrieve a subagent session's latest result when its completion report is not in the conversation. Use the session ID returned by Agent, never this session's own ID. This tool checks the current state and never waits; active subagents report completion automatically.",
         exposure: SUBAGENT_TOOL_EXPOSURE,
         parameters: Type.Object({
           agent_id: Type.String({ description: "Subagent session ID." }),
