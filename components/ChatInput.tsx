@@ -79,7 +79,7 @@ import {
   type AttachedImage,
 } from "./ComposerAttachments";
 import { SendLaterPill, sendLaterValueLabel, useSendLaterClock } from "./ComposerSendLater";
-import { ComposerPrepareRow } from "./ComposerPrepareRow";
+import { ComposerPrepareRow, PREPARE_ROW_ANIM_MS } from "./ComposerPrepareRow";
 import { formatSendLaterTime, sendLaterTimeIsValid } from "@/lib/send-later";
 import { ComposerDeviceCopies } from "./ComposerDeviceCopies";
 import { ComposerPlusMenu, type ComposerPlusPage } from "./ComposerPlusMenu";
@@ -2615,16 +2615,24 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
       // Remember its owner so acceptance can retire that parked copy as well.
       const submittedDraftKey = draftKeyRef.current;
       // `true`: the press is taken, so the words leave the box and the card folds now -
-      // the same clear-and-fold as a normal send. The prompt travels to the send-later
-      // dock in front of the reader; handleSendLater restores words, pictures and the
-      // moment if the schedule is refused.
-      const accepted = await submitResolvedMessage(prompt, attachedImages, (text, images) => (
-        onSendLater?.(text, images, at)
-      ), true);
-      // The moment belongs to this draft until the scheduler accepts it. On refusal the
-      // callback restores both prompt and moment; do not clear the pill after that restoration.
-      if (accepted) {
+      // the same clear-and-fold as a normal send. The armed moment folds right behind the
+      // card, and only after that fold has played does the prompt pop out into the
+      // send-later dock as the waiting row: card folds, pill folds, prompt flies. The send
+      // callback runs at the fold's end, so the pill's close (the prepare row's own curve,
+      // components/ComposerPrepareRow.tsx) lands between the two movements and nothing
+      // shoves the transcript. handleSendLater restores words, pictures and the moment -
+      // the pill opens again - if the schedule is refused.
+      const accepted = await submitResolvedMessage(prompt, attachedImages, async (text, images) => {
         setSendLaterAt(null);
+        if (!prefersReducedMotion()) {
+          await new Promise<void>((resolve) => setTimeout(resolve, PREPARE_ROW_ANIM_MS));
+        }
+        return onSendLater?.(text, images, at);
+      }, true);
+      // The pill folded with the composer and the prompt is on its way to the dock. On
+      // refusal the callback restored both words and moment (the pill reopened); do not
+      // clear the pill after that restoration.
+      if (accepted) {
         if (submittedDraftKey && draftKeyRef.current !== submittedDraftKey) {
           clearSentDraft(submittedDraftKey);
           clearDraft(submittedDraftKey);

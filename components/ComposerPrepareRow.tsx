@@ -26,7 +26,8 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
  *  couple of frames. A timer, not `animationend`: under `prefers-reduced-motion: reduce` the
  *  animation is switched off, so an event-driven unmount would never arrive and a removed
  *  preview would sit in the composer for ever. */
-const CLOSE_SETTLE_MS = 260;
+export const PREPARE_ROW_ANIM_MS = 220;
+const CLOSE_SETTLE_MS = PREPARE_ROW_ANIM_MS + 40;
 
 export function ComposerPrepareRow({
   open,

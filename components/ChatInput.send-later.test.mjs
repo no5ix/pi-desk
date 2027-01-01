@@ -63,9 +63,17 @@ function composer({ at, armed = true, value = "the prompt", streaming = false, o
     setSendLaterPastNotice: (next) => calls.notices.push(next),
     workspaceUnavailable: null,
     isStreaming: streaming,
+    // The pill's fold is a CSS animation; in the sandbox the press takes the reduced-motion
+    // path (no timer), and the real 220ms fold is pinned by the ordering assertions below.
+    prefersReducedMotion: () => true,
+    PREPARE_ROW_ANIM_MS: 220,
     runBuiltinCommand: async (prompt) => { calls.builtin.push(prompt); return true; },
     onSend: (text) => calls.sends.push(text),
-    onSendLater: onSendLater ?? ((text, images, at) => { calls.later.push([text, at]); }),
+    // The user's stand-in is handed `calls` as a 4th argument so a test can observe the
+    // pill's state at the very moment the schedule is asked for (the ordering tests).
+    onSendLater: onSendLater
+      ? (text, images, at) => onSendLater(text, images, at, calls)
+      : (text, images, at) => { calls.later.push([text, at]); },
     async submitResolvedMessage(text, images, submit) {
       calls.sends.push(text);
       // Match the real helper: only an explicit false means rejection. A void
@@ -98,19 +106,27 @@ test("a future Send Later moment creates the task once and drops the moment", as
   assert.deepEqual(f.calls.notices, [], "a moment that is good says nothing");
 });
 
-test("the draft and Send Later moment stay until the async scheduler accepts the prompt", async () => {
+test("the pill folds with the composer, before the prompt pops out as the waiting row", async () => {
+  // The expected press: the card folds, the armed moment folds, and only then does the
+  // prompt pop out into the send-later dock. So by the time the schedule is asked for the
+  // waiting row, the pill is already gone; acceptance never touches it again.
   const armed = Date.now() + 10 * MINUTE;
   let accept;
+  const clearsAtSchedule = [];
   const f = composer({
     at: armed,
-    onSendLater: () => new Promise((resolve) => { accept = resolve; }),
+    onSendLater: (text, images, at, calls) => {
+      clearsAtSchedule.push([...calls.clears]);
+      return new Promise((resolve) => { accept = resolve; });
+    },
   });
   const sending = f.send();
   await Promise.resolve();
-  assert.deepEqual(f.calls.clears, [], "the moment must remain armed while task creation is pending");
+  assert.deepEqual(clearsAtSchedule, [[null]], "the pill is folded before the schedule is asked to put the prompt on screen");
+  assert.deepEqual(f.calls.clears, [null], "the moment folds with the composer, not after the scheduler answers");
   accept(true);
   await sending;
-  assert.deepEqual(f.calls.clears, [null], "the moment clears only after scheduler acceptance");
+  assert.deepEqual(f.calls.clears, [null], "one fold per press: acceptance touches the pill no further");
 });
 
 test("an accepted Send Later clears the temporary draft parked during new-session promotion", async () => {
@@ -129,6 +145,8 @@ test("an accepted Send Later clears the temporary draft parked during new-sessio
     setSendLaterPastNotice() {},
     workspaceUnavailable: null,
     isStreaming: false,
+    prefersReducedMotion: () => true,
+    PREPARE_ROW_ANIM_MS: 220,
     runBuiltinCommand: async () => false,
     draftKeyRef: { current: "new-session-draft" },
     clearSentDraft: (key) => cleared.sent.push(key),
@@ -151,11 +169,21 @@ test("an accepted Send Later clears the temporary draft parked during new-sessio
   assert.deepEqual(cleared.copies, ["new-session-draft"]);
 });
 
-test("a rejected async Send Later keeps the scheduled moment armed", async () => {
+test("a rejected async Send Later hands the scheduled moment back with the words", async () => {
+  // The pill folds on the accepted press; the refusal restores the prompt, and the hook's
+  // restoreSubmission re-arms the moment with it (armSendLaterAt). Here the stand-in calls
+  // setSendLaterAt(armed) the way that restore does, so the pill's record reads as the
+  // reader sees it: folded by the press, reopened by the refusal.
   const armed = Date.now() + 10 * MINUTE;
-  const f = composer({ at: armed, onSendLater: async () => false });
+  const f = composer({
+    at: armed,
+    onSendLater: async (text, images, at, calls) => {
+      calls.clears.push(armed); // restoreSubmission's armSendLaterAt(restoredMoment)
+      return false;
+    },
+  });
   await f.send();
-  assert.deepEqual(f.calls.clears, [], "a refused schedule must not clear its moment");
+  assert.deepEqual(f.calls.clears, [null, armed], "the pill folds on the press and opens again when the schedule is refused");
 });
 
 test("an armed Send Later schedules while a run is live, instead of queueing into it", async () => {

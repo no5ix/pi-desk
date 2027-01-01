@@ -259,7 +259,16 @@ warning glyph) and **disables Send with the reason**
 press dropped the pill, kept the words in the box and scheduled nothing — the report "I set the
 time, clicked Send, and nothing happened". Pressing Send hands the words to
 `handleSendLater` (`hooks/useAgentSession.ts`), which creates the `Once` scheduled task pointed at this conversation
-([scheduled-tasks](scheduled-tasks.md)) and starts no run. The transcript gets no bubble of its own: the
+`([scheduled-tasks](scheduled-tasks.md)) and starts no run. The press keeps the ordinary send's **beats**: the
+card folds with the
+ordinary send's clear-and-fold, the armed pill folds right behind it on the prepare row's curve, and only when
+that fold has played does the prompt pop out into the send-later dock as the waiting row — the send callback
+folds the pill and waits `PREPARE_ROW_ANIM_MS` (`components/ComposerPrepareRow.tsx`) before asking `handleSendLater`
+for the task (`components/ChatInput.tsx`). So the card folds, the pill folds, the prompt flies, and the Scheduled
+mark arrives after the composer is already quiet. The old order — the pill folded only when the scheduler's answer
+came back — put the task popping out in front of the closing pill, which is the report "the prompt pops out as a
+send later prompt, then the pill collapses". A refusal hands the words back and reopens the pill with them
+(`restoreSubmission` → `armSendLaterAt`), so a prompt returned without its pill never sends at once. The transcript gets no bubble of its own: the
 conversation shows the prompt as the waiting card (`SendLaterPendingCard`, `pendingSendLaterTasks`), and the
 words enter the chat when the run delivers them. The card's row carries three icon actions of the same round
 18px shape — `↑` send now, the pencil (the words, pictures and files return to the dock's composer with the moment

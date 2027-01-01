@@ -801,11 +801,11 @@ test("an armed Send Later press clears the box and folds the card, like a normal
   );
   assert.match(
     branch,
-    /const accepted = await submitResolvedMessage\(prompt, attachedImages, \(text, images\) => \(\s*onSendLater\?\.\(text, images, at\)\s*\), true\);/,
+    /const accepted = await submitResolvedMessage\(prompt, attachedImages, async \(text, images\) => \{[\s\S]*?setSendLaterAt\(null\);[\s\S]*?\}, true\);/,
     "the accepted press hands the draft to the submission handler: clear and fold at once, words never frozen in the box during the schedule",
   );
-  assert.match(branch, /if \(accepted\) \{[\s\S]*?setSendLaterAt\(null\);/,
-    "the moment belongs to the draft until the scheduler accepts it");
+  assert.match(branch, /setSendLaterAt\(null\);[\s\S]*?setTimeout\(resolve, PREPARE_ROW_ANIM_MS\)[\s\S]*?onSendLater\?\.\(text, images, at\)/,
+    "the pill folds right behind the composer, and the schedule is asked only after that fold: card folds, pill folds, prompt flies");
   assert.match(branch, /if \(accepted\) \{[\s\S]*?clearSentDraft\(submittedDraftKey\);[\s\S]*?clearDeviceCopy\(submittedDraftKey\);/,
     "the promoted session key and the parked new-session key are both retired on acceptance");
 });
