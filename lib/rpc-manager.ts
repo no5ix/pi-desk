@@ -7431,9 +7431,9 @@ async function runSupervisorEvaluator(
       return result;
     }
 
-    // Keep this prompt short: the evaluator is a fork of the worker and already inherits
-    // its conversation context. The user verified that Splash reuses the worker's inference
-    // cache across this fork, so avoid redundant context reconstruction and trigger policies.
+    // Keep this prompt short: the evaluator uses the same "Branch in New Chat" mechanism,
+    // so it inherits the worker's conversation context. The user verified that Splash reuses
+    // the worker's inference cache across this fork; avoid redundant context or extra policies.
     const prompt = buildSupervisorEvaluatorPrompt(
       trigger,
       workerSessionId,
