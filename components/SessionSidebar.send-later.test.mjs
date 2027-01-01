@@ -17,8 +17,14 @@ const chatGroupsSource = (await readFile(new URL("../lib/chat-groups.ts", import
 // listing at all (lib/sidebar-send-later.ts). These are the wires that make the rows honest.
 
 test("the project tree lists the waiting Send Later prompts beside the sessions", () => {
-  assert.match(source, /const \{ tasks: scheduledTaskList, runDeliveries \} = useScheduledTasks\(\);/);
+  assert.match(source, /const \{ tasks: scheduledTaskList, runDeliveries, runningTaskIds \} = useScheduledTasks\(\);/);
   assert.match(source, /sendLaterSidebarRows\(scheduledTaskList, allSessions/);
+  // The row must leave the tick the run starts: the list's `lastRun` arrives only on the store's
+  // debounced refetch, while the conversation's own row appears with the run — the window that
+  // reads as a duplicated session. The live frames (running set + deliveries) retire it in time
+  // with the chat's waiting card, so the sidebar draws one row for a send from the first frame.
+  assert.match(source, /runningTaskIds,\s*deliveries: runDeliveries,/, "the synthetic row reads the store's live run signals");
+  assert.match(source, /\[scheduledTaskList, allSessions, isChatCwd, runningTaskIds, runDeliveries\]/, "the row memo recomputes when a frame records the run's start");
   // pi writes the session file when Send Later creates the conversation, so the scan lists an
   // empty row for it while the prompt waits. The row is titled by the send before it joins the
   // tree, and the tree keeps the optimistic overlay it grew while the scan was still catching up.

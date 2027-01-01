@@ -192,6 +192,13 @@ export function sendLaterSessionMarks(
  *   "scheduled"` sessions for the same reason).
  * - No run record. A run — landed, failed, skipped — means the words are in a conversation with
  *   a file, and that row is where they read; a second row for the same prompt is a duplicate.
+ * - No run in flight, and the prompt has not already arrived. The task list's `lastRun` lands
+ *   only on the store's debounced refetch, while the conversation's own row appears the moment
+ *   the run starts — so the synthetic row would shadow the starting conversation for exactly the
+ *   window that reads as a duplicated session. The store's live frames retire it on the tick they
+ *   arrive: the task is in `runningTaskIds`, or a session is recorded for it in `deliveries` (the
+ *   `run_started` frame's arrival — the rule the chat's waiting card and {@link
+ *   sendLaterSessionMarks} already read, so the row, the mark and the card never disagree).
  * - The conversation is not in the list. pi writes the session file when a conversation is
  *   created, so the target of a new-session Send Later is listed the moment the send is
  *   accepted, and its own row is the row — titled by `titleSendLaterSessions` for as long as
@@ -204,15 +211,26 @@ export function sendLaterSessionMarks(
 export function sendLaterSidebarRows(
   tasks: readonly ScheduledTaskView[],
   sessions: readonly SessionInfo[],
-  options: { isChatCwd?: (cwd: string) => boolean } = {},
+  options: {
+    isChatCwd?: (cwd: string) => boolean;
+    runningTaskIds?: ReadonlySet<string>;
+    deliveries?: ReadonlyMap<string, readonly string[]>;
+  } = {},
 ): SessionInfo[] {
   const isChatCwd = options.isChatCwd ?? (() => false);
+  const runningTaskIds = options.runningTaskIds;
+  const deliveries = options.deliveries;
   const listed = new Set<string>();
   for (const session of sessions) listed.add(session.id);
   const rows: SessionInfo[] = [];
   for (const task of tasks) {
     if (!isSendLaterTask(task)) continue;
     if (task.lastRun) continue;
+    // The run is in flight, or its prompt has reached a conversation: that conversation's own
+    // row is on screen (or lands with the scan), and this row shadowing it is the duplicate.
+    if (runningTaskIds?.has(task.id)) continue;
+    const reached = deliveries?.get(task.id);
+    if (reached && reached.length > 0) continue;
     const atMs = sendLaterMomentMs(task);
     if (atMs === null) continue;
     if (task.targetSessionId && listed.has(task.targetSessionId)) continue;

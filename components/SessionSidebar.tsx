@@ -1571,10 +1571,14 @@ function SessionSidebarBase({ selectedSessionId, optimisticSession, onSelectSess
   // that project for exactly as long as the prompt waits; when the conversation is listed, its
   // own row is the row, and `titleSendLaterSessions` names it by the send while its file
   // carries no prompt of its own (lib/sidebar-send-later.ts).
-  const { tasks: scheduledTaskList, runDeliveries } = useScheduledTasks();
+  const { tasks: scheduledTaskList, runDeliveries, runningTaskIds } = useScheduledTasks();
   const sendLaterRows = useMemo(
-    () => sendLaterSidebarRows(scheduledTaskList, allSessions, { isChatCwd: (cwd) => isChatCwd(cwd) }),
-    [scheduledTaskList, allSessions, isChatCwd],
+    () => sendLaterSidebarRows(scheduledTaskList, allSessions, {
+      isChatCwd: (cwd) => isChatCwd(cwd),
+      runningTaskIds,
+      deliveries: runDeliveries,
+    }),
+    [scheduledTaskList, allSessions, isChatCwd, runningTaskIds, runDeliveries],
   );
   // The conversations that already have a row and are **holding** a Send Later prompt. Their rows
   // wear the Scheduled page's clock in front of the title (components/SendLaterWaitingContext.tsx),
