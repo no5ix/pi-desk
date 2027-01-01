@@ -253,7 +253,7 @@ export function createSubagentExtension(
         promptSnippet: "Delegate a focused task to an inspectable subagent session",
         exposure: SUBAGENT_TOOL_EXPOSURE,
         promptGuidelines: [
-          "Use Agent for a focused task that benefits from an isolated context.",
+          "Use Agent only for work that can progress independently while you continue. If you need the result before proceeding, do the work yourself instead of waiting for a subagent.",
           "Launch independent Agent calls in parallel and continue useful work; never wait synchronously for a subagent.",
           "Do not duplicate work already delegated to a running subagent.",
         ],
