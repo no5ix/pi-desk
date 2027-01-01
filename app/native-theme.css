@@ -14939,17 +14939,13 @@ html.native-desktop :is(
 /* Composer controls that used to track hover in JS                           */
 /* -------------------------------------------------------------------------- */
 
-/* All three message bands above the composer share one responsive inset. Keeping this
+/* All three message bands above the composer share one inset at every viewport. Keeping this
    on their prepare-row wrappers (rather than their inner pills) makes the synced copies,
-   queued prompts and steer panel line up as one stack on phones and desktop alike. */
+   queued prompts and steer panel line up as one stack with the composer's edges. */
 .composer-message-band-prepare {
   margin-inline: 18px;
   min-width: 0;
 }
-@media (max-width: 480px) {
-  .composer-message-band-prepare { margin-inline: 10px; }
-}
-
 /* The queued steering / follow-up panel above the composer card. It is a card of
    the same surface as the composer, so it sits shallower than the page behind it
    and wears a wide arc; every chip inside it (the `Steer` label, `Recall to input`)
@@ -17083,12 +17079,6 @@ html.native-desktop :is(
 .composer-outbox button:hover:not(:disabled) { background: var(--bg-hover); color: var(--text); }
 .composer-outbox button:focus-visible { outline: 2px solid var(--text); outline-offset: 1px; }
 .composer-outbox button:disabled { opacity: 0.5; cursor: default; }
-@media (max-width: 480px) {
-  .composer-outbox { margin-inline: 0; }
-  .composer-outbox-row { gap: 4px; }
-  .composer-outbox-mark { display: none; }
-  .composer-outbox-send-label { display: none; }
-}
 @media (pointer: coarse) {
   .composer-outbox-actions button { min-width: 44px; min-height: 44px; }
   .composer-outbox-row { min-height: 44px; }
@@ -17110,11 +17100,9 @@ html.native-desktop :is(
    the queued tray's own shape: a copy arriving on a device, arriving on one more device,
    and the last copy leaving fold the band's height, so the transcript's tail never gets
    shoved by the pill in one frame. */
-/* One column with the queued prompts: the tray's inset lives on its prepare row
-   (`.composer-outbox-prepare`), and the copies box now rides one of its own, so the
-   same inset sits there — 18px on the pointer's tier, 10px on the phone's (below).
-   Left flush (`margin: 0` from `.composer-outbox`), a synced copy spanned the whole wrap and
-   read wider than the queued prompt directly under it, on every width and worst on a phone. */
+/* One column with the queued prompts: both prepare rows use the same 18px inset at every
+   viewport. Left flush (`margin: 0` from `.composer-outbox`), a synced copy once spanned the
+   whole wrap and read wider than the queued prompt directly under it. */
 .composer-device-copies-prepare {
   min-width: 0;
 }
@@ -17157,27 +17145,6 @@ html.native-desktop :is(
   gap: 6px;
 }
 .composer-copy-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-@media (max-width: 480px) {
-  /* The mark is the machine and its browser: on a phone, where the
-     outbox hides its queue mark, a copy row's mark is the row's whole point and
-     never goes away. */
-  .composer-copy-row { position: relative; }
-  .composer-device-copies .composer-outbox-mark {
-    position: absolute;
-    left: 4px;
-    display: flex;
-  }
-  /* Keep the device/browser mark visible without letting it steal width from the
-     clickable pill. The preview spans the same full row width as a queued message. */
-  .composer-copy-use {
-    box-sizing: border-box;
-    width: 100%;
-    padding-left: 34px;
-    gap: 4px;
-  }
-  /* The phone's queued tray inset is 10px, not 18px (`max-width: 480px` above); the copies
-     box's prepare row follows the same number so the two boxes are one width under a finger. */
-}
 
 .native-primary-button.composer-send-button:hover:not(:disabled) {
   background: var(--accent-hover);
