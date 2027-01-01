@@ -212,3 +212,21 @@ test("hovering a branch row adds a background and nothing else", () => {
   assert.match(hover, /background: var\(--bg-hover\);/, "and it is a background");
   assert.doesNotMatch(hover, /padding|margin|width:|gap:|content:/, "no box, no content: the row cannot re-flow under the pointer");
 });
+
+await test("10c. a pressed commit centres once the growing detail box covers it", () => {
+  // The detail box opens over a 220ms `flex-basis` transition and React reuses the box's
+  // node (the empty and the full state are the same div with a different class), so on the
+  // press's first frame the box is 0-tall and a row it is about to cover still **fits**:
+  // measuring once at press time scrolled nothing for a press near the panel's bottom.
+  // The press therefore records the row, and the covered-row check runs when the seam has
+  // landed — on the box's `transitionend`, with a timer past the transition for a box that
+  // never animates (prefers-reduced-motion, a press while the detail is already open).
+  assert.match(css, /\.git-commit-detail \{[\s\S]*?flex: 0 1 45%;[\s\S]*?flex-basis 220ms/);
+  assert.match(logPanel, /pressCenterRef\.current = \{ index, behavior: "smooth" \}/);
+  assert.match(logPanel, /pressCenterRef\.current = \{ index: item\.index, behavior: "auto" \}/);
+  assert.match(logPanel, /const centre = \(\) => \{[\s\S]*?centeredScrollTop\(element, request\.index\)/);
+  assert.match(logPanel, /if \(!rowFitsInView\(element, request\.index\)\) \{\n      centre\(\);/);
+  assert.match(logPanel, /detail\.addEventListener\("transitionend", seamLanded\)/);
+  assert.match(logPanel, /\(event as TransitionEvent\)\.propertyName !== "flex-basis"/);
+  assert.match(logPanel, /setTimeout\(\(\) => \{[\s\S]*?centre\(\);[\s\S]*?\}, DETAIL_SEAM_LAND_MS\)/);
+});

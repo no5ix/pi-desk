@@ -71,6 +71,15 @@ const GRAPH_MIN_WIDTH = 36;
 const GRAPH_PANEL_FRACTION = 0.42;
 const OVERSCAN_ROWS = 8;
 /**
+ * A hair past the detail box's 220ms `flex-basis` open (`.git-commit-detail` in
+ * `app/native-theme.css`), for the covered-row check the press schedules. The box
+ * grows out of the log's seam over that transition, so the seam's final line — and
+ * with it the verdict on which rows the box covers — does not exist on the press's
+ * first frame. The timer is the fallback for a box that never animates: a press
+ * under `prefers-reduced-motion`, where `transitionend` never arrives.
+ */
+const DETAIL_SEAM_LAND_MS = 260;
+/**
  * The log's place in its own list, remembered per checkout and per list.
  *
  * The Log / Commit tabs switch by mounting one view and unmounting the other, so the
@@ -730,22 +739,54 @@ export function LogPanel({
     element.scrollTo({ top: centeredScrollTop(element, index), behavior: "smooth" });
   }, [commits, located]);
 
-  // Land a pressed row in the middle of the log the selection left behind. This runs
-  // after React has written the DOM of the same commit, so the detail box is already on
-  // the column and `clientHeight` is the shorter log, not the full-height one the click
-  // happened in.
+  // Landed in the middle of the log the selection left behind. This runs after React has
+  // written the DOM of the same commit, so the detail box is already on the column.
   //
   // Only a row the detail covers moves. One pressed inside the shorter box stays exactly
   // where the finger left it, so the list never jumps under a press that asked for nothing.
   // A press that closes the detail (the same row again) records nothing and never scrolls:
   // the log grows back to the whole column and keeps the reader's offset.
+  //
+  // The box opens on a 220ms `flex-basis` transition, and React reuses the box's own node
+  // (the empty and the full state are the same div with a different class), so on this
+  // effect's frame the box is 0-tall: the row the box is about to cover **fits** in the log
+  // and falls out of it as the box grows. Measuring once here is what made a press near the
+  // panel's bottom scroll nothing — the whole point of the press lost to the animation that
+  // grew the covering box. So: a row already outside the box at press time (a press while
+  // the detail is open, reduced motion) centres at once; a row that fits is judged again
+  // when the seam has landed, on the box's `transitionend` with the timer past the
+  // transition behind it for a box that never animates.
   useLayoutEffect(() => {
     const request = pressCenterRef.current;
     if (request == null) return;
     pressCenterRef.current = null;
     const element = scrollRef.current;
-    if (!element || rowFitsInView(element, request.index)) return;
-    element.scrollTo({ top: centeredScrollTop(element, request.index), behavior: request.behavior });
+    if (!element) return;
+    const centre = () => {
+      if (rowFitsInView(element, request.index)) return;
+      element.scrollTo({ top: centeredScrollTop(element, request.index), behavior: request.behavior });
+    };
+    if (!rowFitsInView(element, request.index)) {
+      centre();
+      return;
+    }
+    const detail = element.ownerDocument.querySelector(".git-commit-detail");
+    if (!detail) return;
+    const stop = () => {
+      detail.removeEventListener("transitionend", seamLanded);
+      clearTimeout(timer);
+    };
+    const seamLanded = (event: Event) => {
+      if (event.target !== detail || (event as TransitionEvent).propertyName !== "flex-basis") return;
+      stop();
+      centre();
+    };
+    const timer = setTimeout(() => {
+      stop();
+      centre();
+    }, DETAIL_SEAM_LAND_MS);
+    detail.addEventListener("transitionend", seamLanded);
+    return stop;
   }, [selectedHash]);
 
   // The notice is a sentence about one press, not a banner to dismiss.
