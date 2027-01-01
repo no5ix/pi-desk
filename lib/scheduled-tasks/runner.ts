@@ -376,7 +376,7 @@ export async function executeRun(
     // proceeds normally after this bounded grace period.
     if (isSendLaterTask(task) && !targetBusy) {
       onPromptPreparing?.(sessionId);
-      await new Promise<void>((resolve) => setTimeout(resolve, 450));
+      await new Promise<void>((resolve) => setTimeout(resolve, 900));
     }
     // send() resolves once the prompt is accepted; the run itself ends with prompt_done.
     const admitted = await Promise.race([
