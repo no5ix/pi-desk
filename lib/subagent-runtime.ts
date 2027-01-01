@@ -575,7 +575,7 @@ export function subagentDebugSnapshot(sessionId?: string): { runs: DebugSubagent
       parentSessionId: entry.run.parentSessionId,
       status: typeof entry.run.status === "string" ? entry.run.status : "unknown",
       profile: typeof entry.run.profile === "string" && entry.run.profile ? entry.run.profile : null,
-      background: entry.run.runInBackground === true,
+      background: true,
       resumed: entry.run.resumed === true,
       dispatchedAt: typeof entry.dispatchedAt === "number" ? entry.dispatchedAt : null,
       abortRequested: entry.abortRequested === true,
@@ -867,7 +867,6 @@ export function createSubagentController(
       // isolated checkout it will never use, nor leave one behind for the run that never started.
       refuseWriteCapableChild(request.parentContext, profile.name, () => profile.tools);
 
-      const runInBackground = request.runInBackground ?? profile.runInBackground;
       const isolation = profile.isolation === "off" ? undefined : request.isolation ?? profile.isolation;
       const parentModelRuntime = childModelRuntime(parent);
       // Sized by the window of the model expected to read the copy, and refused before a worktree
@@ -1123,7 +1122,7 @@ export function createSubagentController(
         profile: profile.name,
         description: request.description.trim() || profile.displayName,
         task: request.task,
-        runInBackground,
+        runInBackground: true,
         createdAt,
         resourceSnapshot: {
           version: 1,
@@ -1202,7 +1201,7 @@ export function createSubagentController(
         profile: profile.name,
         description: metadata.description,
         task: request.task,
-        runInBackground,
+        runInBackground: true,
         status: "queued",
         createdAt,
         ...(isolatedWorktree ? { worktreePath: isolatedWorktree.path, worktreeBranch: isolatedWorktree.branch } : {}),
@@ -1221,16 +1220,8 @@ export function createSubagentController(
       request.onUpdate?.(initialRun);
       dependencies.invalidateSessionList();
 
-      const handleParentAbort = () => {
-        stored.abortRequested = true;
-        if (stored.run.status === "queued") stored.cancelQueued?.();
-        else if (stored.mcpWait) stored.mcpWait.abort();
-        else void inner.abort();
-      };
-      if (!runInBackground) {
-        if (request.signal?.aborted) handleParentAbort();
-        else request.signal?.addEventListener("abort", handleParentAbort, { once: true });
-      }
+      // The parent tool call returns immediately. Its later cancellation must not cancel this child.
+      if (request.signal?.aborted) stored.abortRequested = true;
 
       const runToResult = async (): Promise<SubagentRunInfo> => {
         // Reached only when the abort fires while the run is being queued, before `cancelQueued`
@@ -1285,7 +1276,6 @@ export function createSubagentController(
           };
         } finally {
           limiter?.restore();
-          request.signal?.removeEventListener("abort", handleParentAbort);
         }
 
         const cleanupError = await cleanupWorktree(parentSessionId, parent.cwd, isolatedWorktree);
@@ -1337,7 +1327,6 @@ export function createSubagentController(
           finishQueuedAbort,
         );
       } catch (error) {
-        request.signal?.removeEventListener("abort", handleParentAbort);
         if (dropSubagentRun(initialRun.sessionId, stored)) dependencies.invalidateSessionList();
         throw error;
       }
@@ -1387,13 +1376,12 @@ export function createSubagentController(
     // The error reaches the model, so it also says what to do instead.
     if (!existsSync(wrapper.cwd)) throw new Error(`Directory does not exist: ${wrapper.cwd}. Start a new subagent instead.`);
 
-    const runInBackground = request.runInBackground ?? existing.runInBackground;
     const initialRun: SubagentRunInfo = {
       ...existing,
       parentToolCallId: request.parentToolCallId,
       task: request.task,
       description: request.description.trim() || existing.description,
-      runInBackground,
+      runInBackground: true,
       status: "queued",
       completedAt: undefined,
       result: undefined,
@@ -1418,16 +1406,8 @@ export function createSubagentController(
     if (!stored) throw new Error("Subagent is already running");
     request.onUpdate?.(initialRun);
     dependencies.invalidateSessionList();
-    const handleParentAbort = () => {
-      stored.abortRequested = true;
-      if (stored.run.status === "queued") stored.cancelQueued?.();
-      else if (stored.mcpWait) stored.mcpWait.abort();
-      else void wrapper!.inner.abort();
-    };
-    if (!runInBackground) {
-      if (request.signal?.aborted) handleParentAbort();
-      else request.signal?.addEventListener("abort", handleParentAbort, { once: true });
-    }
+    // The parent tool call returns immediately. Its later cancellation must not cancel this child.
+    if (request.signal?.aborted) stored.abortRequested = true;
 
     const runToResult = async (): Promise<SubagentRunInfo> => {
       if (stored.abortRequested) {
@@ -1474,8 +1454,7 @@ export function createSubagentController(
         };
       } finally {
         limiter?.restore();
-        request.signal?.removeEventListener("abort", handleParentAbort);
-      }
+        }
       result = recordResult(manager, result);
       stored.run = result;
       request.onUpdate?.(result);
