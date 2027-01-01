@@ -56,7 +56,7 @@ export async function POST(req: Request) {
       const created = buildTask(body, { now, otherNames: tasks.map((existing) => existing.name) });
       return { tasks: [...tasks, created], result: created };
     });
-    emitScheduledTaskEvent({ type: "task_changed", taskId: task.id });
+    emitScheduledTaskEvent({ type: "task_changed", taskId: task.id, targetSessionId: task.targetSessionId ?? null });
     return NextResponse.json({ task: toTaskView(task, now) }, { status: 201 });
   } catch (error) {
     return errorResponse(error);
