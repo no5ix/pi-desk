@@ -97,3 +97,4 @@ packages/pi-background-tasks/node_modules/
 /pi-desk-conf.json.migrated
 
 .codegraph/
+/pi-desk/composer-outbox.json
