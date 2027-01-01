@@ -1491,7 +1491,6 @@ export function createSubagentController(
         dependencies.invalidateSessionList();
       }, finishQueuedAbort);
     } catch (error) {
-      request.signal?.removeEventListener("abort", handleParentAbort);
       if (dropSubagentRun(request.sessionId, stored)) dependencies.invalidateSessionList();
       throw error;
     }
