@@ -702,7 +702,7 @@ function expectedSubagentModel(
 /**
  * A session pinned to a read-only tool selection (the Read-only preset) keeps the `Agent` tool, so
  * it refuses a child whose tools can write files or run commands: the child would do exactly what
- * the pin keeps the parent from doing. Read-only profiles (`explore`, `plan`) and chat-only ones run.
+ * the pin keeps the parent from doing. Profiles without write-capable tools and chat-only ones run.
  *
  * The pin is read from the parent's own entries, the same source the MCP read-only policy uses
  * (`lib/mcp-read-only-policy.ts`), so the two policies answer from one rule. For a resumed child the
@@ -720,7 +720,7 @@ function refuseWriteCapableChild(
   const writing = tools().filter(isWriteCapableTool);
   if (writing.length === 0) return;
   const list = writing.join(", ");
-  throw new Error(`This session uses a read-only tool selection, so it cannot run the "${name}" subagent, whose tools can change files or run commands (${list}). Use a read-only profile such as "explore" or "plan", or switch the session to a preset that allows changes.`);
+  throw new Error(`This session uses a read-only tool selection, so it cannot run the "${name}" subagent, whose tools can change files or run commands (${list}). Use a profile without write-capable tools, or switch the session to a preset that allows changes.`);
 }
 
 function parentContextText(parent: HostSession): string {
