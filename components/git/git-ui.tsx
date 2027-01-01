@@ -411,6 +411,25 @@ export function GitUnshelveIcon() {
   );
 }
 
+/** Update from upstream: the upstream's commits moving down into the checkout. */
+export function GitPullIcon() {
+  return (
+    <svg {...TAB_ICON}>
+      <path d="M8 2.4v6.4M5.4 6.2 8 8.8l2.6-2.6" />
+      <path d="M2.6 11.4h10.8" />
+    </svg>
+  );
+}
+
+/** The close press's `x`: two strokes crossing in the box's middle. */
+export function GitCloseIcon() {
+  return (
+    <svg {...TAB_ICON}>
+      <path d="M4.6 4.6 11.4 11.4M11.4 4.6 4.6 11.4" />
+    </svg>
+  );
+}
+
 export function GitTrashIcon() {
   return (
     <svg {...TAB_ICON}>

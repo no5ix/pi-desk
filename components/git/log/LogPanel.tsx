@@ -1262,6 +1262,7 @@ export function LogPanel({
         onOpenBlame={onOpenBlame}
         multiHashes={multi}
         currentBranch={currentBranch}
+        onClose={() => setSelectedHash(null)}
       />
     </div>
   );

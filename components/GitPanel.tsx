@@ -17,7 +17,7 @@ import { useGitViewStatusBridge } from "./git/git-status-bridge";
 import { describeGitOperation, gitOperationErrorSummary } from "@/lib/git/operation-labels";
 import type { WorkingTreeFile } from "@/lib/git/types";
 import { MENU_GAP } from "@/lib/menu-placement";
-import { GitBranchIcon, GitCommitIcon, GitIconButton, GitLogIcon, GitRefreshIcon, GitStatusWarningItem, GitSuccessIcon, GitTabs, type Anchored } from "./git/git-ui";
+import { GitBranchIcon, GitCommitIcon, GitIconButton, GitLogIcon, GitPullIcon, GitRefreshIcon, GitStatusWarningItem, GitSuccessIcon, GitTabs, type Anchored } from "./git/git-ui";
 import { withRunningMark } from "@/lib/git/running-label";
 import { FileListIcon, ProjectFolderIcon, WorktreeIcon } from "./GitIcons";
 
@@ -600,6 +600,8 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
    */
   const [fetching, setFetching] = useState(false);
   const [fetchNotice, setFetchNotice] = useState<string | null>(null);
+  const [updatingUpstream, setUpdatingUpstream] = useState(false);
+  const updateInFlightRef = useRef(false);
   /**
    * The branch tree's own sentence in this row: the bulk delete's progress and its summary
    * (2026-08, by request). A running git operation names itself through the operation host,
@@ -749,6 +751,39 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
     fetchForRepoRef.current = activeCwd;
     void fetchAndReload();
   }, [active, activeCwd, fetchAndReload]);
+
+  /**
+   * "Update from its upstream" for the branch this checkout stands on: the branch
+   * row's own `updateBranch` press, lifted into the header beside the fetch. The
+   * current branch is what git pulls into the checkout it is standing in; a branch
+   * git refuses to move (no upstream) answers in the foot row with git's own
+   * sentence, exactly as the row menu's press does.
+   */
+  const updateFromUpstream = useCallback(async () => {
+    const branch = current?.name;
+    if (!branch || updateInFlightRef.current) return;
+    updateInFlightRef.current = true;
+    setFetchNotice(null);
+    setUpdatingUpstream(true);
+    const updateOperation = reportOperation(t("git.op.updateBranch", { branch }));
+    let notice: string;
+    try {
+      // The press reaches the network (git's own pull of the branch's upstream),
+      // so it gets the fetch's deadline, not the 20s local-command default.
+      await gitCommand(target, "updateBranch", { branch }, undefined, { timeoutMs: GIT_FETCH_DEADLINE_MS });
+      notice = t("gitPanel.updateUpstreamDone");
+    } catch (error) {
+      const message = error instanceof GitRequestError && error.message
+        ? error.message
+        : t("gitPanel.updateUpstreamFailedUnknown");
+      notice = t("gitPanel.updateUpstreamFailed", { message });
+    }
+    updateInFlightRef.current = false;
+    setUpdatingUpstream(false);
+    settleOperation(updateOperation);
+    refresh();
+    setFetchNotice(notice);
+  }, [current?.name, refresh, t, target, reportOperation, settleOperation]);
 
   // The event stream says "the repository moved", and the panel re-reads. The
   // batching (one read per watcher burst) lives in `useGitEvents`: this view
@@ -1115,6 +1150,22 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
               at the same time. */}
           <span className={fetching ? "git-panel-spin" : undefined} aria-hidden="true">
             <GitRefreshIcon />
+          </span>
+        </GitIconButton>
+
+        {/* Update from its upstream: the branch row menu's `updateBranch` for the
+            branch this checkout stands on, beside the fetch that reads the remote
+            it updates from. Icon only, like its neighbour: the row is glyph-wide
+            presses, and the words live in the tooltip. */}
+        <GitIconButton
+          label={t("git.branchUpdate")}
+          title={current?.upstream ? t("git.branchUpdateTitle") : t("gitPanel.updateUpstreamNoUpstream")}
+          onClick={() => void updateFromUpstream()}
+          disabled={fetching || updatingUpstream || Boolean(busy) || !current?.upstream}
+          plain
+        >
+          <span className={updatingUpstream ? "git-panel-spin" : undefined} aria-hidden="true">
+            <GitPullIcon />
           </span>
         </GitIconButton>
 

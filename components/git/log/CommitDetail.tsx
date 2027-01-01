@@ -10,6 +10,7 @@ import { CommitRefChips } from "./RefChips";
 import { gitCommand, useGitMutation, useGitStatusNotice, type GitTarget } from "../git-api";
 import { gitOperationErrorSummary } from "@/lib/git/operation-labels";
 import {
+  GitCloseIcon,
   GitIconButton,
   GitRowMenuButton,
   GitState,
@@ -45,6 +46,9 @@ interface Props {
    *  current branch's mark (2px border, semibold ink, #CDC12D) has to reach
    *  them here too, so the two areas draw the branch the same way. */
   currentBranch: string | null;
+  /** The pane's own `x`: releases the commit's selection, so the detail closes and
+   *  the log takes the column back — the same release as pressing the row again. */
+  onClose: () => void;
 }
 
 interface CommitDiffResponse {
@@ -67,6 +71,7 @@ export function CommitDetail({
   onOpenBlame,
   multiHashes,
   currentBranch,
+  onClose,
 }: Props) {
   const { t } = useI18n();
   const { menu, open, close } = useGitMenu();
@@ -325,6 +330,18 @@ export function CommitDetail({
           <span className="git-commit-files-count">
             {t("git.fileCount", { count: files?.length ?? 0 })}
           </span>
+          {/* The pane's own `x`, at the head's far edge — the count's old place:
+              the press that closes the detail, the same release as pressing the
+              row again. */}
+          <button
+            type="button"
+            className="git-commit-files-close"
+            title={t("gitPanel.closeCommitDetail")}
+            aria-label={t("gitPanel.closeCommitDetail")}
+            onClick={() => onClose()}
+          >
+            <GitCloseIcon />
+          </button>
         </div>
         {files === null ? <GitState kind="loading" text={t("git.commitFilesLoading")} /> : null}
         {files && files.length === 0 ? <GitState kind="empty" text={t("git.commitFilesEmpty")} /> : null}

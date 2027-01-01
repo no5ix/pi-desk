@@ -24839,15 +24839,46 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
      read heavier than the head row opening it a few rows above — one panel, two weights of the
      same division (2026-12, by request). */
   border-top: var(--hairline) solid var(--separator, var(--border));
+  /* Open and close animate (2026-12, by request): the box grows out of the log's seam on the
+     fold's own curve (the 220ms `0.2, 0, 0, 1` the commit page's fold uses), its content fades
+     in over it, and the seam paints with the box. `overflow: hidden` is what lets the grid's
+     columns clip while the basis shrinks; `visibility` flips at the ends only — immediate on
+     open, delayed past the collapse on close — so the closed box is out of the tab order and
+     the a11y tree, as `display: none` kept it. */
+  overflow: hidden;
+  opacity: 1;
+  visibility: visible;
+  transition:
+    flex-basis 220ms cubic-bezier(0.2, 0, 0, 1),
+    opacity 160ms ease,
+    border-top-color 220ms ease,
+    visibility 0s linear 0s;
 }
 
 /* Nothing picked: the detail box is one sentence ("Pick a commit.") and it kept 45% of the
    panel, so the log — capped at `flex: 1 1 55%` — stopped a third of the way down the column
    under a box that shows nothing (2026-12, by request). Empty, the detail takes no box: its
    seam and its half of the height go away, and the log's own `flex-grow` fills the whole
-   column, on the split and on the phone's stack alike. */
+   column, on the split and on the phone's stack alike. The height now collapses through
+   `flex-basis` (220ms, by request) instead of `display: none`, so the same sentence is what
+   the reader watches fold away. */
 .git-commit-detail.is-empty {
-  display: none;
+  flex-basis: 0%;
+  opacity: 0;
+  border-top-color: transparent;
+  visibility: hidden;
+  transition:
+    flex-basis 220ms cubic-bezier(0.2, 0, 0, 1),
+    opacity 120ms ease,
+    border-top-color 220ms ease,
+    visibility 0s linear 220ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .git-commit-detail,
+  .git-commit-detail.is-empty {
+    transition: none;
+  }
 }
 
 .git-commit-detail-header {
@@ -24929,8 +24960,33 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
   letter-spacing: 0.04em;
 }
 
+/* The count qualifies the FILES label, so it sits beside it, one step smaller and one step
+   shallower: the row's label stays the loudest word in the row (2026-12, by request). The
+   head's far edge — the count's old place — is the `x` that closes the detail. */
 .git-commit-files-count {
+  color: var(--text-dim);
+  font-size: calc(var(--fs-micro) - 1px);
+}
+
+.git-commit-files-close {
   margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.git-commit-files-close:hover {
+  background: var(--bg-hover);
+  color: var(--text);
 }
 
 .git-file-group-label {
