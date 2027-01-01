@@ -3048,7 +3048,12 @@ function TextFileViewer({
    * tab whose diff disappeared must never fall through to the read view's renderer while
    * it waits for the effect.
    */
-  const diffDemoted = diffResolved && !diffLoading && !hasDiff && !gitDiffDenial && !compareFailed;
+  // A changed-file row explicitly asks for Diff. Keep that requested view even if
+  // the first diff read races the repository's status snapshot and briefly reports no
+  // change; silently demoting it to Edit defeats the action the row just performed.
+  const preserveRequestedDiff = initialDisplayMode === "diff";
+  const diffDemoted = !preserveRequestedDiff
+    && diffResolved && !diffLoading && !hasDiff && !gitDiffDenial && !compareFailed;
   const effectiveDisplayMode = isDeletedDiff
     ? "diff"
     : displayMode === "diff" && diffDemoted
