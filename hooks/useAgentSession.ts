@@ -99,7 +99,7 @@ import { errorMessage } from "@/lib/errors";
 import { scheduledApi, ScheduledApiError, type TaskInput } from "@/lib/scheduled-tasks/client";
 import { onScheduledTaskEvent, refreshScheduledTasks, upsertScheduledTask } from "./useScheduledTasks";
 import type { ScheduledTaskView } from "@/lib/scheduled-tasks/types";
-import { buildSendLaterTaskInput, markSendLaterDockPage, sendLaterTimeIsValid, uniqueSendLaterName } from "@/lib/send-later";
+import { buildSendLaterTaskInput, markSendLaterDockPage, readSendLaterDockIds, sendLaterTimeIsValid, uniqueSendLaterName } from "@/lib/send-later";
 
 export interface SessionData {
   sessionId: string;
@@ -4573,7 +4573,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
    * mover (the delivered user entry joins through the stream's queue rules), so no
    * optimistic row is put up beside a streaming answer.
    */
-  const handleSendNowTask = useCallback(async (task: ScheduledTaskView, dispatchRun = true, automaticRunId?: string): Promise<void> => {
+  const handleSendNowTask = useCallback(async (task: ScheduledTaskView, dispatchRun = true, automaticRunId?: string, presentationSessionId?: string): Promise<void> => {
     const promptText = task.prompt;
     const imageBlocks = (task.images ?? []).length
       ? [
@@ -4595,13 +4595,16 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     } as AgentMessage;
     if (!dispatchRun && automaticRunId) {
       automaticScheduledPresentationRef.current.set(automaticRunId, {
-        sessionId: task.targetSessionId ?? "",
+        sessionId: presentationSessionId ?? task.targetSessionId ?? "",
         messageKey: userMessageKey(userMsg),
       });
     }
     // The task names the conversation this page is showing: the click can send into it here.
-    const localTarget = task.targetSessionId != null
-      && (task.targetSessionId === sessionIdRef.current || task.targetSessionId === session?.id);
+    const targetSessionId = presentationSessionId ?? task.targetSessionId ?? null;
+    const localTarget = targetSessionId != null
+      && (targetSessionId === sessionIdRef.current
+        || targetSessionId === session?.id
+        || (!dispatchRun && isNew && sessionIdRef.current === null));
     if (localTarget && (agentRunningRef.current || bashRunningRef.current)) {
       // Already at work: pi's queue rules own the delivery, so the scheduler's run stays the
       // only mover — the card retires when the delivered entry lands, as it always did.
@@ -4637,7 +4640,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     });
     // The click put this conversation at work (the scheduler's own `agent_start` will take
     // the mark over from the running feed a few seconds later).
-    if (localTarget) onSendNowRunningChange?.(task.targetSessionId ?? null);
+    if (localTarget) onSendNowRunningChange?.(targetSessionId);
     const entranceDone = armPromptEntrance(submissionId);
     const settleInFlight = () => {
       const next = new Set(sendNowInFlightRef.current);
@@ -4649,7 +4652,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     // session identity that owns that page so a late scheduler error cannot remove rows,
     // clear entry ids, or reset run state on a conversation the reader switched to.
     const originPageSessionId = sessionPropIdRef.current;
-    let ownedSessionId: string | null = task.targetSessionId ?? null;
+    let ownedSessionId: string | null = targetSessionId;
     let pageMoved = false;
     const takeBackRow = () => {
       optimisticPendingMessageRef.current = null;
@@ -4677,10 +4680,18 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         // line, and no takeBackRow (the switch's reset already folded the row, and
         // dropQueuedLiveEntryId would steal the new page's tail entry id).
         const onScreen = sessionPropIdRef.current;
-        if (onScreen !== task.targetSessionId) {
+        if (onScreen !== targetSessionId) {
           pageMoved = true;
           clearPromptEntrance();
-          if (!dispatchRun) return;
+          if (!dispatchRun) {
+            // A folder-targeted Send Later has no session until the timer fires. The runner
+            // has now created it; promote this task's owning New Session page after the
+            // same prompt entrance, rather than minting a second conversation.
+            if (isNew && presentationSessionId && onScreen === null) {
+              promoteNewSession(presentationSessionId, 1, promptText);
+            }
+            return;
+          }
           const { run: movedRun } = await scheduledApi.run(task.id);
           await refreshScheduledTasks();
           settleInFlight();
@@ -4784,17 +4795,28 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   useEffect(() => onScheduledTaskEvent((event) => {
     if (event.type === "run_preparing") {
       const visibleSessionId = sessionIdRef.current ?? session?.id ?? null;
-      if (!visibleSessionId || event.sessionId !== visibleSessionId) return;
+      const ownsExistingConversation = visibleSessionId !== null && event.sessionId === visibleSessionId;
+      const ownsFolderPage = visibleSessionId === null
+        && isNew
+        && Boolean(newSessionCwd)
+        && readSendLaterDockIds(newSessionCwd).includes(event.taskId);
+      if (!ownsExistingConversation && !ownsFolderPage) return;
       if (agentRunningRef.current || bashRunningRef.current) return;
       if (automaticScheduledPresentationRef.current.has(event.runId)) return;
       void scheduledApi.get(event.taskId).then(({ task }) => {
         const currentSessionId = sessionIdRef.current ?? session?.id ?? null;
-        if (currentSessionId !== event.sessionId
-          || task.targetSessionId !== event.sessionId
+        const stillOwnsExistingConversation = currentSessionId !== null && currentSessionId === event.sessionId;
+        const stillOwnsFolderPage = currentSessionId === null
+          && isNew
+          && Boolean(newSessionCwd)
+          && newSessionCwd === task.cwd
+          && readSendLaterDockIds(newSessionCwd).includes(event.taskId);
+        if ((!stillOwnsExistingConversation && !stillOwnsFolderPage)
+          || (task.targetSessionId && task.targetSessionId !== event.sessionId)
           || agentRunningRef.current
           || bashRunningRef.current
           || automaticScheduledPresentationRef.current.has(event.runId)) return;
-        return handleSendNowTask(task, false, event.runId);
+        return handleSendNowTask(task, false, event.runId, event.sessionId);
       }).catch((error) => {
         console.warn("Could not prepare the Send Later transcript row:", error);
       });
@@ -4823,7 +4845,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       clearPromptEntrance();
       onSendNowRunningChange?.(null);
     }
-  }), [clearPromptEntrance, dispatch, dropQueuedLiveEntryId, handleSendNowTask, onSendNowRunningChange, session?.id, setMessages]);
+  }), [clearPromptEntrance, dispatch, dropQueuedLiveEntryId, handleSendNowTask, isNew, newSessionCwd, onSendNowRunningChange, session?.id, setMessages]);
 
   const executeBash = useCallback(async (command: string, excludeFromContext: boolean) => {
     if (agentRunningRef.current || bashRunningRef.current) return;
