@@ -454,8 +454,12 @@ export interface SessionInfo {
     | { kind: "side"; parentSessionId: string }
     /** The supervisor's evaluator of this worker conversation. Attached by /api/sessions from
      *  `<agentDir>/pi-web/supervisor-evaluators.json` (the one pair per worker), so the evaluator's
-     *  row folds under the worker exactly like a subagent run instead of standing beside it. */
-    | { kind: "evaluator"; parentSessionId: string }
+     *  row folds under the worker exactly like a subagent run instead of standing beside it.
+     *  `inspecting` is the evaluator's own running mark, read from its transcript by /api/sessions:
+     *  the brief is delivered and the verdict answer has not been written yet — the same fact the
+     *  chat prints `Waiting for model…` over. The row shows the refresh icon on it while the live
+     *  registry says nothing (a slow local model outlives the wrapper's reporting window). */
+    | { kind: "evaluator"; parentSessionId: string; inspecting?: boolean }
     /** Independent Bash permission Sentinel owned by this worker. */
     | { kind: "sentinel"; parentSessionId: string };
   /** Main repo root shared by all worktrees of this cwd (cwd itself for non-git dirs).

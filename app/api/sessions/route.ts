@@ -16,7 +16,7 @@ import {
 } from "@/lib/runtime-client";
 import { startServerPerf } from "@/lib/perf";
 import { attachScheduledRelations } from "@/lib/scheduled-tasks/run-index";
-import { attachSupervisorEvaluatorRelations, collectLiveEvaluatorParents, deriveEvaluatorParentsForList, supervisorEvaluatorParentIndex } from "@/lib/supervisor-evaluator-store";
+import { attachSupervisorEvaluatorRelations, collectLiveEvaluatorParents, deriveEvaluatorParentsForList, evaluatorInspectingFromTail, readFileTailSync, supervisorEvaluatorParentIndex } from "@/lib/supervisor-evaluator-store";
 import { attachSentinelRelations } from "@/lib/sentinel-store";
 import { ensureChatWorkspace, pruneEmptyChatFolders } from "@/lib/chat-workspace";
 import { allowFileRoot } from "@/lib/file-access";
@@ -82,7 +82,14 @@ export async function GET(req: Request) {
       .map((session) => {
         const firstMessage = sessionListFirstMessage(session.firstMessage);
         return firstMessage === session.firstMessage ? session : { ...session, firstMessage };
-      });
+      })
+      // The evaluator's own running mark, read from its transcript: the brief delivered and the
+      // verdict not yet written is the inspection in flight, the same fact the chat prints
+      // `Waiting for model…` over. The sidebar draws the refresh icon on it when the live registry
+      // says nothing — a slow local model's inspection outlives the wrapper's reporting window.
+      .map((session) => (session.relation?.kind === "evaluator" && session.path
+        ? { ...session, relation: { ...session.relation, inspecting: evaluatorInspectingFromTail(readFileTailSync(session.path)) } }
+        : session));
     const payload = {
       sessions,
       sessionListVersion,

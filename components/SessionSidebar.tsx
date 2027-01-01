@@ -3276,8 +3276,10 @@ const SessionFamilyItem = memo(function SessionFamilyItem({
             : node.session.id === selectedSessionId
               || (!!node.session.sendLater?.sessionId && node.session.sendLater.sessionId === selectedSessionId)}
           isRunning={familySessions
-            ? familySessions.some((session) => runningSessionIds.has(session.id))
-            : runningSessionIds.has(node.session.id)}
+            ? familySessions.some((session) => runningSessionIds.has(session.id)
+                || (session.relation?.kind === "evaluator" && session.relation.inspecting === true))
+            : runningSessionIds.has(node.session.id)
+              || (node.session.relation?.kind === "evaluator" && node.session.relation.inspecting === true)}
           // A result to read: this row's session, or a run nested under it. The group leads
           // with this row for the same reason, so the row the header's unread chip counts
           // wears the unread mark and is reachable in one tap.

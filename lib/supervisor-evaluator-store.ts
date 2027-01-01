@@ -234,6 +234,42 @@ export function readFileTailSync(filePath: string, maxBytes = EVALUATOR_RELATION
   }
 }
 
+/**
+ * Is this evaluator's inspection in flight? The transcript answers: the last whole message
+ * written is the brief (a user entry) or a tool result and no assistant answer follows it —
+ * the model has not spoken yet. That is exactly the fact the chat prints
+ * `Waiting for model…` over, and the sidebar's refresh mark is answered by it, not by the
+ * live registry alone: a local model legitimately outlives the wrapper's patience for one
+ * inspection (measured: 15m26s and 26m for a single read), and the row must keep saying
+ * "working" across that window. The verdict answer (an assistant entry) flips it back.
+ *
+ * The bounded tail read can cut a large answer mid-JSON; only whole lines are parsed, so a
+ * window whose last whole message is the brief keeps the mark true until the verdict entry
+ * lands. A tail with no message at all answers false — an inherited branch copy is no
+ * inspection of its own.
+ */
+export function evaluatorInspectingFromTail(tailText: string | null): boolean {
+  if (!tailText) return false;
+  const lines = tailText.split("\n");
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i].trim();
+    if (!line) continue;
+    let entry: unknown;
+    try {
+      entry = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (!entry || typeof entry !== "object") continue;
+    const record = entry as { type?: unknown; message?: { role?: unknown } };
+    if (record.type !== "message") continue;
+    const role = record.message?.role;
+    if (role === "assistant") return false;
+    if (role === "user" || role === "toolResult") return true;
+  }
+  return false;
+}
+
 // The brief's intro as the coordinator wrote it across formats: the article and any qualifying
 // word ("a temporary, independent, read-only evaluator") move, the role words do not.
 const EVALUATOR_BRIEF_INTRO = /independent, read-only evaluator for a Pi worker session/;

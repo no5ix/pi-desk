@@ -72,7 +72,9 @@ export function countTreeDescendants(node: SessionTreeNode): number {
  *
  * Nested runs count: a run under a run is still the family's live work, and the folded row says
  * what it holds. A subagent's own file status answers for a run the runtime no longer reports
- * (`running` / `queued`); a side chat, evaluator, and Sentinel have no subagent status of their own, so only the
+ * (`running` / `queued`); the evaluator carries its own mark for the same reason (`inspecting`:
+ * the brief is delivered and the verdict answer is not written yet, the fact the chat prints
+ * `Waiting for model…` over); a side chat and the Sentinel have no status of their own, so only the
  * live set answers for them. The parent's own run is never one of its children's. */
 export function countRunningFamilySessions(
   node: SessionTreeNode,
@@ -82,7 +84,8 @@ export function countRunningFamilySessions(
   for (const child of node.children) {
     const relation = child.session.relation;
     const running = runningIds.has(child.session.id)
-      || (relation?.kind === "subagent" && (relation.status === "running" || relation.status === "queued"));
+      || (relation?.kind === "subagent" && (relation.status === "running" || relation.status === "queued"))
+      || (relation?.kind === "evaluator" && relation.inspecting === true);
     if (running) live += 1;
     live += countRunningFamilySessions(child, runningIds);
   }

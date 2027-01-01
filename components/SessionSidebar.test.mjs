@@ -219,7 +219,8 @@ test("a transient running row keeps the trailing slot and the hover … button",
 test("hides subagent rows and aggregates their state into the main session row", () => {
   assert.match(source, /const sessionFamilies = useMemo\(\s*\(\) => listSessionFamilies\(projectSessions\),/);
   assert.match(source, /familySessions\.some\(\(session\) => session\.id === selectedSessionId\)/);
-  assert.match(source, /familySessions\.some\(\(session\) => runningSessionIds\.has\(session\.id\)\)/);
+  assert.match(source, /familySessions\.some\(\(session\) => runningSessionIds\.has\(session\.id\)\s*\|\| \(session\.relation\?\.kind === "evaluator" && session\.relation\.inspecting === true\)\)/);
+  assert.match(source, /runningSessionIds\.has\(node\.session\.id\)\s*\|\| \(node\.session\.relation\?\.kind === "evaluator" && node\.session\.relation\.inspecting === true\)/, "the evaluator's own row wears the refresh icon while its inspection is in flight — the transcript says the brief is delivered and the verdict answer is not written, the fact the chat prints Waiting for model over; the live registry alone misses it when the slow model outlives the wrapper's reporting window");
   assert.doesNotMatch(source, /function SessionTreeItem/);
 });
 
