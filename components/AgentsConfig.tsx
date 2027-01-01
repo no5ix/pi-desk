@@ -61,7 +61,6 @@ const EMPTY_PROFILE: EditableProfile = {
   loadExtensions: false,
   promptMode: "append",
   inheritContext: false,
-  runInBackground: false,
   enabled: true,
 };
 
@@ -100,7 +99,6 @@ function editableProfile(profile: SubagentProfile): EditableProfile {
     ...(profile.thinking ? { thinking: profile.thinking } : {}),
     ...(profile.maxTurns ? { maxTurns: profile.maxTurns } : {}),
     inheritContext: profile.inheritContext,
-    runInBackground: profile.runInBackground,
     enabled: profile.enabled,
   };
 }
@@ -661,7 +659,6 @@ export function AgentsConfig({
 
                   <div style={{ display: "flex", flexWrap: "wrap", gap: "10px 20px" }}>
                     <Toggle label={t("agents.inheritContext")} disabled={disabled} checked={draft.inheritContext} onChange={(checked) => update("inheritContext", checked)} />
-                    <Toggle label={t("agents.background")} disabled={disabled} checked={draft.runInBackground} onChange={(checked) => update("runInBackground", checked)} />
                   </div>
                 </ConfigDetailStack>
               )}
