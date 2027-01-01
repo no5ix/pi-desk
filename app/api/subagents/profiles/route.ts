@@ -95,7 +95,6 @@ export async function PATCH(req: Request) {
       thinking: source.thinking,
       maxTurns: source.maxTurns,
       inheritContext: source.inheritContext,
-      runInBackground: source.runInBackground,
       color: source.color,
       isolation: source.isolation,
       persistSession: source.persistSession,
