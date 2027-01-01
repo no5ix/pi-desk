@@ -136,6 +136,24 @@ assert.ok(rapidMax < 240 / 3, `a mid-flight reversal stays continuous: largest f
 assert.equal(rapid[rapid.length - 1].display, "none", "the rapid sequence ends hidden");
 assert.equal(rapid[rapid.length - 1].w, 0, "the rapid sequence ends at zero width");
 
+
+// --- repeated complete cycles: every toggle must remain operable --------------------
+for (let cycle = 1; cycle <= 3; cycle += 1) {
+  const cycleOpen = await clickAndSample();
+  const visibleOpen = cycleOpen.filter((sample) => sample.display !== "none");
+  assert.ok(visibleOpen.length > 15, `cycle ${cycle}: reopening keeps the panel mounted and visible`);
+  assert.ok(visibleOpen.some((sample) => sample.w > 0 && sample.w < 240),
+    `cycle ${cycle}: reopening has intermediate animation frames`);
+  assert.equal(visibleOpen.at(-1).w, 240, `cycle ${cycle}: reopening reaches full width`);
+
+  const cycleClose = await clickAndSample();
+  const visibleClose = cycleClose.filter((sample) => sample.display !== "none");
+  assert.ok(visibleClose.length > 15, `cycle ${cycle}: closing remains visible during the slide`);
+  assert.ok(visibleClose.some((sample) => sample.w > 0 && sample.w < 240),
+    `cycle ${cycle}: closing has intermediate animation frames`);
+  assert.equal(cycleClose.at(-1).display, "none", `cycle ${cycle}: closing reaches hidden state`);
+}
+
 await browser.close();
 server.close();
 console.log("file-tree-fold: ok");
