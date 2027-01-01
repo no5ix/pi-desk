@@ -81,6 +81,21 @@ test("the send-later dock band is the composer's own centred column", () => {
   assert.ok(!pendingSource.includes("aria-expanded={expanded}"), "the prompt no longer has an expand state");
 });
 
+test("the New Session page keeps its scheduled prompt's card without a remount", () => {
+  // The report: open a New Session page, arm Send Later, press Send - the page went back to
+  // the blank welcome with no prompt. The optimistic "Creating" row folded, and the real
+  // waiting card never landed: pendingSendLaterTasks shows a folder-targeted task only to a
+  // page whose dock record claims it, and the page read that record once at mount. Scheduling
+  // from THIS page writes the task id into the record (useAgentSession markSendLaterDockPage)
+  // without moving newSessionCwd and without a remount - so the record read must follow the
+  // task store's news, and the real card takes the optimistic row's slot in the same beat.
+  const memoStart = source.indexOf("const folderDockIds = useMemo(");
+  assert.notEqual(memoStart, -1, "the folder dock record read is gone from ChatWindow");
+  const memo = source.slice(memoStart, source.indexOf(");", memoStart));
+  assert.match(memo, /[isNew,s*newSessionCwd,s*scheduledTasks,s*]/,
+    "the dock record must re-read when the task store changes, not only on a page remount");
+});
+
 test("a folder-targeted row's Send now hands the press to the page's own send flow", () => {
   // The ↑ on a row the New Session page scheduled by folder: the task has no conversation, so
   // running it (the old flow) prompted a conversation the reader could not see - the page stayed

@@ -569,10 +569,16 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
    */
   const folderDockIds = useMemo(
     () => new Set(isNew ? readSendLaterDockIds(newSessionCwd) : []),
-    // The record is per-folder and changes only when this shell opens a page for the
-    // folder (handleNewSession clears it, the sidebar row marks it) - each of those moves
-    // `newSessionCwd` and remounts the page, so the read lands fresh on its own.
-    [isNew, newSessionCwd],
+    // The record is per-folder. A shell page move for the folder (handleNewSession clears
+    // the record, the sidebar's send-later row marks it) remounts the page, so those
+    // writes re-read on their own. The page's OWN claim does not: scheduling a prompt from
+    // this New Session page writes the task id into the record (useAgentSession's
+    // markSendLaterDockPage) in the same beat that drops the optimistic row, so the read
+    // follows the task store - the real waiting card replaces the optimistic row at once.
+    // Read once at mount, the Set stayed blank and the page fell back to the empty welcome
+    // with no card (the report: a Send Later press on a New Session page "returns to the
+    // default new session page without any prompt").
+    [isNew, newSessionCwd, scheduledTasks],
   );
   const pendingSendLater = useMemo(
     () => pendingSendLaterTasks(
