@@ -1218,8 +1218,16 @@ export function createSubagentController(
       request.onUpdate?.(initialRun);
       dependencies.invalidateSessionList();
 
-      // The parent tool call returns immediately. Its later cancellation must not cancel this child.
-      if (request.signal?.aborted) stored.abortRequested = true;
+      // The parent may cancel while this launch is still being prepared. Keep the signal
+      // attached only until start() returns; after that, the child owns its own lifecycle.
+      const handleStartupAbort = () => {
+        stored.abortRequested = true;
+        if (stored.run.status === "queued") stored.cancelQueued?.();
+        else if (stored.mcpWait) stored.mcpWait.abort();
+        else void inner.abort();
+      };
+      if (request.signal?.aborted) handleStartupAbort();
+      else request.signal?.addEventListener("abort", handleStartupAbort, { once: true });
 
       const runToResult = async (): Promise<SubagentRunInfo> => {
         // Reached only when the abort fires while the run is being queued, before `cancelQueued`
@@ -1325,6 +1333,7 @@ export function createSubagentController(
           finishQueuedAbort,
         );
       } catch (error) {
+        request.signal?.removeEventListener("abort", handleStartupAbort);
         if (dropSubagentRun(initialRun.sessionId, stored)) dependencies.invalidateSessionList();
         throw error;
       }
@@ -1403,8 +1412,15 @@ export function createSubagentController(
     if (!stored) throw new Error("Subagent is already running");
     request.onUpdate?.(initialRun);
     dependencies.invalidateSessionList();
-    // The parent tool call returns immediately. Its later cancellation must not cancel this child.
-    if (request.signal?.aborted) stored.abortRequested = true;
+    // Keep parent cancellation attached only while resume() is preparing the launch.
+    const handleStartupAbort = () => {
+      stored.abortRequested = true;
+      if (stored.run.status === "queued") stored.cancelQueued?.();
+      else if (stored.mcpWait) stored.mcpWait.abort();
+      else void wrapper!.inner.abort();
+    };
+    if (request.signal?.aborted) handleStartupAbort();
+    else request.signal?.addEventListener("abort", handleStartupAbort, { once: true });
 
     const runToResult = async (): Promise<SubagentRunInfo> => {
       if (stored.abortRequested) {
@@ -1488,6 +1504,7 @@ export function createSubagentController(
         dependencies.invalidateSessionList();
       }, finishQueuedAbort);
     } catch (error) {
+      request.signal?.removeEventListener("abort", handleStartupAbort);
       if (dropSubagentRun(request.sessionId, stored)) dependencies.invalidateSessionList();
       throw error;
     }
@@ -1497,6 +1514,7 @@ export function createSubagentController(
       if (dropSubagentRun(request.sessionId, stored)) dependencies.invalidateSessionList();
       resolveCompletion({ ...initialRun, status: "failed", completedAt: new Date().toISOString(), error: errorMessage(error) });
     });
+    request.signal?.removeEventListener("abort", handleStartupAbort);
     return { run: stored.run, completion };
   }
 
