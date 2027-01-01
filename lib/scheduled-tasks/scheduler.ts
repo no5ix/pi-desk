@@ -392,6 +392,16 @@ export class Scheduler {
           // The session stays open, so the user can open it from the page and answer.
           const sessionId = listRuns(task.id, this.agentDir).find((run) => run.runId === runId)?.sessionId;
           emitScheduledTaskEvent({ type: "run_attention", taskId: claimedTask.id, taskName: claimedTask.name, runId, ...(sessionId ? { sessionId } : {}) });
+        }, (sessionId) => {
+          // Sent before the runner admits the prompt. A connected target chat can animate
+          // the optimistic transcript row while the runner waits its bounded presentation grace.
+          emitScheduledTaskEvent({
+            type: "run_preparing",
+            taskId: claimedTask.id,
+            runId,
+            sessionId,
+            trigger: info.trigger,
+          });
         });
       }
       const finished = updateRun(task.id, runId, (run) => ({
