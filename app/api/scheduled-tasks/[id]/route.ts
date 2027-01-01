@@ -43,7 +43,7 @@ export async function PATCH(req: Request, { params }: Params) {
       return applyTaskPatch(task, patch, { now, otherNames: others });
     });
     if (!updated) return NextResponse.json({ error: "Task not found" }, { status: 404 });
-    emitScheduledTaskEvent({ type: "task_changed", taskId: id });
+    emitScheduledTaskEvent({ type: "task_changed", taskId: id, targetSessionId: updated.targetSessionId ?? null });
     return NextResponse.json({ task: toTaskView(updated, now) });
   } catch (error) {
     if (error instanceof Error && error.name === "StaleScheduledTaskUpdateError") {
