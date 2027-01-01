@@ -14939,6 +14939,17 @@ html.native-desktop :is(
 /* Composer controls that used to track hover in JS                           */
 /* -------------------------------------------------------------------------- */
 
+/* All three message bands above the composer share one responsive inset. Keeping this
+   on their prepare-row wrappers (rather than their inner pills) makes the synced copies,
+   queued prompts and steer panel line up as one stack on phones and desktop alike. */
+.composer-message-band-prepare {
+  margin-inline: 18px;
+  min-width: 0;
+}
+@media (max-width: 480px) {
+  .composer-message-band-prepare { margin-inline: 10px; }
+}
+
 /* The queued steering / follow-up panel above the composer card. It is a card of
    the same surface as the composer, so it sits shallower than the page behind it
    and wears a wide arc; every chip inside it (the `Steer` label, `Recall to input`)
@@ -16946,7 +16957,6 @@ html.native-desktop :is(
  * The -12px that merges the tray's square edge into the card therefore lives on the row, and only
  * while the row has content — an empty row must not pull the card up by 12px. */
 .composer-outbox-prepare {
-  margin-inline: 18px;
   min-width: 0;
   /* The -12px dock is state-gated (`is-open` / `is-closing` — an empty row must not pull the
    * card up), so the frame the closing ghost unmounts used to hand the card a 12px step: the
@@ -17074,7 +17084,6 @@ html.native-desktop :is(
 .composer-outbox button:focus-visible { outline: 2px solid var(--text); outline-offset: 1px; }
 .composer-outbox button:disabled { opacity: 0.5; cursor: default; }
 @media (max-width: 480px) {
-  .composer-outbox-prepare { margin-inline: 10px; }
   .composer-outbox { margin-inline: 0; }
   .composer-outbox-row { gap: 4px; }
   .composer-outbox-mark { display: none; }
@@ -17107,7 +17116,6 @@ html.native-desktop :is(
    Left flush (`margin: 0` from `.composer-outbox`), a synced copy spanned the whole wrap and
    read wider than the queued prompt directly under it, on every width and worst on a phone. */
 .composer-device-copies-prepare {
-  margin-inline: 18px;
   min-width: 0;
 }
 /* The seam of the copies box and the queued tray, as with the card below, belongs to the
@@ -17157,7 +17165,6 @@ html.native-desktop :is(
   .composer-copy-use { gap: 4px; }
   /* The phone's queued tray inset is 10px, not 18px (`max-width: 480px` above); the copies
      box's prepare row follows the same number so the two boxes are one width under a finger. */
-  .composer-device-copies-prepare { margin-inline: 10px; }
 }
 
 .native-primary-button.composer-send-button:hover:not(:disabled) {

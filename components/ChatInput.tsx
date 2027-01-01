@@ -3586,7 +3586,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
           />
         )}
         {/* Queued steering / follow-up messages (delivered by pi on upcoming turns) */}
-        <ComposerPrepareRow open={queueBandOpen} className="composer-queue-prepare">
+        <ComposerPrepareRow open={queueBandOpen} className="composer-message-band-prepare composer-queue-prepare">
           {queueBandOpen && (
             <div className="composer-queue-panel">
             <div className="composer-queue-header">
@@ -4120,7 +4120,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
               />
             )}
           </ComposerPrepareRow>
-          <ComposerPrepareRow open={deviceCopies.length > 0} className="composer-device-copies-prepare">
+          <ComposerPrepareRow open={deviceCopies.length > 0} className="composer-message-band-prepare composer-device-copies-prepare">
             {/* The other devices' copies dock above the card. They open and close on the
                 previews' curve for the same reason as the queued tray below: the box lives in
                 the band the composer floats over the transcript's tail, so a copy arriving on
@@ -4130,7 +4130,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
                 fold, so the box closes carrying rows and not an empty box. */}
             <ComposerDeviceCopies copies={deviceCopies} onUse={applyDeviceCopy} />
           </ComposerPrepareRow>
-          <ComposerPrepareRow open={(queuedMessages?.pending?.length ?? 0) > 0} className="composer-outbox-prepare">
+          <ComposerPrepareRow open={(queuedMessages?.pending?.length ?? 0) > 0} className="composer-message-band-prepare composer-outbox-prepare">
             {/* The queued prompts dock above the card. They open and close on the previews' curve
                 for the same reason: the tray lives in the band the composer floats over the
                 transcript's tail, so queueing a prompt, pressing Send now, or deleting a row must
