@@ -1,7 +1,6 @@
 "use client";
 
 import { useI18n } from "@/hooks/useI18n";
-import { TasksPageIcon } from "../PageKindIcon";
 
 export type TasksMode = "list" | "calendar";
 
@@ -32,14 +31,35 @@ function CalendarModeIcon({ size = 14, className }: { size?: number; className?:
   );
 }
 
+/** The list mode's mark: three rows with leading ticks — a list of sessions. The switch
+ * draws its two modes (list rows, month sheet), never the page's own pulse: that glyph is
+ * the centred title right beside the switch, and repeating it inside the switch would make
+ * one drawing name two things. */
+function ListModeIcon({ size = 14, className }: { size?: number; className?: string }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      aria-hidden="true"
+    >
+      <path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" />
+    </svg>
+  );
+}
+
 /**
  * The Tasks / Calendar switch. It rides the app header's **leftmost corner** as a direct
  * child of the bar (components/AppShell.tsx), while the page's glyph and word stay centred
- * over the bar like every other page. The two modes are drawn, not written: the list mode
- * answers with the page's own pulse (the one glyph the Tasks row, the header and this switch
- * share — components/PageKindIcon.tsx), the calendar mode with the month sheet. Each button
- * keeps its word as the accessible name and the tip, so the control reads the same to a
- * screen reader and to a finger that holds it.
+ * over the bar like every other page. The two modes are drawn, not written: the list rows
+ * and the month sheet. Each button keeps its word as the accessible name and the tip, so
+ * the control reads the same to a screen reader and to a finger that holds it.
  */
 export function TasksModeSwitch({ mode, onModeChange }: Props) {
   const { t } = useI18n();
@@ -54,7 +74,7 @@ export function TasksModeSwitch({ mode, onModeChange }: Props) {
         title={listLabel}
         onClick={() => onModeChange("list")}
       >
-        <TasksPageIcon size={14} />
+        <ListModeIcon size={14} />
       </button>
       <button
         type="button"

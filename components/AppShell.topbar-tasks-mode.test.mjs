@@ -10,9 +10,9 @@ const modeSwitch = await readFile(new URL("./tasks/TasksModeSwitch.tsx", import.
 // as every other page draws (the Tasks look is the Scheduled look), and the Tasks / Calendar
 // switch rides the header's **leftmost corner** as a direct child of the bar — the lane the
 // Scheduled page's "All tasks" back uses. The centred title row is a label layer over the
-// whole bar, so the two never push each other. The switch is drawn, not written: the page's
-// own pulse for the list mode, the month sheet for the calendar, each word kept as the
-// accessible name.
+// whole bar, so the two never push each other. The switch is drawn, not written: list rows
+// for the list mode and the month sheet for the calendar — its own marks, not the page's
+// pulse — each word kept as the accessible name.
 test("the Tasks page keeps the plain centred glyph+word title", () => {
   assert.ok(shell.includes('<PageKindGlyph view={topBarPageIcon} size={14} className="app-topbar-page-icon" />'));
   assert.ok(shell.includes(">{topBarTitle}</span>"));
@@ -38,10 +38,12 @@ test("the switch's CSS lane mirrors the Scheduled back: bar flow, own size, poin
 });
 
 test("the two modes are icons, each button keeps its word as the name and the tip", () => {
-  // The list mode answers with the page's own glyph — one drawing shared by the row, the
-  // header and this switch (components/PageKindIcon.tsx).
-  assert.match(modeSwitch, /import \{ TasksPageIcon \} from "\.\.\/PageKindIcon";/);
-  assert.match(modeSwitch, /<TasksPageIcon size=\{14\} \/>/);
+  // The list mode draws its own list glyph — rows with leading ticks. The page's pulse is
+  // the centred title beside the switch; repeating it inside the switch would make one
+  // drawing name two things.
+  assert.doesNotMatch(modeSwitch, /TasksPageIcon/);
+  assert.match(modeSwitch, /<ListModeIcon size=\{14\} \/>/);
+  assert.match(modeSwitch, /d="M8 6h13M8 12h13M8 18h13M3 6h\.01M3 12h\.01M3 18h\.01"/);
   // The calendar mode draws the month sheet.
   assert.match(modeSwitch, /<CalendarModeIcon size=\{14\} \/>/);
   assert.match(modeSwitch, /<rect x="3" y="4" width="18" height="18" rx="2" \/>/);
