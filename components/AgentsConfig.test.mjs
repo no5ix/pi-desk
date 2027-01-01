@@ -35,6 +35,10 @@ test("editor draft preserves named and empty selections independently of activat
   }
 });
 
+test("new profiles enable Skills and Extensions by default", () => {
+  assert.match(source, /const EMPTY_PROFILE:[\s\S]*?loadSkills: true,[\s\S]*?loadExtensions: true,/);
+});
+
 test("keeps same-name profiles selectable by scope and groups writable sources first", () => {
   assert.match(source, /return `\$\{profile\.scope\}:\$\{profile\.name\}`/);
   assert.match(source, /\["project", "global", "workspace", "builtin"\] as const/);
