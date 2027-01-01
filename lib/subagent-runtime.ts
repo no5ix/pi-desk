@@ -1200,7 +1200,7 @@ export function createSubagentController(
         profile: profile.name,
         description: metadata.description,
         task: request.task,
-          status: "queued",
+        status: "queued",
         createdAt,
         ...(isolatedWorktree ? { worktreePath: isolatedWorktree.path, worktreeBranch: isolatedWorktree.branch } : {}),
       };
@@ -1467,7 +1467,7 @@ export function createSubagentController(
         };
       } finally {
         limiter?.restore();
-        }
+      }
       result = recordResult(manager, result);
       stored.run = result;
       request.onUpdate?.(result);
