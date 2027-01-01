@@ -387,7 +387,7 @@ export function createSubagentExtension(
             // one an agent reaches for when its child's report is not in the transcript (#1727).
             const ownId = ctx?.sessionManager?.getSessionId?.();
             const own = params.agent_id === ownId
-              ? " That is this session's own id: a report steered into a running parent is delivered into the parent's own transcript, not into a run record. Poll the id create_subagent returned."
+              ? " That is this session's own id: a report steered into a running parent is delivered into the parent's own transcript, not into a run record. Use the session ID returned by Agent; this lookup is nonblocking."
               : "";
             return { content: [{ type: "text", text: withSubagentCandidates(`Subagent not found: ${params.agent_id}${own}`, ctx?.sessionManager) }], details: undefined, isError: true };
           }
