@@ -3994,6 +3994,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const [sendNowInFlight, setSendNowInFlight] = useState<ReadonlySet<string>>(sendNowInFlightRef.current);
   /** Optimistic rows created for timer-started runs, keyed by the scheduler run id. */
   const automaticScheduledPresentationRef = useRef(new Map<string, { sessionId: string; messageKey: string }>());
+  /** Prevent duplicate preparation frames from racing while the task detail read is in flight. */
+  const automaticScheduledPreparationRequestsRef = useRef(new Set<string>());
 
   const handleSend = useCallback(async (
     message: string,
@@ -4803,7 +4805,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         && readSendLaterDockIds(newSessionCwd).includes(event.taskId);
       if (!ownsExistingConversation && !ownsFolderPage) return;
       if (agentRunningRef.current || bashRunningRef.current) return;
-      if (automaticScheduledPresentationRef.current.has(event.runId)) return;
+      if (automaticScheduledPresentationRef.current.has(event.runId)
+        || automaticScheduledPreparationRequestsRef.current.has(event.runId)) return;
+      automaticScheduledPreparationRequestsRef.current.add(event.runId);
       void scheduledApi.get(event.taskId).then(({ task }) => {
         const currentSessionId = sessionIdRef.current ?? session?.id ?? null;
         const stillOwnsExistingConversation = currentSessionId !== null && currentSessionId === event.sessionId;
@@ -4816,18 +4820,25 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           || (task.targetSessionId && task.targetSessionId !== event.sessionId)
           || agentRunningRef.current
           || bashRunningRef.current
-          || automaticScheduledPresentationRef.current.has(event.runId)) return;
+          || automaticScheduledPresentationRef.current.has(event.runId)) {
+          automaticScheduledPreparationRequestsRef.current.delete(event.runId);
+          return;
+        }
         return handleSendNowTask(task, false, event.runId, event.sessionId);
       }).catch((error) => {
+        automaticScheduledPreparationRequestsRef.current.delete(event.runId);
+        automaticScheduledPresentationRef.current.delete(event.runId);
         console.warn("Could not prepare the Send Later transcript row:", error);
       });
       return;
     }
     if (event.type === "run_started") {
+      automaticScheduledPreparationRequestsRef.current.delete(event.runId);
       automaticScheduledPresentationRef.current.delete(event.runId);
       return;
     }
     if (event.type === "run_finished") {
+      automaticScheduledPreparationRequestsRef.current.delete(event.runId);
       const pending = automaticScheduledPresentationRef.current.get(event.runId);
       if (!pending) return;
       automaticScheduledPresentationRef.current.delete(event.runId);
