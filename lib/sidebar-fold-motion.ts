@@ -172,10 +172,13 @@ export function applySidebarFold(
   if (prefersReducedMotion()) {
     // The CSS declares no transition there; jumping to the end state is the honest
     // behaviour, and the caller unmounts the closing rows at once.
+    delete element.dataset.foldApplied;
     if (options.closed) options.onSettled();
     return;
   }
   if (!options.closed && !options.animateOpen) {
+    // A restored-open fold must not consume the marker for the next user gesture.
+    delete element.dataset.foldApplied;
     element.removeAttribute("data-fold");
     return;
   }
@@ -247,6 +250,7 @@ export function applySidebarFold(
     if (event.target !== element || event.propertyName !== "height") return;
     detach();
     activeFolds.delete(element);
+    delete element.dataset.foldApplied;
     if (options.closed) {
       options.onSettled();
       return;
