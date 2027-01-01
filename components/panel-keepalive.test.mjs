@@ -102,16 +102,24 @@ test("a hidden Git view reads nothing, and forgets nothing", () => {
 
 test("the file list is mounted for its folder, and hides with its toggle", () => {
   const at = appShell.indexOf('id="file-tree-panel"');
-  const block = appShell.slice(appShell.lastIndexOf("{panelFolder && (", at), at + 1200);
+  const block = appShell.slice(appShell.lastIndexOf("{panelFolder && (", at), at + 1600);
   assert.ok(at > 0 && block.length > 400, "the explorer column is mounted");
-  assert.match(block, /className="file-tree-panel"\s*hidden=\{!fileTreeShown\}/,
-    "its toggle hides the column, it does not unmount the tree");
-  assert.match(block, /data-resize-handle="file-tree"\s*hidden=\{!fileTreeShown\}/,
+  assert.match(block, /className="file-tree-panel"[\s\S]{0,160}?hidden=\{fileTreeFoldPhase === "closed"\}/,
+    "its toggle hides the column — only once the slide has landed — and does not unmount the tree");
+  assert.match(block, /data-resize-handle="file-tree"\s*hidden=\{fileTreeFoldPhase === "closed"\}/,
     "and the column's resize handle hides with it");
+  assert.match(block, /data-fold=\{fileTreeFoldPhase === "entering" \? "opening" : fileTreeFoldPhase === "leaving" \? "closing" : undefined\}/,
+    "between the two states the column carries the fold state the transition runs on");
+  assert.match(block, /applyPanelWidthFold\(element, \{[\s\S]*?closed: fileTreeFoldPhase === "leaving",[\s\S]*?animateOpen: fileTreeFoldPhase === "entering",[\s\S]*?\}\);/,
+    "the width is measured in pixels by the fold engine, from the element's ref");
+  assert.match(appShell, /useState<"open" \| "entering" \| "leaving" \| "closed">\("closed"\)/,
+    "the closed phase is the only one that hides the column; the element stays mounted across toggles");
   assert.match(appShell, /active=\{rightPanelOpen && fileTreeShown\}/,
     "the tree is told when it is on screen");
   assert.match(theme, /\.file-tree-panel\[hidden\],\s*\.file-tree-resize-handle\[hidden\] \{\s*display: none;/,
     "the sheet hides the kept-mounted column, since `display: flex` outranks the attribute");
+  assert.match(theme, /\.file-tree-panel\[data-fold="opening"\],\s*\.file-tree-panel\[data-fold="closing"\] \{[\s\S]*?width var\(--dur-fold\) var\(--ease-fold\)/,
+    "the slide transitions the width on the fold curve, and nothing paints-only");
 });
 
 test("a folder pick changes the panel once, not twice", () => {

@@ -197,7 +197,52 @@ export function applySidebarFold(
     element.style.opacity = "1";
   });
 
-  const detach = () => element.removeEventListener("transitionend", finish);
+  // A list that grows **while it opens**: the Projects section measures its height on
+  // the click frame, and content that lands after that measurement — a project whose
+  // own fold was still animating when the section folded, rows revealed by a late
+  // re-render, a reflow (a scrollbar taking width) — ends up taller than the measured
+  // end. A fixed height then clips those rows, and they appear in one jump when the
+  // height is released: the reported "the Projects section expands in two phases —
+  // some projects first, the rest at the end". The observers retarget the transition
+  // to the height the content has **now**, so late growth rides the same curve from
+  // the first frame it is visible, and the release at the end has nothing left to snap.
+  // A box's height change propagates up through every auto-height ancestor, so the
+  // box itself and its direct children are enough observers; the mutation observer
+  // attaches the observer to rows and groups that arrive mid-flight.
+  let follow: ResizeObserver | null = null;
+  let growth: MutationObserver | null = null;
+  if (!options.closed && typeof ResizeObserver === "function") {
+    let lastTarget = endHeight;
+    follow = new ResizeObserver(() => {
+      const target = element.scrollHeight;
+      // GROWTH only. A target that would shrink mid-flight is measurement noise —
+      // rows reflowing a few pixels (font metrics settling), a subpixel drift — and
+      // retargeting down restarts the transition, stalls the box short of the real
+      // content height, and releases to `auto` with a jump at the end (measured in
+      // Chromium on the fold e2e: a 0→349 target that stalled 250ms, then +69px).
+      // Late growth is what the observers exist for; it rides the same curve.
+      if (target - lastTarget <= 1) return;
+      lastTarget = target;
+      element.style.height = `${target}px`;
+    });
+    const observeChildren = () => {
+      for (const child of element.children) follow?.observe(child);
+    };
+    follow.observe(element);
+    observeChildren();
+    if (typeof MutationObserver === "function") {
+      growth = new MutationObserver(() => observeChildren());
+      growth.observe(element, { childList: true, subtree: true });
+    }
+  }
+
+  const detach = () => {
+    element.removeEventListener("transitionend", finish);
+    follow?.disconnect();
+    follow = null;
+    growth?.disconnect();
+    growth = null;
+  };
   function finish(event: TransitionEvent) {
     if (event.target !== element || event.propertyName !== "height") return;
     detach();

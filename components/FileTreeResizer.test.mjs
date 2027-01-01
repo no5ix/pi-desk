@@ -27,8 +27,8 @@ test("a narrow panel collapses the tree only while something is viewed", () => {
   // attribute and not unmounted: the tree keeps its listing between the toggles
   // (components/panel-keepalive.test.mjs).
   assert.match(appShellSource, /\{panelFolder && \(/);
-  assert.match(appShellSource, /className="file-tree-panel",?\s*hidden=\{!fileTreeShown\}/);
-  assert.match(appShellSource, /data-resize-handle="file-tree"\s*hidden=\{!fileTreeShown\}|hidden=\{!fileTreeShown\}[\s\S]{0,200}?data-resize-handle="file-tree"/);
+  assert.match(appShellSource, /className="file-tree-panel",?[\s\S]{0,160}?hidden=\{fileTreeFoldPhase === "closed"\}/);
+  assert.match(appShellSource, /data-resize-handle="file-tree"\s*hidden=\{fileTreeFoldPhase === "closed"\}|hidden=\{fileTreeFoldPhase === "closed"\}[\s\S]{0,200}?data-resize-handle="file-tree"/);
   assert.doesNotMatch(appShellSource, /\{panelCwd && fileTreeOpen && \(/);
   assert.match(appShellSource, /const fileTreeAutoCollapsed = fileTreeNarrow && panelHasViewer && !fileTreeNarrowOverride;/);
   assert.match(appShellSource, /ref=\{panelBodyRef\} className="right-panel-body"/);

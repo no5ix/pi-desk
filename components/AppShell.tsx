@@ -12,6 +12,7 @@ import { ChatWindow } from "./ChatWindow";
 import { AppNoticeShelf } from "./AppNoticeShelf";
 import { TopbarMoreMenu } from "./TopbarMoreMenu";
 import { appNotify, updateAppNotice } from "@/lib/notification-store";
+import { applyPanelWidthFold } from "@/lib/panel-fold-motion";
 import { useScheduledRunNotifications } from "@/hooks/useScheduledRunNotifications";
 import type { ChatScrollPosition } from "@/lib/chat-scroll-position";
 import { clearDraft, registerDraftMirror } from "@/lib/draft-store";
@@ -496,6 +497,13 @@ export function AppShell() {
   const handleFileTreeScroll = useOverlayScrollbarScroll<HTMLDivElement>();
   // The panel is a preview surface; keep the file index hidden until asked for.
   const [fileTreeOpen, setFileTreeOpen] = useState(false);
+  // The File List column opens and closes as a slide (lib/panel-fold-motion.ts).
+  // The column is kept mounted, so the toggle's phases are owned here: `closed`
+  // is the only phase that hides it, and a transition (not a timer) lands the
+  // next phase. A restore from the panel workspace record is not a gesture: it
+  // sits at full width on the first paint, and only a click plays the slide.
+  const [fileTreeFoldPhase, setFileTreeFoldPhase] = useState<"open" | "entering" | "leaving" | "closed">("closed");
+  const fileTreeFoldGestureRef = useRef(false);
   // Measured width of the panel body; drives the narrow-panel auto-collapse.
   const [panelBodyWidth, setPanelBodyWidth] = useState(0);
   const panelBodyObserverRef = useRef<ResizeObserver | null>(null);
@@ -3347,6 +3355,7 @@ export function AppShell() {
   const fileTreeAutoCollapsed = fileTreeNarrow && panelHasViewer && !fileTreeNarrowOverride;
   const fileTreeShown = fileTreeOpen && !fileTreeAutoCollapsed;
   const handleFileTreeToggle = () => {
+    fileTreeFoldGestureRef.current = true;
     if (fileTreeShown) {
       setFileTreeOpen(false);
       setFileTreeNarrowOverride(false);
@@ -3355,6 +3364,26 @@ export function AppShell() {
       if (fileTreeAutoCollapsed) setFileTreeNarrowOverride(true);
     }
   };
+  // Phase machine for the slide: the toggle (and the narrow-panel auto-collapse)
+  // moves the shown flag, and this lands the phase in the same commit the ref
+  // reads — `entering` renders the column visible with `data-fold="opening"`,
+  // `leaving` keeps it visible with `data-fold="closing"` until the width reaches
+  // zero. The element's `ref` (lib/panel-fold-motion.ts) drives the transition and
+  // reports the phase change; a restore that is not a gesture opens instantly.
+  useEffect(() => {
+    setFileTreeFoldPhase((prev) => {
+      if (fileTreeShown) {
+        if (prev === "open" || prev === "entering") return prev;
+        if (fileTreeFoldGestureRef.current) {
+          fileTreeFoldGestureRef.current = false;
+          return "entering";
+        }
+        return "open";
+      }
+      if (prev === "open" || prev === "entering") return "leaving";
+      return prev;
+    });
+  }, [fileTreeShown]);
   // The Git view takes the panel's content area, so opening it opens the panel; a chat
   // has no repository (visibleProjectCwd is null there), so it never sees this. Opening
   // a file from the view hands the panel back to the file's tab. The Git tab is the
@@ -6839,7 +6868,11 @@ function extensionLanguage(filePath: string, current: string | null | undefined)
               is gated on the folder only, and its toggle hides it with `hidden`, so the
               tree is not remounted between toggles. It stays mounted while the right
               sidebar is closed too, so the Git tab's changed-file badge it feeds also
-              keeps its number. */}
+              keeps its number. The hide is a slide, not a flip of `display`: `hidden`
+              is applied only once the width transition has landed
+              (lib/panel-fold-motion.ts), so between the two states the element is
+              visible with `data-fold`, clipping the full-width tree as its plate
+              shrinks, and it reads nothing all the same. */}
           {panelFolder && (
             <>
               <div
@@ -6847,14 +6880,28 @@ function extensionLanguage(filePath: string, current: string | null | undefined)
                 aria-controls="file-tree-panel"
                 className={`panel-resize-handle file-tree-resize-handle${fileTreeResizer.isResizing ? " is-resizing" : ""}`}
                 data-resize-handle="file-tree"
-                hidden={!fileTreeShown}
+                hidden={fileTreeFoldPhase === "closed"}
                 title={`${translate("layout.resizeFileTree")}: ${translate("layout.resizeHint")}`}
               />
               <div
-                ref={fileTreeResizer.panelRef}
+                ref={(element) => {
+                  fileTreeResizer.panelRef.current = element;
+                  if (!element) return;
+                  // The engine runs during the fold phases only. A plain `open` /
+                  // `closed` render must not re-enter it: the early-release path of a
+                  // non-gesture call would hand the width back on the frame the panel
+                  // is hiding, and the closed panel would flash open again.
+                  if (fileTreeFoldPhase !== "entering" && fileTreeFoldPhase !== "leaving") return;
+                  applyPanelWidthFold(element, {
+                    closed: fileTreeFoldPhase === "leaving",
+                    animateOpen: fileTreeFoldPhase === "entering",
+                    onSettled: () => setFileTreeFoldPhase(fileTreeFoldPhase === "leaving" ? "closed" : "open"),
+                  });
+                }}
                 id="file-tree-panel"
                 className="file-tree-panel"
-                hidden={!fileTreeShown}
+                data-fold={fileTreeFoldPhase === "entering" ? "opening" : fileTreeFoldPhase === "leaving" ? "closing" : undefined}
+                hidden={fileTreeFoldPhase === "closed"}
                 style={{ "--file-tree-width": `${fileTreeResizer.width}px` } as React.CSSProperties}
               >
               <div className="context-panel-files-toolbar">

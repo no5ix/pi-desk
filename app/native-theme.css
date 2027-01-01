@@ -340,6 +340,12 @@
   flex: 1;
   overflow-y: auto;
   overflow-x: hidden;
+  /* The classic (non-overlay) scrollbar reserves its gutter for the tree's whole
+     life, so the rows keep one width when a fold's content crosses the viewport
+     height and the bar appears. Without it the rows re-wrap at that instant,
+     mid-animation, and the fold's measured end height no longer matches the
+     content (the two-phase expansion of the Projects section). */
+  scrollbar-gutter: stable;
   /* No scroll anchoring in the tree. A fold box animates its height here
      (lib/sidebar-fold-motion.ts), and on iOS WebKit's scroll anchoring
      compensates the scroller while the box grows: the visible rows keep
@@ -1219,6 +1225,51 @@ html.dark .sidebar-project-context-menu-form input {
 .file-tree-panel[hidden],
 .file-tree-resize-handle[hidden] {
   display: none;
+}
+
+/* The slide between the two states (lib/panel-fold-motion.ts). The engine sets the
+   width in pixels — 0 → the resizer's number on the way in, the live width → 0 on
+   the way out — so the transition needs a real numeric pair and the plate clips its
+   own content. `flex: 0 0 auto` hands the width back to the animated value (the base
+   rule pins flex-basis to `--file-tree-width`, which would lock the plate at its
+   resting width while the inline width animates). The inner column keeps the resting
+   width throughout, so the tree slides behind the plate's edge — no reflow of rows,
+   toolbar or names as the plate shrinks, and the full tree is there the moment the
+   plate is. In step with the sidebar fold: `--dur-fold`, `--ease-fold`.
+
+   Each direction's START is painted by CSS, because the element is visible for the
+   whole slide (`hidden` is lifted and React commits the attribute): an opening plate
+   is zero-width, so the engine's measurement reads 0 and animates to the resting
+   number — with no width declaration the freshly-shown plate would measure its
+   CONTENT width and the slide would start mid-way (measured in Chromium: the first
+   painted frame was 198px of 240px); a closing plate sits at the resting width, so
+   the engine reads the live width (mid-drag included) and animates it to 0. Every
+   settle hands the inline styles back, so the resting plate is pure CSS again. */
+.file-tree-panel[data-fold="opening"] {
+  width: 0;
+  min-width: 0;
+}
+.file-tree-panel[data-fold="opening"],
+.file-tree-panel[data-fold="closing"] {
+  flex: 0 0 auto;
+  overflow: hidden;
+  transition:
+    width var(--dur-fold) var(--ease-fold),
+    min-width var(--dur-fold) var(--ease-fold),
+    opacity var(--dur-fold) var(--ease-fold);
+}
+.file-tree-panel[data-fold="closing"] {
+  pointer-events: none;
+}
+.file-tree-panel[data-fold] > * {
+  flex-shrink: 0;
+  min-width: var(--file-tree-width, 300px);
+}
+@media (prefers-reduced-motion: reduce) {
+  .file-tree-panel[data-fold="opening"],
+  .file-tree-panel[data-fold="closing"] {
+    transition: none;
+  }
 }
 
 /* Column resize handles between the three panes (desktop only).
@@ -3687,12 +3738,37 @@ html.dark .sidebar-view-switcher-thumb {
    readable and clickable at the edge and its rows below are reached by
    scrolling. Opaque on the sidebar surface, so project rows slide under
    it. Scoped to the tree direct child: the archived-projects header
-   shares the class and must stay in flow inside the projects body. */
+   shares the class and must stay in flow inside the projects body.
+   The band is 12px TALLER than the label row and pinned 12px BELOW the
+   content edge, and the reason is the scroller's own `padding-bottom`
+   (12px, `.sidebar-project-tree`): a sticky offset is constrained against
+   the content box, and scrolled rows paint through the padding strip —
+   so a 26px band at `bottom: 0` left a 12px strip at the tree's bottom
+   edge where project rows stayed visible below the Chats row (measured
+   in Chromium at every scroll offset: a 30px row straddled the 26px band
+   and its bottom edge showed under it). The 12px of opaque background
+   below the label, pinned at -12px, covers the strip to the last pixel,
+   and the label stays centred in its own 26px box, exactly as before. */
+/* The Chats area is the tree's BOTTOM area, in every state. `margin-top: auto`
+   (the tree is a flex column) spends the whole free space above the header: a
+   tree that fits the sidebar keeps the Chats header and its rows pinned to the
+   tree's bottom edge, with the Projects block at the top. When the content
+   overflows there is no free space, the auto margin collapses to zero, and the
+   sticky offset keeps the header band at the tree's bottom while the Projects
+   rows scroll up behind it — the same row, the same place, no jump. The children
+   keep `flex-shrink: 0` so nothing squashes in the overflowing state and the
+   fold boxes' measured heights stay the layout heights. */
+.sidebar-project-tree > * {
+  flex-shrink: 0;
+}
 .sidebar-project-tree > .sidebar-chats-header {
   position: sticky;
-  bottom: 0;
+  bottom: -12px;
   z-index: 1;
   background: var(--canvas-background);
+  margin-top: auto;
+  height: 38px;
+  padding-bottom: 12px;
 }
 
 /* The section title doubles as the fold toggle, like a project row. */
