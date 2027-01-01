@@ -87,7 +87,6 @@ export interface ResumeSubagentRequest {
   sessionId: string;
   task: string;
   description: string;
-  runInBackground?: boolean;
   signal?: AbortSignal;
   onUpdate?: (run: SubagentRunInfo) => void;
 }
@@ -274,20 +273,18 @@ export function createSubagentExtension(
           isolation: Type.Optional(Type.String({ description: 'Set to "worktree" to run the subagent in an isolated git worktree.' })),
         }),
         async execute(toolCallId, params, signal, onUpdate, ctx) {
-          // Runtime cancellation follows this signal only while the Agent call is attached.
-          // A later parent Stop must not cancel a child whose foreground wait already expired.
+          // The signal can cancel child startup while this tool call is attached. Once the
+          // asynchronous launch returns, later parent cancellation must not cancel the child.
           const childAbort = new AbortController();
           const onParentAbort = () => childAbort.abort();
           if (signal?.aborted) childAbort.abort();
           else signal?.addEventListener("abort", onParentAbort, { once: true });
           let attached = true;
-          let latestRun: SubagentRunInfo | undefined;
           const parentSessionId = ctx?.sessionManager?.getSessionId?.();
           const refreshParentSubagentWatch = () => {
             if (parentSessionId) noteSupervisedSubagentProgress(parentSessionId);
           };
           const update = (run: SubagentRunInfo) => {
-            latestRun = run;
             // The runtime has already inserted or updated the authoritative child run before this callback.
             // Feed that lifecycle event into the parent's existing watch; do not maintain a second run registry.
             refreshParentSubagentWatch();
@@ -348,8 +345,8 @@ export function createSubagentExtension(
               onUpdate: update,
                 });
 
-            // Completion resolves after the runtime releases the active-run entry. Refresh even for a
-            // foreground result, which is returned directly instead of becoming a parent notification.
+            // Completion resolves after the runtime releases the active-run entry. Refresh the
+            // parent's watch independently of the automatic completion notification.
             void execution.completion.then(
               () => refreshParentSubagentWatch(),
               () => refreshParentSubagentWatch(),
@@ -381,7 +378,7 @@ export function createSubagentExtension(
         parameters: Type.Object({
           agent_id: Type.String({ description: "Subagent session ID." }),
         }),
-        async execute(_toolCallId, params, signal, _onUpdate, ctx) {
+        async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
           const parentSessionId = ctx?.sessionManager?.getSessionId?.();
           const refreshParentSubagentWatch = () => {
             if (parentSessionId) noteSupervisedSubagentProgress(parentSessionId);
