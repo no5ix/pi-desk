@@ -219,8 +219,10 @@
    panel's tree, the sidebar's project tree, the Artifacts list, **every scroll box of the
    Git view** (the branches tree, the commits log, the commit page's lists, one commit's
    message, files and diff, blame, compare, the repo switcher and the row menus) and the
-   **conversation's scrollport** (`.chat-scroll-container`) and the **chat composer's prompt**
-   (`.chat-input-textarea`). No bar at
+   **conversation's scrollport** (`.chat-scroll-container`), the **chat composer's prompt**
+   (`.chat-input-textarea`) and the **transcript's long user prompt** — the
+   user bubble (`.message-user-bubble`) and its own scroll box (`.user-message-scroll`),
+   both revealed by ChatWindow's subtree hook. No bar at
    rest; the panel's own border ink while the box moves; a step brighter under the pointer;
    the thumb fades one beat after the last scroll.
    Why one rule: the three lists were byte-identical triplets of the same declarations and
@@ -254,6 +256,7 @@
    that is not the reader moving it, so the gate that keeps the conversation's thumb quiet while a
    stream is followed is exactly the rule the prompt needs. */
 :is(.file-tree-scroll, .sidebar-project-tree, .artifacts-list-pane, .chat-input-textarea,
+    .user-message-scroll, .message-user-bubble,
     .git-tree-scroll, .git-log-scroll, .git-change-list, .git-shelf-list, .git-commit-files-list,
     .git-commit-detail-message, .git-commit-diff, .git-compare-patch, .git-blame-list,
     .git-recent-list, .git-panel-list, .git-panel-file-list, .git-panel-diff,
@@ -268,6 +271,7 @@
 }
 
 :is(.file-tree-scroll, .sidebar-project-tree, .artifacts-list-pane, .chat-input-textarea,
+    .user-message-scroll, .message-user-bubble,
     .git-tree-scroll, .git-log-scroll, .git-change-list, .git-shelf-list, .git-commit-files-list,
     .git-commit-detail-message, .git-commit-diff, .git-compare-patch, .git-blame-list,
     .git-recent-list, .git-panel-list, .git-panel-file-list, .git-panel-diff,
@@ -277,6 +281,7 @@
 }
 
 :is(.file-tree-scroll, .sidebar-project-tree, .artifacts-list-pane, .chat-input-textarea,
+    .user-message-scroll, .message-user-bubble,
     .git-tree-scroll, .git-log-scroll, .git-change-list, .git-shelf-list, .git-commit-files-list,
     .git-commit-detail-message, .git-commit-diff, .git-compare-patch, .git-blame-list,
     .git-recent-list, .git-panel-list, .git-panel-file-list, .git-panel-diff,
@@ -287,6 +292,7 @@
 }
 
 :is(.file-tree-scroll, .sidebar-project-tree, .artifacts-list-pane, .chat-input-textarea,
+    .user-message-scroll, .message-user-bubble,
     .git-tree-scroll, .git-log-scroll, .git-change-list, .git-shelf-list, .git-commit-files-list,
     .git-commit-detail-message, .git-commit-diff, .git-compare-patch, .git-blame-list,
     .git-recent-list, .git-panel-list, .git-panel-file-list, .git-panel-diff,
@@ -297,6 +303,7 @@
 }
 
 :is(.file-tree-scroll, .sidebar-project-tree, .artifacts-list-pane, .chat-input-textarea,
+    .user-message-scroll, .message-user-bubble,
     .git-tree-scroll, .git-log-scroll, .git-change-list, .git-shelf-list, .git-commit-files-list,
     .git-commit-detail-message, .git-commit-diff, .git-compare-patch, .git-blame-list,
     .git-recent-list, .git-panel-list, .git-panel-file-list, .git-panel-diff,
@@ -306,6 +313,7 @@
 }
 
 :is(.file-tree-scroll, .sidebar-project-tree, .artifacts-list-pane, .chat-input-textarea,
+    .user-message-scroll, .message-user-bubble,
     .git-tree-scroll, .git-log-scroll, .git-change-list, .git-shelf-list, .git-commit-files-list,
     .git-commit-detail-message, .git-commit-diff, .git-compare-patch, .git-blame-list,
     .git-recent-list, .git-panel-list, .git-panel-file-list, .git-panel-diff,

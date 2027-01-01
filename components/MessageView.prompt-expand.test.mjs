@@ -51,3 +51,17 @@ test("Collapse returns the prompt to the scroll box", () => {
   assert.match(source, /onClick=\{\(event\) => \{\s*const next = !expanded;[\s\S]*?onContentToggle\?\.\(event\.currentTarget\);\s*setExpanded\(next\);\s*onExpandedChange\?\.\(next\);\s*\}\}/);
   assert.match(source, /\{expanded \? t\("i18n\.collapse"\) : t\("i18n\.expand"\)\}/);
 });
+
+test("scrolling the prompt box reveals the app's overlay scrollbar", async () => {
+  // The conversation's subtree hook (ChatWindow's useOverlayScrollbars) marks every box
+  // the reader moves; the shared paint group in app/native-theme.css is what turns that
+  // mark into a thumb. The prompt's own scroll box — and the bubble capping it — must
+  // name themselves for that group, or the scroll shows no bar at all (the report:
+  // "when I scroll up/down in the prompt box, the scrollbar inside the prompt box should
+  // appear"). One group, six rules: the pair must appear in every one of them.
+  assert.match(source, /className="user-message-scroll"/);
+  const css = await readFile(new URL("../app/native-theme.css", import.meta.url), "utf8");
+  const membership = css.split(".user-message-scroll, .message-user-bubble,").length - 1;
+  assert.equal(membership, 6, "the prompt box and its bubble join the overlay group in all six rules");
+  assert.ok(/\.is-scrolling::-webkit-scrollbar-thumb/.test(css), "the group paints a thumb for is-scrolling");
+});

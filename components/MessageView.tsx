@@ -2494,6 +2494,7 @@ function CollapsibleUserText({ text, cwd, onOpenFile, onExpandedChange, onConten
   return (
     <div>
       <div
+        className="user-message-scroll"
         ref={bodyRef}
         // Collapsed, the prompt is a scrollable box: the text is readable down
         // its full cap without first pressing "Expand". Expanded, it carries no
