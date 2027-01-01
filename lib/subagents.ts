@@ -74,7 +74,6 @@ export interface SubagentMetadata {
   profile: string;
   description: string;
   task: string;
-  runInBackground: boolean;
   createdAt: string;
   resourceSnapshot: SubagentResourceSnapshot;
   worktreePath?: string;
