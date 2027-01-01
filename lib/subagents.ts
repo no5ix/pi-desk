@@ -170,6 +170,7 @@ const MANAGED_FRONTMATTER_KEYS = new Set([
   "mcp",
   "enabled",
   "inherit_context",
+  // Legacy mode key: keep it managed only so saving an old profile strips it.
   "run_in_background",
   "model",
   "thinking",
