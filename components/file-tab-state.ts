@@ -98,6 +98,9 @@ export function openFileTab(tabs: Tab[], input: OpenFileTabInput): Tab[] {
       revealToken: input.revealToken,
       viewerState: input.modeHint ? {
         displayMode: input.modeHint,
+        // An explicit open mode (for example, a Git changed-file row) is a
+        // deliberate request and must override the tab's previous view choice.
+        displayModePicked: true,
         wrapLines: false,
         scrollTop: 0,
         scrollLeft: 0,
@@ -202,6 +205,9 @@ export function openFileTab(tabs: Tab[], input: OpenFileTabInput): Tab[] {
       next.initialDisplayMode = input.modeHint;
       next.viewerState = {
         displayMode: input.modeHint,
+        // The caller explicitly requested this view; do not let a prior Edit/Preview
+        // choice on the same tab override it when the viewer resolves its initial mode.
+        displayModePicked: true,
         wrapLines: tab.viewerState?.wrapLines ?? false,
         scrollTop: 0,
         scrollLeft: 0,

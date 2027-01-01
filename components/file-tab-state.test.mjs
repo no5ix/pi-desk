@@ -93,6 +93,19 @@ test("every explicit diff activation resets the mode and increments the revision
   assert.equal(second[0].viewerState.displayMode, "diff");
 });
 
+test("an explicit diff open overrides a previously picked Edit mode on an existing tab", () => {
+  const previouslyEdited = {
+    ...tabA,
+    viewerState: { ...tabA.viewerState, displayMode: "edit", displayModePicked: true },
+  };
+  const [next] = openFileTab([previouslyEdited], { ...openA, modeHint: "diff" });
+
+  assert.equal(next.viewerState.displayMode, "diff");
+  assert.equal(next.viewerState.displayModePicked, true);
+  assert.equal(next.initialDisplayMode, "diff");
+  assert.equal(next.viewerRevision, 1);
+});
+
 test("a remounted viewer ignores the previous revision's late cleanup", () => {
   const reopened = openFileTab([tabA], { ...openA, modeHint: "diff" });
   const stale = saveFileViewerState(reopened, tabA.id, 0, tabA.viewerState);
