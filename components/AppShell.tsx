@@ -498,10 +498,9 @@ export function AppShell() {
   // The panel is a preview surface; keep the file index hidden until asked for.
   const [fileTreeOpen, setFileTreeOpen] = useState(false);
   // The File List column opens and closes as a slide (lib/panel-fold-motion.ts).
-  // The column is kept mounted, so the toggle's phases are owned here: `closed`
-  // is the only phase that hides it, and a transition (not a timer) lands the
-  // next phase. A restore from the panel workspace record is not a gesture: it
-  // sits at full width on the first paint, and only a click plays the slide.
+  // The column stays mounted; `closed` is the only phase that hides it. A user
+  // toggle sets `entering` / `leaving` in the same event as visibility, while
+  // automatic workspace restores settle directly at full width without animation.
   const [fileTreeFoldPhase, setFileTreeFoldPhase] = useState<"open" | "entering" | "leaving" | "closed">("closed");
   const fileTreePanelRef = useRef<HTMLDivElement>(null);
   // Measured width of the panel body; drives the narrow-panel auto-collapse.
