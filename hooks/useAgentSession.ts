@@ -97,7 +97,7 @@ import {
 } from "@/lib/streaming-message";
 import { errorMessage } from "@/lib/errors";
 import { scheduledApi, ScheduledApiError, type TaskInput } from "@/lib/scheduled-tasks/client";
-import { refreshScheduledTasks, upsertScheduledTask } from "./useScheduledTasks";
+import { onScheduledTaskEvent, refreshScheduledTasks, upsertScheduledTask } from "./useScheduledTasks";
 import type { ScheduledTaskView } from "@/lib/scheduled-tasks/types";
 import { buildSendLaterTaskInput, markSendLaterDockPage, sendLaterTimeIsValid, uniqueSendLaterName } from "@/lib/send-later";
 
@@ -3992,6 +3992,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
    */
   const sendNowInFlightRef = useRef<Set<string>>(new Set());
   const [sendNowInFlight, setSendNowInFlight] = useState<ReadonlySet<string>>(sendNowInFlightRef.current);
+  /** Optimistic rows created for timer-started runs, keyed by the scheduler run id. */
+  const automaticScheduledPresentationRef = useRef(new Map<string, { sessionId: string; messageKey: string }>());
 
   const handleSend = useCallback(async (
     message: string,
@@ -4571,7 +4573,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
    * mover (the delivered user entry joins through the stream's queue rules), so no
    * optimistic row is put up beside a streaming answer.
    */
-  const handleSendNowTask = useCallback(async (task: ScheduledTaskView): Promise<void> => {
+  const handleSendNowTask = useCallback(async (task: ScheduledTaskView, dispatchRun = true, automaticRunId?: string): Promise<void> => {
     const promptText = task.prompt;
     const imageBlocks = (task.images ?? []).length
       ? [
@@ -4591,12 +4593,19 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       timestamp: Date.now(),
       submissionId,
     } as AgentMessage;
+    if (!dispatchRun && automaticRunId) {
+      automaticScheduledPresentationRef.current.set(automaticRunId, {
+        sessionId: task.targetSessionId ?? "",
+        messageKey: userMessageKey(userMsg),
+      });
+    }
     // The task names the conversation this page is showing: the click can send into it here.
     const localTarget = task.targetSessionId != null
       && (task.targetSessionId === sessionIdRef.current || task.targetSessionId === session?.id);
     if (localTarget && (agentRunningRef.current || bashRunningRef.current)) {
       // Already at work: pi's queue rules own the delivery, so the scheduler's run stays the
       // only mover — the card retires when the delivered entry lands, as it always did.
+      if (!dispatchRun) return;
       const { run } = await scheduledApi.run(task.id);
       await refreshScheduledTasks();
       if (run.status !== "running" && !run.sessionId) {
@@ -4604,13 +4613,16 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       }
       return;
     }
+    if (!dispatchRun && !localTarget) return;
     promptRunIdRef.current += 1;
     optimisticPendingMessageRef.current = userMsg;
     optimisticUserMessageKeyRef.current = userMessageKey(userMsg);
     agentRunningRef.current = true;
     pendingScrollToUserRef.current = true;
-    sendNowInFlightRef.current = new Set([...sendNowInFlightRef.current, task.id]);
-    setSendNowInFlight(sendNowInFlightRef.current);
+    if (dispatchRun) {
+      sendNowInFlightRef.current = new Set([...sendNowInFlightRef.current, task.id]);
+      setSendNowInFlight(sendNowInFlightRef.current);
+    }
     cancelEventStreamGrace();
     // The row is the click's answer: it lands in the conversation (the New Session page
     // yields to it) with the prompt's words, before any session is opened.
@@ -4668,6 +4680,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         if (onScreen !== task.targetSessionId) {
           pageMoved = true;
           clearPromptEntrance();
+          if (!dispatchRun) return;
           const { run: movedRun } = await scheduledApi.run(task.id);
           await refreshScheduledTasks();
           settleInFlight();
@@ -4676,6 +4689,11 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
             // say nothing in the conversation now shown.
             console.error("Send now for the departed conversation failed:", movedRun.error);
           }
+          return;
+        }
+        if (!dispatchRun) {
+          // The scheduler already owns this run. This path prepares only the UI; the backend
+          // runner remains the one and only prompt dispatcher.
           return;
         }
         beginRunTiming();
@@ -4744,6 +4762,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       settleInFlight();
     } catch (error) {
       settleInFlight();
+      if (!dispatchRun && automaticRunId) automaticScheduledPresentationRef.current.delete(automaticRunId);
       // A switch can happen after the entrance check too (including while the scheduler
       // request is in flight). Only roll the optimistic row back while this page still
       // owns it; the switched-to page's render/reset is authoritative for its own state.
@@ -4758,6 +4777,53 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     dropQueuedLiveEntryId, ensureNewSession, onSendNowRunningChange, promoteNewSession,
     queueLiveEntryId, session?.id, setMessages, t,
   ]);
+
+  // Timer-started Send Later runs reuse the Send Now optimistic row and entrance animation.
+  // This listener prepares presentation only: the scheduler remains the sole prompt dispatcher.
+  // The runner gives a connected page a bounded head start; with no browser connected, it proceeds.
+  useEffect(() => onScheduledTaskEvent((event) => {
+    if (event.type === "run_preparing") {
+      const visibleSessionId = sessionIdRef.current ?? session?.id ?? null;
+      if (!visibleSessionId || event.sessionId !== visibleSessionId) return;
+      if (agentRunningRef.current || bashRunningRef.current) return;
+      if (automaticScheduledPresentationRef.current.has(event.runId)) return;
+      void scheduledApi.get(event.taskId).then(({ task }) => {
+        const currentSessionId = sessionIdRef.current ?? session?.id ?? null;
+        if (currentSessionId !== event.sessionId
+          || task.targetSessionId !== event.sessionId
+          || agentRunningRef.current
+          || bashRunningRef.current
+          || automaticScheduledPresentationRef.current.has(event.runId)) return;
+        return handleSendNowTask(task, false, event.runId);
+      }).catch((error) => {
+        console.warn("Could not prepare the Send Later transcript row:", error);
+      });
+      return;
+    }
+    if (event.type === "run_started") {
+      automaticScheduledPresentationRef.current.delete(event.runId);
+      return;
+    }
+    if (event.type === "run_finished") {
+      const pending = automaticScheduledPresentationRef.current.get(event.runId);
+      if (!pending) return;
+      automaticScheduledPresentationRef.current.delete(event.runId);
+      // No run_started means the runner never accepted the prompt. Take back only this run's
+      // optimistic row, and only while its originating conversation is still on screen.
+      if ((sessionIdRef.current ?? session?.id ?? null) !== pending.sessionId) return;
+      optimisticPendingMessageRef.current = null;
+      optimisticUserMessageKeyRef.current = null;
+      agentRunningRef.current = false;
+      rpcPromptPendingRef.current = false;
+      setMessages((prev) => prev.filter((message) => userMessageKey(message) !== pending.messageKey));
+      dropQueuedLiveEntryId();
+      setAgentRunning(false);
+      setAgentPhase(null);
+      dispatch({ type: "end" });
+      clearPromptEntrance();
+      onSendNowRunningChange?.(null);
+    }
+  }), [clearPromptEntrance, dispatch, dropQueuedLiveEntryId, handleSendNowTask, onSendNowRunningChange, session?.id, setMessages]);
 
   const executeBash = useCallback(async (command: string, excludeFromContext: boolean) => {
     if (agentRunningRef.current || bashRunningRef.current) return;
