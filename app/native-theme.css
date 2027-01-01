@@ -808,7 +808,9 @@
   display: inline-flex;
   flex: 0 0 10px;
   color: var(--text-dim);
-  transition: transform 0.12s ease;
+  /* The branch tree's chevron turns with its fold (`is-collapsed`): one curve
+     with the box under it (lib/sidebar-fold-motion.ts, `--dur-fold`). */
+  transition: transform var(--dur-fold) var(--ease-fold);
 }
 .sidebar-project-context-menu-branch-chevron.is-collapsed {
   transform: rotate(-90deg);
@@ -23951,6 +23953,34 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
   color: var(--text-muted);
   font-size: var(--fs-micro);
   font-variant-numeric: tabular-nums;
+}
+
+/* The branch tree's folds — the LOCAL / REMOTE / TAGS section body and a folder's
+   rows (components/git/branch/BranchSidebar.tsx) — ride the measured-height fold of
+   lib/sidebar-fold-motion.ts, the same curve as the session sidebar's project fold:
+   the height is measured and set in pixels by the module, the rows below slide with
+   the content from the first frame, and a closing box keeps its rows mounted until
+   the height reaches zero. The chevron turns on the same curve, so the row and the
+   motion under it say the same thing. */
+.git-tree-section-body[data-fold="opening"],
+.git-tree-section-body[data-fold="closing"],
+.git-group-children[data-fold="opening"],
+.git-group-children[data-fold="closing"] {
+  overflow: hidden;
+  transition:
+    height var(--dur-fold) var(--ease-fold),
+    padding-bottom var(--dur-fold) var(--ease-fold),
+    opacity var(--dur-fold) var(--ease-fold);
+}
+.git-tree-section-body[data-fold="closing"],
+.git-group-children[data-fold="closing"] {
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  /* The module jumps to the end state and unmounts the closing rows at once. */
+  .git-tree-section-body[data-fold],
+  .git-group-children[data-fold] { transition: none; }
+  .sidebar-project-context-menu-branch-chevron { transition: none; }
 }
 
 .git-branch-row,

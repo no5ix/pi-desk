@@ -3,7 +3,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "@/hooks/useI18n";
 import { invalidateProjectBranch } from "@/hooks/useProjectBranch";
-import { buildBranchTree, ancestorGroupPrefixes, defaultCollapsedGroups, flattenBranchTree, type BranchRow } from "@/lib/branch-tree";
+import { buildBranchTree, ancestorGroupPrefixes, defaultCollapsedGroups, flattenBranchTree, type BranchListItem, type BranchRow } from "@/lib/branch-tree";
+import { applySidebarFold, SIDEBAR_FOLD_SETTLE_MS, useProjectFold } from "@/lib/sidebar-fold-motion";
 import { AI_MERGE_LEVELS, AI_MERGE_LEVEL_KEYS, type AiMergeRiskLevel } from "@/lib/ai-merge";
 import { AI_REBASE_LEVEL_KEYS } from "@/lib/ai-rebase";
 import { describeGitOperation } from "@/lib/git/operation-labels";
@@ -346,6 +347,44 @@ export function BranchSidebar({
   const [dialog, setDialog] = useState<null | { kind: "create"; from: string; push: boolean } | { kind: "rename"; name: string } | { kind: "tag"; from: string }>(null);
 
   /**
+   * The fold's motion, the session sidebar's (lib/sidebar-fold-motion.ts): the
+   * LOCAL / REMOTE / TAGS sections and the branch folders animate their own
+   * measured height, so the rows below slide with the content from the first
+   * frame, and a closing box keeps its rows mounted until the height reaches
+   * zero. One hook per family — the trees paint groups in a loop, so a
+   * per-group hook would change the hook count.
+   */
+  const sectionFoldKeys = useMemo(() => {
+    const keys = new Set<string>();
+    for (const key of ["local", "remote", "tags"]) if (sectionCollapsed[key]) keys.add(key);
+    return keys;
+  }, [sectionCollapsed]);
+  const sectionFold = useProjectFold(sectionFoldKeys);
+  const groupFold = useProjectFold(collapsed);
+  /**
+   * The tree's first read of a repository folds every folder it can
+   * (`defaultCollapsedGroups`). That is the list arriving, not the reader folding
+   * a folder, so those prefixes close at once, without a fold: marked beside the
+   * seed, read by the render, cleared once the commit has landed.
+   */
+  const instantFoldRef = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    if (instantFoldRef.current) instantFoldRef.current = null;
+  });
+  /**
+   * The prefixes whose rows stay mounted while their box shrinks
+   * (`flattenBranchTree`'s `keepOpen`): the closing set, minus the instant (seed)
+   * closes, whose rows go away at once.
+   */
+  const groupKeepOpen = useMemo(() => {
+    const closing = groupFold.closing;
+    if (closing.size === 0 || !instantFoldRef.current) return closing;
+    const open = new Set(closing);
+    for (const prefix of instantFoldRef.current) open.delete(prefix);
+    return open;
+  }, [groupFold.closing]);
+
+  /**
    * Whether a file-manager window can be raised on **this** computer, for the row menu's
    * "Open the worktree folder" (2026-07, by request), and **whose** window it is: the press names
    * Finder on a Mac and Explorer on Windows, because "open in the file manager" is not what a
@@ -590,13 +629,13 @@ export function BranchSidebar({
   const localItems = useMemo(() => flattenBranchTree(
     buildBranchTree(filterBranchRows(localRows, query)),
     collapsed,
-    { expandAll: query.length > 0 },
-  ), [localRows, query, collapsed]);
+    { expandAll: query.length > 0, keepOpen: groupKeepOpen },
+  ), [localRows, query, collapsed, groupKeepOpen]);
   const remoteItems = useMemo(() => flattenBranchTree(
     buildBranchTree(filterBranchRows(remoteRows, query)),
     collapsed,
-    { expandAll: query.length > 0 },
-  ), [remoteRows, query, collapsed]);
+    { expandAll: query.length > 0, keepOpen: groupKeepOpen },
+  ), [remoteRows, query, collapsed, groupKeepOpen]);
 
   // A repository switch is a different set of names, so the tree's own state starts
   // clean with it: a search typed for the last repository hides every row of this
@@ -653,7 +692,11 @@ export function BranchSidebar({
     ].join("\u0000");
     if (treeSeedStampRef.current === stamp) return;
     treeSeedStampRef.current = stamp;
-    setCollapsed(defaultCollapsedGroups(rows));
+    const seed = defaultCollapsedGroups(rows);
+    // The seed is the list arriving, not the reader folding folders: mark the
+    // prefixes it closes so this first fold plays no animation.
+    instantFoldRef.current = seed;
+    setCollapsed(seed);
   }, [localRows, remoteRows, target.cwd, target.repoId, currentBranchName]);
 
   /**
@@ -765,10 +808,28 @@ export function BranchSidebar({
     }
     if (row) {
       revealPendingRef.current = null;
-      const box = scroller.getBoundingClientRect();
-      const rowBox = row.getBoundingClientRect();
-      const top = Math.max(0, scroller.scrollTop + (rowBox.top - box.top) - (box.height - rowBox.height) / 2);
-      scroller.scrollTo({ top, behavior: "smooth" });
+      const centre = () => {
+        const box = scroller.getBoundingClientRect();
+        const rowBox = row.getBoundingClientRect();
+        const top = Math.max(0, scroller.scrollTop + (rowBox.top - box.top) - (box.height - rowBox.height) / 2);
+        scroller.scrollTo({ top, behavior: "smooth" });
+      };
+      centre();
+      // The row can mount **inside a fold in flight** — the reveal just opened the
+      // folder and the section along the way. Measured against a box mid-animation,
+      // the centre lands where the row sits at the start of the motion, and the row
+      // slides as the box opens: so the centre is taken again when the box settles,
+      // with a net for the transition the browser skips.
+      const fold = row.closest<HTMLElement>('[data-fold="opening"]');
+      if (fold) {
+        const settle = () => centre();
+        fold.addEventListener("transitionend", settle, { once: true });
+        const timer = setTimeout(settle, SIDEBAR_FOLD_SETTLE_MS);
+        return () => {
+          fold.removeEventListener("transitionend", settle);
+          clearTimeout(timer);
+        };
+      }
       return;
     }
     pending.tries += 1;
@@ -1557,6 +1618,64 @@ export function BranchSidebar({
 
   const toggleAllGroups = () => setCollapsed(allFolded ? new Set() : new Set(groupPrefixes));
 
+  /**
+   * The section's rows, with the folders that are folding wrapped in their box.
+   *
+   * `flattenBranchTree` paints the tree flat; a fold needs a box, and a group's
+   * children are the contiguous run that follows its row — the flatten's own order.
+   * Only the **outermost** folding group owns a box: a nested box measured while its
+   * ancestor sits at zero height would animate to a height that misses the inner
+   * rows, so inside a folding box the nested groups paint plain and the one motion
+   * belongs to the outer fold.
+   */
+  const renderBranchItems = (
+    items: BranchListItem[],
+    renderItem: (item: BranchListItem, index: number) => React.ReactNode,
+  ): React.ReactNode[] => {
+    const nodes: React.ReactNode[] = [];
+    const foldingAncestor = (prefix: string) =>
+      ancestorGroupPrefixes(prefix).some(
+        (parent) => groupFold.closing.has(parent) || groupFold.opening.has(parent),
+      );
+    for (let index = 0; index < items.length; index += 1) {
+      const item = items[index];
+      nodes.push(renderItem(item, index));
+      if (item.type !== "group") continue;
+      const prefix = item.group.prefix;
+      const closing = groupFold.closing.has(prefix) && groupKeepOpen.has(prefix);
+      const opening = groupFold.opening.has(prefix);
+      if ((!closing && !opening) || foldingAncestor(prefix)) continue;
+      const children: BranchListItem[] = [];
+      let next = index + 1;
+      while (next < items.length && items[next].depth > item.depth) {
+        children.push(items[next]);
+        next += 1;
+      }
+      nodes.push(
+        <div
+          key={`fold-${prefix}`}
+          className="git-group-children"
+          data-fold={closing ? "closing" : "opening"}
+          // The fold's height is measured and animated here (lib/sidebar-fold-motion.ts):
+          // the rows below slide with the content from the first frame, and the closing
+          // rows unmount when the height reaches zero, not on a timer.
+          ref={(element) => {
+            if (!element) return;
+            applySidebarFold(element, {
+              closed: closing,
+              animateOpen: opening,
+              onSettled: () => groupFold.settle(prefix),
+            });
+          }}
+        >
+          {renderBranchItems(children, renderItem)}
+        </div>,
+      );
+      index = next - 1;
+    }
+    return nodes;
+  };
+
   return (
     <div
       className={`git-branch-sidebar${bulkMode ? " is-bulk" : ""}`}
@@ -1736,8 +1855,11 @@ export function BranchSidebar({
           count={localRows.length}
           collapsedState={Boolean(sectionCollapsed.local)}
           onToggleSection={() => setSectionCollapsed((current) => ({ ...current, local: !current.local }))}
+          closing={sectionFold.closing.has("local")}
+          animateOpen={sectionFold.opening.has("local")}
+          onSettled={() => sectionFold.settle("local")}
         >
-          {localItems.map((item, index) =>
+          {renderBranchItems(localItems, (item, index) =>
             item.type === "group" ? (
               <GroupRow
                 key={`g-${item.group.prefix}`}
@@ -1776,8 +1898,11 @@ export function BranchSidebar({
           count={remoteRows.length}
           collapsedState={Boolean(sectionCollapsed.remote)}
           onToggleSection={() => setSectionCollapsed((current) => ({ ...current, remote: !current.remote }))}
+          closing={sectionFold.closing.has("remote")}
+          animateOpen={sectionFold.opening.has("remote")}
+          onSettled={() => sectionFold.settle("remote")}
         >
-          {remoteItems.map((item, index) =>
+          {renderBranchItems(remoteItems, (item, index) =>
             item.type === "group" ? (
               <GroupRow
                 key={`r-${item.group.prefix}`}
@@ -1820,6 +1945,9 @@ export function BranchSidebar({
             count={filteredTags.length}
             collapsedState={Boolean(sectionCollapsed.tags)}
             onToggleSection={() => setSectionCollapsed((current) => ({ ...current, tags: !current.tags }))}
+            closing={sectionFold.closing.has("tags")}
+            animateOpen={sectionFold.opening.has("tags")}
+            onSettled={() => sectionFold.settle("tags")}
           >
             {filteredTags.map((tag) => (
               <div
@@ -1921,25 +2049,49 @@ function TreeSection({
   title,
   count,
   collapsedState,
+  closing,
+  animateOpen,
+  onSettled,
   onToggleSection,
   children,
 }: {
   title: string;
   count: number;
   collapsedState: boolean;
+  /** The section collapsed this render and is still mounted, shrinking to zero height. */
+  closing: boolean;
+  /** The section opened by the reader's press — the only opening that plays. */
+  animateOpen: boolean;
+  /** The closing box's height reached zero: its rows may go. */
+  onSettled: () => void;
   onToggleSection: () => void;
   children: React.ReactNode;
 }) {
   return (
     <div className={`git-tree-section${collapsedState ? " is-collapsed" : ""}`}>
       <button type="button" className="git-tree-section-header" onClick={onToggleSection} aria-expanded={!collapsedState}>
-        <span className="sidebar-project-context-menu-branch-chevron">
-          <ChevronIcon open={!collapsedState} />
+        <span className={`sidebar-project-context-menu-branch-chevron${collapsedState ? " is-collapsed" : ""}`}>
+          <ChevronIcon />
         </span>
         <span className="git-tree-section-title">{title}</span>
         <span className="git-tree-section-count">{count}</span>
       </button>
-      {collapsedState ? null : <div className="git-tree-section-body">{children}</div>}
+      {!collapsedState || closing ? (
+        <div
+          className="git-tree-section-body"
+          data-fold={collapsedState ? "closing" : "opening"}
+          // The section's fold, animated like the session sidebar's projects
+          // (lib/sidebar-fold-motion.ts): the height is measured and set in pixels, the
+          // rows below slide with the content from the first frame, and the closing rows
+          // unmount when the height reaches zero, not on a timer.
+          ref={(element) => {
+            if (!element) return;
+            applySidebarFold(element, { closed: collapsedState, animateOpen, onSettled });
+          }}
+        >
+          {children}
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -1970,8 +2122,8 @@ function GroupRow({
         }
       }}
     >
-      <span className="sidebar-project-context-menu-branch-chevron">
-        <ChevronIcon open={!item.collapsed} />
+      <span className={`sidebar-project-context-menu-branch-chevron${item.collapsed ? " is-collapsed" : ""}`}>
+        <ChevronIcon />
       </span>
       <span className="git-folder-mark"><FolderIcon /></span>
       <span className="sidebar-project-context-menu-branch-name">{item.label}</span>
@@ -2194,10 +2346,16 @@ function BranchDialog({
   );
 }
 
-function ChevronIcon({ open }: { open: boolean }) {
+/**
+ * The fold's chevron: painted pointing down, turned right by the parent span's
+ * `is-collapsed` (`.sidebar-project-context-menu-branch-chevron`). One path, and the
+ * rotation carries the animation — swapping the path swapped the glyph in one frame
+ * and left the fold itself without motion.
+ */
+function ChevronIcon() {
   return (
-    <svg viewBox="0 0 12 12" width="10" height="10" aria-hidden="true" className={open ? "is-open" : ""}>
-      <path d={open ? "M2 4.5 L6 8.5 L10 4.5" : "M4.5 2 L8.5 6 L4.5 10"} fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+    <svg viewBox="0 0 12 12" width="10" height="10" aria-hidden="true">
+      <path d="M2 4.5 L6 8.5 L10 4.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
 }

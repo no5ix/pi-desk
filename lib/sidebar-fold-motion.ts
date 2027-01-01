@@ -40,7 +40,7 @@ export interface SidebarFold {
 
 export interface SidebarFoldState {
   /** The collapsed set this state was computed from — the previous render's value. */
-  from: Set<string>;
+  from: ReadonlySet<string>;
   closing: Set<string>;
   opening: Set<string>;
 }
@@ -53,8 +53,8 @@ export interface SidebarFoldState {
  * `useProjectFold`.
  */
 export function projectFoldTransition(
-  from: Set<string>,
-  collapsed: Set<string>,
+  from: ReadonlySet<string>,
+  collapsed: ReadonlySet<string>,
   closing: Set<string>,
 ): SidebarFoldState {
   const opening = new Set<string>();
@@ -68,7 +68,7 @@ export function projectFoldTransition(
   return { from: collapsed, closing: nextClosing, opening };
 }
 
-export function useProjectFold(collapsed: Set<string>, safetyMs = SIDEBAR_FOLD_SETTLE_MS): SidebarFold {
+export function useProjectFold(collapsed: ReadonlySet<string>, safetyMs = SIDEBAR_FOLD_SETTLE_MS): SidebarFold {
   const [fold, setFold] = useState<SidebarFoldState>(() => ({
     from: collapsed,
     closing: new Set<string>(),

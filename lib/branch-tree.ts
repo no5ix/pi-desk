@@ -232,13 +232,21 @@ export type BranchListItem =
  * `collapsed` holds the prefixes the user folded away. A filtered list expands
  * everything (`expandAll`): a search that answers from inside a folded folder is
  * a dead end, and the box is the narrowing the collapse is standing in for.
+ *
+ * `keepOpen` is for the fold's animation: the prefixes that **just closed** and
+ * whose rows are still mounted, shrinking to zero height
+ * (`useProjectFold`/`applySidebarFold` in `lib/sidebar-fold-motion.ts`). Their
+ * group rows keep saying `collapsed: true` — the chevron has turned, and the
+ * count badge is unchanged — while the walk paints what is under them, so the
+ * closing box has content to animate and the rows below slide with it.
  */
 export function flattenBranchTree(
   tree: BranchTree,
   collapsed: ReadonlySet<string> = new Set(),
-  options: { expandAll?: boolean } = {},
+  options: { expandAll?: boolean; keepOpen?: ReadonlySet<string> } = {},
 ): BranchListItem[] {
   const expandAll = options.expandAll === true;
+  const keepOpen = options.keepOpen;
   const items: BranchListItem[] = [];
   const suffixFor = (row: BranchRow, prefix: string) =>
     row.name.length > prefix.length + 1 ? row.name.slice(prefix.length + 1) : row.name;
@@ -250,7 +258,7 @@ export function flattenBranchTree(
     for (const group of children) {
       const collapsedHere = !expandAll && collapsed.has(group.prefix);
       items.push({ type: "group", depth, group, label: group.label, collapsed: collapsedHere, count: group.count });
-      if (!collapsedHere) walk(group, depth + 1, group.prefix);
+      if (!collapsedHere || keepOpen?.has(group.prefix)) walk(group, depth + 1, group.prefix);
     }
   };
   walk(tree, 0, "");
