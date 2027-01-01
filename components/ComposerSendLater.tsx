@@ -16,7 +16,7 @@
 
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useI18n } from "@/hooks/useI18n";
-import { refreshScheduledTasks } from "@/hooks/useScheduledTasks";
+import { refreshScheduledTasks, removeScheduledTask, upsertScheduledTask } from "@/hooks/useScheduledTasks";
 import { takeEscape } from "@/hooks/useKeyboardShortcuts";
 import { scheduledApi } from "@/lib/scheduled-tasks/client";
 import type { ScheduledTaskView } from "@/lib/scheduled-tasks/types";
@@ -471,7 +471,10 @@ export function SendLaterPendingCard({
     setError(null);
     try {
       await scheduledApi.remove(task.id);
-      await refreshScheduledTasks();
+      // The DELETE response is authoritative. Remove the card synchronously instead of
+      // waiting for a list read that can be delayed or superseded by an older request.
+      removeScheduledTask(task.id);
+      void refreshScheduledTasks();
     } catch (caught) {
       // The task is still there, so the card stays: a prompt that will still be sent must
       // never be hidden from the conversation it is coming to.
@@ -537,7 +540,9 @@ export function SendLaterPendingCard({
     }
     try {
       await scheduledApi.remove(task.id);
-      await refreshScheduledTasks();
+      // The prompt has been restored to the composer; retire its scheduled copy immediately.
+      removeScheduledTask(task.id);
+      void refreshScheduledTasks();
     } catch (caught) {
       // The words are already in the composer, so name what is still scheduled: the prompt would
       // go twice, and the reader must hear that before they press Send.
@@ -568,7 +573,9 @@ export function SendLaterPendingCard({
       while (queuedRef.current !== null) {
         const next = queuedRef.current;
         queuedRef.current = null;
-        await scheduledApi.update(task.id, { schedule: { kind: "once", at: new Date(next).toISOString() } });
+        const updated = await scheduledApi.update(task.id, { schedule: { kind: "once", at: new Date(next).toISOString() } });
+        // Publish the server's accepted schedule, not the field's unconfirmed local draft.
+        upsertScheduledTask(updated.task);
       }
       await refreshScheduledTasks();
     } catch (caught) {
