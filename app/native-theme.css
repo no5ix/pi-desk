@@ -23408,9 +23408,9 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
    the inert attribute on the column (React), the way a closed left sidebar
    leaves it. */
 .git-log-split {
-  /* The fold's own beat (2026-01, by request): 0.8s on the sidebar's ease curve —
-     a slow, deliberate curtain for the branches column. */
-  transition: grid-template-columns 0.8s ease;
+  /* The fold's own beat, set by request (2026-01): 0.08s on the sidebar's ease
+     curve — a quick, taut curtain for the branches column. */
+  transition: grid-template-columns 0.08s ease;
 }
 .git-log-split[data-branches-resizing] {
   transition: none;
