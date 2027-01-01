@@ -4809,6 +4809,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         || automaticScheduledPreparationRequestsRef.current.has(event.runId)) return;
       automaticScheduledPreparationRequestsRef.current.add(event.runId);
       void scheduledApi.get(event.taskId).then(({ task }) => {
+        if (!automaticScheduledPreparationRequestsRef.current.has(event.runId)) return;
         const currentSessionId = sessionIdRef.current ?? session?.id ?? null;
         const stillOwnsExistingConversation = currentSessionId !== null && currentSessionId === event.sessionId;
         const stillOwnsFolderPage = currentSessionId === null
