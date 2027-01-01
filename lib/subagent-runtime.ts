@@ -636,8 +636,8 @@ function takeResultConsumed(run: SubagentRunIdentity): boolean {
  * A run lives in `getSubagentRuns()` from dispatch until its result entry is written, so a
  * persisted `running` / `queued` status reaching `get()` without that entry (and without a running
  * wrapper) was left by a process that stopped mid-run and will never be finished. Report it as
- * `interrupted` so `get_subagent_result({ wait: true })` returns instead of polling forever, and
- * `resume` can pick the session up again.
+ * `interrupted` so the one-shot `get_subagent_result` lookup returns promptly, and `resume`
+ * can pick the session up again.
  */
 function settleOrphanedRun(run: SubagentRunInfo): SubagentRunInfo {
   return { ...run, status: settleOrphanedSubagentStatus(run.status) };
