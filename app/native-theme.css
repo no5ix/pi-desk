@@ -5566,6 +5566,25 @@ html:not(.dark) .session-item.is-selected .session-item-time {
   flex: 0 1 auto;
 }
 
+/* The Tasks page's title row is not a centred label: the Tasks / Calendar switch belongs at
+   the header's **left end** (by request), with the page's glyph leading it there. The row
+   stays the same absolute overlay over the bar — only the alignment and the centring
+   reserves change. A left-aligned switch cannot reach anything on the bar's right end, so
+   the centring reserves (the compact tier's and the Windows caption buttons' 210px, all
+   paid through `--topbar-page-title-inset` by the base rule) collapse: they are what kept a
+   centred word off the chrome, and a switch at the left end of its own lane needs none. */
+.app-topbar:has(.app-topbar-tasks-mode) .app-topbar-title-line {
+  justify-content: flex-start;
+  padding-inline: 0;
+}
+
+/* With the sidebar closed the bar's first child is the sidebar's reopen plate, and this row
+   draws over the whole bar: give the switch a lane past the plate — the plate's 34px, the
+   row's 4px gap to the title column, and 4px of air. */
+.app-topbar:has(> .native-icon-button):has(.app-topbar-tasks-mode) .app-topbar-title-line {
+  padding-left: 42px;
+}
+
 
 .app-topbar-title > small {
   min-width: 0;
