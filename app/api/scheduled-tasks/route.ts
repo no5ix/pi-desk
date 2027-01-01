@@ -3,6 +3,7 @@ import { errorResponse, rejectUnsafeWrite, toTaskView } from "@/lib/scheduled-ta
 import { emitScheduledTaskEvent, getScheduler } from "@/lib/scheduled-tasks";
 import { schedulerOwnerSnapshot } from "@/lib/scheduled-tasks/runtime-bridge";
 import { buildTask } from "@/lib/scheduled-tasks/task-input";
+import { isSendLaterTask } from "@/lib/send-later";
 import { probeTargetSessionFile } from "@/lib/scheduled-tasks/target-file";
 import { ScheduledTaskValidationError } from "@/lib/scheduled-tasks/types";
 import { listTasks, mutateTasks } from "@/lib/scheduled-tasks/store";
@@ -56,7 +57,7 @@ export async function POST(req: Request) {
       const created = buildTask(body, { now, otherNames: tasks.map((existing) => existing.name) });
       return { tasks: [...tasks, created], result: created };
     });
-    emitScheduledTaskEvent({ type: "task_changed", taskId: task.id, targetSessionId: task.targetSessionId ?? null });
+    emitScheduledTaskEvent({ type: "task_changed", taskId: task.id, targetSessionId: task.targetSessionId ?? null, isSendLater: isSendLaterTask(task) });
     return NextResponse.json({ task: toTaskView(task, now) }, { status: 201 });
   } catch (error) {
     return errorResponse(error);
