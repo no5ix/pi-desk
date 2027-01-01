@@ -374,7 +374,7 @@ export async function executeRun(
     // used by Send Now. This is presentation only: the scheduler remains the sole sender.
     // Give the browser a short head start; with no page connected the unattended run still
     // proceeds normally after this bounded grace period.
-    if (targetSessionId && !targetBusy) {
+    if (isSendLaterTask(task) && !targetBusy) {
       onPromptPreparing?.(sessionId);
       await new Promise<void>((resolve) => setTimeout(resolve, 450));
     }
