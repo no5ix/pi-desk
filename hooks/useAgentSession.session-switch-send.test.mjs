@@ -262,3 +262,194 @@ test("the mint leaves a switched-to session's identity, stream guards and histor
   assert.ok(!calls.some((call) => call.label === "model"), "A's model does not paint over B's composer");
   assert.ok(!calls.some((call) => call.label === "thinking"), "A's thinking level does not paint over B's header");
 });
+
+// ── Send now on a Send Later card (handleSendNowTask) and `!command` (executeBash) ──
+// Same race, sibling paths: the mint and the entrance are in flight, and the click on
+// another session lands during them.
+
+function sendNowHarness(overrides = {}) {
+  const calls = [];
+  const env = {
+    Error,
+    crypto: { randomUUID: () => "sub-1" },
+    task: null,
+    session: null,
+    sessionIdRef: { current: null },
+    sessionPropIdRef: { current: null },
+    agentRunningRef: { current: false },
+    bashRunningRef: { current: false },
+    promptRunIdRef: { current: 0 },
+    sendNowInFlightRef: { current: new Set() },
+    optimisticPendingMessageRef: { current: null },
+    optimisticUserMessageKeyRef: { current: null },
+    pendingScrollToUserRef: { current: false },
+    promptAnchorActiveRef: { current: false },
+    rpcPromptPendingRef: { current: false },
+    setSendNowInFlight: () => {},
+    userMessageKey: () => "key-1",
+    startTransition: (fn) => fn(),
+    setMessages: () => {},
+    queueLiveEntryId: () => {},
+    dropQueuedLiveEntryId: () => { calls.push({ label: "dropQueuedLiveEntryId" }); },
+    setAgentRunning: () => {},
+    setAgentPhase: () => {},
+    dispatch: () => {},
+    setPromptAnchorActive: () => {},
+    cancelEventStreamGrace: () => {},
+    clearPromptEntrance: () => { calls.push({ label: "clearEntrance" }); },
+    armPromptEntrance: () => Promise.resolve(),
+    beginRunTiming: () => {},
+    ensureNewSession: () => Promise.resolve("session-a"),
+    promoteNewSession: () => { calls.push({ label: "promote" }); },
+    onSendNowRunningChange: (sid) => { calls.push({ label: "runningMark", sid }); },
+    refreshScheduledTasks: async () => {},
+    scheduledApi: {
+      run: async (id) => { calls.push({ label: "taskRun", id }); return { run: { status: "running", sessionId: "session-a" } }; },
+      update: async (id, patch) => { calls.push({ label: "taskUpdate", id, patch }); return { task: { id } }; },
+    },
+    t: (key) => key,
+    ...overrides,
+  };
+  const run = new Script(findCallback("handleSendNowTask")).runInNewContext(env);
+  return { env, calls, run };
+}
+
+test("send-now on a folder-targeted Send Later row stops when the mint landed for a left page", async () => {
+  const { env, calls, run } = sendNowHarness({
+    ensureNewSession: () => {
+      // The reader clicks session B while the mint request is in flight.
+      env.sessionPropIdRef.current = "session-b";
+      env.sessionIdRef.current = "session-b";
+      return Promise.resolve("session-a");
+    },
+  });
+  await run({ id: "task-1", prompt: "the scheduled prompt", images: [], targetSessionId: null });
+  assert.ok(!calls.some((call) => call.label === "promote"),
+    "the minted conversation is not promoted over B (promote reads sessionIdRef — now B — and would rekey B's draft)");
+  assert.ok(!calls.some((call) => call.label === "taskUpdate"), "the task is not retargeted to the minted conversation");
+  assert.ok(!calls.some((call) => call.label === "taskRun"), "the task is not started for a page the reader left");
+  assert.ok(!calls.some((call) => call.label === "dropQueuedLiveEntryId"),
+    "the departed send never pops the new page's entry-id queue");
+  assert.ok(calls.some((call) => call.label === "runningMark" && call.sid === null),
+    "the running mark is cleared, not left on the minted conversation");
+});
+
+test("send-now stops when the switch lands between the mint and the promotion", async () => {
+  let resolveEntrance;
+  const { env, calls, run } = sendNowHarness({
+    armPromptEntrance: () => new Promise((done) => { resolveEntrance = done; }),
+  });
+  const pending = run({ id: "task-1", prompt: "the scheduled prompt", images: [], targetSessionId: null });
+  for (let i = 0; !resolveEntrance && i < 20; i += 1) await new Promise((done) => setTimeout(done, 0));
+  // Promotion navigated to A; the click on B lands while the entrance plays.
+  env.sessionPropIdRef.current = "session-b";
+  env.sessionIdRef.current = "session-b";
+  resolveEntrance();
+  await pending;
+  assert.ok(!calls.some((call) => call.label === "promote"), "no promotion after the switch");
+  assert.ok(!calls.some((call) => call.label === "taskUpdate"), "no retarget after the switch");
+  assert.ok(!calls.some((call) => call.label === "taskRun"), "no run after the switch");
+  assert.ok(!calls.some((call) => call.label === "dropQueuedLiveEntryId"));
+});
+
+test("send-now on a conversation's own row stops when the reader switches during the entrance", async () => {
+  let resolveEntrance;
+  const { env, calls, run } = sendNowHarness({
+    session: { id: "session-a" },
+    sessionIdRef: { current: "session-a" },
+    sessionPropIdRef: { current: "session-a" },
+    armPromptEntrance: () => new Promise((done) => { resolveEntrance = done; }),
+  });
+  const pending = run({ id: "task-1", prompt: "the scheduled prompt", images: [], targetSessionId: "session-a" });
+  for (let i = 0; !resolveEntrance && i < 20; i += 1) await new Promise((done) => setTimeout(done, 0));
+  env.sessionPropIdRef.current = "session-b";
+  env.sessionIdRef.current = "session-b";
+  resolveEntrance();
+  await pending;
+  assert.ok(!calls.some((call) => call.label === "taskRun"), "the task keeps its scheduled moment");
+  assert.ok(!calls.some((call) => call.label === "dropQueuedLiveEntryId"));
+});
+
+test("send-now without a switch retargets, runs and promotes as before", async () => {
+  const { calls, run } = sendNowHarness();
+  await run({ id: "task-1", prompt: "the scheduled prompt", images: [], targetSessionId: null });
+  assert.ok(calls.some((call) => call.label === "promote"));
+  assert.ok(calls.some((call) => call.label === "taskUpdate" && call.patch.targetSessionId === "session-a"));
+  assert.ok(calls.some((call) => call.label === "taskRun" && call.id === "task-1"));
+  assert.ok(calls.some((call) => call.label === "runningMark" && call.sid === "session-a"));
+});
+
+function bashHarness(overrides = {}) {
+  const calls = [];
+  const env = {
+    Error,
+    agentRunningRef: { current: false },
+    bashRunningRef: { current: false },
+    session: null,
+    sessionIdRef: { current: null },
+    sessionPropIdRef: { current: null },
+    chatWorkspace: false,
+    composerDraftKey: "new:1:/repo",
+    newSessionCwd: "/repo",
+    parkedNewSessionDraftKey: (cwd) => "parked:" + cwd,
+    ensureNewSession: () => Promise.resolve("session-a"),
+    ensureEventsConnected: async (sid) => { calls.push({ label: "connect", sid }); },
+    sendAgentCommand: async (sid, body) => { calls.push({ label: "command", sid, body }); },
+    loadSession: async (sid) => { calls.push({ label: "load", sid }); },
+    promoteNewSession: () => { calls.push({ label: "promote" }); },
+    maintainEventsConnected: (sid) => { calls.push({ label: "maintain", sid }); },
+    restoreSubmission: (...args) => { calls.push({ label: "restore", args }); },
+    addNotice: () => {},
+    setPendingBash: () => {},
+    setBashRunning: () => {},
+    errorMessage: (error) => String(error),
+    t: (key) => key,
+    ...overrides,
+  };
+  const run = new Script(findCallback("executeBash")).runInNewContext(env);
+  return { env, calls, run };
+}
+
+test("a shell command from a left page never opens the minted session's stream nor loads it", async () => {
+  const { env, calls, run } = bashHarness({
+    ensureNewSession: () => {
+      env.sessionPropIdRef.current = "session-b";
+      env.sessionIdRef.current = "session-b";
+      return Promise.resolve("session-a");
+    },
+  });
+  await run("ls -la", false);
+  assert.ok(!calls.some((call) => call.label === "connect"), "no stream for the departed conversation");
+  assert.ok(!calls.some((call) => call.label === "command"), "the command never dispatches");
+  assert.ok(!calls.some((call) => call.label === "load"), "the minted transcript never loads into the page on screen");
+  assert.ok(!calls.some((call) => call.label === "promote"), "no promote over the conversation on screen");
+  const restore = calls.find((call) => call.label === "restore");
+  assert.equal(restore.args[0], "!ls -la");
+  assert.equal(restore.args[2], "parked:/repo", "the command returns to the parked new-session draft");
+});
+
+test("a shell command whose output lands after a switch is not loaded into the new page", async () => {
+  const { env, calls, run } = bashHarness({
+    sendAgentCommand: async (sid, body) => {
+      calls.push({ label: "command", sid, body });
+      // The reader switches while the command runs.
+      env.sessionPropIdRef.current = "session-b";
+      env.sessionIdRef.current = "session-b";
+    },
+  });
+  await run("ls -la", false);
+  assert.ok(calls.some((call) => call.label === "command"), "the command itself ran");
+  assert.ok(!calls.some((call) => call.label === "load"), "its output's transcript is not loaded into the session on screen");
+  assert.ok(!calls.some((call) => call.label === "promote"));
+  assert.ok(calls.some((call) => call.label === "maintain" && call.sid === "session-b"));
+});
+
+test("a shell command without a switch connects, runs, loads and promotes as before", async () => {
+  const { calls, run } = bashHarness();
+  await run("ls -la", false);
+  assert.ok(calls.some((call) => call.label === "connect" && call.sid === "session-a"));
+  assert.ok(calls.some((call) => call.label === "command"));
+  assert.ok(calls.some((call) => call.label === "load" && call.sid === "session-a"));
+  assert.ok(calls.some((call) => call.label === "promote"));
+});
+
