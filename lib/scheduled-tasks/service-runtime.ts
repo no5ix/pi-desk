@@ -67,7 +67,11 @@ export interface RuntimeSchedulerService {
 }
 
 function hasRun(event: ScheduledTaskEvent): boolean {
-  return "runId" in event && typeof (event as { runId?: unknown }).runId === "string";
+  // Preparation is a UI handshake, not an announcable run. Its runId only pairs the
+  // presentation row with the later run_started/run_finished frames.
+  return event.type !== "run_preparing"
+    && "runId" in event
+    && typeof (event as { runId?: unknown }).runId === "string";
 }
 
 /** Retry finished runs whose notification did not complete before a crash or channel failure. */
