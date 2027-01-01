@@ -35,6 +35,11 @@ test("synced copies, queued messages, and steer messages share one desktop layou
   assert.doesNotMatch(css, /\.composer-copy-use\s*\{[^}]*padding-left:\s*34px;/s,
     "the synced-device action has no mobile-only icon offset");
 
+  assert.match(css, /\.composer-outbox\s*\{[^}]*box-sizing:\s*border-box;[^}]*width:\s*100%;/s,
+    "queued and synced trays fill the same prepare-row width including their borders");
+  assert.match(css, /\.composer-copy-use\s*\{[^}]*align-self:\s*stretch;[^}]*min-height:\s*inherit;/s,
+    "the synced-device action fills the same row height as the queued-message actions");
+
   assert.match(css, /@media\s*\(pointer:\s*coarse\)[\s\S]*?\.composer-outbox-actions button\s*\{\s*min-width:\s*44px;\s*min-height:\s*44px;/,
     "mobile touch targets remain at least 44px");
   assert.match(css, /@media\s*\(pointer:\s*coarse\)[\s\S]*?\.composer-outbox-row\s*\{\s*min-height:\s*44px;/,
