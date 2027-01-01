@@ -1343,7 +1343,7 @@ export function createSubagentController(
         if (dropSubagentRun(initialRun.sessionId, stored)) dependencies.invalidateSessionList();
         resolveCompletion({ ...initialRun, status: "failed", completedAt: new Date().toISOString(), error: errorMessage(error) });
       });
-
+      request.signal?.removeEventListener("abort", handleStartupAbort);
       return { run: stored.run, completion: stored.completion };
     } catch (error) {
       if (pluginWorkerSessionId) getSessionExecutorRegistry().releaseSession(pluginWorkerSessionId);
