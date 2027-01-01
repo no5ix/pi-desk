@@ -249,7 +249,7 @@ export function createSubagentExtension(
       pi.registerTool(defineTool({
         name: "Agent",
         label: "Agent",
-        description: `Delegate a focused task to a configured subagent. Every subagent runs asynchronously as a full, inspectable Pi session. Continue useful work without waiting; its completion report is delivered to this conversation automatically.\n\nAvailable agent types:\n${agentTypeDescription(profiles)}`,
+        description: `Delegate a focused task to a configured subagent. Every subagent runs asynchronously as a full, inspectable Pi session. Continue useful work without waiting; its completion report is normally delivered to this conversation automatically; if it does not appear, retrieve it with get_subagent_result.\n\nAvailable agent types:\n${agentTypeDescription(profiles)}`,
         promptSnippet: "Delegate a focused task to an inspectable subagent session",
         exposure: SUBAGENT_TOOL_EXPOSURE,
         promptGuidelines: [
@@ -346,7 +346,7 @@ export function createSubagentExtension(
             // Completion notification also refreshes the parent watch after the run is removed.
             notifyOnCompletion(execution);
             return {
-              content: [{ type: "text", text: `Subagent started asynchronously. Session ID: ${execution.run.sessionId}. Its completion report will be delivered automatically. Continue with independent work; do not wait for this subagent.` }],
+              content: [{ type: "text", text: `Subagent started asynchronously. Session ID: ${execution.run.sessionId}. Its completion report will normally be delivered automatically. If it does not appear, retrieve it with get_subagent_result. Continue with independent work; do not wait for this subagent.` }],
               details: subagentToolDetails(execution.run),
             };
           } catch (error) {
