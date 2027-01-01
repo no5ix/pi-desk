@@ -6,6 +6,7 @@ import type { SchedulerOwnerInfo, SchedulerOwnerKind } from "@/lib/scheduled-tas
 import { subscribeAppEvent } from "@/lib/app-events/bus";
 import { nextRunningPollDelayMs, reconcileRunningTaskIds, runningPollNeeded, runningTaskIdsFromList } from "@/lib/scheduled-tasks/running-state";
 import type { ScheduledTaskEvent, ScheduledTaskView } from "@/lib/scheduled-tasks/types";
+import { classifyScheduledRunSession } from "@/lib/scheduled-tasks/session-classification";
 import { errorMessage } from "@/lib/errors";
 
 export interface ScheduledTasksState {
@@ -153,10 +154,8 @@ function isRunFrame(event: ScheduledTaskEvent): event is ScheduledRunFrame {
  * Such a run's session is that conversation, not an output of the run: counting it here would
  * mute the conversation's own finished-run notification for as long as the tab lives.
  */
-function isTargetedTask(taskId: string | undefined): boolean {
-  if (!taskId) return false;
-  return state.tasks.some((task) => task.id === taskId && Boolean(task.targetSessionId));
-}
+// Session classification lives in lib/scheduled-tasks/session-classification.ts so
+// event-before-list ordering can be tested independently of the React external store.
 
 function setState(next: Partial<ScheduledTasksState>): void {
   state = { ...state, ...next };
@@ -215,9 +214,18 @@ export async function refreshScheduledTasks(): Promise<void> {
       for (const sessionId of task.deliveredSessionIds ?? (runSessionId ? [runSessionId] : [])) {
         recordDelivery(task.id, sessionId);
       }
-      if (!runSessionId) continue;
-      if (task.targetSessionId) scheduledSessionIds.delete(runSessionId);
-      else scheduledSessionIds.add(runSessionId);
+      // A runtime event can beat the task-list refresh. Reconcile every session this
+      // window observed for the task, not only lastRun: the task list is the authority on
+      // whether those sessions are outputs or existing conversations targeted by Send Later.
+      const observedSessionIds = new Set<string>([
+        ...(runDeliveries.get(task.id) ?? []),
+        ...(task.deliveredSessionIds ?? []),
+        ...(runSessionId ? [runSessionId] : []),
+      ]);
+      for (const sessionId of observedSessionIds) {
+        if (task.targetSessionId) scheduledSessionIds.delete(sessionId);
+        else scheduledSessionIds.add(sessionId);
+      }
     }
     // The list is the authority on which tasks have a run in progress: a task's newest run record
     // carries the server's own state. The frames are faster, but they are lossy (a reconnect, a
@@ -274,10 +282,13 @@ function scheduleRefetch(): void {
 }
 
 function handleEvent(event: ScheduledTaskEvent): void {
-  if ((event.type === "run_started" || event.type === "run_finished")
-    && event.sessionId
-    && !isTargetedTask(event.taskId)) {
-    scheduledSessionIds.add(event.sessionId);
+  if ((event.type === "run_started" || event.type === "run_finished") && event.sessionId) {
+    // Do not treat a missing task as an ordinary Scheduled task. On a cold tab, or when
+    // another tab created the Send Later task, run_started can arrive before the first list
+    // response. Unknown is deliberately deferred until refreshScheduledTasks can classify it.
+    const classification = classifyScheduledRunSession(event.taskId, state.tasks);
+    if (classification === "scheduled") scheduledSessionIds.add(event.sessionId);
+    else if (classification === "targeted") scheduledSessionIds.delete(event.sessionId);
   }
   for (const handler of eventHandlers) {
     try { handler(event); } catch { /* one consumer failing must not starve the others */ }
