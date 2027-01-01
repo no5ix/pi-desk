@@ -5574,6 +5574,15 @@ function extensionLanguage(filePath: string, current: string | null | undefined)
               ← {translate("scheduled.back")}
             </button>
           )}
+          {/* The Tasks page's mode switch in the header's **leftmost corner** (same lane as the
+              Scheduled page's "All tasks"): the bar names the page centred — the page glyph and
+              the word, exactly as every other page — and the switch owns the corner. It is a
+              direct child of the bar, in the bar's own flow, while the centred page-title row
+              floats over it (`pointer-events: none`), so neither pushes the other (.app-topbar
+              .app-topbar-tasks-mode in app/native-theme.css). */}
+          {tasksOpen && (
+            <TasksModeSwitch mode={tasksMode} onModeChange={handleTasksModeChange} />
+          )}
           {/* Sidebar reopen — while the sidebar (and its own toggle) is hidden.
               A wide-panel split keeps this reachable; the full-width panel covers
               the window, so there the sidebar stays closed until it is restored. */}
@@ -5632,12 +5641,6 @@ function extensionLanguage(filePath: string, current: string | null | undefined)
                   the title's own span — the header's title readers key on `.app-topbar-title-line
                   > span` — and the plate is the chips' hover ink, paid for by padding + the
                   matching negative margin so the text paints exactly where it did before. */}
-              {/* The Tasks page answers its own name: the centred title is the Tasks / Calendar
-                  switch, so the header names the page and switches its modes in one place. Every
-                  other page keeps the plain word. */}
-              {tasksOpen ? (
-                <TasksModeSwitch mode={tasksMode} onModeChange={handleTasksModeChange} />
-              ) : (
               <span
                 className={titleOpensFirstPrompt ? "app-topbar-title-open" : undefined}
                 title={topBarTitle}
@@ -5657,7 +5660,6 @@ function extensionLanguage(filePath: string, current: string | null | undefined)
                 onMouseEnter={handleTitleHoverEnter}
                 onMouseLeave={handleTitleHoverLeave}
               >{topBarTitle}</span>
-              )}
             </span>
             {topBarSubtitle && (
               <span className="app-topbar-subtitle-row">

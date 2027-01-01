@@ -6,33 +6,64 @@ const shell = await readFile(new URL("./AppShell.tsx", import.meta.url), "utf8")
 const theme = await readFile(new URL("../app/native-theme.css", import.meta.url), "utf8");
 const modeSwitch = await readFile(new URL("./tasks/TasksModeSwitch.tsx", import.meta.url), "utf8");
 
-// The Tasks page's centred title row (`.app-topbar:has(.app-topbar-page-icon)
-// .app-topbar-title-line`) is an absolute, flex-centred label over the whole bar. The
-// mode switch rides that row **at its left end** (by request), so the header names the
-// page and switches its modes from the corner the reader's eye starts at.
-test("the Tasks mode switch wears the class the header's left lane is keyed on", () => {
+// The Tasks page header: the page's glyph and the word stay **centred** over the bar exactly
+// as every other page draws (the Tasks look is the Scheduled look), and the Tasks / Calendar
+// switch rides the header's **leftmost corner** as a direct child of the bar — the lane the
+// Scheduled page's "All tasks" back uses. The centred title row is a label layer over the
+// whole bar, so the two never push each other. The switch is drawn, not written: the page's
+// own pulse for the list mode, the month sheet for the calendar, each word kept as the
+// accessible name.
+test("the Tasks page keeps the plain centred glyph+word title", () => {
+  assert.ok(shell.includes('<PageKindGlyph view={topBarPageIcon} size={14} className="app-topbar-page-icon" />'));
+  assert.ok(shell.includes(">{topBarTitle}</span>"));
+  // The title line must not be replaced by the switch on the Tasks page.
+  assert.doesNotMatch(shell, /tasksOpen \?\s*\(\s*<TasksModeSwitch/);
+});
+
+test("the switch is a direct child of the bar at the leftmost corner", () => {
+  assert.match(shell, /\{tasksOpen && \(\s*<TasksModeSwitch mode=\{tasksMode\} onModeChange=\{handleTasksModeChange\} \/>\s*\)\}/);
   assert.match(modeSwitch, /className="task-seg is-small app-topbar-tasks-mode"/);
-  assert.match(shell, /tasksOpen \? \(\s*\n\s*<TasksModeSwitch mode=\{tasksMode\} onModeChange=\{handleTasksModeChange\} \/>/);
 });
 
-test("the Tasks page's title row takes the header's left end, not the centred label", () => {
-  const centered = theme.indexOf(".app-topbar:has(.app-topbar-page-icon) .app-topbar-title-line {");
-  const leftAligned = theme.indexOf(".app-topbar:has(.app-topbar-tasks-mode) .app-topbar-title-line {");
-  assert.ok(centered > 0, "the centred page-title rule is missing");
-  assert.ok(leftAligned > centered, "the left-end rule must come after the centring rule it beats");
-  const block = theme.slice(leftAligned, theme.indexOf("}", leftAligned));
-  assert.match(block, /justify-content:\s*flex-start;/);
-  assert.match(block, /padding-inline:\s*0;/);
-});
-
-test("the switch keeps a lane past the sidebar's reopen plate", () => {
-  const rule = theme.indexOf(".app-topbar:has(> .native-icon-button):has(.app-topbar-tasks-mode) .app-topbar-title-line");
-  assert.ok(rule > 0, "the reopen-plate lane rule is missing");
-  assert.match(theme.slice(rule, theme.indexOf("}", rule)), /padding-left:\s*42px;/);
-});
-
-test("the switch takes the pointer back from the label layer", () => {
+test("the switch's CSS lane mirrors the Scheduled back: bar flow, own size, pointer back", () => {
   const rule = theme.indexOf(".app-topbar .app-topbar-tasks-mode {");
-  assert.ok(rule > 0, "the pointer-events rule is missing");
-  assert.match(theme.slice(rule, theme.indexOf("}", rule)), /pointer-events:\s*auto;/);
+  assert.ok(rule > 0, "the tasks-mode bar-lane rule is missing");
+  const block = theme.slice(rule, theme.indexOf("}", rule));
+  assert.match(block, /order:\s*-3;/);
+  assert.match(block, /flex:\s*0 0 auto;/);
+  assert.match(block, /align-self:\s*center;/);
+  assert.match(block, /pointer-events:\s*auto;/);
+  const backRule = theme.indexOf(".app-topbar .app-topbar-scheduled-back {");
+  assert.ok(backRule > 0 && theme.slice(backRule, theme.indexOf("}", backRule)).includes("order: -3"));
+});
+
+test("the two modes are icons, each button keeps its word as the name and the tip", () => {
+  // The list mode answers with the page's own glyph — one drawing shared by the row, the
+  // header and this switch (components/PageKindIcon.tsx).
+  assert.match(modeSwitch, /import \{ TasksPageIcon \} from "\.\.\/PageKindIcon";/);
+  assert.match(modeSwitch, /<TasksPageIcon size=\{14\} \/>/);
+  // The calendar mode draws the month sheet.
+  assert.match(modeSwitch, /<CalendarModeIcon size=\{14\} \/>/);
+  assert.match(modeSwitch, /<rect x="3" y="4" width="18" height="18" rx="2" \/>/);
+  // Icon-only buttons: the word is the accessible name and the tip, never a text child.
+  assert.match(modeSwitch, /aria-pressed=\{mode === "list"\}\s*aria-label=\{listLabel\}\s*title=\{listLabel\}/);
+  assert.match(modeSwitch, /aria-pressed=\{mode === "calendar"\}\s*aria-label=\{calendarLabel\}\s*title=\{calendarLabel\}/);
+  assert.ok(!/>\s*\{t\("tasks\.mode\./.test(modeSwitch), "the buttons must not render their words");
+  // The glyph is centred in the plate.
+  const rule = theme.indexOf(".app-topbar .app-topbar-tasks-mode > button {");
+  assert.ok(rule > 0, "the icon-centring rule is missing");
+  const block = theme.slice(rule, theme.indexOf("}", rule));
+  assert.match(block, /display:\s*inline-flex;/);
+  assert.match(block, /align-items:\s*center;/);
+  assert.match(block, /justify-content:\s*center;/);
+});
+
+test("the page-title centring rules stay untouched for the centred glyph+word", () => {
+  const centered = theme.indexOf(".app-topbar:has(.app-topbar-page-icon) .app-topbar-title-line {");
+  assert.ok(centered > 0, "the centred page-title rule is missing");
+  const block = theme.slice(centered, theme.indexOf("\n}\n", centered));
+  assert.match(block, /justify-content:\s*center;/);
+  assert.match(block, /padding-inline:\s*min\(var\(--topbar-page-title-inset\), 22vw\);/);
+  // Nothing may left-align the Tasks page's title row any more.
+  assert.ok(!theme.includes(".app-topbar:has(.app-topbar-tasks-mode) .app-topbar-title-line"));
 });

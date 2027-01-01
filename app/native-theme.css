@@ -5566,24 +5566,6 @@ html:not(.dark) .session-item.is-selected .session-item-time {
   flex: 0 1 auto;
 }
 
-/* The Tasks page's title row is not a centred label: the Tasks / Calendar switch belongs at
-   the header's **left end** (by request), with the page's glyph leading it there. The row
-   stays the same absolute overlay over the bar — only the alignment and the centring
-   reserves change. A left-aligned switch cannot reach anything on the bar's right end, so
-   the centring reserves (the compact tier's and the Windows caption buttons' 210px, all
-   paid through `--topbar-page-title-inset` by the base rule) collapse: they are what kept a
-   centred word off the chrome, and a switch at the left end of its own lane needs none. */
-.app-topbar:has(.app-topbar-tasks-mode) .app-topbar-title-line {
-  justify-content: flex-start;
-  padding-inline: 0;
-}
-
-/* With the sidebar closed the bar's first child is the sidebar's reopen plate, and this row
-   draws over the whole bar: give the switch a lane past the plate — the plate's 34px, the
-   row's 4px gap to the title column, and 4px of air. */
-.app-topbar:has(> .native-icon-button):has(.app-topbar-tasks-mode) .app-topbar-title-line {
-  padding-left: 42px;
-}
 
 
 .app-topbar-title > small {
@@ -19554,14 +19536,27 @@ html.dark .artifacts-thumb[data-tone="data"] { --tone: #4fc1d6; }
 
 .task-seg.is-small > button { padding: 3px 10px; font-size: var(--fs-small); }
 
-/* The Tasks / Calendar switch rides the app header's centred page-title row
-   (components/tasks/TasksModeSwitch.tsx, rendered in AppShell's title line). That row is a
-   label the bar draws over itself — `pointer-events: none`, flex-centred — so the switch
-   takes the pointer back and keeps its own size; the word buttons are the switch's, never
-   stretched by the title's flex. */
+/* The Tasks / Calendar switch rides the header's **leftmost corner** as a direct child of
+   the bar, in the bar's own flow (components/tasks/TasksModeSwitch.tsx, rendered by
+   AppShell in the lane the Scheduled page's "All tasks" uses: `order: -3`, left of the
+   sidebar reopen at `-2`). The page keeps its centred glyph-and-word title — the title row
+   is a label the bar draws over the whole band, `pointer-events: none` — so the switch at
+   the corner and the centred title never push each other; the switch takes the pointer back
+   from the bar (the desktop window's drag region) and keeps its own size. */
 .app-topbar .app-topbar-tasks-mode {
+  order: -3;
   flex: 0 0 auto;
+  align-self: center;
   pointer-events: auto;
+}
+
+/* The switch is drawn, not written: each button centres its glyph in the plate, so the two
+   marks sit on the same line the band's icons sit on. The word stays the button's accessible
+   name and tip (aria-label / title in TasksModeSwitch.tsx), never its ink. */
+.app-topbar .app-topbar-tasks-mode > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
 /* The Scheduled page's "All tasks" back rides the header's **leftmost corner**
