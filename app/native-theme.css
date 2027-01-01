@@ -17155,11 +17155,12 @@ html.native-desktop :is(
 .composer-copy-use {
   display: flex;
   align-items: center;
-  /* Stretch to the row's actual cross-size. Do not inherit the row's min-height:
-     min-height applies to the content box by default and adds the button's vertical
-     padding on top, making this one-action row taller than the queued row. */
+  /* The row owns the height (36px desktop / 44px touch). Remove the preview
+     button's vertical padding and independent minimum so this action cannot enlarge it. */
   align-self: stretch;
+  min-height: 0;
   box-sizing: border-box;
+  padding-block: 0;
   gap: 6px;
 }
 .composer-copy-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

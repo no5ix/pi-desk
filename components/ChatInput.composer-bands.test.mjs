@@ -37,8 +37,8 @@ test("synced copies, queued messages, and steer messages share one desktop layou
 
   assert.match(css, /\.composer-outbox\s*\{[^}]*box-sizing:\s*border-box;[^}]*width:\s*100%;/s,
     "queued and synced trays fill the same prepare-row width including their borders");
-  assert.match(css, /\.composer-copy-use\s*\{[^}]*align-self:\s*stretch;[^}]*box-sizing:\s*border-box;/s,
-    "the synced-device action stretches within the row without adding padding outside its height");
+  assert.match(css, /\.composer-copy-use\s*\{[^}]*align-self:\s*stretch;[^}]*min-height:\s*0;[^}]*box-sizing:\s*border-box;[^}]*padding-block:\s*0;/s,
+    "the synced-device action takes the row's height without adding its own vertical padding or minimum");
   assert.doesNotMatch(css, /\.composer-copy-use\s*\{[^}]*min-height:\s*inherit;/s,
     "the synced-device action does not inherit a content-box minimum height that makes it taller than the queued row");
   assert.match(css, /@media\s*\(max-width:\s*640px\)\s*\{\s*\.composer-device-copies-prepare\s*\{\s*margin-inline:\s*0;/,
