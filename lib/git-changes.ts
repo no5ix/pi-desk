@@ -584,8 +584,8 @@ export async function getGitFileDiff(cwd: string, filePath: string, ref?: string
       record.status === "added" ? Promise.resolve("") : readSideBlob(repositoryRoot, originalSpec, []),
     ]);
     if (modified === null) {
-      // A side that cannot be carried — over the size cap, or binary. The patch is
-      // the answer then, and a binary change has no text patch either.
+      // A side that cannot be carried — missing or binary. The patch is the
+      // fallback when Git can produce text hunks; binary changes have none.
       return patch
         ? { supported: true, status: record.status, patch }
         : { supported: false };
