@@ -21,3 +21,35 @@ test("scheduler owner notice explains the lease and offers only safe takeover", 
   assert.match(source, /ownerTakeoverReady &&/);
   assert.equal(englishMessages["scheduled.takeOver"], "Take over");
 });
+
+test("the detail's All tasks control rides the app header's leftmost corner", async () => {
+  const appShell = await readFile(new URL("../AppShell.tsx", import.meta.url), "utf8");
+  const css = await readFile(new URL("../../app/native-theme.css", import.meta.url), "utf8");
+  assert.match(
+    source,
+    /export type Mode = \{ kind: "list" \} \| \{ kind: "detail"; id: string \} \| \{ kind: "edit"; id: string \| null \}/,
+    "the page's mode is the shell's type to read"
+  );
+  assert.match(source, /mode: Mode;\n  onModeChange: \(mode: Mode\) => void;/, "the shell drives the page mode");
+  const detailBlock = source.slice(source.indexOf('{effectiveMode.kind === "detail" && selected && ('));
+  assert.ok(detailBlock.length > 100, "the detail block is in the page source");
+  assert.doesNotMatch(detailBlock.slice(0, 400), /className="scheduled-back"/, "the detail body carries no back chip of its own");
+  assert.match(
+    source,
+    /if \(mode\.kind === "detail" && !selected\) onModeChange\(\{ kind: "list" \}\);/,
+    "a vanished task reports the list back up, so the header's chip hides with it"
+  );
+  assert.match(appShell, /className="scheduled-back app-topbar-scheduled-back"/, "the header draws the All tasks chip");
+  assert.match(appShell, /scheduledOpen && scheduledMode\.kind === "detail"/, "the chip shows only for a task's detail");
+  assert.match(
+    appShell,
+    /<ScheduledView\s+mode=\{scheduledMode\}\s+onModeChange=\{setScheduledMode\}/,
+    "the shell passes the mode and the setter, not a remount key"
+  );
+  assert.match(
+    css,
+    /\.app-topbar \.app-topbar-scheduled-back \{[\s\S]*?order: -3;[\s\S]*?pointer-events: auto;/,
+    "the chip sits at the bar's leftmost corner and takes the pointer back from the drag region"
+  );
+  assert.equal(englishMessages["scheduled.back"], "All tasks");
+});

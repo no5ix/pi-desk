@@ -81,6 +81,7 @@ import { TopbarElapsed } from "./TopbarElapsed";
 import { TopbarSupervisorSwitch } from "./TopbarSupervisorSwitch";
 import { PageKindGlyph, type PageKind } from "./PageKindIcon";
 import { TasksModeSwitch, type TasksMode } from "./tasks/TasksModeSwitch";
+import type { Mode as ScheduledViewMode } from "./scheduled/ScheduledView";
 import { TopbarSubagents, countSubagents, countSideChats } from "./TopbarSubagents";
 import { TopbarBackgroundTasksButton } from "./TopbarBackgroundTasksButton";
 import { WebAuthLogoutButton } from "./WebAuthLogoutButton";
@@ -2533,15 +2534,16 @@ export function AppShell() {
     }
   }, [isMobile, replaceUrl]);
   const handleOpenTasks = useCallback(() => openWorkspaceView("tasks"), [openWorkspaceView]);
-  // The task the Scheduled page opens on; null opens its list. Bumped per open so
-  // picking the same task again from the Tasks calendar still remounts on it.
-  const [scheduledFocus, setScheduledFocus] = useState<{ taskId: string; seq: number } | null>(null);
+  // The Scheduled page's mode. The shell owns it so the header can carry the page's back
+  // control: a task's detail puts "All tasks" in the header's leftmost corner, and the click
+  // moves the page back. Opening a task by id (Tasks calendar, sidebar row) is one write.
+  const [scheduledMode, setScheduledMode] = useState<ScheduledViewMode>({ kind: "list" });
   const handleOpenScheduled = useCallback(() => {
-    setScheduledFocus(null);
+    setScheduledMode({ kind: "list" });
     openWorkspaceView("scheduled");
   }, [openWorkspaceView]);
   const handleOpenScheduledTask = useCallback((taskId: string) => {
-    setScheduledFocus((current) => ({ taskId, seq: (current?.seq ?? 0) + 1 }));
+    setScheduledMode({ kind: "detail", id: taskId });
     openWorkspaceView("scheduled");
   }, [openWorkspaceView]);
   /**
@@ -5557,6 +5559,21 @@ function extensionLanguage(filePath: string, current: string | null | undefined)
           {...windowDrag}
           style={{ display: "flex", alignItems: "center", flexShrink: 0, minHeight: "calc(36px + env(safe-area-inset-top))", paddingTop: "env(safe-area-inset-top)", background: "var(--bg-panel)" }}
         >
+          {/* The Scheduled page's "All tasks" — its back control in the header's **leftmost
+              corner**, left of the sidebar reopen (`order: -3` against its `-2`). The detail is
+              reached from the list's cards, the Tasks calendar and the sidebar's rows, and the
+              header is the one place every way back meets; the centred page-title row is a label
+              the bar draws over (`pointer-events: none`), so this sits in the bar's own flow and
+              takes the pointer back (.app-topbar-scheduled-back in app/native-theme.css). */}
+          {scheduledOpen && scheduledMode.kind === "detail" && (
+            <button
+              type="button"
+              className="scheduled-back app-topbar-scheduled-back"
+              onClick={() => setScheduledMode({ kind: "list" })}
+            >
+              ← {translate("scheduled.back")}
+            </button>
+          )}
           {/* Sidebar reopen — while the sidebar (and its own toggle) is hidden.
               A wide-panel split keeps this reachable; the full-width panel covers
               the window, so there the sidebar stays closed until it is restored. */}
@@ -6504,8 +6521,8 @@ function extensionLanguage(filePath: string, current: string | null | undefined)
         )}
         {scheduledOpen && (
           <ScheduledView
-            key={scheduledFocus ? `task-${scheduledFocus.seq}` : "list"}
-            initialTaskId={scheduledFocus?.taskId}
+            mode={scheduledMode}
+            onModeChange={setScheduledMode}
             projectRoots={availableProjectRoots}
             defaultCwd={isChatWorkspaceActive ? null : selectedSession?.cwd ?? newSessionCwd ?? activeCwd}
             onBrowseFolder={desktopMode ? handleBrowseScheduledFolder : undefined}

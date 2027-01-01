@@ -19545,6 +19545,23 @@ html.dark .artifacts-thumb[data-tone="data"] { --tone: #4fc1d6; }
   pointer-events: auto;
 }
 
+/* The Scheduled page's "All tasks" back rides the header's **leftmost corner**
+   (components/AppShell.tsx): the detail's way back belongs to the bar, not to the page, so it
+   sits in the bar's flex flow before the sidebar reopen (`order: -3` against its `-2`) and
+   stays put while the centred title floats above the bar. The plate is the page's
+   `.scheduled-back` ink; the header only shrinks it to the band and takes the pointer back —
+   the centred title line spans the bar with `pointer-events: none`, and the bar itself is the
+   desktop window's drag region. */
+.app-topbar .app-topbar-scheduled-back {
+  order: -3;
+  flex: 0 0 auto;
+  align-self: center;
+  pointer-events: auto;
+  padding: 3px 9px;
+  font-size: var(--fs-small);
+  white-space: nowrap;
+}
+
 /* Tasks page calendar (components/tasks/TaskCalendar.tsx): toolbar, grid,
    and a preview column beside it. Full width, unlike the list's 880px shell. */
 .tasks-view--calendar { overflow: hidden; }

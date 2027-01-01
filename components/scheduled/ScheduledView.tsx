@@ -19,17 +19,20 @@ interface Props {
   onBrowseFolder?: () => Promise<string | null>;
   /** Open a run's session in the chat view. Resolves false when the session no longer exists. */
   onOpenSession: (sessionId: string) => Promise<boolean>;
-  /** Open on this task's detail instead of the list (from the Tasks calendar). */
-  initialTaskId?: string | null;
+  /** The page's mode. The app header owns it (components/AppShell.tsx): the "All tasks"
+   * back control rides the header's leftmost corner, so the header knows where the page
+   * stands and moves it back. */
+  mode: Mode;
+  onModeChange: (mode: Mode) => void;
 }
 
-type Mode = { kind: "list" } | { kind: "detail"; id: string } | { kind: "edit"; id: string | null };
+export type Mode = { kind: "list" } | { kind: "detail"; id: string } | { kind: "edit"; id: string | null };
 
 /** The Scheduled page: task list, a task's detail with its run history, and the editor. */
-export function ScheduledView({ projectRoots, defaultCwd, onBrowseFolder, onOpenSession, initialTaskId }: Props) {
+export function ScheduledView({ projectRoots, defaultCwd, onBrowseFolder, onOpenSession, mode, onModeChange }: Props) {
   const { t, locale } = useI18n();
   const { tasks, loaded, error, schedulerOwner, schedulerOwnerInfo, schedulerOwnerKind, schedulerOwnerReason, runningTaskIds } = useScheduledTasks();
-  const [mode, setMode] = useState<Mode>(() => (initialTaskId ? { kind: "detail", id: initialTaskId } : { kind: "list" }));
+  const setMode = onModeChange;
   const [busy, setBusy] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<ScheduledTaskView | null>(null);
@@ -45,6 +48,11 @@ export function ScheduledView({ projectRoots, defaultCwd, onBrowseFolder, onOpen
   const selectedImages = useMemo(() => base64ImagesToAttachedImages(selected?.images), [selected?.images]);
   // A task that disappeared (deleted elsewhere) sends a detail view back to the list.
   const effectiveMode: Mode = mode.kind === "detail" && !selected ? { kind: "list" } : mode;
+  // The report goes up with the fallback: the header's "All tasks" control reads the parent's
+  // mode, so a vanished task must hide that control on the same beat it hides the detail.
+  useEffect(() => {
+    if (mode.kind === "detail" && !selected) onModeChange({ kind: "list" });
+  }, [mode, selected, onModeChange]);
 
   async function act(key: string, action: () => Promise<unknown>) {
     setBusy(key);
@@ -269,7 +277,6 @@ export function ScheduledView({ projectRoots, defaultCwd, onBrowseFolder, onOpen
 
         {effectiveMode.kind === "detail" && selected && (
           <>
-            <button type="button" className="scheduled-back" onClick={() => setMode({ kind: "list" })}>← {t("scheduled.back")}</button>
             <header className="scheduled-header">
               <div>
                 <h2 className="scheduled-title">{selected.name}</h2>
