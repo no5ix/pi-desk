@@ -75,6 +75,7 @@ export function applyPanelWidthFold(
     }
     element.style.opacity = "";
     element.removeAttribute("data-fold");
+    delete element.dataset.foldApplied;
   };
 
   if (prefersReducedMotion()) {
