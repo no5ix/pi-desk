@@ -343,13 +343,7 @@ export function createSubagentExtension(
                   onUpdate: update,
                 });
 
-            // Completion resolves after the runtime releases the active-run entry. Refresh the
-            // parent's watch independently of the automatic completion notification.
-            void execution.completion.then(
-              () => refreshParentSubagentWatch(),
-              () => refreshParentSubagentWatch(),
-            );
-
+            // Completion notification also refreshes the parent watch after the run is removed.
             notifyOnCompletion(execution);
             return {
               content: [{ type: "text", text: `Subagent started asynchronously. Session ID: ${execution.run.sessionId}. Its completion report will be delivered automatically. Continue with independent work; do not wait for this subagent.` }],
