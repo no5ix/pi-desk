@@ -331,16 +331,16 @@ export function createSubagentExtension(
                   onUpdate: update,
                 })
               : await runtime.start({
-              parentContext: ctx,
-              parentToolCallId: toolCallId,
-              profile: newSubagentProfile(params.subagent_type, getProfiles),
-              task: params.prompt,
-              ...(params.input_files ? { inputFiles: params.input_files } : {}),
-              description: params.description,
-              ...(params.model ? { model: params.model } : {}),
-              ...(params.isolation === "worktree" ? { isolation: "worktree" as const } : {}),
-              signal: childAbort.signal,
-              onUpdate: update,
+                  parentContext: ctx,
+                  parentToolCallId: toolCallId,
+                  profile: newSubagentProfile(params.subagent_type, getProfiles),
+                  task: params.prompt,
+                  ...(params.input_files ? { inputFiles: params.input_files } : {}),
+                  description: params.description,
+                  ...(params.model ? { model: params.model } : {}),
+                  ...(params.isolation === "worktree" ? { isolation: "worktree" as const } : {}),
+                  signal: childAbort.signal,
+                  onUpdate: update,
                 });
 
             // Completion resolves after the runtime releases the active-run entry. Refresh the
