@@ -23391,85 +23391,43 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
 }
 
 /* The **Commits** head's press folds the whole branches column away (2026-01, by
-   request), and the fold moves the split's grid tracks: one press leaves the panel as
-   the commits page. The transition lives on the `data-branches-fold` state alone,
-   exactly as `.file-tree-panel` keeps its width transition inside the `data-fold`
-   phases — the handle drags rewrite the tracks every frame, and a transition on the
-   base rule would make the column lag the pointer. The curve is the File List's own
-   220ms, and the fold's phase (components/GitPanel.tsx) ends on this element's own
-   `transitionend`, so the two durations are one number, named here. On the way in
-   the tree rides out at full ink (slide and fade, as the File List's does); on the
-   way back it is uncovered by the growing track with **no** fade — a list washing
-   in under a widening column reads as flicker (2026-01, by request).
-
-   The column stays mounted while folded — its tree, its search and its scroll belong
-   to the reader, and unmounting is the branch-tree reload the panel's own comment
-   forbids — so the fold clips: the track goes to 0px, `.git-side-column` hides its
-   overflow, and the content rides out 8px left. The resizer leaves the row: its box
-   is centred on the border between the tracks, and at a 0px track that border is the
-   panel's left edge — right under the head's fold press. `visibility` **delays** by
-   the fold when closing and **leads** by zero when opening, so a folded tree's search
-   field and rows never sit in the tab order while they are invisible. */
+   request), shaped by the left sidebar's own collapse (globals.css, "Desktop
+   sidebar: animate width"), which the reader knows as THE collapse in this app:
+   the transition lives on the container itself; the inner content is PINNED at
+   full width so nothing reflows mid-fold; the clip is overflow:hidden; and the
+   content has no fade, no slide, and no JS-driven phase. The split is a grid, so
+   the property that plays the sidebar's "width" is the first grid-template-columns
+   track, and --git-side-width (named on the container, components/GitPanel.tsx)
+   pins the column's children to the track's un-folded width — the tree is
+   uncovered like a curtain being drawn, at rest and at full ink the whole way.
+   The handle's drag turns the transition off (data-branches-resizing, the
+   sidebar's sidebar-resizing rule). The collapsed resizer must not use
+   display:none: it is a grid child and removing it re-numbers the auto-placement,
+   dropping the LOG panel into the 0px side track (measured) — invisible and
+   unpressable it stays, in flow. The folded tree leaves the tab order through
+   the inert attribute on the column (React), the way a closed left sidebar
+   leaves it. */
 .git-log-split {
-  --git-branches-fold-ms: 220ms;
+  transition: grid-template-columns 0.2s ease;
 }
-.git-log-split[data-branches-fold] {
-  transition: grid-template-columns var(--git-branches-fold-ms) ease;
-}
-.git-log-split .git-side-column {
-  transition:
-    opacity var(--git-branches-fold-ms) ease,
-    transform var(--git-branches-fold-ms) ease;
-}
-.git-log-split[data-branches-fold] .git-side-column,
-.git-log-split[data-branches-collapsed="true"] .git-side-column {
-  overflow: hidden;
-}
-.git-log-split[data-branches-fold="opening"] .git-side-column {
-  /* No fade-in on the way out **of** the fold (2026-01, by request). Full ink is not
-     enough: the base rule's own `opacity 220ms` transition animates the folded
-     state's `opacity: 0` up to 1 — a tree washing in under the widening column,
-     measured in a live browser. The whole transition list goes off for this phase:
-     the tree snaps to ink and rest at frame A, and only the grid track moves.
-     `visibility: visible` is what lets frame A paint the clipped tree at all —
-     the folded state's `visibility: hidden` rule excludes this phase by name.
-     The collapse direction keeps its fade (the base transition answers from here). */
-  visibility: visible;
-  opacity: 1;
-  transform: none;
+.git-log-split[data-branches-resizing] {
   transition: none;
 }
-.git-log-split[data-branches-collapsed="true"]:not([data-branches-fold="opening"]) .git-side-column {
-  visibility: hidden;
-  opacity: 0;
-  transform: translateX(-8px);
-  transition:
-    opacity var(--git-branches-fold-ms) ease,
-    transform var(--git-branches-fold-ms) ease,
-    visibility 0s linear var(--git-branches-fold-ms);
+.git-side-column {
+  overflow: hidden;
+}
+.git-side-column > * {
+  width: var(--git-side-width, auto);
+  min-width: var(--git-side-width, auto);
 }
 .git-log-split[data-branches-collapsed="true"] .git-split-resizer {
-  /* **Not** `display: none`: the split's children have no explicit `grid-column`, so
-     removing the handle from the grid renumbers the auto-placement and the **log panel
-     shifts into the side column's 0px track** — a folded panel whose commits vanished
-     (2026-01, measured). The handle stays in its own zero-wide track, invisible and
-     unpressable; at a 0px side track its box would sit on the panel's left edge, right
-     under the head's fold press, which is why it must leave the pointer and the tab
-     order. */
   visibility: hidden;
   pointer-events: none;
   cursor: default;
 }
 @media (prefers-reduced-motion: reduce) {
-  .git-log-split[data-branches-fold] {
+  .git-log-split {
     transition: none;
-  }
-  .git-log-split .git-side-column {
-    transition: none;
-    transform: none;
-  }
-  .git-log-split[data-branches-collapsed="true"]:not([data-branches-fold="opening"]) .git-side-column {
-    transition: opacity 0s, transform 0s, visibility 0s;
   }
 }
 
