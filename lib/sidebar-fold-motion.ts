@@ -171,14 +171,23 @@ export function applySidebarFold(
 
   if (prefersReducedMotion()) {
     // The CSS declares no transition there; jumping to the end state is the honest
-    // behaviour, and the caller unmounts the closing rows at once.
-    delete element.dataset.foldApplied;
+    // behaviour, and the caller unmounts the closing rows at once. The state *is*
+    // applied, so the marker stays: a settled box must not jump again on the next
+    // render (a show-more grow, a session landing).
+    element.dataset.foldApplied = want;
     if (options.closed) options.onSettled();
     return;
   }
   if (!options.closed && !options.animateOpen) {
-    // A restored-open fold must not consume the marker for the next user gesture.
-    delete element.dataset.foldApplied;
+    // A list that mounted open (a page load, a project added, the stored section
+    // fold landing after hydration) is **settled open**, and remembers it: every
+    // later render of this box re-runs the ref, and the old `delete` here (and in
+    // the opening's finish) made the next render replay the opening — the box
+    // collapsed to 0px and popped open with no transition (measured in Chromium:
+    // the "Show 5 more expands with no animation" report, one collapse flash per
+    // click). The re-open of a fold box is always a NEW element — the closing
+    // fold unmounts its rows — so keeping the marker costs nothing.
+    element.dataset.foldApplied = "opening";
     element.removeAttribute("data-fold");
     return;
   }
@@ -250,11 +259,15 @@ export function applySidebarFold(
     if (event.target !== element || event.propertyName !== "height") return;
     detach();
     activeFolds.delete(element);
-    delete element.dataset.foldApplied;
     if (options.closed) {
+      // The box's rows unmount with this element; the marker goes with it.
+      delete element.dataset.foldApplied;
       options.onSettled();
       return;
     }
+    // Settled open, and remembered: a later render of the open box — the show-more
+    // grow, a session landing, a selection — must not replay the opening from zero.
+    element.dataset.foldApplied = "opening";
     // An `auto` height again, so a session added later is not trapped in the animation.
     element.style.height = "";
     element.style.paddingBottom = "";
@@ -269,9 +282,14 @@ export function applySidebarFold(
  * box keeps the height it had, then transitions to the height it reaches, so
  * the rows below slide down with the arriving rows instead of jumping. The
  * height is set in pixels like the fold's, so the browser has a numeric start
- * and end. It needs a live height transition on the element — the CSS carries
- * one for every `[data-fold]` box, which is every list with a show-more row
- * inside it (app/native-theme.css).
+ * and end. It needs a live height transition on the element, and the fold's
+ * CSS carries one only for `[data-fold]` boxes — `applySidebarFold` removes
+ * that attribute once a fold settles, so an open box at rest has no height
+ * transition at all, and a locked height alone is a **jump**, not an
+ * animation. The growth therefore arms its own hook for the length of the
+ * animation (`[data-expanding]`, app/native-theme.css: the fold's exact
+ * `--dur-fold` / `--ease-fold` curve) and clears it when the height goes
+ * back to the layout.
  */
 export function animateSidebarExpansion(element: HTMLElement, fromHeight: number): void {
   if (prefersReducedMotion()) return;
@@ -281,6 +299,10 @@ export function animateSidebarExpansion(element: HTMLElement, fromHeight: number
   if (element.style.height || activeFolds.has(element)) return;
   const target = element.scrollHeight;
   if (target <= fromHeight) return;
+  // Arm the CSS height transition before any height change, and keep it armed
+  // until the release: without the attribute the browser has no transition
+  // property to interpolate and "Show N more" opens at once.
+  element.dataset.expanding = "true";
   element.style.height = `${fromHeight}px`;
   // The start height must be laid out before the end height is set, or the
   // browser transitions from the end state and nothing moves.
@@ -288,12 +310,16 @@ export function animateSidebarExpansion(element: HTMLElement, fromHeight: number
   requestAnimationFrame(() => {
     element.style.height = `${target}px`;
   });
+  const release = () => {
+    // Back to the layout's own height, so rows added later are not trapped.
+    element.style.height = "";
+    delete element.dataset.expanding;
+  };
   const detach = () => element.removeEventListener("transitionend", finish);
   function finish(event: TransitionEvent) {
     if (event.target !== element || event.propertyName !== "height") return;
     detach();
-    // Back to the layout's own height, so rows added later are not trapped.
-    element.style.height = "";
+    release();
   }
   element.addEventListener("transitionend", finish);
   // A transition the browser skipped fires no event: release the locked
@@ -301,6 +327,6 @@ export function animateSidebarExpansion(element: HTMLElement, fromHeight: number
   // the same constant).
   setTimeout(() => {
     detach();
-    if (element.style.height === `${target}px`) element.style.height = "";
+    if (element.style.height === `${target}px`) release();
   }, SIDEBAR_FOLD_SETTLE_MS);
 }

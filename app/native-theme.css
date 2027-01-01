@@ -4358,6 +4358,27 @@ button.sidebar-project-tree-chip:focus-visible {
   .sidebar-projects-section-body[data-fold] { transition: none; }
 }
 
+/* "Show N more" grows an open box (animateSidebarExpansion in
+   lib/sidebar-fold-motion.ts). The fold's transition above rides on
+   [data-fold], which applySidebarFold removes once a fold settles — a box at
+   rest has no height transition, and the growth's locked pixel height then
+   jumps to the new rows in one frame. The module arms [data-expanding] for
+   the length of the growth: the same measured-height curve as the fold, the
+   content clipped by the box (not clip-path), and the attribute cleared when
+   the height goes back to the layout. */
+.sidebar-project-tree-children[data-expanding],
+.sidebar-family-children[data-expanding] {
+  overflow: hidden;
+  transition:
+    height var(--dur-fold) var(--ease-fold),
+    padding-bottom var(--dur-fold) var(--ease-fold),
+    opacity var(--dur-fold) var(--ease-fold);
+}
+@media (prefers-reduced-motion: reduce) {
+  .sidebar-project-tree-children[data-expanding],
+  .sidebar-family-children[data-expanding] { transition: none; }
+}
+
 /* A worker row's family fold (components/SessionSidebar.tsx, SessionFamilyItem):
    the sessions nested under a worker — subagent runs, side chats, the
    supervisor's evaluator — open and close with the same measured-height fold as
@@ -19513,6 +19534,16 @@ html.dark .artifacts-thumb[data-tone="data"] { --tone: #4fc1d6; }
 }
 
 .task-seg.is-small > button { padding: 3px 10px; font-size: var(--fs-small); }
+
+/* The Tasks / Calendar switch rides the app header's centred page-title row
+   (components/tasks/TasksModeSwitch.tsx, rendered in AppShell's title line). That row is a
+   label the bar draws over itself — `pointer-events: none`, flex-centred — so the switch
+   takes the pointer back and keeps its own size; the word buttons are the switch's, never
+   stretched by the title's flex. */
+.app-topbar .app-topbar-tasks-mode {
+  flex: 0 0 auto;
+  pointer-events: auto;
+}
 
 /* Tasks page calendar (components/tasks/TaskCalendar.tsx): toolbar, grid,
    and a preview column beside it. Full width, unlike the list's 880px shell. */

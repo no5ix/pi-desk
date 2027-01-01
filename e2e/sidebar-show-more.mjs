@@ -47,6 +47,7 @@ const base = `http://127.0.0.1:${server.address().port}`;
 
 const foldState = (page) => page.$eval(".sidebar-project-tree-children", (el) => ({
   dataFold: el.getAttribute("data-fold"),
+  expanding: el.getAttribute("data-expanding"),
   inlineHeight: el.style.height,
   offsetHeight: el.offsetHeight,
   scrollHeight: el.scrollHeight,
@@ -71,7 +72,37 @@ async function scenario(name, { reducedMotion, clickDelay }) {
 
   // Click "Show 5 more". The window must grow by five rows on the FIRST click.
   await page.click(".sidebar-project-tree-show-more");
-  await page.waitForTimeout(120);
+  await page.waitForTimeout(80);
+  const mid = await foldState(page);
+  if (reducedMotion) {
+    assert.ok(!mid.expanding && !mid.inlineHeight,
+      `${name}: reduced motion — no height lock, no CSS hook, the rows land at once`);
+  } else if (clickDelay > 100) {
+    // The fold had settled: this click is a pure grow (animateSidebarExpansion).
+    // The box must be **mid-height** at 80ms of the 240ms curve: armed with
+    // [data-expanding], its height locked in pixels to the target, and its
+    // painted height strictly between the height it had and that target.
+    // (Mid-flight the scrollHeight equals the clipped box height — the target is
+    // the locked inline height.) A snap would read offsetHeight == the locked
+    // target at this sample — the reported "Show 5 more has no animation".
+    assert.equal(mid.expanding, "true", `${name}: the growth arms its own height transition`);
+    assert.ok(mid.inlineHeight.endsWith("px"), `${name}: the height is locked in pixels: ${mid.inlineHeight}`);
+    const targetPx = Number.parseInt(mid.inlineHeight, 10);
+    assert.ok(mid.offsetHeight > opened.offsetHeight + 1,
+      `${name}: the box is sliding open from the height it had (${opened.offsetHeight}px → ${mid.offsetHeight}px toward ${targetPx}px)`);
+    assert.ok(mid.offsetHeight < targetPx - 1,
+      `${name}: the box is mid-growth, not snapped open (offset ${mid.offsetHeight}px, locked target ${targetPx}px)`);
+  } else {
+    // The click lands during/right after the opening transition (the button only
+    // becomes clickable once the growing box exposes it, so the exact frame is
+    // timing-dependent). The invariant that is not timing-dependent: the growth
+    // never locks a height the fold is animating — while the fold owns the box
+    // (height set in pixels, data-fold present) animateSidebarExpansion stays
+    // out of its way, and the fold's own growth observer retargets to the rows.
+    assert.ok(!(mid.expanding && mid.dataFold === "opening"),
+      `${name}: no second hook while the fold owns the height (expanding ${mid.expanding}, data-fold ${mid.dataFold}, height ${mid.inlineHeight})`);
+  }
+  await page.waitForTimeout(40);
   const afterFirst = await foldState(page);
   assert.ok(afterFirst.rows.length === 15,
     `${name}: the first click grows the window 10→15, saw ${afterFirst.rows.length} `
@@ -80,6 +111,8 @@ async function scenario(name, { reducedMotion, clickDelay }) {
   // Give any in-flight fold transition its full time; every mounted row is visible.
   await page.waitForTimeout(500);
   const settled = await foldState(page);
+  assert.ok(!settled.expanding, `${name}: the growth hook is cleared with the animation`);
+  assert.ok(!settled.inlineHeight, `${name}: the height goes back to the layout — rows added later are not trapped`);
   assert.ok(visibleCount(settled) === 15,
     `${name}: every row of the first page is visible after settling: `
     + `${visibleCount(settled)}/${settled.rows.length} (height ${settled.offsetHeight}px, content ${settled.scrollHeight}px)`);
@@ -88,6 +121,7 @@ async function scenario(name, { reducedMotion, clickDelay }) {
   await page.click(".sidebar-project-tree-show-more");
   await page.waitForTimeout(300);
   const afterSecond = await foldState(page);
+  assert.ok(!afterSecond.expanding && !afterSecond.inlineHeight, `${name}: the second growth has released too`);
   assert.ok(afterSecond.rows.length === 20, `${name}: the second click grows the window 15→20, saw ${afterSecond.rows.length}`);
   assert.ok(visibleCount(afterSecond) === 20,
     `${name}: every row of the second page is visible: `

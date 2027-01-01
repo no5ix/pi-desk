@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { applySidebarFold, useProjectFold } from "@/lib/sidebar-fold-motion";
+import { animateSidebarExpansion, applySidebarFold, useProjectFold } from "@/lib/sidebar-fold-motion";
 
 /**
  * The sidebar project fold plus its "Show 5 more" row, in a real browser.
@@ -8,8 +8,10 @@ import { applySidebarFold, useProjectFold } from "@/lib/sidebar-fold-motion";
  * Reproduces the DOM contract of components/SessionSidebar.tsx: the folding
  * `.sidebar-project-tree-children` (inline `ref` → `applySidebarFold`, the
  * `data-fold` attribute React paints), session rows, and the
- * `.sidebar-project-tree-show-more` button **inside** the fold that grows the
- * window by MAX_VISIBLE_PROJECT_SESSIONS rows.
+ * `.sidebar-project-tree-show-more` row **inside** the fold that grows the
+ * window by MAX_VISIBLE_PROJECT_SESSIONS rows — measuring the box's height
+ * **before** the rows arrive and growing it with `animateSidebarExpansion`
+ * in the layout effect, exactly as the sidebar's `growFromRef` does.
  *
  * The group carries `alwaysVisible` rows — the project's pinned, running,
  * Send Later and unread families, which the preview window always shows. The
@@ -38,6 +40,18 @@ function Project({ group, fold }) {
   // base, plus MAX rows of recency for every extra page.
   const visible = Math.max(MAX, group.alwaysVisible) + MAX * pages;
   const rows = group.sessions.slice(0, visible);
+  // The shipped growth (components/SessionSidebar.tsx): the box measures its
+  // height BEFORE the rows arrive (the button's click), and the layout effect
+  // grows it to the height it reaches — animateSidebarExpansion, the same
+  // measured-height curve as the fold.
+  const childrenBoxRef = useRef(null);
+  const growFromRef = useRef(null);
+  useLayoutEffect(() => {
+    const from = growFromRef.current;
+    if (from === null) return;
+    growFromRef.current = null;
+    if (childrenBoxRef.current) animateSidebarExpansion(childrenBoxRef.current, from);
+  });
   return (
     <div className="sidebar-project-tree-group">
       <button
@@ -54,6 +68,7 @@ function Project({ group, fold }) {
           className="sidebar-project-tree-children"
           data-fold={isCollapsed ? "closing" : "opening"}
           ref={(element) => {
+            childrenBoxRef.current = element;
             if (!element) return;
             applySidebarFold(element, {
               closed: isCollapsed,
@@ -71,7 +86,10 @@ function Project({ group, fold }) {
             <button
               type="button"
               className="sidebar-project-tree-show-more"
-              onClick={() => setPages((p) => p + 1)}
+              onClick={() => {
+                growFromRef.current = childrenBoxRef.current?.offsetHeight ?? null;
+                setPages((p) => p + 1);
+              }}
             >
               Show 5 more
             </button>
