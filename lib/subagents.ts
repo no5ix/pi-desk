@@ -261,7 +261,6 @@ const BUILTIN_PROFILES: SubagentProfile[] = [
     mcp: "off",
     promptMode: "append",
     inheritContext: false,
-    runInBackground: false,
     enabled: true,
     scope: "builtin",
   },
