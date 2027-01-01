@@ -97,7 +97,7 @@ import {
 } from "@/lib/streaming-message";
 import { errorMessage } from "@/lib/errors";
 import { scheduledApi, ScheduledApiError, type TaskInput } from "@/lib/scheduled-tasks/client";
-import { onScheduledTaskEvent, refreshScheduledTasks, upsertScheduledTask } from "./useScheduledTasks";
+import { onScheduledTaskEvent, refreshScheduledTasks, retainScheduledTaskStream, upsertScheduledTask } from "./useScheduledTasks";
 import type { ScheduledTaskView } from "@/lib/scheduled-tasks/types";
 import { buildSendLaterTaskInput, markSendLaterDockPage, readSendLaterDockIds, sendLaterTimeIsValid, uniqueSendLaterName } from "@/lib/send-later";
 
@@ -4785,14 +4785,15 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     }
   }, [
     armPromptEntrance, beginRunTiming, cancelEventStreamGrace, clearPromptEntrance, dispatch,
-    dropQueuedLiveEntryId, ensureNewSession, onSendNowRunningChange, promoteNewSession,
+    dropQueuedLiveEntryId, ensureNewSession, isNew, onSendNowRunningChange, promoteNewSession,
     queueLiveEntryId, session?.id, setMessages, t,
   ]);
 
   // Timer-started Send Later runs reuse the Send Now optimistic row and entrance animation.
   // This listener prepares presentation only: the scheduler remains the sole prompt dispatcher.
   // The runner gives a connected page a bounded head start; with no browser connected, it proceeds.
-  useEffect(() => onScheduledTaskEvent((event) => {
+  useEffect(() => {
+    const unsubscribe = onScheduledTaskEvent((event) => {
     if (event.type === "run_preparing") {
       const visibleSessionId = sessionIdRef.current ?? session?.id ?? null;
       const ownsExistingConversation = visibleSessionId !== null && event.sessionId === visibleSessionId;
@@ -4845,7 +4846,13 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       clearPromptEntrance();
       onSendNowRunningChange?.(null);
     }
-  }), [clearPromptEntrance, dispatch, dropQueuedLiveEntryId, handleSendNowTask, isNew, newSessionCwd, onSendNowRunningChange, session?.id, setMessages]);
+    });
+    const releaseStream = retainScheduledTaskStream();
+    return () => {
+      unsubscribe();
+      releaseStream();
+    };
+  }, [clearPromptEntrance, dispatch, dropQueuedLiveEntryId, handleSendNowTask, isNew, newSessionCwd, onSendNowRunningChange, session?.id, setMessages]);
 
   const executeBash = useCallback(async (command: string, excludeFromContext: boolean) => {
     if (agentRunningRef.current || bashRunningRef.current) return;
