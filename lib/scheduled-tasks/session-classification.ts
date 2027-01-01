@@ -1,49 +1,69 @@
 import type { ScheduledTaskView } from "./types";
 
 /**
- * A task's target is routing metadata, not a property inferred from the session list.
- * Keep the task-ID association independently so a run frame can be classified even
- * when it arrives before a list refresh or while the list is being reconciled.
+ * A Send Later task can target an existing conversation or a folder whose conversation is
+ * created only when the timer expires. Neither output is a Scheduled-task-owned session.
  */
 export type ScheduledRunSessionClassification = "scheduled" | "targeted" | "unknown";
 
 export interface ScheduledTaskTarget {
   id: string;
   targetSessionId?: string | null;
+  name?: string;
+  schedule?: { kind?: string };
+  isSendLater?: boolean;
 }
 
-export class ScheduledTaskTargetRegistry {
-  private readonly targets = new Map<string, string | null>();
+function isSendLaterMetadata(task: Pick<ScheduledTaskTarget, "name" | "schedule" | "isSendLater">): boolean {
+  return task.isSendLater === true
+    || (task.schedule?.kind === "once" && (task.name ?? "").startsWith("Send later · "));
+}
 
-  /** Register one task as soon as its create/update response or task_changed event arrives. */
-  register(taskId: string, targetSessionId: string | null | undefined): void {
+/** Keep task routing metadata independently of the asynchronously refreshed React task list. */
+export class ScheduledTaskTargetRegistry {
+  private readonly targets = new Map<string, { targetSessionId: string | null; sendLater: boolean }>();
+
+  /** Register one task as soon as its create/update event or response arrives. */
+  register(
+    taskId: string,
+    targetSessionId: string | null | undefined,
+    sendLater = false,
+  ): void {
     if (!taskId) return;
-    this.targets.set(taskId, typeof targetSessionId === "string" && targetSessionId ? targetSessionId : null);
+    this.targets.set(taskId, {
+      targetSessionId: typeof targetSessionId === "string" && targetSessionId ? targetSessionId : null,
+      sendLater,
+    });
   }
 
   /** Replace the registry from a complete authoritative task-list response. */
   replace(tasks: readonly ScheduledTaskTarget[]): void {
     this.targets.clear();
-    for (const task of tasks) this.register(task.id, task.targetSessionId);
+    for (const task of tasks) {
+      this.register(task.id, task.targetSessionId, isSendLaterMetadata(task));
+    }
   }
 
   classify(taskId: string | undefined): ScheduledRunSessionClassification {
     if (!taskId || !this.targets.has(taskId)) return "unknown";
-    return this.targets.get(taskId) ? "targeted" : "scheduled";
+    const task = this.targets.get(taskId)!;
+    // Both forms of Send Later produce ordinary conversation rows. Only ordinary Scheduled
+    // tasks own their output sessions and should hide those sessions from the project sidebar.
+    return task.sendLater || task.targetSessionId ? "targeted" : "scheduled";
   }
 
   getTargetSessionId(taskId: string): string | null | undefined {
-    return this.targets.get(taskId);
+    return this.targets.get(taskId)?.targetSessionId;
   }
 }
 
-/** Backwards-compatible pure helper used by focused tests and callers with a task snapshot. */
+/** Backwards-compatible pure helper for task snapshots. */
 export function classifyScheduledRunSession(
   taskId: string | undefined,
-  tasks: readonly Pick<ScheduledTaskView, "id" | "targetSessionId">[],
+  tasks: readonly Pick<ScheduledTaskView, "id" | "targetSessionId" | "name" | "schedule">[],
 ): ScheduledRunSessionClassification {
   if (!taskId) return "unknown";
   const task = tasks.find((candidate) => candidate.id === taskId);
   if (!task) return "unknown";
-  return task.targetSessionId ? "targeted" : "scheduled";
+  return isSendLaterMetadata(task) || task.targetSessionId ? "targeted" : "scheduled";
 }
