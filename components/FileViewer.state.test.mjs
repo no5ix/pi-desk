@@ -110,18 +110,18 @@ test("the shell decides the mode a file opens in", () => {
   assert.match(block, /const initialDisplayModePicked =\s*initialState\?\.displayModePicked === true \|\| initialDisplayMode !== undefined;/);
   assert.match(block, /if \(options\?\.picked\) viewerStateRef\.current\.displayModePicked = true;/);
   assert.match(block, /onSelect=\{\(mode\) => updateDisplayMode\(mode, \{ picked: true \}\)\}/);
-  // The effects that move the view ask for no pick, so they cannot make a default look like
-  // a reader's choice. The target is this file's own next view — `fallbackDisplayMode`, asked
-  // of the modes the file offers — because the read view is switched off (`SOURCE_VIEW_ENABLED`
-  // in lib/file-viewer-state.ts), so a demote that named "source" would open a view the app
-  // no longer shows.
+  // Automatic Diff selections still demote when no change exists, but a caller that
+  // explicitly opened a changed-file row in Diff must not be silently sent to Edit by a
+  // transient empty status response. The fallback remains the file's own next offered view.
   const moves = block.match(/updateDisplayMode\([^;]*\)/g) ?? [];
   assert.equal(
     (block.match(/\{\s*picked: true\s*\}/g) ?? []).length,
     1,
     "the header's menu row is the only call that claims a reader's choice",
   );
-  assert.ok(moves.some((call) => /updateDisplayMode\(fallbackDisplayMode\)/.test(call)), "a diff that resolved to no change demotes to the file's next view");
+  assert.ok(moves.some((call) => /updateDisplayMode\(fallbackDisplayMode\)/.test(call)), "a non-explicit diff that resolved to no change demotes to the file's next view");
+  assert.match(block, /const preserveRequestedDiff = initialDisplayMode === "diff";/);
+  assert.match(block, /const diffDemoted = !preserveRequestedDiff/);
   assert.ok(moves.some((call) => /updateDisplayMode\(canEdit \? "edit" : fallbackDisplayMode\)/.test(call)), "a line jump leaves a preview with no lines for a view that has them");
   assert.match(block, /updateDisplayMode\("diff"\);/);
   // An editor default never opens a tab with no editor: the mode falls back to source
