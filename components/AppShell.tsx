@@ -80,6 +80,7 @@ import { BranchNavigator, hasSessionBranches } from "./BranchNavigator";
 import { TopbarElapsed } from "./TopbarElapsed";
 import { TopbarSupervisorSwitch } from "./TopbarSupervisorSwitch";
 import { PageKindGlyph, type PageKind } from "./PageKindIcon";
+import { TasksModeSwitch, type TasksMode } from "./tasks/TasksModeSwitch";
 import { TopbarSubagents, countSubagents, countSideChats } from "./TopbarSubagents";
 import { TopbarBackgroundTasksButton } from "./TopbarBackgroundTasksButton";
 import { WebAuthLogoutButton } from "./WebAuthLogoutButton";
@@ -96,7 +97,7 @@ import { useTheme } from "@/hooks/useTheme";
 import { useFonts } from "@/hooks/useFonts";
 import { useI18n } from "@/hooks/useI18n";
 import { useIsMobile } from "@/hooks/useIsMobile";
-import { APP_PREF_KEYS, getPrefBool, getPrefJson, setPref } from "@/lib/app-prefs";
+import { APP_PREF_KEYS, getPref, getPrefBool, getPrefJson, setPref } from "@/lib/app-prefs";
 import { useViewportHeight } from "@/hooks/useViewportHeight";
 import { useStandaloneSafeArea } from "@/hooks/useStandaloneSafeArea";
 import { useResizablePanel } from "@/hooks/useResizablePanel";
@@ -449,6 +450,15 @@ export function AppShell() {
   // it, so the open session keeps its state. At most one is open (`?view=`).
   const [workspaceView, setWorkspaceView] = useState<WorkspaceView>(() => parseWorkspaceView(searchParams?.get("view")));
   const tasksOpen = workspaceView === "tasks";
+  // The Tasks page's mode (list | calendar) is the header's: the switch rides the title row
+  // beside the page's name (see the title-line render below), so the shell owns the value and
+  // the persisted pref, and TasksView only reads the mode. The key stays out of
+  // PERSISTED_APP_PREF_KEYS (lib/app-prefs.test.mjs pins that).
+  const [tasksMode, setTasksMode] = useState<TasksMode>(() => (getPref(APP_PREF_KEYS.tasksMode) === "calendar" ? "calendar" : "list"));
+  const handleTasksModeChange = useCallback((next: TasksMode) => {
+    setTasksMode(next);
+    setPref(APP_PREF_KEYS.tasksMode, next);
+  }, []);
   const scheduledOpen = workspaceView === "scheduled";
   const artifactsOpen = workspaceView === "artifacts";
   const resourcesOpen = workspaceView === "resources";
@@ -5605,6 +5615,12 @@ function extensionLanguage(filePath: string, current: string | null | undefined)
                   the title's own span — the header's title readers key on `.app-topbar-title-line
                   > span` — and the plate is the chips' hover ink, paid for by padding + the
                   matching negative margin so the text paints exactly where it did before. */}
+              {/* The Tasks page answers its own name: the centred title is the Tasks / Calendar
+                  switch, so the header names the page and switches its modes in one place. Every
+                  other page keeps the plain word. */}
+              {tasksOpen ? (
+                <TasksModeSwitch mode={tasksMode} onModeChange={handleTasksModeChange} />
+              ) : (
               <span
                 className={titleOpensFirstPrompt ? "app-topbar-title-open" : undefined}
                 title={topBarTitle}
@@ -5624,6 +5640,7 @@ function extensionLanguage(filePath: string, current: string | null | undefined)
                 onMouseEnter={handleTitleHoverEnter}
                 onMouseLeave={handleTitleHoverLeave}
               >{topBarTitle}</span>
+              )}
             </span>
             {topBarSubtitle && (
               <span className="app-topbar-subtitle-row">
@@ -6482,6 +6499,7 @@ function extensionLanguage(filePath: string, current: string | null | undefined)
             runningSessionIds={runningSessionIds}
             onOpenSession={(sessionId, entryId) => void handleOpenSession(sessionId, entryId)}
             onOpenScheduledTask={handleOpenScheduledTask}
+            mode={tasksMode}
           />
         )}
         {scheduledOpen && (

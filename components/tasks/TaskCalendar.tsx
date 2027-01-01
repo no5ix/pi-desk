@@ -36,8 +36,6 @@ interface Props {
   sessions: SessionInfo[];
   snapshots: AgentTaskSnapshot[];
   runningSessionIds: ReadonlySet<string>;
-  /** The Tasks / Calendar switch, drawn at the start of the toolbar. */
-  modeSwitch: ReactNode;
   onOpenSession: (sessionId: string, entryId?: string) => void;
   onOpenScheduledTask: (taskId: string) => void;
 }
@@ -125,7 +123,7 @@ function EntryMark({ entry }: { entry: CalendarEntry }) {
  * by week. A click opens a preview beside the grid; right-click opens the
  * entry's menu. Phones get a day-by-day agenda instead of the grid.
  */
-export function TaskCalendar({ sessions, snapshots, runningSessionIds, modeSwitch, onOpenSession, onOpenScheduledTask }: Props) {
+export function TaskCalendar({ sessions, snapshots, runningSessionIds, onOpenSession, onOpenScheduledTask }: Props) {
   const { t, locale } = useI18n();
   const isMobile = useIsMobile();
   const { tasks: scheduledTasks } = useScheduledTasks();
@@ -396,7 +394,6 @@ export function TaskCalendar({ sessions, snapshots, runningSessionIds, modeSwitc
       }}
     >
       <div className="task-cal-bar">
-        {modeSwitch}
         <h2 className="task-cal-range" aria-live="polite">{rangeTitle}</h2>
         <div className="task-cal-bar-end">
           <div className="task-seg is-small" role="group" aria-label={t("tasks.calendar.rangeLabel")}>

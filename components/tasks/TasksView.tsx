@@ -2,11 +2,11 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "@/hooks/useI18n";
-import { APP_PREF_KEYS, getPref, setPref } from "@/lib/app-prefs";
 import { formatRelativeTime } from "@/lib/i18n/format";
 import type { AgentTaskSnapshot, SessionInfo } from "@/lib/types";
 import { createTasksPoller, describeActivity, groupTasks, projectLabel, sessionTitle, type TaskRow } from "./tasks-helpers";
 import { TaskCalendar } from "./TaskCalendar";
+import { type TasksMode } from "./TasksModeSwitch";
 
 interface Props {
   sessions: SessionInfo[];
@@ -16,9 +16,10 @@ interface Props {
   onOpenSession: (sessionId: string, entryId?: string) => void;
   /** Opens the Scheduled page on this task's detail. */
   onOpenScheduledTask: (taskId: string) => void;
+  /** The Tasks / Calendar mode. It lives in the app header's title row (AppShell), where the
+      page's name is, and the header owns the persisted pref; the page just reads the mode. */
+  mode: TasksMode;
 }
-
-type TasksMode = "list" | "calendar";
 
 // While something runs, the current step changes faster than the running set does.
 const LIVE_REFRESH_MS = 3000;
@@ -28,9 +29,8 @@ const LIVE_REFRESH_MS = 3000;
  * what finished lately. Built for following work from a phone (Settings › Remote
  * access); opening a row goes to the session, where its dialog can be answered.
  */
-export function TasksView({ sessions, runningSessionIds, onOpenSession, onOpenScheduledTask }: Props) {
+export function TasksView({ sessions, runningSessionIds, onOpenSession, onOpenScheduledTask, mode }: Props) {
   const { t, locale } = useI18n();
-  const [mode, setModeState] = useState<TasksMode>(() => (getPref(APP_PREF_KEYS.tasksMode) === "calendar" ? "calendar" : "list"));
   const [snapshots, setSnapshots] = useState<AgentTaskSnapshot[] | null>(null);
   /** Why the last read failed, in the server's words: the notice is a sentence, not a shrug. */
   const [failure, setFailure] = useState<string | null>(null);
@@ -136,17 +136,6 @@ export function TasksView({ sessions, runningSessionIds, onOpenSession, onOpenSc
     </section>
   );
 
-  const setMode = (next: TasksMode) => {
-    setModeState(next);
-    setPref(APP_PREF_KEYS.tasksMode, next);
-  };
-  const modeSwitch = (
-    <div className="task-seg" role="group" aria-label={t("tasks.modeLabel")}>
-      <button type="button" aria-pressed={mode === "list"} onClick={() => setMode("list")}>{t("tasks.mode.list")}</button>
-      <button type="button" aria-pressed={mode === "calendar"} onClick={() => setMode("calendar")}>{t("tasks.mode.calendar")}</button>
-    </div>
-  );
-
   if (mode === "calendar") {
     return (
       <main ref={rootRef} tabIndex={-1} className="scheduled-view tasks-view tasks-view--calendar" aria-label={t("tasks.title")}>
@@ -154,7 +143,6 @@ export function TasksView({ sessions, runningSessionIds, onOpenSession, onOpenSc
           sessions={sessions}
           snapshots={snapshots ?? []}
           runningSessionIds={runningSessionIds}
-          modeSwitch={modeSwitch}
           onOpenSession={onOpenSession}
           onOpenScheduledTask={onOpenScheduledTask}
         />
@@ -164,10 +152,9 @@ export function TasksView({ sessions, runningSessionIds, onOpenSession, onOpenSc
 
   return (
     <main ref={rootRef} tabIndex={-1} className="scheduled-view tasks-view" aria-label={t("tasks.title")}>
-      {/* The Tasks/Calendar switch rides the calendar mode's own bar, so it sits in the
-          same place in both modes and never jumps when the tab changes. The app header
-          already names the page, so the list carries no heading and no subtitle of its own. */}
-      <div className="task-cal-bar">{modeSwitch}</div>
+      {/* The Tasks/Calendar switch lives in the app header's title row (AppShell), and the
+          app header names the page, so the list carries no heading, no subtitle and no
+          toolbar of its own — the body starts with the sections. */}
       <div className="scheduled-shell">
         {failed && (
           <p className="scheduled-error" role="alert">
