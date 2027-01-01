@@ -1550,11 +1550,11 @@ export function createSubagentController(
     const pending = { sessionId: run.sessionId, parentSessionId: run.parentSessionId, completedAt: run.completedAt, since: Date.now() };
     const notifications = getParentNotifications();
     notifications.add(pending);
-    try {
-      await deliverParentNotification(run, () => notifications.delete(pending));
-    } finally {
-      notifications.delete(pending);
-    }
+    // Keep the report-pending row if delivery fails. The child result is already persisted,
+    // and the supervisor uses this row to tell the parent to retrieve it rather than silently
+    // treating a failed notification as a delivered report.
+    await deliverParentNotification(run, () => notifications.delete(pending));
+    notifications.delete(pending);
   }
 
   async function deliverParentNotification(run: SubagentRunInfo, onTurnStarted: () => void): Promise<void> {
