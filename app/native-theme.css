@@ -17161,8 +17161,20 @@ html.native-desktop :is(
   /* The mark is the machine and its browser: on a phone, where the
      outbox hides its queue mark, a copy row's mark is the row's whole point and
      never goes away. */
-  .composer-device-copies .composer-outbox-mark { display: flex; }
-  .composer-copy-use { gap: 4px; }
+  .composer-copy-row { position: relative; }
+  .composer-device-copies .composer-outbox-mark {
+    position: absolute;
+    left: 4px;
+    display: flex;
+  }
+  /* Keep the device/browser mark visible without letting it steal width from the
+     clickable pill. The preview spans the same full row width as a queued message. */
+  .composer-copy-use {
+    box-sizing: border-box;
+    width: 100%;
+    padding-left: 34px;
+    gap: 4px;
+  }
   /* The phone's queued tray inset is 10px, not 18px (`max-width: 480px` above); the copies
      box's prepare row follows the same number so the two boxes are one width under a finger. */
 }

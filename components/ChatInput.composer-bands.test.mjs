@@ -18,4 +18,9 @@ test("synced copies, queued messages, and steer messages share one responsive ba
     "all three bands share a 10px mobile inset");
   assert.doesNotMatch(css, /\.composer-(?:device-copies|outbox)-prepare\s*\{[^}]*margin-inline:/s,
     "the individual bands cannot drift back to independent horizontal insets");
+
+  assert.match(css, /@media\\s*\\(max-width:\\s*480px\\)[\\s\\S]*?\\.composer-copy-row\\s*\\{\\s*position:\\s*relative;/,
+    "mobile device-copy marks are positioned without taking preview width");
+  assert.match(css, /\\.composer-copy-use\\s*\\{\\s*box-sizing:\\s*border-box;\\s*width:\\s*100%;\\s*padding-left:\\s*34px;/,
+    "the synced-device preview pill spans the full queued-row width on mobile");
 });
