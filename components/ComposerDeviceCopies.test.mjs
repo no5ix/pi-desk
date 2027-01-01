@@ -46,9 +46,10 @@ test("the mark is a pair: the machine, then the browser that typed the copy", ()
   assert.match(row, /"M6 5a2 2 0 0 1 2 -2h8a2 2 0 0 1 2 2v14a2 2 0 0 1 -2 2h-8a2 2 0 0 1 -2 -2v-14"/, "a phone with a body");
   assert.match(row, /strokeWidth="2"/, "the app's stroke weight, not a thin 1.75");
   assert.match(css, /\.composer-copy-row \.composer-outbox-mark \{[^}]*gap: 3px;/s, "the pair is spaced, not glued");
-  const narrow = css.slice(css.indexOf("@media (max-width: 480px) {\n  /* The mark is the machine and its browser"));
-  assert.match(narrow, /\.composer-device-copies \.composer-outbox-mark \{ display: flex; \}/,
-    "on a phone the mark stays: the outbox hides its queue glyph, a copy row's mark is its point");
+  assert.match(css, /\.composer-copy-row \.composer-outbox-mark \{[^}]*display: inline-flex;[^}]*align-items: center;/s,
+    "the pair is one inline-flex line: the machine and its browser");
+  assert.doesNotMatch(css, /@media[^{]*\{[^}]*\.composer-device-copies \.composer-outbox-mark \{ display: (?:none|flex); \}/,
+    "on a phone the mark stays: the 480px-era per-band mark rule is gone with the unified bands, and no media query hides or restyles the copy row’s mark - the outbox hides its queue glyph, a copy row’s mark is its point");
 });
 
 test("the row prints no `mac-content-copy`: the mark is the row's text, the name is its tooltip", () => {

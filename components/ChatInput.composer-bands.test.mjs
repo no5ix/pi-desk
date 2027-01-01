@@ -30,19 +30,29 @@ test("synced copies, queued messages, and steer messages share one desktop layou
     "the synced-device row does not get a separate mobile positioning model");
   assert.doesNotMatch(css, /\.composer-device-copies \.composer-outbox-mark\s*\{[^}]*position:\s*absolute;/s,
     "the synced-device mark stays in the same flex layout as the desktop");
-  assert.match(css, /\.composer-copy-use\s*\{\s*display:\s*flex;\s*align-items:\s*center;\s*gap:\s*6px;/,
+  assert.match(css, /\.composer-copy-use\s*\{[^}]*display:\s*flex;[^}]*align-items:\s*center;[^}]*gap:\s*6px;/s,
     "the synced-device action uses the shared desktop spacing");
   assert.doesNotMatch(css, /\.composer-copy-use\s*\{[^}]*padding-left:\s*34px;/s,
     "the synced-device action has no mobile-only icon offset");
 
   assert.match(css, /\.composer-outbox\s*\{[^}]*box-sizing:\s*border-box;[^}]*width:\s*100%;/s,
     "queued and synced trays fill the same prepare-row width including their borders");
-  assert.match(css, /\.composer-copy-use\s*\{[^}]*align-self:\s*stretch;[^}]*min-height:\s*0;[^}]*box-sizing:\s*border-box;[^}]*padding-block:\s*0;/s,
-    "the synced-device action takes the row's height without adding its own vertical padding or minimum");
+  assert.match(css, /\.composer-copy-use\s*\{[^}]*align-self:\s*stretch;[^}]*min-height:\s*0;[^}]*box-sizing:\s*border-box;/s,
+    "the synced-device action stretches to the row's height without adding a minimum of its own");
   assert.doesNotMatch(css, /\.composer-copy-use\s*\{[^}]*min-height:\s*inherit;/s,
     "the synced-device action does not inherit a content-box minimum height that makes it taller than the queued row");
-  assert.match(css, /@media\s*\(max-width:\s*640px\)\s*\{\s*\.composer-device-copies-prepare\s*\{\s*margin-inline:\s*0;/,
-    "on phones the synced-device tray fills the composer's already-inset content column");
+  assert.doesNotMatch(css, /\.composer-copy-use\s*\{[^}]*padding-block:\s*0;/s,
+    "the synced-device action keeps the shared preview's vertical padding — that padding is what makes the row's height in both bands; zeroing it made the copies pill shorter than the queued pill");
+  assert.match(css, /\.composer-outbox-row-clip\s*>\s*\.composer-outbox-row\s*\{\s*min-height:\s*36px;/,
+    "the row's height floor lives on the row inside the clip, for both bands (a queued row once floored at 36px, a copy row at its content) — measured by e2e/composer-band-parity.mjs");
+  assert.match(css, /\.composer-outbox-row-clip\.is-closing\s*>\s*\.composer-outbox-row\s*\{\s*min-height:\s*0;/,
+    "the closing ghost's row floors at zero so the 0fr fold closes the whole way");
+  assert.match(css, /@media\s*\(pointer:\s*coarse\)[\s\S]*?\.composer-outbox-row-clip\s*>\s*\.composer-outbox-row\s*\{\s*min-height:\s*44px;/,
+    "the 44px touch floor is the row's, not the queued row's Send-now button's: a copy row has no action column and must not come out shorter");
+  assert.doesNotMatch(css, /@media\s*\(max-width:\s*640px\)\s*\{[^@]*\.composer-device-copies-prepare\s*\{\s*margin-inline:\s*0;/,
+    "no phone-only flush for the synced band: it shares the 18px band inset with the queued band at every viewport, so both pills' side borders land on the same vertical lines above the composer (e2e/composer-band-parity.mjs measures the edges at 1280 and 390)");
+  assert.match(css, /\.composer-outbox-prepare,\n\.composer-device-copies-prepare\s*\{/,
+    "both prepare rows share one layout rule (inset, min-width, the dock's transition curve)");
 
   assert.match(css, /@media\s*\(pointer:\s*coarse\)[\s\S]*?\.composer-outbox-actions button\s*\{\s*min-width:\s*44px;\s*min-height:\s*44px;/,
     "mobile touch targets remain at least 44px");

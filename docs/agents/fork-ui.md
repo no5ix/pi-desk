@@ -674,12 +674,20 @@ exactly the gestures that made the previews snap. Two rules came out of the wrap
 merges the tray's square edge into the card's top lives on the **row**, not the tray, and only while
 the row is open — the tray is inside the clipped item, where a negative margin would floor the
 closing track, and an empty row that kept the margin would pull the card up 12px for nothing. (The
-dock-joining selector is therefore `.composer-device-copies + .composer-outbox-prepare`, gated by the
-same `is-open` / `is-closing` states as the card-side dock — both prepare rows stay mounted at `0fr`
+**synced-device band docks the same way**: `.composer-outbox-prepare` and `.composer-device-copies-prepare`
+share one rule for the inset, the fold-curve transition and the state-gated `-12px` margin-bottom, so an
+open copies pill is exactly as tall above the card as an open queued pill at every viewport; earlier
+per-band patches (a phone-only `margin-inline: 0`, box-sizing, padding-block, row min-height) left it 12px
+taller — its full 16px padding-bottom showed above the card — and on a phone 18px wider, its side borders
+on the card's own arcs. The copies band carries the overlap, so the seam carries **no** `margin-top` of
+its own: the join is `.composer-device-copies-prepare.is-open + .composer-outbox-prepare .composer-outbox`
+removing the tray's top border, radius and top padding, gated by the same `is-open` / `is-closing` states
+as the card-side dock — both prepare rows stay mounted at `0fr`
 while closed, and an unguarded top `-12px` pulled a closed tray, and the composer card with it, 12px
 up the band: the Task Progress card, the Send Later dock and the live "Edited files" card sat under
 the composer's top edge (measured: the card's top 12px above the input shell at rest, -24px mid-fold);
-`margin-top` rides the row's fold curve beside `margin-bottom`.) And a tray
+a second `-12px` on top of the copies dock doubles the seam to 24px and draws the tray's side borders up
+inside the copies box's padding band.) And a tray
 that **stays** open animates its own rows: each row is wrapped in `.composer-outbox-row-clip` (200ms,
 `--ease-fold`), so deleting one of three queued prompts folds that row and leaves the tray, while a
 row joining an open tray fades in (`composer-outbox-row-in`, as does a steering row) — **only** a row
@@ -3261,9 +3269,16 @@ prepends the copy's text *before* what is typed here and joins its attachments t
 this composer's, through the existing prepend / `mergeRestoredSubmissionDraft` rule,
 focuses the textarea, and leaves the row in place so the same copy can be picked up
 again. The rows dock above the composer, over the outbox
-(`.composer-device-copies + .composer-outbox-prepare` joins the two docks into one panel),
+(the copies row's own state-gated `-12px` margin-bottom overlaps the tray, and
+`.composer-device-copies-prepare.is-open + .composer-outbox-prepare .composer-outbox` removes the
+tray's top border there, joining the two docks into one panel; a copy row sits in a
+`.composer-outbox-row-clip` like a queued row, so the row's height floor — 36px, 44px under a finger,
+the clip's `min-height: 0` on the closing ghost — is the same for both bands),
 ordered desktop → phone → tablet and newest first within a kind, so an iPad lists the
-mac's copy above the phone's.
+mac's copy above the phone's. The two bands are **one pill**: `e2e/composer-band-parity.mjs` measures
+the queued-only, copies-only, stacked and closed states at 1280px and 390px in both themes — equal
+outer heights, the `-12px` dock onto the card's top edge, the shared 18px side inset (never a
+phone-only flush), the seam consuming the tray's top border and padding.
 
 `lib/composer-copy-store.test.mjs`, `app/api/composer-copies/route.test.mjs`,
 `lib/composer-copies.test.mjs`, `components/ComposerDeviceCopies.test.mjs` and

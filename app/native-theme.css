@@ -16952,7 +16952,17 @@ html.native-desktop :is(
  * is clipped by the row's grid track, so a margin on the tray would floor a closing 0fr track.
  * The -12px that merges the tray's square edge into the card therefore lives on the row, and only
  * while the row has content — an empty row must not pull the card up by 12px. */
-.composer-outbox-prepare {
+/* Both message bands above the card — the queued tray and the synced-device copies — dock
+ * into the composer on this ONE rule: same pill, same 18px inset, same -12px dock, at every
+ * viewport. The copies band used to have no dock of its own, so its open pill sat a full
+ * 16px padding above the card's top edge and read 12px taller than the queued pill beside
+ * it (`--composer-outbox`'s padding-bottom stays fully visible); its earlier phone-only
+ * `margin-inline: 0` flush put its side borders on the card's own arcs, wider than the
+ * queued pill under it. One sizing contract for both, pinned by
+ * `e2e/composer-band-parity.mjs` (heights, dock overlap and side edges, independently and
+ * stacked, at 1280 and 390). */
+.composer-outbox-prepare,
+.composer-device-copies-prepare {
   min-width: 0;
   /* The -12px dock is state-gated (`is-open` / `is-closing` — an empty row must not pull the
    * card up), so the frame the closing ghost unmounts used to hand the card a 12px step: the
@@ -16966,7 +16976,9 @@ html.native-desktop :is(
     margin-top var(--dur-prepare-row) var(--ease-fold);
 }
 .composer-outbox-prepare.is-open,
-.composer-outbox-prepare.is-closing {
+.composer-outbox-prepare.is-closing,
+.composer-device-copies-prepare.is-open,
+.composer-device-copies-prepare.is-closing {
   margin-bottom: -12px;
 }
 .composer-outbox-prepare + .chat-composer { position: relative; }
@@ -17000,10 +17012,19 @@ html.native-desktop :is(
   min-width: 0;
 }
 .composer-outbox-row-clip + .composer-outbox-row-clip { margin-top: 4px; }
+/* The row's height floor lives on the row inside its clip, for BOTH bands: a queued row and
+   a synced-copy row are the same box (36px at the pointer tier, 44px under a finger, and
+   44px there was carried by the queued row's `Send now` button — a copy row has no action
+   column, so its pill came out 2px shorter at a phone's width; `e2e/composer-band-parity.mjs`).
+   The closing ghost is the one row that must not floor its track: `is-closing` zeroes the
+   minimum so the 0fr fold closes the whole way. */
 .composer-outbox-row-clip > .composer-outbox-row {
-  min-height: 0;
+  min-height: 36px;
   min-width: 0;
   overflow: hidden;
+}
+.composer-outbox-row-clip.is-closing > .composer-outbox-row {
+  min-height: 0;
 }
 .composer-outbox-row-clip.is-closing {
   animation: composer-outbox-row-close var(--dur-outbox-row) var(--ease-fold) forwards;
@@ -17087,12 +17108,14 @@ html.native-desktop :is(
 @media (pointer: coarse) {
   .composer-outbox-actions button { min-width: 44px; min-height: 44px; }
   .composer-outbox-row { min-height: 44px; }
-  .composer-outbox-row-clip > .composer-outbox-row { min-height: 0; }
+  .composer-outbox-row-clip > .composer-outbox-row { min-height: 44px; }
+  .composer-outbox-row-clip.is-closing > .composer-outbox-row { min-height: 0; }
   .composer-outbox-preview { padding-block: 12px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .composer-outbox button { transition: none; }
-  .composer-outbox-prepare { transition: none; }
+  .composer-outbox-prepare,
+  .composer-device-copies-prepare { transition: none; }
   .composer-outbox-row,
   .composer-outbox-row.is-joining,
   .composer-outbox-row-clip { animation: none; }
@@ -17106,19 +17129,13 @@ html.native-desktop :is(
    and the last copy leaving fold the band's height, so the transcript's tail never gets
    shoved by the pill in one frame. */
 /* One column with the queued prompts: both prepare rows use the same 18px inset at every
-   viewport. Left flush (`margin: 0` from `.composer-outbox`), a synced copy once spanned the
-   whole wrap and read wider than the queued prompt directly under it. */
-.composer-device-copies-prepare {
-  min-width: 0;
-}
-/* On phones the composer column already carries its 16px horizontal gutter. The shared
-   18px band inset would add a second inset and leave the synced-copy borders short of the
-   composer's side edges; let this tray fill the same content column as the composer. */
-@media (max-width: 640px) {
-  .composer-device-copies-prepare {
-    margin-inline: 0;
-  }
-}
+   viewport (`.composer-message-band-prepare`, 14945) and dock with the same -12px (the
+   merged rule at 16955). The phone-only flush this block used to add — `margin-inline: 0`
+   at `max-width: 640px` — made the synced pill 18px wider than the queued pill beneath it:
+   its side borders landed on the composer card's rounded top corners, with a visible step
+   where the pill's 18px arcs met the card's ~31px ones, and its borderless bottom left a
+   12px taller strip above the card. No per-band horizontal inset, on any viewport: the
+   shared 18px is the design, the shared dock closes the seam. */
 /* The seam of the copies box and the queued tray, as with the card below, belongs to the
    open state — on BOTH sides of the seam. Both prepare rows stay mounted at 0fr while closed
    (components/ComposerPrepareRow.tsx), so the unguarded join pulled a CLOSED tray 12px up and
@@ -17130,12 +17147,13 @@ html.native-desktop :is(
    pulled 12px up at its top — its square edge, borderless and unrounded, slid under the
    Task Progress card above it (measured at 390px: task card bottom 631, tray top 629). The
    tray only docks upward into a copies box that is OPEN; with the row closed, the tray's top
-   border, radius and inset padding are its own, and the row above keeps its margin. */
-.composer-device-copies-prepare.is-open + .composer-outbox-prepare.is-open,
-.composer-device-copies-prepare.is-open + .composer-outbox-prepare.is-closing,
-.composer-device-copies-prepare.is-closing + .composer-outbox-prepare.is-open {
-  margin-top: -12px;
-}
+   border, radius and inset padding are its own, and the row above keeps its margin.
+   The overlap is the copies row's own state-gated -12px `margin-bottom` (the shared dock, the
+   merged rule at 16955): the tray's side borders — the same 18px inset — run straight into the
+   copies box's side borders, one continuous line. The `margin-top: -12px` half of this seam is
+   gone: with the copies box now docked as well, a second -12px doubled the overlap to 24px and
+   drew the tray's side borders up inside the copies box's own padding band. Where the two meet,
+   the tray's top border, radius and top padding go. */
 .composer-device-copies-prepare.is-open + .composer-outbox-prepare .composer-outbox,
 .composer-device-copies-prepare.is-closing + .composer-outbox-prepare .composer-outbox {
   border-top: 0;
@@ -17155,12 +17173,16 @@ html.native-desktop :is(
 .composer-copy-use {
   display: flex;
   align-items: center;
-  /* The row owns the height (36px desktop / 44px touch). Remove the preview
-     button's vertical padding and independent minimum so this action cannot enlarge it. */
+  /* One height mechanism with the queued row: the shared `.composer-outbox-preview`
+     padding (8px on the pointer tier, 12px under a finger) is what makes both rows'
+     heights, and the row sits in a `.composer-outbox-row-clip` track whose
+     `min-height: 0` lets it follow. Stretch to the row's cross-size so the action's
+     plate covers the row without adding a minimum of its own. Do not zero the
+     vertical padding here — an earlier attempt did, and the copies pill measured
+     shorter than the queued pill next to it (`e2e/composer-band-parity.mjs`). */
   align-self: stretch;
   min-height: 0;
   box-sizing: border-box;
-  padding-block: 0;
   gap: 6px;
 }
 .composer-copy-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

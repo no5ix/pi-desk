@@ -138,13 +138,20 @@ export function ComposerDeviceCopies({ copies: incoming, onUse }: {
         // when a device is added.
         const name = names[index] ?? `${copy.label}-content-copy`;
         return (
-          <CopyRow
-            key={copy.deviceId}
-            copy={copy}
-            name={name}
-            bandSettled={boxHasOpened}
-            onUse={onUse}
-          />
+          // Same row anatomy as a queued prompt's: the row sits in a `.composer-outbox-row-clip`
+          // grid track, and the clip zeroes the row's min-height (app/native-theme.css
+          // `.composer-outbox-row-clip > .composer-outbox-row`), so both bands' rows size the
+          // same way — the shared `min-height` floors the queued row at the touch tier, the
+          // preview's own padding floors both at 21px on the pointer tier. A bare row kept
+          // the 36px desktop floor and made the copies pill 2px taller than the queued pill.
+          <div className="composer-outbox-row-clip" key={copy.deviceId}>
+            <CopyRow
+              copy={copy}
+              name={name}
+              bandSettled={boxHasOpened}
+              onUse={onUse}
+            />
+          </div>
         );
       })}
     </div>

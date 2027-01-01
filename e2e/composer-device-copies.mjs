@@ -95,12 +95,13 @@ try {
       return { left: box.left, right: box.right, bottom: box.bottom, cardTop: card.top, viewport: innerWidth };
     });
     assert.ok(dock.left >= 0 && dock.right <= dock.viewport, JSON.stringify(dock));
-    // The current seam (app/native-theme.css, the prepare-row work): every -12px join in the
-    // band is state-gated on the pair of rows, and the copies box has no -12px of its own -
-    // its tray bottom is open (`border-bottom: 0`) and meets the card's top edge flush.
-    // The pre-wrapper expectation (a 12px overlap onto the sibling card) is history; the
-    // seam is zero, and the box stays inside the viewport.
-    assert.ok(Math.abs(dock.bottom - dock.cardTop) < 1.5, 'the copies box meets the composer card flush, open edge to card top: ' + JSON.stringify(dock));
+    // The seam, measured (app/native-theme.css, the merged prepare-row rule): the copies
+    // box docks into the card with the SAME state-gated -12px as the queued tray - its open
+    // bottom (`border-bottom: 0`) buries 12px into the card's top edge, so the pill is
+    // exactly as tall above the card as the queued pill (`e2e/composer-band-parity.mjs`).
+    // The flush, zero-seam shape an earlier attempt pinned left the box's full 16px padding
+    // above the card and read as a 12px taller strip beside the queued tray.
+    assert.ok(Math.abs(dock.bottom - dock.cardTop - 12) < 1.5, 'the copies box docks 12px into the composer card, like the queued tray: ' + JSON.stringify(dock));
     const mark = await rows.first().locator('.composer-outbox-mark').boundingBox();
     assert.ok(mark.width >= 28, `the pair of marks is drawn, even at ${width}px where the outbox hides its queue mark`);
 
