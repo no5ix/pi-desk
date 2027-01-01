@@ -82,8 +82,11 @@ if (!socketPath || !token || !tempDir || !defaultCwd || !Number.isSafeInteger(ow
   process.exit(64);
 }
 
-// Keep the Git broker capability in the executor closure. Plugin code shares this
-// process, so these credentials must not remain visible through process.env.
+// Keep the Git broker capability in the executor closure. No shell exists at
+// startup, so these credentials leave process.env here; every execution path
+// re-arms them beside the command it starts (the Bash op below, and the hosted
+// plugin worker through armGitBrokerForPluginWorker, which is the only way a
+// plugin-spawned shell receives them).
 const gitBrokerEnv = {};
 for (const key of [
   "PI_DESK_GIT_COMMAND_SOCKET",
@@ -94,6 +97,42 @@ for (const key of [
 ]) {
   if (typeof process.env[key] === "string") gitBrokerEnv[key] = process.env[key];
   delete process.env[key];
+}
+
+/**
+ * The hosted plugin worker (codemode, ctx_execute, installed extensions) runs
+ * in this process and spawns its own shell children, and those children
+ * inherit THIS process's environment. Every execution path of this session
+ * follows the same security policy: `git` uses the host Git broker (the
+ * launcher states the rule for task children, bin/child-launcher.mjs). So the
+ * broker coordinates and the shim directory are armed on process.env before
+ * the extension set loads, and `git` resolves to bin/git, the only Git this
+ * session's profile may exec.
+ *
+ * This grants no new capability. The bearer names THIS session's broker socket,
+ * and every Bash child of this session already inherits the same value (the
+ * launcher's own comment: "it is in the executor's environment and every Bash
+ * child inherits it"); a foreign session still cannot read it, which is the
+ * kernel's process-env privacy, asserted by the launcher integration test.
+ * Direct Git binaries stay exec-denied and unreadable, so nothing bypasses the
+ * broker's command policy, push preflight, and protected-ref checks.
+ */
+function armGitBrokerForPluginWorker() {
+  const {
+    PI_DESK_GIT_COMMAND_SOCKET: socket,
+    PI_DESK_GIT_COMMAND_TOKEN: token,
+    PI_DESK_GIT_COMMAND_SCRIPT: script,
+    PI_DESK_GIT_COMMAND_NODE: node,
+    PI_DESK_GIT_COMMAND_SHIM_DIR: shimDir,
+  } = gitBrokerEnv;
+  if (!socket || !token || !script || !node || !shimDir) return;
+  process.env.PI_DESK_GIT_COMMAND_SOCKET = socket;
+  process.env.PI_DESK_GIT_COMMAND_TOKEN = token;
+  process.env.PI_DESK_GIT_COMMAND_SCRIPT = script;
+  process.env.PI_DESK_GIT_COMMAND_NODE = node;
+  process.env.PI_DESK_GIT_COMMAND_SHIM_DIR = shimDir;
+  const entries = String(process.env.PATH || "/usr/bin:/bin:/usr/sbin:/sbin").split(":");
+  if (!entries.includes(shimDir)) process.env.PATH = [shimDir, ...entries].join(":");
 }
 
 const bashOperations = createLocalBashOperations();
@@ -285,6 +324,10 @@ async function dispatch(socket, message) {
     }
     if (message.op === "plugins.init") {
       try {
+        // Plugin-spawned shells (a ctx_execute `sh`, a codemode script's child)
+        // build their environment from process.env; arm this session's Git
+        // broker before the extensions load so `git` reaches the broker there.
+        armGitBrokerForPluginWorker();
         const result = await pluginWorker.initialize(message);
         socket.write(encodeFrame({ type: "result", id: message.id, ok: true, result }));
       } catch (error) {

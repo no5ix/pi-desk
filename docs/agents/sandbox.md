@@ -284,7 +284,14 @@ runs with the runtime's normal permissions.
   added to the owning session's writable-root snapshot. No session receives general
   `.git` write permission.
 - **Git command broker**: the session executor prepends the trusted `bin/git` shim to
-  Bash's PATH. The shim sends argv, cwd and the session's bearer token over a private,
+  Bash's PATH, and the hosted plugin worker is armed with the same shim directory and
+  broker coordinates at `plugins.init` (`armGitBrokerForPluginWorker` in
+  `bin/session-executor.mjs`) — a shell spawned by an extension (`ctx_execute`, a codemode
+  script) is the session's shell too, and with a chat-only tool preset it is the only shell
+  the conversation has; an executor that armed only the Bash op left that session class with
+  no Git at all (stat/exec of `/usr/bin/git` EPERM, no shim on PATH — pinned by the plugin
+  worker cases in `lib/sandbox/session-executor.test.mjs`).
+  The shim sends argv, cwd and the session's bearer token over a private,
   generation-specific Unix socket inside that session's 0700 scratch directory. The
   host validates the request in `bin/child-launcher.mjs` and runs the real Git binary
   under a separate per-session Seatbelt profile. SSH transport spawned by that broker
@@ -297,7 +304,9 @@ runs with the runtime's normal permissions.
     stale-generation, or foreign session's token is refused before any Git process
     starts, and the launcher integration test proves a refused frame spawns nothing.
   - **The bearer's visibility, stated exactly.** The token is readable to any command
-    running inside the owning session (its Bash children carry it for the shim); it is
+    running inside the owning session (its Bash children carry it for the shim, and so do
+    the plugin worker and its shell children once the worker is initialized — the same
+    capability, the same session); it is
     kept out of every response frame, the runtime registry, and every file. What keeps a
     *foreign* session from taking it is OS process-env privacy, not Seatbelt: measured on
     macOS, `KERN_PROCARGS2` (what `ps eww` uses) redacts argv/env for every pid,
