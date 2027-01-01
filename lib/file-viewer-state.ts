@@ -20,10 +20,15 @@ export type FileViewerDisplayMode = "source" | "preview" | "diff" | "edit";
  * `source` stays a member of `FileViewerDisplayMode`, the label and glyph maps keep its
  * key, the viewer keeps rendering it, persistence keeps carrying it — so flipping this
  * one constant back to `true` restores the view exactly as it was, with no other edit.
- * The one case the view is still **reached** is a file the app has no other renderer
- * for (a binary, an uneditable file with nothing to preview): `fallbackFileDisplayMode`
- * answers `source` there because the read view's own card is the only thing that can
- * paint it, and it draws no control for a view the reader cannot ask for.
+ *
+ * While it is off, **no rule answers `source`**. `isFileDisplayModeEnabled` is the one
+ * gate, and every rule that picks the view a tab is about to show goes through it: the
+ * menu's rows, the shell's default, a restored tab's record, the panel's stored record,
+ * the fallback of a view that has gone away, and the viewer's own writer of the mode.
+ * A file with no other renderer (a binary, an uneditable file with nothing to preview)
+ * keeps the card that paints it, because the viewer's body renders a file from what the
+ * file **is** (the bytes card, the highlighted read card) and not from the mode's name;
+ * its header draws no control for a view the reader cannot ask for.
  */
 export const SOURCE_VIEW_ENABLED = false;
 
@@ -43,19 +48,37 @@ export function offeredFileDisplayModes<T extends FileViewerDisplayMode>(
 }
 
 /**
+ * A view the app can actually show, picked from the caller's own candidates in order of
+ * preference. This is the **gate**: every rule that answers "which view now" ends here, so
+ * a view switched off by `SOURCE_VIEW_ENABLED` is never the answer — not a menu row, not
+ * the shell's default, not a restored record, not a demote, not a line jump, not a
+ * fallback, not the viewer's own writer of the mode.
+ *
+ * With the read view off, a caller that offers nothing at all (a file the editor cannot
+ * hold and nothing can preview) gets `preview`: the viewer's body paints such a file from
+ * what it is — the bytes card, the highlighted read card — and the mode names a view the
+ * app shows, so no tab in the panel ever reads as `Source`.
+ */
+export function enabledFileDisplayMode(
+  ...candidates: FileViewerDisplayMode[]
+): FileViewerDisplayMode {
+  return candidates.find((mode) => isFileDisplayModeEnabled(mode)) ?? (SOURCE_VIEW_ENABLED ? "source" : "preview");
+}
+
+/**
  * The view to show when the one asked for is not available for this file.
  *
  * The answer is the file's own first offered view, in the order the viewer lists them
  * (the rendered document, then the record, then the buffer), so a Markdown file that
- * cannot preview yet and a `.ts` with no diff fall to different places. `source` is the
- * last resort, kept on purpose: a binary file and an uneditable file with nothing to
- * render have no other view, and the read view's card is what paints them.
+ * cannot preview yet and a `.ts` with no diff fall to different places. A file with
+ * nothing offered at all goes through the gate, so the answer is never a view the app
+ * has switched off.
  */
 export function fallbackFileDisplayMode(
   available: readonly FileViewerDisplayMode[],
 ): FileViewerDisplayMode {
   const offered = offeredFileDisplayModes(available);
-  return offered[0] ?? "source";
+  return enabledFileDisplayMode(offered[0] ?? "source");
 }
 
 export interface FileViewerState {
@@ -148,17 +171,19 @@ export function resolveFileViewerHost(input: {
  * - **desktop** → `edit` for **every** file. The desktop app is an editor, so the
  *   first thing a file opens in is the buffer, ready to type and to save: a `.md`
  *   opens in it exactly as a `.ts` does, and the header's one view button is the
- *   reader's way to `Preview` or `Source` from there. A file the editor cannot hold
- *   (bytes, a deleted diff) is not decided here — `effectiveDisplayMode` in the
- *   viewer answers `source` for it, where the read view's own card renders the
- *   bytes. Filtering by extension here could not know the binary answer the read
- *   endpoint has and the fetch has not delivered yet.
+ *   reader's way to `Preview` from there. A file the editor cannot hold (bytes, a
+ *   deleted diff) is not decided here — `effectiveDisplayMode` in the viewer answers
+ *   the file's own offered view for it, and the body paints the bytes card. Filtering
+ *   by extension here could not know the binary answer the read endpoint has and the
+ *   fetch has not delivered yet.
  * - **web** → `preview` for a file the viewer can render (Markdown, HTML, a CSV/TSV
- *   table), because that is the document the reader wanted; `source` for everything
- *   else, which has no rendered form — the mode strip has no Preview tab for a `.ts`
- *   file, so `source` is the only read view there. With the `source` view switched off
- *   (`SOURCE_VIEW_ENABLED`) that last case answers `edit` instead, and only a file the
- *   editor cannot hold stays in the read view, where nothing else renders it.
+ *   table), because that is the document the reader wanted; `edit` for a text file it
+ *   cannot render, the buffer that holds it; and for a file the editor cannot hold
+ *   (bytes) the answer is asked of the gate, so it names a view the app shows while the
+ *   body paints the file's own card. A document with no path is the buffer to write.
+ *
+ * The answer is always a view the app offers: this function is one of the gate's callers,
+ * so a `source` view switched off never comes out of it (`enabledFileDisplayMode`).
  */
 export function defaultFileDisplayModeForPath(
   filePath?: string,
@@ -169,9 +194,10 @@ export function defaultFileDisplayModeForPath(
   }
   if (filePath && PREVIEW_FIRST_EXTENSIONS.has(getFileExt(filePath))) return "preview";
   // The read view is off: a text file the editor can hold opens in the buffer, and a file
-  // it cannot (a binary) stays with the read view, the only renderer it has.
+  // it cannot (a binary) keeps the card that paints it — through the gate, so the mode
+  // names a view the app shows. A document with no path is the buffer the reader writes.
   if (!SOURCE_VIEW_ENABLED && filePath && isEditableExtension(filePath)) return "edit";
-  return "source";
+  return filePath ? enabledFileDisplayMode("source") : enabledFileDisplayMode("source", "edit");
 }
 
 export function resolveInitialFileDisplayMode(
@@ -189,10 +215,8 @@ export function resolveInitialFileDisplayMode(
   // A record written while the read view was on (or by a build that had it on) is not a
   // reason to show a view the app no longer offers, so an asked view that is switched off
   // answers the shell's default — the same rule that lets a moved default reach an old tab.
-  if (asked && !isFileDisplayModeEnabled(asked)) {
-    return fallback;
-  }
-  return asked ?? fallback;
+  // Both halves are asked of the gate, so neither can name a view the app has taken away.
+  return enabledFileDisplayMode(asked ?? fallback, fallback);
 }
 
 // Prose: a long line is the same sentence going on, so the wrap button's job is

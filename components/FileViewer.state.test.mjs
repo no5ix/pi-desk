@@ -76,7 +76,9 @@ test("TextFileViewer snapshots and restores lightweight tab state", () => {
   // what the next open reads: a mode the shell picked by default must not come back dressed
   // up as the reader's choice.
   assert.match(block, /displayModePicked: initialDisplayModePicked,/);
-  assert.match(block, /viewerStateRef\.current\.displayMode = nextDisplayMode/);
+  // The writer is the gate: it writes the view it accepted (never a switched-off one) into
+  // the snapshot the shell's record is built from.
+  assert.match(block, /viewerStateRef\.current\.displayMode = next;/);
   assert.match(block, /viewerStateRef\.current\.wrapLines = next/);
   assert.match(block, /viewerStateRef\.current\.scrollTop = event\.currentTarget\.scrollTop/);
   assert.match(block, /viewerStateRef\.current\.scrollLeft = event\.currentTarget\.scrollLeft/);
@@ -131,10 +133,13 @@ test("the shell decides the mode a file opens in", () => {
   // opened a second live draft of the left file, each on its own auto-save.
   assert.match(block, /const canEdit = !compareWith\n?\s*&& \(untitled \|\| \(!isBinary && !isDeletedDiff && isEditableExtension\(filePath\)\)\);/);
   assert.match(block, /displayMode === "edit" && !canEdit\s*\?\s*fallbackDisplayMode/);
-  // A record written while the read view was on is not a reason to show it: an asked view that
-  // is switched off answers the shell's default for this file, the same rule that lets a moved
-  // default reach an old tab (lib/file-viewer-state.ts:177).
-  assert.match(block, /displayMode === "source" && !SOURCE_VIEW_ENABLED\s*\?\s*fallbackDisplayMode/);
+  // No way into a view the app switched off, and every way is asked of the one gate
+  // (lib/file-viewer-state.ts: isFileDisplayModeEnabled / enabledFileDisplayMode): the mode's
+  // only writer refuses a switched-off view and answers this file's own fallback, and the
+  // render demotes a mode the app no longer offers — a record written while the read view was
+  // on, and anything else that names it.
+  assert.match(block, /const next = enabledFileDisplayMode\(nextDisplayMode, fallbackDisplayModeRef\.current\);/);
+  assert.match(block, /!isFileDisplayModeEnabled\(displayMode\)\s*\?\s*fallbackDisplayMode/);
 });
 
 test("TextFileViewer moves to the file's next view while the preview is unavailable", () => {

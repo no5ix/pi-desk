@@ -71,7 +71,9 @@ import { isTauriDesktop } from "@/lib/desktop-updater";
 import { revealLabelKey } from "@/lib/file-context-menu";
 import { appNotify } from "@/lib/notification-store";
 import {
+  enabledFileDisplayMode,
   fallbackFileDisplayMode,
+  isFileDisplayModeEnabled,
   offeredFileDisplayModes,
   resolveFileViewerHost,
   resolveInitialFileDisplayMode,
@@ -1575,6 +1577,12 @@ function TextFileViewer({
   const untitledRef = useRef(untitled);
   const displayModeRef = useRef<DisplayMode>(requestedInitialDisplayMode);
   /**
+   * This file's own fallback view, read by the mode's writer through a ref: the writer is a
+   * hook above the flags the fallback is derived from, and a writer that took the fallback in
+   * its dependency list would be re-created by every read and re-fire every effect that uses it.
+   */
+  const fallbackDisplayModeRef = useRef<DisplayMode>(requestedInitialDisplayMode);
+  /**
    * The Diff pane's verdict: its right column **is this file**, and the reader can
    * type in it. Read by the save machine's gate and by the Cmd/S+S gesture exactly as
    * `displayModeRef` is — both are asked of a machine and a listener that outlive the
@@ -1674,10 +1682,16 @@ function TextFileViewer({
    * never chose.
    */
   const updateDisplayMode = useCallback((nextDisplayMode: DisplayMode, options?: { picked?: boolean }) => {
-    viewerStateRef.current.displayMode = nextDisplayMode;
+    // The gate, at the one writer of the mode: a view the app has switched off never
+    // becomes the tab's view, whoever asked — a menu row, a demote, a line jump, a caller's
+    // open hint, a record restored from the panel's storage. The file's own fallback answers,
+    // and it is asked of the same gate, so a writer can never land a tab in a view the app
+    // does not show.
+    const next = enabledFileDisplayMode(nextDisplayMode, fallbackDisplayModeRef.current);
+    viewerStateRef.current.displayMode = next;
     if (options?.picked) viewerStateRef.current.displayModePicked = true;
-    displayModeRef.current = nextDisplayMode;
-    setDisplayMode(nextDisplayMode);
+    displayModeRef.current = next;
+    setDisplayMode(next);
     reportViewerState();
   }, [reportViewerState]);
 
@@ -3042,6 +3056,11 @@ function TextFileViewer({
         ];
   const displayModes = offeredFileDisplayModes(fileViewModes);
   const fallbackDisplayMode = fallbackFileDisplayMode(displayModes);
+  // The mode's writer is a hook above the derived flags, so it reads this file's own
+  // fallback through a ref — the same shape the path and the shell writer use. A writer
+  // that named its fallback in the hook's dependency list would re-create the writer on
+  // every read and re-fire every effect that takes it.
+  fallbackDisplayModeRef.current = fallbackDisplayMode;
   /**
    * The diff has answered "no change" — the predicate the demote effect writes into state,
    * asked here too so the render and the effect give the same view in the same frame. A
@@ -3062,7 +3081,7 @@ function TextFileViewer({
         ? fallbackDisplayMode
         : displayMode === "edit" && !canEdit
           ? fallbackDisplayMode
-          : displayMode === "source" && !SOURCE_VIEW_ENABLED
+          : !isFileDisplayModeEnabled(displayMode)
             ? fallbackDisplayMode
             : displayMode;
 
