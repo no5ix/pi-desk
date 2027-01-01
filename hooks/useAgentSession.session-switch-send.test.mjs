@@ -416,6 +416,45 @@ test("send-now starts the run when the switch lands between the mint and the pro
   assert.ok(!calls.some((call) => call.label === "dropQueuedLiveEntryId"));
 });
 
+test("send-now on a conversation's own row treats a switch to the new-session page as departure", async () => {
+  const { env, calls, run } = sendNowHarness({
+    session: { id: "session-a" },
+    sessionIdRef: { current: "session-a" },
+    sessionPropIdRef: { current: "session-a" },
+    armPromptEntrance: () => {
+      env.sessionPropIdRef.current = null;
+      env.sessionIdRef.current = null;
+      return Promise.reject(new Error("The prompt entrance ended with its conversation"));
+    },
+  });
+  await run({ id: "task-1", prompt: "the scheduled prompt", images: [], targetSessionId: "session-a" });
+  assert.ok(calls.some((call) => call.label === "taskRun"), "the task still runs in session A");
+  assert.ok(!calls.some((call) => call.label === "beginRunTiming"), "the new-session page receives no phase");
+  assert.ok(!calls.some((call) => call.label === "dropQueuedLiveEntryId"), "the new-session page's queue is untouched");
+});
+
+test("a late Send Now failure after switching never rolls back the new page's composer state", async () => {
+  const { env, calls, run } = sendNowHarness({
+    ensureNewSession: async () => {
+      env.sessionPropIdRef.current = "session-b";
+      env.sessionIdRef.current = "session-b";
+      return "session-a";
+    },
+    scheduledApi: {
+      run: async () => { throw new Error("scheduler unavailable"); },
+      update: async (id, patch) => { calls.push({ label: "taskUpdate", id, patch }); return { task: { id } }; },
+    },
+  });
+  await assert.rejects(
+    run({ id: "task-1", prompt: "the scheduled prompt", images: [], targetSessionId: null }),
+    /scheduler unavailable/,
+  );
+  assert.ok(!calls.some((call) => call.label === "dropQueuedLiveEntryId"),
+    "the failed off-screen send must not remove B's queued entry id");
+  assert.ok(!calls.some((call) => call.label === "runningMark" && call.sid === null),
+    "the failed off-screen send must not clear another page's running mark");
+});
+
 test("send-now on a conversation's own row starts the run after a switch, phase-free on B", async () => {
   let resolveEntrance;
   const { env, calls, run } = sendNowHarness({

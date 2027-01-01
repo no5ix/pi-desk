@@ -4633,6 +4633,12 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       sendNowInFlightRef.current = next;
       setSendNowInFlight(next);
     };
+    // The row and its rollback belong to the page that received the click. Track the
+    // session identity that owns that page so a late scheduler error cannot remove rows,
+    // clear entry ids, or reset run state on a conversation the reader switched to.
+    const originPageSessionId = sessionPropIdRef.current;
+    let ownedSessionId: string | null = task.targetSessionId ?? null;
+    let pageMoved = false;
     const takeBackRow = () => {
       optimisticPendingMessageRef.current = null;
       optimisticUserMessageKeyRef.current = null;
@@ -4659,7 +4665,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         // line, and no takeBackRow (the switch's reset already folded the row, and
         // dropQueuedLiveEntryId would steal the new page's tail entry id).
         const onScreen = sessionPropIdRef.current;
-        if (onScreen && onScreen !== task.targetSessionId) {
+        if (onScreen !== task.targetSessionId) {
+          pageMoved = true;
           clearPromptEntrance();
           const { run: movedRun } = await scheduledApi.run(task.id);
           await refreshScheduledTasks();
@@ -4691,7 +4698,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // switched-to session — and rekeyed the new-session draft onto it, the prompt
       // reappearing in that composer), no "Waiting for model...", no timing.
       const onScreenAfterMint = sessionPropIdRef.current;
-      let pageMoved = onScreenAfterMint !== null && onScreenAfterMint !== sid;
+      pageMoved = onScreenAfterMint !== null && onScreenAfterMint !== sid;
+      if (!pageMoved) ownedSessionId = sid;
       if (pageMoved) clearPromptEntrance();
       onSendNowRunningChange?.(sid);
       // The entrance first: the prompt travels into the row while the page waits to travel
@@ -4736,7 +4744,13 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       settleInFlight();
     } catch (error) {
       settleInFlight();
-      takeBackRow();
+      // A switch can happen after the entrance check too (including while the scheduler
+      // request is in flight). Only roll the optimistic row back while this page still
+      // owns it; the switched-to page's render/reset is authoritative for its own state.
+      const currentPageMoved = ownedSessionId !== null
+        ? sessionPropIdRef.current !== ownedSessionId
+        : sessionPropIdRef.current !== originPageSessionId;
+      if (!pageMoved && !currentPageMoved) takeBackRow();
       throw error;
     }
   }, [
