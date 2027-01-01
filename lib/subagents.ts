@@ -132,7 +132,6 @@ export interface SubagentRunInfo {
   profile: string;
   description: string;
   task: string;
-  runInBackground: boolean;
   status: SubagentStatus;
   createdAt: string;
   completedAt?: string;
