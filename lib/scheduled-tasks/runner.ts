@@ -366,7 +366,7 @@ export async function executeRun(
     // exactly that: while streaming pi queues, while idle pi ignores the flag and starts
     // directly (agent-session.js passes the behaviour only `isStreaming`), so the flag is
     // safe by state and the pre-send read only chooses how the run watches for its end.
-    const targetBusy = targetSessionId !== null
+    let targetBusy = targetSessionId !== null
       && typeof session.isRunning === "function"
       && session.isRunning() === true;
     queuedBehindRun = targetBusy;
@@ -377,6 +377,13 @@ export async function executeRun(
     if (isSendLaterTask(task) && !targetBusy) {
       onPromptPreparing?.(sessionId);
       await new Promise<void>((resolve) => setTimeout(resolve, 900));
+      // The target may have become busy while the browser played the entrance. Re-read the
+      // session state at the dispatch boundary so this prompt queues as a follow-up instead
+      // of racing the reader's newly started run and being rejected.
+      targetBusy = targetSessionId !== null
+        && typeof session.isRunning === "function"
+        && session.isRunning() === true;
+      queuedBehindRun = targetBusy;
     }
     // send() resolves once the prompt is accepted; the run itself ends with prompt_done.
     const admitted = await Promise.race([
