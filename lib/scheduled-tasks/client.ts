@@ -119,6 +119,7 @@ export interface SchedulerListOwner {
 
 export const scheduledApi = {
   list: () => request<{ tasks: ScheduledTaskView[]; scheduler: SchedulerListOwner }>(""),
+  get: (id: string) => request<{ task: ScheduledTaskView }>(`/${encodeURIComponent(id)}`),
   create: (input: TaskInput) =>
     request<{ task: ScheduledTaskView }>("", { method: "POST", body: JSON.stringify(input) }),
   update: (id: string, patch: TaskInput) =>
