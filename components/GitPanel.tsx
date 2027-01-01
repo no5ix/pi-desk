@@ -406,6 +406,57 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
   }, [cwd, projects]);
 
   const [split, setSplit] = useState(() => readStoredSplit());
+  /* The branches column's fold (2026-01, by request). `branchesCollapsed` is where the
+     grid track lands — the side column's track is 0px, the resizer is out, and the log
+     owns the panel. `branchesFold` is the animation's phase: the CSS transition lives on
+     `[data-branches-fold]` alone, so the handle's drag writes track changes frame by
+     frame with no lag, exactly as the File List's `data-fold` phases keep its width
+     transitions out of the resizer. "closing" arms the transition on the live track and
+     the frame after lands 0px; "opening" renders the closed column visible with the
+     transition armed and the frame after releases the track to `split` — the double
+     frame is lib/panel-fold-motion's rule, the one that lets a rapid reversal catch the
+     width on screen and run from it. */
+  const [branchesCollapsed, setBranchesCollapsed] = useState(() => readStoredBranchesCollapsed());
+  const [branchesFold, setBranchesFold] = useState<"opening" | "closing" | null>(null);
+  const splitBoxRef = useRef<HTMLDivElement | null>(null);
+  const branchesCollapsedRef = useRef(branchesCollapsed);
+  branchesCollapsedRef.current = branchesCollapsed;
+  const toggleBranchesCollapsed = useCallback(() => {
+    const nextCollapsed = !branchesCollapsedRef.current;
+    writeStoredBranchesCollapsed(nextCollapsed);
+    setBranchesFold(nextCollapsed ? "closing" : "opening");
+    // Land the track a frame after the attribute, so the transition runs from the live
+    // width: a press during a running fold replaces the target and the browser reverses
+    // from the track on screen, which is what lib/panel-fold-motion buys the File List.
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => setBranchesCollapsed(nextCollapsed));
+    });
+  }, []);
+  useEffect(() => {
+    if (!branchesFold) return;
+    const element = splitBoxRef.current;
+    if (!element) {
+      setBranchesFold(null);
+      return;
+    }
+    let settled = false;
+    const settle = () => {
+      if (settled) return;
+      settled = true;
+      setBranchesFold((current) => (current === branchesFold ? null : current));
+    };
+    const onEnd = (event: TransitionEvent) => {
+      if (event.target === element && event.propertyName === "grid-template-columns") settle();
+    };
+    element.addEventListener("transitionend", onEnd);
+    // The fold's own bound: a reduced-motion page has no transition to end, and a fold
+    // interrupted by a tab change must still release the phase.
+    const timer = window.setTimeout(settle, BRANCHES_FOLD_MS + 120);
+    return () => {
+      element.removeEventListener("transitionend", onEnd);
+      window.clearTimeout(timer);
+    };
+  }, [branchesFold]);
   const bodyRef = useRef<HTMLDivElement | null>(null);
   /**
    * The view's own scroll boxes reveal their thumb only while they move.
@@ -1280,6 +1331,10 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
         setFileFilter(filePath);
       }}
       onOpenBlame={(filePath) => setDialog({ kind: "blame", filePath })}
+      // The head's fold press belongs to the split, so only the wide layout hands it
+      // over: the phone's pages have no column beside the log to fold.
+      branchesCollapsed={branchesCollapsed}
+      onToggleBranches={isNarrow ? undefined : toggleBranchesCollapsed}
     />
   );
 
@@ -1340,12 +1395,23 @@ export function GitPanel({ cwd, onOpenFile, onOpenFileGitDiff, onSwitchRepositor
                  and every horizontal rule of the log — the section header's under the title,
                  the commit detail's above its message — stopped 6px short of that border
                  instead of meeting it. */
-              <div className="git-log-split" style={{ gridTemplateColumns: `${split}px 0px minmax(0, 1fr)` }}>
+              <div
+                className="git-log-split"
+                ref={splitBoxRef}
+                data-branches-fold={branchesFold ?? undefined}
+                data-branches-collapsed={branchesCollapsed ? "true" : undefined}
+                style={{
+                  gridTemplateColumns: branchesCollapsed
+                    ? "0px 0px minmax(0, 1fr)"
+                    : `${split}px 0px minmax(0, 1fr)`,
+                }}
+              >
                 {/* The controls live at the head of the side column, above the branch search;
                     the column is the box that carries them, so the split's grid item is the
                     column and not the tree alone. On the Commit tab this column is the commit
-                    page, and the tree it replaces stays mounted. */}
-                <div className="git-side-column">
+                    page, and the tree it replaces stays mounted. The id is the **Commits** head's
+                    fold press's `aria-controls`: the press names the whole column. */}
+                <div className="git-side-column" id="git-side-column">
                   {panelToolbar}
                   <div className="git-side-pane" hidden={tab === "commit"}>{branchSidebar}</div>
                   {tab === "commit" ? commitPane : null}
@@ -1709,5 +1775,31 @@ function writeStoredSplit(value: number) {
     window.localStorage.setItem(SPLIT_STORAGE_KEY, String(value));
   } catch {
     // Private mode: the split is a convenience, not state worth failing over.
+  }
+}
+
+/** The branches column's fold, remembered beside the split's width: a reader who
+ *  collapsed the tree to keep only **Commits** (2026-01, by request) reopens the view
+ *  the same way. */
+const BRANCHES_COLLAPSED_STORAGE_KEY = "pi-git-branches-collapsed";
+
+/** The grid track's fold in ms. One number with the File List's own curve (the
+ *  `width 220ms ease` of `.file-tree-panel`): the two folds in the app move on the
+ *  same beat, and the phase timeout below is derived from it. */
+const BRANCHES_FOLD_MS = 220;
+
+function readStoredBranchesCollapsed(): boolean {
+  try {
+    return window.localStorage.getItem(BRANCHES_COLLAPSED_STORAGE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function writeStoredBranchesCollapsed(collapsed: boolean) {
+  try {
+    window.localStorage.setItem(BRANCHES_COLLAPSED_STORAGE_KEY, collapsed ? "1" : "0");
+  } catch {
+    // Private mode: the fold is a convenience, not state worth failing over.
   }
 }

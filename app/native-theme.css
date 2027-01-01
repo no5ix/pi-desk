@@ -23390,6 +23390,68 @@ html.dark .git-panel-toolbar > .git-tabs > .git-tab + .git-tab::before {
   align-self: stretch;
 }
 
+/* The **Commits** head's press folds the whole branches column away (2026-01, by
+   request), and the fold moves the split's grid tracks: one press leaves the panel as
+   the commits page. The transition lives on the `data-branches-fold` state alone,
+   exactly as `.file-tree-panel` keeps its width transition inside the `data-fold`
+   phases — the handle drags rewrite the tracks every frame, and a transition on the
+   base rule would make the column lag the pointer. The curve is the File List's own:
+   220ms, the 8px slide and the fade, and the fold's phase (components/GitPanel.tsx)
+   ends on this element's own `transitionend`, so the two durations are one number,
+   named here.
+
+   The column stays mounted while folded — its tree, its search and its scroll belong
+   to the reader, and unmounting is the branch-tree reload the panel's own comment
+   forbids — so the fold clips: the track goes to 0px, `.git-side-column` hides its
+   overflow, and the content rides out 8px left. The resizer leaves the row: its box
+   is centred on the border between the tracks, and at a 0px track that border is the
+   panel's left edge — right under the head's fold press. `visibility` **delays** by
+   the fold when closing and **leads** by zero when opening, so a folded tree's search
+   field and rows never sit in the tab order while they are invisible. */
+.git-log-split {
+  --git-branches-fold-ms: 220ms;
+}
+.git-log-split[data-branches-fold] {
+  transition: grid-template-columns var(--git-branches-fold-ms) ease;
+}
+.git-log-split .git-side-column {
+  transition:
+    opacity var(--git-branches-fold-ms) ease,
+    transform var(--git-branches-fold-ms) ease;
+}
+.git-log-split[data-branches-fold] .git-side-column,
+.git-log-split[data-branches-collapsed="true"] .git-side-column {
+  overflow: hidden;
+}
+.git-log-split[data-branches-fold="opening"] .git-side-column {
+  opacity: 0;
+  transform: translateX(-8px);
+}
+.git-log-split[data-branches-collapsed="true"]:not([data-branches-fold="opening"]) .git-side-column {
+  visibility: hidden;
+  opacity: 0;
+  transform: translateX(-8px);
+  transition:
+    opacity var(--git-branches-fold-ms) ease,
+    transform var(--git-branches-fold-ms) ease,
+    visibility 0s linear var(--git-branches-fold-ms);
+}
+.git-log-split[data-branches-collapsed="true"] .git-split-resizer {
+  display: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .git-log-split[data-branches-fold] {
+    transition: none;
+  }
+  .git-log-split .git-side-column {
+    transition: none;
+    transform: none;
+  }
+  .git-log-split[data-branches-collapsed="true"]:not([data-branches-fold="opening"]) .git-side-column {
+    transition: opacity 0s, transform 0s, visibility 0s;
+  }
+}
+
 /* The handle's 12px box is centred on the columns' border, so it reaches 6px into the
    side column. That column's head rows clear the reach: at the minimum width a button's
    plate ended on the line it used to cover, drawn over the border *and* unreachable

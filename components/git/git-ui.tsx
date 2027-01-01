@@ -356,6 +356,19 @@ export function GitCommitIcon() {
   );
 }
 
+/** The side column: a box with the divider that names the branches half. The
+ *  **Commits** head's fold press wears it (2026-01, by request): the whole branches
+ *  column opens and closes under it, so the glyph is the column, not a chevron.
+ *  The same 16-box and stroke as the tab glyphs, so the head's controls stay one sheet. */
+export function GitSidePanelIcon() {
+  return (
+    <svg {...TAB_ICON}>
+      <rect x="1.6" y="2.8" width="12.8" height="10.4" rx="1.6" />
+      <path d="M6.4 2.8v10.4" />
+    </svg>
+  );
+}
+
 /** The branch tree. */
 export function GitBranchIcon() {
   return (

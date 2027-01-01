@@ -9,6 +9,7 @@ import { gitOperationErrorSummary } from "@/lib/git/operation-labels";
 import {
   GitIconButton,
   GitRefreshIcon,
+  GitSidePanelIcon,
   GitRowMenuButton,
   GitState,
   formatFullTime,
@@ -326,6 +327,13 @@ interface Props {
   /** The log's ref filter belongs to the panel above: × on the chip hands it
    *  back, and the list goes back to every branch. */
   onClearRef?: () => void;
+  /** The **Commits** head's fold press (2026-01, by request): collapse the branches
+   *  column to its edge, or bring it back. The panel owns the split and its animation —
+   *  the log only names the press and the state, so the head's button can say
+   *  `aria-expanded`. The phone's pages have no side column: there the owner omits the
+   *  press and the head shows no button. */
+  branchesCollapsed?: boolean;
+  onToggleBranches?: () => void;
 }
 
 type GraphPage =
@@ -349,6 +357,8 @@ export function LogPanel({
   onClearRef,
   fileFilter,
   onClearFileFilter,
+  branchesCollapsed,
+  onToggleBranches,
 }: Props) {
   const { t } = useI18n();
   const { menu, open, close } = useGitMenu();
@@ -1017,6 +1027,26 @@ export function LogPanel({
   return (
     <div className="git-log-panel">
       <div className="git-panel-section-header">
+        {/* The head's fold press sits **left of the title**, where the eye enters the row
+           (2026-01, by request): the branches column beside the log is what the press
+           moves, and a glyph before the words names the column the row opens onto. The
+           whole column — its toolbar, its search row and its tree — folds with it on the
+           File List's own curve, so one press leaves the panel as the commits page. No
+           word rides the glyph: the head's presses are glyph plates, and the label lives
+           in the tooltip and the accessible name. */}
+        {onToggleBranches ? (
+          <button
+            type="button"
+            className={"git-icon-button git-panel-fold-toggle" + (branchesCollapsed ? "" : " is-active")}
+            title={t(branchesCollapsed ? "gitPanel.expandBranches" : "gitPanel.collapseBranches")}
+            aria-label={t(branchesCollapsed ? "gitPanel.expandBranches" : "gitPanel.collapseBranches")}
+            aria-expanded={!branchesCollapsed}
+            aria-controls="git-side-column"
+            onClick={onToggleBranches}
+          >
+            <GitSidePanelIcon />
+          </button>
+        ) : null}
         <span className="git-panel-section-title">{t("git.logTitle")}</span>
         <span className="git-panel-section-count">{commits.length}</span>
         {/* The filter belongs on this row: the chip under the title cost a row of
