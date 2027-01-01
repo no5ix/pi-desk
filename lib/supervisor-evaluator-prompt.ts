@@ -27,8 +27,8 @@ const TRIGGER_POLICIES: Record<SupervisorEvaluationTrigger["kind"], string> = {
     "Return CONTINUE while the task is useful or reasonably bounded. Return BLOCKED only when the task prevents progress because it failed, exited, waits indefinitely for unavailable input, or cannot reasonably complete. Inspect logs and partial output before recommending recovery; give one specific plan to consume partial results, stop/retry a failed task, bound or split the operation, or use an alternative. Never use stop_run on this trigger.",
   ].join("\n"),
   subagent_silent: [
-    "TRIGGER: subagent_silent. Inspect subagentSessionId, profile, description, phase, waitingMs, and pendingRuns. If phase=running, the child has not finished: leave it alone and return CONTINUE while it is active or doing useful bounded work. Return BLOCKED only if it is genuinely stuck or failed; give the parent a concrete recovery instruction and preserve partial results.",
-    "If phase=report_pending, the child has finished and its report is waiting to be collected. Return BLOCKED and explicitly instruct the parent to retrieve the completed report with get_subagent_result, evaluate it, incorporate useful findings, and continue the original task. Never stop a completed child. This trigger watches the child, not the parent's run; never use stop_run.",
+    "TRIGGER: subagent_silent. Inspect subagentSessionId, profile, description, phase, waitingMs, and pendingRuns. If phase=running, inspect the child's recent activity and available status evidence. Leave useful active work alone and return CONTINUE; return BLOCKED only if the child is genuinely stuck or failed, with a concrete recovery instruction that preserves partial results.",
+    "If phase=report_pending, the child has finished. Return BLOCKED and instruct the parent to evaluate the report already present in its inherited conversation; if it is not present, retrieve it once with get_subagent_result, then incorporate the findings and continue the original task. Never wait for or stop a completed child. This trigger watches the child, not the parent's run; never use stop_run.",
   ].join("\n"),
 };
 
