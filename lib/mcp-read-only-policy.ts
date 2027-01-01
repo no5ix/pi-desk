@@ -54,7 +54,7 @@ export function unselectedMcpToolBlockReason(toolName: string): string {
 
 /**
  * The MCP policy of a subagent with `mcp: on`, whose tools are its profile's, not a pin. While
- * its built-in tools are read-only (Explore, Plan), it blocks MCP tools without
+ * its selected built-in tools form a read-only selection, it blocks MCP tools without
  * `readOnlyHint: true` as the Read-only policy does; a profile of extension tools alone is not
  * read-only. An allowlist admits MCP tools by name alone (`mcp__*`, the SDK's only test), so
  * it would also admit those of an extension the profile's `ext:` selectors left out: only pi's
