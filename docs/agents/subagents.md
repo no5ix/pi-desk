@@ -4,7 +4,7 @@
 
 ## Asynchronous-only execution
 
-Every `Agent` launch and resume is asynchronous; there is no foreground execution mode or per-call background switch. The parent receives the child session ID immediately and must continue useful work rather than wait synchronously. Every child completion is delivered to the parent automatically. `get_subagent_result` is a one-shot, nonblocking lookup: it returns the current status or a completed result and never polls or waits. The `run_in_background`, `wait`, and `wait_timeout` tool parameters are no longer supported. Legacy profile frontmatter containing `run_in_background` is ignored and removed on the next profile save.
+Every `Agent` launch and resume is asynchronous; there is no foreground execution mode or per-call background switch. The parent receives the child session ID immediately and must continue useful work rather than wait synchronously. Child completion reports are normally delivered to the parent automatically. If delivery fails, the persisted result remains report-pending and the supervisor can direct the parent to retrieve it with `get_subagent_result`. `get_subagent_result` is a one-shot, nonblocking lookup: it returns the current status or a completed result and never polls or waits. The `run_in_background`, `wait`, and `wait_timeout` tool parameters are no longer supported. Legacy profile frontmatter containing `run_in_background` is ignored and removed on the next profile save.
 
 The built-in `background-task` remains a disabled-by-default named profile for compatibility; it no longer selects an execution mode. All profiles use the same asynchronous lifecycle. This is not a guarantee that a process survives a server crash or machine restart.
 
