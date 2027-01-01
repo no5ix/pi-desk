@@ -1379,7 +1379,6 @@ export function createSubagentController(
       parentToolCallId: request.parentToolCallId,
       task: request.task,
       description: request.description.trim() || existing.description,
-      runInBackground: true,
       status: "queued",
       completedAt: undefined,
       result: undefined,
