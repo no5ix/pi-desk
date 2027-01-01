@@ -59,7 +59,6 @@ export interface SubagentToolDetails {
   profile: string;
   description: string;
   status: SubagentRunInfo["status"];
-  runInBackground: boolean;
   createdAt: string;
   completedAt?: string;
   error?: string;
@@ -126,7 +125,6 @@ export function subagentToolDetails(run: SubagentRunInfo): SubagentToolDetails {
     profile: run.profile,
     description: run.description,
     status: run.status,
-    runInBackground: true,
     createdAt: run.createdAt,
     ...(run.completedAt ? { completedAt: run.completedAt } : {}),
     ...(run.error ? { error: run.error } : {}),
