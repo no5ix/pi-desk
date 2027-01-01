@@ -90,6 +90,13 @@ export default async function ambientAnthropicAttribution(pi) {
         let installation;
         pi.on('session_start', (_event, context) => {
             const registry = context.modelRegistry;
+            // A sandboxed plugin worker hands extensions a reduced, read-only host
+            // context (pi-desk lib/sandbox/plugin-worker-host.mjs): no provider-
+            // registration surface. Attribution is the parent session's job; the
+            // worker twin must not throw in session_start - a throwing handler fails
+            // the whole session startup and a new conversation never opens.
+            if (typeof registry?.getProvider !== 'function')
+                return;
             const before = captureProviderSnapshot(registry);
             spawnAnthropicAttribution(pi, {
                 hostAnthropicMessagesApi: anthropicMessagesApi,

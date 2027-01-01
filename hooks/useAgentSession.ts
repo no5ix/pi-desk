@@ -2425,8 +2425,16 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     }
   }, [chatWorkspace, onSystemToolsChange, setToolPresetState]);
 
-  const promoteNewSession = useCallback((messageCount = 0, firstMessage = "(no messages)") => {
-    const sid = sessionIdRef.current;
+  const promoteNewSession = useCallback((
+    // The minted conversation's id, traveling with the request that minted it. NEVER
+    // read `sessionIdRef.current` here: a send whose mint outlived a session switch
+    // would promote the session the reader switched TO — rekeying the new-session draft
+    // onto that other conversation, aliasing its draft key, and painting a run state
+    // over its composer (the prompt reappearing in the other session's composer).
+    sid: string,
+    messageCount = 0,
+    firstMessage = "(no messages)",
+  ) => {
     if (!isNew || !newSessionCwd || !sid || newSessionPromotedRef.current) return;
     newSessionPromotedRef.current = true;
     const provisionalDraftKey = newSessionDraftKey;
@@ -2713,6 +2721,28 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const ensureEventsConnected = useCallback((sid: string) => (
     eventConnectionRef.current!.ensureConnected(sid)
   ), []);
+
+  // The stream handshake for a send belongs to the conversation the prompt was composed
+  // for, and a conversation switch tears that stream down (selection cleanup, release, the
+  // reconnect churn): a waiter for the departed session can stay pending through the whole
+  // readiness window. A send must not sit on it - the reader moved on - so the handshake
+  // races this signal: 60ms after the page shows a different conversation the send stops
+  // waiting, dispatches to its own conversation, and keeps its effects off the new page.
+  const conversationSwitchSignal = useCallback((sid: string) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const promise = new Promise<"switched">((done) => {
+      const tick = () => {
+        const prop = sessionPropIdRef.current;
+        if (prop !== null && prop !== sid) {
+          done("switched");
+          return;
+        }
+        timer = setTimeout(tick, 60);
+      };
+      timer = setTimeout(tick, 60);
+    });
+    return { promise, stop: () => clearTimeout(timer) };
+  }, []);
 
   const maintainEventsConnected = useCallback((sid: string) => {
     eventConnectionRef.current!.maintain(sid);
@@ -4099,53 +4129,74 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         insertOptimisticPromptRow();
         optimisticStarted = true;
         const entranceDone = source === "edit" ? Promise.resolve() : armPromptEntrance(submissionId);
+        // A prompt-entrance rejection is always a teardown of the row by a conversation
+        // switch (failPromptEntrance fires from the row's cleanup and the animation's
+        // cancel). The press belongs to the prompt's own conversation, so the gate ANSWERS
+        // null and the on-screen chain below lets the minted run proceed there - the
+        // dispatch is not aborted and the prompt is not restored into the reader's new page.
         const [sid] = await Promise.all([
           awaitPromptPreparation(existingSid ? Promise.resolve(existingSid) : ensureNewSession()),
-          awaitPromptPreparation(entranceDone),
+          awaitPromptPreparation(entranceDone).catch(() => null),
         ]);
 
         if (!sid) throw new Error("Unable to create a session for the prompt");
         sentSessionId = sid;
         // The mint is a server call, and a sidebar click on another conversation can land
-        // during it. The page now renders that other session, and the switch's reset
-        // cleared this send's optimistic row and run state: the id just minted belongs to
-        // no screen. Connecting its stream, promoting it, or dispatching the prompt would
-        // stream the new session's chat into the conversation on screen. The switch parked
-        // the new-session draft, so hand the prompt's words back there.
+        // during it (the stream handshake, one beat later, is a second window). The minted
+        // conversation is the one the click asked for — its prompt dispatches and its run
+        // starts there, so the press is honored and the conversation is not left empty.
+        // What must NOT travel to the conversation now on screen is every UI effect: the
+        // promotion (it rekeyed the new-session draft onto the other session and aliased
+        // its draft key — the prompt then reappeared in the other session's composer),
+        // the pending model, the event stream (its frames would write rows into the
+        // transcript on screen), the phase line, the run timing, and any draft restore.
         const onScreenAfterMint = sessionPropIdRef.current;
-        if (onScreenAfterMint && onScreenAfterMint !== sid) {
-          clearPromptEntrance();
-          if (promptPreparationAbortRef.current === promptPreparationAbort) promptPreparationAbortRef.current = null;
-          promptPreparationAbort.signal.removeEventListener("abort", onPromptPreparationAbort);
-          if (newSessionCwd) restoreSubmission(message, images, parkedNewSessionDraftKey(newSessionCwd));
-          return false;
-        }
-        // Promote the conversation as soon as its ID exists. The prompt RPC may remain
-        // pending while the model starts, but the sidebar must not wait for that response.
-        promoteNewSession(1, message);
-        if (selectedModel) {
-          setPendingModel(selectedModel);
-          if (existingSid) {
-            await awaitPromptPreparation(sendAgentCommand(sid, { type: "set_model", provider: selectedModel.provider, modelId: selectedModel.modelId }));
+        let pageMoved = onScreenAfterMint !== null && onScreenAfterMint !== sid;
+        if (pageMoved) clearPromptEntrance();
+        if (!pageMoved) {
+          // Promote the conversation as soon as its ID exists. The prompt RPC may remain
+          // pending while the model starts, but the sidebar must not wait for that response.
+          promoteNewSession(sid, 1, message);
+          if (selectedModel) {
+            setPendingModel(selectedModel);
+            if (existingSid) {
+              await awaitPromptPreparation(sendAgentCommand(sid, { type: "set_model", provider: selectedModel.provider, modelId: selectedModel.modelId }));
+            }
           }
-        }
-        await awaitPromptPreparation(ensureEventsConnected(sid));
-        // The same race one beat later: the switch landed during the stream handshake, and
-        // the explicit-waiter rule rode out the selection cleanup, so this connection to
-        // the departed session is live. Hand the connection back to the session on screen
-        // and return the prompt to its draft — nothing dispatches into the departed
-        // conversation, and nothing streams from it into the one the reader chose.
-        const onScreenAfterEvents = sessionPropIdRef.current;
-        if (onScreenAfterEvents && onScreenAfterEvents !== sid) {
-          if (promptPreparationAbortRef.current === promptPreparationAbort) promptPreparationAbortRef.current = null;
-          promptPreparationAbort.signal.removeEventListener("abort", onPromptPreparationAbort);
-          maintainEventsConnected(onScreenAfterEvents);
-          restoreSubmission(message, images, sendDraftKey);
-          return false;
+          const handshakeSwitch = conversationSwitchSignal(sid);
+          const handshakeAnswer = await awaitPromptPreparation(
+            Promise.race([ensureEventsConnected(sid).then(() => "ready" as const), handshakeSwitch.promise]),
+          ).finally(handshakeSwitch.stop);
+          const onScreenAfterEvents = sessionPropIdRef.current;
+          if (handshakeAnswer === "switched" || (onScreenAfterEvents !== null && onScreenAfterEvents !== sid)) {
+            // The switch landed during the handshake: the explicit-waiter rule rode the
+            // selection cleanup out, so this stream to the departed session is live —
+            // close it and hand the connection back before any of its frames arrive.
+            pageMoved = true;
+            clearPromptEntrance();
+            closeEvents();
+            maintainEventsConnected(onScreenAfterEvents ?? sid);
+          }
         }
         if (promptPreparationAbortRef.current === promptPreparationAbort) promptPreparationAbortRef.current = null;
         promptPreparationAbort.signal.removeEventListener("abort", onPromptPreparationAbort);
-        beginDispatchRun();
+        if (pageMoved) {
+          // The prompt leaves the new-session page for real: settle its durable pending
+          // record (the prompt is dispatched, not awaiting a retry) and leave the draft
+          // clean for the folder's next new session. The record's key moves with the
+          // send: the new-page key, the minted session's key once promoted, and the
+          // folder's parked key once the switch parked it - the switch happens on the
+          // page's clock, not this function's, so all three are retired together.
+          // (Never the composer key read at completion: after the switch that names
+          // the conversation on screen, not this send.)
+          for (const key of new Set([sendDraftKey, sid, newSessionCwd ? parkedNewSessionDraftKey(newSessionCwd) : null])) {
+            if (!key) continue;
+            markPendingSubmissionDispatched(key, submissionId);
+            clearDraft(key);
+          }
+        } else {
+          beginDispatchRun();
+        }
         promptRequestStarted = true;
         await sendAgentCommand(sid, {
           type: "prompt",
@@ -4159,25 +4210,42 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         optimisticStarted = true;
         const entranceDone = source === "edit" ? Promise.resolve() : armPromptEntrance(submissionId);
         // The event stream connects while the entrance plays; the prompt RPC waits for both.
-        const eventsReady = ensureEventsConnected(session.id);
-        await awaitPromptPreparation(entranceDone);
-        await awaitPromptPreparation(eventsReady);
-        // The reader switched conversations during the entrance and the handshake: the
-        // explicit-waiter rule kept this session's stream alive through the selection
-        // cleanup, so hand the connection back to the session on screen. The prompt was
-        // never dispatched — it goes back to the draft of the conversation it belongs to,
-        // never into the one now on screen.
+        // A rejected entrance is the row's teardown by a conversation switch: answer it and
+        // let the on-screen check below route the effects. The handshake is raced against
+        // the switch signal, because a switch tears this session's stream down and a waiter
+        // for it can sit pending through the whole readiness window: 60ms after the page
+        // shows another conversation the send stops waiting and dispatches to its own
+        // conversation - the switch never restores the prompt into the page now on screen.
+        const switchWatch = conversationSwitchSignal(session.id);
+        const preparation = await awaitPromptPreparation(
+          Promise.race([
+            Promise.all([entranceDone.catch(() => null), ensureEventsConnected(session.id)]).then(() => "ready" as const),
+            switchWatch.promise,
+          ]),
+        ).finally(switchWatch.stop);
+        // The reader switched conversations during the entrance and the handshake. The
+        // prompt belongs to the conversation it was composed for — it dispatches there
+        // and the run starts — while the conversation now on screen keeps nothing: the
+        // stream (which the explicit-waiter rule rode the selection cleanup out to keep)
+        // goes back to it, and no phase line, timing, or draft write crosses over.
         const onScreenAfterEvents = sessionPropIdRef.current;
-        if (onScreenAfterEvents && onScreenAfterEvents !== session.id) {
-          if (promptPreparationAbortRef.current === promptPreparationAbort) promptPreparationAbortRef.current = null;
-          promptPreparationAbort.signal.removeEventListener("abort", onPromptPreparationAbort);
-          maintainEventsConnected(onScreenAfterEvents);
-          restoreSubmission(message, images, sendDraftKey);
-          return false;
+        const pageMoved = preparation === "switched" || (onScreenAfterEvents !== null && onScreenAfterEvents !== session.id);
+        if (pageMoved) {
+          clearPromptEntrance();
+          closeEvents();
+          // Hand the connection back to the conversation now on screen; the new-session
+          // page (no conversation prop) streams nothing.
+          if (onScreenAfterEvents !== null) maintainEventsConnected(onScreenAfterEvents);
         }
         if (promptPreparationAbortRef.current === promptPreparationAbort) promptPreparationAbortRef.current = null;
         promptPreparationAbort.signal.removeEventListener("abort", onPromptPreparationAbort);
-        beginDispatchRun();
+        if (pageMoved) {
+          // The record belongs to the conversation this send was composed for - its key
+          // as captured at the press, never the composer key read after the switch.
+          if (sendDraftKey) markPendingSubmissionDispatched(sendDraftKey, submissionId);
+        } else {
+          beginDispatchRun();
+        }
         promptRequestStarted = true;
         await sendAgentCommand(session.id, {
           type: "prompt",
@@ -4454,7 +4522,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         // Promotion rekeys the temporary composer draft to the new session id. Retire
         // both identities before React mounts the session composer, or its first read can
         // restore the just-scheduled prompt and its armed moment as if they were unsent.
-        promoteNewSession(0, message);
+        promoteNewSession(targetSessionId, 0, message);
         if (source === "dock") {
           for (const key of new Set([sendDraftKey, targetSessionId])) {
             if (!key) continue;
@@ -4582,18 +4650,25 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       if (localTarget) {
         // The task already names this conversation: the row's entrance is the only
         // preparation, and the run prompts it at the same dispatch boundary an ordinary
-        // send's RPC crosses.
-        await entranceDone;
-        // The reader switched conversations while the entrance played: the phase line and
-        // the run belong to the departed conversation, so the task keeps its scheduled
-        // moment and nothing paints over the conversation on screen. (No takeBackRow: the
-        // switch's reset already folded the row, and dropQueuedLiveEntryId would steal
-        // the new page's tail entry id.)
+        // send's RPC crosses. A rejected entrance is the row's teardown by a conversation
+        // switch - the run starts in the conversation the card lives in, not in the page.
+        await entranceDone.catch(() => null);
+        // The reader switched conversations while the entrance played: the run belongs
+        // to the conversation the card lives in, so start it THERE — the send-now press
+        // is honored — and touch nothing on the conversation now on screen: no phase
+        // line, and no takeBackRow (the switch's reset already folded the row, and
+        // dropQueuedLiveEntryId would steal the new page's tail entry id).
         const onScreen = sessionPropIdRef.current;
         if (onScreen && onScreen !== task.targetSessionId) {
-          settleInFlight();
           clearPromptEntrance();
-          onSendNowRunningChange?.(null);
+          const { run: movedRun } = await scheduledApi.run(task.id);
+          await refreshScheduledTasks();
+          settleInFlight();
+          if (movedRun.status !== "running" && !movedRun.sessionId) {
+            // Off screen: leave the task scheduled (its card returns on the refresh) and
+            // say nothing in the conversation now shown.
+            console.error("Send now for the departed conversation failed:", movedRun.error);
+          }
           return;
         }
         beginRunTiming();
@@ -4609,49 +4684,52 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       }
       const sid = await ensureNewSession();
       if (!sid) throw new Error(t("chat.sendLaterPendingSendNowNoSession"));
-      // The mint is a server call, and a sidebar click on another conversation can land
-      // during it — the same window as an ordinary send. The switch's reset has taken this
-      // send's row, phase and entry-id queue back, and the minted id names a page that is
-      // gone. Promoting now rekeys the new-session draft onto the OTHER session
-      // (promoteNewSession reads sessionIdRef.current, which the switch moved), the
-      // retargeted task would run unseen in the minted conversation, and the dispatch
-      // boundary would paint "Waiting for model..." over the conversation on screen. The
-      // task is neither started nor retargeted: it keeps its scheduled moment, which is
-      // the honest answer to a send-now whose page is gone.
+      // The mint is a server call; a click on another conversation can land during it
+      // (the entrance gate is a second window). The send-now press is honored: the task
+      // retargets at the minted conversation and runs there. The conversation now on
+      // screen keeps nothing: no promotion (the stale closure read sessionIdRef — the
+      // switched-to session — and rekeyed the new-session draft onto it, the prompt
+      // reappearing in that composer), no "Waiting for model...", no timing.
       const onScreenAfterMint = sessionPropIdRef.current;
-      if (onScreenAfterMint && onScreenAfterMint !== sid) {
-        settleInFlight();
-        clearPromptEntrance();
-        onSendNowRunningChange?.(null);
-        return;
-      }
+      let pageMoved = onScreenAfterMint !== null && onScreenAfterMint !== sid;
+      if (pageMoved) clearPromptEntrance();
       onSendNowRunningChange?.(sid);
       // The entrance first: the prompt travels into the row while the page waits to travel
       // with it, exactly as an ordinary send's dispatch gate orders these two movements.
-      await entranceDone;
-      // Same check at the gate's answer: the switch can land between the mint and the
-      // promotion, and the stale closure would rekey the draft onto the session the
-      // switch's reset left in sessionIdRef.
-      const onScreenAfterEntrance = sessionPropIdRef.current;
-      if (onScreenAfterEntrance && onScreenAfterEntrance !== sid) {
-        settleInFlight();
-        clearPromptEntrance();
-        onSendNowRunningChange?.(null);
-        return;
+      // A rejected entrance is the row's teardown by a conversation switch: the task runs in
+      // the conversation it was composed for, and the prompt is never restored into the page.
+      await entranceDone.catch(() => null);
+      if (!pageMoved) {
+        const onScreenAfterEntrance = sessionPropIdRef.current;
+        if (onScreenAfterEntrance !== null && onScreenAfterEntrance !== sid) {
+          pageMoved = true;
+          clearPromptEntrance();
+        }
       }
-      // The page travels with the prompt: the same promotion a normal send performs at the
-      // row's landing, so the welcome yields, the header names the conversation, and the
-      // events this run produces arrive at a page that is watching them.
-      promoteNewSession(1, promptText);
+      if (!pageMoved) {
+        // The page travels with the prompt: the same promotion a normal send performs at the
+        // row's landing, so the welcome yields, the header names the conversation, and the
+        // events this run produces arrive at a page that is watching them.
+        promoteNewSession(sid, 1, promptText);
+      }
       // The task is no longer a future moment: it names this conversation now, and the run
       // prompts it — the ordinary send's road, taken by the scheduler's own runner.
       await scheduledApi.update(task.id, { targetSessionId: sid });
-      // A run becomes a run — timing and "Waiting for model..." — only as the run starts.
-      beginRunTiming();
-      rpcPromptPendingRef.current = true;
-      setAgentPhase({ kind: "waiting_model" });
+      if (!pageMoved) {
+        // A run becomes a run — timing and "Waiting for model..." — only as the run starts.
+        beginRunTiming();
+        rpcPromptPendingRef.current = true;
+        setAgentPhase({ kind: "waiting_model" });
+      }
       const { run } = await scheduledApi.run(task.id);
       if (run.status !== "running" && !run.sessionId) {
+        if (pageMoved) {
+          // Off screen: leave the task scheduled (its card returns on the refresh) and say
+          // nothing in the conversation now shown.
+          console.error("Send now for the departed conversation failed:", run.error);
+          settleInFlight();
+          return;
+        }
         throw new Error(run.error ?? t("chat.sendLaterPendingSendNowNoSession"));
       }
       await refreshScheduledTasks();
@@ -4681,38 +4759,43 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     try {
       const sid = sessionIdRef.current ?? session?.id ?? await ensureNewSession();
       if (!sid) throw new Error("Unable to create a session for the shell command");
-      // The reader switched conversations while this command's session was being minted:
-      // connecting now would open the departed conversation's stream over the page on
-      // screen, and the read below would load its transcript into it. The command goes
-      // back to the draft of the conversation it belongs to.
+      // The reader switched conversations while this command's session was being minted.
+      // The command runs in the conversation it was composed for; the conversation now on
+      // screen keeps nothing: the minted session's stream never opens over it, its
+      // transcript is never loaded into it, and the departed page is never promoted.
       const onScreen = sessionPropIdRef.current;
-      if (onScreen && onScreen !== sid) {
-        maintainEventsConnected(onScreen);
-        restoreSubmission(
-          inputText,
-          undefined,
-          session?.id ? composerDraftKey : (newSessionCwd ? parkedNewSessionDraftKey(newSessionCwd) : composerDraftKey),
-        );
-        return;
+      const pageMoved = onScreen !== null && onScreen !== sid;
+      let connectedSid: string | null = null;
+      if (pageMoved) {
+        // The live "!" overlay belongs to the page that is gone; the switch's reset has
+        // taken it back. The output streams into the minted conversation's own file.
+        bashRunningRef.current = false;
+        setBashRunning(false);
+        setPendingBash(null);
+      } else {
+        // Connect SSE before dispatching: `bash_execution_update` chunks stream
+        // through the per-session event stream, without which a long `!command`
+        // shows nothing until it finishes.
+        await ensureEventsConnected(sid);
+        connectedSid = sid;
       }
-      // Connect SSE before dispatching: `bash_execution_update` chunks stream
-      // through the per-session event stream, without which a long `!command`
-      // shows nothing until it finishes.
-      await ensureEventsConnected(sid);
       await sendAgentCommand(sid, {
         type: "bash",
         command,
         excludeFromContext,
       });
-      // The command ran in a conversation the reader has left: its output belongs to its
-      // file, never to the transcript on screen, and the departed page is not promoted.
       const onScreenAfterRun = sessionPropIdRef.current;
-      if (onScreenAfterRun && onScreenAfterRun !== sid) {
-        maintainEventsConnected(onScreenAfterRun);
+      if (onScreenAfterRun !== null && onScreenAfterRun !== sid) {
+        // The command ran in a conversation the reader has left (switched during the
+        // run): its output belongs to its file, never to the transcript on screen.
+        if (connectedSid === sid) {
+          closeEvents();
+          maintainEventsConnected(onScreenAfterRun);
+        }
         return;
       }
       await loadSession(sid);
-      promoteNewSession(1, inputText);
+      promoteNewSession(sid, 1, inputText);
     } catch (e) {
       console.error("Failed to execute shell command:", e);
       addNotice({ type: "error", message: errorMessage(e) });
@@ -4722,7 +4805,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       setPendingBash(null);
       setBashRunning(false);
     }
-  }, [addNotice, chatWorkspace, composerDraftKey, ensureEventsConnected, ensureNewSession, loadSession, maintainEventsConnected, newSessionCwd, promoteNewSession, restoreSubmission, session, t]);
+  }, [addNotice, chatWorkspace, closeEvents, composerDraftKey, ensureEventsConnected, ensureNewSession, loadSession, maintainEventsConnected, promoteNewSession, restoreSubmission, session, t]);
   executeBashRef.current = executeBash;
 
   const handleAbort = useCallback(async () => {
@@ -5162,7 +5245,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           });
           setCompactResult(readCompactResult(result, "manual"));
           // includeState refreshes contextUsage — see handleCompact (PR #38).
-          if (await loadSession(sid, true, true)) promoteNewSession();
+          if (await loadSession(sid, true, true)) promoteNewSession(sid);
           return complete({ handled: true, message: "Compacted context" });
         }
 
@@ -5201,7 +5284,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           if (!sid) return complete({ handled: true, error: "No active session to name" });
           if (!args) return complete({ handled: true, error: "Usage: /name <name>" });
           await sendAgentCommand(sid, { type: "set_session_name", name: args });
-          if (await loadSession(sid)) promoteNewSession();
+          if (await loadSession(sid)) promoteNewSession(sid);
           return complete({ handled: true, message: `Session renamed to ${args}` });
         }
 

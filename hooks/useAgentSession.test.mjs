@@ -1257,7 +1257,7 @@ test("Send now on a folder-targeted task: the row is the click's answer, the run
   const rowIndex = sendNowSource.indexOf("setMessages((prev) => [...prev, userMsg]);");
   const phaseIndex = sendNowSource.indexOf('{ kind: "sending_prompt" }');
   const sessionIndex = sendNowSource.indexOf("const sid = await ensureNewSession();");
-  const promoteIndex = sendNowSource.indexOf("promoteNewSession(1, promptText);");
+  const promoteIndex = sendNowSource.indexOf("promoteNewSession(sid, 1, promptText);");
   const updateIndex = sendNowSource.indexOf("await scheduledApi.update(task.id, { targetSessionId: sid });");
   // The hook carries the beats twice over (a row targeting THIS conversation skips the
   // session-opening below); the last occurrences are the folder branch's own order.

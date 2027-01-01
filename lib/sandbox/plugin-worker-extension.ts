@@ -373,7 +373,13 @@ function applyWorkerActions(actions: unknown, pi: ExtensionAPI, ctx?: HostReques
           const requested = new Set<string>(Array.isArray(action.tools) ? action.tools.filter((name: unknown): name is string => typeof name === "string") : []);
           const added = [...requested].filter((name) => !base.has(name));
           const removed = new Set([...base].filter((name) => !requested.has(name)));
-          const next = pi.getActiveTools().filter((name) => !removed.has(name));
+          // The bridge's `session_start` handler can answer with this action while the
+          // inline extension is still loading, and the loader refuses every runtime read
+          // then ("Extension runtime not initialized", and the model-registry read behind
+          // it). Fall back to the base list the worker declared for its own change - the
+          // requested list is the answer - and let the value re-read after bind.
+          const current = loadSafe(() => pi.getActiveTools(), [...base]);
+          const next = current.filter((name) => !removed.has(name));
           for (const name of added) if (!next.includes(name)) next.push(name);
           pi.setActiveTools?.(next);
           break;

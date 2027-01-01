@@ -2046,14 +2046,18 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
       if (raf) cancelAnimationFrame(raf);
       handle?.cancel();
       // A target torn down with the page must never strand the awaiting dispatch: the gate
-      // answers with failure, the send's catch restores the prompt, and the durable pending
-      // record (fingerprint + submission id) stays for reload reconciliation.
+      // answers with failure. A conversation switch mid-entrance is an interruption of THIS
+      // row's movement, not of the send: the awaiting send answers the rejection, its
+      // on-screen check sees the page moved, and the prompt dispatches to the conversation
+      // it was composed for - the switch never restores it into the composer of the
+      // conversation now on screen. The durable pending record retires under every key the
+      // send held it at (the send's key, the minted id, the parked page key).
       failPromptEntrance(target.generation, new Error("The prompt entrance ended with its conversation"));
     };
   // The conversation identity is a dependency: switching conversations mid-entrance is
   // an interruption of THIS row's movement - the cleanup cancels it and fails the gate, so
-  // the send's catch takes the prompt back instead of dispatching it into the next
-  // conversation the page has moved to.
+  // the send answers the gate and routes its run to the conversation the prompt belongs to,
+  // never into the conversation the page has moved to.
   }, [promptEntranceTarget, completePromptEntrance, failPromptEntrance, chatInputRef, scrollContainerRef, session?.id, newSessionDraftKey, isNew]);
   // Reload recovery of a pending submission. The composer keeps a durable record of a
   // clicked Send (fingerprint, stable submission id, target, dispatch marker —

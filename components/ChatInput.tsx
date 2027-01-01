@@ -2235,14 +2235,34 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
         attachmentsTouchedRef.current.delete(previousDraftKey);
         attachmentsTouchedRef.current.add(draftKey);
       }
-      if (pendingInFlight && draftKey) rekeyStoredDraft(previousDraftKey, draftKey, previousDraft);
+      // The key move is the page's OWN promotion exactly when the old key is a
+      // new-session key (the session that send just opened); the in-flight record
+      // follows that move and nothing else. A move to another conversation's key is
+      // the reader switching: rekeying the record there is what painted a departed
+      // prompt's words over the new conversation's composer and let the reload-
+      // recovery effect finish the send in the conversation the reader never chose.
+      const promotesOwnPage = /^new:/.test(previousDraftKey);
+      if (pendingInFlight && draftKey && promotesOwnPage) rekeyStoredDraft(previousDraftKey, draftKey, previousDraft);
       else setDraft(previousDraftKey, previousDraft);
     }
 
     // A promotion during an in-flight send changes ownership, not the visible composition.
     if (pendingSubmissionInFlightRef.current && pendingSubmissionDraftRef.current?.pendingSubmissionFingerprint) {
-      draftKeyRef.current = draftKey;
-      return;
+      if (/^new:/.test(previousDraftKey || "")) {
+        draftKeyRef.current = draftKey;
+        return;
+      }
+      // The reader switched conversations while this composer's send was in flight.
+      // The record stays parked under its own key (written back above); this box ends
+      // the transaction, bumps the submission generation so the departed send's clear
+      // and copy pipeline cannot touch the new page, and repaints from the new key's
+      // draft below - the prompt the reader sent on the old page never appears in the
+      // conversation they switched to, and the run proceeds in its own conversation.
+      pendingSubmissionInFlightRef.current = false;
+      pendingSubmissionDraftRef.current = null;
+      pendingSubmissionAttachmentsReadyRef.current = true;
+      draftAttachmentRestoreGenerationRef.current += 1;
+      submissionGenerationRef.current += 1;
     }
 
     const draft = draftKey ? getDraft(draftKey) : null;

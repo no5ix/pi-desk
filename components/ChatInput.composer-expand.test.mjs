@@ -658,10 +658,10 @@ test("session promotion rekeys the pending outbox snapshot without repopulating 
   const transitionStart = chatInput.indexOf("const previousDraftKey = draftKeyRef.current;");
   const transitionEnd = chatInput.indexOf("  }, [draftKey, setHashQuery]);", transitionStart);
   const transition = chatInput.slice(transitionStart, transitionEnd);
-  assert.match(transition, /if \(pendingInFlight && draftKey\) rekeyStoredDraft\(previousDraftKey, draftKey, previousDraft\)/,
-    "the fallback key transition also moves the pending snapshot intact");
-  assert.match(transition, /if \(pendingSubmissionInFlightRef.current && pendingSubmissionDraftRef.current\?\.pendingSubmissionFingerprint\) \{\s*draftKeyRef.current = draftKey;\s*return;/,
-    "a fallback promotion keeps the visible composer empty");
+  assert.match(transition, /if \(pendingInFlight && draftKey && promotesOwnPage\) rekeyStoredDraft\(previousDraftKey, draftKey, previousDraft\)/,
+    "the fallback key transition moves the pending snapshot intact ONLY on the page's own promotion - a conversation switch writes it back under its own key (ChatInput.session-switch-draft.test.mjs)");
+  assert.match(transition, /if \(pendingSubmissionInFlightRef.current && pendingSubmissionDraftRef.current\?\.pendingSubmissionFingerprint\) \{\s*if \(\/\^new:\/\.test\(previousDraftKey \|\| ""\)\) \{\s*draftKeyRef.current = draftKey;\s*return;/,
+    "a fallback promotion keeps the visible composer empty; a switch falls through to the repaint");
 });
 
 test("the row lands at the fold's end, the prompt dispatch waits for the entrance, and waiting-for-model begins at dispatch", () => {

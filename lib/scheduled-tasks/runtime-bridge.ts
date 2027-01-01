@@ -76,7 +76,13 @@ function holder(): { [BRIDGE_KEY]?: BridgeState } {
 function state(): BridgeState {
   const host = holder();
   host[BRIDGE_KEY] ??= {
-    release: () => undefined,
+    // The not-started marker `startScheduledTaskBridge` compares against. Any fresh stub
+    // function would pass that `!== noopRelease` guard on the process's first call, so the
+    // bridge - the frame forwarder, the owner probe, the fallback rule - has never started at
+    // boot: the runtime fires a Send Later run, publishes its `run_started`/`run_finished`
+    // frames on its stream, nothing forwards them into this process, and the sidebar's
+    // synthetic Send Later row sits beside the conversation's running row forever.
+    release: noopRelease,
     runtimeStatus: null,
     runtimeSupportsScheduler: null,
     runtimeAnswered: false,
@@ -188,7 +194,17 @@ export function startScheduledTaskBridge(): () => void {
 
   // Connect/disconnect is the trigger for the fallback rule; a runtime that comes back owns the
   // schedule again, and this process must stop ticking the moment that is true.
-  releases.push(subscribeRuntimeStatus(() => {
+  // Gate the probe on an actual transition. `setState` fires every status listener on any
+  // field change (`pid`, `connectedAt`, `lastError`), and `probeRuntime`'s own request drives
+  // the connect machinery - probe, transition, probe - so an ungated listener is a self-
+  // amplifying loop: measured ~134 scheduler probes per second, the app-events queue at its
+  // 512 KB cap dropping frames, and the sidebar going stale exactly when a task fires.
+  releases.push(subscribeRuntimeStatus((status) => {
+    const bs = state();
+    const last = bs.runtimeStatus;
+    const nowConnected = status.state === "connected";
+    const wasConnected = last?.kind === "runtime";
+    if (nowConnected === wasConnected && status.pid === (last?.pid ?? null)) return;
     void probeRuntime();
   }));
 
