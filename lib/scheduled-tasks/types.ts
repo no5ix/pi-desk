@@ -157,7 +157,7 @@ export function isValidationError(error: unknown): error is ScheduledTaskValidat
 }
 
 export type ScheduledTaskEvent =
-  | { type: "task_changed"; taskId: string; /** Present on create/update events so tabs can register routing before refetch. */ targetSessionId?: string | null }
+  | { type: "task_changed"; taskId: string; /** Present on create/update events so tabs can register routing before refetch. */ targetSessionId?: string | null; isSendLater?: boolean }
   | { type: "run_preparing"; taskId: string; runId: string; sessionId: string; trigger: RunTrigger }
   | { type: "run_started"; taskId: string; taskName: string; runId: string; sessionId?: string; trigger: RunTrigger; announced?: true }
   | {
