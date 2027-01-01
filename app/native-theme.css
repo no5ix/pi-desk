@@ -19536,15 +19536,16 @@ html.dark .artifacts-thumb[data-tone="data"] { --tone: #4fc1d6; }
 
 .task-seg.is-small > button { padding: 3px 10px; font-size: var(--fs-small); }
 
-/* The Tasks / Calendar switch rides the header's **leftmost corner** as a direct child of
-   the bar, in the bar's own flow (components/tasks/TasksModeSwitch.tsx, rendered by
-   AppShell in the lane the Scheduled page's "All tasks" uses: `order: -3`, left of the
-   sidebar reopen at `-2`). The page keeps its centred glyph-and-word title — the title row
-   is a label the bar draws over the whole band, `pointer-events: none` — so the switch at
-   the corner and the centred title never push each other; the switch takes the pointer back
-   from the bar (the desktop window's drag region) and keeps its own size. */
+/* The Tasks / Calendar switch rides the header's corner lane at `order: -2`, **right of the
+   sidebar reopen** (`-3`) — the reopen button owns the bar's **leftmost corner** on the Tasks
+   tab, on every device. The switch is a direct child of the bar, in the bar's own flow
+   (components/tasks/TasksModeSwitch.tsx, rendered by AppShell). The page keeps its centred
+   glyph-and-word title — the title row is a label the bar draws over the whole band,
+   `pointer-events: none` — so the switch at the corner lane and the centred title never push
+   each other; the switch takes the pointer back from the bar (the desktop window's drag region)
+   and keeps its own size. */
 .app-topbar .app-topbar-tasks-mode {
-  order: -3;
+  order: -2;
   flex: 0 0 auto;
   align-self: center;
   pointer-events: auto;
@@ -19561,11 +19562,12 @@ html.dark .artifacts-thumb[data-tone="data"] { --tone: #4fc1d6; }
 
 /* The Scheduled page's "All tasks" back rides the header's **leftmost corner**
    (components/AppShell.tsx): the detail's way back belongs to the bar, not to the page, so it
-   sits in the bar's flex flow before the sidebar reopen (`order: -3` against its `-2`) and
-   stays put while the centred title floats above the bar. The plate is the page's
-   `.scheduled-back` ink; the header only shrinks it to the band and takes the pointer back —
-   the centred title line spans the bar with `pointer-events: none`, and the bar itself is the
-   desktop window's drag region. */
+   sits in the bar's flex flow at `order: -3` — the sidebar reopen's lane. It renders before the
+   reopen in the bar, and an `order` tie breaks on document order, so the back keeps the corner
+   and the reopen follows it. It stays put while the centred title floats above the bar. The
+   plate is the page's `.scheduled-back` ink; the header only shrinks it to the band and takes
+   the pointer back — the centred title line spans the bar with `pointer-events: none`, and the
+   bar itself is the desktop window's drag region. */
 .app-topbar .app-topbar-scheduled-back {
   order: -3;
   flex: 0 0 auto;

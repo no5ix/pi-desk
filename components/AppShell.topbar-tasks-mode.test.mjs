@@ -7,12 +7,12 @@ const theme = await readFile(new URL("../app/native-theme.css", import.meta.url)
 const modeSwitch = await readFile(new URL("./tasks/TasksModeSwitch.tsx", import.meta.url), "utf8");
 
 // The Tasks page header: the page's glyph and the word stay **centred** over the bar exactly
-// as every other page draws (the Tasks look is the Scheduled look), and the Tasks / Calendar
-// switch rides the header's **leftmost corner** as a direct child of the bar — the lane the
-// Scheduled page's "All tasks" back uses. The centred title row is a label layer over the
-// whole bar, so the two never push each other. The switch is drawn, not written: list rows
-// for the list mode and the month sheet for the calendar — its own marks, not the page's
-// pulse — each word kept as the accessible name.
+// as every other page draws (the Tasks look is the Scheduled look). The sidebar reopen owns
+// the header's **leftmost corner** (`order: -3`), and the Tasks / Calendar switch rides the
+// corner lane beside it at `order: -2` — a direct child of the bar. The centred title row is
+// a label layer over the whole bar, so the controls and the title never push each other. The
+// switch is drawn, not written: list rows for the list mode and the month sheet for the
+// calendar — its own marks, not the page's pulse — each word kept as the accessible name.
 test("the Tasks page keeps the plain centred glyph+word title", () => {
   assert.ok(shell.includes('<PageKindGlyph view={topBarPageIcon} size={14} className="app-topbar-page-icon" />'));
   assert.ok(shell.includes(">{topBarTitle}</span>"));
@@ -20,16 +20,19 @@ test("the Tasks page keeps the plain centred glyph+word title", () => {
   assert.doesNotMatch(shell, /tasksOpen \?\s*\(\s*<TasksModeSwitch/);
 });
 
-test("the switch is a direct child of the bar at the leftmost corner", () => {
+test("the switch is a direct child of the bar, in the corner lane beside the sidebar reopen", () => {
   assert.match(shell, /\{tasksOpen && \(\s*<TasksModeSwitch mode=\{tasksMode\} onModeChange=\{handleTasksModeChange\} \/>\s*\)\}/);
   assert.match(modeSwitch, /className="task-seg is-small app-topbar-tasks-mode"/);
+  // The sidebar reopen is the bar's leftmost control: the corner lane (`order: -3`) is its own,
+  // and it renders in the bar's flow — on the Tasks tab the mode switch sits beside it at -2.
+  assert.match(shell, /style=\{\{ order: -3, flexShrink: 0 \}\}/);
 });
 
-test("the switch's CSS lane mirrors the Scheduled back: bar flow, own size, pointer back", () => {
+test("the switch's CSS lane sits right of the sidebar reopen: bar flow, own size, pointer back", () => {
   const rule = theme.indexOf(".app-topbar .app-topbar-tasks-mode {");
   assert.ok(rule > 0, "the tasks-mode bar-lane rule is missing");
   const block = theme.slice(rule, theme.indexOf("}", rule));
-  assert.match(block, /order:\s*-3;/);
+  assert.match(block, /order:\s*-2;/);
   assert.match(block, /flex:\s*0 0 auto;/);
   assert.match(block, /align-self:\s*center;/);
   assert.match(block, /pointer-events:\s*auto;/);

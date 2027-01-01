@@ -5560,11 +5560,12 @@ function extensionLanguage(filePath: string, current: string | null | undefined)
           style={{ display: "flex", alignItems: "center", flexShrink: 0, minHeight: "calc(36px + env(safe-area-inset-top))", paddingTop: "env(safe-area-inset-top)", background: "var(--bg-panel)" }}
         >
           {/* The Scheduled page's "All tasks" — its back control in the header's **leftmost
-              corner**, left of the sidebar reopen (`order: -3` against its `-2`). The detail is
-              reached from the list's cards, the Tasks calendar and the sidebar's rows, and the
-              header is the one place every way back meets; the centred page-title row is a label
-              the bar draws over (`pointer-events: none`), so this sits in the bar's own flow and
-              takes the pointer back (.app-topbar-scheduled-back in app/native-theme.css). */}
+              corner**. It ties with the sidebar reopen at `order: -3` and keeps the corner by
+              rendering first in the bar's flow (an `order` tie breaks on document order). The
+              detail is reached from the list's cards, the Tasks calendar and the sidebar's rows,
+              and the header is the one place every way back meets; the centred page-title row is a
+              label the bar draws over (`pointer-events: none`), so this sits in the bar's own flow
+              and takes the pointer back (.app-topbar-scheduled-back in app/native-theme.css). */}
           {scheduledOpen && scheduledMode.kind === "detail" && (
             <button
               type="button"
@@ -5574,16 +5575,21 @@ function extensionLanguage(filePath: string, current: string | null | undefined)
               ← {translate("scheduled.back")}
             </button>
           )}
-          {/* The Tasks page's mode switch in the header's **leftmost corner** (same lane as the
-              Scheduled page's "All tasks"): the bar names the page centred — the page glyph and
-              the word, exactly as every other page — and the switch owns the corner. It is a
-              direct child of the bar, in the bar's own flow, while the centred page-title row
+          {/* The Tasks page's mode switch rides the bar's corner lane at `order: -2`, **right of
+              the sidebar reopen** (`-3`): the reopen owns the header's **leftmost corner** on the
+              Tasks tab, on every device, and the switch sits beside it. The bar names the page
+              centred — the page glyph and the word, exactly as every other page — and the switch is
+              a direct child of the bar, in the bar's own flow, while the centred page-title row
               floats over it (`pointer-events: none`), so neither pushes the other (.app-topbar
               .app-topbar-tasks-mode in app/native-theme.css). */}
           {tasksOpen && (
             <TasksModeSwitch mode={tasksMode} onModeChange={handleTasksModeChange} />
           )}
-          {/* Sidebar reopen — while the sidebar (and its own toggle) is hidden.
+          {/* Sidebar reopen — while the sidebar (and its own toggle) is hidden. It owns the
+              header's **leftmost corner** on every page (`order: -3`): on the Tasks tab the mode
+              switch sits beside it at `-2`, and on the Scheduled detail the "All tasks" back ties
+              at `-3` and keeps the corner by rendering first in the bar's flow (an `order` tie
+              breaks on document order).
               A wide-panel split keeps this reachable; the full-width panel covers
               the window, so there the sidebar stays closed until it is restored. */}
           {!sidebarOpen && !rightPanelFullWidth && (
@@ -5594,7 +5600,7 @@ function extensionLanguage(filePath: string, current: string | null | undefined)
               aria-label={translate("sidebar.show")}
               // Size, hover colour and background come from .native-icon-button, which
               // declares them with !important — inline overrides here would be dead.
-              style={{ order: -2, flexShrink: 0 }}
+              style={{ order: -3, flexShrink: 0 }}
             >
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                 <rect x="3" y="3" width="18" height="18" rx="2" /><line x1="9" y1="3" x2="9" y2="21" />
