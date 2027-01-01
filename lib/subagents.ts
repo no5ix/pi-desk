@@ -48,7 +48,6 @@ export interface SubagentProfile {
   thinking?: ThinkingLevel;
   maxTurns?: number;
   inheritContext: boolean;
-  runInBackground: boolean;
   promptMode: "replace" | "append";
   color?: string;
   isolation?: "worktree" | "off";
@@ -232,7 +231,6 @@ const BUILTIN_PROFILES: SubagentProfile[] = [
     mcp: "on",
     promptMode: "append",
     inheritContext: false,
-    runInBackground: false,
     enabled: true,
     scope: "builtin",
   },
@@ -275,13 +273,11 @@ const BUILTIN_PROFILES: SubagentProfile[] = [
     systemPrompt: "Work autonomously on the delegated task. Keep the final answer concise and include important files, decisions, and remaining risks.",
     tools: DEFAULT_TOOLS,
     loadSkills: false,
-    // Same configuration as `general-purpose` — the one difference is `run_in_background`.
     loadExtensions: true,
     codemode: "inherit",
     mcp: "on",
     promptMode: "append",
     inheritContext: false,
-    runInBackground: true,
     enabled: true,
     scope: "builtin",
   },
@@ -456,7 +452,6 @@ function parseProfileFile(filePath: string, scope: SubagentScope): SubagentProfi
       ...(isThinkingLevel(thinkingValue) ? { thinking: thinkingValue } : {}),
       ...(maxTurnsValue && maxTurnsValue > 0 ? { maxTurns: maxTurnsValue } : {}),
       inheritContext: booleanValue(data?.inherit_context, false),
-      runInBackground: booleanValue(data?.run_in_background, false),
       promptMode: data?.prompt_mode === "replace" ? "replace" : "append",
       ...(stringValue(data?.color) ? { color: stringValue(data?.color) } : {}),
       ...(data?.isolation === "worktree" || data?.isolation === "off" ? { isolation: data.isolation } : {}),
@@ -603,7 +598,6 @@ export function saveSubagentProfile(
     ...(mcp === "on" || stored.mcp !== undefined ? { mcp } : {}),
     enabled: profile.enabled,
     inherit_context: profile.inheritContext,
-    run_in_background: profile.runInBackground,
     prompt_mode: promptMode,
   };
   const skills = profile.skills === undefined ? profileNameList(stored.skills) : subagentNameList(profile.skills);
@@ -1171,7 +1165,7 @@ export function readSubagentRun(entries: readonly SessionEntry[], sessionId: str
     profile: typeof data.profile === "string" ? data.profile : "general-purpose",
     description: typeof data.description === "string" ? data.description : "Subagent",
     task: typeof data.task === "string" ? data.task : "",
-    runInBackground: data.runInBackground === true,
+    runInBackground: true,
     status: persistedStatus,
     createdAt: typeof data.createdAt === "string" ? data.createdAt : "",
     ...(result && typeof result.completedAt === "string" ? { completedAt: result.completedAt } : {}),
