@@ -6,7 +6,7 @@ import type { SchedulerOwnerInfo, SchedulerOwnerKind } from "@/lib/scheduled-tas
 import { subscribeAppEvent } from "@/lib/app-events/bus";
 import { nextRunningPollDelayMs, reconcileRunningTaskIds, runningPollNeeded, runningTaskIdsFromList } from "@/lib/scheduled-tasks/running-state";
 import type { ScheduledTaskEvent, ScheduledTaskView } from "@/lib/scheduled-tasks/types";
-import { classifyScheduledRunSession } from "@/lib/scheduled-tasks/session-classification";
+import { ScheduledTaskTargetRegistry } from "@/lib/scheduled-tasks/session-classification";
 import { errorMessage } from "@/lib/errors";
 
 export interface ScheduledTasksState {
@@ -78,6 +78,8 @@ let loadId = 0;
 const eventHandlers = new Set<(event: ScheduledTaskEvent) => void>();
 /** Sessions known to be produced by a scheduled run, from events and from each task's latest run. */
 const scheduledSessionIds = new Set<string>();
+/** Authoritative task routing metadata, independent of the asynchronously refreshed task list. */
+const taskTargets = new ScheduledTaskTargetRegistry();
 
 /**
  * Task id → the sessions its runs reached, kept across refetches so an arrival never un-becomes
@@ -157,6 +159,16 @@ function isRunFrame(event: ScheduledTaskEvent): event is ScheduledRunFrame {
 // Session classification lives in lib/scheduled-tasks/session-classification.ts so
 // event-before-list ordering can be tested independently of the React external store.
 
+/** Apply newly learned task routing metadata to run frames observed before the metadata arrived. */
+function reconcileObservedTaskSessions(taskId: string): void {
+  const classification = taskTargets.classify(taskId);
+  if (classification === "unknown") return;
+  for (const sessionId of runDeliveries.get(taskId) ?? []) {
+    if (classification === "targeted") scheduledSessionIds.delete(sessionId);
+    else scheduledSessionIds.add(sessionId);
+  }
+}
+
 function setState(next: Partial<ScheduledTasksState>): void {
   state = { ...state, ...next };
   for (const listener of listeners) listener();
@@ -191,6 +203,8 @@ export function upsertScheduledTask(task: ScheduledTaskView): void {
   const tasks = state.tasks.some((current) => current.id === task.id)
     ? state.tasks.map((current) => current.id === task.id ? task : current)
     : [...state.tasks, task];
+  taskTargets.register(task.id, task.targetSessionId);
+  reconcileObservedTaskSessions(task.id);
   setState({ tasks });
 }
 
@@ -286,7 +300,7 @@ function handleEvent(event: ScheduledTaskEvent): void {
     // Do not treat a missing task as an ordinary Scheduled task. On a cold tab, or when
     // another tab created the Send Later task, run_started can arrive before the first list
     // response. Unknown is deliberately deferred until refreshScheduledTasks can classify it.
-    const classification = classifyScheduledRunSession(event.taskId, state.tasks);
+    const classification = taskTargets.classify(event.taskId);
     if (classification === "scheduled") scheduledSessionIds.add(event.sessionId);
     else if (classification === "targeted") scheduledSessionIds.delete(event.sessionId);
   }
