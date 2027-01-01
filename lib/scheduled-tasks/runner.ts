@@ -197,6 +197,7 @@ export async function executeRun(
   onSessionReady?: (sessionId: string) => void,
   /** Called once for each extension dialog that blocks the run until someone answers it. */
   onAttention?: () => void,
+  onPromptPreparing?: (sessionId: string) => void,
 ): Promise<RunOutcome> {
   const toolNames = getToolNamesForPreset(task.toolPreset) ?? [];
   // A Send Later run belongs to a conversation the reader already has; a Scheduled page
@@ -369,6 +370,14 @@ export async function executeRun(
       && typeof session.isRunning === "function"
       && session.isRunning() === true;
     queuedBehindRun = targetBusy;
+    // A live conversation page can now prepare the same optimistic row and entrance animation
+    // used by Send Now. This is presentation only: the scheduler remains the sole sender.
+    // Give the browser a short head start; with no page connected the unattended run still
+    // proceeds normally after this bounded grace period.
+    if (targetSessionId && !targetBusy) {
+      onPromptPreparing?.(sessionId);
+      await new Promise<void>((resolve) => setTimeout(resolve, 450));
+    }
     // send() resolves once the prompt is accepted; the run itself ends with prompt_done.
     const admitted = await Promise.race([
       session.send({
