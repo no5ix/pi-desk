@@ -216,6 +216,10 @@ export async function refreshScheduledTasks(): Promise<void> {
   try {
     const data = await scheduledApi.list();
     if (id !== loadId) return;
+    // A complete list response is the durable source of task routing metadata. Rebuild the
+    // registry on every successful refresh so reconnects recover associations without relying
+    // on the React task-list snapshot for event classification.
+    taskTargets.replace(data.tasks);
     for (const task of data.tasks) {
       // Only the sessions a run made are scheduled-run outputs. A Send Later run names the
       // reader's conversation as its session, and the list is the authority that says so: an
@@ -237,7 +241,7 @@ export async function refreshScheduledTasks(): Promise<void> {
         ...(runSessionId ? [runSessionId] : []),
       ]);
       for (const sessionId of observedSessionIds) {
-        if (task.targetSessionId) scheduledSessionIds.delete(sessionId);
+        if (taskTargets.classify(task.id) === "targeted") scheduledSessionIds.delete(sessionId);
         else scheduledSessionIds.add(sessionId);
       }
     }
@@ -296,6 +300,13 @@ function scheduleRefetch(): void {
 }
 
 function handleEvent(event: ScheduledTaskEvent): void {
+  if (event.type === "task_changed" && Object.prototype.hasOwnProperty.call(event, "targetSessionId")) {
+    // The create/update event carries the target so connected tabs register it immediately,
+    // before the debounced task-list round trip. Invalidate reads that began before this event.
+    taskTargets.register(event.taskId, event.targetSessionId);
+    loadId += 1;
+    reconcileObservedTaskSessions(event.taskId);
+  }
   if ((event.type === "run_started" || event.type === "run_finished") && event.sessionId) {
     // Do not treat a missing task as an ordinary Scheduled task. On a cold tab, or when
     // another tab created the Send Later task, run_started can arrive before the first list
