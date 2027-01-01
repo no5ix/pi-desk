@@ -17111,6 +17111,14 @@ html.native-desktop :is(
 .composer-device-copies-prepare {
   min-width: 0;
 }
+/* On phones the composer column already carries its 16px horizontal gutter. The shared
+   18px band inset would add a second inset and leave the synced-copy borders short of the
+   composer's side edges; let this tray fill the same content column as the composer. */
+@media (max-width: 640px) {
+  .composer-device-copies-prepare {
+    margin-inline: 0;
+  }
+}
 /* The seam of the copies box and the queued tray, as with the card below, belongs to the
    open state — on BOTH sides of the seam. Both prepare rows stay mounted at 0fr while closed
    (components/ComposerPrepareRow.tsx), so the unguarded join pulled a CLOSED tray 12px up and
@@ -17147,8 +17155,10 @@ html.native-desktop :is(
 .composer-copy-use {
   display: flex;
   align-items: center;
+  /* Stretch to the row's actual cross-size. Do not inherit the row's min-height:
+     min-height applies to the content box by default and adds the button's vertical
+     padding on top, making this one-action row taller than the queued row. */
   align-self: stretch;
-  min-height: inherit;
   box-sizing: border-box;
   gap: 6px;
 }

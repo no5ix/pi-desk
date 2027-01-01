@@ -37,8 +37,12 @@ test("synced copies, queued messages, and steer messages share one desktop layou
 
   assert.match(css, /\.composer-outbox\s*\{[^}]*box-sizing:\s*border-box;[^}]*width:\s*100%;/s,
     "queued and synced trays fill the same prepare-row width including their borders");
-  assert.match(css, /\.composer-copy-use\s*\{[^}]*align-self:\s*stretch;[^}]*min-height:\s*inherit;/s,
-    "the synced-device action fills the same row height as the queued-message actions");
+  assert.match(css, /\.composer-copy-use\s*\{[^}]*align-self:\s*stretch;[^}]*box-sizing:\s*border-box;/s,
+    "the synced-device action stretches within the row without adding padding outside its height");
+  assert.doesNotMatch(css, /\.composer-copy-use\s*\{[^}]*min-height:\s*inherit;/s,
+    "the synced-device action does not inherit a content-box minimum height that makes it taller than the queued row");
+  assert.match(css, /@media\s*\(max-width:\s*640px\)\s*\{\s*\.composer-device-copies-prepare\s*\{\s*margin-inline:\s*0;/,
+    "on phones the synced-device tray fills the composer's already-inset content column");
 
   assert.match(css, /@media\s*\(pointer:\s*coarse\)[\s\S]*?\.composer-outbox-actions button\s*\{\s*min-width:\s*44px;\s*min-height:\s*44px;/,
     "mobile touch targets remain at least 44px");
