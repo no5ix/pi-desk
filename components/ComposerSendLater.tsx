@@ -415,11 +415,12 @@ export function SendLaterPendingCard({
    */
   onEdit?: (task: ScheduledTaskView) => boolean;
   /**
-   * Owns "↑" for a task the page must open a conversation for first - a Send Later scheduled by
-   * folder on a New Session page. The page runs the ordinary send's machinery (open the
-   * conversation, retarget the task at it, run it), so the prompt arrives as an ordinary message
-   * in a conversation the reader can see, not in an unseen run record. A throw is shown as the
-   * row's own error; the prompt stays scheduled.
+   * Owns "↑" for a task this page can send into: a Send Later scheduled by folder on a New
+   * Session page (the page opens a conversation, retargets the task at it, runs it) and a row
+   * naming this very conversation (the page retires the card at the click and sends the prompt
+   * as its own user row, the ordinary send's beats). The prompt then arrives as an ordinary
+   * message in a conversation the reader can see, not in an unseen run record. A throw is shown
+   * as the row's own error; the prompt stays scheduled.
    */
   onSendNow?: (task: ScheduledTaskView) => Promise<void>;
 }) {

@@ -5,6 +5,9 @@ import test from "node:test";
 const source = await readFile(new URL("./ChatWindow.tsx", import.meta.url), "utf8");
 const css = await readFile(new URL("../app/native-theme.css", import.meta.url), "utf8");
 const pendingSource = await readFile(new URL("./ComposerSendLater.tsx", import.meta.url), "utf8");
+const hookSource = await readFile(new URL("../hooks/useAgentSession.ts", import.meta.url), "utf8");
+const shellSource = await readFile(new URL("./AppShell.tsx", import.meta.url), "utf8");
+const sidebarSource = await readFile(new URL("./SessionSidebar.tsx", import.meta.url), "utf8");
 
 /**
  * A Send Later prompt a running conversation is waiting for stays sticky above the composer.
@@ -96,20 +99,55 @@ test("the New Session page keeps its scheduled prompt's card without a remount",
     "the dock record must re-read when the task store changes, not only on a page remount");
 });
 
-test("a folder-targeted row's Send now hands the press to the page's own send flow", () => {
+test("a Send now press hands the click to the page's own send flow", () => {
   // The ↑ on a row the New Session page scheduled by folder: the task has no conversation, so
   // running it (the old flow) prompted a conversation the reader could not see - the page stayed
   // empty and the sidebar hid the new row under the Scheduled relation. The page now takes the
   // ordinary send's road in its hook: the card retires at the click, the prompt lands as the
   // conversation's row, the conversation opens, the task is retargeted at it, and the run starts.
-  assert.match(source, /onSendNow=\{task\.targetSessionId \? undefined : handleSendNowTask\}/,
-    "only a row with no conversation takes the page's flow; a targeted row keeps the card's own run");
+  // The same road now also carries a row naming THIS conversation: the report was the card
+  // vanishing in one frame and the prompt landing in the transcript with no entrance, the
+  // scheduler's plain run arriving minutes late to a page that never marked the send.
+  assert.match(source, /onSendNow=\{task\.targetSessionId && task\.targetSessionId !== session\?\.id \? undefined : handleSendNowTask\}/,
+    "a row with no conversation AND a row naming this conversation take the page's flow; only a row naming another conversation keeps the card's own run");
   assert.match(source, /promptEntranceTarget, completePromptEntrance, failPromptEntrance, sendLaterOptimistic,\s*handleSendNowTask, sendNowInFlight,/,
     "the press and the dock both answer to the hook's send-now machinery");
   assert.match(source, /messages,\s*isNew \? newSessionCwd : null,\s*sendNowInFlight,/,
     "the dock filter gets the in-flight set: a task this page sent now never reappears as a card mid-run");
   assert.match(pendingSource, /if \(onSendNow\) \{[\s\S]*?await onSendNow\(task\);\s*return;/,
     "the card hands the press to the page and shows the row's own error when the page's flow throws");
+});
+
+test("send now plays the ordinary send's animations and marks the sidebar at the click", () => {
+  // The click's three beats, pinned in the hook: the in-flight filter retires the card at the
+  // click (the dock folds closed on the same curve the card's × closes on - ComposerPrepareRow,
+  // never a one-frame vanish); the prompt enters the transcript as the ordinary send's user row
+  // with the entrance gate armed on its committed node (lib/prompt-entrance.ts, the same
+  // 420ms movement a prompt sent from the New Session page plays); and the sidebar's running
+  // mark is asked for at the click, because the scheduler's own agent_start lands seconds
+  // later and the row's refreshing icon is expected beside "Waiting for model...".
+  assert.match(hookSource, /const handleSendNowTask = useCallback[\s\S]*?sendNowInFlightRef\.current = new Set\(\[\.\.\.sendNowInFlightRef\.current, task\.id\]\);/,
+    "the card retires at the click: the in-flight filter is set before anything is sent");
+  assert.match(hookSource, /const handleSendNowTask = useCallback[\s\S]*?const entranceDone = armPromptEntrance\(submissionId\);/,
+    "the send-now row carries the ordinary send's prompt entrance");
+  assert.match(hookSource, /const handleSendNowTask = useCallback[\s\S]*?await entranceDone;[\s\S]*?beginRunTiming\(\);[\s\S]*?setAgentPhase\(\{ kind: "waiting_model" \}\);/,
+    "the run's timing and 'Waiting for model...' begin at the dispatch boundary, after the entrance lands");
+  assert.match(hookSource, /onSendNowRunningChange\?\.\(task\.targetSessionId \?\? null\)/,
+    "the sidebar's optimistic running mark is asked for at the click on a row targeting this conversation");
+
+  // The mark's route through the shell: AppShell owns it, the sidebar overlays it onto the
+  // running set its rows read, and the server's running feed clears the overlay the frame it
+  // covers the id - the feed alone keeps the mark after that.
+  assert.match(shellSource, /onSendNowRunningChange=\{setSendNowRunningId\}/,
+    "the shell receives the send-now running mark from the chat page");
+  assert.match(shellSource, /optimisticRunningSessionId=\{sendNowRunningId\}/,
+    "the sidebar is handed the send-now running mark");
+  assert.match(shellSource, /if \(sendNowRunningId && runningSessionIds\.has\(sendNowRunningId\)\) setSendNowRunningId\(null\)/,
+    "the server's running feed takes the mark over: the overlay retires when the set covers it");
+  assert.match(sidebarSource, /const displayRunningSessionIds = useMemo\(/,
+    "the rows read the server set plus the send-now overlay");
+  assert.match(sidebarSource, /runningConversationIds\(displayRunningSessionIds, backgroundTasksRunningBySession\)/,
+    "the running mark and the live tier follow the overlay");
 });
 
 function cssRule(haystack, selector) {

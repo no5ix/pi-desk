@@ -589,6 +589,14 @@ export function AppShell() {
     [selectedSession?.id, sessionsWithSelection],
   );
   const [runningSessionIds, setRunningSessionIds] = useState<Set<string>>(() => new Set());
+  // **Send now**'s optimistic running mark: the conversation the chat page put at work at the
+  // click. The scheduler's run reaches the running feed (`/api/agent/running/events`) seconds
+  // later, and that feed alone keeps the mark after this frame; the send's failure path clears
+  // it with null. One conversation at a time — the page sends one prompt per click.
+  const [sendNowRunningId, setSendNowRunningId] = useState<string | null>(null);
+  useEffect(() => {
+    if (sendNowRunningId && runningSessionIds.has(sendNowRunningId)) setSendNowRunningId(null);
+  }, [runningSessionIds, sendNowRunningId]);
   const handleRunningSessionIdsChange = useCallback((ids: Set<string>) => {
     setRunningSessionIds((previous) => {
       if (previous.size === ids.size && [...ids].every((id) => previous.has(id))) return previous;
@@ -5276,6 +5284,7 @@ function extensionLanguage(filePath: string, current: string | null | undefined)
           headerControls={sidebarHeaderControls}
           onOpenTerminal={handleOpenTerminal}
           onRunningSessionIdsChange={handleRunningSessionIdsChange}
+          optimisticRunningSessionId={sendNowRunningId}
           onInsertMention={handleInsertSessionMention}
           onSessionsChange={handleSessionsChange}
           onOpenTasks={handleOpenTasks}
@@ -5694,7 +5703,8 @@ function extensionLanguage(filePath: string, current: string | null | undefined)
                     that keeps ticking after its task ended is not a clock, it is a
                     reading of the wall. It ticks in its own component, so a second
                     passing re-renders this label and not the shell. */}
-                {showChat && !pageOpen && selectedSession !== null && runningSessionIds.has(selectedSession.id)
+                {showChat && !pageOpen && selectedSession !== null
+                  && (runningSessionIds.has(selectedSession.id) || sendNowRunningId === selectedSession.id)
                   && <TopbarElapsed since={lastPromptAt} />}
                 {/* The context ring, last in the row. It left the composer's control
                     strip: how full the window is belongs with the conversation's other
@@ -6367,13 +6377,15 @@ function extensionLanguage(filePath: string, current: string | null | undefined)
               onSearchTargetHandled={handleSearchTargetHandled}
               initialScrollPosition={selectedSession ? sessionScrollPositionsRef.current.get(selectedSession.id) ?? null : null}
               onScrollPositionChange={handleSessionScrollPositionChange}
-              sessionRunning={Boolean(selectedSession && runningSessionIds.has(selectedSession.id))}
+              sessionRunning={Boolean(selectedSession
+                && (runningSessionIds.has(selectedSession.id) || sendNowRunningId === selectedSession.id))}
               runningSubagentIds={runningSubagentIds}
               evaluatorRunning={evaluatorRunning}
               backgroundTasksRunning={bgTasksRunning.runningIn(selectedSessionId)}
               newSessionCwd={effectiveNewSessionCwd}
               newSessionDraftKey={newSessionDraftKey}
               onAgentEnd={handleAgentEnd}
+              onSendNowRunningChange={setSendNowRunningId}
               onOpenGitCommits={handleOpenGitCommits}
               onAttentionNeeded={handleAttentionNeeded}
               onSessionCreated={handleSessionCreated}

@@ -136,6 +136,13 @@ interface Props {
   onChatWorkspaceCwdChange?: (cwd: string | null) => void;
   onOpenTerminal?: (cwd: string) => void;
   onRunningSessionIdsChange?: (ids: Set<string>) => void;
+  /**
+   * A conversation the chat page just put at work (**Send now**): the server's running feed
+   * publishes its `agent_start` seconds later, and this id wears the running mark in the
+   * meantime so the row's refreshing icon rises with "Waiting for model...". The server's
+   * own set takes over the moment it covers the id.
+   */
+  optimisticRunningSessionId?: string | null;
   /** "Insert into chat": a session row's `#<title>` mention goes into the composer (the app owns it). */
   onInsertMention?: (session: SessionInfo) => void;
   onSessionsChange?: (sessions: SessionInfo[]) => void;
@@ -354,7 +361,7 @@ function readIdSetPref(key: Parameters<typeof getPrefJson>[0]): Set<string> {
 // Temporary operator gate: hide the New session row without deleting its implementation.
 const SIDEBAR_NEW_SESSION_ENABLED = false;
 
-function SessionSidebarBase({ selectedSessionId, optimisticSession, onSelectSession, onNewSession, initialSessionId, skipInitialProjectSelection, onInitialRestoreDone, refreshKey, onSessionDeleted, selectedCwd: selectedCwdProp, onCwdChange, onChatWorkspaceCwdChange, onProjectsChange, onRunningSessionIdsChange, onInsertMention, onSessionsChange, headerControls, onOpenTerminal, onOpenScheduled, onOpenScheduledTask, onOpenSendLaterRow, scheduledOpen = false, onOpenArtifacts, artifactsOpen = false, onOpenResource, resourceOpen = false, onOpenTasks, tasksOpen = false }: Props) {
+function SessionSidebarBase({ selectedSessionId, optimisticSession, onSelectSession, onNewSession, initialSessionId, skipInitialProjectSelection, onInitialRestoreDone, refreshKey, onSessionDeleted, selectedCwd: selectedCwdProp, onCwdChange, onChatWorkspaceCwdChange, onProjectsChange, onRunningSessionIdsChange, optimisticRunningSessionId, onInsertMention, onSessionsChange, headerControls, onOpenTerminal, onOpenScheduled, onOpenScheduledTask, onOpenSendLaterRow, scheduledOpen = false, onOpenArtifacts, artifactsOpen = false, onOpenResource, resourceOpen = false, onOpenTasks, tasksOpen = false }: Props) {
   const { t } = useI18n();
   const [allSessions, setAllSessions] = useState<SessionInfo[]>([]);
   const [chatWorkspaceCwd, setChatWorkspaceCwd] = useState<string | null>(null);
@@ -643,6 +650,19 @@ function SessionSidebarBase({ selectedSessionId, optimisticSession, onSelectSess
   // The chat whose conversation is being copied into a project (the picker is open for it).
   const [continueChat, setContinueChat] = useState<SessionInfo | null>(null);
   const [runningSessionIds, setRunningSessionIds] = useState<Set<string>>(() => new Set());
+  // The running set as the ROWS display it: the server's snapshot plus the conversation this
+  // browser's chat page put at work a moment ago (**Send now**, `optimisticRunningSessionId`).
+  // The server feed takes the id over the frame it publishes the run's start; the overlay
+  // exists for the gap between the click and that frame, and for nothing else. The state
+  // kept on the raw server set (reconcile effects, delete-keeps-running) stays untouched.
+  const displayRunningSessionIds = useMemo(() => {
+    if (!optimisticRunningSessionId || runningSessionIds.has(optimisticRunningSessionId)) {
+      return runningSessionIds;
+    }
+    const next = new Set(runningSessionIds);
+    next.add(optimisticRunningSessionId);
+    return next;
+  }, [runningSessionIds, optimisticRunningSessionId]);
   const [unreadSessionIds, setUnreadSessionIds] = useState<Set<string>>(() => loadUnreadSessionIds());
   const previousRunningSessionIdsRef = useRef<Set<string>>(new Set());
   const previousSuppressedCompletionSessionIdsRef = useRef<Set<string>>(new Set());
@@ -1638,8 +1658,8 @@ function SessionSidebarBase({ selectedSessionId, optimisticSession, onSelectSess
   // window, so the three agree about which rows lead.
   const backgroundTasksRunningBySession = useBackgroundTasksRunningMap();
   const liveSessionIds = useMemo(
-    () => runningConversationIds(runningSessionIds, backgroundTasksRunningBySession),
-    [runningSessionIds, backgroundTasksRunningBySession],
+    () => runningConversationIds(displayRunningSessionIds, backgroundTasksRunningBySession),
+    [displayRunningSessionIds, backgroundTasksRunningBySession],
   );
   // Pins first, then the running chats, then the chats holding a Send Later prompt, then the
   // chats with an unread answer, then recency. Archived chats
@@ -1839,7 +1859,7 @@ function SessionSidebarBase({ selectedSessionId, optimisticSession, onSelectSess
         family={family}
         pinnedInk={pinnedChats.has(id)}
         selectedSessionId={selectedSessionId}
-        runningSessionIds={runningSessionIds}
+        runningSessionIds={displayRunningSessionIds}
         unreadSessionIds={unreadSessionIds}
         onSelectSession={handleSelectSessionFromList}
         onRenamed={loadSessions}
@@ -1921,7 +1941,7 @@ function SessionSidebarBase({ selectedSessionId, optimisticSession, onSelectSess
       displayName={(archived ? archivedDisplayNames : projectDisplayNames).get(group.projectRoot) ?? group.displayName}
       sessionFamiliesById={sessionFamiliesById}
       sessionsById={sessionsById}
-      runningSessionIds={runningSessionIds}
+      runningSessionIds={displayRunningSessionIds}
       unreadSessionIds={unreadSessionIds}
       isMenuOpen={projectMenu?.root === group.projectRoot}
       onToggleFold={toggleProjectFold}
@@ -1965,7 +1985,7 @@ function SessionSidebarBase({ selectedSessionId, optimisticSession, onSelectSess
             onToggleSessionPin={toggleSessionPinRow}
             onFork={forkSession}
             selectedSessionId={selectedSessionId}
-            runningSessionIds={runningSessionIds}
+            runningSessionIds={displayRunningSessionIds}
             unreadSessionIds={unreadSessionIds}
             onSelectSession={handleSelectSessionFromList}
             onRenamed={loadSessions}

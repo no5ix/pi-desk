@@ -424,6 +424,23 @@ reboot, and it is the process that runs the conversations a task starts. So a cr
   (`promptAccepted`) is an arrival — the same test the waiting card reads
   (`sendLaterPromptArrived`) — and keeps the task retired. Moving a finished one-time task's
   schedule re-arms it on purpose (`task-input.ts`, the `finishedOnce` rule).
+- **Send now on a card the page can send into is the ordinary send, not a bare run.** The ↑ on a card whose
+  task targets a folder **and** on a card targeting **this** conversation belongs to the page
+  (`handleSendNowTask`): the in-flight filter retires the card at the click, so the dock folds closed on the
+  same curve the card's × closes on (`ComposerPrepareRow`, never a one-frame vanish), and the prompt enters
+  the transcript as the page's own user row through `armPromptEntrance` — the same 420 ms composer-to-row
+  movement an ordinary send plays, armed on the row's committed node by its `submissionId` — with
+  "Waiting for model…" begun at the dispatch boundary the entrance gate opens. The run's delivered entry
+  merges into that row by its words, so the prompt prints once. The sidebar's refreshing icon is asked for
+  at the same moment: the scheduler's own `agent_start` reaches `/api/agent/running/events` seconds after
+  the click, and the measured report was the icon lagging "Waiting for model…" by ~3 s — so
+  `onSendNowRunningChange` names the conversation, AppShell keeps the mark (`sendNowRunningId`), and
+  `SessionSidebar` overlays it on the set its rows read (`displayRunningSessionIds`); the server's running
+  feed retires the overlay the frame it covers the id and owns the mark from then on. A conversation already
+  at work keeps the card's plain run: pi's queue rules own that delivery and no optimistic row is put up
+  beside a streaming answer. Files: `hooks/useAgentSession.ts` (`handleSendNowTask`), `components/ChatWindow.tsx`
+  (the card's `onSendNow` gate), `components/AppShell.tsx`, `components/SessionSidebar.tsx`; pinned by
+  `components/ChatWindow.send-later-pending.test.mjs` and the send-now case in `hooks/useAgentSession.test.mjs`.
 - **The fallback clock releases the lease when it stops.** A web scheduler that stops ticking while still
   holding the lease strands the schedule for the whole takeover window (90 s) after the runtime comes
   back, which a user reads as "the task did not fire". `applyRule` stops it with `stopScheduler()`.

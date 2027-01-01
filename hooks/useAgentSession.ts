@@ -290,6 +290,14 @@ export interface UseAgentSessionOptions {
   chatWorkspace?: boolean;
   /** A run ended; `aborted` when it was stopped rather than finished (pi's `agent_settled.aborted`). */
   onAgentEnd?: (end: AgentEndInfo) => void;
+  /**
+   * The sidebar's optimistic running mark. **Send now** on a task this page can send into
+   * starts a scheduler run whose `agent_start` the server publishes only seconds later; this
+   * callback names the conversation the click put at work (null when the send is taken back),
+   * so the row's refreshing icon rises with "Waiting for model..." and the server's running
+   * feed takes the mark over from its own frame.
+   */
+  onSendNowRunningChange?: (sessionId: string | null) => void;
   onAttentionNeeded?: (request: BlockingExtensionUiRequest) => void;
   onSessionCreated?: (session: SessionInfo, sourceDraftKey: string) => void;
   onSessionForked?: (newSessionId: string) => void;
@@ -590,7 +598,7 @@ function userPromptTextOf(message: unknown): string {
 
 export function useAgentSession(opts: UseAgentSessionOptions) {
   const {
-    session, newSessionCwd, newSessionDraftKey, onAgentEnd, onAttentionNeeded, onSessionCreated, onSessionForked, onSideSession,
+    session, newSessionCwd, newSessionDraftKey, onAgentEnd, onSendNowRunningChange, onAttentionNeeded, onSessionCreated, onSessionForked, onSideSession,
     modelsRefreshKey, onBranchDataChange, onSystemPromptChange, onSystemToolsChange, onSystemInfoLoaderChange, onSessionStatsPanelOpen,
     onOpenBackgroundTasks,
     onOpenSettings, chatWorkspace = false, loadedWindow,
@@ -4428,15 +4436,22 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   }, [addNotice, armPromptEntrance, branchSummarySessionIdRef, clearPromptEntrance, composerDraftKey, displayModel, displayThinkingLevel, editDraftKey, editEntryId, isNew, loadTools, newSessionCwd, promoteNewSession, restoreSubmission, session, setEdit, t, toolPreset]);
 
   /**
-   * **Send now** on a folder-targeted Send Later card, in the page's own hands. The reader
-   * pressed send: the prompt is being sent, so it takes the ordinary send's beats —
-   * the waiting card retires at the click (in-flight filter, never to return), the prompt
-   * lands as the conversation's own user row at once with "Sending prompt...", the page
-   * travels to the conversation (the same promotion a normal send performs), the task is
-   * retargeted at it, and the run starts with "Waiting for model..." at the dispatch
-   * boundary. The run's delivered entry is merged into this row by its words, so the
-   * prompt prints once and carries the file's own entry id from then on. A failed send
-   * takes the row back and the card returns with the task.
+   * **Send now** on a Send Later card, in the page's own hands. The reader pressed send:
+   * the prompt is being sent, so it takes the ordinary send's beats — the waiting card
+   * retires at the click (the in-flight filter, the dock folding closed on the same curve
+   * as the card's ×), the prompt lands as the conversation's own user row with the
+   * entrance animation a normal send plays and "Sending prompt...", and the run starts
+   * with "Waiting for model..." at the dispatch boundary. For a folder-targeted row the
+   * page also travels to the conversation (the same promotion a normal send performs) and
+   * retargets the task at it. The sidebar's refreshing icon is asked for at the same
+   * moment (`onSendNowRunningChange`) because the scheduler's `agent_start` lands seconds
+   * later. The run's delivered entry is merged into this row by its words, so the prompt
+   * prints once and carries the file's own entry id from then on. A failed send takes the
+   * row back, the mark off, and the card returns with the task.
+   *
+   * A conversation already at work keeps the old shape: the scheduler's run is the only
+   * mover (the delivered user entry joins through the stream's queue rules), so no
+   * optimistic row is put up beside a streaming answer.
    */
   const handleSendNowTask = useCallback(async (task: ScheduledTaskView): Promise<void> => {
     const promptText = task.prompt;
@@ -4449,11 +4464,28 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         })),
       ]
       : null;
+    // The row's stable submission identity: the entrance gate plays on this exact committed
+    // row (components/MessageView.tsx registers it), exactly as an ordinary send's does.
+    const submissionId = crypto.randomUUID();
     const userMsg: AgentMessage = {
       role: "user",
       content: imageBlocks ?? promptText,
       timestamp: Date.now(),
-    };
+      submissionId,
+    } as AgentMessage;
+    // The task names the conversation this page is showing: the click can send into it here.
+    const localTarget = task.targetSessionId != null
+      && (task.targetSessionId === sessionIdRef.current || task.targetSessionId === session?.id);
+    if (localTarget && (agentRunningRef.current || bashRunningRef.current)) {
+      // Already at work: pi's queue rules own the delivery, so the scheduler's run stays the
+      // only mover — the card retires when the delivered entry lands, as it always did.
+      const { run } = await scheduledApi.run(task.id);
+      await refreshScheduledTasks();
+      if (run.status !== "running" && !run.sessionId) {
+        throw new Error(run.error ?? t("chat.sendLaterPendingSendNowNoSession"));
+      }
+      return;
+    }
     promptRunIdRef.current += 1;
     optimisticPendingMessageRef.current = userMsg;
     optimisticUserMessageKeyRef.current = userMessageKey(userMsg);
@@ -4473,6 +4505,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       setPromptAnchorActive(true);
       promptAnchorActiveRef.current = true;
     });
+    // The click put this conversation at work (the scheduler's own `agent_start` will take
+    // the mark over from the running feed a few seconds later).
+    if (localTarget) onSendNowRunningChange?.(task.targetSessionId ?? null);
+    const entranceDone = armPromptEntrance(submissionId);
     const settleInFlight = () => {
       const next = new Set(sendNowInFlightRef.current);
       next.delete(task.id);
@@ -4489,10 +4525,32 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       setAgentRunning(false);
       setAgentPhase(null);
       dispatch({ type: "end" });
+      clearPromptEntrance();
+      onSendNowRunningChange?.(null);
     };
     try {
+      if (localTarget) {
+        // The task already names this conversation: the row's entrance is the only
+        // preparation, and the run prompts it at the same dispatch boundary an ordinary
+        // send's RPC crosses.
+        await entranceDone;
+        beginRunTiming();
+        rpcPromptPendingRef.current = true;
+        setAgentPhase({ kind: "waiting_model" });
+        const { run } = await scheduledApi.run(task.id);
+        if (run.status !== "running" && !run.sessionId) {
+          throw new Error(run.error ?? t("chat.sendLaterPendingSendNowNoSession"));
+        }
+        await refreshScheduledTasks();
+        settleInFlight();
+        return;
+      }
       const sid = await ensureNewSession();
       if (!sid) throw new Error(t("chat.sendLaterPendingSendNowNoSession"));
+      onSendNowRunningChange?.(sid);
+      // The entrance first: the prompt travels into the row while the page waits to travel
+      // with it, exactly as an ordinary send's dispatch gate orders these two movements.
+      await entranceDone;
       // The page travels with the prompt: the same promotion a normal send performs at the
       // row's landing, so the welcome yields, the header names the conversation, and the
       // events this run produces arrive at a page that is watching them.
@@ -4516,8 +4574,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       throw error;
     }
   }, [
-    beginRunTiming, cancelEventStreamGrace, dispatch, dropQueuedLiveEntryId, ensureNewSession,
-    promoteNewSession, queueLiveEntryId, setMessages, t,
+    armPromptEntrance, beginRunTiming, cancelEventStreamGrace, clearPromptEntrance, dispatch,
+    dropQueuedLiveEntryId, ensureNewSession, onSendNowRunningChange, promoteNewSession,
+    queueLiveEntryId, session?.id, setMessages, t,
   ]);
 
   const executeBash = useCallback(async (command: string, excludeFromContext: boolean) => {
