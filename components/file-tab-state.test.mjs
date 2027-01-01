@@ -79,6 +79,7 @@ test("every explicit diff activation resets the mode and increments the revision
   assert.equal(first[0].viewerRevision, 1);
   assert.deepEqual(first[0].viewerState, {
     displayMode: "diff",
+    displayModePicked: true,
     wrapLines: true,
     scrollTop: 0,
     scrollLeft: 0,
