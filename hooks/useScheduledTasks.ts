@@ -303,7 +303,7 @@ function handleEvent(event: ScheduledTaskEvent): void {
   if (event.type === "task_changed" && Object.prototype.hasOwnProperty.call(event, "targetSessionId")) {
     // The create/update event carries the target so connected tabs register it immediately,
     // before the debounced task-list round trip. Invalidate reads that began before this event.
-    taskTargets.register(event.taskId, event.targetSessionId);
+    taskTargets.register(event.taskId, event.targetSessionId, event.isSendLater === true);
     loadId += 1;
     reconcileObservedTaskSessions(event.taskId);
   }
