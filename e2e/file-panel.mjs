@@ -199,7 +199,22 @@ export async function checkFilePanel(page, filePath) {
     await showPanel.click();
     assert.equal(await toggle.getAttribute("aria-pressed"), "false", "Reopening returns to the split layout");
     assert.equal(await width(), originalWidth);
-    assert.equal(await frame.evaluate(() => window.previewInstance), instance);
+    // `previewEnabled={rightPanelOpen}` (33b43c5b1): the preview stops while the panel is
+    // hidden and restarts when the panel returns, so the iframe is a new document and the
+    // old frame handle detaches by design - the typed note and scroll belong to the document
+    // that is gone. What the reopened panel owes: the preview runs again as the same static
+    // file - served document, its relative CSS, scripts off (`previewInstance` undefined),
+    // and this device's fresh instance of it.
+    const reopened = panel.locator("iframe:not([srcdoc])");
+    await reopened.waitFor({ state: "visible" });
+    const reopenedFrame = await (await reopened.elementHandle()).contentFrame();
+    await reopenedFrame.locator("#notes").waitFor();
+    assert.equal(await reopenedFrame.locator("#notes").evaluate((el) => getComputedStyle(el).outlineColor), "rgb(1, 2, 3)",
+      "the reopened preview is served from the file's directory, relative CSS and all");
+    assert.equal(await reopenedFrame.locator("#notes").inputValue(), "",
+      "the reopened preview is a fresh document: the old frame's typed note is gone with it");
+    assert.equal(await reopenedFrame.evaluate(() => window.previewInstance), undefined,
+      "the reopened static preview keeps scripts off, as the closed panel's did");
   }
   // Opting into scripts swaps to an isolated srcDoc sandbox where they run.
   const runScripts = panel.getByRole("button", { name: "Run scripts", exact: true });
