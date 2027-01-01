@@ -166,7 +166,12 @@ export function sendLaterSessionMarks(
     if (!sessionId || !isSendLaterTask(task)) continue;
     const atMs = sendLaterMomentMs(task);
     if (atMs === null) continue;
-    if (sendLaterPromptArrived(task, sessionId) || delivered.has(`${task.id}\u0000${sessionId}`)) continue;
+    const deliveryKey = `${task.id}\u0000${sessionId}`;
+    // Keep the conversation's established title while its scheduled prompt is starting.
+    // The run_started frame arrives before the refreshed task list; dropping this mark in
+    // that gap makes the original empty session row lose its Send Later title.
+    const runInProgress = task.lastRun?.status === "running" || (!task.lastRun && delivered.has(deliveryKey));
+    if (!runInProgress && (sendLaterPromptArrived(task, sessionId) || delivered.has(deliveryKey))) continue;
     const current = marks.get(sessionId);
     if (!current) {
       marks.set(sessionId, { taskId: task.id, atMs, paused: task.enabled === false, count: 1 });
@@ -272,7 +277,9 @@ export function titleSendLaterSessions(
     const first = (session.firstMessage ?? "").trim();
     if (session.messageCount > 0 || (first && first !== "(no messages)")) return session;
     const task = taskById.get(mark.taskId);
-    if (!task || task.lastRun) return session;
+    // Keep the Send Later title on the empty conversation while its prompt is running.
+    // Once the run settles, the transcript supplies the real first message.
+    if (!task || (task.lastRun && task.lastRun.status !== "running")) return session;
     const title = sendLaterRowTitle(task);
     if (!title) return session;
     changed = true;
