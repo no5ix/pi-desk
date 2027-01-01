@@ -652,8 +652,8 @@ export async function getGitFileDiff(cwd: string, filePath: string, ref?: string
 
   if (status === "untracked") {
     // A new file has no earlier side: the empty string is the honest answer, and
-    // it is what paints the file as wholly added in the Monaco diff. The patch
-    // stays for the surfaces that read a patch as text, at any size.
+    // it is what paints the file as wholly added in the Monaco diff. Keep a Git
+    // text patch only for small files; large files go straight to Monaco's pair.
     const patch = stat.size <= TEXT_PREVIEW_MAX_BYTES
       ? createAddedFilePatch(relativePath, newContent)
       : undefined;
