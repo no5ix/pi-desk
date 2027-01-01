@@ -503,7 +503,7 @@ export function AppShell() {
   // next phase. A restore from the panel workspace record is not a gesture: it
   // sits at full width on the first paint, and only a click plays the slide.
   const [fileTreeFoldPhase, setFileTreeFoldPhase] = useState<"open" | "entering" | "leaving" | "closed">("closed");
-  const fileTreeFoldGestureRef = useRef(false);
+  const fileTreePanelRef = useRef<HTMLDivElement>(null);
   // Measured width of the panel body; drives the narrow-panel auto-collapse.
   const [panelBodyWidth, setPanelBodyWidth] = useState(0);
   const panelBodyObserverRef = useRef<ResizeObserver | null>(null);
@@ -3355,35 +3355,46 @@ export function AppShell() {
   const fileTreeAutoCollapsed = fileTreeNarrow && panelHasViewer && !fileTreeNarrowOverride;
   const fileTreeShown = fileTreeOpen && !fileTreeAutoCollapsed;
   const handleFileTreeToggle = () => {
-    fileTreeFoldGestureRef.current = true;
     if (fileTreeShown) {
       setFileTreeOpen(false);
       setFileTreeNarrowOverride(false);
+      setFileTreeFoldPhase("leaving");
     } else {
       setFileTreeOpen(true);
       if (fileTreeAutoCollapsed) setFileTreeNarrowOverride(true);
+      setFileTreeFoldPhase("entering");
     }
   };
-  // Phase machine for the slide: the toggle (and the narrow-panel auto-collapse)
-  // moves the shown flag, and this lands the phase in the same commit the ref
-  // reads — `entering` renders the column visible with `data-fold="opening"`,
-  // `leaving` keeps it visible with `data-fold="closing"` until the width reaches
-  // zero. The element's `ref` (lib/panel-fold-motion.ts) drives the transition and
-  // reports the phase change; a restore that is not a gesture opens instantly.
+  // Keep the phase synchronized with automatic visibility changes (for example,
+  // the narrow-panel auto-collapse). User toggles set the phase directly in the
+  // click handler, avoiding an extra passive-effect render and a stale gesture flag.
+  // A non-gesture restore from closed to shown is immediate; an already-running
+  // transition is left alone so a rapid reversal can replace it from live width.
   useEffect(() => {
     setFileTreeFoldPhase((prev) => {
-      if (fileTreeShown) {
-        if (prev === "open" || prev === "entering") return prev;
-        if (fileTreeFoldGestureRef.current) {
-          fileTreeFoldGestureRef.current = false;
-          return "entering";
-        }
-        return "open";
-      }
+      if (fileTreeShown) return prev === "closed" ? "open" : prev;
       if (prev === "open" || prev === "entering") return "leaving";
       return prev;
     });
   }, [fileTreeShown]);
+  // Run the width engine after React has committed visibility and data-fold styles,
+  // but before paint. A stable element ref avoids coupling animation startup to
+  // callback-ref detach/attach cycles caused by unrelated AppShell renders.
+  useLayoutEffect(() => {
+    const element = fileTreePanelRef.current;
+    if (!element || (fileTreeFoldPhase !== "entering" && fileTreeFoldPhase !== "leaving")) return;
+    const phase = fileTreeFoldPhase;
+    applyPanelWidthFold(element, {
+      closed: phase === "leaving",
+      animateOpen: phase === "entering",
+      onSettled: () => {
+        setFileTreeFoldPhase((current) => {
+          if (current !== phase) return current;
+          return phase === "leaving" ? "closed" : "open";
+        });
+      },
+    });
+  }, [fileTreeFoldPhase]);
   // The Git view takes the panel's content area, so opening it opens the panel; a chat
   // has no repository (visibleProjectCwd is null there), so it never sees this. Opening
   // a file from the view hands the panel back to the file's tab. The Git tab is the
@@ -6885,18 +6896,8 @@ function extensionLanguage(filePath: string, current: string | null | undefined)
               />
               <div
                 ref={(element) => {
+                  fileTreePanelRef.current = element;
                   fileTreeResizer.panelRef.current = element;
-                  if (!element) return;
-                  // The engine runs during the fold phases only. A plain `open` /
-                  // `closed` render must not re-enter it: the early-release path of a
-                  // non-gesture call would hand the width back on the frame the panel
-                  // is hiding, and the closed panel would flash open again.
-                  if (fileTreeFoldPhase !== "entering" && fileTreeFoldPhase !== "leaving") return;
-                  applyPanelWidthFold(element, {
-                    closed: fileTreeFoldPhase === "leaving",
-                    animateOpen: fileTreeFoldPhase === "entering",
-                    onSettled: () => setFileTreeFoldPhase(fileTreeFoldPhase === "leaving" ? "closed" : "open"),
-                  });
                 }}
                 id="file-tree-panel"
                 className="file-tree-panel"
