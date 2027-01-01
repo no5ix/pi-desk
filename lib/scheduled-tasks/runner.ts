@@ -384,6 +384,7 @@ export async function executeRun(
         && typeof session.isRunning === "function"
         && session.isRunning() === true;
       queuedBehindRun = targetBusy;
+      if (timedOut) return timeLimit();
     }
     // send() resolves once the prompt is accepted; the run itself ends with prompt_done.
     const admitted = await Promise.race([
