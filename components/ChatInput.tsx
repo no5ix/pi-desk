@@ -18,6 +18,7 @@ import {
   rekeyDraft as rekeyStoredDraft,
   setDraft,
   type ChatDraft,
+  type ChatDraftFile,
   type ChatDraftImage,
 } from "@/lib/draft-store";
 import { clearDeviceCopy, pushDeviceCopy, watchDeviceCopies } from "@/lib/composer-copies";
@@ -100,7 +101,12 @@ import { armComposerCaret, isTouchPointer, repaintComposerCaret } from "@/lib/co
 export type { AttachedImage } from "./ComposerAttachments";
 
 interface Props {
-  onSend: (message: string, images?: AttachedImage[]) => void | boolean | Promise<void | boolean>;
+  onSend: (
+    message: string,
+    images?: AttachedImage[],
+    source?: "dock" | "edit",
+    submissionId?: string,
+  ) => void | boolean | Promise<void | boolean>;
   /** Keeps a brand-new conversation in its welcome layout until its optimistic prompt is dispatched. */
   onSubmissionPendingChange?: (pending: boolean) => void;
   /**
@@ -307,6 +313,30 @@ export interface ChatInputHandle {
   ) => void;
   /** Clear a pending send only when the restored composer still matches the accepted payload. */
   clearPendingSubmission: (expectedValue: string, targetDraftKey: string) => boolean;
+  /**
+   * Reload recovery. The durable pending record (lib/draft-store.ts) survives the reload of
+   * an interrupted Send; these three answer "what did this composer restore, and finish it".
+   * The record is offered only when it names a prompt submission (id + fingerprint + target),
+   * is not already in flight, and its attachments have returned from the byte store.
+   * components/ChatWindow.tsx reconciles it against the transcript (an accepted prompt is
+   * retired, never re-sent) and resumes the rest through the normal sequence.
+   */
+  getRecoveredPendingSubmission: () => {
+    draftKey: string;
+    submissionId: string;
+    fingerprint: string;
+    targetSessionId: string | null;
+    value: string;
+    images: AttachedImage[];
+    files: ChatDraftFile[];
+    dispatchedAt?: number;
+  } | null;
+  /** Retire a recovered record the server has already accepted (reconciliation). */
+  clearRecoveredPendingSubmission: () => void;
+  /** Resume the recovered prompt through the full sequence: capture, fold, optimistic row,
+   *  entrance animation, dispatch behind the entrance gate — same submission id, same gate,
+   *  same exactly-once keys as the click that was interrupted. */
+  resumeRecoveredSubmission: () => Promise<boolean>;
   /**
    * A scheduled prompt the reader is taking back to rewrite: its words, pictures and attached
    * files return to this box (the composer's own restore path, attachments included) and the moment
@@ -1733,6 +1763,74 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
       clearInput();
       return true;
     },
+    getRecoveredPendingSubmission() {
+      const key = draftKeyRef.current;
+      if (!key) return null;
+      const record = pendingSubmissionDraftRef.current;
+      if (!record?.pendingSubmissionFingerprint || !record.pendingSubmissionId) return null;
+      if (pendingSubmissionInFlightRef.current) return null;
+      // A Send Later press owns its own recovery (the scheduler create, the dock's waiting
+      // row); this prompt path is for "send now" only.
+      if (record.sendLaterAt !== null && record.sendLaterAt !== undefined) return null;
+      // Attachments are bytes in IndexedDB; a record whose bytes have not landed cannot
+      // resume — the restore effect re-arms this path when they arrive.
+      if (record.pendingSubmissionHasAttachments && !pendingSubmissionAttachmentsReadyRef.current) return null;
+      return {
+        draftKey: key,
+        submissionId: record.pendingSubmissionId,
+        fingerprint: record.pendingSubmissionFingerprint,
+        targetSessionId: record.pendingSubmissionTargetSessionId ?? null,
+        value: record.value,
+        images: draftImagesToAttachedImages(record.images),
+        files: record.files ?? [],
+        ...(typeof record.pendingSubmissionDispatchedAt === "number"
+          ? { dispatchedAt: record.pendingSubmissionDispatchedAt }
+          : {}),
+      };
+    },
+    clearRecoveredPendingSubmission() {
+      const key = draftKeyRef.current;
+      if (!key) return;
+      // The prompt is on the transcript: the record's job is over. The restore generation
+      // bump keeps a late IndexedDB answer from repainting attachments over the accepted
+      // send — the same rule clearPendingSubmission follows.
+      pendingSubmissionDraftRef.current = null;
+      pendingSubmissionInFlightRef.current = false;
+      pendingSubmissionAttachmentsReadyRef.current = true;
+      draftAttachmentRestoreGenerationRef.current += 1;
+      clearSentDraft(key);
+      clearDeviceCopy(key);
+    },
+    resumeRecoveredSubmission() {
+      const key = draftKeyRef.current;
+      const record = pendingSubmissionDraftRef.current;
+      if (!key || !record?.pendingSubmissionId || !record.pendingSubmissionFingerprint) {
+        return Promise.resolve(false);
+      }
+      // Rebuild the exact composition, visibly, then hand it to the ordinary send path:
+      // resolve references, capture, clear, fold, insert the optimistic row, play the
+      // entrance, and dispatch only when the gate opens — with the same submission id,
+      // which is the RPC's idempotency key.
+      const split = splitMessageForComposer(record.value);
+      valueRef.current = split.text;
+      setValue(split.text);
+      const restoredImages = draftImagesToAttachedImages(record.images);
+      attachedImagesRef.current = restoredImages;
+      setAttachedImages((current) => {
+        current.forEach(revokeImagePreview);
+        return restoredImages;
+      });
+      attachedFilesRef.current = record.files ?? [];
+      setAttachedFiles(attachedFilesRef.current);
+      pendingSubmissionInFlightRef.current = true;
+      return submitResolvedMessage(
+        split.text,
+        restoredImages,
+        (text, imgs) => onSend(text, imgs, "dock", record.pendingSubmissionId),
+        true,
+        record.pendingSubmissionId,
+      );
+    },
     restoreSubmission(
       text: string,
       images?: ChatDraftImage[],
@@ -2321,6 +2419,7 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
     images: AttachedImage[],
     submit: (message: string, images?: AttachedImage[]) => void | boolean | Promise<void | boolean>,
     clearBeforeSubmit = false,
+    submissionId?: string,
   ): Promise<boolean> => {
     if (submissionPendingRef.current || draftKeyRef.current !== draftKey) return false;
     submissionPendingRef.current = true;
@@ -2365,6 +2464,13 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
           pendingSubmissionFingerprint: userMessageFingerprint({ role: "user", content: submittedContent }),
           pendingSubmissionHasAttachments: images.length > 0 || files.length > 0,
           ...(sendLaterAtRef.current !== null ? { sendLaterAt: sendLaterAtRef.current } : {}),
+          ...(submissionId ? {
+            pendingSubmissionId: submissionId,
+            // The conversation this press names: the session id, or null for the New Session
+            // page (its parked key already carries the folder). Recovery refuses a page this
+            // press did not name.
+            pendingSubmissionTargetSessionId: draftKey && !draftKey.startsWith("new:") ? draftKey : null,
+          } : {}),
         };
         // Do not rely on the normal debounced effect: the reader can reload during
         // the fold before its timer runs. Persist the accepted prompt (and its parked
@@ -2535,7 +2641,21 @@ const ChatInputBase = forwardRef<ChatInputHandle, Props>(function ChatInput({
     // A normal send transfers ownership of the draft to the submission handler. Clear before
     // awaiting session creation / prompt RPC so a fresh-session composer never shows the sent
     // prompt during that work. handleSend restores it if the request is definitively rejected.
-    await submitResolvedMessage(prompt, attachedImages, onSend, true);
+    // The press mints one stable submission id: the optimistic row's entrance key, the
+    // prompt RPC's idempotency key, and the identity the durable record reconciles under
+    // after a reload.
+    // Guarded: this callback is also transplanted into test sandboxes that carry no
+    // WebCrypto, and the id need not be a UUID for the fallback to be stable per press.
+    const submissionId = typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? crypto.randomUUID()
+      : `sub-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    await submitResolvedMessage(
+      prompt,
+      attachedImages,
+      (text, images) => onSend(text, images, "dock", submissionId),
+      true,
+      submissionId,
+    );
   }, [value, attachedImages, workspaceUnavailable, isStreaming, runBuiltinCommand, onSend, onSendLater, sendLaterArmed, sendLaterAt, onAudioUnlock, submitResolvedMessage, canSendBlankPrompt]);
 
   // `/Users/` from the @ menu starts the draft with a slash while that menu goes on inside it.

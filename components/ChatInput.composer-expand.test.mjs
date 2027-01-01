@@ -604,8 +604,8 @@ test("the fold lands the card empty, and the send callback starts only when the 
     "the composer clears, the fold animates, and dispatch begins only after the fold resolves");
   assert.doesNotMatch(body, /await playPromptEntrance\(\)/,
     "submission does not schedule a second entrance phase after the fold promise resolves");
-  assert.match(chatInput, /onSend: \(message: string, images\?: AttachedImage\[\]\) => void \| boolean \| Promise<void \| boolean>/,
-    "the composer awaits the send handler's acceptance result");
+  assert.match(chatInput, /onSend: \(\s*\n\s*message: string,\s*\n\s*images\?: AttachedImage\[\],\s*\n\s*source\?: "dock" \| "edit",\s*\n\s*submissionId\?: string,\s*\n\s*\) => void \| boolean \| Promise<void \| boolean>/,
+    "the composer awaits the send handler's acceptance result, and hands it the stable submission id");
   assert.match(sessionHook, /await sendAgentCommand\(session\.id, \{[\s\S]*?type: "prompt"/,
     "the send handler awaits the server's prompt command acknowledgement");
   assert.match(sessionHook, /if \(acceptedByServer\) \{[\s\S]*?return true;/,
@@ -679,9 +679,9 @@ test("the row lands at the fold's end, the prompt dispatch waits for the entranc
     "the row's own notice is 'Sending prompt...' — the reader is never left on a silent transcript while the session is reserved");
   assert.ok(body.slice(insert, beginRun).indexOf("beginRunTiming") < 0 && body.slice(insert, beginRun).indexOf("waiting_model") < 0,
     "run timing and 'Waiting for model' belong to the dispatch, not to the row");
-  assert.match(body.slice(beginRun, beginRun + 600), /setAgentPhase\(isSlashCommandPrompt \? \{ kind: "running_command" \} : \{ kind: "waiting_model" \}\);/,
+  assert.match(body.slice(beginRun, beginRun + 900), /setAgentPhase\(isSlashCommandPrompt \? \{ kind: "running_command" \} : \{ kind: "waiting_model" \}\);/,
     "beginDispatchRun replaces the sending notice with the run phase at the RPC boundary");
-  const arm = body.indexOf("armPromptEntrance(userMessageKey(userMsg))", insert);
+  const arm = body.indexOf("armPromptEntrance(submissionId)", insert);
   const newInsert = body.indexOf("insertOptimisticPromptRow();");
   const newRequest = body.indexOf('await sendAgentCommand(sid, {\n          type: "prompt"');
   const newDispatch = body.indexOf("beginDispatchRun();", newInsert);
@@ -693,7 +693,7 @@ test("the row lands at the fold's end, the prompt dispatch waits for the entranc
   assert.ok(parallel >= 0 && gateWait > parallel && sessionWait > parallel && sessionWait < newRequest,
     "the session is reserved in parallel with the entrance animation — the visible transition never waits on the runtime's session birth");
   const existingInsert = body.indexOf("insertOptimisticPromptRow();", body.indexOf("} else if (session) {"));
-  const existingArm = body.indexOf("armPromptEntrance(userMessageKey(userMsg))", existingInsert);
+  const existingArm = body.indexOf("armPromptEntrance(submissionId)", existingInsert);
   const existingDispatch = body.indexOf("beginDispatchRun();", existingArm);
   const existingRequest = body.indexOf('await sendAgentCommand(session.id, {\n          type: "prompt"', existingDispatch);
   assert.ok(existingInsert > 0 && existingArm > existingInsert && existingDispatch > existingArm && existingRequest > existingDispatch,
@@ -752,19 +752,31 @@ test("the prompt entrance moves the real row, never exposes the base style, and 
     "the invisible first frame is installed in the same JS task, before the animation is registered — no base-style paint");
   assert.match(promptEntrance, /element\.animate\(keyframes,[\s\S]*?fill: "backwards"/,
     "fill: backwards keeps the from-frame painted until the animation is running, and nothing outlives it");
-  assert.match(promptEntrance, /animation\.finished[\s\S]*?settle\(\);/,
-    "the movement ends on the browser's own animation completion");
+  assert.match(promptEntrance, /animation\.finished\s*\.then\(\(\) => answer\("completed"\)\)/,
+    "the movement ends on the browser's own animation completion — the only WAAPI answer that opens the gate");
+  assert.match(promptEntrance, /\.catch\(\(\) => answer\("cancelled"\)\)/,
+    "a cancelled movement answers cancelled: an interruption is never a completion, the gate stays shut");
   assert.match(promptEntrance, /if \(reduced\(\)/,
     "the entrance respects the user's reduced-motion setting — and answers the gate immediately");
-  assert.match(promptEntrance, /cancel: \(\) => \{[\s\S]*?settle\(\);/,
-    "cancel ends the movement and answers the same settle — the caller's stop decides the send, the animation never strands it");
+  assert.match(promptEntrance, /const answer = \(value: PromptEntranceOutcome\) => \{\s*if \(outcome !== null\) return;/,
+    "one answer per movement, shared by finish, external cancel and cancel() — the gate answers exactly once");
+  assert.match(promptEntrance, /cancel: \(\) => answer\("cancelled"\)/,
+    "cancel ends the movement and answers cancelled — the caller's stop/replay decides the send, the animation never strandss it and never completes it");
   // The row is the moving element, and the gate opens when the movement finishes.
   assert.match(chatWindow, /playPromptEntrance\(row, rect\(rowRect\), rect\(composerRect\)\);/,
     "the element that animates is the real transcript row, measured from the composer's own prompt box");
-  assert.match(chatWindow, /handle\.done\.then\(\(\) => completePromptEntrance\(target\.generation\)\)/,
-    "the prompt RPC is gated on the animation's own completion, answered once per generation");
-  assert.match(chatWindow, /return \(\) => \{\s*cancelled = true;\s*if \(raf\) cancelAnimationFrame\(raf\);\s*handle\?\.cancel\(\);\s*\};/,
-    "an unmount, a session switch, or a cancelled submission ends the movement and the dock row's bounded size-wait, answering the gate — the send is never stranded");
+  assert.match(chatWindow, /if \(outcome === "completed" \|\| outcome === "skipped"\) \{\s*completePromptEntrance\(target\.generation\);/,
+    "the prompt RPC is gated on the animation genuinely ending (finished, or the explicit reduced-motion completion), answered once per generation");
+  assert.match(chatWindow, /failPromptEntrance\(target\.generation, new Error\("The prompt entrance was interrupted"\)\);/,
+    "a cancelled movement that cannot be replayed fails the gate — the send's catch takes the prompt back, and a cancellation never dispatches");
+  assert.match(chatWindow, /const row = measure\(\);\s*if \(row\) play\(row\);/, 
+    "the entrance plays on the row the registry holds — the COMMITTED DOM row, not a row that state only named");
+  assert.match(chatWindow, /subscribePromptEntranceRow/,
+    "a row that commits after this effect ran is met by its registration: a delayed transition commit cannot bypass the animation");
+  assert.match(chatWindow, /return \(\) => \{\s*cancelled = true;\s*offRow\(\);\s*if \(raf\) cancelAnimationFrame\(raf\);\s*handle\?\.cancel\(\);/,
+    "an unmount, a session switch, or a cancelled submission ends the movement and the dock row's bounded size-wait and answers the gate — the send is never stranded");
+  assert.match(chatWindow, /failPromptEntrance\(target\.generation, new Error\("The prompt entrance ended with its conversation"\)\);/,
+    "a target torn down with the page fails the gate into the send's catch — the durable pending record stays for reload reconciliation");
   assert.match(sessionHook, /const \[promptEntranceTarget, setPromptEntranceTarget\] = useState</,
     "the armed entrance is state, so the transcript can paint it and answer it exactly once");
   assert.match(sessionHook, /clearPromptEntrance\(\);\n      \/\/ The event connection is shared/,

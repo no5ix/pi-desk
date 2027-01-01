@@ -26,7 +26,7 @@ function renderWithI18n(element) {
 
 test("a normal send clears its composer and parked draft before the async send settles", async () => {
   const sourceText = readFileSync(new URL("./ChatInput.tsx", import.meta.url), "utf8");
-  assert.match(sourceText, /await submitResolvedMessage\(prompt, attachedImages, onSend, true\);/);
+  assert.match(sourceText, /await submitResolvedMessage\(\s*prompt,\s*attachedImages,\s*\(text, images\) => onSend\(text, images, "dock", submissionId\),\s*true,\s*submissionId,\s*\);/);
   const source = ts.createSourceFile("ChatInput.tsx", sourceText, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   let callbackSource = null;
   const visit = (node) => {

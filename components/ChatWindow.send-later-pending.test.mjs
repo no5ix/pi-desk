@@ -89,7 +89,7 @@ test("a folder-targeted row's Send now hands the press to the page's own send fl
   // conversation's row, the conversation opens, the task is retargeted at it, and the run starts.
   assert.match(source, /onSendNow=\{task\.targetSessionId \? undefined : handleSendNowTask\}/,
     "only a row with no conversation takes the page's flow; a targeted row keeps the card's own run");
-  assert.match(source, /promptEntranceTarget, completePromptEntrance, sendLaterOptimistic,\s*handleSendNowTask, sendNowInFlight,/,
+  assert.match(source, /promptEntranceTarget, completePromptEntrance, failPromptEntrance, sendLaterOptimistic,\s*handleSendNowTask, sendNowInFlight,/,
     "the press and the dock both answer to the hook's send-now machinery");
   assert.match(source, /messages,\s*isNew \? newSessionCwd : null,\s*sendNowInFlight,/,
     "the dock filter gets the in-flight set: a task this page sent now never reappears as a card mid-run");

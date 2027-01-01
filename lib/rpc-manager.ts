@@ -3905,6 +3905,40 @@ export class AgentSessionWrapper {
     }
   }
 
+  /**
+   * One admitted answer per prompt identity.
+   *
+   * A prompt POST is the dispatch of a submission the composer persisted under a stable
+   * id. A browser reload can interrupt that POST after the server accepted it and before
+   * the client read the acknowledgement, and the reloaded page must then be able to ask
+   * again without starting a second run. Admitting each id once, and handing a retried
+   * POST the first answer, is what makes that safe.
+   *
+   * The window is bounded and the entry is dropped when the admission fails, so a genuine
+   * retry after a real rejection is never swallowed.
+   */
+  private readonly promptAdmissions = new Map<string, { at: number; promise: Promise<unknown> }>();
+  private static readonly PROMPT_ADMISSION_TTL_MS = 5 * 60_000;
+  private static readonly PROMPT_ADMISSION_MAX = 64;
+  private rememberPromptAdmission(clientRunId: string, promise: Promise<unknown>): void {
+    const now = Date.now();
+    for (const [key, entry] of this.promptAdmissions) {
+      if (now - entry.at > AgentSessionWrapper.PROMPT_ADMISSION_TTL_MS) this.promptAdmissions.delete(key);
+    }
+    while (this.promptAdmissions.size >= AgentSessionWrapper.PROMPT_ADMISSION_MAX) {
+      const oldest = this.promptAdmissions.keys().next().value;
+      if (oldest === undefined) break;
+      this.promptAdmissions.delete(oldest);
+    }
+    const tracked: Promise<unknown> = promise.catch((error: unknown) => {
+      this.promptAdmissions.delete(clientRunId);
+      throw error;
+    });
+    // The stored promise is a join point, never an owner: a rejected admission nobody
+    // re-asked about must not surface as an unhandled rejection of the process.
+    tracked.catch(() => {});
+    this.promptAdmissions.set(clientRunId, { at: now, promise: tracked });
+  }
   async send(command: Record<string, unknown>): Promise<unknown> {
     const type = command.type as string;
     const clientRunId = typeof command.clientRunId === "string" && command.clientRunId.length > 0
@@ -3913,6 +3947,23 @@ export class AgentSessionWrapper {
     if (type === "prompt" && clientRunId && this.cancelledPromptRunIds.delete(clientRunId)) {
       throw new Error(MCP_WAIT_STOPPED_MESSAGE);
     }
+    if (type === "prompt" && clientRunId) {
+      const prior = this.promptAdmissions.get(clientRunId);
+      if (prior) {
+        prior.at = Date.now();
+        return prior.promise;
+      }
+      const promise = this.dispatchCommand(command);
+      this.rememberPromptAdmission(clientRunId, promise);
+      return promise;
+    }
+    return this.dispatchCommand(command);
+  }
+  private async dispatchCommand(command: Record<string, unknown>): Promise<unknown> {
+    const type = command.type as string;
+    const clientRunId = typeof command.clientRunId === "string" && command.clientRunId.length > 0
+      ? command.clientRunId
+      : null;
     const promptStopGeneration = type === "prompt" ? this.stopGeneration : null;
     const promptAdmissionSignal = type === "prompt" ? this.promptAdmissionAbortController.signal : null;
     const waitForPromptAdmission = async (operation: Promise<void>): Promise<void> => {

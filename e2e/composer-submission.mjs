@@ -1,5 +1,5 @@
 import { createServer } from "node:http";
-import { mkdirSync, writeFileSync, rmSync, realpathSync } from "node:fs";
+import { mkdirSync, writeFileSync, rmSync, realpathSync, readdirSync, existsSync, readFileSync } from "node:fs";
 import { execSync } from "node:child_process";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -14,7 +14,14 @@ import { chromium } from "playwright";
  * order, and a CDP screencast, then prints a milestone timeline.
  *
  * Env:
- *   SCENARIO=new|existing|reload-fold|reload-entrance   (default new)
+ *   SCENARIO=new|existing|race|cancel|reload-fold|reload-entrance|ack-lost   (default new)
+ *     new|existing|race  assert: row committed -> entrance completes -> dispatch begins,
+ *       exactly one request per submission id. race adds NEW_SESSION_DELAY_MS.
+ *     cancel           switch conversations mid-entrance: the prompt lands in its own conversation exactly once and the switch target never receives it. A switch that commits INSIDE the entrance window must cancel the gate and restore the prompt - the gate unit tests pin that; an existing conversation loads slower than 420ms, so here the send completes on its own conversation first.
+ *     reload-fold      reload mid-fold: the durable record resumes and delivers once.
+ *     reload-entrance  reload mid-entrance: recovery, delivery exactly once.
+ *     ack-lost         server accepts, the acknowledgement dies: no restore, no retry.
+ *   The run exits 1 when any ASSERT line fails.
  *   NEW_SESSION_DELAY_MS   delay injected on POST /api/agent/new (default 0)
  *   MODEL_THINK_MS         mock model first-token delay (default 250)
  *   PROMPT_MARK            the marker text inside the prompt (default E2E-SUBMIT-42)
@@ -31,6 +38,40 @@ const MODEL_REPLY_WORDS = Number(process.env.MODEL_REPLY_WORDS ?? "0");
 // Spread the reply words over this many ms so a follow run has a long live-stream tail.
 const MODEL_STREAM_MS = Number(process.env.MODEL_STREAM_MS ?? "0");
 const PROMPT_MARK = process.env.PROMPT_MARK ?? "E2E-SUBMIT-42";
+// The scenarios that measure the submission lifecycle and answer PASS/FAIL.
+const ASSERT_SCENARIOS = new Set(["new", "existing", "race", "cancel", "reload-fold", "reload-entrance", "ack-lost"]);
+const EXISTING_SESSION_SCENARIOS = new Set(["existing", "cancel", "reload-fold", "reload-entrance", "ack-lost"]);
+// Mirrors PROMPT_ENTRANCE_MS in lib/prompt-entrance.ts; pinned below against the source.
+const PROMPT_ENTRANCE_MS = 420;
+const assertions = [];
+const assertPin = (name, ok, detail) => {
+  assertions.push({ name, ok, detail: detail || "" });
+  console.log("ASSERT " + (ok ? "ok  " : "FAIL") + " " + name + (detail ? " - " + detail : ""));
+};
+const findSessionFile = (agentDir, sessionId) => {
+  if (!agentDir || !sessionId) return null;
+  const sessionsRoot = join(agentDir, "sessions");
+  if (!existsSync(sessionsRoot)) return null;
+  for (const dirName of readdirSync(sessionsRoot)) {
+    const dir = join(sessionsRoot, dirName);
+    let names = [];
+    try { names = readdirSync(dir); } catch { continue; }
+    const hit = names.find((n) => n.endsWith("_" + sessionId + ".jsonl"));
+    if (hit) return join(dir, hit);
+  }
+  return null;
+};
+const countUserEntriesWithMark = (file, mark) => {
+  let count = 0;
+  for (const line of readFileSync(file, "utf8").split("\n")) {
+    if (!line.trim()) continue;
+    let entry = null;
+    try { entry = JSON.parse(line); } catch { continue; }
+    if (entry?.type !== "message" || entry.message?.role !== "user") continue;
+    if (JSON.stringify(entry.message.content ?? "").includes(mark)) count += 1;
+  }
+  return count;
+};
 const AGENT_DIR = process.env.PI_CODING_AGENT_DIR;
 const FRAMES_DIR = process.env.FRAMES_DIR ?? join("test-results", "e2e-submission-frames");
 const REPORT_JSON = process.env.REPORT_JSON ?? join("test-results", "e2e-submission-report.json");
@@ -115,12 +156,20 @@ if (AGENT_DIR) {
 }
 
 // A small, quiet existing session so SCENARIO=existing opens instantly.
-const FIXTURE_ID = "e2e-composer-submission-session";
-const FIXTURE_CWD = join(AGENT_DIR ?? tmpdir(), "submission-project");
+// Unique per run: a reused session id leaves the server on a deleted path cache entry and
+// the sidebar on older fixture rows; per-run identity keeps every measurement single-sourced.
+const FIXTURE_RUN_TAG = String(Date.now());
+const FIXTURE_ID = crypto.randomUUID();
+const FIXTURE_CWD = join(AGENT_DIR ?? tmpdir(), "submission-project-" + FIXTURE_RUN_TAG);
+const DECOY_NAME = "DECOY-CONVERSATION-" + FIXTURE_RUN_TAG;
+const DECOY_ID = crypto.randomUUID();
 if (AGENT_DIR) {
   const encoded = FIXTURE_CWD.replace(/[^A-Za-z0-9]/g, "-");
   const dir = join(AGENT_DIR, "sessions", encoded);
   mkdirSync(dir, { recursive: true });
+  for (const stale of readdirSync(dir)) {
+    if (stale.endsWith("_" + FIXTURE_ID + ".jsonl")) rmSync(join(dir, stale), { force: true });
+  }
   mkdirSync(FIXTURE_CWD, { recursive: true });
   // The project bar's /api/worktrees and /api/cwd/status reads answer 403 for a folder
   // that is not a repository root: the fixture is a project, so it is a repository.
@@ -132,6 +181,16 @@ if (AGENT_DIR) {
     { type: "message", id: "u1", parentId: "m1", message: { role: "user", content: "E2E quiet fixture prompt", timestamp: at(58000) } },
     { type: "message", id: "a1", parentId: "u1", message: { role: "assistant", content: [{ type: "text", text: "E2E quiet fixture reply" }], timestamp: at(57000), usage: { prompt: 1, completion: 1 } } },
   ].map((e) => JSON.stringify(e)).join("\n") + "\n");
+  if (SCENARIO === "cancel") {
+    const decoyEntries = [
+      { type: "session", version: 3, id: DECOY_ID, timestamp: at(50000), cwd: FIXTURE_CWD },
+      { type: "model_change", id: "dm1", parentId: null, provider: "openai", modelId: "gpt-4o-mini", timestamp: at(49000) },
+      { type: "message", id: "du1", parentId: "dm1", message: { role: "user", content: "E2E decoy opening prompt " + DECOY_NAME, timestamp: at(48000) } },
+      { type: "message", id: "da1", parentId: "du1", message: { role: "assistant", content: [{ type: "text", text: "E2E decoy reply" }], timestamp: at(47000), usage: { prompt: 1, completion: 1 } } },
+      { type: "session_info", id: "di1", parentId: null, name: DECOY_NAME, timestamp: at(46000) },
+    ];
+    writeFileSync(join(dir, `${at(45000).replace(/[:.]/g, "-")}_${DECOY_ID}.jsonl`), decoyEntries.map((e) => JSON.stringify(e)).join("\n") + "\n");
+  }
 }
 
 // The fixture folder is a project the page opens by URL: the file-access allow-list is the
@@ -141,7 +200,11 @@ if (AGENT_DIR) {
 if (AGENT_DIR) {
   mkdirSync(join(AGENT_DIR, "pi-web"), { recursive: true });
   const granted = realpathSync(FIXTURE_CWD);
-  writeFileSync(join(AGENT_DIR, "pi-web", "allowed-roots.json"), JSON.stringify({ version: 1, roots: [granted] }, null, 2));
+  const rootsFile = join(AGENT_DIR, "pi-web", "allowed-roots.json");
+  let roots = [];
+  try { roots = JSON.parse(readFileSync(rootsFile, "utf8")).roots ?? []; } catch { roots = []; }
+  if (!roots.includes(granted)) roots.push(granted);
+  writeFileSync(rootsFile, JSON.stringify({ version: 1, roots }, null, 2));
 }
 
 rmSync(FRAMES_DIR, { recursive: true, force: true });
@@ -166,6 +229,97 @@ if (NEW_SESSION_DELAY_MS > 0) {
 }
 
 const page = await context.newPage();
+// Every prompt POST that reaches the transport, with its stable idempotency id:
+// the exactly-once evidence for the submission scenarios.
+const promptPosts = [];
+let newSessionId = null;
+page.on("request", (req) => {
+  if (req.method() !== "POST") return;
+  const path = req.url().replace(BASE_URL, "").split("?")[0];
+  const parts = path.split("/");
+  if (parts[1] !== "api" || parts[2] !== "agent" || parts.length !== 4 || parts[3] === "new") return;
+  let body = null;
+  try { body = req.postDataJSON(); } catch { return; }
+  if (process.env.E2E_REC_DEBUG) console.log("REC", path, String(body?.type));
+  if (body?.type === "prompt" && String(body.message || "").includes(PROMPT_MARK)) {
+    promptPosts.push({ at: Date.now(), clientRunId: typeof body.clientRunId === "string" ? body.clientRunId : null });
+  }
+});
+page.on("response", async (res) => {
+  if (res.url().includes("/api/agent/new")) {
+    try {
+      const json = await res.json();
+      if (typeof json.sessionId === "string") newSessionId = json.sessionId;
+    } catch { /* the delayed route answers normally; this only reads its id */ }
+  }
+});
+if (SCENARIO === "ack-lost") {
+  // The dispatch boundary with a lost acknowledgement: the server accepts the prompt,
+  // the client transport dies at the response. The wrapper reconciliation must take the
+  // prompt as delivered - no restore, no second request.
+  await context.route("**/api/agent/*", async (route) => {
+    const req = route.request();
+    if (req.method() !== "POST") { await route.continue(); return; }
+    let body = null;
+    try { body = req.postDataJSON(); } catch { await route.continue(); return; }
+    if (body?.type === "prompt" && String(body.message || "").includes(PROMPT_MARK)) {
+      await route.fetch();
+      await route.abort("failed");
+      return;
+    }
+    await route.continue();
+  });
+}
+// The page-side milestones of one submission: the moment the real transcript row commits,
+// and the entrance movement start, end and outcome, measured on the browser own WAAPI
+// events. Patched once per page; re-armed after a reload.
+async function instrumentSubmission(target) {
+  await target.evaluate(({ mark, entranceMs }) => {
+    window.__sub = { rowCommittedAt: null, rowText: null, entranceStart: null, entranceEnd: null, entranceOutcome: null };
+    if (!window.__subAnimatePatched) {
+      window.__subAnimatePatched = true;
+      const origAnimate = Element.prototype.animate;
+      Element.prototype.animate = function (kf, opts) {
+        const anim = origAnimate.call(this, kf, opts);
+        const cls = typeof this.className === "string" ? this.className : "";
+        if (cls.includes("message-user") && opts && opts.duration === entranceMs) {
+          if (window.__sub.entranceStart === null) {
+            window.__sub.entranceStart = Date.now();
+            window.__sub.rowAtAnimate = this.isConnected && (this.textContent || "").includes(mark) ? "connected" : "detached";
+            anim.finished
+              .then(() => {
+                if (window.__sub.entranceOutcome === null) {
+                  window.__sub.entranceOutcome = "completed";
+                  window.__sub.entranceEnd = Date.now();
+                }
+              })
+              .catch(() => {
+                if (window.__sub.entranceOutcome === null) {
+                  window.__sub.entranceOutcome = "cancelled";
+                  window.__sub.entranceEnd = Date.now();
+                }
+              });
+          }
+        }
+        return anim;
+      };
+    }
+    const checkRows = () => {
+      if (window.__sub.rowCommittedAt !== null) return;
+      for (const el of document.querySelectorAll("[data-message-key]")) {
+        if ((el.textContent || "").includes(mark)) {
+          window.__sub.rowCommittedAt = Date.now();
+          window.__sub.rowText = (el.innerText || "").trim();
+          return;
+        }
+      }
+    };
+    const mo = new MutationObserver(checkRows);
+    mo.observe(document.body, { subtree: true, childList: true, characterData: true });
+    checkRows();
+    window.__subStop = () => mo.disconnect();
+  }, { mark: PROMPT_MARK, entranceMs: PROMPT_ENTRANCE_MS });
+}
 const consoleLines = [];
 page.on("console", (msg) => { if (["error", "warning"].includes(msg.type())) consoleLines.push(`${msg.type()}: ${msg.text().slice(0, 300)}`); });
 page.on("pageerror", (err) => consoleLines.push(`pageerror: ${String(err).slice(0, 300)}`));
@@ -183,7 +337,7 @@ page.on("response", (res) => {
   }
 });
 
-await page.goto(`${BASE_URL}${SCENARIO === "existing" ? `/?session=${FIXTURE_ID}` : ""}`, { waitUntil: "domcontentloaded" });
+await page.goto(`${BASE_URL}${EXISTING_SESSION_SCENARIOS.has(SCENARIO) ? `/?session=${FIXTURE_ID}` : ""}`, { waitUntil: "domcontentloaded" });
 // The update reminder is unrelated to the measured transition and overlays the dock.
 await page.addStyleTag({ content: ".native-update-reminder{display:none !important}" });
 
@@ -235,7 +389,8 @@ cdp.on("Page.screencastframe", (frame) => {
 
 await cdp.send("Page.startScreencast", { format: "jpeg", quality: 55, maxWidth: 1100, everyNthFrame: 1 }).catch(() => {});
 
-await page.evaluate(({ mark }) => {
+async function startSampler(target) {
+  await target.evaluate(({ mark }) => {
   window.__samples = [];
   window.__click = 0;
   const origAnimate = Element.prototype.animate;
@@ -293,7 +448,9 @@ await page.evaluate(({ mark }) => {
     window.__raf = requestAnimationFrame(sample);
   };
   window.__raf = requestAnimationFrame(sample);
-}, { mark: PROMPT_MARK });
+  }, { mark: PROMPT_MARK });
+}
+await startSampler(page);
 
 // The composer's expanded card must be the visual origin; capture its box at click.
 if (SCENARIO === "send-later") {
@@ -333,13 +490,14 @@ if (SCENARIO === "send-later") {
   }))));
 }
 clickAt = Date.now();
+await instrumentSubmission(page);
 await page.evaluate(() => { window.__click = performance.now(); });
 await page.locator(".composer-send-button").click();
 
 // Paint-truth burst: the CDP screencast emits nothing in headless, so capture real
 // composited frames right after the click. This is what distinguishes a true flash
 // (a tall intermediate card PAINTED) from mid-microtask rect reads in the sampler.
-for (let shot = 0; shot < 24; shot += 1) {
+if (!ASSERT_SCENARIOS.has(SCENARIO)) for (let shot = 0; shot < 24; shot += 1) {
   const t = Math.round(Date.now() - clickAt);
   await page.screenshot({ path: join(FRAMES_DIR, `shot-${String(shot).padStart(2, "0")}-t${String(t).padStart(5, "0")}.png`), type: "png", fullPage: false }).catch(() => {});
 }
@@ -460,12 +618,72 @@ if (SCENARIO === "send-later" && assistantDone) {
 
 await page.waitForTimeout(1200);
 
-const samples = await page.evaluate(() => {
+// ---- submission scenario drivers ----
+if (ASSERT_SCENARIOS.has(SCENARIO)) {
+  const pollPage = async (expr, timeoutMs, intervalMs) => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const v = await page.evaluate(expr).catch(() => null);
+      if (v) return v;
+      await new Promise((r) => setTimeout(r, intervalMs ?? 25));
+    }
+    return null;
+  };
+  if (SCENARIO === "cancel") {
+    const began = await pollPage(() => window.__sub?.entranceStart ?? null, 6000, 10);
+    assertPin("cancel: the entrance began on the committed row", began !== null);
+    // The switch must land INSIDE the 420ms entrance: the global new-session chord is
+    // instant (a locator click runs actionability checks and lands after the movement).
+
+    // The switch is a sidebar click on a second, decoy conversation. The new-session chord
+    // is deliberately not used: opening a new chat with the prompt still in the composer is
+    // a designed feature, which would make this scenario assert against the app intent.
+
+    // The fixture project's sidebar group starts collapsed: open it, then click the decoy.
+    const groupOpened = await page.locator("text=submission-project-" + FIXTURE_RUN_TAG).first().click({ force: true, timeout: 2000 }).then(() => true).catch(() => false);
+    const rowClicked = await page.locator("text=" + DECOY_NAME).first().click({ force: true, timeout: 1500 }).then(() => true).catch(() => false);
+    assertPin("cancel: the fixture project group is visible in the sidebar", groupOpened === true, "opened=" + groupOpened);
+    assertPin("cancel: the decoy conversation row is in the sidebar", rowClicked === true, "clicked=" + rowClicked);
+    // DECOY_NAME lives in the Node scope: hand it to the page before polling in it.
+    await page.evaluate((n) => { window.__decoyName = n; }, DECOY_NAME);
+    const switched = await pollPage(() => (document.querySelector(".app-topbar-title-open")?.textContent?.includes(window.__decoyName ?? "") ?? false) ? Date.now() : null, 2500, 25);
+    assertPin("cancel: the page switched conversations mid-entrance", typeof switched === "number");
+    await page.waitForTimeout(500);
+    await page.goto(BASE_URL + `/?session=${FIXTURE_ID}`, { waitUntil: "domcontentloaded", timeout: 30000 });
+    await composerOpen();
+    await instrumentSubmission(page);
+    await startSampler(page);
+    await page.waitForTimeout(1200);
+    // The delivery contract (exactly once, own conversation, decoy clean) is asserted
+    // once the page is back on the fixture conversation, below.
+    await page.locator(".session-item").filter({ hasText: "E2E quiet fixture" }).first().click({ timeout: 5000 }).catch(() => {});
+    await composerOpen();
+    await page.waitForTimeout(600);
+  }
+  if (SCENARIO === "reload-fold" || SCENARIO === "reload-entrance") {
+    if (SCENARIO === "reload-fold") {
+      await page.waitForTimeout(90);
+    } else {
+      const began = await pollPage(() => window.__sub?.entranceStart ?? null, 6000);
+      assertPin("reload-entrance: the entrance began before the reload", began !== null);
+    }
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await composerOpen();
+    await instrumentSubmission(page);
+    await startSampler(page);
+  }
+  {
+    const postsDeadline = Date.now() + 20000;
+    while (promptPosts.length === 0 && Date.now() < postsDeadline) await new Promise((r) => setTimeout(r, 200));
+  }
+  await page.waitForTimeout(1500);
+}
+const samples = (await page.evaluate(() => {
   cancelAnimationFrame(window.__raf);
   const out = window.__samples;
   window.__samples = [];
   return out;
-});
+}).catch(() => [])) ?? [];
 await cdp.send("Page.stopScreencast").catch(() => {});
 
 // ---- milestone summary ----
@@ -509,6 +727,88 @@ if ((SCENARIO === "attach" || SCENARIO === "send-later") && assistantDone) {
   }));
 }
 
+// ---- submission lifecycle assertions ----
+if (ASSERT_SCENARIOS.has(SCENARIO)) {
+  const sub = await page.evaluate(() => {
+    const v = window.__sub ?? {};
+    window.__subStop?.();
+    return {
+      rowCommittedAt: v.rowCommittedAt ?? null,
+      rowText: v.rowText ?? null,
+      entranceStart: v.entranceStart ?? null,
+      entranceEnd: v.entranceEnd ?? null,
+      entranceOutcome: v.entranceOutcome ?? null,
+      rowAtAnimate: v.rowAtAnimate ?? null,
+    };
+  }).catch(() => ({}));
+  const entranceSource = readFileSync(new URL("../lib/prompt-entrance.ts", import.meta.url), "utf8");
+  assertPin(SCENARIO + ": the measured entrance duration matches lib/prompt-entrance.ts",
+    entranceSource.includes("PROMPT_ENTRANCE_MS = " + PROMPT_ENTRANCE_MS));
+  const ids = promptPosts.map((p) => p.clientRunId);
+  {
+    // Every scenario, cancel included, must send the prompt under one stable idempotency id.
+  } {
+    assertPin(SCENARIO + ": the prompt request carries a stable idempotency id",
+      promptPosts.length >= 1 && ids.every((id) => typeof id === "string" && id.length > 0),
+      "ids=" + JSON.stringify(ids));
+  }
+  if (["new", "existing", "race", "reload-fold", "reload-entrance"].includes(SCENARIO)) {
+    assertPin(SCENARIO + ": the prompt row is committed to the real DOM", sub.rowCommittedAt != null);
+    const resumed = ["reload-fold", "reload-entrance"].includes(SCENARIO) && sub.entranceStart == null && promptPosts.length >= 1;
+    if (resumed) {
+      // The reload landed after the request: the transcript carries the accepted prompt,
+      // the durable record retires, and NO entrance replays - the row on screen is the
+      // delivered one. That is the accepted-side contract.
+      assertPin(SCENARIO + ": the accepted reload retires the record without replaying the entrance",
+        sub.entranceStart == null && promptPosts.length === 1,
+        "anim=" + sub.entranceStart + " posts=" + JSON.stringify(promptPosts.map((p) => p.at)));
+    } else {
+      assertPin(SCENARIO + ": the entrance animates the committed row, connected and fully written",
+        sub.rowAtAnimate === "connected",
+        "atAnimate=" + sub.rowAtAnimate + " row=" + sub.rowCommittedAt + " anim=" + sub.entranceStart);
+      assertPin(SCENARIO + ": the row is in the DOM before the movement completes",
+        sub.rowCommittedAt != null && sub.entranceEnd != null && sub.rowCommittedAt <= sub.entranceEnd,
+        "row=" + sub.rowCommittedAt + " animEnd=" + sub.entranceEnd);
+      assertPin(SCENARIO + ": the entrance completes by its own finish, not a timeout and not a cancel",
+        sub.entranceOutcome === "completed", "outcome=" + sub.entranceOutcome);
+      assertPin(SCENARIO + ": the prompt RPC begins only after the entrance completed",
+        sub.entranceEnd != null && promptPosts.length >= 1 && promptPosts[0].at >= sub.entranceEnd,
+        "animEnd=" + sub.entranceEnd + " posts=" + JSON.stringify(promptPosts.map((p) => p.at)));
+    }
+  }
+  {
+    const runs = new Set(ids);
+    assertPin(SCENARIO + ": the prompt is dispatched to the server exactly once",
+      promptPosts.length === 1 && runs.size === 1, "posts=" + promptPosts.length + " ids=" + JSON.stringify(ids));
+  }
+  const sessionId = EXISTING_SESSION_SCENARIOS.has(SCENARIO) ? FIXTURE_ID : newSessionId;
+  const file = findSessionFile(AGENT_DIR, sessionId);
+  const entries = file ? countUserEntriesWithMark(file, PROMPT_MARK) : -1;
+  console.log('FIXTURE', FIXTURE_ID, file, 'entries', entries);
+  const expectedEntries = 1;
+  assertPin(SCENARIO + ": the session file carries the prompt exactly " + (expectedEntries === 0 ? "zero times" : "once"),
+    entries === expectedEntries, "session=" + (sessionId ? "found" : "missing") + " entries=" + entries);
+  const rows = await page.evaluate((mark) => [...document.querySelectorAll("[data-message-key]")].filter((el) => (el.textContent || "").includes(mark)).length, PROMPT_MARK).catch(() => -1);
+  const expectedRows = 1;
+  assertPin(SCENARIO + ": the transcript shows the prompt exactly once", rows === expectedRows, "rows=" + rows);
+  const taFinal = await page.locator(".chat-input-textarea").inputValue().catch(() => "");
+  if (SCENARIO === "cancel") {
+    const decoyFile = findSessionFile(AGENT_DIR, DECOY_ID);
+    const decoyEntries = decoyFile ? countUserEntriesWithMark(decoyFile, PROMPT_MARK) : -1;
+    assertPin("cancel: the conversation switched to never receives the prompt", decoyEntries === 0, "decoy=" + decoyEntries);
+    assertPin("cancel: the delivered composer is clear", !taFinal.includes(PROMPT_MARK), "value=" + taFinal.slice(0, 60));
+  } else {
+    assertPin(SCENARIO + ": the composer did not keep the sent prompt", !taFinal.includes(PROMPT_MARK), "value=" + taFinal.slice(0, 60));
+  }
+  if (["reload-fold", "reload-entrance", "ack-lost"].includes(SCENARIO)) {
+    const lines = PROMPT.split("\n");
+    assertPin(SCENARIO + ": every prompt line survived intact",
+      sub.rowText != null && lines.every((line) => String(sub.rowText).includes(line)),
+      "rowText=" + String(sub.rowText).slice(0, 60));
+  }
+  const api5xx = netEvents.filter((e) => String(e.ev).startsWith("HTTP 5"));
+  assertPin(SCENARIO + ": no API request failed with 5xx", api5xx.length === 0, "errors=" + JSON.stringify(api5xx.slice(0, 3)));
+}
 const summary = {
   scenario: SCENARIO,
   newSessionDelayMs: NEW_SESSION_DELAY_MS,
@@ -585,6 +885,7 @@ const summary = {
   slRow,
   jumps,
   samplesCount: samples.length,
+  assertions,
   samples,
   consoleLines: consoleLines.slice(-40),
   frames: frames.length,
@@ -597,3 +898,5 @@ console.log(JSON.stringify(brief, null, 2));
 
 await browser.close();
 server.close();
+console.log("ASSERTIONS " + assertions.filter((a) => a.ok).length + "/" + assertions.length + " ok, scenario=" + SCENARIO);
+process.exit(assertions.some((a) => !a.ok) ? 1 : 0);

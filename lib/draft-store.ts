@@ -50,6 +50,24 @@ export interface ChatDraft {
   /** Marks a prompt whose Send was clicked but whose server acknowledgement is not yet durable locally. */
   pendingSubmissionFingerprint?: string;
   pendingSubmissionHasAttachments?: boolean;
+  /**
+   * The click's stable submission identity (a UUID minted at the press). It is the optimistic
+   * row's entrance key, the prompt RPC's idempotency key (`clientRunId`), and the identity
+   * reload recovery reconciles under, so it must survive the reload that interrupts the send.
+   */
+  pendingSubmissionId?: string;
+  /**
+   * The conversation this press targets: the session id, or null for the New Session page
+   * (whose parked key already encodes the folder). Recovery refuses to resume a press into a
+   * conversation it did not name.
+   */
+  pendingSubmissionTargetSessionId?: string | null;
+  /**
+   * Stamped at the dispatch boundary (the prompt RPC starts). It separates "folded, never
+   * dispatched" from "the request is in flight and the acknowledgement may have been lost",
+   * the two cases reload recovery reconciles differently.
+   */
+  pendingSubmissionDispatchedAt?: number;
 }
 
 /** A moment is a finite ms timestamp or nothing at all; a junk stored value is never an armed pill. */
@@ -376,13 +394,24 @@ function readStoredDraft(key: string): ChatDraft | null {
     if (!raw) return null;
     const parsed: unknown = JSON.parse(raw);
     const record = parsed && typeof parsed === "object"
-      ? (parsed as { text?: unknown; sendLaterAt?: unknown; pendingSubmissionFingerprint?: unknown; pendingSubmissionHasAttachments?: unknown })
+      ? (parsed as {
+          text?: unknown;
+          sendLaterAt?: unknown;
+          pendingSubmissionFingerprint?: unknown;
+          pendingSubmissionHasAttachments?: unknown;
+          pendingSubmissionId?: unknown;
+          pendingSubmissionTargetSessionId?: unknown;
+          pendingSubmissionDispatchedAt?: unknown;
+        })
       : null;
     const text = record?.text ?? null;
     const pendingSubmissionFingerprint = typeof record?.pendingSubmissionFingerprint === "string"
       ? record.pendingSubmissionFingerprint
       : undefined;
-    if (typeof text !== "string" || (!text && !pendingSubmissionFingerprint) || text.length > MAX_STORED_DRAFT_LENGTH) return null;
+    if (typeof text !== "string" || (!text && !pendingSubmissionFingerprint)) return null;
+    // The size cap bounds ordinary drafts. A pending record whose exact bytes were accepted
+    // for durable storage must parse back — dropping it here loses a dispatched prompt.
+    if (text.length > MAX_STORED_DRAFT_LENGTH && !pendingSubmissionFingerprint) return null;
     const sendLaterAt = normalizeSendLaterAt(record?.sendLaterAt);
     const draft: ChatDraft = {
       value: text,
@@ -390,6 +419,16 @@ function readStoredDraft(key: string): ChatDraft | null {
       ...(sendLaterAt !== null ? { sendLaterAt } : {}),
       ...(pendingSubmissionFingerprint ? { pendingSubmissionFingerprint } : {}),
       ...(record?.pendingSubmissionHasAttachments === true ? { pendingSubmissionHasAttachments: true } : {}),
+      ...(typeof record?.pendingSubmissionId === "string" && record.pendingSubmissionId
+        ? { pendingSubmissionId: record.pendingSubmissionId }
+        : {}),
+      ...(record?.pendingSubmissionTargetSessionId === null
+        || typeof record?.pendingSubmissionTargetSessionId === "string"
+        ? { pendingSubmissionTargetSessionId: record.pendingSubmissionTargetSessionId }
+        : {}),
+      ...(typeof record?.pendingSubmissionDispatchedAt === "number"
+        ? { pendingSubmissionDispatchedAt: record.pendingSubmissionDispatchedAt }
+        : {}),
     };
     drafts.set(key, draft);
     return draft;
@@ -431,9 +470,13 @@ function writeStoredDraft(storage: DraftStorage, key: string): void {
   const draft = drafts.get(key);
   const text = draft?.value ?? "";
   const sendLaterAt = normalizeSendLaterAt(draft?.sendLaterAt);
-  const pendingSubmissionFingerprint = draft?.pendingSubmissionFingerprint;
+    const pendingSubmissionFingerprint = draft?.pendingSubmissionFingerprint;
   try {
-    if ((!text && !pendingSubmissionFingerprint) || text.length > MAX_STORED_DRAFT_LENGTH) {
+    // A pending submission is never thrown away for size: its prompt is also kept in the
+    // byte store (lib/draft-attachment-store.ts), and the fingerprint is the recovery
+    // reconciliation's identity — a record over the text budget must stay.
+    if ((!text && !pendingSubmissionFingerprint)
+      || (text.length > MAX_STORED_DRAFT_LENGTH && !pendingSubmissionFingerprint)) {
       storage.removeItem(storageKey);
       return;
     }
@@ -444,6 +487,11 @@ function writeStoredDraft(storage: DraftStorage, key: string): void {
       ...(sendLaterAt !== null ? { sendLaterAt } : {}),
       ...(pendingSubmissionFingerprint ? { pendingSubmissionFingerprint } : {}),
       ...(draft?.pendingSubmissionHasAttachments ? { pendingSubmissionHasAttachments: true } : {}),
+      ...(draft?.pendingSubmissionId ? { pendingSubmissionId: draft.pendingSubmissionId } : {}),
+      ...(draft?.pendingSubmissionTargetSessionId !== undefined
+        ? { pendingSubmissionTargetSessionId: draft.pendingSubmissionTargetSessionId } : {}),
+      ...(typeof draft?.pendingSubmissionDispatchedAt === "number"
+        ? { pendingSubmissionDispatchedAt: draft.pendingSubmissionDispatchedAt } : {}),
     }));
     if (added) evictOldStoredDrafts(storage);
   } catch {
@@ -561,6 +609,13 @@ function cloneDraft(draft: ChatDraft): ChatDraft {
     ...(sendLaterAt !== null ? { sendLaterAt } : {}),
     ...(draft.pendingSubmissionFingerprint ? { pendingSubmissionFingerprint: draft.pendingSubmissionFingerprint } : {}),
     ...(draft.pendingSubmissionHasAttachments ? { pendingSubmissionHasAttachments: true } : {}),
+    ...(typeof draft.pendingSubmissionId === "string" ? { pendingSubmissionId: draft.pendingSubmissionId } : {}),
+    ...(draft.pendingSubmissionTargetSessionId === null || typeof draft.pendingSubmissionTargetSessionId === "string"
+      ? { pendingSubmissionTargetSessionId: draft.pendingSubmissionTargetSessionId }
+      : {}),
+    ...(typeof draft.pendingSubmissionDispatchedAt === "number"
+      ? { pendingSubmissionDispatchedAt: draft.pendingSubmissionDispatchedAt }
+      : {}),
   };
 }
 
@@ -659,6 +714,22 @@ function dropDurableRecord(durable: string | null, mode: ClearOptions = {}): voi
  * because the page moved on (a key switch, a mount that had nothing to show) leaves the
  * project's parked prompt alone, which is the whole point of parking it.
  */
+/**
+ * Stamps the durable pending record at the dispatch boundary — the prompt RPC starts. Called
+ * by hooks/useAgentSession.ts with the submission id the composer persisted, so a reload of a
+ * mid-flight send can tell "never dispatched" (resume the visual sequence) from "dispatched,
+ * acknowledgement lost" (reconcile against the transcript, never blind-resend). Refuses to
+ * touch a record that does not carry this exact submission id.
+ */
+export function markPendingSubmissionDispatched(key: string | undefined, submissionId: string): boolean {
+  if (!key) return false;
+  const draft = getDraft(key);
+  if (!draft?.pendingSubmissionFingerprint || draft.pendingSubmissionId !== submissionId) return false;
+  if (typeof draft.pendingSubmissionDispatchedAt === "number") return true;
+  setDraft(key, { ...draft, pendingSubmissionDispatchedAt: Date.now() });
+  flushDraftImmediately(key);
+  return true;
+}
 export function clearSentDraft(key: string): void {
   clearDraftWithMirror(key, { sent: true });
 }

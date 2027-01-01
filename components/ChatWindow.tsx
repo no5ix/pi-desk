@@ -6,9 +6,9 @@ import type { UnavailableWorkspaceNotice } from "@/lib/workspace-availability";
 import type { AgentMessage, AssistantContentBlock, AssistantMessage, BashExecutionMessage, BlockingExtensionUiRequest, ExtensionStatusItem, ExtensionUiRequest, LeafChangeOptions, SessionInfo, SessionTreeNode, SessionWorkspaceKind, ToolResultMessage } from "@/lib/types";
 import { normalizeCustomPanelLines } from "@/lib/ansi";
 import { fillContentGaps } from "@/lib/assistant-content";
-import { playPromptEntrance } from "@/lib/prompt-entrance";
+import { playPromptEntrance, getPromptEntranceRow, subscribePromptEntranceRow, type PromptEntranceOutcome } from "@/lib/prompt-entrance";
 import { prefersReducedMotion } from "@/lib/composer-textarea-height";
-import { userMessageKey } from "@/lib/prompt-recovery";
+import { userMessageFingerprint, userMessageKey } from "@/lib/prompt-recovery";
 import { asBracketedPaste, toTerminalKeyData } from "@/lib/terminal-input";
 import { isHiddenRelation, SIDE_BOUNDARY_MESSAGE_TYPE } from "@/lib/session-family";
 import { EXTENSION_DIALOG_BASE_WIDTH, fitExtensionDialogWidth } from "@/lib/extension-dialog-fit";
@@ -524,7 +524,7 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
     lastUserMsgRef, promptAnchorActive,
     branchSummaryPending, handleAbortBranchSummary, routedModel,
     handleSend, handleSendLater, handleAbort, handleAbortRetry, startSideChat, handleBranchInNewChat, handleEditContent, cancelEdit, handleModelChange,
-    promptEntranceTarget, completePromptEntrance, sendLaterOptimistic,
+    promptEntranceTarget, completePromptEntrance, failPromptEntrance, sendLaterOptimistic,
     handleSendNowTask, sendNowInFlight,
     handleCompact, handleSteer, handleFollowUp, handlePromptWithStreamingBehavior, handleAbortCompaction, handleQueuedMessageAction,
     retryLoad,
@@ -1925,47 +1925,79 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
 
   // The prompt's entrance: the sent prompt travels from the composer into the conversation
   // as ONE element — the real user row the send inserted — not a clone and not an extra
-  // overlay. The row is measured at its settled transcript position and animated from the
-  // composer's prompt box (a FLIP move over the row's real position, so the transcript
-  // layout never shifts). When the animation finishes, the gate in useAgentSession opens
-  // and the prompt RPC dispatches. Reduced motion, a missing row, and a cancelled
-  // submission answer the gate immediately — the send is never stranded by its animation.
-  useEffect(() => {
+  // overlay. The row announces itself by registering its committed DOM node (the ref callback
+  // in components/MessageView.tsx feeds the registry in lib/prompt-entrance.ts), so the gate
+  // plays on the row that EXISTS, the moment its commit lands — a transition commit delayed
+  // past this effect is met by the registration, never bypassed. Only a movement that ENDED
+  // answers the gate (finished, or the explicit reduced-motion completion); a cancelled
+  // movement is replayed once, then fails the gate into the send's catch. The phase-4.5-era
+  // shape — "no row found" answering the gate as success — is what this replaces: a missing
+  // row is a not-yet-mounted row, never a finished animation.
+    useEffect(() => {
     const target = promptEntranceTarget;
     if (!target) return;
     if (prefersReducedMotion()) {
+      // Reduced motion is an explicit immediate completion (the accessibility contract),
+      // not an interrupted animation: it answers the gate on purpose.
       completePromptEntrance(target.generation);
       return;
     }
-    let row: HTMLElement | null = null;
-    for (const el of scrollContainerRef.current?.querySelectorAll<HTMLElement>("[data-message-key]") ?? []) {
-      if (el.dataset.messageKey === target.key) { row = el; break; }
-    }
+    const isDockRow = target.key.startsWith("send-later-");
     const composerPrompt = chatInputRef?.current?.getComposerPromptElement() ?? null;
     const rect = (r: DOMRect) => ({ top: r.top, left: r.left, width: r.width, height: r.height });
-    // A transcript row mounts at its settled size and plays on the spot. The optimistic
-    // send-later row is mounted by the tray's opening curve: it is absent on the effect's
-    // frame and zero-area on its first painted frames, so the entrance looks for it and
-    // gives it its moment to open - each step measured fresh, the whole thing bounded, and
-    // a row that never arrives answers the gate (the create is never stranded by the
-    // animation; a row that arrives too small plays from its real box, never a stale one).
-    const isDockRow = target.key.startsWith("send-later-");
-    if (!row && !isDockRow) {
-      completePromptEntrance(target.generation);
-      return;
-    }
-    const openedHeight = isDockRow ? 40 : 2;
     const startedAt = performance.now();
-    let handle: { done: Promise<unknown>; cancel: () => void } | null = null;
-    let raf = 0;
     let cancelled = false;
+    let handle: { done: Promise<PromptEntranceOutcome>; cancel: () => void } | null = null;
+    let played = false;
+    let replayed = false;
+    let raf = 0;
+    // The row is the one the send inserted, found by its committed registration (the ref
+    // callback in components/MessageView.tsx), never by scanning rendered output: a row the
+    // transition has not committed yet is NOT played on and NOT completed past — the gate
+    // stays pending until the registration lands, whenever React commits it.
+    const measure = (): HTMLElement | null => isDockRow
+      ? document.querySelector<HTMLElement>(`[data-send-later-optimistic="${target.key}"]`)
+      : getPromptEntranceRow(target.key);
+    const play = (row: HTMLElement) => {
+      if (cancelled || played) return;
+      played = true;
+      const rowRect = row.getBoundingClientRect();
+      const composerRect = composerPrompt?.getBoundingClientRect() ?? rowRect;
+      handle = playPromptEntrance(row, rect(rowRect), rect(composerRect));
+      void handle.done.then((outcome) => {
+        if (cancelled) return;
+        // Only a movement that ENDED answers the gate: "completed" (the WAAPI run finished)
+        // and "skipped" (the explicit reduced-motion / degenerate-box completion). A cancelled
+        // movement is not a completion — the live row gets its moment replayed exactly once;
+        // a second interruption, a row that left the page, or a movement that never started
+        // fails the gate, and the send's catch takes the prompt back to the composer.
+        if (outcome === "completed" || outcome === "skipped") {
+          completePromptEntrance(target.generation);
+          return;
+        }
+        if (outcome === "cancelled" && !replayed) {
+          replayed = true;
+          played = false;
+          handle = null;
+          if (document.contains(row)) {
+            play(row);
+            return;
+          }
+        }
+        failPromptEntrance(target.generation, new Error("The prompt entrance was interrupted"));
+      });
+    };
+    // The send-later dock row is mounted by the tray's opening curve: it is absent on the
+    // effect's frame and zero-area on its first painted frames, so it is probed — each step
+    // measured fresh, the whole thing bounded, and a row that never arrives answers the gate
+    // (the create is never stranded by the animation; a row that arrives too small plays
+    // from its real box, never a stale one). An ordinary transcript row never takes this
+    // path: it announces itself through the registry, at its own commit, with no timer.
     const step = () => {
       if (cancelled) return;
-      if (!row) {
-        row = document.querySelector<HTMLElement>(`[data-send-later-optimistic="${target.key}"]`);
-      }
+      const row = measure();
       const rowRect = row?.getBoundingClientRect() ?? null;
-      if (!row || !rowRect || rowRect.width < 2 || rowRect.height < openedHeight) {
+      if (!row || !rowRect || rowRect.width < 2 || rowRect.height < 40) {
         if (performance.now() - startedAt > 600) {
           completePromptEntrance(target.generation);
           return;
@@ -1973,17 +2005,81 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
         raf = requestAnimationFrame(step);
         return;
       }
-      const composerRect = composerPrompt?.getBoundingClientRect() ?? rowRect;
-      handle = playPromptEntrance(row, rect(rowRect), rect(composerRect));
-      void handle.done.then(() => completePromptEntrance(target.generation));
+      play(row);
     };
-    step();
+    if (isDockRow) {
+      step();
+    } else {
+      const row = measure();
+      if (row) play(row);
+    }
+    const offRow = isDockRow ? () => {} : subscribePromptEntranceRow((key, element) => {
+      if (cancelled || key !== target.key) return;
+      if (element && !played) {
+        play(element);
+        return;
+      }
+      if (!element && played && handle && !replayed) {
+        // The row left the committed document mid-movement (a session switch, an evicted
+        // window). Deferred one microtask: React's development-mode ref detach/attach cycle
+        // repopulates the registry in the same commit, so a StrictMode pair is not a removal.
+        queueMicrotask(() => {
+          if (cancelled || !handle) return;
+          if (getPromptEntranceRow(target.key)) return;
+          handle.cancel();
+        });
+      }
+    });
     return () => {
       cancelled = true;
+      offRow();
       if (raf) cancelAnimationFrame(raf);
       handle?.cancel();
+      // A target torn down with the page must never strand the awaiting dispatch: the gate
+      // answers with failure, the send's catch restores the prompt, and the durable pending
+      // record (fingerprint + submission id) stays for reload reconciliation.
+      failPromptEntrance(target.generation, new Error("The prompt entrance ended with its conversation"));
     };
-  }, [promptEntranceTarget, completePromptEntrance, chatInputRef, scrollContainerRef]);
+  // The conversation identity is a dependency: switching conversations mid-entrance is
+  // an interruption of THIS row's movement - the cleanup cancels it and fails the gate, so
+  // the send's catch takes the prompt back instead of dispatching it into the next
+  // conversation the page has moved to.
+  }, [promptEntranceTarget, completePromptEntrance, failPromptEntrance, chatInputRef, scrollContainerRef, session?.id, newSessionDraftKey, isNew]);
+  // Reload recovery of a pending submission. The composer keeps a durable record of a
+  // clicked Send (fingerprint, stable submission id, target, dispatch marker —
+  // lib/draft-store.ts). A reload restores the prompt's words; this effect finishes the
+  // interrupted send. First reconcile against the transcript the server owns: an accepted
+  // prompt retires the record and is NEVER dispatched again. A record the transcript does
+  // not carry resumes the normal visual sequence — fold, optimistic row, entrance animation
+  // — and dispatches behind the same gate as a live send, carrying the same submission id,
+  // which is the RPC's idempotency key, so an acknowledgement lost in the reload cannot
+  // turn into a duplicate run (lib/rpc-manager.ts admits a clientRunId once).
+  const resumedSubmissionKeysRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    const input = chatInputRef?.current;
+    if (!input?.getRecoveredPendingSubmission) return;
+    if (loading || error || sessionBusy || isStreaming) return;
+    const record = input.getRecoveredPendingSubmission();
+    if (!record) return;
+    if (resumedSubmissionKeysRef.current.has(record.draftKey)) return;
+    if ((session?.id ?? newSessionDraftKey ?? undefined) !== record.draftKey) return;
+    // The record belongs to the conversation it named, and this page must be that
+    // conversation: a loaded record in a composer that moved on is left as an ordinary draft.
+    if (record.targetSessionId !== null) {
+      if (session?.id !== record.targetSessionId) return;
+    } else if (!isNew || !newSessionCwd) {
+      return;
+    }
+    // Authoritative reconciliation: the exact prompt is in the conversation's own history,
+    // so the server took it — retire the record; the row on screen is the delivered one.
+    if (messages.some((m) => m.role === "user" && userMessageFingerprint(m) === record.fingerprint)) {
+      resumedSubmissionKeysRef.current.add(record.draftKey);
+      input.clearRecoveredPendingSubmission();
+      return;
+    }
+    resumedSubmissionKeysRef.current.add(record.draftKey);
+    void input.resumeRecoveredSubmission();
+  }, [chatInputRef, loading, error, sessionBusy, isStreaming, messages, session?.id, newSessionDraftKey, isNew, newSessionCwd]);
   // The conversation's scrollport is an overlay scrollbar like the file list's: no bar at
   // rest, the thumb only while the box moves, and it fades on the same beat — one hook
   // (`hooks/useOverlayScrollbar.ts`) and one paint rule for the file tree, the sidebar's
@@ -2950,6 +3046,7 @@ function ChatWindowBase({ session, workspaceKind, searchTarget, onSearchTargetHa
                     onOpenSession={onOpenSession}
                     entryId={entryIds[idx]}
                     dataKey={msg.role === "user" ? userMessageKey(msg) : undefined}
+                    submissionKey={msg.role === "user" ? (msg as { submissionId?: string }).submissionId : undefined}
                     // A tool call with no result is not a finished one: this is what says so.
                     // The row used to conclude "cancelled" from `!isStreaming && !result`, so a
                     // command the runtime is still running painted a finished card over a live

@@ -32,7 +32,7 @@ import { deduplicateHistoryPageRows, historyRowsReducer, insertNewerHistoryPageR
 import { planLoadedWindowMerge } from "@/lib/history-page-control";
 import { isLaggingLiveBranchRead, liveTailAheadOfRead } from "@/lib/history-page-control";
 import type { TaskPlan } from "@/lib/task-tracker/plan";
-import { clearDraft, clearSentDraft, getDraft, historyEditDraftKey, rekeyDraft, restoreDraftSubmission } from "@/lib/draft-store";
+import { clearDraft, clearSentDraft, getDraft, historyEditDraftKey, markPendingSubmissionDispatched, rekeyDraft, restoreDraftSubmission } from "@/lib/draft-store";
 import { clearDeviceCopy } from "@/lib/composer-copies";
 import { getPreferredToolPreset, setPreferredToolPreset } from "@/lib/tool-preset-preference";
 import { readNewSessionSupervisor } from "@/lib/new-session-supervisor";
@@ -3891,13 +3891,14 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   // cancelled entrance means, so a stopped prompt never strands the gate, and an answered
   // gate is exactly one animation completion.
   const [promptEntranceTarget, setPromptEntranceTarget] = useState<{ key: string; generation: number } | null>(null);
-  const promptEntranceGateRef = useRef<{ generation: number; resolve: () => void } | null>(null);
+  const promptEntranceGateRef = useRef<{ generation: number; resolve: () => void; reject: (error: Error) => void } | null>(null);
   const promptEntranceGenerationRef = useRef(0);
   const armPromptEntrance = useCallback((rowKey: string): Promise<void> => {
     const generation = (promptEntranceGenerationRef.current += 1);
     let resolveGate!: () => void;
-    const gate = new Promise<void>((resolve) => { resolveGate = resolve; });
-    promptEntranceGateRef.current = { generation, resolve: resolveGate };
+    let rejectGate!: (error: Error) => void;
+    const gate = new Promise<void>((resolve, reject) => { resolveGate = resolve; rejectGate = reject; });
+    promptEntranceGateRef.current = { generation, resolve: resolveGate, reject: rejectGate };
     setPromptEntranceTarget({ key: rowKey, generation });
     return gate;
   }, []);
@@ -3907,6 +3908,14 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       promptEntranceGateRef.current = null;
       setPromptEntranceTarget(null);
       gate.resolve();
+    }
+  }, []);
+  const failPromptEntrance = useCallback((generation: number, reason: Error) => {
+    const gate = promptEntranceGateRef.current;
+    if (gate && gate.generation === generation) {
+      promptEntranceGateRef.current = null;
+      setPromptEntranceTarget(null);
+      gate.reject(reason);
     }
   }, []);
   const clearPromptEntrance = useCallback(() => {
@@ -3943,6 +3952,12 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     // opened by "Edit from here". Only the latter carries a branch, so a send from the bottom
     // box while a row is being rewritten adds a message and never moves the leaf.
     source: "dock" | "edit" = "dock",
+    // Stable identity of the click's submission. The composer generates it at the press and
+    // persists it with the durable pending record, so it survives a reload: it is the row's
+    // entrance key, the prompt RPC's idempotency key (clientRunId), and the recovery
+    // reconciliation's identity. A send without one (a quote, a "Continue", a shell answer)
+    // mints its own here.
+    submissionIdArg?: string,
   ) => {
     const trimmedMessage = message.trim();
     if (!trimmedMessage && !images?.length) return false;
@@ -3988,7 +4003,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     }
 
     const promptRunId = promptRunIdRef.current + 1;
-    const clientRunId = `${Date.now()}-${promptRunId}`;
+    const submissionId = submissionIdArg ?? createNoticeId();
+    const clientRunId = submissionId;
     promptClientRequestIdRef.current = clientRunId;
     const promptPreparationAbort = new AbortController();
     promptPreparationAbortRef.current = promptPreparationAbort;
@@ -4000,13 +4016,17 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     cancelEventStreamGrace();
 
     const imageBlocks = images?.map((img) => ({ type: "image" as const, source: { type: "base64" as const, media_type: img.mimeType, data: img.data } }));
-    const userMsg: AgentMessage = {
+    const userMsg = {
       role: "user",
       content: imageBlocks?.length
         ? [...(message.trim() ? [{ type: "text" as const, text: message }] : []), ...imageBlocks]
         : message,
       timestamp: Date.now(),
-    };
+      // The row's stable submission identity: carried to its DOM node (components/MessageView.tsx)
+      // so the entrance gate plays on this exact committed row - never on a same-content
+      // neighbour - and survives into the durable pending record for reload recovery.
+      submissionId,
+    } as AgentMessage;
     const insertOptimisticPromptRow = () => {
       // The row lands in the conversation at the fold's end — before the session is created
       // and before the event stream connects. It is the real pending submission (the exact
@@ -4037,6 +4057,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       // A run becomes a run — timing, "Waiting for model", the RPC-pending marker — only as
       // the prompt RPC starts, after the entrance animation completed. No phase is shown
       // while the session is created or the event stream is connecting.
+      // The durable pending record learns the dispatch boundary was crossed (reload recovery
+      // distinguishes "folded, never dispatched" from "request in flight, acknowledgement lost").
+      if (composerDraftKey) markPendingSubmissionDispatched(composerDraftKey, submissionId);
       beginRunTiming();
       rpcPromptPendingRef.current = true;
       setAgentPhase(isSlashCommandPrompt ? { kind: "running_command" } : { kind: "waiting_model" });
@@ -4057,7 +4080,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         // entrance animation has answered the gate.
         insertOptimisticPromptRow();
         optimisticStarted = true;
-        const entranceDone = source === "edit" ? Promise.resolve() : armPromptEntrance(userMessageKey(userMsg));
+        const entranceDone = source === "edit" ? Promise.resolve() : armPromptEntrance(submissionId);
         const [sid] = await Promise.all([
           awaitPromptPreparation(existingSid ? Promise.resolve(existingSid) : ensureNewSession()),
           awaitPromptPreparation(entranceDone),
@@ -4089,7 +4112,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         sentSessionId = session.id;
         insertOptimisticPromptRow();
         optimisticStarted = true;
-        const entranceDone = source === "edit" ? Promise.resolve() : armPromptEntrance(userMessageKey(userMsg));
+        const entranceDone = source === "edit" ? Promise.resolve() : armPromptEntrance(submissionId);
         // The event stream connects while the entrance plays; the prompt RPC waits for both.
         const eventsReady = ensureEventsConnected(session.id);
         await awaitPromptPreparation(entranceDone);
@@ -5807,7 +5830,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     // Actions
     branchSummaryPending, handleAbortBranchSummary, routedModel,
     handleSend, handleSendLater, handleAbort, handleAbortRetry, startSideChat, handleFork, handleBranchInNewChat, handleNavigate, handleModelChange,
-    promptEntranceTarget, completePromptEntrance, clearPromptEntrance, sendLaterOptimistic,
+    promptEntranceTarget, completePromptEntrance, failPromptEntrance, clearPromptEntrance, sendLaterOptimistic,
     handleSendNowTask, sendNowInFlight,
     ensureNewSession, promoteNewSession,
     handleCompact, handleSteer, handleFollowUp, handlePromptWithStreamingBehavior, handleAbortCompaction, handleQueuedMessageAction,
