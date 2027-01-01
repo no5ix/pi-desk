@@ -608,8 +608,8 @@ type SubagentRunIdentity = Pick<SubagentRunInfo, "sessionId" | "completedAt">;
  * notification was delivered leaves a mark nothing consumes, and a bare session ID would let it
  * swallow the next run's notification (#987). `resume` deliberately does not clear the entry:
  * the parent can collect a run and resume it in the same turn while that run's notification is
- * still held, and the mark must keep suppressing it. A foreground run whose Agent wait expired
- * also notifies; collecting any terminal run can suppress its report. Each session holds at most
+ * still held, and the mark must keep suppressing it. Every run is asynchronous and notifies;
+ * collecting any terminal run can suppress its report. Each session holds at most
  * one entry.
  */
 function getConsumedSubagentResults(): Map<string, string> {
@@ -1122,7 +1122,6 @@ export function createSubagentController(
         profile: profile.name,
         description: request.description.trim() || profile.displayName,
         task: request.task,
-        runInBackground: true,
         createdAt,
         resourceSnapshot: {
           version: 1,
@@ -1201,8 +1200,7 @@ export function createSubagentController(
         profile: profile.name,
         description: metadata.description,
         task: request.task,
-        runInBackground: true,
-        status: "queued",
+          status: "queued",
         createdAt,
         ...(isolatedWorktree ? { worktreePath: isolatedWorktree.path, worktreeBranch: isolatedWorktree.branch } : {}),
       };
