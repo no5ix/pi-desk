@@ -6,11 +6,9 @@ import { applyPanelWidthFold } from "@/lib/panel-fold-motion";
  * The File List column's slide, in a real browser, over the AppShell DOM contract:
  * `.right-panel-body` (a flex row), the resize handle, `.file-tree-panel` with its
  * `--file-tree-width`, the toolbar and the tree inside, and the toggle button.
- * The phase machine is AppShell's (open / entering / leaving / closed, gesture
- * ref), and the engine is the real module — this measures the same code the shell
- * runs. The user's report: clicking the File List button flipped `display` in one
- * frame; the column must now slide in and out, and the tree inside must not
- * squash while the plate slides.
+ * The phase machine mirrors AppShell's (open / entering / leaving / closed) and
+ * the engine is the real module — this measures the same code the shell runs.
+ * Repeated complete cycles verify the kept-mounted column remains operable.
  */
 const WIDTH = 240;
 const ROWS = 40;
