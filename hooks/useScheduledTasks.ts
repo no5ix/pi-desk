@@ -195,8 +195,6 @@ function syncRunningPoll(): void {
   }, delay);
 }
 
-/** Publish a mutation's answer immediately, without waiting for the next list round trip.
- * Invalidate reads that began before the mutation so an older list cannot erase the new row. */
 /** Remove a task from the shared snapshot immediately after the server confirms deletion.
  * Invalidate every list read already in flight: an older response must not resurrect the card. */
 export function removeScheduledTask(taskId: string): void {
