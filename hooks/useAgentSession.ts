@@ -32,7 +32,7 @@ import { deduplicateHistoryPageRows, historyRowsReducer, insertNewerHistoryPageR
 import { planLoadedWindowMerge } from "@/lib/history-page-control";
 import { isLaggingLiveBranchRead, liveTailAheadOfRead } from "@/lib/history-page-control";
 import type { TaskPlan } from "@/lib/task-tracker/plan";
-import { clearDraft, clearSentDraft, getDraft, historyEditDraftKey, markPendingSubmissionDispatched, rekeyDraft, restoreDraftSubmission } from "@/lib/draft-store";
+import { clearDraft, clearSentDraft, getDraft, historyEditDraftKey, markPendingSubmissionDispatched, parkedNewSessionDraftKey, rekeyDraft, restoreDraftSubmission } from "@/lib/draft-store";
 import { clearDeviceCopy } from "@/lib/composer-copies";
 import { getPreferredToolPreset, setPreferredToolPreset } from "@/lib/tool-preset-preference";
 import { readNewSessionSupervisor } from "@/lib/new-session-supervisor";
@@ -2566,22 +2566,38 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         thinkingLevel?: ThinkingLevelOption;
       };
       const realId = result.sessionId;
-      sessionIdRef.current = realId;
+      // The reader can leave the new-session page while this mint is in flight (the
+      // creation is a server call; a sidebar click lands during it). `sessionIdRef`
+      // names the conversation this hook renders: claiming the freshly minted id for
+      // a page the reader left re-arms every `sessionIdRef.current === sid` guard for
+      // the departed send, and the new session's event stream, run state and history
+      // address land in the conversation the reader switched to — the new session's
+      // chat displayed under the other session's title. Only a page that still shows
+      // the new-session screen (no session prop) takes the id.
+      const pageLeftForOtherSession = sessionPropIdRef.current !== null;
+      if (!pageLeftForOtherSession) {
+        sessionIdRef.current = realId;
+        // The rows this tab appended live in the file the server just named: from here
+        // their thinking cards have an address to ask.
+        setHistorySessionId(realId);
+      }
       // A Stop clicked while this id was being minted: the run this page is about to
       // start is already on its way to being stopped.
       if (pendingStopBeforeIdRef.current) {
         pendingStopBeforeIdRef.current = false;
         void requestSessionStop(realId, promptClientRequestIdRef.current ?? undefined);
       }
-      // The rows this tab appended live in the file the server just named: from here
-      // their thinking cards have an address to ask.
-      setHistorySessionId(realId);
-      if (result.model && newSessionModelOverrideRef.current === selectedModelOverride) {
+      if (
+        !pageLeftForOtherSession
+        && result.model
+        && newSessionModelOverrideRef.current === selectedModelOverride
+      ) {
         setPendingModel(result.model);
         if (!selectedModelOverride) setNewSessionDefaultModel(result.model);
       }
       if (
-        result.thinkingLevel
+        !pageLeftForOtherSession
+        && result.thinkingLevel
         && thinkingLevelOverrideRef.current === selectedThinkingLevel
       ) {
         setLiveThinkingLevel(asConcreteThinkingLevel(result.thinkingLevel));
@@ -4096,6 +4112,20 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
 
         if (!sid) throw new Error("Unable to create a session for the prompt");
         sentSessionId = sid;
+        // The mint is a server call, and a sidebar click on another conversation can land
+        // during it. The page now renders that other session, and the switch's reset
+        // cleared this send's optimistic row and run state: the id just minted belongs to
+        // no screen. Connecting its stream, promoting it, or dispatching the prompt would
+        // stream the new session's chat into the conversation on screen. The switch parked
+        // the new-session draft, so hand the prompt's words back there.
+        const onScreenAfterMint = sessionPropIdRef.current;
+        if (onScreenAfterMint && onScreenAfterMint !== sid) {
+          clearPromptEntrance();
+          if (promptPreparationAbortRef.current === promptPreparationAbort) promptPreparationAbortRef.current = null;
+          promptPreparationAbort.signal.removeEventListener("abort", onPromptPreparationAbort);
+          if (newSessionCwd) restoreSubmission(message, images, parkedNewSessionDraftKey(newSessionCwd));
+          return false;
+        }
         // Promote the conversation as soon as its ID exists. The prompt RPC may remain
         // pending while the model starts, but the sidebar must not wait for that response.
         promoteNewSession(1, message);
@@ -4106,6 +4136,19 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           }
         }
         await awaitPromptPreparation(ensureEventsConnected(sid));
+        // The same race one beat later: the switch landed during the stream handshake, and
+        // the explicit-waiter rule rode out the selection cleanup, so this connection to
+        // the departed session is live. Hand the connection back to the session on screen
+        // and return the prompt to its draft — nothing dispatches into the departed
+        // conversation, and nothing streams from it into the one the reader chose.
+        const onScreenAfterEvents = sessionPropIdRef.current;
+        if (onScreenAfterEvents && onScreenAfterEvents !== sid) {
+          if (promptPreparationAbortRef.current === promptPreparationAbort) promptPreparationAbortRef.current = null;
+          promptPreparationAbort.signal.removeEventListener("abort", onPromptPreparationAbort);
+          maintainEventsConnected(onScreenAfterEvents);
+          restoreSubmission(message, images, sendDraftKey);
+          return false;
+        }
         if (promptPreparationAbortRef.current === promptPreparationAbort) promptPreparationAbortRef.current = null;
         promptPreparationAbort.signal.removeEventListener("abort", onPromptPreparationAbort);
         beginDispatchRun();
@@ -4125,6 +4168,19 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         const eventsReady = ensureEventsConnected(session.id);
         await awaitPromptPreparation(entranceDone);
         await awaitPromptPreparation(eventsReady);
+        // The reader switched conversations during the entrance and the handshake: the
+        // explicit-waiter rule kept this session's stream alive through the selection
+        // cleanup, so hand the connection back to the session on screen. The prompt was
+        // never dispatched — it goes back to the draft of the conversation it belongs to,
+        // never into the one now on screen.
+        const onScreenAfterEvents = sessionPropIdRef.current;
+        if (onScreenAfterEvents && onScreenAfterEvents !== session.id) {
+          if (promptPreparationAbortRef.current === promptPreparationAbort) promptPreparationAbortRef.current = null;
+          promptPreparationAbort.signal.removeEventListener("abort", onPromptPreparationAbort);
+          maintainEventsConnected(onScreenAfterEvents);
+          restoreSubmission(message, images, sendDraftKey);
+          return false;
+        }
         if (promptPreparationAbortRef.current === promptPreparationAbort) promptPreparationAbortRef.current = null;
         promptPreparationAbort.signal.removeEventListener("abort", onPromptPreparationAbort);
         beginDispatchRun();
@@ -4223,7 +4279,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       return false;
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- stable store dispatch (see the snapshot site)
-  }, [isNew, newSessionCwd, newSessionModel, session, ensureNewSession, ensureEventsConnected, promoteNewSession, waitForPromptSettlement, loadSession, addNotice, beginRunTiming, cancelEventStreamGrace, chatWorkspace, closeEvents, composerDraftKey, editDraftKey, reconcileAgentState, restoreSubmission, editEntryId, setEdit, branchSummarySessionIdRef, t, queueLiveEntryId, dropQueuedLiveEntryId, setMessages]);
+  }, [isNew, newSessionCwd, newSessionModel, session, ensureNewSession, ensureEventsConnected, maintainEventsConnected, promoteNewSession, waitForPromptSettlement, loadSession, addNotice, beginRunTiming, cancelEventStreamGrace, clearPromptEntrance, chatWorkspace, closeEvents, composerDraftKey, editDraftKey, reconcileAgentState, restoreSubmission, editEntryId, setEdit, branchSummarySessionIdRef, t, queueLiveEntryId, dropQueuedLiveEntryId, setMessages]);
 
   /**
    * Send Later: the prompt is scheduled, not sent. It becomes a `Scheduled task` of the

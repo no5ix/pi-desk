@@ -120,6 +120,8 @@ test("ensureNewSession sends a recorded Stop the moment the id is minted", async
   const stops = [];
   const env = {
     sessionIdRef: { current: null },
+    // The page still shows the new-session screen when the mint lands, so the id is claimed.
+    sessionPropIdRef: { current: null },
     promptClientRequestIdRef: { current: "run-new" },
     isNew: true,
     newSessionCwd: "/tmp/project",
